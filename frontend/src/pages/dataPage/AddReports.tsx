@@ -26,7 +26,7 @@ import {
 import { ImportCard } from "./ImportCard";
 import { failureDetail, PriceFileCard, priceFilesOf } from "./PriceFile";
 import { TrackFileCard, trackFilesOf } from "./TrackFile";
-import { ActionButton, errorCode, Note, Panel, SectionTitle } from "./ui";
+import { ActionButton, errorCode, Note, Panel, SectionTitle, STAGED_ID } from "./ui";
 
 // Add reports: a dropzone and a file button, then each staged file's steps. Staged files are
 // listed from the API, so a file left half-way (or held for an answer) is picked up again here.
@@ -369,10 +369,15 @@ export function AddReports() {
       ) : (
         list.length > 0 && (
           <Box
+            id={STAGED_ID}
+            role="group"
+            aria-labelledby="staged-title"
+            tabIndex={-1}
             style={{
               border: `1px solid ${token("line")}`,
               borderRadius: 18,
               padding: 16,
+              scrollMarginTop: 88,
             }}
           >
             <Stack gap={14}>

@@ -32,6 +32,7 @@ import { Card, CardSkeleton, CardTitle } from "../common";
 import { NoteText } from "../dataPage/Notice";
 import { GroupHelp } from "../GroupHelp";
 import { accountNotes, type BreakdownRow, buildBreakdown, visibleRows } from "./rows";
+import { useWaitingReports } from "./StagedNotice";
 
 function Chevron({ open, rtl }: { open: boolean; rtl: boolean }) {
   const closed = rtl ? 90 : -90;
@@ -101,6 +102,8 @@ export function Breakdown({
   const securityNames = new Map((securities.data ?? []).map((s) => [s.id, s.name]));
   const rates = useSecurityRates(open, rows);
   const shown = visibleRows(rows, open);
+  // Accounts with a report waiting for approval: their figures are from before it.
+  const waiting = new Set(useWaitingReports().map((imp) => imp.account_id));
 
   const toggle = (key: string) => {
     setOpen((prev) => {
@@ -232,6 +235,9 @@ export function Breakdown({
           {dagger(row)}
         </span>
         {subOf(row) && <span style={{ fontSize: 13, color: token("muted") }}>{subOf(row)}</span>}
+        {row.kind === "account" && row.accountId !== undefined && waiting.has(row.accountId) && (
+          <span style={{ fontSize: 13, color: token("warn") }}>{t("home.staged.account")}</span>
+        )}
       </div>
     </div>
   );

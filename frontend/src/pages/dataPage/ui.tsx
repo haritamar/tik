@@ -142,6 +142,26 @@ export function revealImport(importId: number, tries = 40): void {
   }
 }
 
+/** The id of the box on Data that lists the staged files and approves them. */
+export const STAGED_ID = "staged-files";
+
+/**
+ * Takes a link from another page to Data's staged files, once they are drawn. The sections above
+ * them grow while they load, so it waits for `settled` first, though never more than 2 seconds.
+ */
+export function revealStaged(settled: () => boolean, tries = 40): void {
+  if (typeof document === "undefined") return;
+  const box = document.getElementById(STAGED_ID);
+  if (box && (settled() || tries <= 20)) {
+    box.scrollIntoView({ block: "start" });
+    box.focus({ preventScroll: true });
+  } else if (tries > 0) {
+    window.setTimeout(() => {
+      revealStaged(settled, tries - 1);
+    }, 100);
+  }
+}
+
 /**
  * Why a fetch failed, in words: keys that are missing (locally the variables to set, hosted a
  * pointer to Settings), keys that can't be read, or the broker's own message (English).

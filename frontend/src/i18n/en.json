@@ -117,6 +117,14 @@
     "accountNoData": "{{name}}: no reports yet",
     "filesWaiting_one": "One file waiting for your answer",
     "filesWaiting_other": "{{count}} files waiting for your answer",
+    "staged": {
+      "waiting_one": "A new report is waiting for your approval. The numbers here don't include it yet.",
+      "waiting_other": "{{count}} new reports are waiting for your approval. The numbers here don't include them yet.",
+      "viewer_one": "A new report is waiting for approval by someone who manages this portfolio. The numbers here don't include it yet.",
+      "viewer_other": "{{count}} new reports are waiting for approval by someone who manages this portfolio. The numbers here don't include them yet.",
+      "open": "Review and approve",
+      "account": "New report waiting for approval"
+    },
     "colUnits": "Units",
     "colPrice": "Price",
     "unitsAt": "at",

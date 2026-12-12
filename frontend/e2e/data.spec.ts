@@ -111,6 +111,28 @@ test("a Spark file: create its account, confirm the period, answer, save", async
   await noSidewaysScroll(page);
 });
 
+test("Home says a report waits for approval, and links to it", async ({ page }, info) => {
+  // Staged only, never saved, so each project can upload the same file.
+  const language = info.project.name.startsWith("he") ? "he" : "en";
+  const { data, home } = language === "he" ? he : en;
+  await openData(page, info, language, "waiting");
+  const notice = page.getByText(home.staged.waiting_one);
+  await page.goto("/#/");
+  await expect(page.getByText(home.empty)).toBeVisible();
+  await expect(notice).toBeHidden();
+
+  await page.goto("/#/data");
+  await page.getByLabel(data.add.pick).setInputFiles(`${SYNTHETIC}/spark_transactions.xlsx`);
+  await expect(page.getByRole("article", { name: "spark_transactions.xlsx" })).toBeVisible();
+  await page.goto("/#/");
+  await expect(notice).toBeVisible();
+  await noSidewaysScroll(page);
+  await page.getByRole("link", { name: home.staged.open }).click();
+  const files = page.getByRole("group", { name: data.add.previewTitle });
+  await expect(files).toBeFocused();
+  await expect(files).toBeInViewport();
+});
+
 test("several files: the ready ones are approved together, one that asks stays", async ({
   page,
 }, info) => {
