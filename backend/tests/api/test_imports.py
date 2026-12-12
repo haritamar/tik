@@ -178,6 +178,31 @@ def test_settle_what_tik_cannot_know(client: TestClient) -> None:
     assert staged(again["later.xlsx"])["preview"]["unknown_actions"] == []
 
 
+def test_a_suggestion_continues_a_file_saved_meanwhile(client: TestClient) -> None:
+    """Two files wait for one account: saving the first moves the second's suggested start."""
+    txs = ms.SPARK_TXS
+    first = staged(upload(client, **{"a.xlsx": ms.spark_transactions_xlsx(txs[:3])})["a.xlsx"])
+    second = staged(upload(client, **{"b.xlsx": ms.spark_transactions_xlsx(txs[3:5])})["b.xlsx"])
+    assert (second["period_from"], second["period_basis"]) == ("2025-02-28", "rows")
+    body = {
+        "new_account": {"account_kind": "gemel"},
+        "period": {"start": "2025-01-01", "end": "2025-02-10"},
+    }
+    first = client.patch(f"/api/imports/{first['id']}", json=body).json()
+    url = f"/api/imports/{second['id']}"
+    set_ = client.patch(url, json={"account_id": first["account_id"]}).json()
+    assert (set_["period_from"], set_["period_basis"]) == ("2025-02-28", "rows")
+    assert commit(client, first["id"]).json()["status"] == "committed"
+    recompute(client)
+    now = client.get(url).json()
+    assert (now["period_from"], now["period_to"]) == ("2025-02-11", "2025-03-01")
+    assert (now["period_source"], now["period_basis"]) == ("suggested", "continues")
+    assert not now["preview_outdated"] and now["preview"]["diff"]["added"] == 2
+    # It still waits for the user to confirm those dates.
+    error(commit(client, now["id"], batch="first", seen=now["preview"]["token"]), 409,
+          "needs_answer")  # fmt: skip
+
+
 def test_holdings_date_and_account_choice(client: TestClient) -> None:
     spark = staged(upload(client, "spark_transactions.xlsx")["spark_transactions.xlsx"])
     new = {"new_account": {"account_kind": "hishtalmut"}}

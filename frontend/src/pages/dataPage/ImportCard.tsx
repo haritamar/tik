@@ -549,7 +549,7 @@ export function ImportCard({
         </Text>
       ) : canManage ? (
         <DatesStep
-          key={`${imp.period_from ?? ""}${imp.as_of ?? ""}`}
+          key={`${imp.period_from ?? ""}${imp.period_to ?? ""}${imp.as_of ?? ""}`}
           imp={imp}
           reason={step("dates")?.reason}
         />

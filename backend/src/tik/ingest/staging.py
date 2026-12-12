@@ -361,7 +361,7 @@ class PeriodBasis(StrEnum):
 
     ROWS = "rows"  # the first row to the last
     UPLOAD = "upload"  # the first row to the day the file was uploaded
-    CONTINUES = "continues"  # from the day after the account's previous report
+    CONTINUES = "continues"  # from the day after what the account already covers
 
 
 def suggest_period(
@@ -2064,6 +2064,8 @@ class ImportService:
         self._restage(self._import(imp.id), self._parse(imp))
         if commit:
             self._commit(imp.id, nested=False, replay=True)
+        else:  # its rows may read differently now: a period tik suggested follows them
+            self._suggest_period(imp)
 
     def discard(self, imp_id: int) -> None:
         """Discard a staged file. The change is conditional on it still being staged in the

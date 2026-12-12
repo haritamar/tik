@@ -849,7 +849,7 @@ class ImportOut(BaseModel):
     )
     period_basis: Literal["rows", "upload", "continues"] | None = Field(
         description="how a suggested period was chosen: from the first row to the last, to the "
-        "upload day, or from the day after the account's previous report (null: not said)"
+        "upload day, or from the day after what the account already covers (null: not said)"
     )
     as_of: date | None
     as_of_source: Literal["report", "file", "user"] | None = Field(

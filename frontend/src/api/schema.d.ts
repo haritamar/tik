@@ -3694,7 +3694,7 @@ export interface components {
       period_source: ("file" | "suggested" | "user") | null;
       /**
        * Period Basis
-       * @description how a suggested period was chosen: from the first row to the last, to the upload day, or from the day after the account's previous report (null: not said)
+       * @description how a suggested period was chosen: from the first row to the last, to the upload day, or from the day after what the account already covers (null: not said)
        */
       period_basis: ("rows" | "upload" | "continues") | null;
       /** As Of */

@@ -731,6 +731,44 @@ def test_the_suggested_end_is_the_files_own_upload_day(
     assert suggestion(imp) == (date(2025, 1, 2), date(2025, 4, 3), "suggested", "upload")
 
 
+def test_a_waiting_files_suggestion_follows_a_rebuild(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """An importer fix may read other rows in a file that waits: its suggestion holds them all."""
+    svc = service(session, settings, portfolio)
+    imp = svc.stage(spark(ms.SPARK_TXS))
+    whole = suggestion(imp)
+    imp.period_to = date(2025, 3, 1)  # as suggested when the later rows weren't read
+    svc.replay(imp, commit=False)
+    assert suggestion(imp) == whole
+    chosen = (date(2025, 1, 1), date(2025, 6, 30))
+    svc.update(imp.id, period=chosen)
+    svc.replay(imp, commit=False)
+    assert suggestion(imp) == (*chosen, "user", None)
+
+
+def test_a_file_imported_again_keeps_the_period_it_had(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """One saved with a period tik had suggested (a whole year, before #62) isn't narrowed to its
+    rows when an importer fix makes it read differently."""
+    svc = service(session, settings, portfolio)
+    file = spark(ms.SPARK_TXS)
+    account_id = commit_new_spark(svc, file, "Fund", YEAR_2025)
+    done = session.scalars(select(Import).where(Import.account_id == account_id)).one()
+    done.summary_json = {**(done.summary_json or {}), "period_source": "suggested"}
+    row = session.scalars(select(Transaction).where(Transaction.import_id == done.id)).first()
+    assert row is not None
+    session.delete(row)  # as if an older importer had missed it
+    session.flush()
+    again = svc.stage(file)
+    assert (again.summary_json or {})["refreshes"] == done.id
+    kept = (*YEAR_2025, "suggested", None)
+    assert suggestion(again) == kept
+    svc.update(again.id, account_id=account_id)
+    assert suggestion(again) == kept
+
+
 def test_corrections_cover_nothing_for_a_suggested_period(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:

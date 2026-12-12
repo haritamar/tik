@@ -289,7 +289,7 @@ def _assign_account(
 PERIOD_BASES: dict[str | None, str] = {
     PeriodBasis.ROWS: ": this is its first transaction to its last",
     PeriodBasis.UPLOAD: ": this is its first transaction to the day it was added",
-    PeriodBasis.CONTINUES: ": this continues from the account's previous report",
+    PeriodBasis.CONTINUES: ": this continues from what tik already has for the account",
 }
 
 
