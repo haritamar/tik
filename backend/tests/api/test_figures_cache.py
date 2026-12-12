@@ -29,7 +29,7 @@ from tik.api.main import create_app
 from tik.api.routes import analytics
 from tik.config import get_settings
 from tik.db.enums import JobKind, JobStatus, PortfolioGroup, PriceUnit, SecurityKind
-from tik.db.models import Account, AnalyticsCache, Job, Portfolio, Price, Security
+from tik.db.models import Account, AnalyticsCache, Job, Portfolio, PortfolioTag, Price, Security
 from tik.ingest.staging import ImportService
 
 from ..synthetic import make_synthetic as ms
@@ -75,16 +75,22 @@ HOME_ENDPOINTS = ("summary", "allocation", "returns", "value_series")
 NET = {"currency": "ILS", "view": "net"}
 
 
-def drill_downs(groups: list[str], accounts: list[int]) -> list[tuple[str, dict[str, str]]]:
+def drill_downs(
+    groups: list[str], accounts: list[int], tagged: bool = False
+) -> list[tuple[str, dict[str, str]]]:
     """What the drill-down pages send by default (`frontend/src/analytics/queries.ts`, old#559): the
-    costs page; the returns page on a group (`useSummary`, `useReturnsByYear`); an account's
-    securities opened (`useSecurityReturns`, `useSecurityYearsOf`)."""
+    costs page; the returns page on a group (`useSummary`, `useReturnsByYear`, the growth chart's
+    `useValueSeries` and, when the portfolio has tags, `useReturnsByTag`); an account's securities
+    opened (`useSecurityReturns`, `useSecurityYearsOf`)."""
     found: list[tuple[str, dict[str, str]]] = [("costs", {"currency": "ILS"})]
     for g in groups:
         found += [
             ("summary", NET | {"group": g}),
             ("returns", {"by": "year"} | NET | {"group": g}),
+            ("value_series", {"currency": "ILS", "freq": "month", "group": g}),
         ]
+        if tagged:
+            found.append(("returns", {"by": "tag"} | NET | {"group": g}))
     for a in accounts:
         found += [
             ("returns", {"by": "security"} | NET | {"account_id": str(a)}),
@@ -445,10 +451,10 @@ def test_warm_stores_the_home_pages_defaults_for_every_portfolio(
 ) -> None:
     mine, other = second_portfolio(client)
     warming.warm(database(client))
-    # Each portfolio: the home page's four, then costs, its one group's summary and returns, and
-    # two by security for each account (the first portfolio has two, the second one).
+    # Each portfolio: the home page's four, then costs, its one group's summary, returns and value
+    # series, and two by security for each account (the first portfolio has two, the second one).
     assert cache.counts == Counter(
-        summary=4, allocation=2, returns=2 + 2 + 2 * 3, value_series=2, costs=2
+        summary=4, allocation=2, returns=2 + 2 + 2 * 3, value_series=2 + 2, costs=2
     )
     assert {(r.portfolio_id, r.endpoint) for r in rows(client)} == {
         (p, e) for p in (mine, other) for e in (*HOME_ENDPOINTS, "costs")
@@ -464,7 +470,7 @@ def test_warm_stores_the_home_pages_defaults_for_every_portfolio(
     cache.bump()
     warming.warm(database(client), [other])  # only the one asked for
     assert cache.counts == Counter(
-        summary=2, allocation=1, returns=1 + 1 + 2, value_series=1, costs=1
+        summary=2, allocation=1, returns=1 + 1 + 2, value_series=1 + 1, costs=1
     )
 
 
@@ -476,6 +482,11 @@ def test_warm_stores_the_drill_downs_after_every_portfolios_home_page(
     with database(client).sessions() as session:  # both groups; the first account closed
         session.get_one(Account, exc.id).portfolio_group = PortfolioGroup.RETIREMENT
         session.get_one(Account, otsar.id).closed_through = date(2025, 6, 30)
+        session.add(  # a tag on the first portfolio only
+            PortfolioTag(
+                portfolio_id=mine, name="Core", name_key="core", created_at=datetime.now(UTC)
+            )
+        )
         session.commit()
     warming.warm(database(client))
     found = all_rows(client)
@@ -489,11 +500,14 @@ def test_warm_stores_the_drill_downs_after_every_portfolios_home_page(
             or '"by": "security"' in r.params
         )
     }
-    assert len(later) == 2 + (2 + 1) * 2 + 2 * 2  # costs, the groups, the open accounts
+    # Costs, the groups (and the first portfolio's two by tag), the open accounts.
+    assert len(later) == 2 + (2 + 1) * 3 + 2 + 2 * 2
+    by_tag = [r.portfolio_id for r in found if '"by": "tag"' in r.params]
+    assert by_tag == [mine, mine]  # never where there are no tags
     assert max(r.id for r in found if r.id not in later) < min(later)  # home pages first
     cache.counts.clear()
     header = {"headers": {"X-Tik-Portfolio": str(mine)}}
-    for endpoint, query in drill_downs(["investments", "retirement"], [exc.id]):
+    for endpoint, query in drill_downs(["investments", "retirement"], [exc.id], tagged=True):
         assert get(client, endpoint, query, **header) == fresh(client, endpoint, query, **header)
     assert cache.counts == Counter()  # served from the table
     get(client, "returns", {"by": "security"} | NET | {"account_id": str(otsar.id)}, **header)
@@ -687,9 +701,9 @@ def test_the_warmer_survives_a_failure_and_stops_with_the_app(client: TestClient
 
 # ---- after a deploy ----
 
-# The home page's four, then costs, the one group's summary and returns, and each of the two
-# accounts' securities with and without their years.
-HOME_COUNTS = Counter(summary=2, allocation=1, returns=1 + 1 + 2 * 2, value_series=1, costs=1)
+# The home page's four, then costs, the one group's summary, returns and value series, and each of
+# the two accounts' securities with and without their years.
+HOME_COUNTS = Counter(summary=2, allocation=1, returns=1 + 1 + 2 * 2, value_series=1 + 1, costs=1)
 
 
 def start(app_ready: Callable[[TestClient], None] | None = None) -> None:
@@ -754,7 +768,9 @@ def test_after_a_deploy_the_app_warms_the_stale_figures_in_the_background_at_sta
     start(drop_two)
     cache.counts.clear()
     start()
-    assert cache.counts == Counter(returns=HOME_COUNTS["returns"], value_series=1)
+    assert cache.counts == Counter(
+        returns=HOME_COUNTS["returns"], value_series=HOME_COUNTS["value_series"]
+    )
 
 
 def test_what_to_warm_at_start(
