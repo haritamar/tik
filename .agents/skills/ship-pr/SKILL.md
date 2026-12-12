@@ -181,20 +181,40 @@ Closes #N"
 
 A batch PR has one `Closes #N` line per issue.
 
-CI doesn't run on a draft (old#179, old#217). Mark the PR ready once the review has nothing
-blocking and its fixes are pushed, then watch, as a background command (it exits when the
-checks finish, and that exit is the notification; meanwhile do other work):
+CI doesn't run on a draft (old#179, old#217): a push to one starts only a draft run, where
+`changes` is skipped and `ci-ok` fails. Mark the PR ready once the review has nothing blocking and
+its fixes are pushed, in three separate steps, never in the same command as the push: marked ready
+within seconds of it, GitHub can start a single run that still sees a draft, and no real one (#59).
 
 ```bash
-# only once GitHub has the pushed head, or the real run starts on the previous commit (old#247):
+# 1. GitHub has the pushed head (old#247: else the real run tests the previous commit), and that
+#    head's draft run is there (this prints "head is pushed", then the run's id):
 [ "$(gh pr view <number> --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] \
-  && gh pr ready <number>
-gh pr checks <number> --watch --interval 60
+  && echo "head is pushed" \
+  && gh run list --workflow ci --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId --jq '.[].databaseId'
+# 2. only once step 1 printed both:
+gh pr ready <number>
+# 3. the newest run on the head is a real one: its `changes` job isn't skipped
+gh run view "$(gh run list --workflow ci --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId --jq '.[].databaseId')" \
+  --json jobs --jq '.jobs[] | select(.name == "changes") | "\(.status) \(.conclusion)"'
 ```
 
-If the head commit shows only the draft run's failing `ci-ok` (the ready run tested an older
-commit), push an empty commit (`git commit --allow-empty -m "CI: run on the ready PR"`) to start
-a real run, then queue the merge again: an empty commit is the only change allowed after the review without showing it to the reviewer.
+A run normally appears within seconds, so look once, with no polling loop. If step 1 prints
+less, look once more on the next turn. Without "head is pushed", never mark the PR ready; when only
+the run's id is still missing, go on to step 2: step 3 catches a missing real run. (A PR that conflicts with `main` starts no runs at all: rebase it first, step 6.)
+
+Step 3 prints `queued`, `in_progress` or `completed success` for a real run. If it prints
+`completed skipped` (only the draft run is there) or nothing, look once more on the next turn; if
+that is still so, push an empty commit (`git commit --allow-empty -m "CI: run on the ready PR"`) to
+start a real run, look again, and queue the merge again if it was queued. An empty commit is the
+only change allowed after the review without showing it to the reviewer.
+
+Then watch, as a background command (it exits when the checks finish, and that exit is the
+notification; meanwhile do other work):
+
+```bash
+gh pr checks <number> --watch --interval 60
+```
 
 Every later push to the PR (a fix, the rebase in step 6) runs CI again. The check that counts
 is `ci-ok`: green only when the `changes` job ran and every other job passed or was skipped by
