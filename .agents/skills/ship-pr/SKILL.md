@@ -132,6 +132,7 @@ end. The maintainer answers questions with the `answer-questions` skill or `just
 ```bash
 git fetch -q origin
 git worktree add ../tik-<name> -b <name> origin/main
+[ ! -f AGENTS.local.md ] || cp AGENTS.local.md ../tik-<name>/   # gitignored, so a new worktree lacks it
 cd ../tik-<name>
 ```
 

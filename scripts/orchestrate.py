@@ -9,8 +9,9 @@
 `run` picks open issues labelled `ready` that are neither `in-progress` nor `needs-maintainer`,
 whose "Depends on" issues are closed and whose "Touches" don't overlap a claimed issue's (ship-pr,
 step 0). For each it claims the issue, creates the worktree ../tik-issue-N on branch issue-N from
-origin/main (or reuses it), and starts a Claude Code background session named issue-N there, which
-follows the ship-pr skill. At most --max-workers work at once; a worker whose ready PR waits for
+origin/main (or reuses it) with this checkout's AGENTS.local.md, if any, and starts a Claude Code
+background session named issue-N there, which follows the ship-pr skill. At most --max-workers
+work at once; a worker whose ready PR waits for
 CI frees its slot, up to MAX_WAITING more (old#582). `claude agents` lists them, `claude
 attach ID` opens one to watch or step in (Ctrl+Z leaves it running). They outlive this script: run
 it again and it picks up the ones it left (old#351). A worker that
@@ -54,6 +55,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -67,6 +69,7 @@ from urllib.parse import quote
 
 UTC = timezone.utc  # noqa: UP017 - `datetime.UTC` needs 3.11, and `python3` may be older
 REPO = Path(__file__).resolve().parents[1]
+LOCAL_RULES = "AGENTS.local.md"
 READY, CLAIMED, ASK, HOLD = "ready", "in-progress", "needs-maintainer", "on-hold"
 QUESTION_MARK, ANSWER_MARK = "<!-- tik-question -->", "<!-- tik-answer -->"
 FIX_MARK = "<!-- tik-fixer -->"  # the first line of a fixer's comment: an attempt was made
@@ -403,8 +406,9 @@ question in it. (The maintainer may attach and write to you; then follow what th
 The issue is already claimed for you on this branch.
 
 Take the issue to a merged PR with the ship-pr skill (.agents/skills/ship-pr/SKILL.md), following
-AGENTS.md: skip step 0's claim and step 1's worktree, do everything else, including the
-independent review and waiting for CI as a background command. Read the issue and its comments
+AGENTS.md (and {LOCAL_RULES}, if it is there): skip step 0's claim and step 1's worktree, do
+everything else, including the independent review and waiting for CI as a background command.
+Read the issue and its comments
 first, with `{SHOW} {issue.number}`:
 if a comment marked {ANSWER_MARK} answers an earlier question, act on it and record the
 decision in the plan.
@@ -566,6 +570,25 @@ def how_ended(session: Session | None) -> str:
 
 def worktree_of(number: int) -> Path:
     return (REPO.parent / f"tik-issue-{number}").resolve()
+
+
+def copy_local_rules(worktree: Path) -> None:
+    """Give the worktree this checkout's AGENTS.local.md: a person's own rules for their agents,
+    which git ignores, so a new worktree lacks them. Again on a reused one, to bring it up to
+    date, or to take away a copy of rules that are gone. Never where git wouldn't ignore it (an
+    old branch): the worker could commit it."""
+    rules, copy = REPO / LOCAL_RULES, worktree / LOCAL_RULES
+    if worktree.resolve() == REPO.resolve():  # run from that worktree: the same file
+        return
+    if not rules.is_file() and not copy.is_symlink() and not copy.exists():
+        return
+    ignored = subprocess.run(["git", "-C", str(worktree), "check-ignore", "-q", LOCAL_RULES])
+    if ignored.returncode:
+        say(f"{worktree.name}: git doesn't ignore {LOCAL_RULES} there, so it wasn't copied")
+        return
+    copy.unlink(missing_ok=True)  # it may be a link, which a copy would write through
+    if rules.is_file():
+        shutil.copyfile(rules, copy)
 
 
 def newest_by_issue(sessions: list[Session]) -> dict[int, Session]:
@@ -811,6 +834,7 @@ class Runner:
                 else ["-b", branch, str(worktree), "origin/main"]
             )
             subprocess.run([*git, "worktree", "add", "-q", *add], check=True)
+        copy_local_rules(worktree)
         return worktree, branch
 
     def say_released(self, number: int, why: str) -> None:

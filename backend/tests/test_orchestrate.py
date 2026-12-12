@@ -1476,6 +1476,52 @@ def test_prepare_worktree_creates_then_reuses(
     assert git(worktree, "branch", "--show-current") == "issue-12"
 
 
+def test_a_workers_worktree_gets_the_local_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    origin, checkout = tmp_path / "origin.git", tmp_path / "tik"
+    orc.subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    orc.subprocess.run(["git", "clone", "-q", str(origin), str(checkout)], check=True)
+    identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    git(checkout, *identity, "commit", "-q", "--allow-empty", "-m", "start")
+    git(checkout, "branch", "issue-13")  # from before the file was ignored
+    (checkout / ".gitignore").write_text("AGENTS.local.md\n")
+    git(checkout, "add", ".gitignore")
+    git(checkout, *identity, "commit", "-q", "-m", "ignore")
+    git(checkout, "push", "-q", "origin", "HEAD:main")
+    monkeypatch.setattr(orc, "REPO", checkout)
+    runner = runner_with(FakeGh([], {}))
+    one, rules = orc.Issue(12, "Issue 12", "", set()), checkout / "AGENTS.local.md"
+
+    worktree, _ = runner.prepare_worktree(one)
+    assert not (worktree / "AGENTS.local.md").exists()  # none here: none there
+
+    for text in ("Be kind.", "Be brief."):  # a reused worktree gets the current ones
+        rules.write_text(text)
+        runner.prepare_worktree(one)
+        assert (worktree / "AGENTS.local.md").read_text() == text
+    assert git(worktree, "status", "--porcelain") == ""
+
+    copy = worktree / "AGENTS.local.md"
+    copy.unlink()
+    copy.symlink_to(rules)  # a link is replaced, never written through
+    runner.prepare_worktree(one)
+    assert not copy.is_symlink() and copy.read_text() == rules.read_text() == "Be brief."
+
+    old, _ = runner.prepare_worktree(orc.Issue(13, "Issue 13", "", set()))
+    assert not (old / "AGENTS.local.md").exists()
+    assert "git doesn't ignore AGENTS.local.md there" in capsys.readouterr().out
+
+    with monkeypatch.context() as patch:  # run from that worktree: its own file stays
+        patch.setattr(orc, "REPO", worktree)
+        orc.copy_local_rules(worktree)
+    assert copy.read_text() == "Be brief."
+
+    rules.unlink()
+    runner.prepare_worktree(one)
+    assert not copy.exists()  # gone here: gone there
+
+
 def test_a_worker_that_asked_has_its_open_claim_released() -> None:
     gh = FakeGh([raw(7, "needs-maintainer", "ready")], {7: [claim(1), {"id": 2, "body": BLOCK}]})
     runner = runner_with(gh)
