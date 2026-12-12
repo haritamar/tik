@@ -1283,6 +1283,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
     # What `uvicorn.run` does for workers, kept here to learn how they ended: the port opens before
     # any process has started the app, and a start that failed (`serve_app`, the lifespan's
     # checks) stops them all; then `tik serve` fails too, rather than ending as if stopped.
+    # `Multiprocess` and its `processes` aren't a documented API:
+    # test_serve_fails_with_uvicorns_own_supervisor runs the real ones.
     config = uvicorn.Config(
         "tik.cli:serve_app",
         factory=True,
