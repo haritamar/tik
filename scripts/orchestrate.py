@@ -10,7 +10,8 @@
 whose "Depends on" issues are closed and whose "Touches" don't overlap a claimed issue's (ship-pr,
 step 0). For each it claims the issue, creates the worktree ../tik-issue-N on branch issue-N from
 origin/main (or reuses it) with this checkout's AGENTS.local.md, if any, and starts a Claude Code
-background session named issue-N there, which follows the ship-pr skill. At most --max-workers work at once; a worker whose ready PR waits for
+background session named issue-N there, which follows the ship-pr skill. At most --max-workers
+work at once; a worker whose ready PR waits for
 CI frees its slot, up to MAX_WAITING more (old#582). `claude agents` lists them, `claude
 attach ID` opens one to watch or step in (Ctrl+Z leaves it running). They outlive this script: run
 it again and it picks up the ones it left (old#351). A worker that
@@ -406,7 +407,8 @@ The issue is already claimed for you on this branch.
 
 Take the issue to a merged PR with the ship-pr skill (.agents/skills/ship-pr/SKILL.md), following
 AGENTS.md (and {LOCAL_RULES}, if it is there): skip step 0's claim and step 1's worktree, do
-everything else, including the independent review and waiting for CI as a background command. Read the issue and its comments
+everything else, including the independent review and waiting for CI as a background command.
+Read the issue and its comments
 first, with `{SHOW} {issue.number}`:
 if a comment marked {ANSWER_MARK} answers an earlier question, act on it and record the
 decision in the plan.
