@@ -25,6 +25,7 @@ from tik.db.enums import (
     CurrencySource,
     FxSource,
     Institution,
+    PriceSource,
     PriceUnit,
     ReportKind,
     SecurityKind,
@@ -37,6 +38,7 @@ from tik.db.models import (
     HoldingsSnapshot,
     Import,
     Portfolio,
+    Price,
     Security,
     SecurityClaim,
     SecurityClaimSource,
@@ -55,6 +57,7 @@ from tik.ingest.merge_securities import MergeConflictError, merge_security
 from tik.ingest.rebuild import rebuild
 from tik.ingest.staging import ImportError_, ImportService, Preview, PreviewChangedError
 from tik.marketdata.edit import set_manual_price
+from tik.marketdata.refresh import RefreshReport, drop_other_funds_rows
 from tik.reconcile.health import account_health
 
 ISIN, OTHER_ISIN = "IL0011111111", "IL0022222222"
@@ -372,6 +375,23 @@ def test_a_shared_assumed_currency_gets_its_source_from_any_report(
     # Only the source changed.
     [old], [new] = before, desk.facts()
     assert new == (*old[:6], CurrencySource.REPORT, old[7])
+
+
+def test_a_refresh_drops_another_funds_prices_once_any_report_states_the_currency(
+    desk: Desk,
+) -> None:
+    in_dollars = replace(BY_NUMBER, currency="USD")
+    desk.load(desk.first, replace(in_dollars, currency_stated=False))
+    fund = desk.number()
+    desk.session.add(Price(security_id=fund.id, date=DAY, source=PriceSource.FUNDER,
+                           close=D("101.25"), currency="ILS", unit=PriceUnit.AGOROT))  # fmt: skip
+    desk.session.commit()
+    from_funder = select(Price.security_id).where(Price.source == PriceSource.FUNDER)
+    drop_other_funds_rows(desk.session, RefreshReport())
+    assert len(desk.session.scalars(from_funder).all()) == 1  # only assumed: they wait
+    desk.load(desk.second, in_dollars)
+    drop_other_funds_rows(desk.session, RefreshReport())
+    assert desk.session.scalars(from_funder).all() == []
 
 
 def test_a_shared_symbol_keeps_its_assumed_currency_unsourced(desk: Desk) -> None:
