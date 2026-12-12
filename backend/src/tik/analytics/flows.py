@@ -149,7 +149,7 @@ class AccountData:
     # statements don't count.
     early: Early | None = None
     early_note: Note | None = None
-    # That estimated prices make up much of its value on some days (`known.estimated_prices`).
+    # That rough price estimates make up much of its value on some days (`known.estimated_prices`).
     estimated_note: Note | None = None
     _moves: list[Movement] | None = field(default=None, init=False, repr=False, compare=False)
 

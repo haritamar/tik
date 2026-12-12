@@ -973,3 +973,21 @@ def test_a_price_held_from_a_cost_counts_however_short_the_time(session: Session
 def test_a_money_market_fund_may_have_a_gap_of_two_months(session: Session) -> None:
     prices = {DEC_31: "100", d(28, 2): "101"}  # 59 days
     assert held_at(session, prices, d(28, 2), SecurityKind.MONEY_MARKET) is None
+
+
+def test_a_money_market_fund_over_a_longer_gap_is_warned_about(session: Session) -> None:
+    prices = {DEC_31: "100", d(1, 3): "101"}  # a day over two calendar months
+    said = held_at(session, prices, d(1, 3), SecurityKind.MONEY_MARKET)
+    assert said == {"start": "2025-01-11", "end": "2025-02-28"}
+
+
+def test_a_trade_inside_a_long_gap_splits_it_into_short_ones(session: Session) -> None:
+    w = World(session)
+    x = w.security("1100001", {DEC_31: "100", d(15, 3): "102"})  # 74 days apart
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(JAN_1, d(15, 3)))
+    w.row(rows, d(5, 2), T.BUY, "-101", x, "1").price = D(101)
+    w.holdings(bank, d(15, 3), {x: "11"})
+    session.flush()
+    [found] = w.settled(d(15, 3))
+    assert found.estimated_note is None
