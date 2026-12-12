@@ -99,7 +99,7 @@ class Market:
     _recording: bool = True
     # Each account's history from before its transactions, worked out once (analytics/early.py).
     early: dict[object, object] = field(default_factory=dict)
-    # Each account's days on which estimated prices make up much of its value (known.py), the same.
+    # Each account's days on which rough estimates make up much of its value (known.py), the same.
     estimated_shares: dict[object, object] = field(default_factory=dict)
     _cuts: dict[int, Cut] | None = None  # the accounts' early reports (reconcile/early_reports.py)
     _doubtful: set[int] | None = None  # securities whose currency an admin is asked about (old#335)
@@ -178,17 +178,18 @@ class Market:
             )
         return self._prices[security_id]
 
-    def covered(self, security_id: int, first: date, last: date) -> bool:
-        """Whether the security has a recent close on every day from `first` to `last`, so no
-        value of it those days is estimated (`PriceTable.covered`)."""
-        return self._table(security_id).covered(first, last)
+    def never_rough(self, security_id: int, first: date, last: date) -> bool:
+        """Whether the security's prices are close enough together that no value of it from
+        `first` to `last` is a rough estimate (`PriceTable.never_rough`)."""
+        return self._table(security_id).never_rough(first, last)
 
-    def estimated(self, security_id: int, day: date) -> bool:
-        """Whether the security's price on `day` is an estimate (between two prices, or held
-        from a cost or a later price), one worth saying: a money-market fund's short gap isn't."""
+    def rough(self, security_id: int, day: date) -> bool:
+        """Whether the security's price on `day` is a rough estimate (`PriceQuote.rough`: held
+        from a cost or a later price, or between two prices far apart). A money-market fund's
+        gap may be a little longer (`_small_money_market_gap`)."""
         quote = self.quote(security_id, day)
         kind = self._described[security_id].kind
-        return quote.estimated and not _small_money_market_gap(kind, quote)
+        return quote.rough and not _small_money_market_gap(kind, quote)
 
     def quote(self, security_id: int, day: date) -> PriceQuote:
         table = self._table(security_id)

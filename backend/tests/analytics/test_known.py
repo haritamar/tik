@@ -907,3 +907,69 @@ def test_estimated_prices_over_a_fifth_of_the_value_are_said_with_their_period(
     # up to the day before Y's next price.
     assert note.params == {"account": "Bank", "start": "2025-03-09", "end": "2025-04-29"}
     assert "from 09/03/2025 to 29/04/2025" in note
+
+
+def held_at(session: Session, prices: dict[date, str], end: date,
+            kind: SecurityKind = SecurityKind.ETF) -> dict[str, Any] | None:  # fmt: skip
+    """The period `estimated_prices_large` names for an account that has held one fund, with these
+    prices, since before 01/01; None without the warning."""
+    w = World(session)
+    x = w.security("1100001", prices)
+    x.kind = kind
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    w.file(bank, period=(JAN_1, end))
+    w.holdings(bank, end, {x: "10"})
+    [found] = w.settled(end)
+    note = found.estimated_note
+    return None if note is None else {k: v for k, v in note.params.items() if k != "account"}
+
+
+DEC_31 = d(31, 12, 2024)
+
+
+def test_estimates_between_monthly_prices_are_not_warned_about(session: Session) -> None:
+    ends = [JAN_1 + timedelta(days=n) for n in range(-1, 365)]
+    prices = {day: "100" for day in ends if (day + timedelta(days=1)).day == 1}
+    assert held_at(session, prices, d(31, 12)) is None
+
+
+@pytest.mark.parametrize(
+    ("gap", "said"),
+    [
+        (45, None),
+        # A price stands in for the 10 days after it; the estimate runs to the day before the next.
+        (46, {"start": "2025-01-11", "end": "2025-02-14"}),
+    ],
+)
+def test_an_estimate_counts_over_a_gap_of_more_than_a_month_and_a_half(
+    session: Session, gap: int, said: dict[str, str] | None
+) -> None:
+    assert held_at(session, {DEC_31: "100", DEC_31 + timedelta(days=gap): "110"}, d(28, 2)) == said
+
+
+def test_only_the_long_gap_is_named_among_short_ones(session: Session) -> None:
+    prices = {DEC_31: "100", d(31, 1): "101", d(28, 2): "102", d(31, 5): "105", d(30, 6): "106"}
+    assert held_at(session, prices, d(30, 6)) == {"start": "2025-03-11", "end": "2025-05-30"}
+
+
+def test_a_price_held_back_counts_however_short_the_time(session: Session) -> None:
+    prices = {d(12, 1): "100", d(10, 2): "101"}
+    assert held_at(session, prices, d(10, 2)) == {"start": "2024-12-31", "end": "2025-01-11"}
+
+
+def test_a_price_held_from_a_cost_counts_however_short_the_time(session: Session) -> None:
+    w = World(session)
+    x = w.security("1100001", {d(20, 3): "101", d(31, 3): "102"})
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(JAN_1, d(31, 3)))
+    w.row(rows, d(10, 3), T.BUY, "-1000", x, "10")  # no price: its cost is 100 a unit
+    [found] = w.settled(d(31, 3))
+    assert found.estimated_note is not None
+    assert found.estimated_note.params == {
+        "account": "Bank", "start": "2025-03-10", "end": "2025-03-19",
+    }  # fmt: skip
+
+
+def test_a_money_market_fund_may_have_a_gap_of_two_months(session: Session) -> None:
+    prices = {DEC_31: "100", d(28, 2): "101"}  # 59 days
+    assert held_at(session, prices, d(28, 2), SecurityKind.MONEY_MARKET) is None

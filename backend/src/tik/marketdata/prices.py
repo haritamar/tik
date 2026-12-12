@@ -157,6 +157,10 @@ MAX_STALE_DAYS = 10
 # two known prices at most this many calendar months apart is off by hundredths of a percent: no
 # caveat (decided with the maintainer, 21/11/2026). A longer gap keeps it.
 MONEY_MARKET_GAP_MONTHS = 2
+# An estimate between two prices at most this many days apart (a fund priced by its monthly
+# statements) is close enough; over a longer gap it is rough, and counts towards the warning about
+# an account's estimated prices (decided with the maintainer, 11/12/2026).
+SHORT_GAP_DAYS = 45
 TRADE_WINDOW_DAYS = 7  # a trade's price stands in for about 5 business days around it
 
 
@@ -194,6 +198,15 @@ class PriceQuote:
         """Estimated rather than read (between two prices, or held from a cost or a later
         price): the days Data suggests a price file for."""
         return self.interpolated or self.held is not None
+
+    @property
+    def rough(self) -> bool:
+        """An estimate that may be far off: held from a cost or a later price, or between two
+        prices more than SHORT_GAP_DAYS apart."""
+        if self.estimated_between is None:
+            return self.held is not None
+        lo, hi = self.estimated_between
+        return hi - lo > timedelta(days=SHORT_GAP_DAYS)
 
     @property
     def approximate(self) -> bool:
@@ -313,17 +326,19 @@ class PriceTable:
         held = "cost" if p.cost else "first_price"
         return PriceQuote(self._carried(p, day), p.currency, p.day, p.source, held=held)
 
-    def covered(self, first: date, last: date) -> bool:
-        """Whether every day from `first` to `last` has a close, report or manual price at most
-        MAX_STALE_DAYS before it: then no day of them is estimated or approximate."""
+    def never_rough(self, first: date, last: date) -> bool:
+        """Whether the closes, report and manual prices alone show that no day from `first` to
+        `last` has a rough estimate (`PriceQuote.rough`): one on or before `first`, and none more
+        than SHORT_GAP_DAYS after the one before it. Computes no estimate; False only means that
+        the days have to be looked at (trades may fill a gap)."""
         i = bisect.bisect_right(self.days, first)
-        if not i or first - self.days[i - 1] > timedelta(days=MAX_STALE_DAYS):
+        if not i:
             return False
         previous = self.days[i - 1]
         for current in self.days[i:]:
-            if current > last:
+            if last - previous <= timedelta(days=MAX_STALE_DAYS):
                 break
-            if current - previous > timedelta(days=MAX_STALE_DAYS + 1):
+            if current - previous > timedelta(days=SHORT_GAP_DAYS):
                 return False
             previous = current
         return last - previous <= timedelta(days=MAX_STALE_DAYS)
