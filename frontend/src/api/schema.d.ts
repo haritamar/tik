@@ -2433,6 +2433,11 @@ export interface components {
        * @description for a last known price or rate, a `cost` or a `first_price`: the day it is from (never stored: a newer one replaces it by itself)
        */
       as_of: string | null;
+      /**
+       * In Value
+       * @description whether the value at the response's end rests on it: used that day, or by the value an outdated account is counted at (`outdated`)
+       */
+      in_value: boolean;
     };
     /** ArrivalIn */
     ArrivalIn: {

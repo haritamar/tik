@@ -71,7 +71,6 @@ function NetWorthCard({
       </Text>
       <ValueNotice
         entries={summary.approximate_values}
-        end={summary.end}
         without={summary.left_out.map((id) => ({ id, name: names.get(id) ?? String(id) }))}
         outdated={summary.outdated}
         accounts={accounts}

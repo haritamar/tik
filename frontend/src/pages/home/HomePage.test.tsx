@@ -393,6 +393,7 @@ describe("Home", () => {
               last: SUMMARY.end,
               security_id: 10,
               as_of: "2026-11-04",
+              in_value: true,
             },
             {
               what: "rate" as const,
@@ -403,9 +404,10 @@ describe("Home", () => {
               last: SUMMARY.end,
               security_id: null,
               as_of: "2026-11-02",
+              in_value: true,
             },
             {
-              // An earlier day's: not what the total rests on.
+              // Used elsewhere in the history: not what the total rests on.
               what: "price" as const,
               name: "Old Fund (7)",
               kind: "last_price" as const,
@@ -414,6 +416,7 @@ describe("Home", () => {
               last: "2026-03-02",
               security_id: 11,
               as_of: "2026-02-20",
+              in_value: false,
             },
           ],
         },
@@ -456,6 +459,7 @@ describe("Home", () => {
               last: "2024-08-30",
               security_id: null,
               as_of: null,
+              in_value: false,
             },
           ],
         },

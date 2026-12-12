@@ -81,12 +81,12 @@ type Line = { kind: LineKind; asOf: string; entries: ApproximateEntry[] };
 
 const isLineKind = (kind: ApproximateEntry["kind"]): kind is LineKind => kind in LINE_KEYS;
 
-/** What `days` rest on: one line for the entries of a kind that share a day; the oldest first. */
-function linesOf(entries: readonly ApproximateEntry[], days: ReadonlySet<string>): Line[] {
+/** What the value rests on: one line for the entries of a kind that share a day; the oldest first. */
+function linesOf(entries: readonly ApproximateEntry[]): Line[] {
   const lines: Line[] = [];
   for (const e of entries) {
     const { kind } = e;
-    if (!isLineKind(kind) || e.as_of == null || !days.has(e.last)) continue;
+    if (!isLineKind(kind) || e.as_of == null || !e.in_value) continue;
     const asOf = e.as_of;
     const line = lines.find((l) => l.kind === kind && l.asOf === asOf);
     if (line) line.entries.push(e);
@@ -122,7 +122,8 @@ function LineText({ line, expanded }: { line: Line; expanded: boolean }) {
  * the date always shown: the last known price of each security (named, linking to its details,
  * the securities that share a day on one line), what was paid for it or its first price when
  * nothing priced it before, and the last known exchange rate of each currency, used on the
- * page's end day (or the day an outdated account is counted at); and the accounts the total can't count ("Without
+ * page's end day (or by the value an outdated account is counted at: the server says which,
+ * `in_value`); and the accounts the total can't count ("Without
  * NAME") or counts at their last known value (each with its date and why), and the securities
  * whose currency is being checked: those always show.
  * At most three lines of old prices show, the oldest day first (so the
@@ -131,14 +132,12 @@ function LineText({ line, expanded }: { line: Line; expanded: boolean }) {
  */
 export function ValueNotice({
   entries,
-  end,
   without = [],
   outdated = [],
   accounts = [],
 }: {
+  /** What the page estimated: only what its value rests on (`in_value`) is said here. */
   entries: readonly ApproximateEntry[];
-  /** The day the number is for: only what that day rests on is said here. */
-  end: string;
   /** The accounts the total can't count. */
   without?: readonly { id: number; name: string }[];
   /** The accounts counted at their last known value. */
@@ -148,10 +147,8 @@ export function ValueNotice({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  // An outdated account counts at an earlier day's value: what that day rests on counts too.
-  const days = new Set([end, ...outdated.map((o) => o.as_of)]);
-  const lines = linesOf(entries, days);
-  const checked = entries.filter((e) => e.kind === "currency_checked" && days.has(e.last));
+  const lines = linesOf(entries);
+  const checked = entries.filter((e) => e.kind === "currency_checked" && e.in_value);
   if (lines.length === 0 && checked.length === 0 && without.length === 0 && outdated.length === 0)
     return null;
   const shown = lines.slice(0, VISIBLE_LINES);

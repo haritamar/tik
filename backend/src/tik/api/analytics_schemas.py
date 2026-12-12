@@ -165,6 +165,10 @@ class ApproximateOut(BaseModel):
         description="for a last known price or rate, a `cost` or a `first_price`: the day it is "
         "from (never stored: a newer one replaces it by itself)"
     )
+    in_value: bool = Field(
+        description="whether the value at the response's end rests on it: used that day, or by the "
+        "value an outdated account is counted at (`outdated`)"
+    )
 
 
 class SummaryOut(BaseModel):

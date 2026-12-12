@@ -757,7 +757,6 @@ function AllocationContent() {
       </Group>
       <ValueNotice
         entries={data.approximate}
-        end={data.day}
         without={data.left_out.map((id) => ({
           id,
           name: byId.get(id)?.display_name ?? String(id),

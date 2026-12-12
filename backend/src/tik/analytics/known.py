@@ -18,6 +18,7 @@ a loss, and money moved to another account isn't counted twice or lost."""
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -39,7 +40,7 @@ from tik.analytics.flows import (
     scope_flows,
     transaction_flows,
 )
-from tik.analytics.market import Market, MarketError
+from tik.analytics.market import ApproximateKey, Market, MarketError
 from tik.db.enums import CashModel, TransactionType
 from tik.db.models import Account, Transaction
 from tik.notes import Note, note_of
@@ -72,6 +73,8 @@ class Outdated:
     reason: Note
     # Counted up to the end, but without a holdings report that doesn't fit its other data.
     without_report: bool
+    # The approximate prices and rates `value` was made of: that day's, and the later moves'.
+    rests_on: frozenset[ApproximateKey] = frozenset()
 
 
 # ---- What is known of an account
@@ -600,10 +603,18 @@ def outdated(d: AccountData, market: Market, end: date, currency: str) -> Outdat
     without_report = not cut and any(day <= end for day in d.ignored)
     if not cut and not without_report:
         return None
-    found = since(d, market, end, currency)
+    with market.recorded_apart() as rests_on:
+        found = since(d, market, end, currency)
     if found.emptied:
         return None
-    return Outdated(d.account.id, last, found.value(end), d.reason, without_report)
+    return Outdated(
+        d.account.id, last, found.value(end), d.reason, without_report, frozenset(rests_on)
+    )
+
+
+def values_rest_on(stale: Iterable[Outdated]) -> set[ApproximateKey]:
+    """The approximate prices and rates that these accounts' values were made of."""
+    return {key for o in stale for key in o.rests_on}
 
 
 def late_history(d: AccountData) -> Note | None:
