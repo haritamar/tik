@@ -1,5 +1,8 @@
 import json
 import os
+import signal
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -152,6 +155,33 @@ def test_serve_fails_when_a_worker_failed_to_start(
     hosted_workers.exitcodes = (STARTUP_FAILURE, None)
     assert main(["serve", "--dist", str(tmp_path), "--no-open"]) == STARTUP_FAILURE
     assert "couldn't start" in capsys.readouterr().out
+
+
+def test_serve_fails_with_uvicorns_own_supervisor(tmp_path: Path) -> None:
+    """The same with nothing of uvicorn's replaced: `tik serve` reads parts of its supervisor that
+    aren't a documented API, so an update that changed them must fail here, not at a hosted start.
+    In a process of its own: the supervisor takes over the signal handlers."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TIK_")}
+    # Hosted, but with no sign-in settings: the app refuses to be made in each worker.
+    env |= {"TIK_TASK_JOB": "tik-task", "TIK_AUTH": "google", "TIK_DATA_DIR": str(tmp_path)}
+    run = "import sys; from tik.cli import main; sys.exit(main(sys.argv[1:]))"
+    serve = ["serve", "--dist", str(tmp_path), "--no-open", "--workers", "2", "--port", "0"]
+    with subprocess.Popen(
+        [sys.executable, "-c", run, *serve],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    ) as process:
+        try:
+            out, _ = process.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)  # its workers too: they hold the pipe open
+            raise
+    assert process.returncode == STARTUP_FAILURE, out
+    assert "the app couldn't start (ConfigError)" in out  # a worker's log: the factory failed
+    assert "the app couldn't start" in out.splitlines(), out  # `tik serve` read its exit code
 
 
 def test_a_worker_whose_app_cant_be_made_fails_its_start(
