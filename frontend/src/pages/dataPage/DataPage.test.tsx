@@ -97,6 +97,7 @@ function security(id: number, name: string): Security {
     last_price_currency: null,
     abroad_prices: null,
     checked: [],
+    overruled_currencies: [],
   };
 }
 

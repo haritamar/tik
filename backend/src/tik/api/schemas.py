@@ -384,6 +384,10 @@ class SecurityOut(Out):
         description="what this portfolio's own reports say otherwise, waiting for an admin; what "
         "tik uses meanwhile is in the fields above"
     )
+    overruled_currencies: list[str] = Field(
+        description="the currencies this portfolio's own reports state where an admin decided on "
+        "the one in `currency`; empty once they agree"
+    )
 
 
 class SecurityPatch(In):

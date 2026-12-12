@@ -275,6 +275,38 @@ def test_what_a_report_says_of_a_shared_security_is_the_admins_question(
         assert s.get_one(Security, fund_id).currency == "ILS" and s.get(Security, twin_id) is None
 
 
+def test_a_currency_the_admin_kept_shows_only_where_the_report_stated_another(
+    client: TestClient, fake: FakeGoogle
+) -> None:
+    with db(client).sessions() as session:
+        b = Book(session)
+        fund = b.security("5555555", {})
+        b.add(b.account, fund, date(2025, 1, 10), TransactionType.BUY, "10", "-1000")
+        theirs = Portfolio(name="Theirs")
+        session.add(theirs)
+        session.flush()
+        claim = _asked(session, b, theirs, fund, ClaimField.CURRENCY, "USD")
+        session.commit()
+        first, second = b.portfolio.id, theirs.id
+    as_admin(client, fake, BOSS)
+    url = f"/api/admin/security-questions/{claim}"
+    body = {"answer": "keep", "stored": "ILS", "merges_with": None}
+    assert client.post(url, json=body).status_code == 204
+    client.post("/api/auth/logout")
+    as_admin(client, fake, EMAIL)
+    with db(client).sessions() as s:
+        uid = s.scalars(select(User.id).where(User.email == EMAIL)).one()
+        s.add(Membership(user_id=uid, portfolio_id=second, role=Role.VIEW))
+        s.commit()
+
+    def listed(portfolio: int) -> tuple[str, list[str], list[object]]:
+        [fund] = client.get("/api/securities", headers={"X-Tik-Portfolio": str(portfolio)}).json()
+        return fund["currency"], fund["overruled_currencies"], fund["checked"]
+
+    assert listed(second) == ("ILS", ["USD"], [])
+    assert listed(first) == ("ILS", [], [])
+
+
 def test_a_merge_an_account_contradicts_answers_merge_conflict(
     client: TestClient, fake: FakeGoogle
 ) -> None:

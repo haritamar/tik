@@ -346,6 +346,7 @@ function PriceForm({ security, currency }: { security: Security; currency: strin
 /** The security's ticker and latest price; a manager can change the ticker or enter a price. */
 export function SecurityEdits({ securityId }: { securityId: number }) {
   const { t } = useTranslation();
+  const { language } = useLanguage();
   const { canManage } = usePortfolioScope();
   const notAdmin = useNotAdmin(); // securities are shared: only the administrator edits them
   const canEdit = canManage && !notAdmin;
@@ -442,6 +443,16 @@ export function SecurityEdits({ securityId }: { securityId: number }) {
             )}
           </Note>
         ))}
+        {security.currency !== null && security.overruled_currencies.length > 0 && (
+          <Text fz={13} c={token("muted")}>
+            {t("security.overruledCurrency", {
+              reported: new Intl.ListFormat(language, { type: "conjunction" }).format(
+                security.overruled_currencies,
+              ),
+              stored: security.currency,
+            })}
+          </Text>
+        )}
         {security.abroad_prices && (
           <Text fz={13} c={token("muted")}>
             {t("security.abroadPrices", {
