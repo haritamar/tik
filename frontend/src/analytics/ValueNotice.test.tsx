@@ -139,6 +139,44 @@ describe("ValueNotice", () => {
     });
   });
 
+  it("names a cost and a first price held back on the end day, like an old price", () => {
+    const cost: ApproximateEntry = {
+      ...price,
+      name: "New Fund (7)",
+      kind: "cost",
+      security_id: 7,
+      as_of: "2025-11-02",
+    };
+    const first: ApproximateEntry = { ...cost, name: "Old Fund (8)", kind: "first_price" };
+    const entries = [
+      { ...first, security_id: 8, as_of: "2026-12-01" },
+      price,
+      cost,
+      { ...cost, name: "Other Fund (9)", security_id: 9, as_of: "2025-11-03", last: "2026-01-05" },
+    ];
+    const { container, unmount } = renderWithProviders(
+      <ValueNotice entries={entries} end="2026-11-15" />,
+    );
+    const said = (root: HTMLElement) =>
+      [...root.querySelectorAll("[data-fb='last-known']")].map((l) => l.textContent);
+    expect(said(container)).toEqual([
+      "The value of New Fund is estimated from what was paid on 02/11/2025.",
+      "The last known price of World ETF is from 04/11/2026.",
+      "The value of Old Fund is estimated from its first known price, of 01/12/2026.",
+    ]);
+    expect(screen.getByRole("button", { name: "New Fund" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Update prices on Data" })).toBeInTheDocument();
+    unmount();
+    // The day an outdated account is counted at is what the total rests on too.
+    const outdated = [{ ...OUTDATED, as_of: "2026-01-05" }];
+    const later = renderWithProviders(
+      <ValueNotice entries={entries} end="2026-11-16" outdated={outdated} />,
+    );
+    expect(said(later.container)).toEqual([
+      "The value of Other Fund is estimated from what was paid on 03/11/2025.",
+    ]);
+  });
+
   it("opens the security's details from its name", async () => {
     renderWithProviders(<ValueNotice entries={[price]} end="2026-11-15" />);
     fireEvent.click(screen.getByRole("button", { name: "World ETF" }));

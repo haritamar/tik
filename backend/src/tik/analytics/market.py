@@ -47,6 +47,8 @@ class ApproximateValue:
 
 
 LAST_KNOWN_KINDS = ("last_price", "last_rate")
+# A price held for want of one before the day (`PriceQuote.held`): a cost, or a later first price.
+HELD_KINDS = ("cost", "first_price")
 LAST_KNOWN_MARK = "(last known "  # in the per-day label of a last known price or rate
 
 

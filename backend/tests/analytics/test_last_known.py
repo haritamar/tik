@@ -190,6 +190,66 @@ def test_the_report_command_says_so(session: Session, capsys: pytest.CaptureFixt
     assert "Allocation on 08/10/2025, total 1,170.00 ILS" in out
 
 
+def test_a_cost_on_the_end_day_is_named_like_an_old_price(
+    session: Session, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Y, bought for 5,000 without a price and never priced, counts at what was paid: the report
+    says so beside the total (#52). X's cost, used only before its first price, isn't named."""
+    from tik.cli import main
+
+    end = date(2026, 3, 1)
+    book = Book(session)
+    x = book.security("1100001", {date(2025, 6, 2): D(100), end: D(120)})
+    y = book.security("1100002", {})
+    for sec, amount in ((x, "-1000"), (y, "-5000")):
+        book.add(book.account, sec, date(2025, 3, 2), TransactionType.BUY, "100", amount)
+        session.flush()
+    market = Market(session, book.portfolio.id)
+    value_series(book.loaded(), market, date(2025, 3, 2), end, Freq.MONTH)  # X's cost is used
+    report = portfolio_report(session, market, book.portfolio, end, "ILS", View.NET)
+    assert report.total is not None and report.total.value == D("17000.00")
+    assert {v.security_id for v in market.approximate_values() if v.kind == "cost"} == {x.id, y.id}
+    assert [(v.kind, v.security_id, v.as_of, v.last) for v in report.last_known] == [
+        ("cost", y.id, date(2025, 3, 2), end)
+    ]
+    session.commit()
+    assert main(["report", "--portfolio", "Portfolio", "--end", "01/03/2026", "--costs"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    said = "price of S1100002 (1100002): estimated from what was paid on 02/03/2025"
+    assert out.count(said) == 1
+    assert not any(line.startswith("price of S1100001") for line in out)
+
+
+def test_a_first_price_held_back_on_the_end_day_is_named(session: Session) -> None:
+    """X arrived without a price and is first priced after the report's end."""
+    book = Book(session)
+    x = book.security("1100001", {date(2025, 6, 2): D(100)})
+    book.add(book.account, x, date(2025, 3, 2), TransactionType.SECURITY_TRANSFER_IN, "10", "0")
+    market = Market(session, book.portfolio.id)
+    report = portfolio_report(session, market, book.portfolio, date(2025, 4, 1), "ILS", View.NET)
+    assert report.total is not None and report.total.value == D("1000.00")
+    assert [(v.kind, v.security_id) for v in report.last_known] == [("first_price", x.id)]
+    said = "price of S1100001 (1100001): estimated from its first known price, of 02/06/2025"
+    assert said in format_report(report)
+
+
+def test_a_cost_on_an_outdated_accounts_day_is_named(session: Session) -> None:
+    """Bank is counted at its value of 02/03/2025, where X counts at what was paid: the total
+    rests on that cost, though the day isn't the report's end."""
+    book = Book(session)
+    day = date(2025, 3, 2)
+    x, y = book.security("1100001", {}), book.security("1100002", {})
+    book.add(book.account, x, day, TransactionType.BUY, "10", "-1000")
+    book.add(book.account, y, date(2025, 3, 3), TransactionType.SECURITY_TRANSFER_IN, "1", "0")
+    market = Market(session, book.portfolio.id)
+    report = portfolio_report(session, market, book.portfolio, OLD_ENDS[1], "ILS", View.NET)
+    stale = report.lines[0].outdated
+    assert stale is not None and report.total is not None and report.total.value == D("1000.00")
+    assert [(v.kind, v.security_id, v.last) for v in report.last_known] == [
+        ("cost", x.id, stale.as_of)
+    ]
+
+
 def _two_accounts(session: Session) -> tuple[Book, Security, Security, Security]:
     """ "Bank" fails (it holds Y, which arrived with neither a price nor a cost, so nothing
     estimates it: old#444) after using Z's and W's old prices; "Other" is counted, with X's and W's

@@ -43,6 +43,7 @@ from tik.analytics.known import (
     without_history,
 )
 from tik.analytics.market import (
+    HELD_KINDS,
     LAST_KNOWN_KINDS,
     LAST_KNOWN_MARK,
     ApproximateValue,
@@ -93,7 +94,8 @@ class PortfolioReport:
     # The accounts in the total, as far as each is known (analytics/known.py).
     settled: list[AccountData] = field(default_factory=list, repr=False)
     approximate: set[str] = field(default_factory=set)
-    # Each last known price or rate used (never cut from the report, unlike `approximate`).
+    # Each last known price or rate used, and each cost or first price held back that the values
+    # rest on (never cut from the report, unlike `approximate`).
     last_known: list[ApproximateValue] = field(default_factory=list)
 
 
@@ -359,21 +361,31 @@ def portfolio_report(
         report.total = total(name, complete, None)
         report.total.group = group
     report.approximate = set(market.approximate)
-    report.last_known = last_known_values(market)
+    report.last_known = last_known_values(market, report)
     return report
 
 
 MAX_LISTED = 10  # approximate values named in the report
 
 
-def last_known_values(market: Market) -> list[ApproximateValue]:
+def last_known_values(market: Market, report: PortfolioReport) -> list[ApproximateValue]:
     """The last known prices and rates the numbers rest on, one per security or currency and
-    day they are from."""
-    return [v for v in market.approximate_values() if v.kind in LAST_KNOWN_KINDS]
+    day they are from; and the costs and first prices held back (old#444) that the values rest on:
+    those used on the report's end, or on the day an outdated account is counted at. One used
+    only earlier in the history stays with the other approximate values."""
+    days = {report.end} | {line.outdated.as_of for line in report.lines if line.outdated}
+    return [
+        v
+        for v in market.approximate_values()
+        if v.kind in LAST_KNOWN_KINDS or (v.kind in HELD_KINDS and v.last in days)
+    ]
 
 
 def _last_known_line(v: ApproximateValue) -> str:
     assert v.as_of is not None
+    if v.kind in HELD_KINDS:
+        said = "what was paid on" if v.kind == "cost" else "its first known price, of"
+        return f"price of {v.name}: estimated from {said} {v.as_of:%d/%m/%Y}"
     what = f"price of {v.name}" if v.what == "price" else f"{v.name} exchange rate"
     return f"last known {what}: from {v.as_of:%d/%m/%Y}"
 

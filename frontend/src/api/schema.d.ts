@@ -2402,12 +2402,12 @@ export interface components {
       last: string;
       /**
        * Security Id
-       * @description for a last known price, or a currency that is checked: the security (to link to its details)
+       * @description for a last known price, a `cost` or `first_price`, or a currency that is checked: the security (to link to its details)
        */
       security_id: number | null;
       /**
        * As Of
-       * @description for a last known price or rate: the day it is from (never stored: a newer one replaces it by itself)
+       * @description for a last known price or rate, a `cost` or a `first_price`: the day it is from (never stored: a newer one replaces it by itself)
        */
       as_of: string | null;
     };
