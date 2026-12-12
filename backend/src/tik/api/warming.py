@@ -11,10 +11,11 @@ for them), for an admin and for anyone else, which store the checks they count, 
 page's other checks, through `datahealth`'s `*_check` functions; all but the rebuild notes, which
 are never stored. Then, once every portfolio asked for has those, the drill-downs a user is most
 likely to open next (old#559), with the parameters their pages send by default (ILS, the net view,
-the whole period): the costs page; each group's summary and returns by year (the returns page
-on a group); and for each open account (not answered closed) its securities' returns and their
-years (an account's row opened on the home page or the returns page). Not each security's own
-page: their number grows with the holdings. A failure is logged (its type only) and never
+the whole period): the costs page; each group's summary, returns by year, growth chart (the
+monthly value series) and, when the portfolio has tags, returns by tag (the returns page on a
+group); and for each open account (not answered closed) its securities' returns and their years
+(an account's row opened on the home page or the returns page). Not each security's own page:
+their number grows with the holdings. A failure is logged (its type only) and never
 raised: it never fails the job or the change. A stored figure also carries the code version, so a
 deploy makes every one stale: the app also warms every portfolio when it starts
 (`to_warm_at_start`). The command line's own commands (`tik import`,
@@ -36,7 +37,7 @@ from tik.analytics.series import Freq
 from tik.api import figures_cache
 from tik.api.routes import analytics, datahealth
 from tik.config import Settings, get_settings
-from tik.db.models import Account, Portfolio
+from tik.db.models import Account, Portfolio, PortfolioTag
 from tik.db.session import Database
 
 log = logging.getLogger(__name__)
@@ -85,6 +86,10 @@ def _drill_downs(session: Session, portfolio: Portfolio, settings: Settings) -> 
     )
     groups = sorted({a.group for a in accounts})
     open_ids = [a.id for a in accounts if a.closed_through is None]
+    # The returns page asks for the returns by tag only when the portfolio has a tag (`TagTable`).
+    tagged = session.scalar(
+        select(PortfolioTag.id).where(PortfolioTag.portfolio_id == portfolio.id).limit(1)
+    )
     figures: Figures = [("costs", lambda: analytics.costs_figures(*p, None, c, None, None))]
     for g in groups:
         figures += [
@@ -92,7 +97,14 @@ def _drill_downs(session: Session, portfolio: Portfolio, settings: Settings) -> 
             ("returns", partial(
                 analytics.returns_figures, *p, "year", None, c, net, g, None, None, False
             )),
+            ("value-series", partial(
+                analytics.value_series_figures, *p, None, None, Freq.MONTH, c, g, None, None
+            )),
         ]  # fmt: skip
+        if tagged is not None:
+            figures.append(("returns", partial(
+                analytics.returns_figures, *p, "tag", None, c, net, g, None, None, False
+            )))  # fmt: skip
     for a in open_ids:
         for yearly in (False, True):
             figures.append(("returns", partial(
