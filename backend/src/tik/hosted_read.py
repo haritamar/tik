@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from sqlalchemy import Connection, Engine, select
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from tik.config import REPO_ROOT, get_settings
 from tik.db.models import User
@@ -93,22 +93,48 @@ def refusal(engine: Engine, allowed: frozenset[str]) -> str | None:
 
 # Statements whose effect outlives the transaction's rollback, on a server connection that
 # Neon's pooler (PgBouncer in transaction mode, which resets nothing) then gives to the app.
-SESSION_STATEMENTS = frozenset({"prepare", "deallocate", "discard", "load"})
+# A DO block can run any of the others from a string.
+SESSION_STATEMENTS = frozenset({"prepare", "deallocate", "discard", "load", "do"})
+# psycopg refuses COPY in `execute` and leaves the connection busy, so nothing can follow it.
+REFUSED_STATEMENTS = SESSION_STATEMENTS | {"copy"}
 
 
-# Comments, whitespace and parentheses before the first keyword.
-_LEADING_NOISE = re.compile(r"\A(?:\s+|--[^\n]*(?:\n|\Z)|/\*.*?\*/|\()*", re.DOTALL)
+# Whitespace, parentheses and `--` comments (Postgres ends one at a carriage return too) before
+# the first keyword; block comments nest, so `_without_leading_noise` counts their marks.
+_LEADING_NOISE = re.compile(r"(?:[\s(]|--[^\n\r]*)*")
+_COMMENT_MARK = re.compile(r"/\*|\*/")
+_KEYWORD = re.compile(r"\w+")
+
+
+def _without_leading_noise(sql: str) -> str:
+    """The text from its first keyword on, as Postgres reads it: empty when there is none, or
+    when a block comment before it isn't closed."""
+    at = 0
+    while True:
+        noise = _LEADING_NOISE.match(sql, at)
+        at = noise.end() if noise else at
+        if not sql.startswith("/*", at):
+            return sql[at:]
+        depth = 0
+        for mark in _COMMENT_MARK.finditer(sql, at):
+            depth += 1 if mark.group() == "/*" else -1
+            if depth == 0:
+                at = mark.end()
+                break
+        else:
+            return ""
 
 
 def one_statement(sql: str) -> str | None:
     """The statement without trailing semicolons, or None when the text holds more than one
-    (any `;` left, even inside a quoted string: rewrite it without one), none, or one that
-    would change the server session itself (`SESSION_STATEMENTS`)."""
+    (any `;` left, even inside a quoted string: rewrite it without one), none, or one of
+    `REFUSED_STATEMENTS`."""
     statement = sql.strip().rstrip(";").rstrip()
     if not statement or ";" in statement:
         return None
-    words = _LEADING_NOISE.sub("", statement).split(maxsplit=1)
-    if not words or words[0].lower() in SESSION_STATEMENTS:
+    command = _without_leading_noise(statement)
+    keyword = _KEYWORD.match(command)  # ends at a comment or a quote too: `PREPARE/**/p`
+    if not command or (keyword and keyword.group().lower() in REFUSED_STATEMENTS):
         return None
     return statement
 
@@ -126,7 +152,8 @@ def run_sql(engine: Engine, sql: str, out: Callable[[str], None]) -> int:
     if statement is None:
         out(
             "Give exactly one SQL statement (no ';' inside it, not even in a quoted string), "
-            "one that doesn't change the session (PREPARE, DEALLOCATE, DISCARD, LOAD)."
+            "one that doesn't change the session (PREPARE, DEALLOCATE, DISCARD, LOAD, DO) and "
+            "isn't COPY."
         )
         return 2
     try:
@@ -135,7 +162,14 @@ def run_sql(engine: Engine, sql: str, out: Callable[[str], None]) -> int:
                 return _execute(connection, statement, out)
             finally:
                 connection.rollback()
-    except OperationalError:
+    except engine.dialect.loaded_dbapi.OperationalError:
+        # The driver's own: `_execute`'s cursor isn't SQLAlchemy's.
+        out(CONNECT_FAILED)
+        return 1
+    except DBAPIError as e:
+        # A session the server ended on a timeout is an InternalError in psycopg.
+        if not isinstance(e, OperationalError) and not e.connection_invalidated:
+            raise
         out(CONNECT_FAILED)
         return 1
 
@@ -156,20 +190,20 @@ def _execute(connection: Connection, statement: str, out: Callable[[str], None])
     try:
         try:
             cursor.execute(statement)
+            # Read here too: SQLite computes later rows, and psycopg converts values, only now.
+            rows = None if cursor.description is None else cursor.fetchall()
         except dbapi.Error as e:
             if postgres:
                 cursor.execute("ROLLBACK TO SAVEPOINT hosted_sql")
             out(f"The database refused the statement: {str(e).strip()}")
             return 1
-        if cursor.description is None:
+        if rows is None:
             out("(the statement returned no rows)")
             return 0
         out("\t".join(str(d[0]) for d in cursor.description))
-        count = 0
-        for row in cursor.fetchall():
+        for row in rows:
             out("\t".join(_cell(v) for v in row))
-            count += 1
-        out(f"({count} row{'' if count == 1 else 's'})")
+        out(f"({len(rows)} row{'' if len(rows) == 1 else 's'})")
         return 0
     finally:
         if postgres:

@@ -5,11 +5,12 @@ Postgres, where the read-only transactions are the server's own."""
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Connection, Engine, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
@@ -156,7 +157,15 @@ def test_sql_prints_the_rows_under_a_header(db_url: str, allowlisted: None) -> N
         " DEALLOCATE ALL",
         "DISCARD ALL",
         "LOAD 'x'",
+        "DO E'BEGIN EXECUTE ''PREPARE p AS SELECT 1''\\073 END'",
+        "COPY users TO STDOUT",
         "-- a note\n/* and another */ ( PREPARE p AS SELECT 1",
+        "/* /* */ */ PREPARE p AS SELECT 1",
+        "/* a /* b */ /* c /* d */ */ */ -- e\n /**/ PREPARE p AS SELECT 1",
+        "/* SELECT 1 /* */ PREPARE p AS SELECT 1",
+        "-- a carriage return ends it\rPREPARE p AS\nSELECT 1",
+        "PREPARE/**/p AS SELECT 1",
+        'PREPARE"p" AS SELECT 1',
         "-- only a comment",
     ],
 )
@@ -164,6 +173,21 @@ def test_sql_refuses_anything_but_one_statement(db_url: str, allowlisted: None, 
     code, lines = run(["sql", sql])
     assert code == 2
     assert len(lines) == 1 and lines[0].startswith("Give exactly one SQL statement")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "/* a */ -- b\n ( SELECT 1 )",
+        "/* /* */ */ SELECT 1",
+        "/* a /* b */ PREPARE */ SELECT 1",
+        "/*/ PREPARE */ SELECT 1",
+        "SELECT 1 /* PREPARE",
+        '"prepare"',
+    ],
+)
+def test_comments_before_another_statement_are_fine(sql: str) -> None:
+    assert hosted_read.one_statement(sql) == sql
 
 
 def test_a_write_is_refused_by_the_database(db_url: str, allowlisted: None) -> None:
@@ -182,6 +206,17 @@ def test_a_bad_statement_says_what_the_database_said(db_url: str, allowlisted: N
     assert code == 1
     assert lines[0].startswith("The database refused the statement: ")
     assert "nowhere" in lines[0]
+
+
+def test_a_failure_while_reading_the_rows_is_the_statements(db_url: str, allowlisted: None) -> None:
+    sql = (
+        "SELECT 'infinity'::date"  # valid in Postgres, beyond Python's dates
+        if is_postgres(db_url)
+        else "SELECT abs(column1) FROM (VALUES (1), (-9223372036854775807 - 1))"
+    )
+    code, lines = run(["sql", sql])
+    assert code == 1
+    assert len(lines) == 1 and lines[0].startswith("The database refused the statement: ")
 
 
 def test_a_statement_without_rows(db_url: str, allowlisted: None) -> None:
@@ -286,6 +321,50 @@ def test_postgres_transactions_are_read_only_in_the_server(db_url: str) -> None:
         writer.dispose()
     finally:
         engine.dispose()
+
+
+def test_the_drivers_own_connection_error_prints_the_fixed_sentence(
+    db_url: str, allowlisted: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(connection: Connection, *_: object) -> int:
+        raise connection.dialect.loaded_dbapi.OperationalError("to secret-host failed")
+
+    monkeypatch.setattr(hosted_read, "_execute", fail)
+    assert run(["sql", "SELECT 1"]) == (1, [hosted_read.CONNECT_FAILED])
+
+
+@pytest.mark.postgres_only
+def test_a_session_the_server_timed_out_prints_the_fixed_sentence(
+    db_url: str, allowlisted: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def idle(connection: Connection, *_: object) -> int:
+        connection.execute(text("SET LOCAL idle_in_transaction_session_timeout = 50"))
+        time.sleep(1)  # the server ends the session; the caller's rollback finds out
+        return 0
+
+    monkeypatch.setattr(hosted_read, "_execute", idle)
+    assert run(["sql", "SELECT 1"]) == (1, [hosted_read.CONNECT_FAILED])
+
+
+@pytest.mark.postgres_only
+def test_another_database_error_is_not_called_a_connection_failure(
+    db_url: str, allowlisted: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(connection: Connection, *_: object) -> int:
+        connection.execute(text("SELECT 1 / 0"))
+        return 0
+
+    monkeypatch.setattr(hosted_read, "_execute", fail)
+    with pytest.raises(DBAPIError, match="division by zero"):
+        run(["sql", "SELECT 1"])
+
+
+@pytest.mark.postgres_only
+def test_a_connection_dropped_mid_statement_prints_the_fixed_sentence(
+    db_url: str, allowlisted: None
+) -> None:
+    code, lines = run(["sql", "SELECT pg_terminate_backend(pg_backend_pid())"])
+    assert (code, lines) == (1, [hosted_read.CONNECT_FAILED])
 
 
 @pytest.mark.postgres_only
