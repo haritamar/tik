@@ -36,6 +36,7 @@ from tik.ingest.raw_store import raw_store, sha256_hex
 from tik.marketdata.fee_cells import FEE_NUMBER, is_unknown
 from tik.marketdata.prices import MAX_STALE_DAYS, in_major
 from tik.marketdata.refresh import first_needed_day
+from tik.marketdata.tase import tase_number
 from tik.notes import Note
 from tik.reconcile.early_reports import early_cuts, not_early
 from tik.text import normalize_text
@@ -74,7 +75,7 @@ class MayaError(LocatedError, ValueError):
 
 
 class UnknownFund(MayaError):
-    """No security has the file's fund number."""
+    """No security has the file's fund number as its TASE number."""
 
 
 def maya_url(number: str) -> str:
@@ -270,15 +271,21 @@ def _disagreement(mismatches: list[Mismatch]) -> str:
     )
 
 
+def is_fund(security: Security, number: str) -> bool:
+    """Whether the security is the fund of a file's number (no leading zeros): its own number is
+    that one and TASE's. A foreign security's is its broker's, and may equal another fund's."""
+    return (tase_number(security) or "").lstrip("0") == number
+
+
 def find_security(session: Session, number: str, portfolio_id: int) -> Security:
-    """The one security with the file's fund number that the portfolio holds or has held. Securities
-    are shared between portfolios and each sees only their own: a fund nobody of theirs holds is
-    answered as unknown, whether it exists or not."""
+    """The one security with the file's fund number (`is_fund`) that the portfolio holds or has
+    held. Securities are shared between portfolios and each sees only their own: a fund nobody of
+    theirs holds is answered as unknown, whether it exists or not."""
     mine = portfolio_security_ids(session, portfolio_id)
     found = [
         s
         for s in session.scalars(select(Security).where(Security.tase_number.is_not(None)))
-        if s.id in mine and (s.tase_number or "").lstrip("0") == number
+        if s.id in mine and is_fund(s, number)
     ]
     if not found:
         raise UnknownFund(
@@ -287,14 +294,7 @@ def find_security(session: Session, number: str, portfolio_id: int) -> Security:
         )
     if len(found) > 1:  # pragma: no cover - tase_number is unique
         raise MayaError(f"more than one security has number {number}")
-    security = found[0]
-    if security.currency not in (None, CURRENCY):
-        raise MayaError(
-            f"{security.name} is in {security.currency}, not shekels",
-            "currency",
-            name=security.name,
-        )
-    return security
+    return found[0]
 
 
 def _stored(

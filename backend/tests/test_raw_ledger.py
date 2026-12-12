@@ -17,15 +17,21 @@ from sqlalchemy.orm import Session
 from tik.cli import main
 from tik.config import Settings, get_settings
 from tik.db.backup import BACKUPS_KEPT, backup_database
-from tik.db.enums import PriceSource, PriceUnit
+from tik.db.enums import CurrencySource, PriceSource, PriceUnit
 from tik.db.migrate import migrate
-from tik.db.models import Import, Portfolio, Price, PriceFile
+from tik.db.models import FundFee, Import, Portfolio, Price, PriceFile
 from tik.db.session import open_database, sqlite_path
 from tik.importers.base import ReportFile
 from tik.ingest.raw_store import LocalRawStore, sha256_hex
 from tik.ingest.staging import ImportService
 from tik.marketdata import maya
-from tik.marketdata.price_files import backfill_price_files
+from tik.marketdata.price_files import (
+    backfill_fund_fees,
+    backfill_price_files,
+    price_file_problems,
+    replay_price_files,
+)
+from tik.marketdata.refresh import refresh
 from tik.reconcile.raw_audit import raw_audit
 from tik.reconcile.report import run as report
 from tik.reconcile.transfers import confirm_arrival, suggest_arrivals
@@ -168,6 +174,70 @@ def test_backfill_records_fully_stored_files_once_with_no_portfolio(
     )  # fmt: skip
     assert backfill_price_files(session, settings) == 0
     assert files(session) == []
+
+
+def test_the_backfills_skip_a_foreign_security_with_the_funds_number(
+    session: Session, settings: Settings
+) -> None:
+    sec = fund(session)
+    pid = session.scalars(select(Portfolio)).first()
+    assert pid is not None
+    maya.commit(session, settings, FILE, pid.id)
+    session.execute(delete(FundFee))
+    sec.currency = "USD"  # known only now: its number is its broker's own
+    session.flush()
+    assert backfill_fund_fees(session, settings) == 0
+    session.execute(delete(PriceFile))
+    assert backfill_price_files(session, settings) == 0
+    assert files(session) == []
+    sec.currency = "ILS"  # the same rows on a shekel fund are matched
+    session.flush()
+    assert backfill_price_files(session, settings) == 1
+    assert backfill_fund_fees(session, settings) > 0
+
+
+def test_a_refresh_drops_another_funds_maya_rows_and_their_record(
+    session: Session, settings: Settings
+) -> None:
+    """The file was added before the security's currency was known."""
+    sec = fund(session)
+    pid = session.scalars(select(Portfolio)).first()
+    assert pid is not None
+    maya.commit(session, settings, FILE, pid.id)
+    session.add(Price(security_id=sec.id, date=ms.MAYA_DAYS[0], source=PriceSource.MANUAL,
+                      close=D("7"), currency="USD", unit=PriceUnit.MAJOR))  # fmt: skip
+
+    def offline(*_: object) -> str:
+        raise OSError("no network")
+
+    def after_refresh() -> tuple[list[str], int, int]:
+        """The codes about another fund, and the rows left: Maya's prices, fees and records."""
+        report = refresh(session, date(2026, 11, 1), get=offline, history=offline)  # type: ignore[arg-type]
+        codes = [n.code for _, _, n in report.results if n.code == "other_fund_dropped"]
+        prices = select(Price).where(Price.source == PriceSource.MAYA_FILE)
+        rows = [*session.scalars(select(FundFee)), *session.scalars(select(PriceFile))]
+        return codes, len(session.scalars(prices).all()), len(rows)
+
+    kept = after_refresh()
+    assert kept[0] == [] and kept[1] == len(ms.MAYA_DAYS) and kept[2] >= 2  # a shekel fund's
+    sec.currency = "USD"  # assumed by tik: it may prove wrong, so nothing goes yet
+    session.flush()
+    assert after_refresh() == kept
+    assert price_file_problems(session, settings) == []  # and a rebuild can still put them back
+    sec.currency_source = CurrencySource.REPORT
+    session.flush()
+    assert after_refresh() == (["other_fund_dropped"], 0, 0)
+    assert [p.source for p in session.scalars(select(Price))] == [PriceSource.MANUAL]  # its own
+    assert after_refresh() == ([], 0, 0)
+    # Neither a migrate nor a rebuild brings them back, and a rebuild isn't blocked.
+    assert price_file_problems(session, settings) == []
+    assert backfill_price_files(session, settings) == backfill_fund_fees(session, settings) == 0
+    assert replay_price_files(session, settings) == 0
+    # The raw file stays, and can be added again once the currency is corrected.
+    assert LocalRawStore(settings.raw_store).get(sha256_hex(FILE) + ".csv") == FILE
+    sec.currency, sec.currency_source = "ILS", CurrencySource.MANUAL
+    session.flush()
+    assert maya.commit(session, settings, FILE, pid.id).new_days == len(ms.MAYA_DAYS)
 
 
 def test_migrate_runs_the_backfill(session: Session, settings: Settings) -> None:

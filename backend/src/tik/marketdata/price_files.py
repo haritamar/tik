@@ -19,7 +19,8 @@ from tik.marketdata.maya import record_price_file
 
 def backfill_price_files(session: Session, settings: Settings) -> int:
     """For each raw Maya file whose every day is stored as a MAYA_FILE price with an equal close,
-    record it with an unknown portfolio. Partly matching files are skipped, never guessed.
+    record it with an unknown portfolio. Partly matching files are skipped, never guessed, and a
+    foreign security's number is never matched (`maya.is_fund`).
     Idempotent; returns the rows added."""
     store = raw_store(settings)
     known = set(session.scalars(select(PriceFile.sha256)))
@@ -40,7 +41,7 @@ def backfill_price_files(session: Session, settings: Settings) -> int:
         candidates = [
             s
             for s in session.scalars(select(Security).where(Security.tase_number.is_not(None)))
-            if (s.tase_number or "").lstrip("0") == parsed.fund_number
+            if maya.is_fund(s, parsed.fund_number)
         ]
         if len(candidates) != 1:
             continue
@@ -60,8 +61,9 @@ def backfill_price_files(session: Session, settings: Settings) -> int:
 
 def backfill_fund_fees(session: Session, settings: Settings) -> int:
     """Store the fee history of every Maya file recorded in `price_files` (oldest record first).
-    A file that can't be read, whose fund is gone, or whose fees disagree with the stored history
-    is skipped, not fatal. Idempotent; returns the rows changed."""
+    A file that can't be read, whose security is gone or isn't its fund (`maya.is_fund`), or whose
+    fees disagree with the stored history is skipped, not fatal. Idempotent; returns the rows
+    changed."""
     from tik.marketdata.fund_fees import store_fee_history
 
     store = raw_store(settings)
@@ -72,7 +74,7 @@ def backfill_fund_fees(session: Session, settings: Settings) -> int:
             parsed = maya.parse(store.get(record.sha256 + maya.RAW_SUFFIX))
         except (maya.MayaError, FileNotFoundError, OSError):
             continue
-        if security is None or (security.tase_number or "").lstrip("0") != parsed.fund_number:
+        if security is None or not maya.is_fund(security, parsed.fund_number):
             continue
         try:
             with session.begin_nested():
@@ -108,7 +110,9 @@ def _ledger(session: Session) -> list[PriceFile]:
 
 
 def _read(session: Session, store: RawStore, row: PriceFile) -> tuple[Security, maya.MayaFile]:
-    """A recorded file read back, for its recorded security."""
+    """A recorded file read back, for its recorded security. A foreign security's broker number
+    is accepted here: the rebuild puts back what was stored, and only a refresh drops another
+    fund's rows with their record (`refresh.drop_other_funds_rows`)."""
     try:
         data = store.get(raw_key(row.sha256))
     except OSError:

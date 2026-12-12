@@ -754,7 +754,6 @@
         "duplicate": "Line {{line}}: a second price for the same day.",
         "several_funds": "The file has more than one fund.",
         "no_prices": "The file has no prices.",
-        "currency": "{{name}} isn't priced in shekels, and Maya's prices are.",
         "other": "The file has a problem tik can't describe."
       },
       "chooseDates": "In Maya, choose dates from {{from}} to {{to}}.",
