@@ -17,6 +17,7 @@ from tik.analytics.report import (
     allocation_lines,
     costs_lines,
     format_report,
+    last_known_values,
     portfolio_report,
     returns_by_year,
 )
@@ -253,6 +254,91 @@ def test_a_cost_on_an_outdated_accounts_day_is_named(session: Session) -> None:
     assert [(v.kind, v.security_id, v.last) for v in report.last_known] == [
         ("cost", x.id, stale.as_of)
     ]
+
+
+def _outdated_with_a_later_use(session: Session) -> tuple[Book, Security]:
+    """Bank buys 10 X for 1,000 on 02/03/2025, never priced; Y, which nothing can price, arrives
+    the day after, so Bank is counted at its value of 02/03; 4 X leave on 10/04 (#89)."""
+    book = Book(session)
+    x, y = book.security("1100001", {}), book.security("1100002", {})
+    book.add(book.account, x, date(2025, 3, 2), TransactionType.BUY, "10", "-1000")
+    book.add(book.account, y, date(2025, 3, 3), TransactionType.SECURITY_TRANSFER_IN, "1", "0")
+    book.add(book.account, x, date(2025, 4, 10), TransactionType.SECURITY_TRANSFER_OUT, "-4", "0")
+    return book, x
+
+
+def test_a_cost_an_outdated_account_rests_on_is_named_though_also_used_later(
+    session: Session, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tik.cli import main
+
+    end = OLD_ENDS[1]
+    book, x = _outdated_with_a_later_use(session)
+    market = Market(session, book.portfolio.id)
+    report = portfolio_report(session, market, book.portfolio, end, "ILS", View.NET)
+    stale = report.lines[0].outdated
+    assert stale is not None and stale.as_of == date(2025, 3, 2)
+    assert report.total is not None and report.total.value == D("600.00")
+    # Its last day is the transfer's, neither the end nor the day Bank is counted at.
+    assert [(v.kind, v.security_id, v.last, v.in_value) for v in report.last_known] == [
+        ("cost", x.id, date(2025, 4, 10), True)
+    ]
+    session.commit()
+    assert main(["report", "--portfolio", "Portfolio", "--end", "08/10/2025"]) == 1  # outdated
+    said = "price of S1100001 (1100001): estimated from what was paid on 02/03/2025"
+    assert capsys.readouterr().out.splitlines().count(said) == 1
+
+
+def test_an_old_price_rate_and_checked_currency_also_used_later_are_in_the_value(
+    session: Session,
+) -> None:
+    """The same for X in dollars, priced and with a rate only on 01/03/2025, its currency checked:
+    Bank is counted at its value of 02/04, and 4 X leave on 10/04."""
+    day, end = date(2025, 3, 1), OLD_ENDS[1]
+    book = Book(session)
+    x, y = book.security("1100001", {day: D(100)}), book.security("1100002", {})
+    x.currency = "USD"
+    for p in session.query(Price).filter(Price.security_id == x.id):
+        p.currency = "USD"
+    session.add(FxRate(currency="USD", date=day, source=FxSource.BOI, rate_to_ils=D(4)))
+    book.add(book.account, x, day, TransactionType.BUY, "10", "-4000")
+    book.add(book.account, y, date(2025, 4, 3), TransactionType.SECURITY_TRANSFER_IN, "1", "0")
+    book.add(book.account, x, date(2025, 4, 10), TransactionType.SECURITY_TRANSFER_OUT, "-4", "0")
+    market = Market(session, book.portfolio.id, _doubtful={x.id})
+    report = portfolio_report(session, market, book.portfolio, end, "ILS", View.NET)
+    stale = report.lines[0].outdated
+    assert stale is not None and stale.as_of == date(2025, 4, 2)
+    assert report.total is not None and report.total.value == D("2400.00")
+    found = {v.kind: v for v in market.approximate_values(end, stale.rests_on)}
+    assert set(found) == {"last_price", "last_rate", "currency_checked"}
+    assert all(v.in_value and v.last == date(2025, 4, 10) for v in found.values())
+    # Without the account's own value, only the end day itself counts.
+    assert not any(v.in_value for v in market.approximate_values(end))
+
+
+def test_what_another_account_used_on_the_outdated_accounts_day_is_not_in_the_value(
+    session: Session,
+) -> None:
+    """Other held Z at its cost on the day Bank is counted at, and Z has a price at the end: the
+    total rests on X's cost, not on Z's."""
+    end = OLD_ENDS[1]
+    book, x = _outdated_with_a_later_use(session)
+    z = book.security("1100003", {date(2025, 6, 2): D(100), end: D(120)})
+    other = book.add_account("Other")
+    book.add(other, z, date(2025, 3, 1), TransactionType.BUY, "1", "-90")
+    market = Market(session, book.portfolio.id)
+    report = portfolio_report(session, market, book.portfolio, end, "ILS", View.NET)
+    value_series(report.settled, market, date(2025, 3, 1), end, Freq.DAY)
+    report.last_known = last_known_values(market, report)
+    stale = report.lines[0].outdated
+    assert stale is not None
+    assert (
+        date(2025, 3, 2)
+        in market._approximate_days[("price", "S1100003 (1100003)", "cost", z.id, date(2025, 3, 1))]
+    )  # used on Bank's day too
+    assert [(v.kind, v.security_id) for v in report.last_known] == [("cost", x.id)]
+    costs = [v for v in market.approximate_values(end, stale.rests_on) if v.kind == "cost"]
+    assert {v.security_id: v.in_value for v in costs} == {x.id: True, z.id: False}
 
 
 def _two_accounts(session: Session) -> tuple[Book, Security, Security, Security]:

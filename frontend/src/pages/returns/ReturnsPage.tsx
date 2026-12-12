@@ -340,12 +340,7 @@ function Caveats({
           <NoteText note={p} />
         </Text>
       ))}
-      <ValueNotice
-        entries={returns.approximate}
-        end={returns.end}
-        outdated={returns.outdated}
-        accounts={accounts}
-      />
+      <ValueNotice entries={returns.approximate} outdated={returns.outdated} accounts={accounts} />
       {returns.approximate.length > 0 && <Approximate entries={returns.approximate} />}
     </Stack>
   );

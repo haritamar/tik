@@ -28,6 +28,7 @@ const price: ApproximateEntry = {
   last: "2026-11-15",
   security_id: 10,
   as_of: "2026-11-04",
+  in_value: true,
 };
 const rate: ApproximateEntry = {
   what: "rate",
@@ -38,6 +39,7 @@ const rate: ApproximateEntry = {
   last: "2026-11-15",
   security_id: null,
   as_of: "2026-11-02",
+  in_value: true,
 };
 
 afterEach(() => {
@@ -54,29 +56,24 @@ describe("ValueNotice", () => {
 
   it("says which securities are uncertain while their currency is checked", () => {
     const checked: ApproximateEntry = { ...price, kind: "currency_checked", as_of: null };
-    const said = (end: string, outdated: (typeof OUTDATED)[] = []) => {
+    const said = (in_value: boolean) => {
       const { container, unmount } = renderWithProviders(
-        <ValueNotice entries={[checked]} end={end} outdated={outdated} />,
+        <ValueNotice entries={[{ ...checked, in_value }]} />,
       );
       const text = container.querySelector("[data-fb='currency-checked']")?.textContent ?? null;
       const linked = screen.queryAllByRole("button", { name: "World ETF" }).length > 0;
       unmount();
       return { text, linked };
     };
-    expect(said("2026-11-15")).toEqual({
+    expect(said(true)).toEqual({
       text: expect.stringContaining("The value of World ETF is uncertain: your report") as string,
       linked: true,
     });
-    expect(said("2026-11-16").text).toBeNull(); // not held on the page's day
-    // ...unless an account is counted at that day's value.
-    const outdated = [{ ...OUTDATED, as_of: "2026-11-15" }];
-    expect(said("2026-11-16", outdated).text).toContain("World ETF");
+    expect(said(false).text).toBeNull(); // the page's value doesn't rest on it
   });
 
   it("names the old price and rate, with their dates visible, and links to Data", () => {
-    const { container } = renderWithProviders(
-      <ValueNotice entries={[price, rate]} end="2026-11-15" />,
-    );
+    const { container } = renderWithProviders(<ValueNotice entries={[price, rate]} />);
     const lines = [...container.querySelectorAll("[data-fb='last-known']")];
     expect(lines.map((l) => l.textContent)).toEqual([
       "The last known exchange rate of USD is from 02/11/2026.",
@@ -110,7 +107,7 @@ describe("ValueNotice", () => {
     const { container } = renderWithProviders(
       <ValueNotice
         entries={[]}
-        end="2026-11-15"
+
         outdated={[OUTDATED, differs]}
         accounts={ACCOUNTS}
       />,
@@ -139,7 +136,7 @@ describe("ValueNotice", () => {
     });
   });
 
-  it("names a cost and a first price held back on the end day, like an old price", () => {
+  it("names a cost and a first price the value rests on, like an old price", () => {
     const cost: ApproximateEntry = {
       ...price,
       name: "New Fund (7)",
@@ -152,46 +149,45 @@ describe("ValueNotice", () => {
       { ...first, security_id: 8, as_of: "2026-12-01" },
       price,
       cost,
-      { ...cost, name: "Other Fund (9)", security_id: 9, as_of: "2025-11-03", last: "2026-01-05" },
-      { ...price, name: "Third Fund (3)", as_of: "2025-12-01", last: "2026-01-05" },
+      { ...cost, name: "Other Fund (9)", security_id: 9, as_of: "2025-11-03", in_value: false },
+      { ...price, name: "Third Fund (3)", as_of: "2025-12-01", in_value: false },
     ];
-    const { container, unmount } = renderWithProviders(
-      <ValueNotice entries={entries} end="2026-11-15" />,
+    const { container } = renderWithProviders(<ValueNotice entries={entries} />);
+    const lines = [...container.querySelectorAll("[data-fb='last-known']")].map(
+      (l) => l.textContent,
     );
-    const said = (root: HTMLElement) =>
-      [...root.querySelectorAll("[data-fb='last-known']")].map((l) => l.textContent);
-    expect(said(container)).toEqual([
+    expect(lines).toEqual([
       "The value of New Fund is estimated from what was paid on 02/11/2025.",
       "The last known price of World ETF is from 04/11/2026.",
       "The value of Old Fund is estimated from its first known price, of 01/12/2026.",
     ]);
     expect(screen.getByRole("button", { name: "New Fund" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Update prices on Data" })).toBeInTheDocument();
-    unmount();
-    // The day an outdated account is counted at is what the total rests on too.
-    const outdated = [{ ...OUTDATED, as_of: "2026-01-05" }];
-    const later = renderWithProviders(
-      <ValueNotice entries={entries} end="2026-11-16" outdated={outdated} />,
-    );
-    expect(said(later.container)).toEqual([
-      "The value of Other Fund is estimated from what was paid on 03/11/2025.",
-      "The last known price of Third Fund is from 01/12/2025.",
-    ]);
   });
 
   it("opens the security's details from its name", async () => {
-    renderWithProviders(<ValueNotice entries={[price]} end="2026-11-15" />);
+    renderWithProviders(<ValueNotice entries={[price]} />);
     fireEvent.click(screen.getByRole("button", { name: "World ETF" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
-  it("says only what the page's end day rests on, and what isn't an old price stays out", () => {
-    const earlier = { ...price, last: "2026-11-10" };
+  it("says only what the page's value rests on, whatever the days, and what isn't an old price stays out", () => {
+    const elsewhere = { ...price, name: "Old Fund (7)", in_value: false };
     const estimated: ApproximateEntry = { ...price, kind: "estimated", as_of: null };
-    const { container } = renderWithProviders(
-      <ValueNotice entries={[earlier, estimated]} end="2026-11-15" />,
+    const { container, unmount } = renderWithProviders(
+      <ValueNotice entries={[elsewhere, estimated]} />,
     );
     expect(container.querySelector("[data-fb='value-notice']")).toBeNull();
+    unmount();
+    // An outdated account's value of 09/11 rests on it; its last day is neither that one nor the end.
+    const between = { ...price, first: "2026-11-09", last: "2026-11-12" };
+    const later = renderWithProviders(
+      <ValueNotice entries={[elsewhere, between]} outdated={[OUTDATED]} />,
+    );
+    const lines = [...later.container.querySelectorAll("[data-fb='last-known']")];
+    expect(lines.map((l) => l.textContent)).toEqual([
+      "The last known price of World ETF is from 04/11/2026.",
+    ]);
   });
 
   it("puts the securities that share a day on one line, and keeps the oldest day visible", () => {
@@ -209,7 +205,7 @@ describe("ValueNotice", () => {
       at("Fund D (4)", "2026-11-08", 4),
       { ...rate, as_of: "2026-11-12" },
     ];
-    const { container } = renderWithProviders(<ValueNotice entries={entries} end="2026-11-15" />);
+    const { container } = renderWithProviders(<ValueNotice entries={entries} />);
     const shown = () =>
       [...container.querySelectorAll("[data-fb='last-known']")].map((l) => l.textContent);
     // Five days' lines, three show: the oldest first; the date is in each.
@@ -232,7 +228,7 @@ describe("ValueNotice", () => {
       name: `Fund ${String(i)} (${String(i)})`,
       security_id: i + 1,
     }));
-    const { container } = renderWithProviders(<ValueNotice entries={many} end="2026-11-15" />);
+    const { container } = renderWithProviders(<ValueNotice entries={many} />);
     const text = () => container.querySelector("[data-fb='last-known']")?.textContent;
     expect(text()).toBe("The last known prices of Fund 0, Fund 1 and 12 more are from 04/11/2026.");
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
@@ -246,7 +242,7 @@ describe("ValueNotice", () => {
       name: `Fund ${String(i)} (${String(i)})`,
       security_id: i,
     }));
-    const { container } = renderWithProviders(<ValueNotice entries={three} end="2026-11-15" />);
+    const { container } = renderWithProviders(<ValueNotice entries={three} />);
     expect(container.querySelector("[data-fb='last-known']")?.textContent).toBe(
       "The last known prices of Fund 1, Fund 2, Fund 3 are from 04/11/2026.",
     );
@@ -257,7 +253,7 @@ describe("ValueNotice", () => {
     renderWithProviders(
       <ValueNotice
         entries={[]}
-        end="2026-11-15"
+
         without={[
           { id: 1, name: "Bank A" },
           { id: 2, name: "Fund B" },

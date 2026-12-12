@@ -40,6 +40,7 @@ from tik.analytics.known import (
     outdated,
     settle,
     since,
+    values_rest_on,
     without_history,
 )
 from tik.analytics.market import (
@@ -371,13 +372,13 @@ MAX_LISTED = 10  # approximate values named in the report
 def last_known_values(market: Market, report: PortfolioReport) -> list[ApproximateValue]:
     """The last known prices and rates the numbers rest on, one per security or currency and
     day they are from; and the costs and first prices held back (old#444) that the values rest on:
-    those used on the report's end, or on the day an outdated account is counted at. One used
-    only earlier in the history stays with the other approximate values."""
-    days = {report.end} | {line.outdated.as_of for line in report.lines if line.outdated}
+    those used on the report's end, or by the value an outdated account is counted at. One used
+    only elsewhere in the history stays with the other approximate values."""
+    stale = [line.outdated for line in report.lines if line.outdated]
     return [
         v
-        for v in market.approximate_values()
-        if v.kind in LAST_KNOWN_KINDS or (v.kind in HELD_SAID and v.last in days)
+        for v in market.approximate_values(report.end, values_rest_on(stale))
+        if v.kind in LAST_KNOWN_KINDS or (v.kind in HELD_SAID and v.in_value)
     ]
 
 

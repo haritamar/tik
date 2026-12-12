@@ -676,7 +676,6 @@ function CostsContent() {
       <>
         <ValueNotice
           entries={costs.data.approximate}
-          end={costs.data.end}
           outdated={costs.data.outdated}
           accounts={accounts.data ?? []}
         />

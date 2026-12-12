@@ -51,6 +51,7 @@ from tik.analytics.flows import (
 from tik.analytics.fund_metadata import FundFacts
 from tik.analytics.known import (
     Holding,
+    Outdated,
     checked,
     has_begun,
     history_notes,
@@ -58,6 +59,7 @@ from tik.analytics.known import (
     outdated,
     settle,
     since,
+    values_rest_on,
     without_history,
 )
 from tik.analytics.market import Market, MarketError
@@ -269,7 +271,7 @@ def _checked(
 
 def _outdated(
     loaded: list[AccountData], market: Market, end: date, currency: str
-) -> list[OutdatedOut]:
+) -> list[Outdated]:
     """The accounts counted at an outdated value (the same for every page)."""
     out = []
     with market.unrecorded():
@@ -278,12 +280,15 @@ def _outdated(
                 continue
             found = settle(market.session, d.account, market, end, currency)
             if isinstance(found, AccountData) and (o := outdated(found, market, end, currency)):
-                out.append(OutdatedOut.of(o))
+                out.append(o)
     return out
 
 
-def _approximate(market: Market) -> list[ApproximateOut]:
-    return [ApproximateOut(**asdict(v)) for v in market.approximate_values()]
+def _approximate(market: Market, end: date, stale: list[Outdated]) -> list[ApproximateOut]:
+    """What the response estimated; read last, once everything in it is computed."""
+    return [
+        ApproximateOut(**asdict(v)) for v in market.approximate_values(end, values_rest_on(stale))
+    ]
 
 
 def _not_future(day: date | None) -> date:
@@ -425,14 +430,15 @@ def _compute_summary(
     groups = [out for line in report.group_totals
               if (out := _line(line, report.total, year(g=line.group)))]  # fmt: skip
     total = _line(report.total, report.total, year() if report.total else None)
+    stale = [x.outdated for x in report.lines if x.outdated]
     # market.approximate is read last: this_year's changes above add to it
     return SummaryOut(end=report.end, currency=report.currency, view=report.view, lines=lines,
                       total=total, group_totals=groups, problems=report.problems,
                       left_out=report.left_out,
-                      outdated=[OutdatedOut.of(x.outdated) for x in report.lines if x.outdated],
+                      outdated=[OutdatedOut.of(o) for o in stale],
                       estimated_history=_early(report.settled, date.min, end),
                       approximate=sorted(report.approximate | market.approximate),
-                      approximate_values=_approximate(market))  # fmt: skip
+                      approximate_values=_approximate(market, report.end, stale))  # fmt: skip
 
 
 def _year_end_transfers(
@@ -663,12 +669,13 @@ def _compute_returns(
                 all_time.append(_period(whole, name, account_id, security_id, None, is_held))
             else:
                 rows.append(_period(whole, name, account_id, security_id, None, is_held))
-    approximate = _approximate(market)
+    stale_accounts = _outdated(loaded, market, end, currency)
     return ReturnsOut(by=by, end=end, rows=rows, all_time=all_time, problems=problems,
                       year_end_transfers=year_end, left_out=sorted(left_out),
-                      outdated=_outdated(loaded, market, end, currency),
+                      outdated=[OutdatedOut.of(o) for o in stale_accounts],
                       estimated_history=_early(loaded, date.min, end),
-                      approximate=approximate, tags=tag_rows, overlap=overlap)  # fmt: skip
+                      approximate=_approximate(market, end, stale_accounts),
+                      tags=tag_rows, overlap=overlap)  # fmt: skip
 
 
 @router.get("/costs", operation_id="getCosts")
@@ -758,15 +765,16 @@ def _compute_costs(
     totals = [_year_costs(y) for y in scope_years(kept, market, end, currency, facts, left)]
     kept_ids = {d.account.id for d in kept}
     missing = sorted(set(dropped) | {d.account.id for d in loaded if d.account.id not in kept_ids})
+    stale = _outdated(kept, market, end, currency)
     return CostsOut(currency=currency, end=end, rows=rows, totals=totals, left_out=missing,
-                    outdated=_outdated(kept, market, end, currency),
+                    outdated=[OutdatedOut.of(o) for o in stale],
                     to_date=period(this_year, end, pace=True),
                     same_period_last_year=period(
                         a_year_earlier(this_year), same_day(end, end.year - 1)
                     ),
                     all_time=period(windows(kept, date.min, end), end),
                     estimates=_estimates(kept, end), problems=problems,
-                    approximate=_approximate(market))  # fmt: skip
+                    approximate=_approximate(market, end, stale))  # fmt: skip
 
 
 def _fund_fee_fields(c: Costs, average: Decimal | None) -> dict[str, Any]:
@@ -942,6 +950,7 @@ def _compute_allocation(
     total_stocks = stock_share(pairs)
     held = [c for c in classified if c is not None]
 
+    stale = _outdated(loaded, market, day, currency)
     return AllocationOut(day=day, currency=currency, total=found.total, exposure=exposure,
                          margin=found.margin,
                          stocks=_stocks_out(total_stocks),
@@ -955,8 +964,8 @@ def _compute_allocation(
                          concentration=_concentration_out(cls.concentration(held)),
                          estimated_history=_early(loaded, day, day),
                          estimates=_estimates(loaded, day), problems=problems,
-                         left_out=left_out, outdated=_outdated(loaded, market, day, currency),
-                         approximate=_approximate(market))  # fmt: skip
+                         left_out=left_out, outdated=[OutdatedOut.of(o) for o in stale],
+                         approximate=_approximate(market, day, stale))  # fmt: skip
 
 
 @router.get("/value-series", operation_id="getValueSeries")
@@ -1047,12 +1056,13 @@ def _compute_value_series(
         )  # fmt: skip
         kept_ids = {d.account.id for d in kept}
         left_out += [d.account.id for d in loaded if d.account.id not in kept_ids]
+    stale = _outdated(loaded, market, end, currency)
     out = [PointOut(day=p.day, value=p.value, contributions=p.contributions,
                     gain=p.value - p.contributions) for p in found or []]  # fmt: skip
     begun = [d.start for d in loaded if d.history and d.start <= end]
     return SeriesOut(currency=currency, points=out, left_out=sorted(left_out),
                      since=min(begun, default=None),
-                     outdated=_outdated(loaded, market, end, currency),
+                     outdated=[OutdatedOut.of(o) for o in stale],
                      estimated_history=_early(loaded, start, end, security_id),
                      estimates=_estimates(loaded, end), problems=problems,
-                     approximate=_approximate(market))  # fmt: skip
+                     approximate=_approximate(market, end, stale))  # fmt: skip

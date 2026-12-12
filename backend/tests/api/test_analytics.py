@@ -611,11 +611,12 @@ def test_a_failed_check_is_outdated_on_every_page(client: TestClient) -> None:
     assert all(t["accounts_left_out"] == [exc.id] for t in costs["totals"])
 
 
-def test_costs_name_an_account_known_only_to_an_earlier_day(client: TestClient) -> None:
-    """Its costs up to that day count; the periods after it say they are missing."""
+def _known_to_march(client: TestClient, prices: dict[date, D]) -> tuple[int, int]:
+    """An account with 10 X that a holdings report of 31/03/2025 says are 12, so it is known only
+    to the day before; its id and X's."""
     with database(client).sessions() as session:
         b = Book(session)
-        x = b.security("1100004", PRICES)
+        x = b.security("1100004", prices)
         b.add(b.account, x, date(2024, 6, 10), TransactionType.BUY, "10", "-1006", "6")
         for day, units in [(date(2024, 12, 31), 10), (date(2025, 3, 31), 12)]:
             file = Import(portfolio_id=b.portfolio.id, account_id=b.account.id, file_name="h",
@@ -627,7 +628,27 @@ def test_costs_name_an_account_known_only_to_an_earlier_day(client: TestClient) 
             session.add(HoldingsSnapshot(account_id=b.account.id, import_id=file.id, as_of=day,
                                          security_id=x.id, quantity=D(units)))  # fmt: skip
         session.commit()
-        bank = b.account.id
+        return b.account.id, x.id
+
+
+@pytest.mark.parametrize(
+    ("route", "params"),
+    [("costs", {}), ("returns", {"by": "security"}), ("returns", {"by": "tag"})],
+)
+def test_the_rows_of_an_account_known_to_an_earlier_day_say_what_its_value_rests_on(
+    client: TestClient, route: str, params: dict[str, str]
+) -> None:
+    """X, never priced, counts at its cost on 30/03/2025, the day the account is counted at."""
+    _, x_id = _known_to_march(client, {})
+    out = client.get(f"/api/analytics/{route}", params=params | END).json()
+    assert [o["as_of"] for o in out["outdated"]] == ["2025-03-30"]
+    found = [(a["security_id"], a["in_value"]) for a in out["approximate"] if a["kind"] == "cost"]
+    assert found == [(x_id, True)]
+
+
+def test_costs_name_an_account_known_only_to_an_earlier_day(client: TestClient) -> None:
+    """Its costs up to that day count; the periods after it say they are missing."""
+    bank, _ = _known_to_march(client, PRICES)
     costs = client.get("/api/analytics/costs", params=END).json()
     assert [o["as_of"] for o in costs["outdated"]] == ["2025-03-30"]
     assert costs["left_out"] == [] and costs["problems"] == []
@@ -704,9 +725,10 @@ def test_estimated_prices_are_grouped_by_security(
         key = "approximate_values" if route == "summary" else "approximate"
         assert answer[key], route
         assert all(
-            set(a) == {"what", "name", "kind", "days", "first", "last", "security_id", "as_of"}
+            set(a)
+            == {"what", "name", "kind", "days", "first", "last", "security_id", "as_of", "in_value"}
             for a in answer[key]
-        )  # the last two are filled for a last known price or rate only
+        )  # `security_id` and `as_of` are filled for a last known price or rate only
     assert answers["summary"]["approximate"]  # the per-day strings stay
 
 
@@ -973,6 +995,26 @@ def test_a_failed_account_leaves_no_old_price_on_the_routes(client: TestClient, 
     if route != "tag":
         assert w_id in old
         assert not any(a["kind"] == "last_rate" for a in out["approximate"])
+
+
+@pytest.mark.parametrize("route", ["summary", "allocation", "returns", "value-series"])
+def test_the_cost_an_outdated_account_rests_on_is_in_the_value(
+    client: TestClient, route: str
+) -> None:
+    """Bank is counted at its value of 02/03/2025, which rests on X's cost, used on 10/04 too
+    (#89): every route that counts it there says so."""
+    from ..analytics.test_last_known import _outdated_with_a_later_use
+
+    with database(client).sessions() as session:
+        _, x = _outdated_with_a_later_use(session)
+        session.commit()
+        x_id = x.id
+    day = {"day" if route == "allocation" else "end": "2025-10-08"}
+    out = client.get(f"/api/analytics/{route}", params=day).json()
+    assert [o["as_of"] for o in out["outdated"]] == ["2025-03-02"]
+    entries = out["approximate_values" if route == "summary" else "approximate"]
+    found = [(a["security_id"], a["in_value"]) for a in entries if a["kind"] == "cost"]
+    assert found == [(x_id, True)]
 
 
 def test_an_old_price_only_a_missing_average_used_isnt_named(client: TestClient) -> None:

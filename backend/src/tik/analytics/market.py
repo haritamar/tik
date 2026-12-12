@@ -3,7 +3,7 @@ See docs/plan/08-market-data.md, "Market data" (caching rules)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date
@@ -29,6 +29,10 @@ from tik.marketdata.prices import (
 from tik.notes import Note
 from tik.reconcile.early_reports import Cut, early_cuts
 
+# One way a price or rate was approximate: what, name, kind, security id, and the day of the last
+# known price or rate (or of the cost or first price held back).
+type ApproximateKey = tuple[str, str, str, int | None, date | None]
+
 
 @dataclass(frozen=True)
 class ApproximateValue:
@@ -45,6 +49,8 @@ class ApproximateValue:
     # (its price) and the day it is from.
     security_id: int | None = None
     as_of: date | None = None
+    # The value at the end rests on it: used that day, or by an outdated account's value.
+    in_value: bool = False
 
 
 LAST_KNOWN_KINDS = ("last_price", "last_rate")
@@ -110,11 +116,8 @@ class Market:
     estimated_shares: dict[object, object] = field(default_factory=dict)
     _cuts: dict[int, Cut] | None = None  # the accounts' early reports (reconcile/early_reports.py)
     _doubtful: set[int] | None = None  # securities whose currency an admin is asked about (old#335)
-    # The same, grouped: (what, name, kind, security id, day of the last known price or rate)
-    # -> the days it applied to.
-    _approximate_days: dict[tuple[str, str, str, int | None, date | None], set[date]] = field(
-        default_factory=dict
-    )
+    # The same, grouped -> the days it applied to.
+    _approximate_days: dict[ApproximateKey, set[date]] = field(default_factory=dict)
 
     @contextmanager
     def unrecorded(self) -> Iterator[None]:
@@ -126,16 +129,24 @@ class Market:
         finally:
             self._recording = before
 
-    def mark(
-        self,
-    ) -> tuple[set[str], dict[tuple[str, str, str, int | None, date | None], set[date]]]:
+    @contextmanager
+    def recorded_apart(self) -> Iterator[set[ApproximateKey]]:
+        """What the quotes inside find approximate, in the set given (filled at the end) and not
+        among the page's approximate values: for what one account's value rests on."""
+        before = self.approximate, self._approximate_days, self._recording
+        self.approximate, self._approximate_days, self._recording = set(), {}, True
+        found: set[ApproximateKey] = set()
+        try:
+            yield found
+        finally:
+            found.update(self._approximate_days)
+            self.approximate, self._approximate_days, self._recording = before
+
+    def mark(self) -> tuple[set[str], dict[ApproximateKey, set[date]]]:
         """What has been recorded so far, to `forget_since` what a failed valuation recorded."""
         return set(self.approximate), {k: set(v) for k, v in self._approximate_days.items()}
 
-    def forget_since(
-        self,
-        mark: tuple[set[str], dict[tuple[str, str, str, int | None, date | None], set[date]]],
-    ) -> None:
+    def forget_since(self, mark: tuple[set[str], dict[ApproximateKey, set[date]]]) -> None:
         """Discard what was recorded since `mark`: the values of an account that then failed
         aren't ones the page's numbers rest on (what a counted account recorded before it, or
         records again, stays)."""
@@ -144,10 +155,16 @@ class Market:
             {k: set(v) for k, v in mark[1].items()},
         )
 
-    def approximate_values(self) -> list[ApproximateValue]:
-        """What was approximate, grouped by security or currency and kind, sorted by name."""
+    def approximate_values(
+        self, end: date | None = None, outdated: Collection[ApproximateKey] = ()
+    ) -> list[ApproximateValue]:
+        """What was approximate, grouped by security or currency and kind, sorted by name.
+        `in_value` says which of them the value at `end` rests on: those used that day, and
+        `outdated`, what the accounts counted at an earlier day's value rest on
+        (`Outdated.rests_on`). A price only another account used that day isn't one."""
         return sorted(
-            (ApproximateValue(what, name, kind, len(days), min(days), max(days), sid, as_of)
+            (ApproximateValue(what, name, kind, len(days), min(days), max(days), sid, as_of,
+                              end in days or (what, name, kind, sid, as_of) in outdated)
              for (what, name, kind, sid, as_of), days in self._approximate_days.items()),
             key=lambda v: (v.name, v.kind, v.as_of or date.min),
         )  # fmt: skip
@@ -263,7 +280,7 @@ class Market:
         except FxError as e:
             raise MarketError(str(e), "no_rate", currency=currency) from e
         if quote.approximate and self._recording:
-            group: tuple[str, str, str, int | None, date | None]
+            group: ApproximateKey
             if quote.last_known:
                 self.approximate.add(
                     f"{currency} rate on {day:%d/%m/%Y} {LAST_KNOWN_MARK}rate, "
