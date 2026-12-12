@@ -22,9 +22,13 @@ const ACCOUNT_PREFIXED: ReadonlySet<string> = new Set([
   "no_cpi",
   "no_security",
   "history_from",
+  "history_from_price",
+  "history_from_rate",
+  "no_price_held",
   "estimated_prices_large",
   "statements_gap",
   "statement_unpriced",
+  "statement_no_rate",
   "statements_wait_for_answer",
 ]);
 const QUANTITIES = new Set(["units", "ratio"]);

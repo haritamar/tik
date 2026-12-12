@@ -134,6 +134,8 @@ class AccountData:
     transactions: list[Transaction]
     # The first day of its usable history, when something it held before can't be priced.
     known_from: date | None = None
+    # What can't be priced before `known_from` (a `no_price` or `no_rate` note, when it is known).
+    cut_by: Note | None = None
     # The last day it can be valued, when its data fails a check or can't be priced after it.
     known_to: date | None = None
     # Why it isn't known in full up to any day (None: it is, as far as its reports go).

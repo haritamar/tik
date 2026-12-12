@@ -334,7 +334,10 @@ function HomeContent() {
         </Text>
       )}
       <Approximate entries={data.approximate_values} />
-      <WealthCard end={data.end} />
+      <WealthCard
+        end={data.end}
+        returnSince={{ since: data.total.since, estimated: Boolean(data.total.exact_from) }}
+      />
       <Group gap={20} align="flex-start" wrap="wrap">
         <Breakdown
           summary={data}

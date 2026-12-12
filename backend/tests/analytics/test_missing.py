@@ -1,0 +1,329 @@
+"""What cuts an account's history, named with what would bring the days back (#39). All figures are
+invented."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from decimal import Decimal as D
+
+import pytest
+from sqlalchemy.orm import Session
+
+from tik.analytics.flows import AccountData, View
+from tik.analytics.known import settle
+from tik.analytics.missing import Fix, Missing, missing_data
+from tik.analytics.series import Freq
+from tik.api.routes.analytics import _compute_returns, _compute_value_series, summary
+from tik.api.routes.datahealth import _prices
+from tik.db.enums import CashModel, Institution, ReportKind, SecurityKind, TransactionType
+from tik.db.models import Account, HoldingsSnapshot, Security
+from tik.reconcile.price_gaps import price_gaps
+
+from .test_known import World, d
+
+T = TransactionType
+END = d(30, 6)
+
+
+def moved_through(w: World, *securities: Security, name: str = "Bank") -> Account:
+    """Cash outside the account: X bought in February 2024, and the securities in from an exchange
+    in November and out on 1 March, with no price or cost."""
+    x = w.security(f"110000{w.count}", {d(1, 1, 2024): "100"})
+    bank = w.account(name, Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 2, 2024), T.BUY, "-1000", x, "10")
+    for n, y in enumerate(securities):
+        w.row(rows, d(1 + n, 11, 2024), T.INTERNAL_TRANSFER, "0", y, "2")
+        w.row(rows, d(1 + n, 3), T.INTERNAL_TRANSFER, "0", y, "-2")
+    return bank
+
+
+def share(w: World, number: str) -> Security:
+    """Priced from Yahoo by its ticker, which has nothing for it."""
+    y = w.security(number, {})
+    y.ticker = "GONE.TA"
+    return y
+
+
+def found(w: World) -> list[Missing]:
+    return missing_data(w.session, w.portfolio.id, END)
+
+
+def codes(w: World) -> list[tuple[str, Fix | None]]:
+    return [(m.note.code, m.fix) for m in found(w)]
+
+
+def test_the_security_that_cuts_the_history_is_named(session: Session) -> None:
+    w = World(session)
+    y = share(w, "1200001")
+    bank = moved_through(w, y)
+    [m] = found(w)
+    assert (m.account_id, m.note.code, m.fix) == (bank.id, "history_from_price", Fix.PRICE)
+    settled = settle(session, bank, w.market(), END, daily=True)
+    assert isinstance(settled, AccountData)
+    assert m.note.params == {"account": "Bank", "date": settled.start.isoformat(),
+                             "security_id": y.id, "security_name": y.name}  # fmt: skip
+    # The account starts with its transactions once Y has a price.
+    assert m.restores_from == d(1, 1, 2024)
+    w.price(y, d(1, 12, 2024), "50")
+    assert found(w) == []
+    again = settle(session, bank, w.market(), END, daily=True)
+    assert isinstance(again, AccountData) and again.start == m.restores_from
+
+
+def test_returns_says_the_same_and_the_chart_where_it_starts(session: Session) -> None:
+    w = World(session)
+    moved_through(w, share(w, "1200001"))
+    [m] = found(w)
+    returns = _compute_returns(session, w.portfolio, "year", END, "ILS", View.NET, None, None, None,
+                               False)  # fmt: skip
+    assert [(n.code, n.params) for n in returns.problems] == [(m.note.code, m.note.params)]
+    chart = _compute_value_series(session, w.portfolio, None, END, Freq.MONTH, "ILS", None, None,
+                                  None)  # fmt: skip
+    assert chart.since is not None
+    assert chart.since.isoformat() == m.note.params["date"]
+    # Home's return needs only its two ends: it reaches back to the first transaction's period.
+    total = summary(session, w.portfolio, END).total
+    assert total is not None and total.since == d(1, 1, 2024) < chart.since
+    # A chosen start doesn't move it.
+    later = _compute_value_series(session, w.portfolio, d(1, 6), END, Freq.DAY, "ILS", None, None,
+                                  None)  # fmt: skip
+    assert later.since == chart.since
+
+
+def test_with_two_the_second_is_said_with_its_days_and_nothing_is_promised(
+    session: Session,
+) -> None:
+    w = World(session)
+    y, z = share(w, "1200001"), share(w, "1200002")
+    moved_through(w, y, z)
+    cut, other = found(w)
+    assert (cut.note.code, cut.note.params["security_id"]) == ("history_from_price", z.id)
+    assert cut.restores_from is None  # Y still cuts it
+    assert other.note.code == "no_price_held"
+    assert other.note.params == {"account": "Bank", "security_id": y.id, "security_name": y.name,
+                                 "start": "2024-11-01", "end": "2025-02-28"}  # fmt: skip
+    assert "S1200001 has no price at all" in other.note
+
+
+def test_nothing_is_promised_where_a_rate_is_missing_too(session: Session) -> None:
+    """With a price, the dollars bought in 2024 would still cut the history at the first rate."""
+    w = World(session)
+    bank = moved_through(w, share(w, "1200001"))
+    usd = w.security("1100009", {d(1, 1, 2024): "10"}, "USD")
+    w.row(w.file(bank, period=(d(1, 1, 2024), d(31, 12))), d(1, 2, 2024), T.BUY, "-10", usd, "1",
+          currency="USD")  # fmt: skip
+    w.rate("USD", d(1, 6, 2024), "3.5")
+    cut, rate = found(w)
+    assert (cut.note.code, cut.restores_from) == ("history_from_price", None)
+    assert (rate.note.code, rate.fix) == ("history_from_rate", Fix.RATE)  # named as well
+    assert rate.note.params["currency"] == "USD"
+    w.rate("USD", d(31, 12, 2023), "3.5")
+    [cut] = found(w)
+    assert cut.restores_from == d(1, 1, 2024)
+
+
+def test_an_account_stopped_by_a_rate_names_the_account(session: Session) -> None:
+    """A euro security came in with no rate ever stored: the account counts at its value before
+    it, and the missing rate is said with the account's name."""
+    w = World(session)
+    x = w.security("1100001", {d(1, 1, 2024): "100"})
+    y = w.security("1100002", {d(1, 1, 2024): "10"}, "EUR")
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 2, 2024), T.BUY, "-1000", x, "10")
+    w.row(rows, d(1, 5), T.INTERNAL_TRANSFER, "0", y, "2")
+    [m] = found(w)
+    assert (m.note.code, m.fix) == ("no_rate", Fix.RATE)
+    assert m.note.params == {"currency": "EUR", "account": "Bank"}
+
+
+def test_one_still_held_is_said_with_its_days(session: Session) -> None:
+    """It came and stayed: the account counts at its value before it came, so its history isn't
+    cut; the missing price is said once, with the days."""
+    w = World(session)
+    x, y = w.security("1100001", {d(1, 1, 2024): "100"}), share(w, "1200001")
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 2, 2024), T.BUY, "-1000", x, "10")
+    w.row(rows, d(1, 5), T.INTERNAL_TRANSFER, "0", y, "2")
+    [m] = found(w)
+    assert (m.note.code, m.fix, m.restores_from) == ("no_price_held", Fix.PRICE, None)
+    assert (m.note.params["start"], m.note.params["end"]) == ("2025-05-01", "2025-06-30")
+
+
+def test_a_missing_rate(session: Session) -> None:
+    w = World(session)
+    x = w.security("1100001", {d(1, 1, 2024): "100"}, "USD")
+    w.rate("USD", d(1, 3), "3.5")
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    w.row(w.file(bank, period=(JAN := d(1, 1), d(31, 12))), d(1, 2), T.BUY, "-100", x, "1",
+          currency="USD")  # fmt: skip
+    [m] = found(w)
+    assert (m.note.code, m.fix) == ("history_from_rate", Fix.RATE)
+    assert m.note.params["currency"] == "USD" and str(m.note.params["date"]) > JAN.isoformat()
+
+
+def test_an_account_whose_checks_fail_is_said_elsewhere(session: Session) -> None:
+    """Its own card on Data says what fails: here it would be said twice."""
+    w = World(session)
+    x = w.security("1100001", {d(1, 1): "100"})
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    w.row(w.file(bank, period=(d(1, 1), d(31, 12))), d(1, 2), T.BUY, "-100", x, "1")
+    w.holdings(bank, d(31, 3), {x: "5"})
+    w.account("Empty")
+    assert found(w) == []
+
+
+def fund(w: World) -> Security:
+    y = w.security("7654321", {})
+    y.kind = SecurityKind.MUTUAL_FUND
+    return y
+
+
+def test_a_fund_that_cuts_the_history_is_suggested_with_the_days_and_the_account(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w = World(session)
+    y = fund(w)
+    bank = moved_through(w, y)
+    [m] = found(w)
+    assert m.fix is Fix.PRICE_FILE
+    [g] = price_gaps(session, w.portfolio.id, [bank], END)
+    first, last = d(1, 11, 2024), d(28, 2)
+    assert (g.first, g.last) == (first, last)
+    assert g.days == g.missing == (last - first).days + 1
+    monkeypatch.setattr("tik.api.routes.datahealth.local_today", lambda: END)
+    [out] = _prices(session, w.portfolio)
+    assert (out.missing, out.range_start) == (g.missing, first - timedelta(days=7))
+    [cut] = out.cuts
+    assert (cut.account_id, cut.account) == (bank.id, "Bank")
+    assert cut.history_from.isoformat() == m.note.params["date"]
+    assert cut.restores_from == d(1, 1, 2024)
+    # One price in the file is enough for the history; the days it doesn't reach stay estimated.
+    w.price(y, d(1, 12, 2024), "50")
+    [out] = _prices(session, w.portfolio)
+    assert (out.missing, out.cuts) == (0, []) and out.days > 0
+
+
+def test_only_the_days_with_no_price_are_said_to_have_none(session: Session) -> None:
+    """Later it is bought at a cost: those days are estimated, the first ones have no price."""
+    w = World(session)
+    y = fund(w)
+    bank = moved_through(w, y)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 4), T.BUY, "-100", y, "2")
+    [g] = price_gaps(session, w.portfolio.id, [bank], END)
+    assert (g.first, g.last) == (d(1, 11, 2024), END)
+    assert (g.missing_first, g.missing_last) == (d(1, 11, 2024), d(28, 2))
+    assert g.missing == 120 < g.days
+
+
+def test_in_and_out_on_one_day_needs_no_price(session: Session) -> None:
+    w = World(session)
+    y = fund(w)
+    bank = moved_through(w)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 11, 2024), T.INTERNAL_TRANSFER, "0", y, "2")
+    w.row(rows, d(1, 11, 2024), T.INTERNAL_TRANSFER, "0", y, "-2")
+    assert found(w) == []
+    assert price_gaps(session, w.portfolio.id, [bank], END) == []
+
+
+def test_transferred_in_and_out_on_one_day_needs_a_price(session: Session) -> None:
+    """Each transfer is a flow at that day's price."""
+    w = World(session)
+    y = fund(w)
+    bank = moved_through(w)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 11, 2024), T.SECURITY_TRANSFER_IN, "0", y, "2")
+    w.row(rows, d(1, 11, 2024), T.SECURITY_TRANSFER_OUT, "0", y, "-2")
+    [m] = found(w)
+    assert (m.note.params["security_id"], m.restores_from) == (y.id, d(1, 1, 2024))
+    [g] = price_gaps(session, w.portfolio.id, [bank], END)
+    assert (g.missing, g.missing_first) == (1, d(1, 11, 2024))
+
+
+def test_the_price_brings_the_monthly_statements_back_too(session: Session) -> None:
+    """The opening holds Y, so the statements before the transactions count only once it has a
+    price: the promised day is the first statement's."""
+    w = World(session)
+    x, y = w.security("1100001", {d(31, 12, 2023): "100"}), fund(w)
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", y, "-2")
+    for day, held, values in (
+        (d(31, 10, 2023), {x: "10", y: "2"}, {x: "1000", y: "100"}),
+        (d(30, 11, 2023), {x: "10", y: "2"}, {x: "1000", y: "100"}),
+        (END, {x: "10"}, None),
+    ):
+        imp = w.holdings(bank, day, held, values=values)
+        imp.as_of = day
+    session.flush()
+    [m] = found(w)
+    assert m.note.code == "history_from_price"
+    w.price(y, d(1, 2, 2024), "50")
+    settled = settle(session, bank, w.market(), END, daily=True)
+    assert isinstance(settled, AccountData)
+    assert m.restores_from == settled.start == d(1, 11, 2023)
+
+
+def test_another_cause_leaves_nothing_promised(session: Session) -> None:
+    w = World(session)
+    bank = moved_through(w, share(w, "1200001"))
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 6, 2024), T.SECURITY_TRANSFER_IN, "0")
+    [cut] = found(w)
+    assert cut.restores_from is None
+
+
+def test_the_fund_is_suggested_while_the_newest_report_fails(session: Session) -> None:
+    """The figures count the data before that report, so the suggestion covers it as well."""
+    w = World(session)
+    y = fund(w)
+    bank = moved_through(w, y)
+    [x] = [s for s in session.query(Security) if s.id != y.id]
+    w.holdings(bank, d(31, 3), {x: "10"})
+    w.holdings(bank, d(31, 5), {x: "12"})
+    assert AccountData.load(session, bank).health.status == "fail"
+    assert Fix.PRICE_FILE in [m.fix for m in found(w)]
+    assert [g.security_id for g in price_gaps(session, w.portfolio.id, [bank], END)] == [y.id]
+
+
+def test_one_account_failing_leaves_the_others(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w = World(session)
+    moved_through(w, share(w, "1200001"), name="Bad")
+    good = moved_through(w, share(w, "1200002"), name="Good")
+
+    def failing(session: Session, account: Account, *a: object, **k: object) -> object:
+        if account.display_name == "Bad":
+            raise RuntimeError("unexpected")
+        return settle(session, account, *a, **k)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("tik.analytics.missing.settle", failing)
+    assert [m.account_id for m in found(w)] == [good.id]
+
+
+def test_what_the_monthly_statements_lack(session: Session) -> None:
+    w = World(session)
+    a = w.security("1100001", {d(31, 3): "120"})
+    b = w.security("1100002", {d(31, 3): "7"})
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    w.file(bank, period=(d(1, 4), END))
+    w.holdings(bank, END, {a: "10", b: "1"})
+    imp = w.file(bank, ReportKind.HOLDINGS)
+    for s, value in ((a, "900"), (b, "")):
+        session.add(HoldingsSnapshot(account_id=bank.id, import_id=imp.id, as_of=d(28, 2),
+                                     security_id=s.id, quantity=D(1),
+                                     value_ils=D(value) if value else None))  # fmt: skip
+    session.flush()
+    [m] = found(w)
+    assert (m.note.code, m.fix) == ("statement_unpriced", Fix.STATEMENT)
+    assert m.note.params["security_id"] == b.id
+    w.holdings(bank, d(30, 9, 2024), {a: "10"}, values={a: "900"})
+    session.query(HoldingsSnapshot).filter_by(as_of=d(28, 2)).delete()
+    imp.as_of = d(1, 10, 2024)
+    session.flush()
+    assert codes(w) == [("statements_gap", Fix.STATEMENT)]

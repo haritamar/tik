@@ -649,6 +649,46 @@ describe("Returns", () => {
     expect(await screen.findByText(/נתון אחד לא חושב/)).toBeInTheDocument();
   });
 
+  const CUT = {
+    code: "history_from_price",
+    params: {
+      account: "Broker A",
+      date: "2025-03-10",
+      security_id: 12,
+      security_name: "Fund Z",
+    },
+    text: "English",
+  };
+
+  it("names the account, the day and the security that cut a history, linking to its details", async () => {
+    const rate = {
+      code: "history_from_rate",
+      params: { account: "Pension B", date: "2025-02-01", currency: "USD" },
+      text: "English",
+    };
+    fakeApi(
+      portfolioRoutes({ "/api/analytics/returns": { ...RETURNS, problems: [CUT, CUT, rate] } }),
+    );
+    renderWithProviders(<ReturnsPage />);
+    expect(await screen.findByText(/שני נתונים לא חושבו/)).toBeInTheDocument();
+    const caveats = document.querySelector("[data-fb='caveats']");
+    expect(caveats).toHaveTextContent("Broker A: ההיסטוריה שלו נספרת מ־10/03/2025, כי לFund Z");
+    expect(caveats).toHaveTextContent("Pension B: ההיסטוריה שלו נספרת מ־01/02/2025");
+    expect(caveats).not.toHaveTextContent("English");
+    expect(screen.getByRole("button", { name: "Fund Z" })).toBeInTheDocument();
+  });
+
+  it("names what is missing also when no return could be computed", async () => {
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/returns": { ...RETURNS, rows: [], all_time: [], problems: [CUT] },
+      }),
+    );
+    renderWithProviders(<ReturnsPage />);
+    expect(await screen.findByText(/מה שחסר מפורט למטה/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fund Z" })).toBeInTheDocument();
+  });
+
   it("says a transfer across a year end left its exchange-rate change out of both years", async () => {
     const note = {
       code: "year_end_transfer",

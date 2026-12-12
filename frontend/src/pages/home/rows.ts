@@ -197,10 +197,13 @@ const SUMMARY_NOTE_CODES: ReadonlySet<string> = new Set([
   "unreported_period",
   "fund_restated",
   "history_from",
+  "history_from_price",
+  "history_from_rate",
   "estimated_history",
   "estimated_prices_large",
   "statements_gap",
   "statement_unpriced",
+  "statement_no_rate",
   "statements_wait_for_answer",
 ]);
 

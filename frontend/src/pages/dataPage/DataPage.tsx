@@ -12,6 +12,7 @@ import { FreshnessSection } from "./Freshness";
 import { freshnessRows } from "./freshnessRows";
 import { FundFeesSection } from "./FundFees";
 import { MarketDataSection } from "./MarketData";
+import { MissingDataSection } from "./MissingData";
 import { PriceSuggestionsSection } from "./PriceSuggestions";
 import { QuestionsSection } from "./Questions";
 import { RebuildNotesSection } from "./RebuildNotes";
@@ -73,6 +74,7 @@ export function DataPage() {
     body = (
       <Fragment key={current.id}>
         <QuestionsSection />
+        <MissingDataSection />
         <FundFeesSection />
         <TrackFilesSection />
         <PriceSuggestionsSection />

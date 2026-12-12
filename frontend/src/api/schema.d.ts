@@ -1109,10 +1109,33 @@ export interface paths {
     };
     /**
      * Price Gap Suggestions
-     * @description Funds held on days whose price is estimated between known prices. Each can be made exact
-     *     with its price history from Maya (a file to add in the Data page's upload).
+     * @description Funds held on days whose price is estimated between known prices, or missing. Each can be
+     *     made exact with its price history from Maya (a file to add in the Data page's upload), which
+     *     also brings back the history a missing price cut.
      */
     get: operations["listPriceGaps"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/health/missing": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Missing
+     * @description What cuts the accounts' history short, or leaves days uncounted: a security with no price at
+     *     all while it was held, an exchange rate, a monthly statement; each with what would bring the
+     *     days back. Not an open question: nothing waits on it.
+     */
+    get: operations["listMissingData"];
     put?: never;
     post?: never;
     delete?: never;
@@ -3369,6 +3392,12 @@ export interface components {
       account_id: number | null;
     };
     /**
+     * Fix
+     * @description What would bring the missing days back.
+     * @enum {string}
+     */
+    Fix: "price" | "price_file" | "rate" | "statement";
+    /**
      * Freq
      * @enum {string}
      */
@@ -3524,6 +3553,27 @@ export interface components {
       version: string;
       /** Commit */
       commit?: string | null;
+    };
+    /**
+     * HistoryCutOut
+     * @description An account whose history a fund with no price cuts short.
+     */
+    HistoryCutOut: {
+      /** Account Id */
+      account_id: number;
+      /** Account */
+      account: string;
+      /**
+       * History From
+       * Format: date
+       * @description the day its history counts from without the prices
+       */
+      history_from: string;
+      /**
+       * Restores From
+       * @description the day it can count from with them; null when something else is missing too
+       */
+      restores_from: string | null;
     };
     /**
      * HoldingClassPartOut
@@ -3996,6 +4046,22 @@ export interface components {
         [key: string]: string | number;
       };
     };
+    /**
+     * MissingOut
+     * @description Something the figures can't count an account's days without, and what would bring it.
+     */
+    MissingOut: {
+      /** Account Id */
+      account_id: number;
+      note: components["schemas"]["NoteOut"];
+      /** @description price: its ticker, or a price entered by hand; price_file: its price history from Maya (a suggestion in `/health/prices`); rate: refresh the market data; statement: a monthly statement that shows it; null when tik can't tell */
+      fix: components["schemas"]["Fix"] | null;
+      /**
+       * Restores From
+       * @description the day the account's history would start from with a price for the security, when that alone cuts it
+       */
+      restores_from: string | null;
+    };
     /** MyFeedbackOut */
     MyFeedbackOut: {
       /** Feedback */
@@ -4420,8 +4486,8 @@ export interface components {
     };
     /**
      * PriceGapOut
-     * @description A fund held on days whose price is estimated between two known prices: its price history
-     *     from Maya would give exact values.
+     * @description A fund held on days whose price is estimated between two known prices, or missing: its price
+     *     history from Maya would give exact values.
      */
     PriceGapOut: {
       /** Security Id */
@@ -4454,6 +4520,20 @@ export interface components {
       range_end: string;
       /** Maya Url */
       maya_url: string;
+      /**
+       * Missing
+       * @description of `days`, those with no price at all
+       */
+      missing: number;
+      /** Missing First */
+      missing_first: string | null;
+      /** Missing Last */
+      missing_last: string | null;
+      /**
+       * Cuts
+       * @description the accounts whose history it cuts, which the file would bring back
+       */
+      cuts: components["schemas"]["HistoryCutOut"][];
       /**
        * Money Market
        * @description a money-market fund: the effect of its estimates is small, so the file is worth adding but not urgent
@@ -5056,6 +5136,11 @@ export interface components {
       currency: string;
       /** Points */
       points: components["schemas"]["PointOut"][];
+      /**
+       * Since
+       * @description the first day any account in scope can be valued on every day from, whatever `start` is: later than the summary's `since` when its return reaches further back
+       */
+      since: string | null;
       /**
        * Left Out
        * @description accounts in no point; the reasons are in `problems`
@@ -8125,6 +8210,38 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PriceGapOut"][];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  listMissingData: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MissingOut"][];
         };
       };
       /** @description Client Error */

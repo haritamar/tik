@@ -605,6 +605,7 @@ export const SECURITIES: S["SecurityOut"][] = [
 ];
 
 export const SERIES: S["SeriesOut"] = {
+  since: "2026-08-01",
   left_out: [],
   outdated: [],
   currency: "ILS",

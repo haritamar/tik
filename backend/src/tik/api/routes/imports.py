@@ -197,7 +197,7 @@ def _price_file(
 
 
 def _estimated_days(session: Session, portfolio: Portfolio, security_id: int) -> int:
-    """Days the portfolio held the fund that are priced between two known prices."""
+    """Days the portfolio held the fund that are priced by an estimate, or not at all."""
     accounts = list(session.scalars(select(Account).where(Account.portfolio_id == portfolio.id)))
     found = price_gaps(session, portfolio.id, accounts, only=security_id)
     return found[0].days if found else 0

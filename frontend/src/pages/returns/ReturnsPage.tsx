@@ -31,7 +31,7 @@ import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { PHONE_QUERY } from "../../shell/nav";
 import { token } from "../../theme/theme";
 import { Card, CardSkeleton, CardTitle, EmptyState, ErrorState, Segmented } from "../common";
-import { NoteText } from "../dataPage/Notice";
+import { distinctNotes, NoteText } from "../dataPage/Notice";
 import { GroupHelp } from "../GroupHelp";
 import { WealthCard } from "../home/WealthCard";
 import { InfoButton } from "../InfoButton";
@@ -301,7 +301,7 @@ function Caveats({
   // An account valued only to a day before the period's start: a caveat on the period's figures,
   // not data missing.
   const periodNotes = returns.problems.filter((p) => p.code === "valued_before_period");
-  const problems = returns.problems.filter((p) => p.code !== "valued_before_period");
+  const problems = distinctNotes(returns.problems.filter((p) => p.code !== "valued_before_period"));
   if (
     returns.problems.length === 0 &&
     returns.approximate.length === 0 &&
@@ -555,16 +555,16 @@ function ReturnsContent() {
   } else if (returns.isError) {
     body = <ErrorState retry={() => void returns.refetch()} />;
   } else if (returns.data.rows.length === 0) {
+    const why = returns.data.problems.length + returns.data.outdated.length > 0;
     body = (
-      <Card fb="empty">
-        <EmptyState action={{ href: "#/data", label: t("analytics.toData") }}>
-          {returns.data.problems.length + returns.data.outdated.length > 0
-            ? t("analytics.problems", {
-                count: returns.data.problems.length + returns.data.outdated.length,
-              })
-            : t("returns.empty")}
-        </EmptyState>
-      </Card>
+      <>
+        <Card fb="empty">
+          <EmptyState action={{ href: "#/data", label: t("analytics.toData") }}>
+            {why ? t("returns.emptyProblems") : t("returns.empty")}
+          </EmptyState>
+        </Card>
+        {why && <Caveats returns={returns.data} accounts={accounts.data ?? []} />}
+      </>
     );
   } else {
     const data = returns.data;

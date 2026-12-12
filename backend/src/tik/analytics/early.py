@@ -42,7 +42,7 @@ from tik.db.models import (
     Transaction,
 )
 from tik.marketdata.prices import in_major
-from tik.notes import Note
+from tik.notes import Note, note_of
 from tik.reconcile.early_reports import early_cuts
 from tik.reconcile.unreported import STATEMENT_ESTIMATE
 
@@ -197,9 +197,9 @@ NOTHING = Found(None, None, [])
 
 def _statements(
     session: Session, account_id: int, before: date, ignored: frozenset[date]
-) -> tuple[list[Statement], dict[date, str]]:
+) -> tuple[list[Statement], dict[date, int]]:
     """The account's statements dated before a day, in order, and those with a security that has
-    neither a price nor a value (its name). One that lists nothing counts: nothing was held."""
+    neither a price nor a value (its id). One that lists nothing counts: nothing was held."""
     empty = session.scalars(
         select(Import.as_of).where(
             Import.account_id == account_id,
@@ -209,10 +209,10 @@ def _statements(
         )
     )
     held: dict[date, dict[int, Held]] = {d: {} for d in empty if d is not None}
-    unpriced: dict[date, str] = {}
+    unpriced: dict[date, int] = {}
     maya = _maya_prices(session, account_id, before)
-    for h, currency, unit, name in session.execute(
-        select(HoldingsSnapshot, Security.currency, Security.price_unit, Security.name)
+    for h, currency, unit in session.execute(
+        select(HoldingsSnapshot, Security.currency, Security.price_unit)
         .join(Security, Security.id == HoldingsSnapshot.security_id)
         .where(HoldingsSnapshot.account_id == account_id, HoldingsSnapshot.as_of < before)
     ):
@@ -227,7 +227,7 @@ def _statements(
         elif h.value_ils is not None:
             lines[h.security_id] = Held(h.quantity, h.value_ils / h.quantity, "ILS", h.value_ils)
         else:
-            unpriced[h.as_of] = name
+            unpriced[h.as_of] = h.security_id
     return [Statement(d, held[d]) for d in sorted(held) if d not in ignored], unpriced
 
 
@@ -403,16 +403,17 @@ def _find(market: Market, d: AccountData) -> Found:
     for i in range(len(chain) - 1, 0, -1):
         a, b = chain[i - 1], chain[i]
         without = unpriced.get(a.day)
-        if without is None and (found := _in_one_currency(a, b, market)) is not None:
-            security = session.get(Security, found)
-            without = security.name if security else str(found)
+        no_price = without is not None
+        if without is None:
+            without = _in_one_currency(a, b, market)
         if without is not None:
             first = i
+            lacking = session.get_one(Security, without)
             note = Note(
-                "statement_unpriced",
-                f"{name}: its statements up to {a.day:%d/%m/%Y} don't count: {without} has no "
-                "price or rate there",
-                account=name, date=a.day, security_name=without,
+                "statement_unpriced" if no_price else "statement_no_rate",
+                f"{name}: its statements up to {a.day:%d/%m/%Y} don't count: {lacking.name} has "
+                f"no {'price' if no_price else 'exchange rate'} there",
+                account=name, date=a.day, security_id=lacking.id, security_name=lacking.name,
             )  # fmt: skip
             break
         if (b.day - a.day).days > MAX_GAP_DAYS:
@@ -460,43 +461,68 @@ def _find(market: Market, d: AccountData) -> Found:
     return Found(early, note, questions)
 
 
-def _rates_from(market: Market, early: Early, currency: str) -> date:
-    """The first day from which every rate the estimated days need exists (a rate, once there is
-    one, stays known)."""
+def history_from(account: str, day: date, cause: Note | None) -> Note:
+    """That an account's history counts only from `day`, naming what it held before then that can't
+    be valued: a security with no price at all, or a currency with no rate."""
+    said = f"{account}: its history counts from {day:%d/%m/%Y}: "
+    if cause is not None and cause.code == "no_price":
+        name = cause.params["security_name"]
+        return Note(
+            "history_from_price",
+            f"{said}{name}, which it held before then, has no price for that time, nor a "
+            "price it was bought at by then",
+            account=account, date=day, security_id=cause.params["security_id"],
+            security_name=name,
+        )  # fmt: skip
+    if cause is not None and cause.code == "no_rate":
+        currency = cause.params["currency"]
+        return Note(
+            "history_from_rate",
+            f"{said}there is no {currency} exchange rate before then",
+            account=account, date=day, currency=currency,
+        )  # fmt: skip
+    return Note("history_from", f"{said}something it held before then can't be valued",
+                account=account, date=day)  # fmt: skip
 
-    def known(ccy: str, day: date) -> bool:
-        try:
-            market.rate(ccy, day)
-        except MarketError:
-            return False
-        return True
+
+def _rates_from(market: Market, early: Early, currency: str) -> tuple[date, Note | None]:
+    """The first day from which every rate the estimated days need exists (a rate, once there is
+    one, stays known), and the rate missing the day before it."""
+
+    def missing_on(currencies: list[str], day: date) -> Note | None:
+        for ccy in currencies:
+            try:
+                market.rate(ccy, day)
+            except MarketError as e:
+                return note_of(e)
+        return None
 
     for p in reversed(early.parts):
-        used = {path.currency for path in p.paths.values()} | {currency}
-        missing = [c for c in used if len(used) > 1 and not known(c, p.before.day)]
-        if missing:
+        used = sorted({path.currency for path in p.paths.values()} | {currency})
+        if len(used) > 1 and missing_on(used, p.before.day) is not None:
             low, high = p.before.day + DAY, p.after.day
             while low < high:
                 middle = low + (high - low) // 2
-                if all(known(c, middle) for c in missing):
+                if missing_on(used, middle) is None:
                     high = middle
                 else:
                     low = middle + DAY
-            return low
-    return early.parts[0].before.day
+            return low, missing_on(used, low - DAY)
+    return early.parts[0].before.day, None
 
 
-def _with_rates(market: Market, early: Early, currency: str) -> Early | None:
-    """The estimated history from the first day it can be valued on in `currency`; None when only
-    the exact one can. The same for an account, a security and a tag: a missing rate before T never
-    takes a figure away."""
+def _with_rates(market: Market, early: Early, currency: str) -> tuple[Early | None, Note | None]:
+    """The estimated history from the first day it can be valued on in `currency` (None when only
+    the exact one can), and the rate missing before it. The same for an account, a security and a
+    tag: a missing rate before T never takes a figure away."""
     with market.unrecorded():
-        first = _rates_from(market, early, currency)
+        first, missing = _rates_from(market, early, currency)
     if first >= early.exact_from - DAY:
-        return None
+        return None, missing
     if first < early.start:
-        return early
-    return replace(early, start=first + DAY, parts=[p for p in early.parts if p.after.day > first])
+        return early, None
+    parts = [p for p in early.parts if p.after.day > first]
+    return replace(early, start=first + DAY, parts=parts), missing
 
 
 def with_early(market: Market, d: AccountData, currency: str) -> AccountData:
@@ -505,16 +531,10 @@ def with_early(market: Market, d: AccountData, currency: str) -> AccountData:
     found = early_history(market, d)
     whole, early, note = found.early, found.early, found.note
     if whole is not None:
-        early = _with_rates(market, whole, currency)
+        early, missing = _with_rates(market, whole, currency)
         if early is not whole:
             start = whole.exact_from if early is None else early.start
-            name = d.account.display_name
-            note = Note(
-                "history_from",
-                f"{name}: its history counts from {start:%d/%m/%Y}: something it held before then "
-                "has no price",
-                account=name, date=start,
-            )  # fmt: skip
+            note = history_from(d.account.display_name, start, missing)
     if early is None:
         return replace(d, early_note=note) if note is not None else d
     exact = [t for t in d.transactions if t.value_date >= early.exact_from]

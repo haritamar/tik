@@ -571,13 +571,14 @@ def test_exact_prices_over_those_days_end_the_suggestion(
     assert price_gaps(session, oid(session), [book.account], TODAY) == []
 
 
-def test_a_held_fund_with_no_price_at_all_is_not_a_suggestion(session: Session) -> None:
+def test_a_held_fund_with_no_price_at_all_is_a_suggestion_too(session: Session) -> None:
+    """No price and no cost: those days cut the account's history (#39), and the file prices
+    them."""
     book = Book(session)
-    sec = fund(
-        session, held=False
-    )  # no prices: a missing price is another problem, not an estimate
+    sec = fund(session, held=False)
     book.add(book.account, sec, date(2024, 1, 10), TransactionType.SECURITY_TRANSFER_IN, "10", "0")
-    assert price_gaps(session, oid(session), [book.account], TODAY) == []
+    [g] = price_gaps(session, oid(session), [book.account], TODAY)
+    assert (g.first, g.last, g.missing) == (date(2024, 1, 10), TODAY, g.days)
 
 
 def test_a_fund_valued_at_what_was_paid_is_suggested(session: Session) -> None:

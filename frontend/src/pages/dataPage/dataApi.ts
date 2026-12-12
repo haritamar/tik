@@ -42,6 +42,7 @@ export type StagedFile = Schemas["StagedFileOut"];
 export type PriceFile = Schemas["PriceFileOut"];
 export type TrackFile = Schemas["TrackFileOut"];
 export type PriceGap = Schemas["PriceGapOut"];
+export type MissingData = Schemas["MissingOut"];
 export type FundFeeQuestion = Schemas["FundFeeQuestionOut"];
 export type TrackFileSuggestion = Schemas["TrackFileSuggestionOut"];
 export type RebuildNote = Schemas["RebuildNoteOut"];
@@ -214,6 +215,16 @@ export function usePriceGaps() {
     queryKey: portfolioKey(portfolioId, "data", "price-gaps"),
     enabled: portfolioId !== null,
     queryFn: async () => unwrap(await api.GET("/api/health/prices", forPortfolio(portfolioId))),
+  });
+}
+
+/** What cuts the accounts' history short, each with what would bring the days back. */
+export function useMissingData() {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: portfolioKey(portfolioId, "data", "missing"),
+    enabled: portfolioId !== null,
+    queryFn: async () => unwrap(await api.GET("/api/health/missing", forPortfolio(portfolioId))),
   });
 }
 

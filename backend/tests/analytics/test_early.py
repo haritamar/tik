@@ -332,7 +332,7 @@ def test_without_a_rate_the_history_starts_where_there_is_one(w: World) -> None:
     statement(w, account, d(28, 2), {a: ("10", "11", "390")})
     found = data(w, account)
     assert found.start == d(11, 3)
-    assert [n.code for n in history_notes(found)] == ["history_from"]
+    assert [n.code for n in history_notes(found)] == ["history_from_rate"]
     assert found.exact_from(date.min, END) == START
 
 
@@ -474,6 +474,7 @@ def test_a_security_without_a_price_or_a_currency(w: World) -> None:
     assert flows(w, found)[1] == (d(2, 3), "SELL", D(400))
     note = history_notes(found)[0]
     assert (note.code, note.params["security_name"]) == ("statement_unpriced", "S3")
+    assert note.params["security_id"] == c.id
 
 
 def test_two_currencies_for_one_security(w: World) -> None:
@@ -490,7 +491,7 @@ def test_two_currencies_for_one_security(w: World) -> None:
     raw = checked(w.session, account)
     assert raw is not None
     assert [n.code for n in history_notes(with_early(w.market(), raw, "ILS"))] == [
-        "statement_unpriced"
+        "statement_no_rate"
     ]
 
 
@@ -602,7 +603,7 @@ def test_a_missing_rate_takes_no_figure_away(w: World) -> None:
     for currency in ("ILS", "USD"):
         found = with_early(w.market(), raw, currency)
         assert found.start == data(w, account, currency=currency).start == d(6, 3)
-        assert [n.code for n in history_notes(found)] == ["history_from"]
+        assert [n.code for n in history_notes(found)] == ["history_from_rate"]
         for security in (a, b):
             one = period_return([found], w.market(), date.min, END, currency, View.NET, security.id)
             assert one is not None and one.start == d(6, 3)

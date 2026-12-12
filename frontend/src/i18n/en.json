@@ -88,6 +88,8 @@
     "rangeOrder": "The start must be before the end.",
     "rangeOutside": "Dates must fall between {{min}} and {{max}}.",
     "resetZoom": "Reset zoom",
+    "chartShorter": "The return on your money counts from {{since}}, but the chart only from {{from}}: it needs a value for every day.",
+    "chartShorterEstimated": "The return on your money counts from {{since}}, estimated from monthly statements at first, but the chart only from {{from}}: it needs a value for every day.",
     "dragHint": "Drag across the chart to zoom in; on a touch screen use Custom.",
     "weekEnding": "Week ending {{date}}",
     "chartLabel": "Portfolio value against net deposits over time",
@@ -133,6 +135,18 @@
     }
   },
   "data": {
+    "missing": {
+      "title": "Missing from the figures",
+      "note": "Something an account held can't be valued on these days, so its returns and chart leave them out.",
+      "fix": {
+        "price": "To bring the days back, open the security above and set its ticker, or enter a price by hand. One price from that time is enough.",
+        "price_file": "To bring the days back, add the fund's price history from Maya, under “Better prices” below.",
+        "rate": "To bring the days back, refresh the market data below: the exchange rates are fetched with it.",
+        "statement": "To bring the days back, add a monthly statement from that time that shows what is missing.",
+        "adminRate": "To bring the days back, an exchange rate from that time is needed. Market data is shared by everyone, so only the administrator can refresh it.",
+        "admin": "To bring the days back, the security needs a price from that time. Prices are shared by everyone, so only the administrator can add one."
+      }
+    },
     "rebuildNotes": {
       "title": "Before you rebuild from your files",
       "note": "Things to look at first: a rebuild reads every report and price file you added again."
@@ -687,6 +701,10 @@
       "sectionTitle": "Better prices",
       "suggestion_one": "Old prices for {{name}} ({{number}}) are estimated between known prices (one day, {{from}}–{{to}}). Download its price history from Maya and add it here for exact values.",
       "suggestion_other": "Old prices for {{name}} ({{number}}) are estimated between known prices ({{count}} days, {{from}}–{{to}}). Download its price history from Maya and add it here for exact values.",
+      "missing_one": "There is no price for {{name}} ({{number}}) on a day it was held ({{from}}–{{to}}). Download its price history from Maya and add it here.",
+      "missing_other": "There is no price for {{name}} ({{number}}) on {{count}} days it was held ({{from}}–{{to}}). Download its price history from Maya and add it here.",
+      "cuts": "Because of this, the history of {{account}} counts only from {{from}}. The file is needed to bring back the days before that, but something else is missing there too.",
+      "restores": "Because of this, the history of {{account}} counts only from {{from}}. Adding the file brings it back from {{restored}}.",
       "how": "On the fund's page in Maya, download its prices as a file, then add the file here. tik can't fetch it for you: Maya doesn't allow it.",
       "moneyMarket": "A money-market fund's value moves slowly, so the effect of these estimates is small: the file is worth adding, but it isn't urgent.",
       "open": "Open the fund {{number}} on Maya",
@@ -712,8 +730,8 @@
         "holdings_report": "a holdings report",
         "maya_file": "an earlier Maya file"
       },
-      "replaced_one": "One day you held it, priced between known prices until now, has an exact price.",
-      "replaced_other": "{{count}} days you held it, priced between known prices until now, have exact prices.",
+      "replaced_one": "One day you held it, estimated or with no price until now, has an exact price.",
+      "replaced_other": "{{count}} days you held it, estimated or with no price until now, have exact prices.",
       "allExact": "No estimated prices are left over the days you held it.",
       "left_one": "One day is still estimated: the file doesn't reach it.",
       "left_other": "{{count}} days are still estimated: the file doesn't reach them.",
@@ -1072,6 +1090,7 @@
     "openSecurity": "Details of {{name}}",
     "growth": "Growth over time",
     "growthLabel": "Value against net deposits over time",
+    "emptyProblems": "No returns could be computed yet. What is missing is listed below.",
     "empty": "No returns yet. Import a holdings report and its transactions on the Data page.",
     "drawer": {
       "value": "Value over time",
@@ -1907,11 +1926,15 @@
     "currency_replaced": "The report says <security>{{security_name}}</security> is traded in {{reported}}, so tik replaces the {{stored}} you picked.",
     "currency_conflict": "This report states <security>{{security_name}}</security> in {{reported}}, while an earlier report stated {{stored}}. That can happen when a security trades on two exchanges, and you may hold a different listing than the one the earlier report covered. Check which listing this report is for.",
     "account_incomplete": "{{account}}: its data isn't complete. See Data for what's missing.",
-    "history_from": "Its history counts from {{date}}, because something it held before then has no price at all, nor a price it was bought at.",
+    "history_from": "Its history counts from {{date}}, because something it held before then can't be valued.",
+    "history_from_price": "Its history counts from {{date}}, because <security>{{security_name}}</security>, which it held before then, has no price for that time, nor a price it was bought at by then.",
+    "history_from_rate": "Its history counts from {{date}}, because there is no {{currency}} exchange rate before then.",
+    "no_price_held": "<security>{{security_name}}</security> has no price at all on the days it was held, from {{start}} to {{end}}.",
     "estimated_prices_large": "From {{start}} to {{end}}, estimated prices make up more than a fifth of its value on some days, so its figures for that time are rough. Prices for those securities, where the Data page offers to add them, would replace the estimates.",
     "estimated_history": "From {{start}} to {{exact_from}} it is estimated from monthly statements. Dividends and interest of that time are missing, so its returns are a little too low.",
     "statements_gap": "Its monthly statements up to {{start}} don't count: there is no statement between {{start}} and {{end}}.",
     "statement_unpriced": "Its monthly statements up to {{date}} don't count: <security>{{security_name}}</security> has no price there.",
+    "statement_no_rate": "Its monthly statements up to {{date}} don't count: there is no exchange rate there for <security>{{security_name}}</security>.",
     "statements_wait_for_answer": "Its monthly statements up to {{date}} don't count until you answer on Data whether <security>{{security_name}}</security> was split.",
     "valued_before_period": "The figures since {{start}} leave out {{account}}: it is valued only to {{valued_to}}.",
     "starts_after_end": "{{account}}: it starts after the end date.",

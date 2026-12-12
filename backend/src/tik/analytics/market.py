@@ -20,6 +20,7 @@ from tik.marketdata.fx import FxError, FxTable
 from tik.marketdata.prices import (
     MONEY_MARKET_GAP_MONTHS,
     PriceError,
+    PricePoint,
     PriceQuote,
     PriceTable,
     load_table,
@@ -183,6 +184,12 @@ class Market:
                 security.name, _label(security), security.kind
             )
         return self._prices[security_id]
+
+    def suppose(self, security_id: int, point: PricePoint) -> None:
+        """Price the security by this one price alone, to work out what a price would change.
+        Only on a market made for that: every later lookup uses it."""
+        self._table(security_id)
+        self._prices[security_id] = PriceTable([point])
 
     def never_rough(self, security_id: int, first: date, last: date) -> bool:
         """Whether the security's prices are close enough together that no value of it from
