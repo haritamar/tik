@@ -1953,7 +1953,7 @@
     "fund_no_ticker": "What is <security>{{security_name}}</security>'s ticker?",
     "ticker_found": "Found its ticker {{ticker}} and checked it against a holdings report.",
     "found_ticker_dropped": "Dropped the ticker {{ticker}} that tik had found: its prices don't match your holdings reports. Set its ticker in its details, or answer the question on the Data page.",
-    "other_fund_dropped": "Removed stored prices that belonged to another fund with the same number.",
+    "other_fund_dropped": "Removed stored prices and fund figures that belonged to another fund with the same number.",
     "same_fund": "Are <security>{{security_name}}</security>{{broker}} and <other>{{other_name}}</other>{{other_broker}} the same fund?",
     "rows_dont_fit": "The file has rows outside the period that was set, or rows another account of this portfolio already has. Discard it and add it again, then check its account and period.",
     "preview_failed": "tik couldn't check what saving this file would do. Discard it and add it again.",

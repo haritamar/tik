@@ -57,6 +57,7 @@ from tik.marketdata.found_tickers import (
     is_found,
     yahoo_search,
 )
+from tik.marketdata.kinds import reclassify
 from tik.marketdata.other_listings import PLACES, OtherListing, other_listings, tracks
 from tik.marketdata.report_tickers import default_ticker
 from tik.marketdata.splits import parse_splits
@@ -526,21 +527,26 @@ def funder_number(session: Session, security: Security) -> str | None:
 
 
 def drop_other_funds_rows(session: Session, report: RefreshReport) -> None:
-    """Drop what Funder's page gave (prices and exposure) to a security without a TASE number: a
-    broker's own number for a foreign security can equal an Israeli fund's, so the rows are that
+    """Drop what Funder's page gave (prices and exposure) to a security whose number isn't TASE's:
+    a broker's own number for a foreign security can equal an Israeli fund's, so the rows are that
     fund's. `funder_number` never asks for one, but rows stay from before that rule (old#567), or
-    from before the security's currency was known. Doesn't commit."""
+    from before the security's currency was known. Only when a report or a person says the
+    currency: one tik assumed may prove wrong, and Funder serves only about a year, so the rows
+    of a fund that turns out to be Israeli couldn't be fetched again. Doesn't commit."""
     funder_prices = select(Price.security_id).where(Price.source == PriceSource.FUNDER)
     ids = set(session.scalars(funder_prices.distinct()))
     ids |= set(session.scalars(select(FundExposure.security_id).distinct()))
     for security in session.scalars(
         select(Security).where(Security.id.in_(ids)).order_by(Security.id)
     ).all():
-        if tase_number(security) is not None:
+        if security.tase_number is None or tase_number(security) is not None:
+            continue
+        if security.currency_source is None:
             continue
         session.execute(delete(Price).where(
             Price.security_id == security.id, Price.source == PriceSource.FUNDER))  # fmt: skip
         session.execute(delete(FundExposure).where(FundExposure.security_id == security.id))
+        reclassify(session, security)  # those prices may have made it a mutual fund
         report.about(security, Note("other_fund_dropped", "removed Funder's prices and figures: "
                                     "they were another fund's, with the same number"))  # fmt: skip
 
