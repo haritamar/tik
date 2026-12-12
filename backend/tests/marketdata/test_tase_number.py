@@ -3,18 +3,22 @@ when it equals a number in the TASE catalogs (old#567): no catalog kind, fee lis
 
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
+
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.fund_metadata import FundFacts
-from tik.db.enums import PriceUnit, SecurityKind
-from tik.db.models import Security
+from tik.db.enums import PriceSource, PriceUnit, SecurityKind
+from tik.db.models import FundExposure, Price, Security
 from tik.ingest.staging import _default_kind
 from tik.marketdata import fee_listings, fund_catalog
 from tik.marketdata.edit import set_ticker
 from tik.marketdata.kinds import derived_kind, reclassify
 from tik.marketdata.prices import PriceError, ticker_for
-from tik.marketdata.refresh import funder_number
+from tik.marketdata.refresh import funder_number, refresh
 from tik.marketdata.tase import is_tase_number, tase_number
 from tik.marketdata.yahoo_ter import fee_ticker, foreign_etf_ticker
 
@@ -121,3 +125,41 @@ def test_a_foreign_funds_number_gives_no_catalog_class(session: Session) -> None
     assert facts.class_entry(dollar.id) is None  # no ISIN either
     entry = facts.class_entry(shekel.id)
     assert entry is not None and entry.number == MUTUAL_NUMBER
+
+
+def test_a_refresh_drops_another_funds_funder_rows(session: Session) -> None:
+    """Rows from before old#567: Funder's page for a broker's own number is another fund's."""
+    day = date(2025, 3, 6)
+    dollar = sec(session, "5100003", "USD")
+    numberless = sec(session, None, "USD")
+    shekel = sec(session, "5100005", "ILS")
+    unknown = sec(session, "5100006", None)  # its currency isn't known: read as TASE's
+    clean = sec(session, "5100007", "USD")
+    for s in (dollar, numberless, shekel, unknown):
+        session.add(Price(security_id=s.id, date=day, source=PriceSource.FUNDER,
+                          close=Decimal("101.25"), currency="ILS",
+                          unit=PriceUnit.AGOROT))  # fmt: skip
+        session.add(FundExposure(security_id=s.id, date=day, equity_exposure_pct=Decimal("40")))
+    others = (PriceSource.MANUAL, PriceSource.YFINANCE)
+    for s in (dollar, clean):
+        for source in others:  # its own prices stay
+            session.add(Price(security_id=s.id, date=day, source=source, close=Decimal("7"),
+                              currency="USD", unit=PriceUnit.MAJOR))  # fmt: skip
+    session.commit()
+
+    def offline(*_: object) -> str:
+        raise OSError("no network")
+
+    report = refresh(session, date(2025, 3, 10), get=offline)
+    session.rollback()  # what stays is what the refresh committed
+    kept = {tuple(r) for r in session.execute(select(Price.security_id, Price.source))}
+    assert kept == {(s.id, source) for s in (dollar, clean) for source in others} | {
+        (shekel.id, PriceSource.FUNDER), (unknown.id, PriceSource.FUNDER)}  # fmt: skip
+    assert set(session.scalars(select(FundExposure.security_id))) == {shekel.id, unknown.id}
+    notes = [(i, level) for i, level, n in report.results if n.code == "other_fund_dropped"]
+    assert notes == [(dollar.id, "info"), (numberless.id, "info")]
+
+    unknown.currency = "USD"  # a later report states it: the number was a broker's own
+    again = refresh(session, date(2025, 3, 11), get=offline)
+    assert [i for i, _, n in again.results if n.code == "other_fund_dropped"] == [unknown.id]
+    assert set(session.scalars(select(FundExposure.security_id))) == {shekel.id}

@@ -435,6 +435,8 @@ def refresh(
     all failed (old#494); the scheduled one never does."""
     get, history = get or http_get, history or yfinance_history
     report = RefreshReport()
+    drop_other_funds_rows(session, report)
+    _commit(session, report)
     refresh_cpi(session, get, today, report)
     _commit(session, report)  # don't hold the write lock through the FX requests
     # From the first transaction, or the day before the earliest account start: an opening
@@ -521,6 +523,26 @@ def funder_number(session: Session, security: Security) -> str | None:
     if number and price_ticker(session, security) == funder.FUNDER:
         return number
     return None
+
+
+def drop_other_funds_rows(session: Session, report: RefreshReport) -> None:
+    """Drop what Funder's page gave (prices and exposure) to a security without a TASE number: a
+    broker's own number for a foreign security can equal an Israeli fund's, so the rows are that
+    fund's. `funder_number` never asks for one, but rows stay from before that rule (old#567), or
+    from before the security's currency was known. Doesn't commit."""
+    funder_prices = select(Price.security_id).where(Price.source == PriceSource.FUNDER)
+    ids = set(session.scalars(funder_prices.distinct()))
+    ids |= set(session.scalars(select(FundExposure.security_id).distinct()))
+    for security in session.scalars(
+        select(Security).where(Security.id.in_(ids)).order_by(Security.id)
+    ).all():
+        if tase_number(security) is not None:
+            continue
+        session.execute(delete(Price).where(
+            Price.security_id == security.id, Price.source == PriceSource.FUNDER))  # fmt: skip
+        session.execute(delete(FundExposure).where(FundExposure.security_id == security.id))
+        report.about(security, Note("other_fund_dropped", "removed Funder's prices and figures: "
+                                    "they were another fund's, with the same number"))  # fmt: skip
 
 
 # Prices every portfolio shares and a refresh may rely on for a fund: not report or trade prices,
