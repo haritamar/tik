@@ -97,6 +97,7 @@ def _drill_downs(session: Session, portfolio: Portfolio, settings: Settings) -> 
             ("returns", partial(
                 analytics.returns_figures, *p, "year", None, c, net, g, None, None, False
             )),
+            # (A history under about 5 years also asks for a weekly or daily one: #92.)
             ("value-series", partial(
                 analytics.value_series_figures, *p, None, None, Freq.MONTH, c, g, None, None
             )),
