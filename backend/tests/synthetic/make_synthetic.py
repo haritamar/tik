@@ -20,10 +20,7 @@ from __future__ import annotations
 import csv
 import io
 import os
-import re
-import zipfile
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date
 from decimal import Decimal as D
 from functools import partial
 from pathlib import Path
@@ -34,8 +31,29 @@ from typing import Any
 os.environ["OPENPYXL_LXML"] = "False"
 
 import openpyxl
-import xlwt
 import yaml
+
+from tik.demo.writers import feeds, pensions, policies, sheets
+from tik.demo.writers.feeds import MAYA_HEADER
+from tik.demo.writers.pdf import money as _money  # noqa: F401 - for the tests
+from tik.demo.writers.pdf import pdf as _pdf
+from tik.demo.writers.pdf import vis as _vis
+from tik.demo.writers.pensions import ClalMove, Parts, PhxMove
+from tik.demo.writers.policies import (
+    POLICY_COST_PAID,
+    POLICY_COST_SAVINGS,
+    POLICY_GAINS,
+    POLICY_IN,
+    POLICY_LOSSES,
+    POLICY_ZERO,
+    PhxPolicyMove,
+    PolicyMove,
+    PolicyParts,
+)
+from tik.demo.writers.policies import policy_parts as _policy_parts
+from tik.demo.writers.sheets import ExcTx, OtsarForeignHolding, OtsarTx, SparkTx
+from tik.demo.writers.sheets import currency_row as _ccy
+from tik.demo.writers.sheets import foreign_trade as _trade
 
 # openpyxl reads the variable once, on import; if something imported it earlier, say so plainly
 # instead of failing the drift check with "rerun make_synthetic".
@@ -43,85 +61,10 @@ if openpyxl.xml.LXML:
     raise RuntimeError("openpyxl was imported before make_synthetic set OPENPYXL_LXML")
 
 HERE = Path(__file__).parent
-FIXED_TIME = (2025, 7, 1, 0, 0, 0)
-EXCEL_EPOCH = date(1899, 12, 30)
-
-
-def serial(d: date) -> int:
-    return (d - EXCEL_EPOCH).days
-
-
-def dmy(d: date) -> str:
-    return d.strftime("%d/%m/%Y")
-
-
-def _deterministic_zip(data: bytes, transform: dict[str, Any] | None = None) -> bytes:
-    """Rewrite a zip with fixed timestamps (reproducible bytes), optionally editing members."""
-    out = io.BytesIO()
-    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(out, "w") as dst:
-        for name in sorted(src.namelist()):
-            content = src.read(name)
-            if name == "docProps/core.xml":  # openpyxl stamps the save time here
-                content = re.sub(
-                    rb"(<dcterms:(?:created|modified)[^>]*>)[^<]*",
-                    rb"\g<1>2025-07-01T00:00:00Z",
-                    content,
-                )
-            if transform and name in transform:
-                content = transform[name](content)
-            info = zipfile.ZipInfo(name, FIXED_TIME)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            dst.writestr(info, content)
-    return out.getvalue()
-
-
-def _xlsx(sheet_name: str, rows: list[list[Any]], transform: Any = None) -> bytes:
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    assert ws is not None
-    ws.title = sheet_name
-    for row in rows:
-        ws.append([float(v) if isinstance(v, D) else v for v in row])
-    wb.properties.created = wb.properties.modified = datetime(*FIXED_TIME)
-    buf = io.BytesIO()
-    wb.save(buf)
-    edits = {"xl/worksheets/sheet1.xml": transform} if transform else None
-    return _deterministic_zip(buf.getvalue(), edits)
-
-
+EMPLOYER = "חברה לדוגמה"  # invented: the payer in the Clal reports' deposit rows
 # --- Otsar Ha-Hayal ----------------------------------------------------------------------------
 
 OTSAR_BRANCH, OTSAR_ACCOUNT = "123", "45678"
-OTSAR_TX_HEADER = [
-    "שם נייר", "מספר נייר", "סימבול", "תאריך ערך", "תיאור פעולה", "כמות", "שער", "הערה",
-    "סוג ח-ן", "סוג מטבע", "תמורה ברוטו", "תמורה", "מס בארץ", "מס בחו''ל", "עמלה",
-    "עמלת דנ''פ", "סיבת אי-ביצוע", "תאריך רישום", "תאריך תמורה",
-]  # fmt: skip
-
-
-@dataclass
-class OtsarTx:
-    day: date
-    action: str
-    security: tuple[str, str] | None  # (number, name)
-    quantity: D
-    price: D
-    gross: D
-    fee: D = D(0)  # negative = cost, as in the file
-    custody: D = D(0)  # subset of fee
-    tax_il: D = D(0)
-    tax_foreign: D = D(0)
-    not_executed: str = ""
-    currency: str = 'ש"ח'
-    net_override: D | None = None  # a net the costs don't explain (pending orders)
-
-    @property
-    def net(self) -> D:
-        if self.net_override is not None:
-            return self.net_override
-        return self.gross + self.fee + self.tax_il + self.tax_foreign
-
-
 ETF = ("2222222", "תעודת סל סינתטית")
 MMF = ("1111111", "קרן כספית סינתטית")
 USD_STOCK = ("3333333", "מניה זרה סינתטית")
@@ -197,82 +140,25 @@ OTSAR_TXS_EXTENDED = [*OTSAR_TXS, *OTSAR_TXS_EXTRA]
 def otsar_transactions_xls(
     txs: list[OtsarTx] = OTSAR_TXS,
     currency: str | None = None,
-    title: str = 'תנועות בני"ע-אקסל מורחב',
+    title: str = sheets.OTSAR_TX_TITLE,
 ) -> bytes:
     """`currency` overrides every row's currency (the label as the bank writes it)."""
-    wb = xlwt.Workbook(encoding="utf-8")
-    ws = wb.add_sheet("Activities")
-    ws.write(1, 1, title)
-    ws.write(2, 1, f"סניף: {OTSAR_BRANCH}")
-    ws.write(2, 2, f"חשבון:  {OTSAR_ACCOUNT}")  # double space, as the bank writes it
-    ws.write(2, 3, "תאריך ייצוא: 01.07.2025")
-    ws.write(2, 4, "שעת ייצוא: 09:30")
-    ws.write(3, 1, "מתאריך :01/01/2025 עד תאריך :30/06/2025")
-    for j, h in enumerate(OTSAR_TX_HEADER):
-        ws.write(5, j + 1, h)
-    for i, t in enumerate(txs):
-        num, name = t.security or ("", "")
-        values: list[Any] = [
-            name, float(num) if num else "", "", serial(t.day), t.action, float(t.quantity),
-            float(t.price), "", 1, currency or t.currency, float(t.gross), float(t.net),
-            float(t.tax_il), float(t.tax_foreign), float(t.fee), float(t.custody), t.not_executed,
-            serial(t.day), serial(t.day) + 2,
-        ]  # fmt: skip
-        for j, v in enumerate(values):
-            if v != "":
-                ws.write(6 + i, j + 1, v)
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
+    return sheets.otsar_transactions_xls(
+        txs,
+        branch=OTSAR_BRANCH,
+        account=OTSAR_ACCOUNT,
+        period=(date(2025, 1, 1), date(2025, 6, 30)),
+        exported=date(2025, 7, 1),
+        currency=currency,
+        title=title,
+    )
 
 
-OTSAR_HOLDINGS_HEADER = [
-    "נייר", "מספר נייר", "סימבול", "ISIN", "כמות", "שער אחרון", "מטבע", "שינוי יומי בסכום",
-    "שינוי יומי באחוז", "שער עלות מותאם", "שער עלות נומינלי", "שינוי משער עלות מותאם בשח",
-    "שינוי משער עלות מותאם באחוז", "שינוי משער עלות נומינלי בשח", "שינוי משער עלות נומינלי באחוז",
-    "שווי אחזקה בשח", "שווי אחזקה במטבע", "הכנסה לקבל בשח", "הכנסה לקבל במטבע", "אחוז מהתיק",
-]  # fmt: skip
 CHECKING_BALANCE = D("12345.67")
 OTSAR_HOLDINGS = [  # (group, number, name, quantity, price agorot, cost agorot)
     ("ניע ישראלים", ETF[0], ETF[1], D(60), D(1600), D(1500)),
     ("קרנות נאמנות", MMF[0], MMF[1], D(30), D(12200), D(12000)),
 ]
-
-
-_PLACEHOLDER = '<c t="n"><v> </v></c>'  # how the exporter writes a blank cell
-
-
-def _col(letters: str) -> int:
-    n = 0
-    for ch in letters:
-        n = n * 26 + ord(ch) - 64
-    return n - 1
-
-
-def _without_positions(row_xml: str, row_no: int) -> str:
-    """Every cell written in order without an `r`, blanks as space-valued numeric cells."""
-    cells = {
-        _col(m.group(1)): re.sub(rf' r="{m.group(1)}{row_no}"', "", m.group(0))
-        for m in re.finditer(rf'<c r="([A-Z]+){row_no}"[^>]*?(?:/>|>.*?</c>)', row_xml)
-    }
-    body = "".join(cells.get(i, _PLACEHOLDER) for i in range(max(cells) + 1))
-    return re.sub(r"(<row[^>]*>).*(</row>)", lambda m: m.group(1) + body + m.group(2), row_xml)
-
-
-def _otsar_holdings_quirks(xml: bytes) -> bytes:
-    s = xml.decode()
-    # A numeric cell holding a space (breaks strict readers) in the first holding row.
-    s, n1 = re.subn(r'(<c r="T12")[^>]*?(/>|>.*?</c>)', r'\1 t="n"><v> </v></c>', s, count=1)
-    # The second holding row written without cell positions, gaps as placeholders.
-    s, n2 = re.subn(
-        r'<row r="15"[^>]*>.*?</row>', lambda m: _without_positions(m.group(0), 15), s, count=1
-    )
-    assert (n1, n2) == (1, 1), "a quirk was not applied"
-    return s.encode()
-
-
-# (group, number, name, quantity, price in dollars, cost price, quoted per 100 units)
-OtsarForeignHolding = tuple[str, str, str, D, D, D, bool]
 
 
 def otsar_holdings_xlsx(
@@ -284,55 +170,29 @@ def otsar_holdings_xlsx(
     foreign_value_missing: bool = False,
     wide: bool = False,
 ) -> bytes:
-    """`value_shift` is added to each shekel row's holding value (a row whose value isn't
-    quantity times price), `foreign_shift` to each dollar row's
-    (`foreign_value_missing` leaves its dollar value empty). `foreign` adds dollar rows
-    labelled `foreign_label`, priced per unit or per 100 units. `wide` adds, after these, the
-    layout of an account with a wider mix (old#564, otsar_holdings_wide.xlsx): Israeli and foreign
-    securities each split into bonds (`אג״ח`, with gershayim) and index trackers, blank spacer
-    rows between groups, and foreign rows labelled `$` with a symbol, the bond with an ISIN and
-    quoted per 100 units."""
-    foreign = foreign or []
-    foreign_values = [
-        q * p / (100 if per_100 else 1) + foreign_shift for _, _, _, q, p, _, per_100 in foreign
-    ]
-    total = sum((q * p / 100 for _, _, _, q, p, _ in holdings), D(0)) + sum(
-        (v * USD_RATE for v in foreign_values), D(0)
+    """See the writer. `wide` adds, after the other rows, the layout of an account with a wider
+    mix (old#564, otsar_holdings_wide.xlsx): Israeli and foreign securities each split into bonds
+    (`אג״ח`, with gershayim) and index trackers, blank spacer rows between groups, and foreign
+    rows labelled `$` with a symbol, the bond with an ISIN and quoted per 100 units."""
+    wide_value = sum((q * p / 100 for _, _, q, p in OTSAR_WIDE_ILS), D(0)) + sum(
+        (q * p / (100 if per_100 else 1) * USD_RATE for *_, q, p, per_100 in OTSAR_WIDE_USD), D(0)
     )
-    if wide:
-        total += sum((q * p / 100 for _, _, q, p in OTSAR_WIDE_ILS), D(0)) + sum(
-            (q * p / (100 if per_100 else 1) * USD_RATE for *_, q, p, per_100 in OTSAR_WIDE_USD),
-            D(0),
-        )
-    rows: list[list[Any]] = [
-        [],
-        [None, 'תיק ני"ע'],
-        [None, f"סניף: {OTSAR_BRANCH}", f"חשבון: {OTSAR_ACCOUNT}", "תאריך ייצוא: 30/06/2025",
-         "שעת ייצוא: 18:00"],
-        [None, "סיכומים ברמת תיק:"],
-        [None, 'שווי תיק בש"ח: ', total, 'יתרה למסחר בש"ח: ', CHECKING_BALANCE],
-        [],
-        [None, "ILS", total],
-        [],
-        [None, *OTSAR_HOLDINGS_HEADER],
-        [],
-    ]  # fmt: skip
-    for group, num, name, qty, price, cost in holdings:
-        value = qty * price / 100 + value_shift
-        rows.append([None, group])
-        rows.append([None, name, num, None, None, qty, price, "₪", D(0), D(0), cost, cost,
-                     D(0), D(0), D(0), D(0), value, value, None, D(0), D(50)])  # fmt: skip
-        rows.append([None, f':סה"כ {group}', *[None] * 14, value])
-    for (group, num, name, qty, price, cost, _), ccy in zip(foreign, foreign_values, strict=True):
-        ils = ccy * USD_RATE
-        rows.append([None, group])
-        rows.append([None, name, num, None, None, qty, price, foreign_label, D(0), D(0), cost,
-                     cost, D(0), D(0), D(0), D(0), ils, None if foreign_value_missing else ccy,
-                     None, D(0), D(50)])  # fmt: skip
-        rows.append([None, f':סה"כ {group}', *[None] * 14, ils])
-    if wide:
-        rows.extend(_otsar_wide_rows())
-    return _xlsx("Portfolio", rows, _otsar_holdings_quirks)
+    return sheets.otsar_holdings_xlsx(
+        holdings,
+        branch=OTSAR_BRANCH,
+        account=OTSAR_ACCOUNT,
+        day=date(2025, 6, 30),
+        cash=CHECKING_BALANCE,
+        usd_rate=USD_RATE,
+        value_shift=value_shift,
+        foreign=foreign or [],
+        foreign_label=foreign_label,
+        foreign_shift=foreign_shift,
+        foreign_value_missing=foreign_value_missing,
+        more_rows=_otsar_wide_rows() if wide else [],
+        more_value=wide_value if wide else D(0),
+        quirks=True,
+    )
 
 
 # The wide layout's rows (invented). Shekel: (group, (number, name), quantity, price agorot).
@@ -372,12 +232,6 @@ def _otsar_wide_rows() -> list[list[Any]]:
     return rows
 
 
-OTSAR_STATEMENT_HEADER = [
-    "שם נייר", "מספר נייר", "סימבול", "כמות", "שער", "מטבע", "שער עלות מותאם",
-    "שער עלות נומינלי", "שינוי משער עלות מותאם בשח", "שינוי משער עלות מותאם באחוז",
-    "שינוי משער עלות נומינלי בשח", "שינוי משער עלות נומינלי באחוז", "שווי אחזקה בשח",
-    "שווי אחזקה במטבע", "הכנסה לקבל בשח", "הכנסה לקבל במטבע", "מטבע הכנסה לקבל", "אחוז מהתיק",
-]  # fmt: skip
 USD_RATE = D("3.5")
 # (group, number, name, quantity, price, currency, cost price, income receivable ILS)
 OTSAR_STATEMENT = [
@@ -406,82 +260,21 @@ def otsar_statement_xls(
     mislabelled: frozenset[str] = frozenset(),
     day: date = date(2025, 6, 30),
 ) -> bytes:
-    """The older monthly holdings statement: sheet `Activities`, title `תיק לתאריך ...`, an
-    export date later than the statement date, group subtotal rows. `total_shift` is added to
-    the stated portfolio total; `stray_row` adds a row with no security number; `mislabelled`
-    holds the numbers of USD rows whose currency label is written as shekels (their amounts
-    stay in dollars); `day` is the statement's date, exported five days later."""
-    total = sum((_statement_value(n, q, p, c)[0] for _, n, _, q, p, c, _, _ in holdings), D(0))
-    wb = xlwt.Workbook(encoding="utf-8")
-    ws = wb.add_sheet("Activities")
-    ws.write(1, 1, f"תיק לתאריך {day:%d/%m/%Y}")
-    ws.write(3, 1, f"סניף: {OTSAR_BRANCH}")
-    ws.write(3, 2, f"חשבון: {OTSAR_ACCOUNT}")
-    ws.write(3, 3, f"תאריך ייצוא: {day + timedelta(days=5):%d/%m/%Y}")
-    ws.write(3, 4, "שעת ייצוא: 09:30")
-    ws.write(5, 1, "סיכומים ברמת תיק:")
-    ws.write(6, 1, 'שווי תיק בש"ח:')
-    ws.write(6, 2, float(total + total_shift))
-    ws.write(6, 3, 'סך הכנסה לקבל בש"ח:')
-    ws.write(6, 4, float(sum((i for *_, i in holdings if i), D(0))))
-    for j, h in enumerate(OTSAR_STATEMENT_HEADER):
-        ws.write(8, j + 1, h)
-    r, group_sum, previous = 9, D(0), None
-    for group, num, name, qty, price, currency, cost, income in holdings:
-        if previous is not None and group != previous:
-            ws.write(r, 1, f'סה"כ {previous}:')
-            ws.write(r, 13, float(group_sum))
-            r, group_sum = r + 2, D(0)
-        previous = group
-        value_ils, value_ccy = _statement_value(num, qty, price, currency)
-        group_sum += value_ils
-        values: list[Any] = [
-            name, float(num), "", float(qty), float(price),
-            'ש"ח' if num in mislabelled else currency,
-            float(cost) if cost is not None else "לא חושב",
-            float(cost) if cost is not None and currency == 'ש"ח' else "",
-            0, 0, 0, 0, float(value_ils),
-            float(value_ccy) if value_ccy is not None else "",
-            float(income) if income else "", float(income) if income else "",
-            'ש"ח' if income else "", 10,
-        ]  # fmt: skip
-        for j, v in enumerate(values):
-            if v != "":
-                ws.write(r, j + 1, v)
-        r += 1
-    ws.write(r, 1, f'סה"כ {previous}:')
-    ws.write(r, 13, float(group_sum))
-    if stray_row:
-        ws.write(r + 2, 1, "שורה לא מוכרת")
-        ws.write(r + 2, 4, 5)
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
+    return sheets.otsar_statement_xls(
+        holdings,
+        branch=OTSAR_BRANCH,
+        account=OTSAR_ACCOUNT,
+        day=day,
+        value_of=_statement_value,
+        total_shift=total_shift,
+        stray_row=stray_row,
+        mislabelled=mislabelled,
+    )
 
 
 # --- Excellence --------------------------------------------------------------------------------
 
 EXC_ACCOUNT = "123-456789"
-EXC_TX_HEADER = [
-    "שם נייר", "מספר נייר", "פעולה", "תאריך הזנה", "תאריך נכונות", "כמות", "שער", "שער המרה",
-    'סכום מס בחו"ל', "סכום מס ישראל", "אחוז מס", "שווי כולל", "שווי כולל בשקלים", "עמלה",
-]  # fmt: skip
-
-
-@dataclass
-class ExcTx:
-    day: date
-    action: str
-    security: tuple[str, str]  # (number or "-", name)
-    quantity: D
-    price: D
-    total: D  # positive, as in the file
-    commission: D = D(0)
-    tax_il: D = D(0)
-    fx: D = D(1)
-    total_ils: D | None = None  # defaults to total (shekel rows)
-
-
 EXC_STOCK = ("3333333", "מניה סינתטית")
 EXC_TXS = [
     ExcTx(date(2025, 4, 2), "העברה", ("-", "העברה"), D(10000), D(100), D("10000.00")),
@@ -529,18 +322,6 @@ EXC_FOREIGN_TXS = [
 # (receivable "לקבל" and "תק." pairs that cancel), the euro left converted into dollars, a day
 # whose currency rows carry a rate of 1, debit interest in dollars, tax-shield bookkeeping rows
 # (not cash), and an interest row reversed and booked again.
-def _ccy(day: date, action: str, sec: tuple[str, str], qty: D, rate: D) -> ExcTx:
-    """A row on a currency instrument, priced at the rate: total = amount, ILS = amount * rate."""
-    return ExcTx(day, action, sec, qty, rate, qty, fx=rate, total_ils=qty * rate)
-
-
-def _trade(
-    day: date, action: str, sec: tuple[str, str], qty: D, price: D, comm: D, rate: D
-) -> ExcTx:
-    return ExcTx(day, action, sec, qty, price, qty * price, comm, fx=rate,
-                 total_ils=qty * price * rate)  # fmt: skip
-
-
 SYNU, SYNE, SYNA = (
     ("8800001", "SYNU LN"),
     ("8800002", "SYNE GY"),
@@ -611,25 +392,14 @@ EXC_SWITCH_TXS = [
 
 
 def excellence_transactions_xlsx(txs: list[ExcTx] = EXC_TXS) -> bytes:
-    rows: list[list[Any]] = [
-        [], [], [], ["תנועות היסטוריות"], [f"חשבון: {EXC_ACCOUNT}"],
-        ["תאריך הפקת הקובץ: 01/07/2025"], ["תאריך נכונות הנתונים: 30/06/2025"], [],
-        ["תאריכים הנכללים בתקופה: 01/04/2025 עד 30/06/2025"], [], EXC_TX_HEADER,
-    ]  # fmt: skip
-    for t in txs:
-        rows.append([
-            t.security[1], t.security[0], t.action, dmy(t.day), dmy(t.day), t.quantity, t.price,
-            t.fx, D(0), t.tax_il, D(25) if t.tax_il else D(0), t.total,
-            t.total if t.total_ils is None else t.total_ils, t.commission,
-        ])  # fmt: skip
-    return _xlsx("תנועות היסטוריות", rows)
+    return sheets.excellence_transactions_xlsx(
+        txs,
+        account=EXC_ACCOUNT,
+        period=(date(2025, 4, 1), date(2025, 6, 30)),
+        produced=date(2025, 7, 1),
+    )
 
 
-EXC_HOLDINGS_HEADER = [
-    "שם נייר", "מספר נייר", "שער אחרון", "כמות בתיק", "שווי אחזקה (₪)", "שווי במטבע",
-    "שינוי יומי %", "שינוי יומי במטבע", "שער עלות", "שינוי מעלות %", "שינוי מעלות במטבע",
-    "שינוי מעלות (₪)", "נתח מהתיק", "כמות מושאלת",
-]  # fmt: skip
 EXC_FOREIGN = "4444444"
 EXC_HOLDINGS = [  # (number, name, quantity, price, value_ils, value_ccy, cost)
     (EXC_STOCK[0], EXC_STOCK[1], D(8), D(15600), D("1248.00"), D("1248.00"), D(15000)),
@@ -640,21 +410,11 @@ EXC_HOLDINGS = [  # (number, name, quantity, price, value_ils, value_ccy, cost)
 
 
 def excellence_holdings_xlsx() -> bytes:
-    rows: list[list[Any]] = [
-        [], [], [], ["יתרות מקוונות"], [f"חשבון: {EXC_ACCOUNT}"],
-        ["תאריך הפקת הקובץ: 01/07/2025"], ["תאריך נכונות הנתונים: 30/06/2025, בשעה 17:45"],
-        [], [], EXC_HOLDINGS_HEADER,
-    ]  # fmt: skip
-    for num, name, qty, price, v_ils, v_ccy, cost in EXC_HOLDINGS:
-        rows.append([name, num, price, qty, v_ils, v_ccy, D(0), D(0), cost, D(0), D(0), D(0),
-                     D("0.1"), D(0)])  # fmt: skip
-    return _xlsx("יתרות מקוונות", rows)
+    return sheets.excellence_holdings_xlsx(
+        EXC_HOLDINGS, account=EXC_ACCOUNT, day=date(2025, 6, 30), produced=date(2025, 7, 1)
+    )
 
 
-EXC_EOD_HEADER = [
-    "שם נייר", "מספר נייר", "כמות בתיק", "מחיר ממוצע", "שער בסיס", "רווח / הפסד לא ממומש", "ערך",
-    "תאריך פעולה אחרונה", "כמות מושאלת",
-]  # fmt: skip
 # (name, number, quantity, average price, price, value): `ערך` is in each line's own currency.
 EXC_EOD_LINES = [
     (EXC_STOCK[1], EXC_STOCK[0], D(8), D(15000), D(15600), D("1248.00")),  # agorot
@@ -674,36 +434,18 @@ EXC_EOD_LINES = [
 def excellence_end_of_day_xlsx(
     lines: list[tuple[str, str, D, D, D, D]] = EXC_EOD_LINES, as_of: str = "30/06/2025"
 ) -> bytes:
-    rows: list[list[Any]] = [
-        [], [], [], ["תיק סוף יום"], [f"חשבון: {EXC_ACCOUNT}"],
-        ["תאריך הפקת הקובץ: 01/07/2025"], [f"תאריך נכונות הנתונים: {as_of}"], [], [],
-        EXC_EOD_HEADER,
-    ]  # fmt: skip
-    for name, num, qty, avg, price, value in lines:
-        rows.append([name, num, qty, avg, price, D(0), value, "30/06/2025", D(0)])
-    return _xlsx("תיק סוף יום", rows)
+    return sheets.excellence_end_of_day_xlsx(
+        lines,
+        account=EXC_ACCOUNT,
+        as_of=as_of,
+        last_action=date(2025, 6, 30),
+        produced=date(2025, 7, 1),
+    )
 
 
 # --- Spark -------------------------------------------------------------------------------------
 
-SPARK_TX_HEADER = [
-    "תאריך", "סוג פעולה", "שם נייר", "מס' נייר / סימבול", "כמות", "שער ביצוע", "מטבע",
-    "עמלת פעולה", "עמלות נלוות", 'תמורה במט"ח', "תמורה בשקלים", "יתרה שקלית",
-    "אומדן מס רווחי הון",
-]  # fmt: skip
 SPARK_FUND = ("5555555", "סל.עולמי.SYNTH", "SYNTH.סל.עולמי")  # tx name, reversed in holdings
-
-
-@dataclass
-class SparkTx:
-    day: date
-    action: str
-    description: str
-    amount: D
-    quantity: D = D(0)
-    price: D = D(0)
-    commission: D = D(0)
-    security: str | None = None  # default: the fund when there's a quantity, else cash (900)
 
 
 SPARK_TXS = [  # chronological; the file is written newest first
@@ -721,59 +463,22 @@ SPARK_TXS = [  # chronological; the file is written newest first
 def spark_transactions_xlsx(
     txs: list[SparkTx] = SPARK_TXS, newest_first: bool = True, start_balance: D = D(0)
 ) -> bytes:
-    balance = start_balance
-    lines = []
-    for t in txs:
-        balance += t.amount
-        security = t.security or (SPARK_FUND[0] if t.quantity else "900")
-        lines.append([
-            dmy(t.day), t.action, t.description, D(security), t.quantity, t.price, "₪ ",
-            t.commission, D(0), D(0), t.amount, balance, D(0),
-        ])  # fmt: skip
-    rows = [SPARK_TX_HEADER, *(lines[::-1] if newest_first else lines)]
-    return _xlsx("Sheet 1", rows)
+    return sheets.spark_transactions_xlsx(
+        txs, fund=SPARK_FUND[0], newest_first=newest_first, start_balance=start_balance
+    )
 
 
-SPARK_HOLDINGS_HEADER = [
-    "שם נייר", "מספר נייר", "סימבול", "סוג נייר", "מטבע", "כמות נוכחית", "שער", "% שינוי",
-    "שווי נוכחי", "רווח/הפסד יומי", "שינוי מעלות", "שינוי מעלות ב%", "שינוי מעלות במטבע מקור",
-    "שינוי מעלות במטבע מקור ב%", "עלות", "מחיר ממוצע", "מחיר ממוצע במטבע מקור", "אחוז אחזקה",
-    "עלות FIFO בוקר", "% ש.מעלות FIFO בוקר", "ש.מעלות FIFO בשקלים בוקר", "מ.ממוצע FIFO",
-]  # fmt: skip
 SPARK_HOLDING = (SPARK_FUND[0], D(30), D(12500), D("3704.50"), D("82.83"))
 
 
 def spark_holdings_xlsx(share: D = SPARK_HOLDING[4], value_shift: D = D(0)) -> bytes:
     num, qty, price, cost, _ = SPARK_HOLDING
-    value = qty * price / 100 + value_shift
-    row = [
-        SPARK_FUND[2], D(num), "SYN1", 'מניות בש"ח', "שקל חדש                    001", qty, price,
-        "-0.25%", value, D(0), D(0), D(0), D(0), D(0), cost, D(0), D(0), share, cost, D(0), D(0),
-        D(0),
-    ]  # fmt: skip
-    return _xlsx("Sheet 1", [SPARK_HOLDINGS_HEADER, row])
+    holding = (num, SPARK_FUND[2], "SYN1", qty, price, cost, share)
+    return sheets.spark_holdings_xlsx([holding], value_shift)
 
 
 # --- Kraken ------------------------------------------------------------------------------------
 
-KRAKEN_HEADER = [
-    "txid",
-    "refid",
-    "time",
-    "type",
-    "subtype",
-    "aclass",
-    "subclass",
-    "asset",
-    "wallet",
-    "amount",
-    "fee",
-    "balance",
-    "amountusd",
-    "feeusd",
-    "balanceusd",
-    "feecurrency",
-]
 KRAKEN_MEMBER = "kraken-spot-ledgers-2025-01-01-2025-06-30.csv"
 KRAKEN_ROWS = [  # txid, refid, time (UTC), type, subtype, asset, wallet, amount, fee, balance
     ("LTX001", "RDEP01", "2025-01-03 10:00:00", "deposit", "", "USD.HOLD", "spot / main",
@@ -796,23 +501,11 @@ KRAKEN_ROWS = [  # txid, refid, time (UTC), type, subtype, asset, wallet, amount
 
 
 def kraken_csv(rows: list[tuple[str, ...]] = KRAKEN_ROWS) -> str:
-    out = io.StringIO()
-    writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(KRAKEN_HEADER)
-    for txid, ref, time, typ, sub, asset, wallet, amount, fee, bal in rows:
-        aclass, subclass = ("currency", "hold") if asset == "USD.HOLD" else ("currency", "crypto")
-        writer.writerow([txid, ref, time, typ, sub, aclass, subclass, asset, wallet, amount, fee,
-                         bal, "0", "0", "0", asset])  # fmt: skip
-    return out.getvalue()
+    return feeds.kraken_csv(rows)
 
 
 def kraken_zip(rows: list[tuple[str, ...]] = KRAKEN_ROWS, member: str = KRAKEN_MEMBER) -> bytes:
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w") as zf:
-        info = zipfile.ZipInfo(member, FIXED_TIME)
-        info.compress_type = zipfile.ZIP_DEFLATED
-        zf.writestr(info, kraken_csv(rows))
-    return out.getvalue()
+    return feeds.kraken_zip(rows, member)
 
 
 # --- files and expected values -----------------------------------------------------------------
@@ -821,121 +514,6 @@ def kraken_zip(rows: list[tuple[str, ...]] = KRAKEN_ROWS, member: str = KRAKEN_M
 # A tiny PDF writer: one built-in font whose ToUnicode map turns single-byte codes into the
 # characters used (Hebrew included), so pypdf reads each line back exactly as written. Nothing
 # here renders legibly; only the text layer matters.
-
-_PDF_CHARS = [chr(c) for c in range(0x20, 0x7F)] + [chr(c) for c in range(0x5D0, 0x5EB)] + ["₪"]
-_PDF_CODES = {ch: 0x20 + i for i, ch in enumerate(_PDF_CHARS)}
-
-
-def _to_unicode_cmap() -> bytes:
-    pairs = "".join(f"<{code:02X}> <{ord(ch):04X}>\n" for ch, code in _PDF_CODES.items())
-    return (
-        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
-        "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
-        "/CMapName /Synthetic def\n/CMapType 2 def\n"
-        "1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
-        f"{len(_PDF_CODES)} beginbfchar\n{pairs}endbfchar\n"
-        "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
-    ).encode()
-
-
-_HEBREW_SPAN = re.compile(r"[^\dA-Za-z]*[\u05d0-\u05ea](?:[^\dA-Za-z]*[\u05d0-\u05ea])*")
-_LEADING_NEUTRALS = re.compile(r"^[^\dA-Za-z\u05d0-\u05ea]*")
-
-
-def _visual_chunks(line: str) -> list[str]:
-    """The line as a PDF stores it, in pieces: Hebrew in visual (reversed) order, each piece its
-    own text object (pypdf reverses Hebrew runs back, and neutral characters such as "-", "₪"
-    or ":" join the run before them, so a piece after Hebrew stores its leading ones reversed)."""
-    chunks: list[str] = []
-    pos, after_hebrew = 0, False
-    for span in [*_HEBREW_SPAN.finditer(line), None]:
-        start = len(line) if span is None else span.start()
-        if start > pos:
-            other = line[pos:start]
-            if after_hebrew:
-                lead = _LEADING_NEUTRALS.match(other)
-                n = lead.end() if lead else 0
-                other = other[:n][::-1] + other[n:]
-            chunks.append(other)
-        if span is None:
-            break
-        chunks.append(span.group()[::-1])
-        pos, after_hebrew = span.end(), True
-    return chunks
-
-
-def _pdf(pages: list[list[str]]) -> bytes:
-    """A PDF whose pages hold these lines of text, top to bottom (a tab separates a table's
-    cells). Checks that pypdf reads every line back exactly as given (without the tabs)."""
-    objects: list[bytes] = []
-
-    def add(body: bytes) -> int:
-        objects.append(body)
-        return len(objects)
-
-    cmap = _to_unicode_cmap()
-    cmap_id = add(b"<< /Length %d >>\nstream\n" % len(cmap) + cmap + b"\nendstream")
-    font_id = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode %d 0 R >>"
-                  % cmap_id)  # fmt: skip
-    pages_id = len(objects) + 1 + 2 * len(pages)
-    kids = []
-    for lines in pages:
-        ops = []
-        for i, line in enumerate(lines):
-            # A tab splits a line into cells: separate pieces, as a table's cells are.
-            chunks = [c for cell in line.split("\t") for c in _visual_chunks(cell)]
-            for j, chunk in enumerate(chunks):
-                codes = "".join(f"{_PDF_CODES[ch]:02X}" for ch in chunk)
-                ops.append(f"BT /F1 9 Tf {40 + j} {800 - 14 * i} Td <{codes}> Tj ET")
-        stream = "\n".join(ops).encode()
-        content = add(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
-        kids.append(add(
-            b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 595 842] "
-            b"/Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>"
-            % (pages_id, font_id, content)
-        ))  # fmt: skip
-    refs = " ".join(f"{k} 0 R" for k in kids).encode()
-    add(b"<< /Type /Pages /Kids [%s] /Count %d >>" % (refs, len(kids)))
-    catalog = add(b"<< /Type /Catalog /Pages %d 0 R >>" % pages_id)
-    out = bytearray(b"%PDF-1.4\n")
-    offsets = []
-    for n, body in enumerate(objects, 1):
-        offsets.append(len(out))
-        out += b"%d 0 obj\n" % n + body + b"\nendobj\n"
-    xref = len(out)
-    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
-    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
-    out += b"trailer\n<< /Size %d /Root %d 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
-        len(objects) + 1, catalog, xref)  # fmt: skip
-    _check_pdf_text(bytes(out), [line.replace("\t", "") for lines in pages for line in lines])
-    return bytes(out)
-
-
-def _check_pdf_text(data: bytes, lines: list[str]) -> None:
-    import pypdf  # the reader the parsers use
-
-    reader = pypdf.PdfReader(io.BytesIO(data))
-    got = [line for page in reader.pages for line in (page.extract_text() or "").splitlines()]
-    for want, have in zip(lines, got, strict=True):
-        if want != have:
-            raise AssertionError(f"pypdf reads {have!r}, not {want!r}")
-
-
-def _money(value: D) -> str:
-    """As the reports print it: thousands separators, two decimals, a leading minus."""
-    return f"{value:,.2f}"
-
-
-def _shekels(value: D) -> str:
-    """As the website prints it: whole shekels, the minus before the sign (-₪1,234)."""
-    return ("-" if value < 0 else "") + f"₪{abs(value):,.0f}"
-
-
-@dataclass(frozen=True)
-class PhxMove:
-    label: str
-    parts: tuple[D, D, D]  # three parts of the movement; the report prints them, then the total
-
 
 PHX_FUND = "הפניקס פנסיה מקיפה"
 PHX_TRACK = "מסלול כללי לדוגמה"  # the investment track the yearly report names
@@ -961,10 +539,6 @@ PHX_MOVES = [
 ]
 
 
-def _phx_row(label: str, parts: tuple[D, D, D], date_prefix: str = "") -> str:
-    return date_prefix + label + "".join(_money(v) for v in (*parts, sum(parts)))
-
-
 def phoenix_yearly_pdf(**kwargs: Any) -> bytes:
     return _pdf(phoenix_yearly_pages(**kwargs))
 
@@ -972,98 +546,22 @@ def phoenix_yearly_pdf(**kwargs: Any) -> bytes:
 def phoenix_yearly_pages(
     moves: list[PhxMove] = PHX_MOVES,
     deposits: list[tuple[date, str, D, D, D, D]] = PHX_DEPOSITS,
-    closing_shift: D = D(0),
     year: int = 2024,
-    hide_deposits: int = 0,  # rows left out of the deposits table (its totals keep them)
     opening: tuple[D, D, D] = PHX_OPENING,
-    track: str | None = PHX_TRACK,  # the `מסלול ההשקעה` line (None: the report has none)
-    track_more: str | None = None,  # a line that continues the track's name
-    adjustment: tuple[D, D, D] | None = None,  # the fund restates the opening: parts added to it
-    employer: str | None = None,  # deposit rows start with the employer's name (variant A)
-    employer_wrap: str | None = None,  # words that continue the name on a line before the row
-    short_deposits: bool = False,  # deposit rows are a day, the total and the member's part
-    short_split: bool = False,  # ... and the member pays only part (else all of it)
+    track: str | None = PHX_TRACK,
+    **layout: Any,
 ) -> list[list[str]]:
-    deposits = [(d[0].replace(year=year), *d[1:]) for d in deposits]  # type: ignore[misc]
-    if (
-        short_deposits and not short_split
-    ):  # only the member pays in: the table has no employer or severance column
-        deposits = [(d[0], d[1], d[2], d[3] + d[4] + d[5], D(0), D(0)) for d in deposits]
-    deposit_parts = tuple(sum(d[i] for d in deposits) for i in (3, 4, 5))
-    stated = opening  # the opening the report's first balance row states
-    if adjustment is not None:
-        opening = tuple(o + a for o, a in zip(opening, adjustment, strict=True))  # type: ignore[assignment]
-    closing = [opening[i] + deposit_parts[i] + sum(m.parts[i] for m in moves) for i in range(3)]
-    closing[0] += closing_shift
-
-    def deposit_row(day: date, month: str, sal: D, a: D, b: D, c: D) -> list[str]:
-        if short_deposits:
-            return [f"{day:%d/%m/%Y}{_money(a + b + c)}{_money(a)}"]
-        row = f"{day:%d/%m/%Y}{month}" + "".join(_money(v) for v in (sal, a, b, c, a + b + c))
-        if employer is None:
-            return [row]
-        return [*([employer_wrap] if employer_wrap else []), employer + row]
-
-    page1 = [
-        "הפניקס השקעות, ביטוח, אשראי, פיננסים",
-        f"תאריך הדוח: 15/03/{year + 1}",
-        "דוח שנתי מפורט לעמיתים בקרן פנסיה חדשה",
-        f"31.12.{year} - 1.1.{year} דוח שנתי לתקופה",
-        "א.2 ריכוז נתונים לעמית בקרן הפנסיה",
-        f"שם הקרן{PHX_FUND}",
-        "סוג הקרןקרן פנסיה חדשה מקיפה",
-        *([f"מסלול ההשקעה{track}"] if track else []),
-        *([track_more] if track and track_more else []),
-        f"5.1 פירוט הפקדות כספים בקרן בשנת {year}",
-        "מועד הפקדה עבור חודש משכורת",
-        'סה"כ הפקדות לקרן',
-        *(
-            line
-            for row in deposits[hide_deposits:]
-            for line in deposit_row(*row)  # type: ignore[arg-type]
-        ),
-        ':סה"כ'
-        + (
-            _money(sum(deposit_parts)) + _money(deposit_parts[0])  # the total, the member's part
-            if short_deposits
-            else ""
-        ),
-        *(
-            []
-            if short_deposits
-            else ["".join(_money(v) for v in (*deposit_parts, sum(deposit_parts)))]
-        ),
-        *(
-            []
-            if short_deposits
-            else [
-                f"פירוט הפקדות בגין שנת {year} שהופקדו לאחר תום השנה:",
-                f"10/01/{year + 1}12/{year}" + "".join(_money(v) for v in PHX_LATE_DEPOSIT),
-            ]
-        ),
-    ]
-    page2 = [
-        "א.6 תנועות ויתרות כספים בקרן",
-        'סה"כ מעסיק עמית',
-        "מרכיב פיצויים מרכיב תגמולים מרכיב תגמולים",
-        _phx_row("יתרת החיסכון המצטבר ל", stated, f"31.12.{year - 1} -"),
-        *(
-            [
-                _phx_row("התאמות ליתרת סגירה לשנה קודמת", adjustment),
-                _phx_row("יתרת החיסכון המצטבר מעודכנת ל", opening, f"31.12.{year - 1} -"),
-            ]
-            if adjustment is not None
-            else []
-        ),
-        _phx_row("הפקדות כספים לחשבון", deposit_parts),  # type: ignore[arg-type]
-        *(_phx_row(m.label, m.parts) for m in moves),
-        _phx_row("יתרת החיסכון המצטבר ל", tuple(closing), f"31.12.{year} -"),  # type: ignore[arg-type]
-        "*ראה טבלה א.7 ריכוז דמי ניהול שנגבו בפועל מחשבון העמית בקרן",
-        "א.7 דמי ניהול שנגבו בפועל מהעמית",
-        ".כספים שהעברת לחשבון - סכומים שהועברו לקרן מקופת גמל אחרת במהלך שנת הדוח",
-        ".יתרת החיסכון המצטבר ל - יתרת הסגירה כפי שדווחה לעמית בדוח שנתי לשנה קודמת",
-    ]
-    return [page1, page2]
+    deposits = [(d[0].replace(year=year), *d[1:]) for d in deposits]
+    return pensions.phoenix_yearly_pages(
+        moves,
+        deposits,
+        year=year,
+        opening=opening,
+        fund=PHX_FUND,
+        track=track,
+        late=PHX_LATE_DEPOSIT,
+        **layout,
+    )
 
 
 PHX_ADJUSTMENT = (D("1000.00"), D("0.00"), D("500.00"))  # a restated year adds this to the opening
@@ -1092,45 +590,17 @@ def phoenix_current_pages(
     rounding: D = PHX_CURRENT_ROUNDING,
     opening: D | None = None,
 ) -> list[list[str]]:
-    opening = PHX_CURRENT_OPENING if opening is None else opening
-    deposits = sum(d[2] for d in PHX_CURRENT_DEPOSITS)
-    closing = opening + deposits + sum(v for _, v in moves) + rounding
-    rows = [
-        f'{day:%d.%m.%Y}חברה לדוגמה בע"מ {_shekels(sal)}{_shekels(dep)}'
-        for day, sal, dep in PHX_CURRENT_DEPOSITS
-    ]
-    page1 = [
-        "תאריך הדפסה: 20/06/2025",
-        PHX_FUND,
-        "עדכון: 15.06.2025",
-        "היי ,",
-        "כיצד נוכל לסייע לך?",
-        "מה השתנה בקרן הפנסיה שלך בשנה האחרונה?",
-        f"{closing:,.0f}₪",
-        "15.06.25-יתרת הכספים בקרן נכון ל",
-        "יתרה לתחילת שנה",
-        f"יתרת הכספים בקרן בתחילת השנה{_shekels(opening)}",
-        "הפקדות",
-        f"כספים שהופקדו לקרן{_shekels(deposits)}",
-        *(f"{label}{_shekels(value)}" for label, value in moves),
-        "יתרה נוכחית",
-        f"15.06.25-יתרת הכספים בקרן נכון ל{_shekels(closing)}",
-        "פירוט יתרת הכספים הנוכחית בקרן בסוף החודש המדווח",
-        "פירוט הפקדות",
-        "הפרמיה המשולמת לשנת 2025",
-        "15.06.2025-הנתונים נכונים ל",
-        f'10.12.2024חברה לדוגמה בע"מ {_shekels(D(20000))}{_shekels(D(4166))}',  # last year's
-        *rows[:-1],
-        f'{PHX_CURRENT_DEPOSITS[-1][0]:%d.%m.%Y}חברה לדוגמה בע"מ',  # wraps onto the next page
-    ]
-    page2 = [
-        "תאריך הדפסה: 20/06/2025",
-        "היי ,",
-        f"{_shekels(PHX_CURRENT_DEPOSITS[-1][1])}{_shekels(PHX_CURRENT_DEPOSITS[-1][2])}",
-        f':סה"כ{_shekels(D(140000))}{_shekels(deposits + D(4166))}',
-        "מסלולי השקעה",
-    ]
-    return [page1, page2]
+    return pensions.phoenix_current_pages(
+        moves,
+        PHX_CURRENT_DEPOSITS,
+        opening=PHX_CURRENT_OPENING if opening is None else opening,
+        rounding=rounding,
+        fund=PHX_FUND,
+        as_of=date(2025, 6, 15),
+        printed=date(2025, 6, 20),
+        previous=(date(2024, 12, 10), D(20000), D(4166)),
+        employer=PHX_EMPLOYER,
+    )
 
 
 # The quarterly report: the year to the quarter's end, whole shekels, no ₪ sign.
@@ -1151,11 +621,6 @@ PHX_QUARTER_MOVES = [
 PHX_QUARTER_ROUNDING = D(1)  # the closing is a shekel off the rounded movements
 
 
-def _whole(value: D) -> str:
-    """As the quarterly report prints it: whole shekels, a leading minus."""
-    return f"{value:,.0f}"
-
-
 def phoenix_quarterly_pdf(**kwargs: Any) -> bytes:
     return _pdf(phoenix_quarterly_pages(**kwargs))
 
@@ -1166,36 +631,14 @@ def phoenix_quarterly_pages(
     rounding: D = PHX_QUARTER_ROUNDING,
     fund: str = "מקיפה",
 ) -> list[list[str]]:
-    deposits = sum(sum(d[3:]) for d in PHX_QUARTER_DEPOSITS)
-    closing = opening + deposits + sum(v for _, v in moves) + rounding
-    rows = []
-    for label, value in moves:
-        if label.startswith("עדכון"):  # too long for its cell: wraps after "מנגנון"
-            rows += ["עדכון יתרת הכספים בגין הפעלת מנגנון", f"איזון אקטוארי{_whole(value)}"]
-        else:
-            rows.append(f"{label}{_whole(value)}")
-    table = [
-        "\t".join([f"{day:%d/%m/%Y}", month, *(_whole(v) for v in (sal, *parts, sum(parts)))])
-        for day, month, sal, *parts in PHX_QUARTER_DEPOSITS
-    ]
-    page = [
-        'הפניקס פנסיה בע"מ',
-        "15/04/2025 :תאריך הפקה",
-        f"2025 דוח רבעוני לעמיתים בקרן הפנסיה החדשה הפניקס פנסיה {fund} לרבעון הראשון",
-        "א. תנועות בחשבון",
-        'סכום בש"ח',
-        f"יתרת הכספים בקרן בתחילת השנה{_whole(opening)}",
-        f"כספים שהופקדו לקרן{_whole(deposits)}",
-        *rows,
-        f"31/03/2025 יתרת הכספים בקרן ליום{_whole(closing)}",
-        "ה. פירוט הפקדות לקרן",
-        'מועד הפקדה\tעבור חודש\tמשכורת\tתגמולי\tתגמולי\tסה"כ',  # noqa: RUF001
-        "משכורת\tעובד\tמעסיק\tהפקדות",  # noqa: RUF001
-        *table,
-        ':סה"כ',
-        "\t".join(_whole(v) for v in (D(45000), D(2700), D(2925), D(3749), deposits)),
-    ]
-    return [page]
+    return pensions.phoenix_quarterly_pages(
+        moves,
+        PHX_QUARTER_DEPOSITS,
+        opening=opening,
+        rounding=rounding,
+        fund=fund,
+        end=date(2025, 3, 31),
+    )
 
 
 # --- Clal pension PDFs ---------------------------------------------------------------------------
@@ -1206,33 +649,9 @@ def phoenix_quarterly_pages(
 
 CLAL_FUND = "כלל פנסיה מקיפה"
 CLAL_TRACK = "מסלול מנייתי לדוגמה"  # the investment track the yearly report names
-CLAL_ORDINALS = ["הראשון", "השני", "השלישי", "הרביעי"]
 CLAL_FEE_REFUND = 'החזר דמי ניהול בגין תשלום דמי סליקה ע"י המעסיק'
 CLAL_PARTS = (D("900.00"), D("975.00"), D("1250.00"))  # a deposit's member, employer, severance
 CLAL_SALARY = D("15000.00")
-Parts = tuple[D, D, D]  # member, employer, severance
-
-
-def _vis(text: str) -> str:
-    """Reading order turned into the visual order of Clal's PDFs (also the way back)."""
-    return " ".join(word[::-1] for word in reversed(text.split(" ")))
-
-
-def _clal_amounts(parts: Parts, off: D = D(0)) -> str:
-    """A table row's amounts as they are printed: the total, then the severance, the employer's
-    and the member's parts. `off` is the printed total's own rounding."""
-    member, employer, severance = parts
-    total = member + employer + severance + off
-    return " ".join(_money(v) for v in (total, severance, employer, member))
-
-
-@dataclass(frozen=True)
-class ClalMove:
-    label: str
-    parts: Parts
-    off: D = D(0)  # the printed total misses its parts by this much
-
-
 CLAL_MOVES = [
     ClalMove("כספים שהעברת לחשבון", (D("20000.00"), D("30000.00"), D("10000.00"))),
     ClalMove(
@@ -1256,78 +675,26 @@ def clal_deposits(year: int, months: range = range(3, 13)) -> list[tuple[date, s
     return [(date(year, m, 12), f"{m - 1:02d}/{year}", CLAL_PARTS) for m in months]
 
 
-def _clal_deposit_row(day: date, month: str, parts: Parts, whole: bool = False) -> str:
-    fmt = _whole if whole else _money
-    total = sum(parts)
-    member, employer, severance = parts
-    numbers = " ".join(fmt(v) for v in (total, severance, employer, member, CLAL_SALARY))
-    return f"{numbers} {month} {day:%d/%m/%Y}"
-
-
 def _clal_yearly(
     year: int = 2023,
     opening: Parts = (D(0), D(0), D(0)),
     moves: list[ClalMove] = CLAL_MOVES,
     deposits: list[tuple[date, str, Parts]] | None = None,
-    closing_off: D = D(0),  # the printed closing total misses its parts by this much
-    hide_deposits: int = 0,  # rows left out of the deposits table (its totals keep them)
-    close_out: bool = False,  # a last row moves the whole balance to another fund
-    track: str | None = CLAL_TRACK,  # the `מסלול ההשקעה` line (None: the report has none)
+    track: str | None = CLAL_TRACK,
+    **layout: Any,
 ) -> tuple[list[list[str]], Parts]:
-    deposits = clal_deposits(year) if deposits is None else deposits
-    deposit_parts: Parts = tuple(sum(d[2][i] for d in deposits) for i in range(3))  # type: ignore[assignment]
-    moves = list(moves)
-    if close_out:
-        left: Parts = tuple(  # type: ignore[assignment]
-            opening[i] + deposit_parts[i] + sum(m.parts[i] for m in moves) for i in range(3)
-        )
-        moves.append(ClalMove("כספים שהעברת מהחשבון", tuple(-v for v in left)))  # type: ignore[arg-type]
-    closing: Parts = tuple(  # type: ignore[assignment]
-        opening[i] + deposit_parts[i] + sum(m.parts[i] for m in moves) for i in range(3)
+    return pensions.clal_yearly(
+        moves,
+        clal_deposits(year) if deposits is None else deposits,
+        year=year,
+        opening=opening,
+        salary=CLAL_SALARY,
+        fund=CLAL_FUND,
+        track=track,
+        employer=EMPLOYER,
+        late=CLAL_PARTS,
+        **layout,
     )
-    start, end = date(year, 1, 1), date(year, 12, 31)
-
-    def balance(day: date, parts: Parts, off: D = D(0)) -> str:
-        return f"{_clal_amounts(parts, off)} " + _vis(f"{day:%d.%m.%Y}יתרת החיסכון המצטבר ל-")
-
-    def row(label: str, parts: Parts, off: D = D(0)) -> str:
-        return f"{_clal_amounts(parts, off)} " + _vis(label)
-
-    table = [
-        f"{_clal_deposit_row(day, month, parts)} " + _vis("חברה לדוגמה")
-        for day, month, parts in deposits[hide_deposits:]
-    ]
-    page1 = [
-        _vis("כלל חברה לביטוח ופיננסים"),
-        _vis("דוח שנתי מפורט לעמיתים בקרן פנסיה חדשה"),
-        _vis(f"דוח שנתי לתקופה {start:%d.%m.%Y} - {end:%d.%m.%Y}"),
-        _vis("סוג הקרן קרן פנסיה חדשה כלל פנסיה (מקיפה)"),
-        *([_vis(f"{CLAL_FUND} מסלול ההשקעה {track}")] if track else []),
-        _vis(f"פירוט הפקדות כספים בקרן בשנת {year}"),
-        _vis('סה"כ'),  # a column header, not the table's total
-        *table,
-        f"{_clal_amounts(deposit_parts)} " + _vis('סה"כ'),
-        _vis(f"פירוט הפקדות בגין שנת {year} שהופקדו לאחר תום השנה:"),
-        # A deposit for the year's last salary, made after the year: after the table's total.
-        f"{_clal_deposit_row(date(year + 1, 1, 12), f'12/{year}', CLAL_PARTS)} "
-        + _vis("חברה לדוגמה"),
-    ]
-    closing_total = sum(closing) + closing_off
-    page2 = [
-        _vis("תנועות ויתרות כספים בקרן"),
-        _vis("מרכיב תגמולים עמית"),
-        balance(date(year - 1, 12, 31), opening),
-        row("הפקדות כספים לחשבון", deposit_parts),
-        *(row(m.label, m.parts, m.off) for m in moves),
-        # The closing row: its total is its parts' (plus `closing_off`); the rows' printed
-        # totals carry the report's own rounding, so they may miss it by a cent.
-        f"{_money(closing_total)} "
-        + " ".join(_money(v) for v in (closing[2], closing[1], closing[0]))
-        + " "
-        + _vis(f"{end:%d.%m.%Y}יתרת החיסכון המצטבר ל-"),
-        _vis("*ראה טבלה ריכוז דמי ניהול שנגבו בפועל מחשבון העמית בקרן"),
-    ]
-    return [page1, page2], closing
 
 
 def clal_yearly_pages(**kwargs: Any) -> list[list[str]]:
@@ -1356,32 +723,19 @@ def clal_quarterly_pages(
     quarter: int = 3,
     opening: D = D(0),
     moves: list[tuple[str, D]] = CLAL_QUARTER_MOVES,
-    rounding: D = D(1),  # the closing is this far off the rounded movements
+    rounding: D = D(1),
     months: range = range(3, 10),
 ) -> list[list[str]]:
-    deposits = clal_deposits(year, months)
-    total = sum(sum(d[2]) for d in deposits)
-    closing = opening + total + sum(v for _, v in moves) + rounding
-    end = date(year, quarter * 3, 30 if quarter in (2, 3) else 31)
-    table = [
-        f"{_clal_deposit_row(day, month, parts, whole=True)}\t" + _vis("חברה לדוגמה")
-        for day, month, parts in deposits
-    ]
-    parts_total = tuple(sum(d[2][i] for d in deposits) for i in (2, 1, 0))
-    page = [
-        _vis("כלל חברה לביטוח ופיננסים"),
-        _vis("דוח רבעוני לעמיתים בקרן כלל פנסיה"),
-        _vis(f"הרבעון {CLAL_ORDINALS[quarter - 1]} {year}"),
-        _vis("תנועות בקרן בתקופת הדוח"),
-        f"{_whole(opening)} " + _vis("יתרת הכספים בקרן בתחילת השנה"),
-        f"{_whole(total)} " + _vis("כספים שהופקדו לקרן"),
-        *(f"{_whole(v)} " + _vis(label) for label, v in moves),
-        f"{_whole(closing)} " + _vis("יתרת הכספים בסוף הרבעון"),
-        _vis(f"פירוט הפקדות לקרן בתקופת הדוח עד {end:%d/%m/%Y}"),
-        *table,
-        " ".join(_whole(v) for v in (total, *parts_total)) + " " + _vis('סה"כ'),
-    ]
-    return [page]
+    return pensions.clal_quarterly_pages(
+        moves,
+        clal_deposits(year, months),
+        year=year,
+        quarter=quarter,
+        opening=opening,
+        salary=CLAL_SALARY,
+        employer=EMPLOYER,
+        rounding=rounding,
+    )
 
 
 def clal_quarterly_pdf(**kwargs: Any) -> bytes:
@@ -1395,47 +749,8 @@ def clal_quarterly_pdf(**kwargs: Any) -> bytes:
 # (31.12.2025 is `5202.21.13`; a deposit row's `DD/MM/YY` is `YY/MM/DD` with its digits reversed).
 
 POLICY_TRACK = "מסלול כללי לדוגמה"  # the investment track the report names
-POLICY_PARTS = 7
-PolicyParts = tuple[D, D, D, D, D, D, D]
-POLICY_ZERO: PolicyParts = (D(0), D(0), D(0), D(0), D(0), D(0), D(0))
 # A deposit: the savings parts, and part 7, a dedicated column the deposits fund for the cover.
 POLICY_DEPOSIT: PolicyParts = (D("400.00"), D(0), D("700.00"), D("600.00"), D(0), D(0), D("100.00"))
-POLICY_GAINS = "רווחים בניכוי הוצאות ניהול השקעות"
-POLICY_LOSSES = "הפסדים בניכוי הוצאות ניהול השקעות"
-POLICY_DEPOSITS = "הפקדות כספים לפוליסה"
-POLICY_IN = "כספים שהעברת לפוליסה"
-POLICY_OUT = "כספים שהעברת מהפוליסה"
-POLICY_ADJUSTMENT = "התאמות ליתרת סגירה לשנה קודמת"
-POLICY_COST_PAID = "עלות פיצוי חודשי באובדן"  # paid from the dedicated column
-POLICY_COST_SAVINGS = "עלות שחרור מפרמיה באובדן"  # paid from the savings
-POLICY_CONTINUED = {  # the rest of a wrapped label, on the line after the row
-    POLICY_GAINS: "השקעות",
-    POLICY_LOSSES: "השקעות",
-    POLICY_ADJUSTMENT: "קודמת",
-    POLICY_COST_PAID: "כושר עבודה לדוגמה",
-    POLICY_COST_SAVINGS: "כושר עבודה לדוגמה",
-}
-# The labels as the report's first line prints them (the wrapped ones lose their last word).
-POLICY_FIRST_LINE = {
-    POLICY_GAINS: "רווחים בניכוי הוצאות ניהול",
-    POLICY_LOSSES: "הפסדים בניכוי הוצאות ניהול",
-    POLICY_ADJUSTMENT: "התאמות ליתרת סגירה לשנה",
-}
-
-
-def _policy_parts(*parts: str | D) -> PolicyParts:
-    values = tuple(D(p) for p in parts)
-    assert len(values) == POLICY_PARTS
-    return values  # type: ignore[return-value]
-
-
-@dataclass(frozen=True)
-class PolicyMove:
-    label: str
-    parts: PolicyParts
-    off: D = D(0)  # the printed total misses its parts by this much
-
-
 POLICY_MOVES = [
     PolicyMove(POLICY_IN, _policy_parts(30000, 0, 20000, 10000, 0, 0, 0)),
     PolicyMove(POLICY_GAINS, _policy_parts("1100.50", 0, "800.25", "400.10", 0, 0, 0), D("0.01")),
@@ -1451,94 +766,24 @@ def policy_deposits(year: int, months: range = range(3, 13)) -> list[tuple[date,
     return [(date(year, m, 10), f"{m - 1:02d}/{year % 100:02d}", POLICY_DEPOSIT) for m in months]
 
 
-def _rev(text: str) -> str:
-    return text[::-1]
-
-
-def _policy_amounts(parts: PolicyParts, off: D = D(0)) -> str:
-    return " ".join(_money(v) for v in (sum(parts) + off, *parts))
-
-
 def _policy_yearly(
     year: int = 2023,
     opening: PolicyParts = POLICY_ZERO,
     moves: list[PolicyMove] = POLICY_MOVES,
     deposits: list[tuple[date, str, PolicyParts]] | None = None,
-    adjustment: PolicyParts | None = None,  # restates the previous closing (opening row, then this)
-    close_out: bool = False,  # a last row moves the whole balance to another policy
-    closing_off: D = D(0),  # the printed closing total misses its parts by this much
-    hide_deposits: int = 0,  # rows left out of the deposits table (its totals keep them)
-    track: str | None = POLICY_TRACK,  # the `מסלול ההשקעה` line (None: the report has none)
-    redemption: bool | None = None,  # the redemption-value row (default: unless closed out)
+    track: str | None = POLICY_TRACK,
+    **layout: Any,
 ) -> tuple[list[list[str]], PolicyParts]:
-    deposits = policy_deposits(year) if deposits is None else deposits
-    deposit_parts: PolicyParts = tuple(  # type: ignore[assignment]
-        sum((d[2][i] for d in deposits), D(0)) for i in range(POLICY_PARTS)
+    return policies.clal_policy_yearly(
+        moves,
+        policy_deposits(year) if deposits is None else deposits,
+        year=year,
+        opening=opening,
+        track=track,
+        employer=EMPLOYER,
+        late=POLICY_DEPOSIT,
+        **layout,
     )
-    moves = list(moves)
-    held: PolicyParts = tuple(  # type: ignore[assignment]
-        opening[i] + (adjustment[i] if adjustment else D(0)) for i in range(POLICY_PARTS)
-    )
-
-    def closing_of(rows: list[PolicyMove]) -> PolicyParts:
-        return tuple(  # type: ignore[return-value]
-            held[i] + deposit_parts[i] + sum((m.parts[i] for m in rows), D(0))
-            for i in range(POLICY_PARTS)
-        )
-
-    if close_out:
-        left = closing_of(moves)
-        moves.append(PolicyMove(POLICY_OUT, tuple(-v for v in left)))  # type: ignore[arg-type]
-    closing = closing_of(moves)
-    redemption = not close_out if redemption is None else redemption
-    start, end = date(year, 1, 1), date(year, 12, 31)
-
-    def printed(day: date) -> str:  # a date as stored: the whole text reversed
-        return _rev(f"{day:%d.%m.%Y}")
-
-    def row(label: str, parts: PolicyParts, off: D = D(0)) -> list[str]:
-        first = POLICY_FIRST_LINE.get(label, label)
-        lines = [f"{_policy_amounts(parts, off)} " + _vis(first)]
-        if label in POLICY_CONTINUED:
-            lines.append(_vis(POLICY_CONTINUED[label]))
-        return lines
-
-    def balance(day: date, parts: PolicyParts, off: D = D(0), dated: str = "ל-") -> list[str]:
-        label = f"{_policy_amounts(parts, off)} " + _vis(f"יתרת החיסכון המצטבר {dated}".strip())
-        return [label, printed(day)]
-
-    def deposit_row(day: date, month: str, parts: PolicyParts) -> str:
-        stamp = _rev(f"{month}") + " " + _rev(f"{day:%d/%m/%y}")
-        return f"{_policy_amounts(parts)} {stamp} " + _vis("חברה לדוגמה")
-
-    table = [deposit_row(*d) for d in deposits[hide_deposits:]]
-    late = deposit_row(date(year + 1, 1, 10), f"12/{year % 100:02d}", POLICY_DEPOSIT)
-    page1 = [
-        _vis("כלל חברה לביטוח ופיננסים"),
-        _vis("דוח שנתי מפורט לכל אחת מפוליסות ביטוח חיים הכוללות מרכיב חיסכון"),
-        _vis(f"דוח שנתי לתקופה {start:%d.%m.%Y} - {end:%d.%m.%Y}"),
-        *([_vis(f"{track} מסלול ההשקעה בו מנוהלים כספי החיסכון הצבור")] if track else []),
-        _vis("פירוט הפקדות כספים לפוליסה"),
-        _vis('סה"כ'),  # a column header, not the table's total
-        *table,
-        f"{_policy_amounts(deposit_parts)} " + _vis('סה"כ'),
-        _vis("פירוט הפקדות בגין השנה שהופקדו לאחר תום השנה:"),
-        late,  # a deposit for the year's last salary, made after the year: after the total
-    ]
-    page2 = [
-        _vis("תנועות ויתרות כספים בפוליסה"),
-        *balance(date(year - 1, 12, 31), opening),
-        *(row(POLICY_ADJUSTMENT, adjustment) if adjustment else []),
-        *(balance(date(year - 1, 12, 31), held, dated="") if adjustment else []),
-        *row(POLICY_DEPOSITS, deposit_parts),
-        "1/2 " + _vis("עמוד"),  # a page break inside the table
-        *(line for m in moves for line in row(m.label, m.parts, m.off)),
-        *balance(end, closing, closing_off),
-        *(balance(end, closing, closing_off, dated="") if redemption else []),
-        _vis("*ראה טבלה ריכוז דמי ניהול שנגבו בפועל מחשבון העמית בפוליסה"),
-        "1.50% 2.50% 3.50% 4.50% 5.50% " + _vis("תשואה"),  # another table, five columns
-    ]
-    return [page1, page2], closing
 
 
 def policy_yearly_pages(**kwargs: Any) -> list[list[str]]:
@@ -1558,7 +803,7 @@ def policy_quarterly_pdf() -> bytes:
     return _pdf([[
         _vis('דו"ח רבעוני לפוליסה כלל חברה לביטוח ופיננסים'),
         _vis("תנועות ויתרות כספים בפוליסה"),
-        f"{_policy_amounts(POLICY_ZERO)} " + _vis("יתרת החיסכון המצטבר ל-"),
+        f"{policies.policy_amounts(POLICY_ZERO)} " + _vis("יתרת החיסכון המצטבר ל-"),
     ]])  # fmt: skip
 
 
@@ -1594,24 +839,6 @@ def _policy_third_year() -> bytes:
 # it, and what it doesn't use is taken out of the gains row's total.
 
 
-@dataclass(frozen=True)
-class PhxPolicyMove:
-    label: str
-    parts: PolicyParts
-    off: D = D(0)  # the printed total less the parts' sum
-
-
-PHX_POLICY_WRAP = {  # a label's first line and the rest, printed on the next one
-    "הפקדות כספים לפוליסה": ("הפקדות כספים", "לפוליסה"),
-    "כספים שמשכת מהפוליסה": ("כספים שמשכת", "מהפוליסה"),
-    "כספים שהעברת מהפוליסה": ("כספים שהעברת", "מהפוליסה"),
-    "כספים שהעברת לפוליסה": ("כספים שהעברת", "לפוליסה"),
-    "רווחים בניכוי הוצאות ניהול השקעות": ("רווחים בניכוי הוצאות", "ניהול השקעות"),
-    "הפסדים בניכוי הוצאות ניהול השקעות": ("הפסדים בניכוי הוצאות", "ניהול השקעות"),
-    "דמי ניהול שנגבו בשנה זו": ("דמי ניהול שנגבו בשנה", "*זו"),
-    "התאמות ליתרת סגירה לשנה קודמת": ("התאמות ליתרת", "סגירה לשנה קודמת"),
-    "עלות הביטוח למקרה": ("עלות הביטוח למקרה", "כיסוי לדוגמה"),
-}
 PHX_POLICY_COST = "עלות הביטוח למקרה"
 PHX_POLICY_FEE = "דמי ניהול שנגבו בשנה זו"
 PHX_POLICY_OUT = "כספים שהעברת מהפוליסה"
@@ -1673,83 +900,22 @@ def phoenix_policy_pages(
     year: int = 2022,
     opening: PolicyParts = PHX_POLICY_OPENING,
     moves: list[PhxPolicyMove] = PHX_POLICY_MOVES,
-    months: range = range(1, 13),  # the deposits' months
+    months: range = range(1, 13),
     adjustment: PolicyParts | None = None,
-    late: date | None = date(2022, 12, 30),  # a deposit listed after the table's total
-    split_total: bool = False,  # the deposits' total row printed over three lines
+    late: date | None = date(2022, 12, 30),
+    split_total: bool = False,
 ) -> list[list[str]]:
-    a, b, c, disability = PHX_POLICY_DEPOSIT
-
-    def amounts(parts: PolicyParts, off: D = D(0)) -> str:
-        return "".join(_money(v) for v in (*parts, sum(parts, D(0)) + off))
-
-    def deposit(day: date, month: str) -> str:
-        values = (D("10000.00"), *PHX_POLICY_DEPOSIT, sum(PHX_POLICY_DEPOSIT))
-        return f"{day:%d/%m/%Y}{month}" + "".join(_money(D(v)) for v in values)
-
-    def row(move: PhxPolicyMove) -> list[str]:
-        first, rest = PHX_POLICY_WRAP.get(move.label, (move.label, ""))
-        return [first + amounts(move.parts, move.off), *([rest] if rest else [])]
-
-    def add(x: PolicyParts, y: PolicyParts) -> PolicyParts:
-        return tuple(i + j for i, j in zip(x, y, strict=True))  # type: ignore[return-value]
-
-    n = len(months)
-    deposited: PolicyParts = (n * a, D(0), D(0), n * b, n * c, n * disability, D(0))
-    started = add(opening, adjustment) if adjustment else opening
-    closing = add(started, deposited)
-    for move in moves:
-        closing = add(closing, move.parts)
-    closing = (*closing[:5], D(0), closing[6])  # the disability part never stays
-    heading = [f"{year} . פירוט הפקדות כספים לפוליסה בשנת5.ב", "מועד הפקדה"]
-    rows = [
-        deposit(date(year, m, 10), f"{m - 1 or 12:02d}/{year if m > 1 else year - 1}")
-        for m in months
-    ]
-    totals = "".join(_money(n * v) for v in (*PHX_POLICY_DEPOSIT, sum(PHX_POLICY_DEPOSIT)))
-    title = [
-        "דוח שנתי מפורט לביטוח חיים",
-        f"31.12.{year} - 1.1.{year} דוח שנתי לתקופה",
-        "הפניקס חברה לביטוח",
-        "דוח שנתי מפורט לכל אחת מפוליסות ביטוח חיים הכוללות מרכיב חיסכון",
-        "חלק זה מפרט את הפוליסה",
-        "הפניקס חברה לביטוח",
-        "מספר הפוליסה" + "0000000000",
-    ]
-    table = [*heading, 'סה"כ הפקדות', "לפוליסה"]
-    if rows:  # the table goes on after a page break, under the same heading
-        first_page = [*title, *table, *rows[:-1], "1 מתוך 2 עמוד"]
-        total = ['סה"כ', "01/20000.00", totals] if split_total else ['סה"כ' + totals]
-        second_page = [*table, rows[-1], *total]
-    else:
-        first_page = [*title, *heading, f"לא היו הפקדות שוטפות{year} בשנת"]
-        second_page = []
-    if late is not None:
-        second_page += [
-            f"שהופקדו לאחר תום השנה{year} פירוט הפקדות בגין שנת",
-            deposit(late, f"12/{year}"),
-        ]
-    second_page += [
-        ". תנועות ויתרות כספים בפוליסה" + "6.ב",
-        'סה"כ',
-        "יתרת החיסכון" + amounts(opening),
-        f"31/12/{year % 100 - 1:02d} -המצטבר ל",
-    ]
-    if adjustment is not None:
-        second_page += [
-            *row(PhxPolicyMove(POLICY_ADJUSTMENT, adjustment)),
-            "יתרת החיסכון" + amounts(started),
-            "-המצטבר מעודכנת ל",
-            f"31/12/{year % 100 - 1:02d}",
-        ]
-    second_page += [
-        *row(PhxPolicyMove(POLICY_DEPOSITS, deposited)),
-        *(line for move in moves for line in row(move)),
-        "יתרת החיסכון" + amounts(closing),
-        f"31/12/{year % 100:02d} -המצטבר ל",
-        ". ראה דמי ניהול שנגבו בפועל מהפוליסה" + "7 .*",
-    ]
-    return [first_page, second_page]
+    return policies.phoenix_policy_pages(
+        moves,
+        year=year,
+        opening=opening,
+        monthly=PHX_POLICY_DEPOSIT,
+        salary=D("10000.00"),
+        months=months,
+        adjustment=adjustment,
+        late=late,
+        split_total=split_total,
+    )[0]
 
 
 def phoenix_policy_pdf(**kwargs: Any) -> bytes:
@@ -1858,55 +1024,33 @@ IBKR_CASH_REPORT: list[dict[str, str]] = [
 ]
 
 
-def _xml_rows(tag: str, rows: list[dict[str, str]]) -> str:
-    def attr(v: str) -> str:
-        return v.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
-
-    return "".join(
-        f'<{tag} accountId="{IBKR_ACCOUNT}" '
-        + " ".join(f'{k}="{attr(v)}"' for k, v in row.items())
-        + " />\n"
-        for row in rows
-    )
-
-
 def ibkr_flex_xml(
     trades: list[dict[str, str]] = IBKR_TRADES,
     cash: list[dict[str, str]] = IBKR_CASH,
     positions: list[dict[str, str]] = IBKR_POSITIONS,
     cash_report: list[dict[str, str]] = IBKR_CASH_REPORT,
     period: tuple[str, str] = IBKR_PERIOD,
-    extra: str = "<Transfers />\n<CorporateActions />\n",
+    extra: str = feeds.IBKR_EMPTY_SECTIONS,
 ) -> bytes:
-    sections = (
-        f'<AccountInformation accountId="{IBKR_ACCOUNT}" currency="USD" '
-        f'accountType="Individual" name="Test Owner" dateOpened="{IBKR_OPENED}" />\n'
-        f"<CashReport>\n{_xml_rows('CashReportCurrency', cash_report)}</CashReport>\n"
-        f"<OpenPositions>\n{_xml_rows('OpenPosition', positions)}</OpenPositions>\n"
-        f"<Trades>\n{_xml_rows('Trade', trades)}</Trades>\n"
-        "<TransactionTaxes />\n"
-        f"<CashTransactions>\n{_xml_rows('CashTransaction', cash)}</CashTransactions>\n"
-        "<InterestAccruals />\n"
-        + extra
-        + '<ConversionRates>\n<ConversionRate reportDate="20250630" fromCurrency="ILS" '
-        'toCurrency="USD" rate="0.28" />\n</ConversionRates>\n'
+    return feeds.ibkr_flex_xml(
+        trades,
+        cash,
+        positions,
+        cash_report,
+        account=IBKR_ACCOUNT,
+        opened=IBKR_OPENED,
+        period=period,
+        generated="20250701;080000",
+        owner="Test Owner",
+        ils_usd="0.28",
+        extra=extra,
     )
-    return (
-        '<FlexQueryResponse queryName="tik" type="AF">\n<FlexStatements count="1">\n'
-        f'<FlexStatement accountId="{IBKR_ACCOUNT}" fromDate="{period[0]}" '
-        f'toDate="{period[1]}" period="Last365CalendarDays" whenGenerated="20250701;080000">\n'
-        f"{sections}</FlexStatement>\n</FlexStatements>\n</FlexQueryResponse>\n"
-    ).encode()
 
 
 # A fund's price history as downloaded from Maya (TASE's disclosure site): UTF-8 with a BOM,
 # CRLF, one fund per file, newest day first, the fund number zero-padded to 8 digits, dates
 # DD.MM.YYYY, prices in agorot (buy equal to redemption), and columns tik ignores.
 MAYA_FUND = "7654321"  # invented
-MAYA_HEADER = (
-    "מס' קרן,תאריך,מחיר קניה,מחיר פדיון,דמי ניהול (%),שווי נכסים במיל' ₪,"
-    "דמי נאמנות (%),שיעור הוספה (%)"
-)
 # Oldest first here; the file lists them newest first. Weekdays of March 2024, 100.00 shekels
 # growing by 0.0137 each day.
 MAYA_DAYS = [date(2024, 3, d) for d in (1, 4, 5, 6, 7, 8, 11, 12, 13, 14)]
@@ -1916,11 +1060,7 @@ MAYA_PRICES = {day: D("10000.00") + D("1.37") * i for i, day in enumerate(MAYA_D
 def maya_prices_csv(
     fund: str = MAYA_FUND, prices: dict[date, D] = MAYA_PRICES, header: str = MAYA_HEADER
 ) -> bytes:
-    lines = [header]
-    for day in sorted(prices, reverse=True):
-        p = f"{prices[day]:.2f}"
-        lines.append(f"{fund.zfill(8)},{day:%d.%m.%Y},{p},{p},0.25,123.4,0.05,0")
-    return ("\r\n".join(lines) + "\r\n").encode("utf-8-sig")
+    return feeds.maya_prices_csv(fund, prices, header)
 
 
 FUND_AS_OF = "27/11/2026 11:42"
@@ -2356,7 +1496,7 @@ def expected() -> dict[str, Any]:
             "sums_by_type": {k: _s(v) for k, v in otsar_types.items()},
             "column_totals": {"commission": "40", "custody_fee": "15", "tax_il": "13.62",
                               "tax_foreign": "0"},
-            "date_samples": {serial(date(2025, 1, 5)): "2025-01-05"},
+            "date_samples": {sheets.serial(date(2025, 1, 5)): "2025-01-05"},
         },
         "otsar_transactions_extended.xls": {
             "institution": "otsar", "report_kind": "transactions",
@@ -2380,7 +1520,7 @@ def expected() -> dict[str, Any]:
             },
             "column_totals": {"commission": "43.5", "custody_fee": "16", "tax_il": "13.62",
                               "tax_foreign": "3"},
-            "date_samples": {serial(date(2025, 1, 5)): "2025-01-05"},
+            "date_samples": {sheets.serial(date(2025, 1, 5)): "2025-01-05"},
         },
         "otsar_holdings.xlsx": {
             "institution": "otsar", "report_kind": "holdings",
