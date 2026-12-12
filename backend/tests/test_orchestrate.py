@@ -1502,9 +1502,19 @@ def test_a_workers_worktree_gets_the_local_rules(
         assert (worktree / "AGENTS.local.md").read_text() == text
     assert git(worktree, "status", "--porcelain") == ""
 
+    copy = worktree / "AGENTS.local.md"
+    copy.unlink()
+    copy.symlink_to(rules)  # a link is replaced, never written through
+    runner.prepare_worktree(one)
+    assert not copy.is_symlink() and copy.read_text() == rules.read_text() == "Be brief."
+
     old, _ = runner.prepare_worktree(orc.Issue(13, "Issue 13", "", set()))
     assert not (old / "AGENTS.local.md").exists()
     assert "git doesn't ignore AGENTS.local.md there" in capsys.readouterr().out
+
+    rules.unlink()
+    runner.prepare_worktree(one)
+    assert not copy.exists()  # gone here: gone there
 
 
 def test_a_worker_that_asked_has_its_open_claim_released() -> None:

@@ -575,15 +575,18 @@ def worktree_of(number: int) -> Path:
 def copy_local_rules(worktree: Path) -> None:
     """Give the worktree this checkout's AGENTS.local.md: a person's own rules for their agents,
     which git ignores, so a new worktree lacks them. Again on a reused one, to bring it up to
-    date. Never where git wouldn't ignore it (an old branch): the worker could commit it."""
-    rules = REPO / LOCAL_RULES
-    if not rules.is_file():
+    date, or to take away a copy of rules that are gone. Never where git wouldn't ignore it (an
+    old branch): the worker could commit it."""
+    rules, copy = REPO / LOCAL_RULES, worktree / LOCAL_RULES
+    if not rules.is_file() and not copy.is_symlink() and not copy.exists():
         return
     ignored = subprocess.run(["git", "-C", str(worktree), "check-ignore", "-q", LOCAL_RULES])
     if ignored.returncode:
         say(f"{worktree.name}: git doesn't ignore {LOCAL_RULES} there, so it wasn't copied")
         return
-    shutil.copyfile(rules, worktree / LOCAL_RULES)
+    copy.unlink(missing_ok=True)  # it may be a link, which a copy would write through
+    if rules.is_file():
+        shutil.copyfile(rules, copy)
 
 
 def newest_by_issue(sessions: list[Session]) -> dict[int, Session]:
