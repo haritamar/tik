@@ -4,7 +4,7 @@ docs/plan/10-analytics.md, "Allocation" and "Fund metadata"."""
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping, Set
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -21,7 +21,7 @@ from tik.analytics.flows import ZERO, AccountData
 from tik.analytics.fund_metadata import FUND_KINDS, FundFacts
 from tik.analytics.known import Holding, has_begun, holdings_by
 from tik.analytics.market import Market
-from tik.db.enums import BALANCE_ACCOUNTS, AccountKind, Institution, SecurityKind
+from tik.db.enums import Institution, SecurityKind
 from tik.db.models import Security
 
 
@@ -114,18 +114,19 @@ def stock_figure(
     session: Session,
     facts: FundFacts,
     day: date,
-    account_kinds: dict[int, AccountKind],
+    fund_balances: Set[int],
     classifier: Classifier | None = None,
     tracks: Mapping[int, int | None] | None = None,
 ) -> StockFigure | None:
     """A holding's stock percent on `day`; None is unknown (never 0): a fund the resolver has
-    no figure for, or a pension or gemel balance without a usable track mix (one linked to a
-    track with a mix gets the mix's stock share, an estimate). A loan has none either (it is not
-    exposure)."""
+    no figure for, or a fund's balance (`fund_balances`: the ids of the accounts whose cash is a
+    pension, gemel or hishtalmut balance) without a usable track mix (one linked to a track with
+    a mix gets the mix's stock share, an estimate). Other cash is 0% by its kind. A loan has none
+    either (it is not exposure)."""
     if h.security_id is None:
         if h.value < 0:
             return None
-        if account_kinds.get(h.account_id) in BALANCE_ACCOUNTS:
+        if h.account_id in fund_balances:
             track_id = (tracks or {}).get(h.account_id)
             if track_id is None:
                 return None
@@ -156,7 +157,7 @@ def stock_figure(
 def stock_figures(
     found: Allocation,
     session: Session,
-    account_kinds: dict[int, AccountKind],
+    fund_balances: Set[int],
     facts: FundFacts | None = None,
     classifier: Classifier | None = None,
     tracks: Mapping[int, int | None] | None = None,
@@ -165,14 +166,14 @@ def stock_figures(
     A `classifier` brings the tags already loaded; `tracks` says each account's linked track."""
     facts = facts or FundFacts(session)
     classifier = classifier or Classifier(session, facts)
-    return [stock_figure(h, session, facts, found.day, account_kinds, classifier, tracks)
+    return [stock_figure(h, session, facts, found.day, fund_balances, classifier, tracks)
             for h in found.holdings]  # fmt: skip
 
 
 def classify_holdings(
     found: Allocation,
     session: Session,
-    account_kinds: dict[int, AccountKind],
+    fund_balances: Set[int],
     institutions: dict[int, Institution],
     facts: FundFacts | None = None,
     classifier: Classifier | None = None,
@@ -182,7 +183,7 @@ def classify_holdings(
     (None for a loan: not exposure)."""
     classifier = classifier or Classifier(session, facts)
     return [
-        classifier.of(h.security_id, h.value, account_kinds.get(h.account_id), found.day,
+        classifier.of(h.security_id, h.value, h.account_id in fund_balances, found.day,
                       institutions.get(h.account_id), (tracks or {}).get(h.account_id))
         for h in found.holdings
     ]  # fmt: skip

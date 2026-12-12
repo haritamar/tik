@@ -32,7 +32,6 @@ from tik.analytics.fund_metadata import FundFacts
 from tik.analytics.market import Market
 from tik.analytics.periods import period_return
 from tik.db.enums import (
-    AccountKind,
     AssetClass,
     FeeSource,
     Institution,
@@ -99,8 +98,7 @@ def test_weighted_stock_share_with_coverage(
         Holding(2, band.id, "ILS", D(400), D(4), D(100)),
         Holding(3, None, "ILS", D(700)),  # a pension's balance: unknown
     ])  # fmt: skip
-    figures = stock_figures(found, session, {1: AccountKind.BROKERAGE, 2: AccountKind.BROKERAGE,
-                                             3: AccountKind.PENSION})  # fmt: skip
+    figures = stock_figures(found, session, {3})  # fmt: skip
     by = [None if f is None else (f.pct, f.basis, f.estimated) for f in figures]
     assert by == [
         (D(60), "manual", False), (D(150), "manual", False), (D(100), "kind", False),
@@ -126,7 +124,7 @@ def test_unknown_when_no_figure_and_leveraged_without_estimate(
     catalog["200"] = FundEntry(number="200", kind="etf", share_band="3",
                                features=("Leveraged",))  # fmt: skip
     found = Allocation(DAY, "ILS", [Holding(1, lev.id, "ILS", D(100), D(1), D(100))])
-    assert stock_figures(found, session, {}) == [None]
+    assert stock_figures(found, session, set()) == [None]
     assert stock_share(zip(found.holdings, [None], strict=True)).share is None
 
 
@@ -149,7 +147,7 @@ def test_a_class_tag_feeds_the_stock_share(session: Session, catalog: dict[str, 
     session.flush()
     found = Allocation(DAY, "ILS", [Holding(1, s.id, "ILS", D(100), D(1), D(100))
                                     for s in (stocks_tag, bonds_tag, both, open_tag)])  # fmt: skip
-    figures = stock_figures(found, session, {})
+    figures = stock_figures(found, session, set())
     assert [None if f is None else (f.pct, f.basis, f.estimated) for f in figures] == [
         (D(100), "manual", False),
         (D(0), "manual", False),
@@ -160,7 +158,7 @@ def test_a_class_tag_feeds_the_stock_share(session: Session, catalog: dict[str, 
     row = session.get(SecurityClassification, stocks_tag.id)
     assert row is not None
     row.asset_class = AssetClass.UNCLASSIFIED
-    assert stock_figures(found, session, {})[0] is None
+    assert stock_figures(found, session, set())[0] is None
 
 
 def test_a_money_market_fund_is_zero_stocks_whatever_a_figure_says(
@@ -169,8 +167,8 @@ def test_a_money_market_fund_is_zero_stocks_whatever_a_figure_says(
     money = sec(session, "400", SecurityKind.MONEY_MARKET)
     manual(session, money, equity_exposure_pct=D(10))
     found = Allocation(DAY, "ILS", [Holding(1, money.id, "ILS", D(100), D(1), D(100))])
-    assert [(f.pct, f.basis) for f in stock_figures(found, session, {}) if f] == [(D(0), "kind")]
-    (c,) = classify_holdings(found, session, {}, {})
+    assert [(f.pct, f.basis) for f in stock_figures(found, session, set()) if f] == [(D(0), "kind")]
+    (c,) = classify_holdings(found, session, set(), {})
     assert c is not None and c.parts == {AssetClass.MONEY_MARKET: D(100)}
 
 
@@ -179,8 +177,8 @@ def test_a_bond_is_zero_stocks_and_all_bonds(
 ) -> None:
     bond = sec(session, "420", SecurityKind.BOND)
     found = Allocation(DAY, "ILS", [Holding(1, bond.id, "ILS", D(100), D(1), D(100))])
-    assert [(f.pct, f.basis) for f in stock_figures(found, session, {}) if f] == [(D(0), "kind")]
-    (c,) = classify_holdings(found, session, {}, {})
+    assert [(f.pct, f.basis) for f in stock_figures(found, session, set()) if f] == [(D(0), "kind")]
+    (c,) = classify_holdings(found, session, set(), {})
     assert c is not None and c.parts == {AssetClass.BONDS: D(100)}
 
 
@@ -192,7 +190,7 @@ def test_other_class_tags_are_zero_stocks(session: Session, catalog: dict[str, F
                                        updated_at=datetime.now(UTC)))  # fmt: skip
     session.flush()
     found = Allocation(DAY, "ILS", [Holding(1, s.id, "ILS", D(100), D(1), D(100))])
-    (f,) = stock_figures(found, session, {})
+    (f,) = stock_figures(found, session, set())
     assert f is not None and (f.pct, f.basis) == (D(0), "manual")
 
 
@@ -231,7 +229,7 @@ def test_classes_agree_with_the_stock_figures_and_add_up_to_the_exposure(
         Holding(2, tagged.id, "ILS", D(200), D(2), D(100)),
         Holding(3, None, "ILS", D(700)),  # a pension's balance: unclassified
     ])  # fmt: skip
-    kinds = {1: AccountKind.BROKERAGE, 2: AccountKind.BROKERAGE, 3: AccountKind.PENSION}
+    kinds = {3}  # fund balances
     figures = stock_figures(found, session, kinds)
     classified = classify_holdings(found, session, kinds, {3: Institution.PHOENIX})
     assert classified[7] is None  # the loan
@@ -478,4 +476,4 @@ def test_the_share_needs_an_average_value() -> None:
 
 def test_unknown_security_has_no_stock_figure(session: Session) -> None:
     found = Allocation(DAY, "ILS", [Holding(1, 99999, "ILS", D(10), D(1), D(10))])
-    assert stock_figures(found, session, {}) == [None]
+    assert stock_figures(found, session, set()) == [None]

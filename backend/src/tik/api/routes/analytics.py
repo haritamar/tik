@@ -906,13 +906,15 @@ def _compute_allocation(
         _accounts(session, portfolio, group, account_id), market, day, currency
     )
     found = allocation(loaded, market, day, currency)
-    kinds = {d.account.id: d.account.account_kind for d in loaded}
+    balances = cls.fund_balance_accounts(session, [d.account for d in loaded])
     institutions = {d.account.id: d.account.institution for d in loaded}
     facts = FundFacts(session)
     classifier = cls.Classifier(session, facts)
     tracks = {d.account.id: d.account.pension_track_id for d in loaded}
-    figures = stock_figures(found, session, kinds, facts, classifier, tracks)
-    classified = classify_holdings(found, session, kinds, institutions, facts, classifier, tracks)
+    figures = stock_figures(found, session, balances, facts, classifier, tracks)
+    classified = classify_holdings(
+        found, session, balances, institutions, facts, classifier, tracks
+    )
     holdings = [HoldingOut(account_id=h.account_id, security_id=h.security_id,
                            currency=h.currency, value=h.value, quantity=h.quantity,
                            price=h.price, weight=found.weight(h.value),
@@ -920,6 +922,7 @@ def _compute_allocation(
                            stock_share=float(f.pct / 100) if f else None,
                            stock_basis=f.basis if f else None,
                            stock_estimated=bool(f and f.estimated),
+                           fund_balance=bool(c and c.balance),
                            **_class_fields(c))
                 for h, f, c in zip(found.holdings, figures, classified, strict=True)]  # fmt: skip
     exposure = found.exposure

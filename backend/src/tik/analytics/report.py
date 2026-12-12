@@ -17,7 +17,7 @@ from tik.analytics.allocation import (
     stock_figures,
     stock_share,
 )
-from tik.analytics.classification import by_class
+from tik.analytics.classification import by_class, fund_balance_accounts
 from tik.analytics.costs import (
     FundFeeState,
     LeftOut,
@@ -584,9 +584,9 @@ def allocation_lines(
         security = session.get(Security, h.security_id)
         return security.name if security else str(h.security_id)
 
-    kinds = {d.account.id: d.account.account_kind for d in loaded}
+    balances = fund_balance_accounts(session, [d.account for d in loaded])
     tracks = {d.account.id: d.account.pension_track_id for d in loaded}
-    figures = stock_figures(found, session, kinds, tracks=tracks)
+    figures = stock_figures(found, session, balances, tracks=tracks)
     pairs = list(zip(found.holdings, figures, strict=True))
     out = [f"Allocation on {end:%d/%m/%Y}, total {found.total:,.2f} {currency}"]
     out.append(_stocks_line("Stocks", stock_share(pairs)))
@@ -598,11 +598,10 @@ def allocation_lines(
     if estimated:
         out.append(f"  ({estimated} holding(s) use an estimated stock share: a TASE band, a "
                    "classification or a kind default)")  # fmt: skip
-    kinds_of = {d.account.id: d.account.account_kind for d in loaded}
     institutions = {d.account.id: d.account.institution for d in loaded}
     held = [
         c
-        for c in classify_holdings(found, session, kinds_of, institutions, tracks=tracks)
+        for c in classify_holdings(found, session, balances, institutions, tracks=tracks)
         if c is not None
     ]
     classes = by_class(held)

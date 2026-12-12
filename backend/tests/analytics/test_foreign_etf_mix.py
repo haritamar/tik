@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from tik.analytics.allocation import StockFigure, stock_figure
 from tik.analytics.classification import Classifier, Region, Source, Style
 from tik.analytics.fund_metadata import Basis, FundFacts
-from tik.db.enums import AccountKind, AssetClass, FeeSource, PriceUnit, SecurityKind
+from tik.db.enums import AssetClass, FeeSource, PriceUnit, SecurityKind
 from tik.db.models import (
     FundExposure,
     FundFee,
@@ -59,7 +59,7 @@ def mix(session: Session, s: Security, stock: str | None, bond: str | None = Non
 
 
 def parts(session: Session, s: Security) -> dict[AssetClass, D]:
-    got = Classifier(session).of(s.id, D(1000), AccountKind.BANK_SECURITIES, DAY)
+    got = Classifier(session).of(s.id, D(1000), False, DAY)
     assert got is not None
     return dict(got.parts)  # type: ignore[arg-type]
 
@@ -94,7 +94,7 @@ def test_the_isin_gives_the_entrys_classification(
     assert fx is not None and fx.pct == D(85)
     split = facts.split(s.id, DAY)
     assert split is not None and (split.stocks, split.unclassified) == (D(100), D(0))
-    got = Classifier(session).of(s.id, D(1000), AccountKind.BANK_SECURITIES, DAY)
+    got = Classifier(session).of(s.id, D(1000), False, DAY)
     assert got is not None
     assert got.parts == {AssetClass.STOCKS: D(1000)}
     assert got.region is Region.EMERGING and got.style is Style.BROAD
@@ -174,10 +174,10 @@ def test_yahoo_mix_is_stocks_bonds_cash_and_the_rest_unclassified(session: Sessi
     got = parts(session, s)
     assert got == {AssetClass.STOCKS: D("605"), AssetClass.BONDS: D(300),
                    AssetClass.MONEY_MARKET: D(50), AssetClass.UNCLASSIFIED: D(45)}  # fmt: skip
-    cls = Classifier(session).of(s.id, D(1000), AccountKind.BANK_SECURITIES, DAY)
+    cls = Classifier(session).of(s.id, D(1000), False, DAY)
     assert cls is not None and (cls.region, cls.style) == (Region.UNCLASSIFIED, Style.UNCLASSIFIED)
     # One number everywhere: the stock share's figure is the class view's stocks.
-    fig = stock_figure(_holding(s), session, facts, DAY, {}, Classifier(session, facts))
+    fig = stock_figure(_holding(s), session, facts, DAY, set(), Classifier(session, facts))
     assert fig == StockFigure(D("60.5"), "yahoo", True)
 
 
@@ -231,7 +231,7 @@ def test_the_users_tag_wins_over_yahoo(session: Session) -> None:
                                        asset_class=AssetClass.BONDS))  # fmt: skip
     session.flush()
     assert parts(session, s) == {AssetClass.BONDS: D(1000)}
-    fig = stock_figure(_holding(s), session, FundFacts(session), DAY, {})
+    fig = stock_figure(_holding(s), session, FundFacts(session), DAY, set())
     assert fig is not None and fig.basis == "manual" and fig.pct == D(0)
 
 

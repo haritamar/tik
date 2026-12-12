@@ -1100,3 +1100,32 @@ def test_the_marked_tests_go_through_the_stored_figures(
         mine = [r for r in rows if '"end": "2025-06-30"' in r.params]
         assert len(mine) == 1 and mine[0].data_version == figures_cache.token(session)
     assert client.get("/api/analytics/summary", params=END).json() == first
+
+
+def test_allocation_says_which_cash_is_a_funds_balance(
+    client: TestClient, accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retirement-kind account that holds securities is self-directed: its cash is cash. One
+    that never held a security has a fund's balance, not cash."""
+    with database(client).sessions() as session:
+        session.execute(update(Account).values(account_kind=AccountKind.HISHTALMUT))
+        session.commit()
+    params = {"day": "2025-06-30"}
+    held = client.get("/api/analytics/allocation", params=params).json()
+    cash = [h for h in held["holdings"] if h["security_id"] is None]
+    assert cash and not any(h["fund_balance"] for h in held["holdings"])
+    for h in cash:
+        assert [c["asset_class"] for c in h["classes"]] == ["cash"]
+        assert (h["stock_share"], h["stock_basis"]) == (0.0, "kind")
+    # The same cash in accounts that never held a security.
+    monkeypatch.setattr(
+        "tik.api.routes.analytics.cls.fund_balance_accounts",
+        lambda session, accounts: {a.id for a in accounts},
+    )
+    monkeypatch.setattr("tik.api.figures_cache.token", lambda session: None)
+    managed = client.get("/api/analytics/allocation", params=params).json()
+    for h in managed["holdings"]:
+        assert h["fund_balance"] == (h["security_id"] is None)
+    for h in (x for x in managed["holdings"] if x["security_id"] is None):
+        assert [c["asset_class"] for c in h["classes"]] == ["unclassified"]
+        assert h["stock_share"] is None

@@ -10193,6 +10193,11 @@
             "title": "Stock Estimated",
             "description": "`stock_share` is an estimate (not a reported one)"
           },
+          "fund_balance": {
+            "type": "boolean",
+            "title": "Fund Balance",
+            "description": "cash that is a managed fund's balance, not cash: a pension, gemel or hishtalmut account that has never held a security"
+          },
           "classes": {
             "items": {
               "$ref": "#/components/schemas/HoldingClassPartOut"
@@ -10282,6 +10287,7 @@
           "stock_share",
           "stock_basis",
           "stock_estimated",
+          "fund_balance",
           "classes",
           "region",
           "style",
