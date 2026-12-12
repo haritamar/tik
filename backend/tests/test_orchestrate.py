@@ -1512,6 +1512,11 @@ def test_a_workers_worktree_gets_the_local_rules(
     assert not (old / "AGENTS.local.md").exists()
     assert "git doesn't ignore AGENTS.local.md there" in capsys.readouterr().out
 
+    with monkeypatch.context() as patch:  # run from that worktree: its own file stays
+        patch.setattr(orc, "REPO", worktree)
+        orc.copy_local_rules(worktree)
+    assert copy.read_text() == "Be brief."
+
     rules.unlink()
     runner.prepare_worktree(one)
     assert not copy.exists()  # gone here: gone there

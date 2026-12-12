@@ -578,6 +578,8 @@ def copy_local_rules(worktree: Path) -> None:
     date, or to take away a copy of rules that are gone. Never where git wouldn't ignore it (an
     old branch): the worker could commit it."""
     rules, copy = REPO / LOCAL_RULES, worktree / LOCAL_RULES
+    if worktree.resolve() == REPO.resolve():  # run from that worktree: the same file
+        return
     if not rules.is_file() and not copy.is_symlink() and not copy.exists():
         return
     ignored = subprocess.run(["git", "-C", str(worktree), "check-ignore", "-q", LOCAL_RULES])
