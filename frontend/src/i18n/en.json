@@ -528,6 +528,7 @@
       },
       "excellence": {
         "transactions": "On the Excellence website: Reports → Historical transactions, choose {{range}}, and export to Excel (up to 3 months per file).",
+        "quiet": "If there were no transactions since your last file, the export button is greyed out. Then add only the end-of-day portfolio report (the next step), and tik will ask about the days in between (up to 31 days).",
         "holdings": "Reports → End-of-day portfolio: export to Excel for the last trading day."
       },
       "spark": {

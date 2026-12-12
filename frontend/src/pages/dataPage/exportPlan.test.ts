@@ -8,6 +8,7 @@ describe("exportPlan", () => {
       fetched: false,
       holdings: true,
       yearly: false,
+      quietHint: true,
       files: [
         { from: "2026-10-01", to: "2026-12-31" },
         { from: "2027-01-01", to: "2027-01-20" },
@@ -37,6 +38,7 @@ describe("exportPlan", () => {
       fetched: false,
       holdings: false,
       yearly: true,
+      quietHint: false,
       files: [
         { from: "2025-01-01", to: "2025-12-31" },
         { from: "2026-01-01", to: "2026-12-31" },
@@ -50,6 +52,7 @@ describe("exportPlan", () => {
       fetched: false,
       holdings: false,
       yearly: true,
+      quietHint: false,
       files: [{ from: "2026-01-01", to: "2026-12-31" }],
     });
     // Another account chosen as yearly still exports what its site gives.
@@ -62,12 +65,25 @@ describe("exportPlan", () => {
     expect(exportPlan("otsar", "2026-11-15", "2026-11-15").files).toEqual([]);
   });
 
+  it("hints at a quiet period only where the site won't export one, after a first file", () => {
+    const hint = (institution: Parameters<typeof exportPlan>[0], asOf: string | null) =>
+      exportPlan(institution, asOf, "2026-11-15").quietHint;
+    expect(hint("excellence", "2026-10-31")).toBe(true);
+    // No days in between to ask about: no file yet, or covered up to today.
+    expect(hint("excellence", null)).toBe(false);
+    expect(hint("excellence", "2026-11-15")).toBe(false);
+    for (const other of ["otsar", "spark", "phoenix", "clal", "kraken", "ibkr"] as const) {
+      expect(hint(other, "2026-10-31")).toBe(false);
+    }
+  });
+
   it("fetches the API sources", () => {
     expect(exportPlan("kraken", "2026-11-01", "2026-11-15")).toEqual({
       fetched: true,
       files: [],
       holdings: false,
       yearly: false,
+      quietHint: false,
     });
     expect(exportPlan("ibkr", null, "2026-11-15").fetched).toBe(true);
   });

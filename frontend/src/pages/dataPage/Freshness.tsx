@@ -113,6 +113,7 @@ function ExportSteps({ row }: { row: FreshnessRow }) {
     const range = t("data.export.range", { from: formatDate(file.from), to: formatDate(file.to) });
     steps.push(transactions(range));
   }
+  if (plan.quietHint) steps.push(t(`data.export.${institution}.quiet`));
   if (plan.holdings) steps.push(t(`data.export.${institution}.holdings`));
   steps.push(t("data.export.addAbove"));
   // tik's own notes (a warning and a failure can say the same thing); the gaps are listed above.

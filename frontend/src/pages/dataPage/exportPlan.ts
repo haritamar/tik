@@ -20,6 +20,11 @@ export interface ExportPlan {
   holdings: boolean;
   /** Only yearly reports, one file per whole year (a Clal managers' insurance policy). */
   yearly: boolean;
+  /**
+   * The site won't export days with no transactions: say to add the holdings report alone, and
+   * tik asks about the days up to it (a quiet period). Only after a first transactions file.
+   */
+  quietHint: boolean;
 }
 
 /** How much history one file may hold. */
@@ -27,6 +32,9 @@ const CAP: Partial<Record<Institution, "quarter" | "year">> = {
   excellence: "quarter", // 3 months per file
   spark: "year", // one year per file
 };
+
+/** The sources whose export button is disabled for a period with no transactions. */
+const NO_EMPTY_EXPORT: ReadonlySet<Institution> = new Set<Institution>(["excellence"]);
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -84,10 +92,11 @@ export function exportPlan(
   cadence?: AccountHealth["cadence"],
 ): ExportPlan {
   if (institution === "kraken" || institution === "ibkr") {
-    return { fetched: true, files: [], holdings: false, yearly: false };
+    return { fetched: true, files: [], holdings: false, yearly: false, quietHint: false };
   }
   if ((institution === "clal" || institution === "phoenix") && cadence === "yearly") {
-    return { fetched: false, files: wholeYears(dataAsOf, today), holdings: false, yearly: true };
+    const files = wholeYears(dataAsOf, today);
+    return { fetched: false, files, holdings: false, yearly: true, quietHint: false };
   }
   const files =
     dataAsOf === null
@@ -95,7 +104,8 @@ export function exportPlan(
       : splitRange({ from: addDays(dataAsOf, 1), to: today }, CAP[institution]);
   // A pension fund's report states the balances itself: no separate holdings report.
   const holdings = institution !== "phoenix" && institution !== "clal";
-  return { fetched: false, files, holdings, yearly: false };
+  const quietHint = NO_EMPTY_EXPORT.has(institution) && files.length > 0;
+  return { fetched: false, files, holdings, yearly: false, quietHint };
 }
 
 // The portfolio's time zone, as the backend's (tik.importers.kraken.LOCAL_TZ).
