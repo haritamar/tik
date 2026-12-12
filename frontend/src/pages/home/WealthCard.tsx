@@ -6,14 +6,21 @@ import { Approximate } from "../../analytics/Approximate";
 import { yearsBefore } from "../../analytics/dates";
 import { EstimatedFoot } from "../../analytics/EstimatedFoot";
 import { ChartEstimatedNote, latestExactFrom } from "../../analytics/EstimatedHistory";
-import { DEFAULT_LENS, type Lens, type Scope, useValueSeries } from "../../analytics/queries";
+import {
+  DEFAULT_LENS,
+  type Lens,
+  type Scope,
+  type SeriesOut,
+  useValueSeries,
+} from "../../analytics/queries";
 import { daysBetween, type DayWindow, freqForDays, windowFromParams } from "../../analytics/range";
 import { ValueChart } from "../../analytics/ValueChart";
 import { useLanguage } from "../../i18n/LanguageProvider";
-import { formatMoney } from "../../lib/format";
+import { formatDate, formatMoney } from "../../lib/format";
 import { useSearchParams } from "../../lib/useSearchParams";
 import { token } from "../../theme/theme";
 import { Card, CardSkeleton, CardTitle, EmptyState, ErrorState } from "../common";
+import { distinctNotes, NoteText } from "../dataPage/Notice";
 import {
   asChoice,
   effectiveChoice,
@@ -25,6 +32,40 @@ import {
   type RangeKeys,
   RangePresets,
 } from "../RangeControl";
+
+/**
+ * Why the chart starts later than the return beside it. The return needs a value only at its two
+ * ends, the chart one on every day, so a security with no price in between cuts the chart alone.
+ * Nothing when both cover the same days.
+ */
+function ShorterThanReturn({
+  series,
+  since,
+  estimated,
+}: {
+  series: SeriesOut;
+  since: string;
+  estimated: boolean;
+}) {
+  const { t } = useTranslation();
+  if (series.since === null || series.since <= since) return null;
+  const reasons = distinctNotes(series.problems.filter((p) => p.code.startsWith("history_from")));
+  return (
+    <Stack gap={2} data-fb="chart-shorter">
+      <Text fz={13} c={token("muted")}>
+        {t(estimated ? "home.chartShorterEstimated" : "home.chartShorter", {
+          since: formatDate(since),
+          from: formatDate(series.since),
+        })}
+      </Text>
+      {reasons.map((p) => (
+        <Text key={`${p.code}:${JSON.stringify(p.params)}`} fz={13} c={token("muted")}>
+          <NoteText note={p} />
+        </Text>
+      ))}
+    </Stack>
+  );
+}
 
 /**
  * Value against net deposits over time, with the range controls (1Y/3Y/5Y/All, custom dates,
@@ -40,6 +81,7 @@ export function WealthCard({
   title,
   chartLabel,
   keys = RANGE_KEYS,
+  returnSince,
 }: {
   end: string;
   lens?: Lens;
@@ -50,6 +92,9 @@ export function WealthCard({
   chartLabel?: string;
   /** The URL params that hold the range: a page with its own params keeps them apart. */
   keys?: RangeKeys;
+  /** The day the return shown beside the chart counts from, and whether its first days are
+   * estimated from statements: the card says why when the chart can't reach as far back. */
+  returnSince?: { since: string; estimated: boolean };
 }) {
   const { t } = useTranslation();
   const { language } = useLanguage();
@@ -249,6 +294,9 @@ export function WealthCard({
           <Approximate entries={series.data.approximate} />
           <EstimatedFoot estimates={series.data.estimates} />
           <ChartEstimatedNote series={series.data} />
+          {returnSince && from !== null && min !== null && from <= min && whole.data && (
+            <ShorterThanReturn series={whole.data} {...returnSince} />
+          )}
         </div>
       )}
     </Card>

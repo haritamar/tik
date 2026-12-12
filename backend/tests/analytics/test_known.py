@@ -336,7 +336,7 @@ def test_one_account_unpriced_on_new_year_keeps_the_change_of_the_rest(session: 
     assert out.total.this_year.closing == out.total.value == 1500
     assert out.total.this_year.gain == 0
     assert [x.this_year is not None for x in out.lines] == [True, True]
-    assert [[n.code for n in x.notes] for x in out.lines] == [["history_from"], []]
+    assert [[n.code for n in x.notes] for x in out.lines] == [["history_from_price"], []]
     market = w.market()
     report = portfolio_report(session, market, w.portfolio, end, "ILS", View.NET)
     text = returns_by_year(settled_daily(report, market), market, end, "ILS", View.NET)

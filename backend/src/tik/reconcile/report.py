@@ -136,9 +136,10 @@ def run(portfolio_name: str, settings: Settings, out: Out) -> int:
             today = local_today()
             for g in price_gaps(session, portfolio.id, accounts, today):
                 start, end = history_range(g.first, g.last, today)
-                out(f"\nto improve: {g.name} ({g.tase_number}) is priced between known prices "
-                    f"on {g.days} day(s) it was held ({g.first:%m/%Y}-{g.last:%m/%Y}); "
-                    f"download its price history from "
+                priced = "has no price" if g.missing else "is priced between known prices"
+                out(f"\nto improve: {g.name} ({g.tase_number}) {priced} "
+                    f"on {g.missing or g.days} day(s) it was held "
+                    f"({g.first:%m/%Y}-{g.last:%m/%Y}); download its price history from "
                     f"{maya_history_url(g.tase_number, start, end)}")  # fmt: skip
                 if g.money_market:
                     out("  a money-market fund: the effect of the estimates is small, "

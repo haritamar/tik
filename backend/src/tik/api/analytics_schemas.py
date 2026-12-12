@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from tik.analytics.classification import Source
 from tik.analytics.flows import View
 from tik.analytics.known import Outdated
+from tik.analytics.missing import Fix
 from tik.api.schemas import Id, In, ManagerOut, Money, NoteOut, Notes, note_out
 from tik.db.enums import (
     AssetClass,
@@ -563,6 +564,10 @@ class PointOut(BaseModel):
 class SeriesOut(BaseModel):
     currency: str
     points: list[PointOut]
+    since: date | None = Field(
+        description="the first day any account in scope can be valued on every day from, whatever "
+        "`start` is: later than the summary's `since` when its return reaches further back"
+    )
     left_out: list[int] = Field(description="accounts in no point; the reasons are in `problems`")
     outdated: list[OutdatedOut] = Field(
         description="accounts counted at a value that isn't today's, with why"
@@ -723,9 +728,32 @@ class TrackFileSuggestionOut(BaseModel):
     pensia_url: str = Field(description="where the asset-mix XML is downloaded by hand")
 
 
+class HistoryCutOut(BaseModel):
+    """An account whose history a fund with no price cuts short."""
+
+    account_id: int
+    account: str
+    history_from: date = Field(description="the day its history counts from without the prices")
+    restores_from: date | None = Field(
+        description="the day it can count from with them; null when something else is missing too"
+    )
+
+
+class MissingOut(BaseModel):
+    """Something the figures can't count an account's days without, and what would bring it."""
+
+    account_id: int
+    note: NoteOut
+    fix: Fix | None = Field(
+        description="price: its ticker, or a price entered by hand; price_file: its price history "
+        "from Maya (a suggestion in `/health/prices`); rate: refresh the market data; statement: a "
+        "monthly statement that shows it; null when tik can't tell"
+    )
+
+
 class PriceGapOut(BaseModel):
-    """A fund held on days whose price is estimated between two known prices: its price history
-    from Maya would give exact values."""
+    """A fund held on days whose price is estimated between two known prices, or missing: its price
+    history from Maya would give exact values."""
 
     security_id: int
     name: str
@@ -736,6 +764,10 @@ class PriceGapOut(BaseModel):
     range_start: date  # the dates to choose in Maya: a week either side, not past today
     range_end: date
     maya_url: str
+    missing: int = Field(description="of `days`, those with no price at all")
+    cuts: list[HistoryCutOut] = Field(
+        description="the accounts whose history it cuts, which the file would bring back"
+    )
     money_market: bool = Field(
         description="a money-market fund: the effect of its estimates is small, so the file "
         "is worth adding but not urgent"

@@ -19,6 +19,7 @@ import type {
   ClosedQuestion,
   Import,
   Job,
+  MissingData,
   Pair,
   PriceFile,
   PriceGap,
@@ -57,6 +58,7 @@ interface State {
   sameFunds: components["schemas"]["SameFundOut"][];
   securities: Security[];
   priceGaps: PriceGap[];
+  missing: MissingData[];
   rebuildNotes: RebuildNote[];
   imports: Import[];
   /** The portfolio's latest run of approved files, as `GET /imports/pending` shows it. */
@@ -170,6 +172,7 @@ function serve() {
         "/api/health/same-funds": state.sameFunds,
         "/api/securities": state.securities,
         "/api/health/prices": state.priceGaps,
+        "/api/health/missing": state.missing,
         "/api/health/rebuild": state.rebuildNotes,
         "/api/imports/fetch/sources": state.fetchSources,
         "/api/imports/pending": pendingOf(state.imports, state.run),
@@ -238,6 +241,7 @@ beforeEach(() => {
     sameFunds: [],
     securities: [],
     priceGaps: [],
+    missing: [],
     rebuildNotes: [],
     imports: [],
     run: null,
@@ -3421,6 +3425,8 @@ function gap(over: Partial<PriceGap> = {}): PriceGap {
     maya_url:
       "https://maya.tase.co.il/he/funds/mutual-funds/7654321/historical-data?period=4&fromDate=2024-01-08T22:00:00.000Z&toDate=2024-03-26T21:00:00.000Z",
     money_market: false,
+    missing: 0,
+    cuts: [],
     ...over,
   };
 }
@@ -3446,6 +3452,99 @@ function priceFile(over: Partial<PriceFile> = {}): PriceFile {
 function pricesUpload(prices: PriceFile): [number, unknown] {
   return [201, [{ file_name: "prices.csv", kind: "prices", staged: null, error: null, prices }]];
 }
+
+describe("what is missing from the figures", () => {
+  const items: MissingData[] = [
+    {
+      account_id: 1,
+      fix: "price",
+      note: {
+        code: "history_from_price",
+        params: {
+          account: "Bank A",
+          date: "2024-03-21",
+          security_id: 12,
+          security_name: "Gone share",
+        },
+        text: "x",
+      },
+    },
+    {
+      account_id: 1,
+      fix: "price_file",
+      note: {
+        code: "no_price_held",
+        params: {
+          account: "Bank A",
+          security_id: 13,
+          security_name: "Old fund",
+          start: "2023-05-01",
+          end: "2023-06-01",
+        },
+        text: "x",
+      },
+    },
+    {
+      account_id: 2,
+      fix: "rate",
+      note: {
+        code: "history_from_rate",
+        params: { account: "Bank B", date: "2024-02-02", currency: "USD" },
+        text: "x",
+      },
+    },
+    {
+      account_id: 2,
+      fix: "statement",
+      note: {
+        code: "statements_gap",
+        params: { account: "Bank B", start: "2022-01-31", end: "2022-09-30" },
+        text: "x",
+      },
+    },
+    {
+      account_id: 3,
+      fix: null,
+      note: { code: "history_from", params: { account: "Bank C", date: "2024-01-05" }, text: "x" },
+    },
+  ];
+
+  it("names each cause with what would bring the days back", async () => {
+    state.missing = items;
+    renderPage();
+    const region = await screen.findByRole("region", { name: s.missing.title });
+    const rows = within(region).getAllByRole("listitem");
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toHaveTextContent(
+      "Bank A: Its history counts from 21/03/2024, because Gone share, which it held before then, has no price at all",
+    );
+    expect(rows[0]).toHaveTextContent(s.missing.fix.price);
+    expect(within(region).getByRole("button", { name: "Gone share" })).toBeInTheDocument();
+    expect(rows[1]).toHaveTextContent(
+      "Bank A: Old fund has no price at all on the days it was held, from 01/05/2023 to 01/06/2023.",
+    );
+    expect(rows[1]).toHaveTextContent(s.missing.fix.price_file);
+    expect(rows[2]).toHaveTextContent("there is no USD exchange rate before then");
+    expect(rows[2]).toHaveTextContent(s.missing.fix.rate);
+    expect(rows[3]).toHaveTextContent(s.missing.fix.statement);
+    expect(rows[4]).toHaveTextContent("Bank C: Its history counts from 05/01/2024");
+    expect(rows[4]).not.toHaveTextContent("To bring the days back");
+  });
+
+  it("is there for a viewer without what to do, and not at all with nothing missing", async () => {
+    state.portfolios = [{ id: 1, name: "Mine", locale: "en", role: "view" }];
+    state.missing = items.slice(0, 1);
+    renderPage();
+    const region = await screen.findByRole("region", { name: s.missing.title });
+    expect(region).toHaveTextContent("Gone share");
+    expect(region).not.toHaveTextContent("To bring the days back");
+    cleanup();
+    state.missing = [];
+    renderPage();
+    await screen.findByText(s.questions.none);
+    expect(screen.queryByText(s.missing.title)).not.toBeInTheDocument();
+  });
+});
 
 describe("before a rebuild", () => {
   it("names the missing files and the securities a rebuild would merge, and is quiet otherwise", async () => {
@@ -3506,6 +3605,37 @@ describe("a fund's price history from Maya", () => {
     expect(card).toHaveTextContent("In Maya, choose dates from 09/01/2024 to 27/03/2024.");
   });
 
+  it("says a fund with no price cuts an account's history, and from when the file brings it back", async () => {
+    state.priceGaps = [
+      gap({
+        missing: 65,
+        money_market: true,
+        cuts: [
+          {
+            account_id: 1,
+            account: "Bank A",
+            history_from: "2024-03-21",
+            restores_from: "2023-01-01",
+          },
+          { account_id: 2, account: "Bank B", history_from: "2024-03-22", restores_from: null },
+        ],
+      }),
+    ];
+    renderPage();
+    const card = await screen.findByRole("article", { name: "Money fund" });
+    expect(card).toHaveTextContent(
+      "There is no price for Money fund (7654321) on 65 days it was held (01/2024–03/2024).",
+    );
+    expect(card).not.toHaveTextContent("estimated between known prices");
+    expect(card).not.toHaveTextContent(s.prices.moneyMarket);
+    expect(card).toHaveTextContent(
+      "the history of Bank A counts only from 21/03/2024. Adding the file brings it back from 01/01/2023.",
+    );
+    expect(card).toHaveTextContent(
+      "the history of Bank B counts only from 22/03/2024. The file is needed to bring back the days before that, but something else is missing there too.",
+    );
+  });
+
   it("says a money-market fund's file is worth adding but not urgent", async () => {
     state.priceGaps = [gap({ money_market: true })];
     renderPage();
@@ -3548,7 +3678,7 @@ describe("a fund's price history from Maya", () => {
     });
     expect(done).toBeInTheDocument();
     // Part of the gap stays estimated: the note says how many days were replaced and how many remain.
-    expect(done).toHaveTextContent("30 days you held it, priced between known prices until now");
+    expect(done).toHaveTextContent("30 days you held it, estimated or with no price until now");
     expect(done).toHaveTextContent("12 days are still estimated: the file doesn't reach them.");
     expect(done).not.toHaveTextContent(s.prices.allExact);
     fireEvent.click(screen.getByRole("button", { name: s.prices.close }));

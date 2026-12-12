@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from tik.access import role_in
 from tik.analytics.early import answer_split, answered_splits, split_questions, undo_split
+from tik.analytics.missing import missing_data
 from tik.api.analytics_schemas import (
     AccountHealthOut,
     AnswerOut,
@@ -29,7 +30,9 @@ from tik.api.analytics_schemas import (
     ClosedOut,
     EstimateOut,
     FundFeeQuestionOut,
+    HistoryCutOut,
     MessageOut,
+    MissingOut,
     OpenCountsOut,
     OutcomeIn,
     PairIn,
@@ -195,8 +198,9 @@ def rebuild_notes(
 
 @router.get("/prices", operation_id="listPriceGaps")
 def price_gap_suggestions(session: SessionDep, portfolio: PortfolioDep) -> list[PriceGapOut]:
-    """Funds held on days whose price is estimated between known prices. Each can be made exact
-    with its price history from Maya (a file to add in the Data page's upload)."""
+    """Funds held on days whose price is estimated between known prices, or missing. Each can be
+    made exact with its price history from Maya (a file to add in the Data page's upload), which
+    also brings back the history a missing price cut."""
     return prices_check(session, portfolio)
 
 
@@ -210,14 +214,47 @@ def _prices(session: Session, portfolio: Portfolio) -> list[PriceGapOut]:
     accounts = list(session.scalars(select(Account).where(Account.portfolio_id == portfolio.id)))
     today = _today()
     out = []
-    for g in price_gaps(session, portfolio.id, accounts, today):
+    gaps = price_gaps(session, portfolio.id, accounts, today)
+    cuts: dict[object, list[HistoryCutOut]] = {}
+    # Only a missing price cuts a history, so nothing is worked out for estimates alone.
+    for m in missing_data(session, portfolio.id, today) if any(g.missing for g in gaps) else []:
+        if m.note.code == "history_from_price":
+            params = m.note.params
+            cuts.setdefault(params["security_id"], []).append(HistoryCutOut(
+                account_id=m.account_id, account=str(params["account"]),
+                history_from=date.fromisoformat(str(params["date"])),
+                restores_from=m.restores_from,
+            ))  # fmt: skip
+    for g in gaps:
         start, end = history_range(g.first, g.last, today)
         out.append(PriceGapOut(
             security_id=g.security_id, name=g.name, tase_number=g.tase_number, days=g.days,
             first=g.first, last=g.last, range_start=start, range_end=end,
             maya_url=maya_history_url(g.tase_number, start, end), money_market=g.money_market,
+            missing=g.missing, cuts=cuts.get(g.security_id, []),
         ))  # fmt: skip
     return out
+
+
+@router.get("/missing", operation_id="listMissingData")
+def missing(session: SessionDep, portfolio: PortfolioDep) -> list[MissingOut]:
+    """What cuts the accounts' history short, or leaves days uncounted: a security with no price at
+    all while it was held, an exchange rate, a monthly statement; each with what would bring the
+    days back. Not an open question: nothing waits on it."""
+    return missing_check(session, portfolio)
+
+
+def missing_check(session: Session, portfolio: Portfolio) -> list[MissingOut]:
+    return _stored(
+        session, portfolio, "missing", list[MissingOut], lambda: _missing(session, portfolio)
+    )
+
+
+def _missing(session: Session, portfolio: Portfolio) -> list[MissingOut]:
+    return [
+        MissingOut(account_id=m.account_id, note=note_out(m.note), fix=m.fix)
+        for m in missing_data(session, portfolio.id, _today())
+    ]
 
 
 # An ETF's page on the TASE site (mutual funds moved to Maya, so they get Maya's link instead).

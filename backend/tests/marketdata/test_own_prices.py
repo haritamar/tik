@@ -123,8 +123,10 @@ def test_price_gaps_are_per_portfolio(session: Session) -> None:
         trade(session, a, sec, day, "100")
     mine = price_gaps(session, a.portfolio.id, [a.account], TODAY)
     assert [g.security_id for g in mine] == [sec.id] and mine[0].days > 0
-    # b holds the same fund but has no price of its own: nothing to estimate between.
-    assert price_gaps(session, b.portfolio.id, [b.account], TODAY) == []
+    assert mine[0].missing == 0
+    # b holds the same fund but has no price of its own: a's never estimate b's days.
+    [theirs] = price_gaps(session, b.portfolio.id, [b.account], TODAY)
+    assert theirs.missing == theirs.days > 0
 
 
 # --- the refresh's checks read each portfolio's own rows -------------------------------------

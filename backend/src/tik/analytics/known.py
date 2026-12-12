@@ -24,7 +24,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from tik.analytics.early import with_early
+from tik.analytics.early import history_from, with_early
 from tik.analytics.flows import (
     DAY,
     INSIDE_EXTERNAL,
@@ -259,14 +259,15 @@ def _fit(
     known_to, held = stretches[i].last, stretches[i].position
     outside = d.account.cash_model is CashModel.OUTSIDE
 
-    def flows_known(s: _Stretch) -> bool:
+    def flow_failure(s: _Stretch) -> Note | None:
         try:
             for t in s.rows:
                 transaction_flows(outside, t, market, currency, view, False, None)
-        except (MarketError, AnalyticsError):
-            return False
-        return True
+        except (MarketError, AnalyticsError) as e:
+            return note_of(e)
+        return None
 
+    cut_by: Note | None = None
     while True:
         s = stretches[i]
         low, high = s.first, s.last  # the first day of the stretch it can be valued on
@@ -277,15 +278,20 @@ def _fit(
             else:
                 low = middle + DAY
         known_from = low + DAY
-        if low > s.first or i == 0 or not flows_known(s):
+        if low > s.first:
+            cut_by = failure(s, low - DAY)
             break
-        if failure(stretches[i - 1], stretches[i - 1].last) is not None:
+        if i == 0:
+            break
+        cut_by = flow_failure(s) or failure(stretches[i - 1], stretches[i - 1].last)
+        if cut_by is not None:
             break
         i -= 1
     later = d.known_to is not None and d.known_to > end  # says nothing about a day by `end`
     narrowed = replace(
         d,
         known_from=known_from if known_from > d.start else None,
+        cut_by=cut_by if known_from > d.start else None,
         known_to=known_to if known_to < last else None if later else d.known_to,
         reason=d.reason or first_failure,
         history=known_from <= known_to,
@@ -602,17 +608,10 @@ def outdated(d: AccountData, market: Market, end: date, currency: str) -> Outdat
 
 def late_history(d: AccountData) -> Note | None:
     """That the account's returns and chart don't go back to its start, because something it held
-    before had no price."""
+    before (named where it is known) had no price."""
     if d.known_from is None:
         return None
-    name = d.account.display_name
-    return Note(
-        "history_from",
-        f"{name}: its history counts from {d.known_from:%d/%m/%Y}: something it held before then "
-        "has no price at all, nor a price it was bought at",
-        account=name,
-        date=d.known_from,
-    )
+    return history_from(d.account.display_name, d.known_from, d.cut_by)
 
 
 def history_notes(d: AccountData) -> list[Note]:

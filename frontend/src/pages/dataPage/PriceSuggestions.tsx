@@ -16,7 +16,8 @@ import { Note } from "./ui";
 
 // Better prices: a fund tik priced between two known prices on days it was held (its old prices;
 // Funder keeps about a year) can be made exact with its price history from Maya, which the portfolio
-// downloads by hand (tik can't fetch it). The same upload as the reports takes the file. Not a
+// downloads by hand (tik can't fetch it). So can one with no price at all on those days, which cuts
+// its account's history: the file brings that back (#39). The same upload as the reports takes the file. Not a
 // question tik waits on, so it isn't in Data's open count.
 
 /** MM/YYYY of an ISO date. */
@@ -63,7 +64,7 @@ function Suggestion({
     >
       <Stack gap={10}>
         <Text fz={15} lh={1.5}>
-          {t("data.prices.suggestion", {
+          {t(gap.missing > 0 ? "data.prices.missing" : "data.prices.suggestion", {
             name: gap.name,
             number: gap.tase_number,
             count: gap.days,
@@ -71,7 +72,16 @@ function Suggestion({
             to: monthYear(gap.last),
           })}
         </Text>
-        {gap.money_market && (
+        {gap.cuts.map((cut) => (
+          <Text key={cut.account_id} fz={15} lh={1.5}>
+            {t(cut.restores_from ? "data.prices.restores" : "data.prices.cuts", {
+              account: cut.account,
+              from: formatDate(cut.history_from),
+              restored: cut.restores_from ? formatDate(cut.restores_from) : "",
+            })}
+          </Text>
+        ))}
+        {gap.money_market && gap.missing === 0 && (
           <Text fz={14} lh={1.5}>
             {t("data.prices.moneyMarket")}
           </Text>

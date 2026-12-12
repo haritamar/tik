@@ -82,7 +82,7 @@ describe("Home", () => {
     renderWithProviders(<HomePage />);
     await waitFor(() => {
       expect(document.querySelector("[data-fb='account-note']")?.textContent).toBe(
-        "Broker A: ההיסטוריה שלו נספרת מ־01/03/2026, כי למשהו שהוחזק בו לפני כן אין מחיר כלל, וגם לא מחיר קנייה.",
+        "Broker A: ההיסטוריה שלו נספרת מ־01/03/2026, כי משהו שהוחזק בו לפני כן אי אפשר להעריך.",
       );
     });
   });

@@ -9,6 +9,7 @@ import {
   renderWithProviders,
   requests,
   SERIES,
+  SUMMARY,
 } from "../../testing/fakeApi";
 import { HomePage } from "./HomePage";
 
@@ -50,6 +51,67 @@ afterEach(() => {
   vi.unstubAllGlobals();
   setCurrentPortfolio(null);
   visit("");
+});
+
+describe("a chart that starts later than the return beside it", () => {
+  const CUT = {
+    code: "history_from_price",
+    params: {
+      account: "Broker A",
+      date: "2026-08-01",
+      security_id: 12,
+      security_name: "Fund Z",
+    },
+    text: "x",
+  };
+  const note = () => document.querySelector("[data-fb='chart-shorter']");
+  const total = (over: object) => ({ ...SUMMARY, total: { ...SUMMARY.total, ...over } });
+
+  it("says from when each counts and why, over the whole range only", async () => {
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/summary": total({ since: "2025-03-10", exact_from: null }),
+        "/api/analytics/value-series": { ...SERIES, problems: [CUT] },
+      }),
+    );
+    renderWithProviders(<HomePage />);
+    await waitFor(() => {
+      expect(note()).toHaveTextContent(
+        "התשואה על הכסף נספרת מ־10/03/2025, אבל הגרף רק מ־01/08/2026",
+      );
+    });
+    expect(note()).toHaveTextContent("Broker A: ההיסטוריה שלו נספרת מ־01/08/2026, כי לFund Z");
+  });
+
+  it("says when the return's first days are estimated from statements", async () => {
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/summary": total({ since: "2025-03-10", exact_from: "2026-01-01" }),
+      }),
+    );
+    renderWithProviders(<HomePage />);
+    await waitFor(() => {
+      expect(note()).toHaveTextContent("בהתחלה כהערכה לפי דוחות חודשיים");
+    });
+  });
+
+  it("says nothing when both cover the same days, or over a range chosen shorter", async () => {
+    fakeApi(portfolioRoutes({ "/api/analytics/summary": total({ since: SERIES.since }) }));
+    const view = renderWithProviders(<HomePage />);
+    await chart();
+    expect(note()).toBeNull();
+    view.unmount();
+    visit("?range=1y");
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/summary": total({ since: "2010-03-10" }),
+        "/api/analytics/value-series": { ...LONG, since: "2015-01-01" },
+      }),
+    );
+    renderWithProviders(<HomePage />);
+    await chart();
+    expect(note()).toBeNull();
+  });
 });
 
 describe("Home's wealth chart range", () => {

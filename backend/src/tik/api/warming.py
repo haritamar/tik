@@ -67,6 +67,7 @@ def _to_warm(session: Session, portfolio: Portfolio, settings: Settings) -> Figu
         ("health/open-counts", lambda: datahealth.open_counts_check(*p, settings, True)),
         ("health/quiet-confirmed", lambda: datahealth.confirmed_quiet_check(*p)),
         ("health/prices", lambda: datahealth.prices_check(*p)),
+        ("health/missing", lambda: datahealth.missing_check(*p)),
         ("health/funds", lambda: datahealth.funds_check(*p)),
         ("health/track-files", lambda: datahealth.track_files_check(*p)),
     ]  # fmt: skip

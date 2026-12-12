@@ -46,6 +46,7 @@ from .test_routes import database
 CHECKS = {
     "accounts": "/api/health/accounts",
     "prices": "/api/health/prices",
+    "missing": "/api/health/missing",
     "funds": "/api/health/funds",
     "same-funds": "/api/health/same-funds",
     "track-files": "/api/health/track-files",
@@ -59,7 +60,8 @@ CHECKS = {
 }
 # The functions that compute each (patched to count): the open counts compute through the others.
 COMPUTE = {
-    "accounts": "_accounts", "prices": "_prices", "funds": "_funds", "track-files": "_track_files",
+    "accounts": "_accounts", "prices": "_prices", "missing": "_missing",
+    "funds": "_funds", "track-files": "_track_files",
     "quiet": "_quiet", "quiet-confirmed": "confirmed_quiet", "splits": "_splits",
     "transfers": "_transfers", "tracks": "_tracks", "closed": "_closed",
     "open-counts": "count_open",

@@ -3898,7 +3898,7 @@
           "data health"
         ],
         "summary": "Price Gap Suggestions",
-        "description": "Funds held on days whose price is estimated between known prices. Each can be made exact\nwith its price history from Maya (a file to add in the Data page's upload).",
+        "description": "Funds held on days whose price is estimated between known prices, or missing. Each can be\nmade exact with its price history from Maya (a file to add in the Data page's upload), which\nalso brings back the history a missing price cut.",
         "operationId": "listPriceGaps",
         "parameters": [
           {
@@ -3933,6 +3933,64 @@
                     "$ref": "#/components/schemas/PriceGapOut"
                   },
                   "title": "Response Listpricegaps"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/health/missing": {
+      "get": {
+        "tags": [
+          "data health"
+        ],
+        "summary": "Missing",
+        "description": "What cuts the accounts' history short, or leaves days uncounted: a security with no price at\nall while it was held, an exchange rate, a monthly statement; each with what would bring the\ndays back. Not an open question: nothing waits on it.",
+        "operationId": "listMissingData",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MissingOut"
+                  },
+                  "title": "Response Listmissingdata"
                 }
               }
             }
@@ -9597,6 +9655,17 @@
         ],
         "title": "FetchSourceOut"
       },
+      "Fix": {
+        "type": "string",
+        "enum": [
+          "price",
+          "price_file",
+          "rate",
+          "statement"
+        ],
+        "title": "Fix",
+        "description": "What would bring the missing days back."
+      },
       "Freq": {
         "type": "string",
         "enum": [
@@ -10047,6 +10116,46 @@
           "version"
         ],
         "title": "HealthResponse"
+      },
+      "HistoryCutOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "account": {
+            "type": "string",
+            "title": "Account"
+          },
+          "history_from": {
+            "type": "string",
+            "format": "date",
+            "title": "History From",
+            "description": "the day its history counts from without the prices"
+          },
+          "restores_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restores From",
+            "description": "the day it can count from with them; null when something else is missing too"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "account",
+          "history_from",
+          "restores_from"
+        ],
+        "title": "HistoryCutOut",
+        "description": "An account whose history a fund with no price cuts short."
       },
       "HoldingClassPartOut": {
         "properties": {
@@ -11273,6 +11382,36 @@
         ],
         "title": "MessageOut"
       },
+      "MissingOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "note": {
+            "$ref": "#/components/schemas/NoteOut"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fix"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "price: its ticker, or a price entered by hand; price_file: its price history from Maya (a suggestion in `/health/prices`); rate: refresh the market data; statement: a monthly statement that shows it; null when tik can't tell"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "note",
+          "fix"
+        ],
+        "title": "MissingOut",
+        "description": "Something the figures can't count an account's days without, and what would bring it."
+      },
       "MyFeedbackOut": {
         "properties": {
           "feedback": {
@@ -12278,6 +12417,19 @@
             "type": "string",
             "title": "Maya Url"
           },
+          "missing": {
+            "type": "integer",
+            "title": "Missing",
+            "description": "of `days`, those with no price at all"
+          },
+          "cuts": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryCutOut"
+            },
+            "type": "array",
+            "title": "Cuts",
+            "description": "the accounts whose history it cuts, which the file would bring back"
+          },
           "money_market": {
             "type": "boolean",
             "title": "Money Market",
@@ -12295,10 +12447,12 @@
           "range_start",
           "range_end",
           "maya_url",
+          "missing",
+          "cuts",
           "money_market"
         ],
         "title": "PriceGapOut",
-        "description": "A fund held on days whose price is estimated between two known prices: its price history\nfrom Maya would give exact values."
+        "description": "A fund held on days whose price is estimated between two known prices, or missing: its price\nhistory from Maya would give exact values."
       },
       "PriceIn": {
         "properties": {
@@ -13534,6 +13688,19 @@
             "type": "array",
             "title": "Points"
           },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since",
+            "description": "the first day any account in scope can be valued on every day from, whatever `start` is: later than the summary's `since` when its return reaches further back"
+          },
           "left_out": {
             "items": {
               "type": "integer"
@@ -13586,6 +13753,7 @@
         "required": [
           "currency",
           "points",
+          "since",
           "left_out",
           "outdated",
           "estimates",

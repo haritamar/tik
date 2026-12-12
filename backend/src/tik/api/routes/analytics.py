@@ -411,7 +411,7 @@ def _compute_summary(
     loaded = [_valued_on_new_year(d, market, end, currency, view) for d in report.settled]
     late = {d.account.id: note for d in loaded if d.history and (note := late_history(d))}
     for line in report.lines:
-        if line.account_id in late and not any(getattr(n, "code", "") == "history_from"
+        if line.account_id in late and not any(getattr(n, "code", "").startswith("history_from")
                                                for n in line.notes):  # fmt: skip
             line.notes.append(late[line.account_id])
 
@@ -1049,7 +1049,9 @@ def _compute_value_series(
         left_out += [d.account.id for d in loaded if d.account.id not in kept_ids]
     out = [PointOut(day=p.day, value=p.value, contributions=p.contributions,
                     gain=p.value - p.contributions) for p in found or []]  # fmt: skip
+    begun = [d.start for d in loaded if d.history and d.start <= end]
     return SeriesOut(currency=currency, points=out, left_out=sorted(left_out),
+                     since=min(begun, default=None),
                      outdated=_outdated(loaded, market, end, currency),
                      estimated_history=_early(loaded, start, end, security_id),
                      estimates=_estimates(loaded, end), problems=problems,
