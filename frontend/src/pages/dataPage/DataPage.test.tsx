@@ -1034,6 +1034,19 @@ describe("the Data page", () => {
     });
   });
 
+  it.each([
+    ["rows", s.import.periodSuggested_rows],
+    ["upload", s.import.periodSuggested_upload],
+    ["continues", s.import.periodSuggested_continues],
+    [null, s.import.periodSuggested],
+  ] as const)("says how a suggested period was chosen: %s", async (basis, text) => {
+    state.imports = [staged({ id: 5, period_source: "suggested", period_basis: basis })];
+    renderPage();
+    const card = await screen.findByRole("article", { name: "report.xlsx" });
+    expect(within(card).getByText(text)).toBeInTheDocument();
+    expect(within(card).getByLabelText(s.import.from)).toHaveValue("2026-01-01");
+  });
+
   it("confirms a suggested period and a holdings date from the file", async () => {
     state.imports = [
       staged({ id: 5, period_source: "suggested" }),

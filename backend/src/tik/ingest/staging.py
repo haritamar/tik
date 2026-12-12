@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,7 @@ from tik.importers.base import (
     Statement,
 )
 from tik.importers.detect import UnrecognizedFormatError, parse_file
+from tik.importers.kraken import LOCAL_TZ
 from tik.importers.manual import CORRECTION_ACTION, CORRECTION_VERSION, MANUAL_PREFIX
 from tik.importers.manual import VERSION as HISTORY_VERSION
 from tik.importers.mapping import MappingRule, classify_row, matches, unknown_actions
@@ -85,6 +87,7 @@ from tik.marketdata.kinds import DERIVED_KINDS, kind_from_catalog, reclassify
 from tik.marketdata.tase import is_tase_number
 from tik.notes import Note
 from tik.reconcile.chains import Step
+from tik.reconcile.quiet import MAX_DAYS
 from tik.reconcile.track_estimate import TRACK_ACTIONS, derive_track_estimates
 from tik.reconcile.transfers import DERIVED_ARRIVAL, clear_outcome, remove_derived
 from tik.reconcile.unreported import UNREPORTED_ACTIONS, _live_reports, derive_unreported
@@ -95,6 +98,7 @@ GAP_PRIORITY = -1  # one that only fills in what no seed row knows (`_answer_sco
 SIGN_CONDITIONS = (MappingCondition.AMOUNT_POSITIVE, MappingCondition.AMOUNT_NEGATIVE)
 
 
+EXPORT_LAG = timedelta(days=7)  # a last row this close to the upload: exported to that day
 STALE_AFTER = timedelta(days=7)  # a staged import nobody finished is discarded after this
 
 
@@ -352,17 +356,30 @@ def waiting_imports(session: Session, portfolio_id: int) -> dict[int, int]:
     return dict(Counter(a for a in waiting.values() if a is not None))
 
 
-def suggest_period(rows: list[ParsedTransaction], today: date) -> tuple[date, date] | None:
-    """One calendar year → that whole year (to today for the current one); otherwise the first
-    and last dates in the file."""
-    if not rows:
-        return None
-    first = min(r.value_date for r in rows)
-    last = max(r.value_date for r in rows)
-    if first.year == last.year:
-        end = today if first.year == today.year else date(first.year, 12, 31)
-        return date(first.year, 1, 1), max(end, last)
-    return first, last
+class PeriodBasis(StrEnum):
+    """How a suggested period's dates were chosen (the API's `period_basis`)."""
+
+    ROWS = "rows"  # the first row to the last
+    UPLOAD = "upload"  # the first row to the day the file was uploaded
+    CONTINUES = "continues"  # from the day after what the account already covers
+
+
+def suggest_period(
+    first: date, last: date, uploaded: date, covered_to: date | None
+) -> tuple[date, date, PeriodBasis]:
+    """The period of a file that doesn't state it, from its first and last rows: never much more
+    than they show, as confirming it says the file is complete for all of it. It ends on the
+    upload day when the last row is at most a week before it (an export usually runs to the day
+    it is made), and starts right after `covered_to`, the account's latest committed period,
+    when the first row comes soon enough after that."""
+    start, end, basis = first, last, PeriodBasis.ROWS
+    if last < uploaded <= last + EXPORT_LAG:
+        end, basis = uploaded, PeriodBasis.UPLOAD
+    if covered_to is not None:
+        following = covered_to + timedelta(days=1)
+        if following < first <= following + timedelta(days=MAX_DAYS):
+            start, basis = following, PeriodBasis.CONTINUES
+    return start, end, basis
 
 
 def _restated_gap(
@@ -417,14 +434,15 @@ class ImportService:
         admin: bool = False,
         holders: dict[int, set[int]] | None = None,
     ):
-        """`admin`: whoever imports may change shared facts of a security for everyone, and the
-        preview says what committing changes. `holders` (a rebuild's, which deletes every row
-        first): the portfolios that held each security before."""
+        """`today`: the upload day of the files it suggests a period for, instead of each one's
+        own (tests). `admin`: whoever imports may change shared facts of a security for
+        everyone, and the preview says what committing changes. `holders` (a rebuild's, which
+        deletes every row first): the portfolios that held each security before."""
         self.session = session
         self.settings = settings
         self.portfolio_id = portfolio_id
         self.raw = raw_store(settings)
-        self.today = today or date.today()
+        self.today = today
         self.admin = admin
         self.holders = holders
         self._held: dict[int, bool] = {}  # whether others hold a security, per preview
@@ -758,10 +776,6 @@ class ImportService:
             imp.summary_json = {**(imp.summary_json or {}), FETCHED_BY: fetched_by}
         if extends:
             imp.summary_json = {**(imp.summary_json or {}), "extends_same_content": True}
-        suggested = suggest_period(result.transactions, self.today)
-        if result.report_kind is ReportKind.TRANSACTIONS and imp.period_from is None and suggested:
-            imp.period_from, imp.period_to = suggested
-            imp.summary_json = {**(imp.summary_json or {}), "period_source": "suggested"}
         if result.external_account_no:
             imp.account_id = self.session.scalar(
                 select(Account.id).where(
@@ -785,7 +799,43 @@ class ImportService:
         self.session.add(imp)
         self.session.flush()
         self._restage(imp, result)
+        self._suggest_period(imp)
         return imp
+
+    def _suggest_period(self, imp: Import) -> None:
+        """Suggest the period of a staged file that states none, until the user sets it: again
+        whenever its account, or what that account already covers, changes."""
+        summary = self._summary(imp)
+        if (
+            imp.report_kind is not ReportKind.TRANSACTIONS
+            or summary.get("refreshes") is not None  # keeps the period it was first given
+            or (imp.period_from is not None and summary.get("period_source") != "suggested")
+        ):
+            return
+        first, last = self.session.execute(
+            select(
+                func.min(StagedTransaction.value_date), func.max(StagedTransaction.value_date)
+            ).where(StagedTransaction.import_id == imp.id)
+        ).one()
+        if first is None or last is None:
+            return
+        uploaded = self.today or imp.imported_at.astimezone(LOCAL_TZ).date()
+        covered_to = None if imp.account_id is None else self._covered_to(imp.account_id)
+        imp.period_from, imp.period_to, basis = suggest_period(first, last, uploaded, covered_to)
+        imp.summary_json = {**summary, "period_source": "suggested", "period_basis": basis.value}
+        self.session.flush()
+
+    def _covered_to(self, account_id: int) -> date | None:
+        """The last day of the account's latest committed transactions period (corrections only
+        add rows: they cover nothing)."""
+        return self.session.scalar(
+            select(func.max(Import.period_to)).where(
+                Import.account_id == account_id,
+                Import.report_kind == ReportKind.TRANSACTIONS,
+                Import.status == ImportStatus.COMMITTED,
+                Import.parser_version.is_distinct_from(CORRECTION_VERSION),
+            )
+        )
 
     def create_account(
         self,
@@ -863,7 +913,9 @@ class ImportService:
             if period[0] > period[1]:
                 raise ImportError_("the period starts after it ends")
             imp.period_from, imp.period_to = period
-            imp.summary_json = {**self._summary(imp), "period_source": "user"}
+            imp.summary_json = {
+                **self._summary(imp), "period_source": "user", "period_basis": None,
+            }  # fmt: skip
         if as_of is not None:
             imp.as_of = as_of
         if row_dates:
@@ -901,6 +953,7 @@ class ImportService:
             )
         self.session.flush()
         self._restage(imp, self._parse(imp))
+        self._suggest_period(imp)
         return imp
 
     def _answer_scopes(
@@ -1731,6 +1784,15 @@ class ImportService:
         self.session.expire_all()  # what was read before the lock may have changed since
         account_id = self._import(imp_id).account_id
         done = self._commit(imp_id, nested=False, backup=backup, seen=seen)
+        # The account's other files with a period tik suggested may now continue this one.
+        for other in self.session.scalars(
+            select(Import).where(
+                Import.portfolio_id == self.portfolio_id,
+                Import.account_id == account_id,
+                Import.status == ImportStatus.STAGED,
+            )
+        ).all():
+            self._suggest_period(other)
         # What this account now holds changes what its other staged files and the ones with no
         # account say (the window they replace, the account they match): their previews are due.
         # Not recomputed here: an approval of many files would do it once per file.
@@ -2002,6 +2064,8 @@ class ImportService:
         self._restage(self._import(imp.id), self._parse(imp))
         if commit:
             self._commit(imp.id, nested=False, replay=True)
+        else:  # its rows may read differently now: a period tik suggested follows them
+            self._suggest_period(imp)
 
     def discard(self, imp_id: int) -> None:
         """Discard a staged file. The change is conditional on it still being staged in the

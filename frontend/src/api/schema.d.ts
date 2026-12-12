@@ -3742,6 +3742,11 @@ export interface components {
        * @description "file", "suggested" or "user"
        */
       period_source: ("file" | "suggested" | "user") | null;
+      /**
+       * Period Basis
+       * @description how a suggested period was chosen: from the first row to the last, to the upload day, or from the day after what the account already covers (null: not said)
+       */
+      period_basis: ("rows" | "upload" | "continues") | null;
       /** As Of */
       as_of: string | null;
       /**
