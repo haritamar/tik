@@ -43,7 +43,7 @@ from tik.analytics.known import (
     without_history,
 )
 from tik.analytics.market import (
-    HELD_KINDS,
+    HELD_SAID,
     LAST_KNOWN_KINDS,
     LAST_KNOWN_MARK,
     ApproximateValue,
@@ -377,17 +377,25 @@ def last_known_values(market: Market, report: PortfolioReport) -> list[Approxima
     return [
         v
         for v in market.approximate_values()
-        if v.kind in LAST_KNOWN_KINDS or (v.kind in HELD_KINDS and v.last in days)
+        if v.kind in LAST_KNOWN_KINDS or (v.kind in HELD_SAID and v.last in days)
     ]
 
 
 def _last_known_line(v: ApproximateValue) -> str:
     assert v.as_of is not None
-    if v.kind in HELD_KINDS:
-        said = "what was paid on" if v.kind == "cost" else "its first known price, of"
-        return f"price of {v.name}: estimated from {said} {v.as_of:%d/%m/%Y}"
+    if v.kind in HELD_SAID:
+        return f"price of {v.name}: {HELD_SAID[v.kind]} {v.as_of:%d/%m/%Y}"
     what = f"price of {v.name}" if v.what == "price" else f"{v.name} exchange rate"
     return f"last known {what}: from {v.as_of:%d/%m/%Y}"
+
+
+def _is_day_of(label: str, v: ApproximateValue) -> bool:
+    """Whether a day-by-day label (`Market.approximate`) is one of this held price's days."""
+    return (
+        v.kind in HELD_SAID
+        and label.startswith(f"price of {v.name} on ")
+        and label.endswith(f" ({HELD_SAID[v.kind]} {v.as_of:%d/%m/%Y})")
+    )
 
 
 def _rate(r: Return | None) -> str:
@@ -408,7 +416,11 @@ def format_report(report: PortfolioReport) -> list[str]:
     for problem in report.problems:
         out.append(f"skipped {problem}")
     out.extend(_last_known_line(v) for v in report.last_known)
-    other = {a for a in report.approximate if LAST_KNOWN_MARK not in a}
+    other = {
+        a
+        for a in report.approximate
+        if LAST_KNOWN_MARK not in a and not any(_is_day_of(a, v) for v in report.last_known)
+    }
     if other:
         out.append(f"approximate values used: {len(other)} (a nearby trade price, "
                    "the same fund listed abroad or an earlier rate, where no market value was "

@@ -47,8 +47,12 @@ class ApproximateValue:
 
 
 LAST_KNOWN_KINDS = ("last_price", "last_rate")
-# A price held for want of one before the day (`PriceQuote.held`): a cost, or a later first price.
-HELD_KINDS = ("cost", "first_price")
+# A price held for want of one before the day (`PriceQuote.held`): a cost, or a later first price,
+# and what its label says before the day it is from.
+HELD_SAID = {
+    "cost": "estimated from what was paid on",
+    "first_price": "estimated from its first known price, of",
+}
 LAST_KNOWN_MARK = "(last known "  # in the per-day label of a last known price or rate
 
 
@@ -225,12 +229,7 @@ class Market:
                 label += f" {LAST_KNOWN_MARK}price, from {quote.day:%d/%m/%Y})"
                 kind, key = "last_price", (security_id, quote.day)
             elif quote.held is not None:
-                said = (
-                    "estimated from what was paid on"
-                    if quote.held == "cost"
-                    else ("estimated from its first known price, of")
-                )
-                label += f" ({said} {quote.day:%d/%m/%Y})"
+                label += f" ({HELD_SAID[quote.held]} {quote.day:%d/%m/%Y})"
                 kind, key = quote.held, (security_id, quote.day)
             else:
                 if quote.estimated_between:

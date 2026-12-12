@@ -218,6 +218,11 @@ def test_a_cost_on_the_end_day_is_named_like_an_old_price(
     said = "price of S1100002 (1100002): estimated from what was paid on 02/03/2025"
     assert out.count(said) == 1
     assert not any(line.startswith("price of S1100001") for line in out)
+    assert sum("S1100002 (1100002)" in line and "estimated from" in line for line in out) == 1
+    # X's days, named nowhere else, stay in the day-by-day list.
+    report.approximate = set(market.approximate)
+    listed = [line for line in format_report(report) if line.startswith("  price of ")]
+    assert listed and all(line.startswith("  price of S1100001 (1100001) on ") for line in listed)
 
 
 def test_a_first_price_held_back_on_the_end_day_is_named(session: Session) -> None:

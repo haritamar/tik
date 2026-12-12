@@ -153,6 +153,7 @@ describe("ValueNotice", () => {
       price,
       cost,
       { ...cost, name: "Other Fund (9)", security_id: 9, as_of: "2025-11-03", last: "2026-01-05" },
+      { ...price, name: "Third Fund (3)", as_of: "2025-12-01", last: "2026-01-05" },
     ];
     const { container, unmount } = renderWithProviders(
       <ValueNotice entries={entries} end="2026-11-15" />,
@@ -174,6 +175,7 @@ describe("ValueNotice", () => {
     );
     expect(said(later.container)).toEqual([
       "The value of Other Fund is estimated from what was paid on 03/11/2025.",
+      "The last known price of Third Fund is from 01/12/2025.",
     ]);
   });
 
