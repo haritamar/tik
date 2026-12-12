@@ -43,4 +43,11 @@ def test_every_tase_number_is_real_but_the_invented_funds() -> None:
 
 
 def test_standins_know_no_split() -> None:
-    assert Standins().split(FUND, DAY, DAY + timedelta(days=400)) == 1
+    assert Standins().splits(FUND) == []
+
+
+def test_a_foreign_funds_isin_is_listed_in_one_currency() -> None:
+    """tik keeps an ISIN on one security, so the demo holds none that also trades in others, as
+    Irish and Luxembourg funds do: it would take it from a real holding of another listing."""
+    foreign = [h for h in HOLDINGS if h.symbol]
+    assert foreign and all(h.key.startswith("US") for h in foreign)

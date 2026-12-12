@@ -25,8 +25,8 @@ class Book(Protocol):
 
     def rate(self, currency: str, day: date) -> D: ...
 
-    def split(self, holding: Holding, since: date, until: date) -> D:
-        """What one unit held at the end of `since` has become on `until`."""
+    def splits(self, holding: Holding) -> list[tuple[date, D]]:
+        """(first day at the new terms, new units per old one) of each split."""
         ...
 
 
@@ -39,39 +39,60 @@ class Standins:
     def rate(self, currency: str, day: date) -> D:
         return standins.rate(currency, day)
 
-    def split(self, holding: Holding, since: date, until: date) -> D:
-        return D(1)
+    def splits(self, holding: Holding) -> list[tuple[date, D]]:
+        return []
+
+
+@dataclass(frozen=True)
+class Bonus:
+    """Units a split added: brokers book them as a purchase that cost nothing."""
+
+    day: date
+    holding: Holding
+    quantity: D
 
 
 class Units:
-    """How many units of each holding an account has, and what they cost, through splits. Changes
-    are made in date order."""
+    """How many units of each holding an account has, and what they cost, through splits."""
 
     def __init__(self, book: Book) -> None:
         self._book = book
-        self._held: dict[Holding, tuple[date, D]] = {}
+        self._changes: dict[Holding, list[tuple[date, D]]] = {}
         self.cost: dict[Holding, D] = {}
 
     def on(self, holding: Holding, day: date) -> D:
-        if holding not in self._held:
-            return D(0)
-        since, quantity = self._held[holding]
-        return quantity * self._book.split(holding, since, day)
+        """The units at the end of the day."""
+        splits = self._book.splits(holding)
+        total = D(0)
+        for since, quantity in self._changes.get(holding, []):
+            if since <= day:
+                for when, ratio in splits:
+                    if since < when <= day:
+                        quantity *= ratio
+                total += quantity
+        return total
 
     def add(self, holding: Holding, day: date, quantity: D, cost: D) -> None:
-        self._held[holding] = (day, self.on(holding, day) + quantity)
+        self._changes.setdefault(holding, []).append((day, quantity))
         self.cost[holding] = self.cost.get(holding, D(0)) + cost
 
     def remove(self, holding: Holding, day: date, quantity: D) -> None:
-        held = self.on(holding, day)
-        self._held[holding] = (day, held - quantity)
-        self.cost[holding] -= self.cost[holding] * quantity / held
+        self.cost[holding] -= self.cost[holding] * quantity / self.on(holding, day)
+        self._changes[holding].append((day, -quantity))
 
     def held(self, day: date) -> Iterator[tuple[Holding, D, D]]:
         """(holding, units, average cost per unit) of what is held on the day."""
-        for holding in self._held:
+        for holding in self._changes:
             if quantity := self.on(holding, day):
                 yield holding, quantity, self.cost[holding] / quantity
+
+    def bonuses(self, until: date) -> Iterator[Bonus]:
+        """The units each split up to `until` added to what the account had by then."""
+        for holding in self._changes:
+            for when, ratio in self._book.splits(holding):
+                had = self.on(holding, when - timedelta(days=1))
+                if when <= until and had:
+                    yield Bonus(when, holding, had * (ratio - 1))
 
 
 @dataclass(frozen=True)

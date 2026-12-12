@@ -6,12 +6,14 @@ deleted this way: `delete_portfolio` refuses any other, whatever its name.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from sqlalchemy import ColumnElement, Table, delete, false, or_, select, update
 from sqlalchemy.orm import Session
 
 from tik.config import Settings
 from tik.db.base import Base
-from tik.db.enums import FeedbackStatus
+from tik.db.enums import FeedbackStatus, ImportStatus
 from tik.db.models import ErrorLog, Import, Portfolio, PriceFile
 from tik.ingest.raw_store import RawStore, raw_store
 from tik.marketdata.price_files import raw_key
@@ -63,7 +65,7 @@ def _delete_raw(session: Session, store: RawStore, portfolio_id: int, key: str) 
         return
     try:
         data = store.get(key)
-    except OSError:  # already gone
+    except FileNotFoundError:  # already gone; any other error stops here, for the next build
         return
     session.rollback()  # no transaction stays open over the store's calls
     store.delete(key)
@@ -71,37 +73,51 @@ def _delete_raw(session: Session, store: RawStore, portfolio_id: int, key: str) 
         store.put(data, key[SHA_LENGTH:])
 
 
+def note_raw_file(portfolio_id: int, key: str) -> Import:
+    """A row that says the portfolio has this raw file and nothing else: a discarded import, which
+    no check, list or rebuild reads. `delete_portfolio` deletes the files such rows name."""
+    return Import(
+        portfolio_id=portfolio_id,
+        file_name="raw file to delete",
+        file_sha256=key[:SHA_LENGTH],
+        raw_path=key,
+        imported_at=datetime.now(UTC),
+        status=ImportStatus.DISCARDED,
+    )
+
+
 def delete_portfolio(session: Session, settings: Settings, portfolio_id: int) -> None:
-    """Delete a demo or hidden portfolio and commit. The raw files go first: if this stops half
-    way the portfolio is still there, hidden, for the next build to delete."""
+    """Delete a demo or hidden portfolio and commit. First its rows, leaving only a note of each
+    raw file; then the files; then the notes and the portfolio. Stopped anywhere, what is left is
+    hidden, holds nothing a rebuild would read, and is finished by the next build."""
     portfolio = session.get(Portfolio, portfolio_id, populate_existing=True)
     if portfolio is None:
         return
     if not portfolio.is_demo and portfolio.hidden_since is None:
         raise NotADemoError(f"portfolio {portfolio_id} isn't the demo")
-    keys = {
-        key
-        for key in session.scalars(
-            select(Import.raw_path).where(Import.portfolio_id == portfolio_id).distinct()
-        )
-        if key
-    }
-    keys |= {
-        raw_key(sha)
-        for sha in session.scalars(
-            select(PriceFile.sha256).where(PriceFile.portfolio_id == portfolio_id)
-        )
-    }
-    store = raw_store(settings)
-    for key in sorted(keys):
-        _delete_raw(session, store, portfolio_id, key)
+    portfolio.is_demo = False
+    portfolio.hidden_since = portfolio.hidden_since or datetime.now(UTC)
+    paths = select(Import.raw_path).where(Import.portfolio_id == portfolio_id)
+    files = select(PriceFile.sha256).where(PriceFile.portfolio_id == portfolio_id)
+    keys = sorted(
+        {key for key in session.scalars(paths) if key}
+        | {raw_key(sha) for sha in session.scalars(files)}
+    )
     for table in reversed(Base.metadata.sorted_tables):
         theirs = _rows_of(table, portfolio_id)
-        if theirs is None:
+        if theirs is None or table.name == Portfolio.__tablename__:
             continue
         if table.name in KEPT:
             session.execute(update(table).where(theirs).values(portfolio_id=None))
         else:
             session.execute(delete(table).where(theirs))
+    session.expire_all()
+    session.add_all([note_raw_file(portfolio_id, key) for key in keys])
+    session.commit()
+    store = raw_store(settings)
+    for key in keys:
+        _delete_raw(session, store, portfolio_id, key)
+    session.execute(delete(Import).where(Import.portfolio_id == portfolio_id))
+    session.execute(delete(Portfolio).where(Portfolio.id == portfolio_id))
     session.commit()
     session.expire_all()

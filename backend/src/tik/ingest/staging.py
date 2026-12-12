@@ -25,7 +25,7 @@ from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from tik.access import lock_portfolio
+from tik.access import demo_ids, lock_portfolio
 from tik.config import Settings
 from tik.db.backup import backup_database
 from tik.db.enums import (
@@ -2301,7 +2301,12 @@ class ImportService:
         elif is_tase and security.tase_number is None:  # `_find_security` checked it may be given
             security.tase_number = ref.key
             reclassify(self.session, security)
-        elif not is_tase and ref.isin and security.isin == ref.isin:
+        elif (
+            not is_tase
+            and ref.isin
+            and security.isin == ref.isin
+            and self.portfolio_id not in demo_ids(self.session)  # its reports rely on no answer
+        ):
             for claim in claims.relied_on(
                 self.session, security, ref.isin, ref.price_unit, ref.currency
             ):

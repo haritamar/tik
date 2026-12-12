@@ -45,7 +45,7 @@ def bank(demo: Demo, clock: Clock, book: Book) -> None:
     today. World shares are moved to the broker (confirmed); Tel Aviv shares leave for an account
     that isn't in tik, which stays a question."""
     demo.accounts.append(DemoAccount("bank", "תיק ניירות ערך בבנק"))
-    official = add_months(clock.start, 6)
+    official = _first_export(clock, book)
     rows: list[sheets.OtsarTx] = []
     owned = Units(book)
     sent_on = clock.in_month(add_months(clock.start, 39), 12)
@@ -112,11 +112,14 @@ def bank(demo: Demo, clock: Clock, book: Book) -> None:
                 fee, tax = D("-18.00"), D("-3.24")
                 rows.append(sheets.OtsarTx(day, "דמי נהול פקדון ניע", None, D(0), D(0), D(0),
                                            fee, fee, tax_il=tax))  # fmt: skip
+    for b in owned.bonuses(clock.today):
+        security = (b.holding.key, b.holding.name)
+        rows.append(sheets.OtsarTx(b.day, "קניה מחוץ לבורסה", security, b.quantity, D(0), D(0)))
     rows.sort(key=lambda t: t.day)
 
-    demo.files.append(
-        DemoFile("bank-first-months.csv", _manual_history(rows, clock.start, official), "bank")
-    )
+    if official > clock.start:
+        history = _manual_history(rows, clock.start, official)
+        demo.files.append(DemoFile("bank-first-months.csv", history, "bank"))
     for start, end in windows(official, clock.today, 12):
         data = sheets.otsar_transactions_xls(
             [t for t in rows if start <= t.day <= end],
@@ -142,6 +145,14 @@ def bank(demo: Demo, clock: Clock, book: Book) -> None:
         account=OTSAR_ACCOUNT,
     )
     demo.files.append(DemoFile(f"otsar-holdings-{clock.today}.xlsx", data, "bank"))
+
+
+def _first_export(clock: Clock, book: Book) -> date:
+    """The bank's exports start after six months of manual history, or with the month of the
+    first split before that: a manual file can't hold a purchase that cost nothing."""
+    usual = add_months(clock.start, 6)
+    days = [day for h in catalog.HOLDINGS for day, _ in book.splits(h) if day >= clock.start]
+    return min(usual, min(days, default=usual).replace(day=1))
 
 
 def _manual_history(rows: list[sheets.OtsarTx], start: date, official: date) -> bytes:
@@ -172,6 +183,8 @@ def broker(demo: Demo, clock: Clock, book: Book) -> None:
     demo.accounts.append(DemoAccount("broker", "תיק מסחר עצמאי"))
     opened = add_months(clock.start, 30)
     last = clock.today - timedelta(days=QUIET_DAYS)
+    recent = [d for h in catalog.HOLDINGS for d, _ in book.splits(h) if last < d <= clock.today]
+    last = max([last, *recent])  # days with a split in them aren't quiet
     rows: list[sheets.ExcTx] = []
     owned = Units(book)
     cash = D(0)
@@ -195,6 +208,13 @@ def broker(demo: Demo, clock: Clock, book: Book) -> None:
             rows.append(sheets.ExcTx(day, "ריבית", ("9999905", "פחק בבנק"), D(0), D(0), interest,
                                      tax_il=tax))  # fmt: skip
             cash += interest - tax
+    for arrival in demo.arrivals:  # units the broker holds and its exports don't explain
+        cost = arrival.quantity * book.price(arrival.holding, arrival.day)
+        owned.add(arrival.holding, arrival.day, arrival.quantity, cost)
+    for b in owned.bonuses(last):
+        security = (b.holding.key, b.holding.name)
+        rows.append(sheets.ExcTx(b.day, "ק/רצף", security, b.quantity, D(0), D(0)))
+    rows.sort(key=lambda t: t.day)
     for start, end in windows(opened, last, 3):
         data = sheets.excellence_transactions_xlsx(
             [t for t in rows if start <= t.day <= end],
@@ -203,10 +223,6 @@ def broker(demo: Demo, clock: Clock, book: Book) -> None:
             produced=clock.today,
         )
         demo.files.append(DemoFile(f"excellence-transactions-{start}-{end}.xlsx", data, "broker"))
-    for arrival in demo.arrivals:  # units the broker holds and its exports don't explain
-        holding, arrived = arrival.holding, arrival.quantity
-        now = arrived * book.split(holding, arrival.day, clock.today)
-        owned.add(holding, clock.today, now, arrived * book.price(holding, arrival.day))
     lines = [
         (h.name, h.key, quantity, cents(average), price, cents(quantity * price / 100))
         for h, quantity, average in owned.held(clock.today)
@@ -221,7 +237,8 @@ def broker(demo: Demo, clock: Clock, book: Book) -> None:
         produced=clock.today,
     )
     demo.files.append(DemoFile(f"excellence-end-of-day-{clock.today}.xlsx", data, "broker"))
-    demo.quiet.append("broker")
+    if last < clock.today:
+        demo.quiet.append("broker")
 
 
 def study_fund(demo: Demo, clock: Clock, book: Book) -> None:
@@ -252,6 +269,10 @@ def study_fund(demo: Demo, clock: Clock, book: Book) -> None:
             rows.append(sheets.SparkTx(day, "דמי ניהול מזומן בשח", text, D("-9.90")))
             cash -= D("9.90")
         balances[month.year] = cash
+    for b in owned.bonuses(last):
+        rows.append(sheets.SparkTx(b.day, "הטבה", holding.name, D(0), b.quantity, D(0), D(0),
+                                   holding.key))  # fmt: skip
+    rows.sort(key=lambda t: t.day)
     for first, end in calendar_years(start, last):
         data = sheets.spark_transactions_xlsx(
             [t for t in rows if first <= t.day <= end],
@@ -279,7 +300,7 @@ def dollars_account(demo: Demo, clock: Clock, book: Book) -> None:
     trades: list[tuple[date, dict[str, str]]] = []
     moves: list[tuple[date, dict[str, str]]] = []
     flows: list[tuple[date, str, D]] = []  # what each row does to a currency's cash
-    bought: list[tuple[date, Holding, D]] = []
+    owned = Units(book)
     number = 7000000
 
     def row(day: date) -> dict[str, str]:
@@ -326,36 +347,44 @@ def dollars_account(demo: Demo, clock: Clock, book: Book) -> None:
             }))  # fmt: skip
             flows += [(day, "ILS", -paid), (day, "USD", dollars - 2)]
         if quarter and (day := clock.in_month(month, 17, last)) is not None:
-            fund = catalog.AGGU if (n - 14) % 12 == 9 else catalog.VWRA
+            fund = catalog.BND if (n - 14) % 12 == 9 else catalog.VT
             price = book.price(fund, day)
             quantity = units(cash("USD", day) - 60, price)
             proceeds, fee = cents(quantity * price), D("1.70")
             trades.append((day, {
                 **row(day), "assetCategory": "STK", "subCategory": "ETF", "symbol": fund.symbol,
                 "isin": fund.key, "description": fund.name, "currency": "USD",
-                "listingExchange": "LSEETF", "buySell": "BUY", "quantity": str(quantity),
+                "listingExchange": "ARCA", "buySell": "BUY", "quantity": str(quantity),
                 "tradePrice": str(price), "proceeds": str(-proceeds),
                 "netCash": str(-proceeds - fee), "ibCommission": str(-fee),
                 "ibCommissionCurrency": "USD",
             }))  # fmt: skip
             flows.append((day, "USD", -proceeds - fee))
-            bought.append((day, fund, quantity))
+            owned.add(fund, day, quantity, proceeds)
         if (n - 14) % 6 == 4 and (day := clock.in_month(month, 5, last)) is not None:
             sent(day, "Broker Interest Received", "USD", D("2.35"), "USD CREDIT INT")
+
+    for b in owned.bonuses(last):
+        trades.append((b.day, {
+            **row(b.day), "assetCategory": "STK", "subCategory": "ETF",
+            "symbol": b.holding.symbol, "isin": b.holding.key, "description": b.holding.name,
+            "currency": "USD", "listingExchange": "ARCA", "buySell": "BUY",
+            "quantity": str(b.quantity), "tradePrice": "0", "proceeds": "0", "netCash": "0",
+            "ibCommission": "0", "ibCommissionCurrency": "USD",
+        }))  # fmt: skip
+    trades.sort(key=lambda t: t[0])
 
     for start, end in windows(opened, last, 12):
         after = end + timedelta(days=1)
         positions = []
-        for fund in (catalog.VWRA, catalog.AGGU):
-            quantity = total(
-                q * book.split(f, day, end) for day, f, q in bought if f is fund and day <= end
-            )
+        for fund in (catalog.VT, catalog.BND):
+            quantity = owned.on(fund, end)
             if quantity:
                 price = book.price(fund, end)
                 positions.append({
                     "assetCategory": "STK", "subCategory": "ETF", "symbol": fund.symbol,
                     "isin": fund.key, "description": fund.name, "currency": "USD",
-                    "listingExchange": "LSEETF", "position": str(quantity),
+                    "listingExchange": "ARCA", "position": str(quantity),
                     "markPrice": str(price), "positionValue": str(cents(quantity * price)),
                     "side": "Long", "reportDate": end.strftime(stamp),
                     "levelOfDetail": "SUMMARY",

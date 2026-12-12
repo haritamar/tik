@@ -41,17 +41,19 @@ BONDS = Holding("1146158", "קסם ETF תל גוב צמודות 2-5", Shape(2840
 TBILLS = Holding("1146273", 'קסם ETF מק"מ', Shape(3010, 0.03, 0.001, 0.0001))
 FUND = Holding("5199991", "קרן לדוגמה אג״ח ומניות", Shape(14000, 0.055, 0.02, 0.002))
 
-VWRA = Holding(
-    "IE00BK5BQT80", "VANG FTSE AW USDA", Shape(138, 0.09, 0.06, 0.008), symbol="VWRA"
-)  # fmt: skip
-AGGU = Holding(
-    "IE00BZ043R46", "ISHARES GLOBAL AGG BOND", Shape(5.6, 0.02, 0.02, 0.002), symbol="AGGU"
+# Listed in dollars only. A fund that trades in several currencies shares one ISIN between its
+# listings, and tik keeps an ISIN on one security: the demo would take it from a real holding.
+VT = Holding(
+    "US9220427424", "VANGUARD TOT WORLD STK ETF", Shape(117.5, 0.12, 0.06, 0.008), symbol="VT"
+)
+BND = Holding(
+    "US9219378356", "VANGUARD TOTAL BOND MARKET", Shape(72, 0.01, 0.02, 0.002), symbol="BND"
 )
 
 BTC = Holding("BTC", "BTC", Shape(94000, 0.25, 0.22, 0.02))
 ETH = Holding("ETH", "ETH", Shape(3300, 0.10, 0.28, 0.025))
 
-HOLDINGS = (SP500, WORLD, EMERGING, EUROPE, TA125, BONDS, TBILLS, FUND, VWRA, AGGU, BTC, ETH)
+HOLDINGS = (SP500, WORLD, EMERGING, EUROPE, TA125, BONDS, TBILLS, FUND, VT, BND, BTC, ETH)
 
 
 def check_digit_holds(number: str) -> bool:

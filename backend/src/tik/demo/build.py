@@ -8,11 +8,14 @@ portfolio is read or changed. See docs/plan/20-demo-portfolio.md.
 
 from __future__ import annotations
 
+import fcntl
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from tik.config import Settings
@@ -28,14 +31,16 @@ from tik.db.models import (
 )
 from tik.demo import standins
 from tik.demo.catalog import FUND, HOLDINGS, Holding
-from tik.demo.delete import delete_portfolio
+from tik.demo.delete import delete_portfolio, note_raw_file
 from tik.demo.generate import generate
-from tik.demo.ledger import Demo
+from tik.demo.ledger import Demo, first_month
 from tik.importers.base import ReportFile
 from tik.ingest.claims import others_hold
+from tik.ingest.raw_store import sha256_hex
 from tik.ingest.staging import ImportService
 from tik.marketdata import maya
 from tik.marketdata.fx import FxError, FxTable
+from tik.marketdata.price_files import raw_key
 from tik.marketdata.prices import (
     PricePoint,
     PriceTable,
@@ -53,13 +58,16 @@ from tik.reconcile.transfers import (
 )
 
 NAME = "Demo"
-# A hidden portfolio older than this was left by a build that died; a newer one may be another
-# build at work.
-ABANDONED = timedelta(hours=1)
+LOCK_KEY = 0x74696B64  # "tikd": the Postgres advisory lock of the one build at work
+LOCK_FILE = ".demo-build.lock"  # the same on SQLite, in the data directory
 
 
 class DemoError(RuntimeError):
     """The generated files didn't import as they should: a bug, never something to work around."""
+
+
+class DemoBusyError(RuntimeError):
+    """Another build is at work."""
 
 
 @dataclass(frozen=True)
@@ -75,7 +83,8 @@ class StoredBook:
     """The stored prices, splits and rates, read once; the stand-ins where none is stored, scaled
     to meet the first one that is."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, since: date) -> None:
+        self._since = since
         self._prices: dict[Holding, PriceTable] = {}
         self._rates: dict[str, FxTable] = {}
         self.invented: set[Holding] = set()  # those a stand-in priced, on any day asked for
@@ -104,8 +113,8 @@ class StoredBook:
         if day >= first:
             return rounded_price(holding, table.quote(day).price * major)
         scale = table.quote(first).price * major / holding.standin(first)
-        as_traded = scale * self.split(holding, day, first)
-        return rounded_price(holding, holding.standin(day) * as_traded)
+        as_traded = split_factor(day, table.splits) / split_factor(first, table.splits)
+        return rounded_price(holding, holding.standin(day) * scale * as_traded)
 
     def rate(self, currency: str, day: date) -> Decimal:
         table = self._rates[currency]
@@ -115,11 +124,13 @@ class StoredBook:
             first = (table.days[0], table.best[table.days[0]][1]) if table.days else None
             return standins.rate(currency, day, first)
 
-    def split(self, holding: Holding, since: date, until: date) -> Decimal:
+    def splits(self, holding: Holding) -> list[tuple[date, Decimal]]:
         table = self._prices.get(holding)
-        if table is None or not table.splits:
-            return Decimal(1)
-        return split_factor(since, table.splits) / split_factor(until, table.splits)
+        found = [] if table is None else sorted(table.splits)
+        if any(ratio < 1 and day >= self._since for day, ratio in found):
+            # Units would leave for nothing, which most of these brokers' layouts can't say.
+            raise DemoError(f"{holding.name} has a reverse split: choose another for the demo")
+        return found
 
 
 def rounded_price(holding: Holding, price: Decimal) -> Decimal:
@@ -180,7 +191,11 @@ def _import_fund_prices(
     session: Session, settings: Settings, demo: Demo, portfolio_id: int
 ) -> None:
     """The invented fund's price file. Stored Maya prices are shared and never change, so the
-    ones an earlier demo stored are replaced whole: no one else can hold the fund."""
+    ones an earlier demo stored are replaced whole: no one else can hold the fund. Left for the
+    swap to commit, so that a build that stops leaves the old demo's prices and file in place."""
+    note = note_raw_file(portfolio_id, raw_key(sha256_hex(demo.fund_prices)))
+    session.add(note)  # the file is stored before the commit: if this stops in between
+    session.commit()
     fund = _security(session, FUND)
     if fund is None or others_hold(session, fund.id, portfolio_id):
         raise DemoError("the demo's invented fund is missing, or someone else holds it")
@@ -190,7 +205,7 @@ def _import_fund_prices(
     )
     session.execute(delete(FundFee).where(FundFee.security_id == fund.id))
     maya.commit(session, settings, demo.fund_prices, portfolio_id, backup=False)
-    session.commit()
+    session.delete(note)  # the price file's own row names it now
 
 
 def _answer(
@@ -254,11 +269,31 @@ def _check(session: Session, ids: dict[str, int]) -> None:
 # --- the swap ------------------------------------------------------------------------------------
 
 
-def _delete_abandoned(session: Session, settings: Settings) -> None:
-    left = session.scalars(
-        select(Portfolio.id).where(Portfolio.hidden_since < datetime.now(UTC) - ABANDONED)
-    ).all()
-    for portfolio_id in left:
+@contextmanager
+def _only_build(sessions: sessionmaker[Session], settings: Settings) -> Iterator[None]:
+    """Hold the one place a build may have, until it ends or its process does: an advisory lock on
+    Postgres (a transaction's own, so it works through a pooler), a locked file locally."""
+    with sessions() as session:
+        if session.get_bind().dialect.name == "postgresql":
+            got = session.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": LOCK_KEY})
+            if not got:
+                raise DemoBusyError
+            yield
+            return
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    with (settings.data_dir / LOCK_FILE).open("w") as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise DemoBusyError from None
+        yield
+
+
+def _delete_leftovers(session: Session, settings: Settings) -> None:
+    """What a build that died left: with this build alone at work, every hidden portfolio."""
+    for portfolio_id in session.scalars(
+        select(Portfolio.id).where(Portfolio.hidden_since.is_not(None))
+    ).all():
         delete_portfolio(session, settings, portfolio_id)
 
 
@@ -281,10 +316,11 @@ def _swap(session: Session, portfolio_id: int) -> list[int]:
 
 
 def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date) -> Built:
-    """Build the demo as of `today` and put it in place of the one there is."""
-    with sessions() as session:
-        _delete_abandoned(session, settings)
-        book = StoredBook(session)
+    """Build the demo as of `today` and put it in place of the one there is. Raises DemoBusyError
+    when another build is at work."""
+    with _only_build(sessions, settings), sessions() as session:
+        _delete_leftovers(session, settings)
+        book = StoredBook(session, first_month(today))
         demo = generate(today, book)
         portfolio = Portfolio(name=NAME, hidden_since=datetime.now(UTC))
         session.add(portfolio)
@@ -293,9 +329,9 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
         try:
             service = ImportService(session, settings, portfolio_id, today)
             ids = _import_files(session, service, demo)
-            _import_fund_prices(session, settings, demo, portfolio_id)
             _answer(session, settings, demo, portfolio_id, ids, today)
             _check(session, ids)
+            _import_fund_prices(session, settings, demo, portfolio_id)
             old = _swap(session, portfolio_id)
         except BaseException:  # Ctrl-C too: nothing half-built stays
             session.rollback()

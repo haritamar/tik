@@ -625,16 +625,21 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
 
 
 def cmd_demo_build(args: argparse.Namespace) -> int:
-    from datetime import date
-
-    from tik.demo.build import build_demo
+    from tik.demo.build import DemoBusyError, build_demo
+    from tik.reconcile.freshness import local_today
 
     db = _writable_database("build the demo")
     if db is None:
         return 1
     try:
+        if _rebuild_running(db):
+            print("tik is rebuilding from its files; build the demo when that is done")
+            return 1
         print("building the demo portfolio (about a minute); the one there is stays until then")
-        built = build_demo(db.sessions, get_settings(), date.today())
+        built = build_demo(db.sessions, get_settings(), local_today())
+    except DemoBusyError:
+        print("another build of the demo is at work; nothing to do")
+        return 1
     finally:
         db.close()
     print(f"built: {built.files} invented report(s) imported")

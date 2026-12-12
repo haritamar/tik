@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,7 @@ from tik.db.base import Base
 from tik.db.enums import (
     AccountKind,
     CashModel,
+    ClaimField,
     CurrencySource,
     ErrorKind,
     FeedbackStatus,
@@ -51,12 +52,16 @@ from tik.db.models import (
 )
 from tik.db.session import Database, open_database
 from tik.demo import build
-from tik.demo.build import DemoError, StoredBook, build_demo
-from tik.demo.catalog import BTC, FUND, SP500, VWRA, WORLD
+from tik.demo.build import DemoBusyError, DemoError, StoredBook, build_demo
+from tik.demo.catalog import BTC, ETH, FUND, HOLDINGS, SP500, VT, WORLD
 from tik.demo.delete import KEPT, NotADemoError, _rows_of, delete_portfolio
 from tik.demo.generate import generate
 from tik.demo.ledger import Book, Demo, Standins
-from tik.ingest.raw_store import raw_store
+from tik.ingest.raw_store import LocalRawStore, raw_store
+from tik.ingest.rebuild import preflight
+from tik.ingest.staging import ImportService
+from tik.marketdata.price_files import price_file_issues
+from tik.reconcile.health import account_health
 
 TODAY = date(2026, 11, 18)
 
@@ -315,11 +320,9 @@ def test_the_demos_name_is_free(db: Database, settings: Settings, small: None) -
         assert access.find_portfolio(session, user, build.NAME) is None
 
 
-def stopping(monkeypatch: pytest.MonkeyPatch, name: str, error: BaseException) -> None:
-    def stop(*args: object) -> None:
-        raise error
-
-    monkeypatch.setattr(build, name, stop)
+def fund_prices(session: Session) -> list[tuple[date, Decimal]]:
+    maya = select(Price.date, Price.close).where(Price.source == PriceSource.MAYA_FILE)
+    return [(d, c) for d, c in session.execute(maya.order_by(Price.date))]
 
 
 @pytest.mark.parametrize("error", [DemoError("broken"), KeyboardInterrupt()], ids=["bug", "ctrl-c"])
@@ -332,22 +335,25 @@ def test_a_build_that_stops_leaves_the_old_demo(
 ) -> None:
     old = build_demo(db.sessions, settings, TODAY).portfolio_id
     files = set(raw_store(settings).list())
+    with db.sessions() as session:
+        prices = fund_prices(session)
     seen: list[list[tuple[int, bool]]] = []
 
-    def stop(session: Session, ids: dict[str, int]) -> None:
+    def stop(session: Session, portfolio_id: int) -> None:
         seen.append(visible(session))  # every row of the new one is there by now
         assert session.scalar(select(func.count()).select_from(Portfolio)) == 2
         raise error
 
-    monkeypatch.setattr(build, "_check", stop)
+    monkeypatch.setattr(build, "_swap", stop)
     with pytest.raises(type(error)):
         build_demo(db.sessions, settings, TODAY - timedelta(days=1))
     assert seen == [[(old, True)]]  # no one saw the half-built one
     with db.sessions() as session:
         assert list(session.scalars(select(Portfolio.id))) == [old]
         assert visible(session) == [(old, True)]
-        kept = set(session.scalars(select(Import.raw_path)))
-    assert kept <= set(raw_store(settings).list()) <= files
+        assert fund_prices(session) == prices  # the shared ones too
+        assert price_file_issues(session, settings) == []  # so `tik rebuild` still works
+    assert set(raw_store(settings).list()) == files
 
 
 def test_a_hidden_portfolio_opens_for_nobody(db: Database) -> None:
@@ -380,25 +386,160 @@ def test_an_interrupt_after_the_swap_keeps_the_new_demo(
     with db.sessions() as session:
         [(new, is_demo)] = visible(session)
         assert new != old and is_demo
-        # The replaced one is still there, hidden, until a build finds it old enough.
-        left = session.get_one(Portfolio, old)
-        assert left.hidden_since is not None
-        left.hidden_since -= timedelta(hours=2)
-        session.commit()
+        # The replaced one is still there, hidden, for the next build to delete.
+        assert session.get_one(Portfolio, old).hidden_since is not None
     build_demo(db.sessions, settings, TODAY)
     with db.sessions() as session:
         assert session.scalar(select(func.count()).select_from(Portfolio)) == 1
 
 
-def test_a_build_leaves_another_one_at_work_alone(
-    db: Database, settings: Settings, small: None
+def test_a_first_build_that_stops_leaves_no_shared_prices(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    def stop(session: Session, portfolio_id: int) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(build, "_swap", stop)
+    with pytest.raises(KeyboardInterrupt):
+        build_demo(db.sessions, settings, TODAY)
     with db.sessions() as session:
-        session.add(Portfolio(name="Demo", hidden_since=datetime.now(UTC)))
-        session.commit()
+        assert session.scalar(select(func.count()).select_from(Portfolio)) == 0
+        assert fund_prices(session) == [] and price_file_issues(session, settings) == []
+    assert raw_store(settings).list() == []
+
+
+def test_one_build_at_a_time(
+    db: Database,
+    settings: Settings,
+    small: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with build._only_build(db.sessions, settings):
+        with pytest.raises(DemoBusyError):
+            build_demo(db.sessions, settings, TODAY)
+        with db.sessions() as session:
+            assert session.scalar(select(func.count()).select_from(Portfolio)) == 0
+        assert main(["demo", "build"]) == 1
+        assert "another build" in capsys.readouterr().out
+        monkeypatch.setattr("tik.cli._rebuild_running", lambda db: True)
+        assert main(["demo", "build"]) == 1
+        assert "rebuilding" in capsys.readouterr().out
+    build_demo(db.sessions, settings, TODAY)
+
+
+@pytest.mark.parametrize("failing", ["get", "delete"])
+def test_a_deletion_that_stops_is_finished_by_the_next_build(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """The bucket fails half way through the old demo's files: what is left harms no rebuild,
+    and goes with the next build."""
+    build_demo(db.sessions, settings, TODAY - timedelta(days=40))
+    real, calls = getattr(LocalRawStore, failing), []
+
+    def flaky(self: LocalRawStore, key: str) -> Any:
+        calls.append(key)
+        if len(calls) > 3:
+            raise OSError("the bucket doesn't answer")
+        return real(self, key)
+
+    with monkeypatch.context() as m:
+        # Only while deleting: the build itself reads raw files too.
+        delete = build.delete_portfolio
+
+        def deleting(*args: Any) -> None:
+            with m.context() as inner:
+                inner.setattr(LocalRawStore, failing, flaky)
+                delete(*args)
+
+        m.setattr(build, "delete_portfolio", deleting)
+        with pytest.raises(OSError, match="doesn't answer"):
+            build_demo(db.sessions, settings, TODAY)
+    with db.sessions() as session:
+        assert [demo for _, demo in visible(session)] == [True]
+        preflight(session, settings)  # raises when `tik rebuild` would refuse
     build_demo(db.sessions, settings, TODAY)
     with db.sessions() as session:
-        assert session.scalar(select(func.count()).select_from(Portfolio)) == 2
+        assert session.scalar(select(func.count()).select_from(Portfolio)) == 1
+        imports = set(session.scalars(select(Import.raw_path)))
+        files = {f"{sha}.csv" for sha in session.scalars(select(PriceFile.sha256))}
+        assert set(raw_store(settings).list()) == imports | files
+
+
+def test_a_file_imported_elsewhere_while_it_is_deleted_is_put_back(
+    db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = LocalRawStore.delete
+    with db.sessions() as session:
+        demo = own_portfolio(session, settings, "Demo", b"same bytes")
+        session.get_one(Portfolio, demo).is_demo = True
+        session.commit()
+
+        def delete(self: LocalRawStore, key: str) -> None:
+            with db.sessions() as other:
+                own_portfolio(other, settings, "mine", b"same bytes")
+            real(self, key)
+
+        monkeypatch.setattr(LocalRawStore, "delete", delete)
+        delete_portfolio(session, settings, demo)
+        key = session.scalars(select(Import.raw_path)).one()
+        assert raw_store(settings).get(key) == b"same bytes"
+
+
+SPLIT_DAYS = [date(2022, 2, 16), date(2024, 10, 16), TODAY - timedelta(days=5), TODAY]
+
+
+@pytest.mark.parametrize("day", SPLIT_DAYS, ids=str)
+def test_a_build_goes_through_splits(db: Database, settings: Settings, day: date) -> None:
+    """Every fund the demo holds is split 1:3 on the day, with prices stored as Yahoo gives them
+    (adjusted): the reports book the bonus units, and no return jumps."""
+    build_demo(db.sessions, settings, TODAY)
+    with db.sessions() as session:
+        session.execute(delete(Transaction))  # nothing of the first demo can help
+        for holding in HOLDINGS:
+            if holding in (FUND, BTC, ETH):
+                continue
+            security = build._security(session, holding)
+            assert security is not None
+            for n in range(0, 5 * 366, 7):
+                at = TODAY - timedelta(days=n)
+                price = holding.standin(at) / 3
+                stored_price(session, security, at, f"{price:.4f}")
+            session.add(SecuritySplit(security_id=security.id, date=day, ratio=Decimal(3),
+                                      source=SplitSource.YFINANCE))  # fmt: skip
+        session.commit()
+    built = build_demo(db.sessions, settings, TODAY)  # checks itself that every account agrees
+    with db.sessions() as session:
+        bonus = session.scalars(
+            select(Transaction).where(
+                Transaction.price == Decimal(0), Transaction.quantity.is_not(None)
+            )
+        ).all()
+        assert bonus and {t.value_date for t in bonus} == {day}
+        for account in session.scalars(select(Account)):
+            assert not account_health(session, account).messages
+    with TestClient(create_app()) as client:
+        years = client.get(
+            "/api/analytics/returns",
+            params={"end": TODAY.isoformat(), "by": "year"},
+            headers={"X-Tik-Portfolio": str(built.portfolio_id)},
+        ).json()["rows"]
+    assert years and all(abs(r["twr"]["rate"]) < 0.8 for r in years if r["twr"])
+
+
+def test_a_reverse_split_is_refused(db: Database, settings: Settings) -> None:
+    with db.sessions() as session:
+        world = Security(tase_number=WORLD.key, name="w", currency="ILS",
+                         price_unit=PriceUnit.AGOROT, kind=SecurityKind.ETF)  # fmt: skip
+        session.add(world)
+        session.flush()
+        stored_price(session, world, date(2020, 1, 1), "50000")
+        session.add(SecuritySplit(security_id=world.id, date=date(2021, 1, 1),
+                                  ratio=Decimal("0.1"), source=SplitSource.YFINANCE))  # fmt: skip
+        session.commit()
+        StoredBook(session, date(2022, 1, 1)).splits(WORLD)  # before the demo's time: no matter
+        with pytest.raises(DemoError, match="reverse split"):
+            StoredBook(session, date(2020, 6, 1)).splits(WORLD)
 
 
 def test_only_a_demo_can_be_deleted(db: Database, settings: Settings) -> None:
@@ -473,7 +614,7 @@ def test_trades_take_the_stored_prices_where_there_are_some(db: Database) -> Non
     with db.sessions() as session:
         world = Security(tase_number=WORLD.key, name="w", currency="ILS",
                          price_unit=PriceUnit.AGOROT, kind=SecurityKind.ETF)  # fmt: skip
-        foreign = Security(isin=VWRA.key, symbol="VWRA", name="v", currency="USD",
+        foreign = Security(isin=VT.key, symbol="VT", name="v", currency="USD",
                            price_unit=PriceUnit.MAJOR, kind=SecurityKind.ETF)  # fmt: skip
         coin = Security(symbol="BTC", name="BTC", currency="USD",
                         price_unit=PriceUnit.CRYPTO, kind=SecurityKind.CRYPTO)  # fmt: skip
@@ -491,19 +632,19 @@ def test_trades_take_the_stored_prices_where_there_are_some(db: Database) -> Non
         session.add(FxRate(currency="USD", date=first, source=FxSource.BOI,
                            rate_to_ils=Decimal("3.5")))  # fmt: skip
         session.commit()
-        book = StoredBook(session)
+        book = StoredBook(session, date(2022, 1, 1))
         assert book.price(WORLD, first) == 100000  # as traded, before the split
         assert book.price(WORLD, date(2025, 7, 1)) == 51000
-        assert book.split(WORLD, first, TODAY) == 2 and book.split(VWRA, first, TODAY) == 1
-        assert book.price(VWRA, first) == Decimal("150.25")
+        assert book.splits(WORLD) == [(split, 2)] and book.splits(VT) == []
+        assert book.price(VT, first) == Decimal("150.25")
         assert book.price(BTC, first) == 90000
         assert book.invented == set()
         # The days before the first one lead up to it.
         day = first - timedelta(days=1)
-        for holding in (WORLD, VWRA, BTC):
+        for holding in (WORLD, VT, BTC):
             assert abs(book.price(holding, day) / book.price(holding, first) - 1) < Decimal("0.1")
         assert book.price(FUND, first) == FUND.standin(first)
-        assert book.invented == {WORLD, VWRA, BTC, FUND}
+        assert book.invented == {WORLD, VT, BTC, FUND}
         assert book.rate("USD", first) == Decimal("3.5")
         assert abs(book.rate("USD", day) - Decimal("3.5")) < Decimal("0.1")
 
@@ -546,6 +687,83 @@ def test_the_demo_decides_nothing_for_others(db: Database, settings: Settings, s
         assert session.scalars(select(SecurityClaim)).all() == []
         assert holding_portfolios(session, security) == []
         assert access.demo_ids(session) == {built.portfolio_id}
+
+
+def test_the_demo_leaves_what_real_reports_said(
+    db: Database, settings: Settings, small: None
+) -> None:
+    """Beside a real holder: no claim is recorded, an admin's answer stays undoable, and the
+    demo's trades and prices say nothing about a ticker real ones name."""
+    from tik.db.models import HoldingsSnapshot, SecurityClaim
+    from tik.ingest.claims import record
+    from tik.marketdata.found_tickers import _report_prices
+    from tik.marketdata.report_tickers import report_ticker
+
+    def ibkr(account_id: int, import_id: int, name: str, exchange: str) -> Transaction:
+        return Transaction(
+            account_id=account_id, import_id=import_id, security_id=fund.id, fingerprint=name,
+            trade_date=TODAY, value_date=TODAY, type=TransactionType.BUY, raw_action="BUY",
+            quantity=Decimal(1), price=Decimal(100), price_unit=PriceUnit.MAJOR, currency="USD",
+            amount_ccy=Decimal(-100), raw_json={"symbol": "VT", "listingExchange": exchange},
+        )  # fmt: skip
+
+    with db.sessions() as session:
+        mine = own_portfolio(session, settings, "mine", b"mine")
+        demo = own_portfolio(session, settings, "Demo", b"demo")
+        session.get_one(Portfolio, demo).is_demo = True
+        fund = Security(isin=VT.key, symbol="VT", name="a fund", currency="USD",
+                        price_unit=PriceUnit.MAJOR, kind=SecurityKind.ETF)  # fmt: skip
+        session.add(fund)
+        session.flush()
+        imports = {i.portfolio_id: i for i in session.scalars(select(Import))}
+        ours, theirs = imports[mine], imports[demo]
+        assert ours.account_id is not None and theirs.account_id is not None
+        session.add(ibkr(theirs.account_id, theirs.id, "demo", "LSEETF"))
+        session.add(
+            HoldingsSnapshot(account_id=theirs.account_id, import_id=theirs.id, as_of=TODAY,
+                             security_id=fund.id, quantity=Decimal(1), price=Decimal(100),
+                             price_unit=PriceUnit.MAJOR)
+        )  # fmt: skip
+        session.flush()
+        assert report_ticker(session, fund) == "VT.L"  # nobody else names one
+        assert _report_prices(session, fund) == []
+        session.add(ibkr(ours.account_id, ours.id, "mine", "ARCA"))
+        session.flush()
+        assert report_ticker(session, fund) == "VT"
+        record(session, fund.id, ClaimField.SYMBOL, "X", theirs.id)
+        assert session.scalars(select(SecurityClaim)).all() == []
+        record(session, fund.id, ClaimField.SYMBOL, "X", ours.id)
+        assert len(session.scalars(select(SecurityClaim)).all()) == 1
+
+
+@pytest.mark.parametrize("is_demo", [True, False])
+def test_an_admins_answer_can_be_undone_after_the_demo_relied_on_it(
+    db: Database, settings: Settings, is_demo: bool
+) -> None:
+    from tik.db.enums import ClaimStatus
+    from tik.db.models import SecurityClaim
+    from tik.importers.base import SecurityRef
+    from tik.ingest.claims import can_undo
+
+    with db.sessions() as session:
+        portfolio = own_portfolio(session, settings, "any", b"any")
+        session.get_one(Portfolio, portfolio).is_demo = is_demo
+        fund = Security(isin=VT.key, symbol="VT", name="a fund", currency="USD",
+                        price_unit=PriceUnit.MAJOR, kind=SecurityKind.ETF)  # fmt: skip
+        session.add(fund)
+        session.flush()
+        claim = SecurityClaim(
+            security_id=fund.id, field=ClaimField.ISIN, value=VT.key, status=ClaimStatus.ACCEPTED,
+            created_at=datetime.now(UTC), answered_at=datetime.now(UTC), final=False,
+        )  # fmt: skip
+        session.add(claim)
+        session.commit()
+        assert can_undo(session, claim)
+        ref = SecurityRef(key="VT", name="a fund", isin=VT.key, symbol="VT", currency="USD",
+                          price_unit=PriceUnit.MAJOR)  # fmt: skip
+        service = ImportService(session, settings, portfolio, TODAY)
+        assert service._security_id(ref) == fund.id
+        assert can_undo(session, claim) is is_demo
 
 
 def test_files_that_do_not_fit_stop_the_build(

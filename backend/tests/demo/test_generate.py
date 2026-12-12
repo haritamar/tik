@@ -68,8 +68,8 @@ class SplitBook(Standins):
             (price / 10).quantize(Decimal("0.01")) if holding is WORLD and day >= self.on else price
         )
 
-    def split(self, holding: Holding, since: date, until: date) -> Decimal:
-        return Decimal(10 if holding is WORLD and since < self.on <= until else 1)
+    def splits(self, holding: Holding) -> list[tuple[date, Decimal]]:
+        return [(self.on, Decimal(10))] if holding is WORLD else []
 
 
 def test_the_holdings_follow_a_split() -> None:
@@ -88,6 +88,9 @@ def test_units_keep_their_cost_through_a_split() -> None:
     units.remove(WORLD, date(2024, 6, 1), Decimal(10))
     assert list(units.held(TODAY)) == [(WORLD, Decimal(30), Decimal(10))]
     assert units.on(SP500, TODAY) == 0
+    [bonus] = units.bonuses(TODAY)
+    assert (bonus.day, bonus.quantity) == (SplitBook.on, 36)
+    assert list(units.bonuses(date(2024, 4, 30))) == []
 
 
 def test_nothing_in_it_looks_like_a_real_account() -> None:
