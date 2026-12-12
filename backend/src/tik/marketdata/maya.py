@@ -468,11 +468,14 @@ def record_price_file(
     return True
 
 
-def commit(session: Session, settings: Settings, data: bytes, portfolio_id: int) -> PricePreview:
+def commit(
+    session: Session, settings: Settings, data: bytes, portfolio_id: int, *, backup: bool = True
+) -> PricePreview:
     """Keep the file in the raw store and store its new days, all of them: prices are shared, and
     an older report may need the earlier ones later. Re-checks the whole file first, the days before
     the ones the preview covers too (hosted, only an admin commits); raises MayaError if it can't
-    be used or disagrees with what's stored. Doesn't commit the session."""
+    be used or disagrees with what's stored. Doesn't commit the session. `backup=False`: only the
+    demo's invented file, whose prices replace nothing of anyone's."""
     from tik.marketdata.fund_fees import check_fee_history, store_fee_history  # (it imports this)
 
     found = preview(session, data, portfolio_id)
@@ -491,7 +494,8 @@ def commit(session: Session, settings: Settings, data: bytes, portfolio_id: int)
             source=m.source,
         )
     check_fee_history(session, security, maya.fees)
-    backup_database(session, settings, "maya")  # before any write, like an import's commit
+    if backup:
+        backup_database(session, settings, "maya")  # before any write, like an import's commit
     raw_store(settings).put(data, RAW_SUFFIX)
     have = set(
         session.scalars(

@@ -55,6 +55,10 @@ def deterministic_zip(data: bytes, transform: dict[str, Any] | None = None) -> b
     return out.getvalue()
 
 
+# openpyxl writes 16 digits, so 90.54 becomes 90.54000000000001, another number once read back.
+_NUMBER = re.compile(rb"<v>(-?\d+\.\d{12,})</v>")
+
+
 def xlsx(sheet_name: str, rows: list[list[Any]], transform: Any = None) -> bytes:
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -65,8 +69,12 @@ def xlsx(sheet_name: str, rows: list[list[Any]], transform: Any = None) -> bytes
     wb.properties.created = wb.properties.modified = datetime(*FIXED_TIME)
     buf = io.BytesIO()
     wb.save(buf)
-    edits = {"xl/worksheets/sheet1.xml": transform} if transform else None
-    return deterministic_zip(buf.getvalue(), edits)
+
+    def finish(sheet: bytes) -> bytes:
+        sheet = _NUMBER.sub(lambda m: b"<v>%.15g</v>" % float(m[1]), sheet)
+        return bytes(transform(sheet)) if transform else sheet
+
+    return deterministic_zip(buf.getvalue(), {"xl/worksheets/sheet1.xml": finish})
 
 
 OTSAR_TX_HEADER = [

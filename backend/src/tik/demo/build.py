@@ -1,0 +1,298 @@
+"""Building the demo portfolio: the generated files through the real import pipeline.
+
+A build makes a new portfolio beside the demo people see, hidden until it is complete
+(`Portfolio.hidden_since`), then puts it in the old one's place in one short transaction and
+deletes the old one. Whatever stops a build leaves the old demo as it was. Nothing of any other
+portfolio is read or changed. See docs/plan/20-demo-portfolio.md.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+
+from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session, sessionmaker
+
+from tik.config import Settings
+from tik.db.enums import PriceSource, SecurityKind
+from tik.db.models import (
+    Account,
+    FundFee,
+    FxRate,
+    Portfolio,
+    Price,
+    Security,
+    SecuritySplit,
+)
+from tik.demo import standins
+from tik.demo.catalog import FUND, HOLDINGS, Holding
+from tik.demo.delete import delete_portfolio
+from tik.demo.generate import generate
+from tik.demo.ledger import Demo
+from tik.importers.base import ReportFile
+from tik.ingest.claims import others_hold
+from tik.ingest.staging import ImportService
+from tik.marketdata import maya
+from tik.marketdata.fx import FxError, FxTable
+from tik.marketdata.prices import (
+    PricePoint,
+    PriceTable,
+)
+from tik.marketdata.splits import split_factor
+from tik.reconcile.closed import answer_closed
+from tik.reconcile.freshness import data_as_of
+from tik.reconcile.health import account_health
+from tik.reconcile.quiet import confirm_quiet, suggest_quiet
+from tik.reconcile.transfers import (
+    confirm_arrival,
+    confirm_pair,
+    suggest_arrivals,
+    suggest_cash_pairs,
+)
+
+NAME = "Demo"
+# A hidden portfolio older than this was left by a build that died; a newer one may be another
+# build at work.
+ABANDONED = timedelta(hours=1)
+
+
+class DemoError(RuntimeError):
+    """The generated files didn't import as they should: a bug, never something to work around."""
+
+
+@dataclass(frozen=True)
+class Built:
+    portfolio_id: int
+    files: int
+    # Securities the stand-ins priced, for at least part of the demo's time: tik learns of a
+    # security when the first demo is built, so its prices are fetched only after that.
+    without_prices: int
+
+
+class StoredBook:
+    """The stored prices, splits and rates, read once; the stand-ins where none is stored, scaled
+    to meet the first one that is."""
+
+    def __init__(self, session: Session) -> None:
+        self._prices: dict[Holding, PriceTable] = {}
+        self._rates: dict[str, FxTable] = {}
+        self.invented: set[Holding] = set()  # those a stand-in priced, on any day asked for
+        for holding in HOLDINGS:
+            if holding is FUND:  # its prices are the demo's own, never a source for themselves
+                continue
+            table = _stored_prices(session, holding)
+            if table.days:
+                self._prices[holding] = table
+        for currency in standins.RATES:
+            rates = session.execute(
+                select(FxRate.date, FxRate.source, FxRate.rate_to_ils).where(
+                    FxRate.currency == currency
+                )
+            )
+            self._rates[currency] = FxTable(currency, [(d, s, r) for d, s, r in rates])
+
+    def price(self, holding: Holding, day: date) -> Decimal:
+        table = self._prices.get(holding)
+        if table is None or day < table.days[0]:
+            self.invented.add(holding)
+        if table is None:
+            return holding.standin(day)
+        first = table.days[0]
+        major = 100 if holding.tase else 1
+        if day >= first:
+            return rounded_price(holding, table.quote(day).price * major)
+        scale = table.quote(first).price * major / holding.standin(first)
+        as_traded = scale * self.split(holding, day, first)
+        return rounded_price(holding, holding.standin(day) * as_traded)
+
+    def rate(self, currency: str, day: date) -> Decimal:
+        table = self._rates[currency]
+        try:
+            return table.quote(day).rate
+        except FxError:
+            first = (table.days[0], table.best[table.days[0]][1]) if table.days else None
+            return standins.rate(currency, day, first)
+
+    def split(self, holding: Holding, since: date, until: date) -> Decimal:
+        table = self._prices.get(holding)
+        if table is None or not table.splits:
+            return Decimal(1)
+        return split_factor(since, table.splits) / split_factor(until, table.splits)
+
+
+def rounded_price(holding: Holding, price: Decimal) -> Decimal:
+    return price.quantize(Decimal("0.01" if holding.tase else "0.0001"))
+
+
+def _security(session: Session, holding: Holding) -> Security | None:
+    """The security the reports' importers give the holding, when it is in the database."""
+    if holding.tase:
+        which = Security.tase_number == holding.key
+    elif holding.symbol:
+        which = Security.isin == holding.key
+    else:
+        which = (Security.symbol == holding.key) & (Security.kind == SecurityKind.CRYPTO)
+    return session.scalar(select(Security).where(which).order_by(Security.id).limit(1))
+
+
+def _stored_prices(session: Session, holding: Holding) -> PriceTable:
+    security = _security(session, holding)
+    if security is None:
+        return PriceTable([])
+    points = [
+        PricePoint(p.date, p.source, p.close, p.unit, p.currency)
+        for p in session.scalars(select(Price).where(Price.security_id == security.id))
+        if p.currency == ("ILS" if holding.tase else "USD") and p.close > 0
+    ]
+    splits = session.execute(
+        select(SecuritySplit.date, SecuritySplit.ratio).where(
+            SecuritySplit.security_id == security.id
+        )
+    )
+    return PriceTable(points, [(day, ratio) for day, ratio in splits])
+
+
+# --- importing -----------------------------------------------------------------------------------
+
+
+def _import_files(session: Session, service: ImportService, demo: Demo) -> dict[str, int]:
+    """Import every file into its account, as a user who accepts each preview; returns each
+    account's id by its key. Nothing may need a choice the demo doesn't make."""
+    accounts = {a.key: a for a in demo.accounts}
+    ids: dict[str, int] = {}
+    for file in demo.files:
+        imp = service.stage(ReportFile(file.name, file.data))
+        if file.account not in ids:
+            account = accounts[file.account]
+            made = service.create_account(imp.id, account.name, account.kind)
+            ids[file.account] = made.id
+        service.update(imp.id, account_id=ids[file.account], period=file.period, as_of=file.as_of)
+        if blockers := service.preview(imp.id).blockers:
+            raise DemoError(f"{file.name}: {'; '.join(blockers)}")
+        service.commit(imp.id, backup=False)
+        session.commit()
+    return ids
+
+
+def _import_fund_prices(
+    session: Session, settings: Settings, demo: Demo, portfolio_id: int
+) -> None:
+    """The invented fund's price file. Stored Maya prices are shared and never change, so the
+    ones an earlier demo stored are replaced whole: no one else can hold the fund."""
+    fund = _security(session, FUND)
+    if fund is None or others_hold(session, fund.id, portfolio_id):
+        raise DemoError("the demo's invented fund is missing, or someone else holds it")
+    fund.no_ticker = True  # there is nowhere to fetch its prices from
+    session.execute(
+        delete(Price).where(Price.security_id == fund.id, Price.source == PriceSource.MAYA_FILE)
+    )
+    session.execute(delete(FundFee).where(FundFee.security_id == fund.id))
+    maya.commit(session, settings, demo.fund_prices, portfolio_id, backup=False)
+    session.commit()
+
+
+def _answer(
+    session: Session,
+    settings: Settings,
+    demo: Demo,
+    portfolio_id: int,
+    ids: dict[str, int],
+    today: date,
+) -> None:
+    """Answer what a user would: the quiet days, the transfers between the accounts and the
+    account that closed. What the demo leaves open stays a question."""
+    quiet = {ids[key] for key in demo.quiet}
+    for gap in suggest_quiet(session, settings, portfolio_id):
+        if gap.account_id in quiet:
+            confirm_quiet(session, settings, portfolio_id, gap.account_id, gap.start, gap.end)
+            quiet.discard(gap.account_id)
+    for arrival in demo.arrivals:
+        receiver = ids[arrival.receiver]
+        found = [
+            s
+            for s in suggest_arrivals(session, portfolio_id)
+            if s.sender_id == ids[arrival.sender]
+            and s.account_id == receiver
+            and s.value_date == arrival.day
+        ]
+        if len(found) != 1:
+            raise DemoError(f"the transfer of {arrival.day} isn't suggested")
+        confirm_arrival(session, portfolio_id, found[0].out_id, receiver)
+    for pair in suggest_cash_pairs(session, portfolio_id):
+        confirm_pair(session, portfolio_id, pair.out_id, pair.in_id)
+    for key in demo.closed:
+        account = session.get_one(Account, ids[key])
+        health = account_health(session, account)
+        end = data_as_of(health)
+        if end is None:
+            raise DemoError(f"{key}: no data")
+        answer_closed(session, account, health, today, True, min(end, today))
+    if quiet:
+        raise DemoError("the last days without an export aren't suggested as quiet")
+    session.commit()
+
+
+def _check(session: Session, ids: dict[str, int]) -> None:
+    """The reports agree with each other, as tik's own checks see them."""
+    for key, account_id in ids.items():
+        health = account_health(session, session.get_one(Account, account_id))
+        failed = [m.text for m in health.messages if m.level == "fail"]
+        if failed:
+            raise DemoError(f"{key}: {'; '.join(failed)}")
+
+
+# --- the swap ------------------------------------------------------------------------------------
+
+
+def _delete_abandoned(session: Session, settings: Settings) -> None:
+    left = session.scalars(
+        select(Portfolio.id).where(Portfolio.hidden_since < datetime.now(UTC) - ABANDONED)
+    ).all()
+    for portfolio_id in left:
+        delete_portfolio(session, settings, portfolio_id)
+
+
+def _swap(session: Session, portfolio_id: int) -> list[int]:
+    """Put the new demo in the old one's place, in one transaction; returns the replaced one, now
+    hidden. The unique index allows one demo, so the old one is cleared first."""
+    old = list(session.scalars(select(Portfolio.id).where(Portfolio.is_demo.is_(True))))
+    session.execute(
+        update(Portfolio)
+        .where(Portfolio.id.in_(old))
+        .values(is_demo=False, hidden_since=datetime.now(UTC))
+    )
+    session.execute(
+        update(Portfolio)
+        .where(Portfolio.id == portfolio_id)
+        .values(is_demo=True, hidden_since=None)
+    )
+    session.commit()
+    return old
+
+
+def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date) -> Built:
+    """Build the demo as of `today` and put it in place of the one there is."""
+    with sessions() as session:
+        _delete_abandoned(session, settings)
+        book = StoredBook(session)
+        demo = generate(today, book)
+        portfolio = Portfolio(name=NAME, hidden_since=datetime.now(UTC))
+        session.add(portfolio)
+        session.commit()
+        portfolio_id = portfolio.id
+        try:
+            service = ImportService(session, settings, portfolio_id, today)
+            ids = _import_files(session, service, demo)
+            _import_fund_prices(session, settings, demo, portfolio_id)
+            _answer(session, settings, demo, portfolio_id, ids, today)
+            _check(session, ids)
+            old = _swap(session, portfolio_id)
+        except BaseException:  # Ctrl-C too: nothing half-built stays
+            session.rollback()
+            delete_portfolio(session, settings, portfolio_id)
+            raise
+        for replaced in old:
+            delete_portfolio(session, settings, replaced)
+    return Built(portfolio_id, len(demo.files) + 1, len(book.invented - {FUND}))

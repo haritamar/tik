@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from sqlalchemy import Exists, delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from tik.access import demo_ids
 from tik.db.enums import ClaimField, ClaimStatus, CurrencySource, PriceUnit
 from tik.db.models import (
     Account,
@@ -67,22 +68,26 @@ def lock_securities(session: Session, *ids: int) -> None:
 
 
 def holders(session: Session) -> dict[int, set[int]]:
-    """The portfolios with rows of each security (a rebuild takes it before it deletes them)."""
+    """The portfolios with rows of each security (a rebuild takes it before it deletes them). The
+    demo isn't one: invented rows never decide what a real report may change."""
     found: dict[int, set[int]] = {}
+    demos = demo_ids(session)
     for model in (Transaction, HoldingsSnapshot):
         for security_id, portfolio_id in session.execute(
             select(model.security_id, Account.portfolio_id)
             .join(Account, Account.id == model.account_id)
             .distinct()
         ):
-            if security_id is not None:
+            if security_id is not None and portfolio_id not in demos:
                 found.setdefault(security_id, set()).add(portfolio_id)
     return found
 
 
 def others_hold(session: Session, security_id: int, portfolio_id: int) -> bool:
-    """Whether another portfolio has rows of the security."""
-    others = select(Account.id).where(Account.portfolio_id != portfolio_id)
+    """Whether another portfolio has rows of the security (the demo doesn't count)."""
+    others = select(Account.id).where(
+        Account.portfolio_id.not_in({portfolio_id, *demo_ids(session)})
+    )
     return any(
         session.scalar(
             select(model.id)
@@ -170,7 +175,9 @@ def record(
     price_unit: PriceUnit | None = None,
 ) -> None:
     """An import's report says this (`price_unit`: a currency's): asked about unless it was
-    answered before."""
+    answered before. The demo's invented reports say nothing an admin should be asked about."""
+    if session.get_one(Import, import_id).portfolio_id in demo_ids(session):
+        return
     claim = find(session, security_id, field, value)
     if claim is None:
         claim = SecurityClaim(

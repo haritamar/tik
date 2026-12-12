@@ -68,7 +68,7 @@ POLICY_FIRST_LINE = {
 }
 
 
-def policy_parts(*parts: str | D) -> PolicyParts:
+def policy_parts(*parts: str | int | D) -> PolicyParts:
     values = tuple(D(p) for p in parts)
     assert len(values) == POLICY_PARTS
     return values  # type: ignore[return-value]

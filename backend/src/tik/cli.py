@@ -624,6 +624,29 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
         db.close()
 
 
+def cmd_demo_build(args: argparse.Namespace) -> int:
+    from datetime import date
+
+    from tik.demo.build import build_demo
+
+    db = _writable_database("build the demo")
+    if db is None:
+        return 1
+    try:
+        print("building the demo portfolio (about a minute); the one there is stays until then")
+        built = build_demo(db.sessions, get_settings(), date.today())
+    finally:
+        db.close()
+    print(f"built: {built.files} invented report(s) imported")
+    if built.without_prices:
+        print(
+            f"{built.without_prices} of its securities have no stored prices for some of the "
+            "time: invented ones were used there. For real ones run `tik refresh-market-data`, "
+            "then build again"
+        )
+    return 0
+
+
 FUNDS_DATABASE_ERROR = (
     "couldn't use the database: check its address, the network, the certificates and the password"
 )
@@ -1468,6 +1491,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_rebuild.add_argument("-y", "--yes", action="store_true", help="don't ask first")
     p_rebuild.set_defaults(func=cmd_rebuild)
+
+    p_demo = sub.add_parser("demo", help="the demo portfolio: invented data to show tik with")
+    demo_sub = p_demo.add_subparsers(dest="demo_command", required=True)
+    p_demo_build = demo_sub.add_parser(
+        "build", help="build it, or replace it with a new one that ends today"
+    )
+    p_demo_build.set_defaults(func=cmd_demo_build)
 
     p_copy = sub.add_parser(
         "copy-db",

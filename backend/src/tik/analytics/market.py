@@ -1,5 +1,6 @@
 """Market data for analytics: prices, FX and CPI, read from the DB only (never fetched here).
-See docs/plan/08-market-data.md, "Market data" (caching rules)."""
+See docs/plan/08-market-data.md, "Market data" (caching rules). The demo portfolio alone falls back
+to invented rates and an invented index where none are stored (`tik.demo.standins`)."""
 
 from __future__ import annotations
 
@@ -13,9 +14,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.db.enums import PriceSource, SecurityKind
-from tik.db.models import Cpi, FxRate, Security
+from tik.db.models import Cpi, FxRate, Portfolio, Security
+from tik.demo import standins
 from tik.ingest.claims import currencies_in_doubt
-from tik.marketdata.cpi import Convention, CpiError, CpiSeries
+from tik.marketdata.cpi import Convention, CpiError, CpiPoint, CpiSeries, period_of, shift
 from tik.marketdata.fx import FxError, FxTable
 from tik.marketdata.prices import (
     MONEY_MARKET_GAP_MONTHS,
@@ -96,6 +98,22 @@ def _small_money_market_gap(kind: SecurityKind, quote: PriceQuote) -> bool:
     return within_months(lo, hi, MONEY_MARKET_GAP_MONTHS)
 
 
+STANDIN_FROM = "2010-01"  # long before any demo starts
+
+
+def _standin_index(stored: list[CpiPoint]) -> list[CpiPoint]:
+    """The demo's index for the months before the first stored one (all, when none is)."""
+    today = date.today()
+    months = [STANDIN_FROM]
+    while months[-1] < period_of(today.year, today.month):
+        months.append(shift(months[-1], 1))
+    first = min(stored, key=lambda p: p.period, default=None)
+    known = {} if first is None else {first.period: first.value}
+    base = "2010" if first is None else first.base
+    found = standins.index_before(known, months)
+    return [CpiPoint(period, value, base) for period, value in found.items()]
+
+
 @dataclass
 class Market:
     session: Session
@@ -108,6 +126,7 @@ class Market:
     _quotes: dict[tuple[int, date], PriceQuote] = field(default_factory=dict)
     _fx: dict[str, FxTable] = field(default_factory=dict)
     _cpi: CpiSeries | None = None
+    _demo: bool | None = None
     approximate: set[str] = field(default_factory=set)  # what was estimated, for labels
     _recording: bool = True
     # Each account's history from before its transactions, worked out once (analytics/early.py).
@@ -264,6 +283,24 @@ class Market:
             self._approximate_days.setdefault(("price", name, kind, *key), set()).add(day)
         return quote
 
+    @property
+    def demo(self) -> bool:
+        """Whether this is the demo portfolio (or one being built), whose data is invented."""
+        if self._demo is None:
+            found = self.session.get(Portfolio, self.portfolio_id)
+            self._demo = found is not None and (found.is_demo or found.hidden_since is not None)
+        return self._demo
+
+    def _standin_rate(self, currency: str, day: date) -> Decimal:
+        """The demo's rate on a day before the first stored one: invented, and marked so."""
+        table = self._fx[currency]
+        first = (table.days[0], table.best[table.days[0]][1]) if table.days else None
+        if self._recording:
+            self.approximate.add(f"{currency} rate on {day:%d/%m/%Y}")
+            group = ("rate", currency, "fx_fallback", None, None)
+            self._approximate_days.setdefault(group, set()).add(day)
+        return standins.rate(currency, day, first)
+
     def rate(self, currency: str, day: date) -> Decimal:
         """Shekels per unit of `currency` on `day`."""
         if currency == "ILS":
@@ -278,6 +315,8 @@ class Market:
         try:
             quote = self._fx[currency].quote(day)
         except FxError as e:
+            if self.demo:
+                return self._standin_rate(currency, day)
             raise MarketError(str(e), "no_rate", currency=currency) from e
         if quote.approximate and self._recording:
             group: ApproximateKey
@@ -307,9 +346,10 @@ class Market:
     def cpi(self) -> CpiSeries:
         if self._cpi is None:
             rows = self.session.execute(select(Cpi.period, Cpi.value, Cpi.base_period))
-            self._cpi = CpiSeries.from_rows(
-                {"period": p, "value": v, "base_period": b} for p, v, b in rows
-            )
+            points = [CpiPoint(p, v, b) for p, v, b in rows]
+            if self.demo:
+                points += _standin_index(points)
+            self._cpi = CpiSeries(points)
         return self._cpi
 
     def inflation(self, start: date, end: date) -> Decimal:

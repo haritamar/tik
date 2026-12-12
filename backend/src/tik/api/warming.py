@@ -179,6 +179,15 @@ def warm_drill_downs(
     return _warm_pass(db, portfolio_ids, settings, _drill_downs)
 
 
+def _shown(session: Session) -> list[int]:
+    """Every portfolio someone can open: not a demo being built, or a replaced one."""
+    return list(
+        session.scalars(
+            select(Portfolio.id).where(Portfolio.hidden_since.is_(None)).order_by(Portfolio.id)
+        )
+    )
+
+
 def _warm_pass(
     db: Database,
     portfolio_ids: Iterable[int] | None,
@@ -193,7 +202,7 @@ def _warm_pass(
             if figures_cache.token(session) is None:
                 return []
             if ids is None:
-                ids = list(session.scalars(select(Portfolio.id).order_by(Portfolio.id)))
+                ids = _shown(session)
         configured = settings or get_settings()
         for portfolio_id in ids:
             try:
@@ -216,7 +225,7 @@ def to_warm_at_start(db: Database) -> list[int]:
         with db.sessions() as session:
             if figures_cache.token(session) is None:
                 return []
-            return list(session.scalars(select(Portfolio.id).order_by(Portfolio.id)))
+            return _shown(session)
     except Exception as e:  # type only
         log.warning("couldn't list the portfolios to warm at start (%s)", type(e).__name__)
         return []
@@ -230,7 +239,7 @@ def _warm_one(
 ) -> None:
     with db.sessions() as session:
         portfolio = session.get(Portfolio, portfolio_id)
-        if portfolio is None:
+        if portfolio is None or portfolio.hidden_since is not None:
             return
         for name, compute in which(session, portfolio, settings):
             try:

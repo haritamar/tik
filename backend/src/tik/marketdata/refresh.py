@@ -23,6 +23,7 @@ from sqlalchemy import Select, delete, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from tik.access import demo_ids
 from tik.config import task_job
 from tik.db.enums import (
     FeeSource,
@@ -886,7 +887,8 @@ def _own_accounts(portfolio_id: int) -> Select[int]:
 
 
 def holding_portfolios(session: Session, security: Security) -> list[int]:
-    """The portfolios with a transaction or holdings report of the security, by id."""
+    """The portfolios with a transaction or holdings report of the security, by id. Never the
+    demo: its trades may be at stand-in prices (tik/demo), which must not judge a source."""
     ids = set(
         session.scalars(
             select(Account.portfolio_id).where(
@@ -908,7 +910,7 @@ def holding_portfolios(session: Session, security: Security) -> list[int]:
             )
         )
     )
-    return sorted(ids)  # fmt: skip
+    return sorted(ids - demo_ids(session))
 
 
 def _reference_price(session: Session, security: Security, portfolio_id: int) -> Reference | None:
