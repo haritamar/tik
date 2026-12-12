@@ -351,6 +351,42 @@ def test_a_currency_picked_by_hand_yields_only_for_the_only_holder(desk: Desk) -
     assert fund.currency_source is CurrencySource.MANUAL
 
 
+@pytest.mark.parametrize("by", [BY_NUMBER, BY_ISIN])
+def test_a_shared_assumed_currency_gets_its_source_from_any_report(
+    desk: Desk, by: SecurityRef
+) -> None:
+    in_dollars = replace(by, currency="USD")
+    desk.load(desk.first, replace(in_dollars, currency_stated=False))
+    [fund] = desk.session.scalars(select(Security))
+    assert (fund.currency, fund.currency_source) == ("USD", None)
+    # A report that only assumes the same currency, or states another, confirms nothing.
+    desk.load(desk.second, replace(in_dollars, currency_stated=False))
+    assert fund.currency_source is None
+    if by is BY_NUMBER:
+        desk.load(desk.second, by, day=date(2025, 7, 31))
+        assert fund.currency_source is None and desk.open() == [(ClaimField.CURRENCY, "ILS")]
+        desk.answer(accept=False)
+    before = desk.facts()
+    preview = desk.load(desk.second, in_dollars, day=date(2025, 8, 31))
+    assert codes(preview) == [] and not preview.conflicts and desk.open() == []
+    # Only the source changed.
+    [old], [new] = before, desk.facts()
+    assert new == (*old[:6], CurrencySource.REPORT, old[7])
+
+
+def test_a_shared_symbol_keeps_its_assumed_currency_unsourced(desk: Desk) -> None:
+    """The source would keep the other holder's own file, whose cash is in another currency, off
+    the security its earlier rows are on."""
+    ticker = SecurityRef(key="FND", symbol="FND", currency="USD", price_unit=PriceUnit.MAJOR)
+    in_shekels = replace(ticker, currency="ILS")
+    desk.load(desk.first, ticker)
+    desk.load(desk.second, replace(ticker, currency_stated=True))
+    [fund] = desk.session.scalars(select(Security))
+    assert (fund.currency, fund.currency_source) == ("USD", None)
+    desk.load(desk.first, in_shekels, day=date(2025, 7, 31))
+    assert desk.held(desk.first) == {fund.id}
+
+
 def rows_of(desk: Desk, security: Security) -> int:
     found = select(HoldingsSnapshot).where(HoldingsSnapshot.security_id == security.id)
     return len(desk.session.scalars(found).all())

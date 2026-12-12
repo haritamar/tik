@@ -1470,7 +1470,7 @@ class ImportService:
             and security.currency == ref.currency
             and security.currency_source is not CurrencySource.REPORT
             and security.price_unit is not PriceUnit.CRYPTO
-            and self._may_change(security)
+            and (self._may_change(security) or self._only_assumed(security))
         ):  # the same currency, now stated by a report: it can't be picked by hand any more
             security.currency_source = CurrencySource.REPORT
         if bond:
@@ -2241,6 +2241,15 @@ class ImportService:
         """Whether a report may change the security by itself (its TASE number, its kind): only
         an admin's when another portfolio holds it."""
         return self.admin or not self._others_hold(security)
+
+    @staticmethod
+    def _only_assumed(security: Security) -> bool:
+        """Whether anyone's report that states the stored currency may become its source, also
+        when others hold the security: nothing they see changes, and a refresh can then drop
+        another fund's prices (#85). Not a pick by hand: it counts as a source already, and an
+        admin may still correct it. Nor a security found by its symbol alone: there the source
+        decides which files' rows are its own (`_by_symbol`), so others' rows could move."""
+        return security.currency_source is None and bool(security.tase_number or security.isin)
 
     def _shared_isin(self, ref: SecurityRef) -> Security | None:
         """The security that has the ISIN of a TASE number not stored yet, when only an admin may
