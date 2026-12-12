@@ -26,9 +26,10 @@ import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { PHONE_QUERY } from "../../shell/nav";
 import { token } from "../../theme/theme";
 import { Card, CardSkeleton, CardTitle, EmptyState, ErrorState, Segmented } from "../common";
-import { SecurityLink } from "../dataPage/Notice";
+import { distinctNotes, SecurityLink } from "../dataPage/Notice";
 import { GroupHelp } from "../GroupHelp";
 import { PageTitle, PortfolioGate } from "../Page";
+import { ProblemList, Problems } from "../Problems";
 
 /** The cost types, in the order of the stack: what was paid, then the estimated fund fees. */
 export const COST_TYPES = ["account_fees", "trading", "crypto", "fund_fees"] as const;
@@ -666,9 +667,10 @@ function CostsContent() {
       <Card fb="empty">
         <EmptyState action={{ href: "#/data", label: t("analytics.toData") }}>
           {costs.data.problems.length > 0
-            ? t("analytics.problems", { count: costs.data.problems.length })
+            ? t("analytics.problems", { count: distinctNotes(costs.data.problems).length })
             : t("costs.empty")}
         </EmptyState>
+        <ProblemList problems={costs.data.problems} />
       </Card>
     );
   } else {
@@ -684,11 +686,7 @@ function CostsContent() {
         <CostTable costs={costs.data} unit={unit} accounts={accounts.data ?? []} />
         <Approximate entries={costs.data.approximate} />
         <EstimatedFoot estimates={costs.data.estimates} />
-        {costs.data.problems.length > 0 && (
-          <Text fz={14} c={token("warn")}>
-            {t("analytics.problems", { count: costs.data.problems.length })}
-          </Text>
-        )}
+        <Problems problems={costs.data.problems} />
       </>
     );
   }

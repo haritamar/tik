@@ -45,6 +45,7 @@ import { Card, CardSkeleton, CardTitle, EmptyState, ErrorState, Segmented } from
 import { GroupHelp } from "../GroupHelp";
 import { InfoButton } from "../InfoButton";
 import { PageTitle, PortfolioGate } from "../Page";
+import { ProblemList, Problems } from "../Problems";
 import { SecurityDrawer } from "../returns/SecurityDrawer";
 
 export const DIMS = ["class", "currency", "account", "region", "style", "manager"] as const;
@@ -725,12 +726,13 @@ function AllocationContent() {
     return withScope(
       <Card fb="empty">
         <EmptyState action={{ href: "#/data", label: t("analytics.toData") }}>
-          {data.problems.length > 0
-            ? t("analytics.leftOut", { count: data.problems.length })
+          {data.left_out.length > 0
+            ? t("analytics.leftOut", { count: data.left_out.length })
             : scopeChoice === "all"
               ? t("allocation.empty")
               : t("allocation.emptyGroup")}
         </EmptyState>
+        <ProblemList problems={data.problems} />
       </Card>,
     );
   const openSecurity = (id: number) => {
@@ -786,11 +788,7 @@ function AllocationContent() {
       <Approximate entries={data.approximate} />
       <EstimatedFoot estimates={data.estimates} />
       <EstimatedNote history={data.estimated_history} />
-      {data.problems.length > 0 && (
-        <Text fz={14} c={token("warn")}>
-          {t("analytics.problems", { count: data.problems.length })}
-        </Text>
-      )}
+      <Problems problems={data.problems} />
       <HoldingsTable
         allocation={data}
         accounts={byId}

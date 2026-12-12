@@ -466,6 +466,36 @@ describe("Costs", () => {
     expect(await screen.findByRole("button", { name: "ניסיון חוזר" })).toBeInTheDocument();
   });
 
+  const CUT = {
+    code: "no_price",
+    params: { account: "Broker A", security_id: 12, security_name: "Fund Z" },
+    text: "English",
+  };
+  const INCOMPLETE = {
+    code: "account_incomplete",
+    params: { account: "Pension B" },
+    text: "English",
+  };
+
+  it.each([
+    ["with", COSTS.rows],
+    ["without", []],
+  ])("names each figure that is missing once, %s costs to show", async (_, rows) => {
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/costs": { ...COSTS, rows, problems: [CUT, CUT, INCOMPLETE] },
+      }),
+    );
+    renderWithProviders(<CostsPage />);
+    expect(await screen.findByText(/שני נתונים לא חושבו/)).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Fund Z" })).toHaveLength(1);
+    const page = document.querySelector("[data-fb='costs']");
+    expect(page).toHaveTextContent(/Broker A: .*Fund Z/);
+    expect(page).toHaveTextContent(/Pension B/);
+    expect(page).not.toHaveTextContent("English");
+    expect(screen.getByRole("link", { name: "לדף הנתונים" })).toHaveAttribute("href", "#/data");
+  });
+
   it("shapes the bars", () => {
     const t = createI18n("en").t;
     const ils = costBars(COSTS, "ils", t, "en");
