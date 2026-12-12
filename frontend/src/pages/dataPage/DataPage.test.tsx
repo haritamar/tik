@@ -2318,6 +2318,43 @@ describe("the Data page", () => {
     expect(within(region).getByText("Kraken is updated by fetching:")).toBeInTheDocument();
   });
 
+  it("says what to do when Excellence can't export a quiet period, and only there", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 15, 12));
+    state.accounts = [
+      account(1, { display_name: "Excellence", institution: "excellence" }),
+      account(2, { display_name: "Otsar", institution: "otsar" }),
+      account(3, { display_name: "Spark", institution: "spark" }),
+      account(4, { display_name: "Pension", institution: "phoenix" }),
+      account(5, { display_name: "Kraken", institution: "kraken", account_kind: "crypto" }),
+    ];
+    state.health = [1, 2, 3, 4, 5].map((id) => health(id, { data_as_of: "2026-10-31" }));
+    renderPage();
+    const region = await screen.findByRole("region", { name: s.freshness.title });
+    const steps = async (name: string) => {
+      const row = (await within(region).findByRole("rowheader", { name: new RegExp(name) }))
+        .parentElement as HTMLElement;
+      fireEvent.click(within(row).getByRole("button", { name: s.freshness.whatToExport }));
+      const items = within(region)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+      fireEvent.click(within(row).getByRole("button", { name: s.freshness.hideSteps }));
+      return items;
+    };
+    // Between the transactions and the holdings report.
+    expect(await steps("Excellence")).toEqual([
+      expect.stringContaining("Historical transactions, choose from 01/11/2026 to 15/11/2026"),
+      s.export.excellence.quiet,
+      s.export.excellence.holdings,
+      s.export.addAbove,
+    ]);
+    for (const other of ["Otsar", "Spark", "Pension", "Kraken"]) {
+      const items = await steps(other);
+      expect(items).toContain(s.export.addAbove);
+      expect(items.join(" ")).not.toMatch(/greyed out/);
+    }
+  });
+
   it("asks a policy only for its yearly report", async () => {
     state.accounts = [account(1, { display_name: "Policy", institution: "clal" })];
     state.health = [
