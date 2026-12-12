@@ -75,9 +75,9 @@ HOME = [
 ]
 HOME_ENDPOINTS = ("summary", "allocation", "returns", "value_series")
 NET = {"currency": "ILS", "view": "net"}
-# The series a value chart asks for: the monthly one, and the weekly one it draws while the
-# synthetic history (from the turn of 2025) is under about 5 years long.
-CHART = 2 if date.today() < date(2029, 12, 1) else 1
+# The series the warmer stores for a value chart: the monthly one, and the finer one it draws
+# (the tests that count them use `short_history`).
+CHART = 2
 
 
 def drill_downs(
@@ -148,6 +148,13 @@ def cache(monkeypatch: pytest.MonkeyPatch) -> Cache:
 
         monkeypatch.setattr(analytics, f"_compute_{name}", counting)
     return state
+
+
+@pytest.fixture
+def short_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The synthetic history always counts as short enough for a weekly chart, however late the
+    tests run (it starts in 2025 and runs to today), so the counts below don't change by the day."""
+    monkeypatch.setattr(warming, "CHART_WEEKLY_MAX_DAYS", 10**6)
 
 
 @pytest.fixture
@@ -465,6 +472,7 @@ def default_requests(client: TestClient, cache: Cache, **kw: Any) -> None:
     assert cache.counts == before
 
 
+@pytest.mark.usefixtures("short_history")
 def test_warm_stores_the_home_pages_defaults_for_every_portfolio(
     client: TestClient, cache: Cache, accounts: tuple[Account, Account]
 ) -> None:
@@ -493,6 +501,7 @@ def test_warm_stores_the_home_pages_defaults_for_every_portfolio(
     )
 
 
+@pytest.mark.usefixtures("short_history")
 def test_warm_stores_the_drill_downs_after_every_portfolios_home_page(
     client: TestClient, cache: Cache, accounts: tuple[Account, Account]
 ) -> None:
@@ -800,6 +809,7 @@ def start(app_ready: Callable[[TestClient], None] | None = None) -> None:
             app_ready(c)
 
 
+@pytest.mark.usefixtures("short_history")
 def test_after_a_deploy_the_app_warms_the_stale_figures_in_the_background_at_start(
     cache: Cache, monkeypatch: Any
 ) -> None:
