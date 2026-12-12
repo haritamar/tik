@@ -1,25 +1,27 @@
 """Compute the home page's figures, the Data checks and the drill-downs ahead of time (old#528,
 old#557, old#559).
 
-After anything that moves the data version (a job: refresh, rebuild, fetch, the import queue; or
-a change made in the app), the requests the home page sends by default are computed and stored
-(`figures_cache`), so the first visit after a change is served from the table. They run through
-the routes' own `*_figures` functions with the parameters the home page sends
+After anything that moves the data version (a job: refresh, rebuild, fetch, the import queue; or a
+change made in the app), the requests the home page sends by default are computed and stored
+(`figures_cache`), so the first visit after a change is served from the table. They run through the
+routes' own `*_figures` functions with the parameters the home page sends
 (`frontend/src/analytics/queries.ts`: ILS, the net view, returns by year, monthly points, no
-dates), so what is stored is what a request finds. Then the Data badge's counts (every page asks
-for them), for an admin and for anyone else, which store the checks they count, and the Data
-page's other checks, through `datahealth`'s `*_check` functions; all but the rebuild notes, which
-are never stored. Then, once every portfolio asked for has those, the drill-downs a user is most
-likely to open next (old#559), with the parameters their pages send by default (ILS, the net view,
-the whole period): the costs page; each group's summary, returns by year, growth chart (the
-monthly value series) and, when the portfolio has tags, returns by tag (the returns page on a
-group); and for each open account (not answered closed) its securities' returns and their years
-(an account's row opened on the home page or the returns page). Not each security's own page:
-their number grows with the holdings. A failure is logged (its type only) and never
-raised: it never fails the job or the change. A stored figure also carries the code version, so a
-deploy makes every one stale: the app also warms every portfolio when it starts
-(`to_warm_at_start`). The command line's own commands (`tik import`,
-`tik refresh-market-data`, `tik rebuild`) don't warm: the next request computes.
+dates), so what is stored is what a request finds. The value chart of a history of up to about 5
+years is drawn from a second, weekly or daily series, stored with the monthly one (#92,
+`_chart_figures`). Then the Data badge's counts (every page asks for them), for an admin and for
+anyone else, which store the checks they count, and the Data page's other checks, through
+`datahealth`'s `*_check` functions; all but the rebuild notes, which are never stored. Then, once
+every portfolio asked for has those, the drill-downs a user is most likely to open next (old#559),
+with the parameters their pages send by default (ILS, the net view, the whole period): the costs
+page; when the portfolio has tags, its returns by tag (the returns page); each group's summary,
+returns by year, growth chart (the same series as the home page's) and, when the portfolio has
+tags, returns by tag (the returns page on a group); and for each open account (not answered closed)
+its securities' returns and their years (an account's row opened on the home page or the returns
+page). Not each security's own page: their number grows with the holdings. A failure is logged (its
+type only) and never raised: it never fails the job or the change. A stored figure also carries the
+code version, so a deploy makes every one stale: the app also warms every portfolio when it starts
+(`to_warm_at_start`). The command line's own commands (`tik import`, `tik refresh-market-data`,
+`tik rebuild`) don't warm: the next request computes.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Iterable
+from datetime import date
 from functools import partial
 
 from sqlalchemy import select
@@ -35,21 +38,54 @@ from sqlalchemy.orm import Session
 from tik.analytics.flows import View
 from tik.analytics.series import Freq
 from tik.api import figures_cache
+from tik.api.analytics_schemas import SeriesOut
 from tik.api.routes import analytics, datahealth
 from tik.config import Settings, get_settings
+from tik.db.enums import PortfolioGroup
 from tik.db.models import Account, Portfolio, PortfolioTag
 from tik.db.session import Database
 
 log = logging.getLogger(__name__)
 
 HOME_CURRENCY = "ILS"
+# How finely the value chart is drawn: the same limits as `frontend/src/analytics/range.ts`.
+CHART_DAILY_MAX_DAYS = 366
+CHART_WEEKLY_MAX_DAYS = 5 * 366
 
 
 type Figures = list[tuple[str, Callable[[], object]]]
 
 
+def _chart_request(first: date, end: date) -> tuple[date | None, Freq]:
+    """The start and frequency the value chart asks for by default ("All"), for a history whose
+    monthly series has its first point on `first` and its last on `end`: as `WealthCard` picks
+    them (`frontend/src/pages/home/WealthCard.tsx`), counting from the first of that month."""
+    start = first.replace(day=1)
+    days = (end - start).days
+    if days <= CHART_DAILY_MAX_DAYS:
+        return start, Freq.DAY
+    return None, Freq.WEEK if days <= CHART_WEEKLY_MAX_DAYS else Freq.MONTH
+
+
+def _chart_figures(session: Session, portfolio: Portfolio, group: PortfolioGroup | None) -> None:
+    """The value chart of the whole portfolio or of a group: the monthly series it asks for
+    first, then the one it draws, when the history is short enough for a finer one (#92)."""
+
+    def series(start: date | None, freq: Freq) -> SeriesOut:
+        return analytics.value_series_figures(
+            session, portfolio, start, None, freq, HOME_CURRENCY, group, None, None
+        )
+
+    points = series(None, Freq.MONTH).points
+    if not points:
+        return  # no history: the chart asks for nothing more
+    start, freq = _chart_request(points[0].day, points[-1].day)
+    if freq is not Freq.MONTH:
+        series(start, freq)
+
+
 def _to_warm(session: Session, portfolio: Portfolio, settings: Settings) -> Figures:
-    """The home page's four requests, by the routes' own functions and the parameters the page
+    """The home page's requests, by the routes' own functions and the parameters the page
     sends, then the Data checks."""
     c = HOME_CURRENCY
     p = (session, portfolio)
@@ -60,9 +96,7 @@ def _to_warm(session: Session, portfolio: Portfolio, settings: Settings) -> Figu
         ("returns", lambda: analytics.returns_figures(
             *p, "year", None, c, net, None, None, None, False
         )),
-        ("value-series", lambda: analytics.value_series_figures(
-            *p, None, None, Freq.MONTH, c, None, None, None
-        )),
+        ("value-series", lambda: _chart_figures(*p, None)),
         ("health/open-counts", lambda: datahealth.open_counts_check(*p, settings, False)),
         ("health/open-counts", lambda: datahealth.open_counts_check(*p, settings, True)),
         ("health/quiet-confirmed", lambda: datahealth.confirmed_quiet_check(*p)),
@@ -74,9 +108,9 @@ def _to_warm(session: Session, portfolio: Portfolio, settings: Settings) -> Figu
 
 
 def _drill_downs(session: Session, portfolio: Portfolio, settings: Settings) -> Figures:
-    """The pages a user is most likely to open from the home page, with the parameters they
-    send by default: the costs page, each group the portfolio's accounts are in, and each open
-    account's securities."""
+    """The pages a user is most likely to open from the home page, with the parameters they send by
+    default: the costs page, the whole portfolio's returns by tag, each group the portfolio's
+    accounts are in, and each open account's securities."""
     c = HOME_CURRENCY
     p = (session, portfolio)
     net = View.NET
@@ -91,22 +125,25 @@ def _drill_downs(session: Session, portfolio: Portfolio, settings: Settings) -> 
     tagged = session.scalar(
         select(PortfolioTag.id).where(PortfolioTag.portfolio_id == portfolio.id).limit(1)
     )
+
+    def by_tag(g: PortfolioGroup | None) -> tuple[str, Callable[[], object]]:
+        return "returns", partial(
+            analytics.returns_figures, *p, "tag", None, c, net, g, None, None, False
+        )
+
     figures: Figures = [("costs", lambda: analytics.costs_figures(*p, None, c, None, None))]
+    if tagged is not None:
+        figures.append(by_tag(None))
     for g in groups:
         figures += [
             ("summary", partial(analytics.summary_figures, *p, None, c, net, g)),
             ("returns", partial(
                 analytics.returns_figures, *p, "year", None, c, net, g, None, None, False
             )),
-            # (A history under about 5 years also asks for a weekly or daily one: #92.)
-            ("value-series", partial(
-                analytics.value_series_figures, *p, None, None, Freq.MONTH, c, g, None, None
-            )),
+            ("value-series", partial(_chart_figures, *p, g)),
         ]  # fmt: skip
         if tagged is not None:
-            figures.append(("returns", partial(
-                analytics.returns_figures, *p, "tag", None, c, net, g, None, None, False
-            )))  # fmt: skip
+            figures.append(by_tag(g))
     for a in open_ids:
         for yearly in (False, True):
             figures.append(("returns", partial(
