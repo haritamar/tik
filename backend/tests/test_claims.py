@@ -14,7 +14,7 @@ from itertools import count
 from threading import Barrier
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from tik.analytics.market import Market
@@ -280,6 +280,49 @@ def test_the_importers_value_while_a_currency_is_checked_and_after(desk: Desk) -
     desk.session.commit()
     desk.answer(accept=False)
     assert desk.value(desk.second, fund) == 1000 and doubts(desk.second) == []
+
+
+def test_a_currency_the_admin_overruled_is_said_only_to_who_reported_it(desk: Desk) -> None:
+    def overruled() -> list[dict[int, list[str]]]:
+        portfolios = (desk.first, desk.second)
+        return [claims.overruled_currencies(desk.session, p.id) for p in portfolios]
+
+    in_dollars = replace(BY_NUMBER, currency="USD")
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(in_dollars, symbol="FND"))
+    fund = desk.number()
+    by_field = {c.field: c.id for c in claims.open_claims(desk.session)}
+    claims.keep(desk.session, by_field[ClaimField.SYMBOL], None, None)
+    desk.session.commit()
+    assert overruled() == [{}, {}]  # still asked; a symbol the admin refused isn't a currency
+    kept = desk.answer(accept=False)
+    assert overruled() == [{}, {fund.id: ["USD"]}]
+    # No doubt about the value: it is the admin's decision.
+    assert claims.currencies_in_doubt(desk.session, desk.second.id) == set()
+    rebuild(desk.session, desk.settings)
+    assert overruled() == [{}, {fund.id: ["USD"]}]
+    # Asked again, it isn't decided; accepted, the stored currency is the one the report states.
+    claims.undo(desk.session, kept)
+    desk.session.commit()
+    assert overruled() == [{}, {}]
+    desk.answer()
+    assert fund.currency == "USD" and overruled() == [{}, {}]
+    # Now a report of the other portfolio states the currency that was replaced.
+    desk.load(desk.first, BY_NUMBER, day=date(2025, 7, 31))
+    assert overruled() == [{fund.id: ["ILS"]}, {}]
+    # It goes with the rows of the report that states it.
+    desk.session.execute(
+        delete(HoldingsSnapshot).where(HoldingsSnapshot.as_of == date(2025, 7, 31))
+    )
+    assert overruled() == [{}, {}]
+
+
+def test_a_kept_currency_of_a_security_without_one_isnt_overruled(desk: Desk) -> None:
+    desk.load(desk.first, replace(BY_NUMBER, currency=None, currency_stated=False))
+    desk.load(desk.second, replace(BY_NUMBER, currency="USD"))
+    desk.answer(accept=False)
+    assert desk.number().currency is None
+    assert claims.overruled_currencies(desk.session, desk.second.id) == {}
 
 
 def test_an_unknown_currency_is_asked_only_when_a_report_states_it(desk: Desk) -> None:

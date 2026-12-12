@@ -478,6 +478,7 @@ function security(
     last_price_currency: null,
     abroad_prices: null,
     checked: [],
+    overruled_currencies: [],
     ...over,
   };
 }
@@ -597,6 +598,7 @@ export const SECURITIES: S["SecurityOut"][] = [
     last_price_currency: "USD",
     abroad_prices: null,
     checked: [],
+    overruled_currencies: [],
   }),
   security(11, "Pension track", { kind: "mutual_fund" }),
   security(12, "A share", { kind: "stock" }),

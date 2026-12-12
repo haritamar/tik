@@ -4988,6 +4988,11 @@ export interface components {
        * @description what this portfolio's own reports say otherwise, waiting for an admin; what tik uses meanwhile is in the fields above
        */
       checked: components["schemas"]["CheckedFactOut"][];
+      /**
+       * Overruled Currencies
+       * @description the currencies this portfolio's own reports state where an admin decided on the one in `currency`; empty once they agree
+       */
+      overruled_currencies: string[];
     };
     /**
      * SecurityPatch

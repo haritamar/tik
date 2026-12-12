@@ -158,7 +158,7 @@ def test_securities(client: TestClient, book: tuple[Book, Session]) -> None:
         "ticker": "FUNDER", "ticker_origin": "default", "no_ticker": False,
         "last_price_date": "2025-01-31", "last_price_sources": ["manual"],
         "last_price": "101.5", "last_price_unit": "major", "last_price_currency": "ILS",
-        "abroad_prices": None, "checked": [],
+        "abroad_prices": None, "checked": [], "overruled_currencies": [],
     }  # fmt: skip
     url = f"/api/securities/{listed['id']}"
     # Days priced from the same fund's listing abroad are named, quietly: where, and which days.

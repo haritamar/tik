@@ -1673,7 +1673,8 @@
     "splitConfirm": "Record that from {{date}} each unit became {{ratio}} units? This changes the security's value before that day, for every portfolio holding it.",
     "splitSaved": "Saved. Values before the split were recalculated.",
     "checked": "Being checked: your report gives its {{field}} as {{value}}, which isn't what tik has. The administrator is asked about it.",
-    "checkedCurrency": "Being checked: your report gives its currency as {{value}}. Until the administrator answers, tik uses the currency it has, so the value is uncertain."
+    "checkedCurrency": "Being checked: your report gives its currency as {{value}}. Until the administrator answers, tik uses the currency it has, so the value is uncertain.",
+    "overruledCurrency": "Your report gives its currency as {{reported}}. The administrator decided that tik uses {{stored}}."
   },
   "allocation": {
     "splitBy": "Split by",

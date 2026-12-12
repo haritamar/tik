@@ -273,6 +273,7 @@ def _old_list(session: Session, portfolio_id: int, ids: list[int]) -> list[dict[
                 "place": listing.place if listing else None},
             "checked": [{"field": c.field.value, "value": c.value} for c in checked
                         if c.security_id == security.id],
+            "overruled_currencies": [],
         })  # fmt: skip
     return out
 

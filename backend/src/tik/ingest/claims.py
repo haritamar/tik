@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, exists, func, or_, select, update
+from sqlalchemy import Exists, delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from tik.db.enums import ClaimField, ClaimStatus, CurrencySource, PriceUnit
@@ -207,11 +207,9 @@ def _asks(session: Session, claim: SecurityClaim) -> bool:
     return other is None or can_merge(other, security)
 
 
-def open_claims(
-    session: Session, portfolio_id: int | None = None, account_id: int | None = None
-) -> list[SecurityClaim]:
-    """The claims waiting for an admin: all, or those one portfolio's (one account's) own reports
-    make. Nobody but an admin is shown another portfolio's."""
+def _said(portfolio_id: int | None = None, account_id: int | None = None) -> Exists:
+    """That an import (of the portfolio, of the account) which still has rows of the claim's
+    security says it."""
     source = SecurityClaimSource
     rows = [
         exists().where(
@@ -228,12 +226,41 @@ def open_claims(
         live = live.where(Import.portfolio_id == portfolio_id)
     if account_id is not None:
         live = live.where(Import.account_id == account_id)
+    return live.exists()
+
+
+def open_claims(
+    session: Session, portfolio_id: int | None = None, account_id: int | None = None
+) -> list[SecurityClaim]:
+    """The claims waiting for an admin: all, or those one portfolio's (one account's) own reports
+    make. Nobody but an admin is shown another portfolio's."""
     found = session.scalars(
         select(SecurityClaim)
-        .where(SecurityClaim.status == ClaimStatus.PENDING, live.exists())
+        .where(SecurityClaim.status == ClaimStatus.PENDING, _said(portfolio_id, account_id))
         .order_by(SecurityClaim.id)
     )
     return [c for c in found if _asks(session, c)]
+
+
+def overruled_currencies(session: Session, portfolio_id: int) -> dict[int, list[str]]:
+    """Per security, the currencies the portfolio's own reports state where an admin decided on
+    another: kept what was stored, or accepted another report's. Like an open claim it is read
+    when asked, so it ends once the stored currency is the one the report states."""
+    found = session.scalars(
+        select(SecurityClaim)
+        .where(
+            SecurityClaim.field == ClaimField.CURRENCY,
+            SecurityClaim.status != ClaimStatus.PENDING,
+            _said(portfolio_id),
+        )
+        .order_by(SecurityClaim.id)
+    )
+    out: dict[int, list[str]] = {}
+    for claim in found:
+        stored = session.get_one(Security, claim.security_id).currency
+        if stored is not None and _asks(session, claim):
+            out.setdefault(claim.security_id, []).append(claim.value)
+    return out
 
 
 def currencies_in_doubt(session: Session, portfolio_id: int) -> set[int]:

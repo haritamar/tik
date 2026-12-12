@@ -13334,6 +13334,14 @@
             "type": "array",
             "title": "Checked",
             "description": "what this portfolio's own reports say otherwise, waiting for an admin; what tik uses meanwhile is in the fields above"
+          },
+          "overruled_currencies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Overruled Currencies",
+            "description": "the currencies this portfolio's own reports state where an admin decided on the one in `currency`; empty once they agree"
           }
         },
         "type": "object",
@@ -13355,7 +13363,8 @@
           "last_price_unit",
           "last_price_currency",
           "abroad_prices",
-          "checked"
+          "checked",
+          "overruled_currencies"
         ],
         "title": "SecurityOut"
       },

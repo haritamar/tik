@@ -58,7 +58,7 @@ from tik.db.models import (
     SecuritySplit,
 )
 from tik.importers.manual import CURRENCIES
-from tik.ingest.claims import open_claims
+from tik.ingest.claims import open_claims, overruled_currencies
 from tik.marketdata.edit import (
     PriceDateError,
     SplitRefused,
@@ -163,6 +163,7 @@ def securities_out(
     checked: dict[int, list[CheckedFactOut]] = defaultdict(list)
     for claim in open_claims(session, portfolio.id):
         checked[claim.security_id].append(CheckedFactOut(field=claim.field, value=claim.value))
+    overruled = overruled_currencies(session, portfolio.id)
     origins = ticker_origins(session, securities)
     # Only the days this portfolio's own holdings need: prices are shared, and the stored ones reach
     # back as far as the earliest portfolio's (a date another portfolio's holdings would give away).
@@ -196,6 +197,7 @@ def securities_out(
             last_price_currency=last.price.currency if last else None,
             abroad_prices=abroad,
             checked=checked.get(security.id, []),
+            overruled_currencies=overruled.get(security.id, []),
         ))  # fmt: skip
     return out
 

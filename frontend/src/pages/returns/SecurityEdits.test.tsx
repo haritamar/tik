@@ -53,6 +53,7 @@ function fund(over: Partial<Security> = {}): Security {
     last_price_currency: "ILS",
     abroad_prices: null,
     checked: [],
+    overruled_currencies: [],
     ...over,
   };
 }
@@ -163,8 +164,8 @@ afterEach(() => {
   setCurrentPortfolio(null);
 });
 
-function renderEdits(id = 5) {
-  window.localStorage.setItem("tik-language", "en");
+function renderEdits(id = 5, language = "en") {
+  window.localStorage.setItem("tik-language", language);
   const client = createQueryClient();
   client.setDefaultOptions({ queries: { retry: false } });
   return render(
@@ -638,6 +639,33 @@ describe("what a report says otherwise", () => {
     renderEdits();
     expect(await screen.findByText(/gives its currency as USD.*uncertain/)).toBeInTheDocument();
     expect(screen.getByText(/gives its symbol as FND/)).not.toHaveTextContent("uncertain");
+  });
+
+  it.each([
+    {
+      language: "en",
+      text: "Your report gives its currency as USD. The administrator decided that tik uses ILS.",
+    },
+    {
+      language: "he",
+      text: "לפי הדוח שלך, המטבע הוא USD. מנהל המערכת החליט ש־tik ישתמש ב־ILS.",
+    },
+  ])("says quietly that the administrator decided otherwise ($language)", async (c) => {
+    securities = [fund({ overruled_currencies: ["USD"] })];
+    renderEdits(5, c.language);
+    expect(await screen.findByText(c.text)).toBeInTheDocument();
+    expect(screen.queryByText(/uncertain|לא ודאי/)).toBeNull();
+  });
+
+  it("names every currency the reports state, and says nothing when there is none", async () => {
+    securities = [fund({ overruled_currencies: ["USD", "EUR"] })];
+    const { unmount } = renderEdits();
+    expect(await screen.findByText(/gives its currency as USD and EUR\./)).toBeInTheDocument();
+    unmount();
+    securities = [fund()];
+    renderEdits();
+    expect(await screen.findByText("IS-FF201.TA")).toBeInTheDocument();
+    expect(screen.queryByText(/administrator decided/)).toBeNull();
   });
 });
 
