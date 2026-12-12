@@ -96,8 +96,30 @@ def refusal(engine: Engine, allowed: frozenset[str]) -> str | None:
 SESSION_STATEMENTS = frozenset({"prepare", "deallocate", "discard", "load"})
 
 
-# Comments, whitespace and parentheses before the first keyword.
-_LEADING_NOISE = re.compile(r"\A(?:\s+|--[^\n]*(?:\n|\Z)|/\*.*?\*/|\()*", re.DOTALL)
+# Whitespace, parentheses and `--` comments (Postgres ends one at a carriage return too) before
+# the first keyword; block comments nest, so `_without_leading_noise` counts their marks.
+_LEADING_NOISE = re.compile(r"(?:[\s(]|--[^\n\r]*)*")
+_COMMENT_MARK = re.compile(r"/\*|\*/")
+_KEYWORD = re.compile(r"\w+")
+
+
+def _without_leading_noise(sql: str) -> str:
+    """The text from its first keyword on, as Postgres reads it: empty when there is none, or
+    when a block comment before it isn't closed."""
+    at = 0
+    while True:
+        noise = _LEADING_NOISE.match(sql, at)
+        at = noise.end() if noise else at
+        if not sql.startswith("/*", at):
+            return sql[at:]
+        depth = 0
+        for mark in _COMMENT_MARK.finditer(sql, at):
+            depth += 1 if mark.group() == "/*" else -1
+            if depth == 0:
+                at = mark.end()
+                break
+        else:
+            return ""
 
 
 def one_statement(sql: str) -> str | None:
@@ -107,8 +129,9 @@ def one_statement(sql: str) -> str | None:
     statement = sql.strip().rstrip(";").rstrip()
     if not statement or ";" in statement:
         return None
-    words = _LEADING_NOISE.sub("", statement).split(maxsplit=1)
-    if not words or words[0].lower() in SESSION_STATEMENTS:
+    command = _without_leading_noise(statement)
+    keyword = _KEYWORD.match(command)  # ends at a comment or a quote too: `PREPARE/**/p`
+    if not command or (keyword and keyword.group().lower() in SESSION_STATEMENTS):
         return None
     return statement
 
@@ -135,7 +158,8 @@ def run_sql(engine: Engine, sql: str, out: Callable[[str], None]) -> int:
                 return _execute(connection, statement, out)
             finally:
                 connection.rollback()
-    except OperationalError:
+    except (OperationalError, engine.dialect.loaded_dbapi.OperationalError):
+        # The second is the driver's own: `_execute`'s cursor isn't SQLAlchemy's.
         out(CONNECT_FAILED)
         return 1
 
@@ -156,20 +180,20 @@ def _execute(connection: Connection, statement: str, out: Callable[[str], None])
     try:
         try:
             cursor.execute(statement)
+            # Read here too: SQLite computes later rows, and psycopg converts values, only now.
+            rows = None if cursor.description is None else cursor.fetchall()
         except dbapi.Error as e:
             if postgres:
                 cursor.execute("ROLLBACK TO SAVEPOINT hosted_sql")
             out(f"The database refused the statement: {str(e).strip()}")
             return 1
-        if cursor.description is None:
+        if rows is None:
             out("(the statement returned no rows)")
             return 0
         out("\t".join(str(d[0]) for d in cursor.description))
-        count = 0
-        for row in cursor.fetchall():
+        for row in rows:
             out("\t".join(_cell(v) for v in row))
-            count += 1
-        out(f"({count} row{'' if count == 1 else 's'})")
+        out(f"({len(rows)} row{'' if len(rows) == 1 else 's'})")
         return 0
     finally:
         if postgres:
