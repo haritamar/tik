@@ -1194,7 +1194,7 @@ def cmd_report(args: argparse.Namespace) -> int:
                     *allocation_lines(session, report.settled, market, end, args.currency),
                 ]
             report.approximate = set(market.approximate)  # the sections' too
-            report.last_known = last_known_values(market)
+            report.last_known = last_known_values(market, report)
             for line in [*format_report(report), *lines]:
                 print(line)
             outdated = any(line.outdated for line in report.lines)

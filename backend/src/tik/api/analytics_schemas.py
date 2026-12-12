@@ -157,12 +157,12 @@ class ApproximateOut(BaseModel):
     first: date
     last: date
     security_id: int | None = Field(
-        description="for a last known price, or a currency that is checked: the security (to link "
-        "to its details)"
+        description="for a last known price, a `cost` or `first_price`, or a currency that is "
+        "checked: the security (to link to its details)"
     )
     as_of: date | None = Field(
-        description="for a last known price or rate: the day it is from (never stored: a newer "
-        "one replaces it by itself)"
+        description="for a last known price or rate, a `cost` or a `first_price`: the day it is "
+        "from (never stored: a newer one replaces it by itself)"
     )
 
 

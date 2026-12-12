@@ -67,19 +67,27 @@ function OutdatedText({ entry, name }: { entry: OutdatedEntry; name: string }) {
   );
 }
 
-type Line =
-  | { kind: "price"; asOf: string; entries: ApproximateEntry[] }
-  | { kind: "rate"; asOf: string; entries: ApproximateEntry[] };
+/** The kinds said under the number, and how each is worded: an old price or rate, and a price held
+ * for want of an earlier one (what was paid, or a later first price). */
+const LINE_KEYS = {
+  last_price: "analytics.lastPrice",
+  last_rate: "analytics.lastRate",
+  cost: "analytics.heldCost",
+  first_price: "analytics.heldFirstPrice",
+} as const;
 
-/** The old prices that share a day, one line each, then the rates; the oldest day first. */
-function linesOf(entries: readonly ApproximateEntry[], end: string): Line[] {
-  const old = entries.filter(
-    (e) => (e.kind === "last_price" || e.kind === "last_rate") && e.as_of != null && e.last === end,
-  );
+type LineKind = keyof typeof LINE_KEYS;
+type Line = { kind: LineKind; asOf: string; entries: ApproximateEntry[] };
+
+const isLineKind = (kind: ApproximateEntry["kind"]): kind is LineKind => kind in LINE_KEYS;
+
+/** What `days` rest on: one line for the entries of a kind that share a day; the oldest first. */
+function linesOf(entries: readonly ApproximateEntry[], days: ReadonlySet<string>): Line[] {
   const lines: Line[] = [];
-  for (const e of old) {
-    const kind = e.kind === "last_price" ? "price" : "rate";
-    const asOf = String(e.as_of);
+  for (const e of entries) {
+    const { kind } = e;
+    if (!isLineKind(kind) || e.as_of == null || !days.has(e.last)) continue;
+    const asOf = e.as_of;
     const line = lines.find((l) => l.kind === kind && l.asOf === asOf);
     if (line) line.entries.push(e);
     else lines.push({ kind, asOf, entries: [e] });
@@ -91,17 +99,17 @@ function LineText({ line, expanded }: { line: Line; expanded: boolean }) {
   const { t } = useTranslation();
   const date = formatDate(line.asOf);
   const items: NameItem[] =
-    line.kind === "price"
-      ? line.entries.map((e) => ({
+    line.kind === "last_rate"
+      ? line.entries.map((e) => ({ key: e.name, name: e.name }))
+      : line.entries.map((e) => ({
           key: `${String(e.security_id)}-${e.name}`,
           name: plainName(e.name),
           node: <SecurityLink id={e.security_id ?? null}>{plainName(e.name)}</SecurityLink>,
-        }))
-      : line.entries.map((e) => ({ key: e.name, name: e.name }));
+        }));
   return (
     <Trans
       t={t}
-      i18nKey={line.kind === "price" ? "analytics.lastPrice" : "analytics.lastRate"}
+      i18nKey={LINE_KEYS[line.kind]}
       count={line.entries.length}
       values={{ date }}
       components={{ names: <NameList items={items} collapsed={!expanded} /> }}
@@ -112,8 +120,9 @@ function LineText({ line, expanded }: { line: Line; expanded: boolean }) {
 /**
  * What the value on this page rests on that is out of date, said right under the number, with
  * the date always shown: the last known price of each security (named, linking to its details,
- * the securities that share a day on one line) and the last known exchange rate of each
- * currency, used on the page's end day; and the accounts the total can't count ("Without
+ * the securities that share a day on one line), what was paid for it or its first price when
+ * nothing priced it before, and the last known exchange rate of each currency, used on the
+ * page's end day (or the day an outdated account is counted at); and the accounts the total can't count ("Without
  * NAME") or counts at their last known value (each with its date and why), and the securities
  * whose currency is being checked: those always show.
  * At most three lines of old prices show, the oldest day first (so the
@@ -139,9 +148,9 @@ export function ValueNotice({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const lines = linesOf(entries, end);
   // An outdated account counts at an earlier day's value: what that day rests on counts too.
   const days = new Set([end, ...outdated.map((o) => o.as_of)]);
+  const lines = linesOf(entries, days);
   const checked = entries.filter((e) => e.kind === "currency_checked" && days.has(e.last));
   if (lines.length === 0 && checked.length === 0 && without.length === 0 && outdated.length === 0)
     return null;
