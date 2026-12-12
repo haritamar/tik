@@ -5,11 +5,12 @@ Postgres, where the read-only transactions are the server's own."""
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Connection, Engine, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
@@ -156,6 +157,8 @@ def test_sql_prints_the_rows_under_a_header(db_url: str, allowlisted: None) -> N
         " DEALLOCATE ALL",
         "DISCARD ALL",
         "LOAD 'x'",
+        "DO E'BEGIN EXECUTE ''PREPARE p AS SELECT 1''\\073 END'",
+        "COPY users TO STDOUT",
         "-- a note\n/* and another */ ( PREPARE p AS SELECT 1",
         "/* /* */ */ PREPARE p AS SELECT 1",
         "/* a /* b */ /* c /* d */ */ */ -- e\n /**/ PREPARE p AS SELECT 1",
@@ -318,6 +321,42 @@ def test_postgres_transactions_are_read_only_in_the_server(db_url: str) -> None:
         writer.dispose()
     finally:
         engine.dispose()
+
+
+def test_the_drivers_own_connection_error_prints_the_fixed_sentence(
+    db_url: str, allowlisted: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(connection: Connection, *_: object) -> int:
+        raise connection.dialect.loaded_dbapi.OperationalError("to secret-host failed")
+
+    monkeypatch.setattr(hosted_read, "_execute", fail)
+    assert run(["sql", "SELECT 1"]) == (1, [hosted_read.CONNECT_FAILED])
+
+
+@pytest.mark.postgres_only
+def test_a_session_the_server_timed_out_prints_the_fixed_sentence(
+    db_url: str, allowlisted: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def idle(connection: Connection, *_: object) -> int:
+        connection.execute(text("SET LOCAL idle_in_transaction_session_timeout = 50"))
+        time.sleep(1)  # the server ends the session; the caller's rollback finds out
+        return 0
+
+    monkeypatch.setattr(hosted_read, "_execute", idle)
+    assert run(["sql", "SELECT 1"]) == (1, [hosted_read.CONNECT_FAILED])
+
+
+@pytest.mark.postgres_only
+def test_another_database_error_is_not_called_a_connection_failure(
+    db_url: str, allowlisted: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(connection: Connection, *_: object) -> int:
+        connection.execute(text("SELECT 1 / 0"))
+        return 0
+
+    monkeypatch.setattr(hosted_read, "_execute", fail)
+    with pytest.raises(DBAPIError, match="division by zero"):
+        run(["sql", "SELECT 1"])
 
 
 @pytest.mark.postgres_only

@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from sqlalchemy import Connection, Engine, select
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from tik.config import REPO_ROOT, get_settings
 from tik.db.models import User
@@ -93,7 +93,10 @@ def refusal(engine: Engine, allowed: frozenset[str]) -> str | None:
 
 # Statements whose effect outlives the transaction's rollback, on a server connection that
 # Neon's pooler (PgBouncer in transaction mode, which resets nothing) then gives to the app.
-SESSION_STATEMENTS = frozenset({"prepare", "deallocate", "discard", "load"})
+# A DO block can run any of the others from a string.
+SESSION_STATEMENTS = frozenset({"prepare", "deallocate", "discard", "load", "do"})
+# psycopg refuses COPY in `execute` and leaves the connection busy, so nothing can follow it.
+REFUSED_STATEMENTS = SESSION_STATEMENTS | {"copy"}
 
 
 # Whitespace, parentheses and `--` comments (Postgres ends one at a carriage return too) before
@@ -124,14 +127,14 @@ def _without_leading_noise(sql: str) -> str:
 
 def one_statement(sql: str) -> str | None:
     """The statement without trailing semicolons, or None when the text holds more than one
-    (any `;` left, even inside a quoted string: rewrite it without one), none, or one that
-    would change the server session itself (`SESSION_STATEMENTS`)."""
+    (any `;` left, even inside a quoted string: rewrite it without one), none, or one of
+    `REFUSED_STATEMENTS`."""
     statement = sql.strip().rstrip(";").rstrip()
     if not statement or ";" in statement:
         return None
     command = _without_leading_noise(statement)
     keyword = _KEYWORD.match(command)  # ends at a comment or a quote too: `PREPARE/**/p`
-    if not command or (keyword and keyword.group().lower() in SESSION_STATEMENTS):
+    if not command or (keyword and keyword.group().lower() in REFUSED_STATEMENTS):
         return None
     return statement
 
@@ -149,7 +152,8 @@ def run_sql(engine: Engine, sql: str, out: Callable[[str], None]) -> int:
     if statement is None:
         out(
             "Give exactly one SQL statement (no ';' inside it, not even in a quoted string), "
-            "one that doesn't change the session (PREPARE, DEALLOCATE, DISCARD, LOAD)."
+            "one that doesn't change the session (PREPARE, DEALLOCATE, DISCARD, LOAD, DO) and "
+            "isn't COPY."
         )
         return 2
     try:
@@ -158,8 +162,14 @@ def run_sql(engine: Engine, sql: str, out: Callable[[str], None]) -> int:
                 return _execute(connection, statement, out)
             finally:
                 connection.rollback()
-    except (OperationalError, engine.dialect.loaded_dbapi.OperationalError):
-        # The second is the driver's own: `_execute`'s cursor isn't SQLAlchemy's.
+    except engine.dialect.loaded_dbapi.OperationalError:
+        # The driver's own: `_execute`'s cursor isn't SQLAlchemy's.
+        out(CONNECT_FAILED)
+        return 1
+    except DBAPIError as e:
+        # A session the server ended on a timeout is an InternalError in psycopg.
+        if not isinstance(e, OperationalError) and not e.connection_invalidated:
+            raise
         out(CONNECT_FAILED)
         return 1
 
