@@ -35,22 +35,27 @@ def listed_on_tase(security: Security, ticker: str | None) -> bool:
     """Whether the security's number is TASE's: a shekel security whose number the catalogs
     know (the ticker catalog or its TASE lists, or the fund catalog), or one priced by a Tel Aviv
     ticker. A foreign security held through an Israeli bank carries the bank's own number, which
-    TASE doesn't know (old#573)."""
+    TASE doesn't know (old#573) but which may equal a TASE one: in a foreign currency it takes both,
+    a number the catalogs know and a Tel Aviv ticker, the number's own where the ticker catalog has
+    one (#44)."""
     number = (security.tase_number or "").strip().lstrip("0")
-    if not is_tase_number(number, security.currency):
+    if not number.isdigit():
         return False
-    return (
+    tel_aviv = ticker is not None and ticker.endswith(".TA")
+    known = (
         number in catalog.catalog()
         or catalog.listing_kind(number) is not None
         or fund_catalog.lookup(number) is not None
-        or (ticker is not None and ticker.endswith(".TA"))
     )
+    if is_tase_number(number, security.currency):
+        return known or tel_aviv
+    return known and tel_aviv and catalog.catalog().get(number, ticker) == ticker
 
 
 def yahoo_ticker(security: Security, ticker: str | None) -> str | None:
     """`ticker` (the security's `default_ticker`: its own, a report's or one the refresh found and
-    checked, old#547) when it is a foreign security's Yahoo ticker, else None: a TASE security,
-    Funder's mark or no ticker at all."""
+    checked, old#547) when the security isn't one TASE lists (`listed_on_tase`), else None: so too
+    for Funder's mark or no ticker at all."""
     if ticker in (None, FUNDER) or not TICKER_RE.match(ticker) or listed_on_tase(security, ticker):
         return None
     return ticker
