@@ -411,7 +411,7 @@ def test_the_tase_link_is_only_for_a_number_tase_lists(
     assert by_id[bank_yahoo]["yahoo_url"] == "https://finance.yahoo.com/quote/VUSD.L/"
 
 
-def test_a_foreign_currency_number_never_links_to_tase_even_when_a_catalog_has_it(
+def test_a_foreign_currency_number_alone_never_links_to_tase_even_when_a_catalog_has_it(
     client: TestClient, catalog: dict[str, FundEntry]
 ) -> None:
     usd = add(client, "620", SecurityKind.ETF, currency="USD")
@@ -422,3 +422,41 @@ def test_a_foreign_currency_number_never_links_to_tase_even_when_a_catalog_has_i
     assert by_id[usd]["tase_url"] is None
     assert by_id[bank]["maya_url"] is None and by_id[bank]["tase_url"] is None
     assert by_id[mutual]["maya_url"] is None and by_id[mutual]["tase_url"] is None
+
+
+def test_a_foreign_currency_number_links_to_tase_when_its_ticker_is_tel_avivs_too(
+    client: TestClient, catalog: dict[str, FundEntry], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#44: a TASE security whose report gives it in dollars. A catalog's number and a `.TA` ticker
+    together make it TASE's; either alone may be the bank's own number."""
+    monkeypatch.setattr(ticker_catalog, "catalog", lambda: {"630": "AAA.TA", "631": "BBB.TA"})
+    catalog["632"] = FundEntry(number="632", kind="etf")
+    catalog["633"] = FundEntry(number="633", kind="etf")
+    catalog["634"] = FundEntry(number="634", kind="mutual_fund")
+    tickers = {
+        "0630": "AAA.TA",  # the ticker catalog's own ticker
+        "631": "CCC.TA",  # the number is another security's
+        "632": "DDD.TA",  # only the fund catalog has the number
+        "633": "VUSD.L",  # priced abroad
+        "71234570": "EEE.TA",  # no catalog has the number
+    }
+    ids = {n: add(client, n, SecurityKind.ETF, currency="USD") for n in tickers}
+    mutual = add(client, "634", SecurityKind.MUTUAL_FUND, currency="USD")
+    with database(client).sessions() as session:
+        for number, ticker in tickers.items():
+            session.get(Security, ids[number]).ticker = ticker  # type: ignore[union-attr]
+        session.get(Security, mutual).ticker = "FFF.TA"  # type: ignore[union-attr]
+        session.commit()
+    by_id = {q["security_id"]: q for q in client.get("/api/health/funds").json()}
+    for number in ("0630", "632"):
+        q = by_id[ids[number]]
+        assert q["tase_url"] == (
+            f"https://market.tase.co.il/he/market_data/security/{number.zfill(8)}/major_data"
+        ), number
+        assert q["yahoo_url"] is None, number
+    for number in ("631", "633", "71234570"):  # its ticker's Yahoo page instead
+        q = by_id[ids[number]]
+        assert q["tase_url"] is None, number
+        assert q["yahoo_url"] == f"https://finance.yahoo.com/quote/{tickers[number]}/", number
+    assert by_id[mutual]["maya_url"] == "https://maya.tase.co.il/he/funds/mutual-funds/634"
+    assert by_id[mutual]["tase_url"] is None and by_id[mutual]["yahoo_url"] is None
