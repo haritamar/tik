@@ -83,7 +83,8 @@ def build(session: Session, groups: int) -> Book:
     catalog ETF, a Funder fund, a coin, a foreign fund named by its code, one named by an FX fee
     row (alone that day, and not), one an IBKR trade names, one with a ticker set, one only a
     holdings report has (and one only an early report has), other-listing prices before and
-    after the portfolio's first day, a pending claim, and another portfolio's earlier holding."""
+    after the portfolio's first day, a pending claim and a kept one, and another portfolio's
+    earlier holding."""
     b = Book(session)
     second = b.add_account("Second")
     b._imports = {
@@ -172,6 +173,12 @@ def build(session: Session, groups: int) -> Book:
         imp = session.scalar(select(Import.id).where(Import.account_id == b.account.id))
         assert imp is not None
         session.add(SecurityClaimSource(claim_id=claim.id, import_id=imp))
+        kept = SecurityClaim(security_id=coded.id, field=ClaimField.CURRENCY, value="CHF",
+                             status=ClaimStatus.KEPT, created_at=datetime.now(UTC),
+                             answered_at=datetime.now(UTC))  # fmt: skip
+        session.add(kept)
+        session.flush()
+        session.add(SecurityClaimSource(claim_id=kept.id, import_id=imp))
     session.commit()
     return b
 
@@ -231,6 +238,7 @@ def _old_first_needed_day(session: Session, security: Security, portfolio_id: in
 def _old_list(session: Session, portfolio_id: int, ids: list[int]) -> list[dict[str, object]]:
     latest = _latest_prices(session, set(ids))
     checked = open_claims(session, portfolio_id)
+    disputed = {c.security_id for c in checked}  # `build` gives these a kept currency too
     out = []
     for security in session.scalars(select(Security).where(Security.id.in_(ids))
                                     .order_by(Security.id)):  # fmt: skip
@@ -273,7 +281,7 @@ def _old_list(session: Session, portfolio_id: int, ids: list[int]) -> list[dict[
                 "place": listing.place if listing else None},
             "checked": [{"field": c.field.value, "value": c.value} for c in checked
                         if c.security_id == security.id],
-            "overruled_currencies": [],
+            "overruled_currencies": ["CHF"] if security.id in disputed else [],
         })  # fmt: skip
     return out
 
