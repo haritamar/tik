@@ -194,18 +194,22 @@ within seconds of it, GitHub can start a single run that still sees a draft, and
   && gh run list --workflow ci --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId --jq '.[].databaseId'
 # 2. only once step 1 printed both:
 gh pr ready <number>
-# 3. the newest run on the head is a real one: its `changes` job isn't skipped
-gh run view "$(gh run list --workflow ci --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId --jq '.[].databaseId')" \
-  --json jobs --jq '.jobs[] | select(.name == "changes") | "\(.status) \(.conclusion)"'
+# 3. the head has a real run: one line per run, and in one of them `changes` isn't skipped
+for id in $(gh run list --workflow ci --commit "$(git rev-parse HEAD)" --json databaseId --jq '.[].databaseId'); do
+  gh run view "$id" --json jobs --jq '.jobs[] | select(.name == "changes") | "\(.status) \(.conclusion)"'
+done
 ```
 
-A run normally appears within seconds, so look once, with no polling loop. If step 1 prints
-less, look once more on the next turn. Without "head is pushed", never mark the PR ready; when only
-the run's id is still missing, go on to step 2: step 3 catches a missing real run. (A PR that conflicts with `main` starts no runs at all: rebase it first, step 6.)
+A run normally appears within seconds, so look once, with no polling loop. If step 1 doesn't print
+both, look once more on the next turn. If "head is pushed" is still missing, don't mark the PR
+ready: find out why first. If only the run's id is missing after that second look, go on to step 2:
+step 3 catches a missing real run. (A PR that conflicts with `main` starts no runs at all: rebase
+it first, step 6.)
 
-Step 3 prints `queued`, `in_progress` or `completed success` for a real run. If it prints
-`completed skipped` (only the draft run is there) or nothing, look once more on the next turn; if
-that is still so, push an empty commit (`git commit --allow-empty -m "CI: run on the ready PR"`) to
+In step 3, a line other than `completed skipped` (`queued`, `in_progress`, `completed success`) is
+a real run. If every line is `completed skipped` (only draft runs are there) or nothing is printed,
+look once more on the next turn; if that is still so, push an empty commit
+(`git commit --allow-empty -m "CI: run on the ready PR"`) to
 start a real run, look again, and queue the merge again if it was queued. An empty commit is the
 only change allowed after the review without showing it to the reviewer.
 
