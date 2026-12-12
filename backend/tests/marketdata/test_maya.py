@@ -140,15 +140,26 @@ def test_parse_fails_loudly(data: bytes, message: str) -> None:
 # --- checks against what's stored and the commit ------------------------------------------------
 
 
-def test_unknown_fund_and_wrong_currency(session: Session) -> None:
-    with pytest.raises(UnknownFund, match="no security with number 7654321"):
+def test_an_unknown_fund_and_a_foreign_security_with_its_number(
+    session: Session, settings: Settings
+) -> None:
+    with pytest.raises(UnknownFund, match="no security with number 7654321") as unknown:
         maya.preview(session, FILE, oid(session))
+    # A dollar security's number is its broker's own: equal to the fund's, it isn't the fund.
     dollars = security(tase_number="0" + ms.MAYA_FUND, currency="USD", name="Dollar fund")
     session.add(dollars)
-    session.flush()  # a leading zero in the DB still matches the number
+    session.flush()
     holding(session, dollars, date(2024, 1, 1), None)
-    with pytest.raises(MayaError, match="Dollar fund is in USD"):
+    with pytest.raises(UnknownFund) as foreign:
         maya.preview(session, FILE, oid(session))
+    assert str(foreign.value) == str(unknown.value)
+    assert (foreign.value.reason, foreign.value.params) == ("unknown_fund", {})
+    with pytest.raises(UnknownFund):
+        maya.commit(session, settings, FILE, oid(session))
+    assert maya_rows(session, dollars) == {}
+    for currency in ("ILS", None):  # a leading zero in the DB still matches the number
+        dollars.currency = currency
+        assert maya.preview(session, FILE, oid(session)).security_id == dollars.id
 
 
 def test_commit_stores_the_days_and_keeps_the_file(session: Session, settings: Settings) -> None:

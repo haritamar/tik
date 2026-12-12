@@ -19,12 +19,13 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import certifi
-from sqlalchemy import Select, delete, func, select
+from sqlalchemy import Select, delete, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tik.config import task_job
 from tik.db.enums import (
+    FeeSource,
     FetchStatus,
     FxSource,
     ImportStatus,
@@ -39,11 +40,13 @@ from tik.db.models import (
     Account,
     Cpi,
     FundExposure,
+    FundFee,
     FxRate,
     HoldingsSnapshot,
     Import,
     MarketdataFetch,
     Price,
+    PriceFile,
     Security,
     SecuritySplit,
     Transaction,
@@ -527,15 +530,25 @@ def funder_number(session: Session, security: Security) -> str | None:
 
 
 def drop_other_funds_rows(session: Session, report: RefreshReport) -> None:
-    """Drop what Funder's page gave (prices and exposure) to a security whose number isn't TASE's:
-    a broker's own number for a foreign security can equal an Israeli fund's, so the rows are that
-    fund's. `funder_number` never asks for one, but rows stay from before that rule (old#567), or
-    from before the security's currency was known. Only when a report or a person says the
-    currency: one tik assumed may prove wrong, and Funder serves only about a year, so the rows
-    of a fund that turns out to be Israeli couldn't be fetched again. Doesn't commit."""
-    funder_prices = select(Price.security_id).where(Price.source == PriceSource.FUNDER)
-    ids = set(session.scalars(funder_prices.distinct()))
-    ids |= set(session.scalars(select(FundExposure.security_id).distinct()))
+    """Drop what Funder's page (prices and exposure) or a Maya file (prices and fees) gave to a
+    security whose number isn't TASE's: a broker's own number for a foreign security can equal an
+    Israeli fund's, so the rows are that fund's. Neither source is matched to one now
+    (`funder_number`, `maya.is_fund`), but rows stay from before that rule (old#567), or from
+    before the security's currency was known. A Maya file's record (`price_files`) goes too, or a
+    rebuild would store its rows again; the raw file is kept. Only when a report or a person says
+    the currency: one tik assumed may prove wrong, and Funder serves only about a year, so the
+    rows of a fund that turns out to be Israeli couldn't be fetched again. Doesn't commit."""
+    sources = (PriceSource.FUNDER, PriceSource.MAYA_FILE)
+    # Each table's rows that came from either source (`FundExposure` is only Funder's).
+    theirs = (
+        (Price, Price.security_id, Price.source.in_(sources)),
+        (FundExposure, FundExposure.security_id, true()),
+        (FundFee, FundFee.security_id, FundFee.source == FeeSource.MAYA_FILE),
+        (PriceFile, PriceFile.security_id, true()),
+    )
+    ids: set[int] = set()
+    for _, security_id, which in theirs:
+        ids |= set(session.scalars(select(security_id).where(which).distinct()))
     for security in session.scalars(
         select(Security).where(Security.id.in_(ids)).order_by(Security.id)
     ).all():
@@ -543,11 +556,10 @@ def drop_other_funds_rows(session: Session, report: RefreshReport) -> None:
             continue
         if security.currency_source is None:
             continue
-        session.execute(delete(Price).where(
-            Price.security_id == security.id, Price.source == PriceSource.FUNDER))  # fmt: skip
-        session.execute(delete(FundExposure).where(FundExposure.security_id == security.id))
+        for table, security_id, which in theirs:
+            session.execute(delete(table).where(security_id == security.id, which))
         reclassify(session, security)  # those prices may have made it a mutual fund
-        report.about(security, Note("other_fund_dropped", "removed Funder's prices and figures: "
+        report.about(security, Note("other_fund_dropped", "removed stored prices and figures: "
                                     "they were another fund's, with the same number"))  # fmt: skip
 
 
