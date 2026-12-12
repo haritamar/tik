@@ -10,7 +10,11 @@ The user uploads several files at once. Each file goes through these steps, and 
 4. **Assign account.**
    1. external\_account\_no present → look up an account with that number. None → offer to create one (portfolio, name, kind).
    2. No number (Spark, Kraken) → run `account_match` (below) and show a suggestion to confirm. No confident match → pick from a list or create an account.
-5. **Period.** From the header when present. Otherwise suggest: if all dates fall in one year, Jan 1 to Dec 31 of that year (or to today for the current year). Otherwise, the first and last dates in the file. The user can edit it.
+5. **Period.** From the header when present. Otherwise tik suggests one (`suggest_period`), which follows the file and the account and never reaches further: confirming a period says the file is the complete record of all of it, so a longer guess would remove saved rows the file doesn't have and hide a missing report. A longer export window is for the user to type in. The rule (decided 12/12/2026, #62, instead of the whole calendar year):
+   - **End:** the upload day (in Israel) when the file's last row is at most 7 days before it, as an export usually runs to the day it was made; otherwise the last row's date.
+   - **Start:** the day after the account's latest committed transactions period (corrections aside, as in coverage), when that day comes before the file's first row and at most 31 days before it (the limit quiet periods use); otherwise the first row's date.
+   - Until the user confirms or edits it, the suggestion is made again when the file gets its account and when another file of the account is saved. A file staged again because tik now reads it differently keeps its first period.
+   - The period step says how the dates were chosen (`period_basis`: `rows`, first to last transaction; `upload`, to the upload day; `continues`, from the previous report, whichever way it ends) and asks to check them against the dates chosen in the export. The preview after it shows what would be removed.
 6. **Map actions.** If there are UNKNOWN rows, show the distinct raw\_action + raw\_description values and ask for a type. Save to `action_mappings` and re-parse.
 7. **Diff and approve.** See window replacement below. Show added, removed and changed rows plus the completeness check results. Write only after approval, in one transaction, after backing up the DB.
 

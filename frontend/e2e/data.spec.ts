@@ -94,10 +94,10 @@ test("a Spark file: create its account, confirm the period, answer, save", async
   await card.getByLabel(s.import.accountKind).selectOption("hishtalmut");
   await card.getByRole("button", { name: s.import.createAccount }).click();
 
-  // Its period is suggested from the rows' dates: confirm it.
-  await expect(card.getByText(s.import.periodSuggested)).toBeVisible();
+  // Its period is suggested from its first row to its last: confirm it.
+  await expect(card.getByText(s.import.periodSuggested_rows)).toBeVisible();
   await card.getByRole("button", { name: s.import.confirmPeriod }).click();
-  await expect(card.getByText("01/01/2025–31/12/2025")).toBeVisible();
+  await expect(card.getByText("02/01/2025–01/04/2025")).toBeVisible();
 
   const question = page.getByRole("article", { name: s.action.kind });
   await question.getByLabel(s.action.typeLabel).selectOption("FEE_OTHER");

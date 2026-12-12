@@ -322,7 +322,7 @@ def test_manual_start_after_the_holdings_date_rolls_forward(svc: ImportService) 
 def test_opening_cash_at_a_later_start(svc: ImportService) -> None:
     remap = [("שונות מזומן בשח", "התאמה", TransactionType.FEE_OTHER)]
     spark = load(svc, "s.xlsx", ms.spark_transactions_xlsx(), kind=AccountKind.HISHTALMUT,
-                 mappings=remap)  # fmt: skip
+                 mappings=remap, period=(date(2025, 1, 1), JUNE_30))  # fmt: skip
     load(svc, "sh.xlsx", ms.spark_holdings_xlsx(), account=spark, as_of=JUNE_30)
     spark.manual_start_date = date(2025, 2, 1)
     kraken = load(svc, "k.zip", ms.kraken_zip())

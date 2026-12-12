@@ -298,6 +298,7 @@ def import_out(
         period_from=imp.period_from,
         period_to=imp.period_to,
         period_source=summary.get("period_source"),
+        period_basis=summary.get("period_basis"),
         as_of=imp.as_of,
         as_of_source=summary.get("as_of_source"),
         rows=summary.get("rows"),

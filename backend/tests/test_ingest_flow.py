@@ -9,7 +9,7 @@ import threading
 import zipfile
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal as D
 
 import pytest
@@ -40,6 +40,7 @@ from tik.db.models import (
 from tik.db.seed import sync_seed_mappings
 from tik.db.session import open_database
 from tik.importers.base import ReportFile, SecurityRef
+from tik.importers.manual import CORRECTION_VERSION
 from tik.ingest.staging import (
     AlreadyImportedError,
     AlreadyWaitingError,
@@ -636,15 +637,115 @@ def test_backups_rotate(session: Session, settings: Settings, portfolio: Portfol
     assert len(list(settings.backups_dir.glob("tik-*.db"))) == 30
 
 
-def test_suggest_period() -> None:
-    def tx(day: date) -> object:
-        return dataclasses.make_dataclass("T", ["value_date"])(day)
+@pytest.mark.parametrize(
+    ("first", "last", "covered_to", "expected"),
+    [
+        # Rows in one year: no whole-year guess, for a past year or the current one.
+        (date(2025, 3, 1), date(2025, 5, 4), None, (date(2025, 3, 1), date(2025, 5, 4), "rows")),
+        (date(2026, 3, 1), date(2026, 5, 4), None, (date(2026, 3, 1), date(2026, 5, 4), "rows")),
+        # Two years.
+        (date(2024, 12, 1), date(2025, 2, 1), None, (date(2024, 12, 1), date(2025, 2, 1), "rows")),
+        # The last row 7 days before the upload, 8 days, the same day, and after it (settling).
+        (date(2026, 8, 3), date(2026, 10, 25), None, (date(2026, 8, 3), TODAY, "upload")),
+        (date(2026, 8, 3), date(2026, 10, 24), None,
+         (date(2026, 8, 3), date(2026, 10, 24), "rows")),
+        (date(2026, 8, 3), TODAY, None, (date(2026, 8, 3), TODAY, "rows")),
+        (date(2026, 8, 3), date(2026, 11, 3), None, (date(2026, 8, 3), date(2026, 11, 3), "rows")),
+        # The account is covered to 31/01: the next day is 31 days before the first row, 32 days,
+        # the day before it, the first row's own day, and after it (the files overlap).
+        (date(2025, 3, 4), date(2025, 5, 4), date(2025, 1, 31),
+         (date(2025, 2, 1), date(2025, 5, 4), "continues")),
+        (date(2025, 3, 5), date(2025, 5, 4), date(2025, 1, 31),
+         (date(2025, 3, 5), date(2025, 5, 4), "rows")),
+        (date(2025, 2, 2), date(2025, 5, 4), date(2025, 1, 31),
+         (date(2025, 2, 1), date(2025, 5, 4), "continues")),
+        (date(2025, 2, 1), date(2025, 5, 4), date(2025, 1, 31),
+         (date(2025, 2, 1), date(2025, 5, 4), "rows")),
+        (date(2025, 1, 9), date(2025, 5, 4), date(2025, 1, 31),
+         (date(2025, 1, 9), date(2025, 5, 4), "rows")),
+        # Both: it continues, and runs to the upload day.
+        (date(2026, 8, 3), date(2026, 10, 30), date(2026, 7, 31),
+         (date(2026, 8, 1), TODAY, "continues")),
+    ],
+)  # fmt: skip
+def test_suggest_period(
+    first: date, last: date, covered_to: date | None, expected: tuple[date, date, str]
+) -> None:
+    assert suggest_period(first, last, TODAY, covered_to) == expected
 
-    assert suggest_period([], TODAY) is None
-    assert suggest_period([tx(date(2025, 3, 1))], TODAY) == YEAR_2025  # type: ignore[list-item]
-    assert suggest_period([tx(date(2026, 3, 1))], TODAY) == (date(2026, 1, 1), TODAY)  # type: ignore[list-item]
-    two_years = [tx(date(2024, 12, 1)), tx(date(2025, 2, 1))]
-    assert suggest_period(two_years, TODAY) == (date(2024, 12, 1), date(2025, 2, 1))  # type: ignore[arg-type]
+
+def suggestion(imp: Import) -> tuple[date | None, date | None, str | None, str | None]:
+    summary = imp.summary_json or {}
+    return imp.period_from, imp.period_to, summary["period_source"], summary.get("period_basis")
+
+
+def test_a_suggested_period_follows_the_account(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """The account is known only after staging, and another of its files may be saved later: the
+    suggestion is made again each time, until the user sets the period."""
+    svc = service(session, settings, portfolio)
+    txs = ms.SPARK_TXS
+    account_id = commit_new_spark(
+        svc, spark(txs[:3], "a.xlsx"), "Fund", (date(2025, 1, 1), date(2025, 2, 10))
+    )
+    imp = svc.stage(spark(txs[3:5], "b.xlsx"))  # Feb 28 .. Mar 1
+    by_rows = (date(2025, 2, 28), date(2025, 3, 1), "suggested", "rows")
+    assert suggestion(imp) == by_rows
+    empty = svc.create_account(imp.id, "New", AccountKind.HISHTALMUT)
+    assert suggestion(imp) == by_rows  # that account has nothing to continue
+    svc.update(imp.id, account_id=account_id)
+    continues = (date(2025, 2, 11), date(2025, 3, 1), "suggested", "continues")
+    assert suggestion(imp) == continues
+    svc.update(imp.id, account_id=empty.id)
+    assert suggestion(imp) == by_rows
+    svc.update(imp.id, account_id=account_id)
+
+    # Two more wait: one whose period the user set, one still a suggestion. Saving the first
+    # file changes only the suggestion (and marks its preview due).
+    later = svc.stage(spark(txs[5:], "c.xlsx"))  # Mar 15 .. Apr 1
+    mine = svc.stage(spark(txs[6:], "d.xlsx"))  # Apr 1
+    svc.update(later.id, account_id=account_id)
+    chosen = (date(2025, 3, 20), date(2025, 4, 30))
+    svc.update(mine.id, account_id=account_id, period=chosen)
+    assert suggestion(later) == (date(2025, 3, 15), date(2025, 4, 1), "suggested", "rows")
+    assert suggestion(mine) == (*chosen, "user", None)
+    svc.commit(imp.id)
+    assert suggestion(later) == (date(2025, 3, 2), date(2025, 4, 1), "suggested", "continues")
+    assert later.preview_due is not None
+    assert suggestion(mine) == (*chosen, "user", None)
+    # The saved rows before it stay, and the coverage is one stretch.
+    preview = svc.commit(later.id)
+    assert preview.diff is not None and not preview.diff.removed
+    assert count(session, account_id) == len(txs)
+
+
+def test_the_suggested_end_is_the_files_own_upload_day(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """A file answered days after its upload still runs to the upload day, in Israel."""
+    svc = ImportService(session, settings, portfolio.id)
+    imp = svc.stage(spark(ms.SPARK_TXS))  # its last row: Apr 1
+    imp.imported_at = datetime(2025, 4, 2, 22, 30, tzinfo=UTC)  # 01:30 on Apr 3 in Israel
+    svc.create_account(imp.id, "Fund", AccountKind.HISHTALMUT)
+    assert suggestion(imp) == (date(2025, 1, 2), date(2025, 4, 3), "suggested", "upload")
+
+
+def test_corrections_cover_nothing_for_a_suggested_period(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    svc = service(session, settings, portfolio)
+    account_id = commit_new_spark(
+        svc, spark(ms.SPARK_TXS[:2], "a.xlsx"), "Fund", (date(2024, 12, 1), date(2025, 1, 5))
+    )
+    done = session.scalars(select(Import).where(Import.account_id == account_id)).one()
+    imp = svc.stage(spark(ms.SPARK_TXS[2:4], "b.xlsx"))  # Jan 31 ..
+    svc.update(imp.id, account_id=account_id)
+    assert suggestion(imp)[0] == date(2025, 1, 6)
+    done.parser_version = CORRECTION_VERSION
+    session.flush()
+    svc.update(imp.id, account_id=account_id)
+    assert suggestion(imp)[0] == date(2025, 1, 31)
 
 
 def test_account_for_number_less_file_with_no_candidates(

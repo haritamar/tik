@@ -190,6 +190,13 @@ function AccountStep({ imp, accounts }: { imp: Import; accounts: Map<number, Acc
   );
 }
 
+// How tik chose the period it suggests; `null`: the server didn't say.
+const SUGGESTED = {
+  rows: "data.import.periodSuggested_rows",
+  upload: "data.import.periodSuggested_upload",
+  continues: "data.import.periodSuggested_continues",
+} as const;
+
 function DatesStep({ imp, reason }: { imp: Import; reason: Step["reason"] }) {
   const { t } = useTranslation();
   const update = useUpdateImport(imp.id);
@@ -232,7 +239,13 @@ function DatesStep({ imp, reason }: { imp: Import; reason: Step["reason"] }) {
   return (
     <Stack gap={8}>
       <Text fz={14} c={token("muted")}>
-        {reason === "confirm" ? t("data.import.periodSuggested") : t("data.import.periodMissing")}
+        {reason !== "confirm"
+          ? t("data.import.periodMissing")
+          : t(
+              imp.period_basis === null
+                ? "data.import.periodSuggested"
+                : SUGGESTED[imp.period_basis],
+            )}
       </Text>
       <Box style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
         <TextInput

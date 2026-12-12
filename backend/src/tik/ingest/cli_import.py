@@ -36,7 +36,13 @@ from tik.ingest.assign import (
     drop_created_account,
     needs_kind,
 )
-from tik.ingest.staging import AlreadyImportedError, ImportError_, ImportService, Preview
+from tik.ingest.staging import (
+    AlreadyImportedError,
+    ImportError_,
+    ImportService,
+    PeriodBasis,
+    Preview,
+)
 from tik.reconcile.followups import account_label, ask_followups
 
 Ask = Callable[[str], str]
@@ -280,6 +286,13 @@ def _assign_account(
         service.update(imp_id, account_id=by_number[0].id)
 
 
+PERIOD_BASES: dict[str | None, str] = {
+    PeriodBasis.ROWS: ": this is its first transaction to its last",
+    PeriodBasis.UPLOAD: ": this is its first transaction to the day it was added",
+    PeriodBasis.CONTINUES: ": this continues from the account's previous report",
+}
+
+
 def _set_dates(
     service: ImportService,
     imp_id: int,
@@ -296,8 +309,12 @@ def _set_dates(
         if preview.period is None:
             raise Stop("the file has no rows and no period")
         imp = service._import(imp_id)
-        source = (imp.summary_json or {}).get("period_source")
+        summary = imp.summary_json or {}
+        source = summary.get("period_source")
         out(f"period: {preview.period[0]:%d/%m/%Y} - {preview.period[1]:%d/%m/%Y} ({source})")
+        if source == "suggested":
+            how = PERIOD_BASES.get(summary.get("period_basis"), "")
+            out(f"  the file doesn't state it{how}; check it against the dates you exported")
         if source == "suggested" and not options.assume_yes:
             answer = ask("Enter to accept, or 'DD/MM/YYYY DD/MM/YYYY': ").strip()
             if answer:

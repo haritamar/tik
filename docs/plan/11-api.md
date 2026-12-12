@@ -42,7 +42,7 @@ REST under `/api`, JSON only. Every route that touches portfolio data takes the 
 - **Stale imports.** Imports staged over 7 days ago (counted from when they became ready, old#502; a file still queued or being read is never discarded, and a failed one goes 7 days after it failed) are discarded on the user's next upload, except an import held for an answer (UNKNOWN actions, see Held files under User interface): it stays until the user answers or discards it on the Data page, which also says that discarding removes an account made only for that file.
 - **Accounts made for a file.** An account made for a file goes when the file is discarded or moved to another account, unless something else refers to it (another file, a derived arrival, a quiet period).
 - **Errors.** A period on a holdings file, or a holdings date on a transactions file, is refused (`not_for_this_report`). Mapping an action to UNKNOWN is refused too.
-- **Confirming suggestions.** A `"suggested"` period and a `"file"` holdings date aren't blockers: the UI asks the portfolio to confirm them, as the CLI does.
+- **Confirming suggestions.** A `"suggested"` period and a `"file"` holdings date aren't blockers: the UI asks the portfolio to confirm them, as the CLI does. `period_basis` says how a suggested period was chosen (docs/plan/06, step 5, "Period").
 - **Follow-up questions** after a commit (quiet periods, arrivals of transfers) come with Data Health in 8c.
 
 **Decided (Phase 8c, analytics and data health):**

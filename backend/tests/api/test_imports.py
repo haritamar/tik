@@ -138,6 +138,9 @@ def test_settle_what_tik_cannot_know(client: TestClient) -> None:
     spark = staged(upload(client, "spark_transactions.xlsx")["spark_transactions.xlsx"])
     preview = spark["preview"]
     assert spark["account_id"] is None and spark["period_source"] == "suggested"
+    assert (spark["period_from"], spark["period_to"], spark["period_basis"]) == (
+        "2025-01-02", "2025-04-01", "rows",
+    )  # fmt: skip
     question = preview["account_question"]
     assert question == {"decision": "create", "suggested_account_id": None, "candidates": [],
                         "needs_kind": True, "default_name": "Spark"}  # fmt: skip
@@ -154,6 +157,7 @@ def test_settle_what_tik_cannot_know(client: TestClient) -> None:
     }
     settled = client.patch(url, json=body).json()
     assert settled["preview"]["blockers"] == [] and settled["period_source"] == "user"
+    assert settled["period_basis"] is None
     account = next(
         a for a in client.get("/api/accounts").json() if a["id"] == settled["account_id"]
     )

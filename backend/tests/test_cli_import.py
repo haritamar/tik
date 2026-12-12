@@ -94,7 +94,8 @@ def test_interactive_spark_with_mapping_and_period(files: dict[str, Path]) -> No
         == 1
     )
     assert any("What kind of Spark account" in q and "IRA" in q for q in ask.questions)
-    assert any("period: 01/01/2025 - 31/12/2025 (suggested)" in line for line in out)
+    assert any("period: 02/01/2025 - 01/04/2025 (suggested)" in line for line in out)
+    assert any("first transaction to its last; check it against" in line for line in out)
     assert counts() == (1, 1, len(ms.SPARK_TXS))
     db = open_database(get_settings())
     with db.sessions() as session:

@@ -10460,6 +10460,23 @@
             "title": "Period Source",
             "description": "\"file\", \"suggested\" or \"user\""
           },
+          "period_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "rows",
+                  "upload",
+                  "continues"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Basis",
+            "description": "how a suggested period was chosen: from the first row to the last, to the upload day, or from the day after the account's previous report (null: not said)"
+          },
           "as_of": {
             "anyOf": [
               {
@@ -10545,6 +10562,7 @@
           "period_from",
           "period_to",
           "period_source",
+          "period_basis",
           "as_of",
           "as_of_source",
           "rows",

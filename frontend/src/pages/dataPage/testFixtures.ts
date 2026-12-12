@@ -33,6 +33,7 @@ export function staged(over: Partial<Import> = {}, preview: Partial<Preview> = {
     period_from: "2026-01-01",
     period_to: "2026-03-31",
     period_source: "file",
+    period_basis: null,
     as_of: null,
     as_of_source: null,
     rows: 13,
