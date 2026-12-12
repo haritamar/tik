@@ -73,7 +73,7 @@ class Outdated:
     reason: Note
     # Counted up to the end, but without a holdings report that doesn't fit its other data.
     without_report: bool
-    # The approximate prices and rates its value on `as_of` was made of.
+    # The approximate prices and rates `value` was made of: that day's, and the later moves'.
     rests_on: frozenset[ApproximateKey] = frozenset()
 
 
@@ -603,11 +603,10 @@ def outdated(d: AccountData, market: Market, end: date, currency: str) -> Outdat
     without_report = not cut and any(day <= end for day in d.ignored)
     if not cut and not without_report:
         return None
-    found = since(d, market, end, currency)
+    with market.recorded_apart() as rests_on:
+        found = since(d, market, end, currency)
     if found.emptied:
         return None
-    with market.recorded_apart() as rests_on:
-        holdings_at(d, market, last, currency)
     return Outdated(
         d.account.id, last, found.value(end), d.reason, without_report, frozenset(rests_on)
     )

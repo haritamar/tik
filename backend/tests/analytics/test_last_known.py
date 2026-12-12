@@ -316,6 +316,28 @@ def test_an_old_price_rate_and_checked_currency_also_used_later_are_in_the_value
     assert not any(v.in_value for v in market.approximate_values(end))
 
 
+def test_an_old_price_only_the_money_moved_since_rests_on_is_in_the_value(
+    session: Session,
+) -> None:
+    """Bank is counted at its value of 02/03 and 100 W came in on 10/04, at W's price of 05/01:
+    the total rests on that price, though Bank didn't hold W on the day it is counted at."""
+    end = OLD_ENDS[1]
+    book = Book(session)
+    x = book.security("1100001", {date(2025, 3, 2): D(100)})
+    y = book.security("1100002", {})
+    w = book.security("1100003", {date(2025, 1, 5): D(50)})
+    book.add(book.account, x, date(2025, 3, 2), TransactionType.BUY, "10", "-1000")
+    book.add(book.account, y, date(2025, 3, 3), TransactionType.SECURITY_TRANSFER_IN, "1", "0")
+    book.add(book.account, w, date(2025, 4, 10), TransactionType.SECURITY_TRANSFER_IN, "100", "0")
+    market = Market(session, book.portfolio.id)
+    report = portfolio_report(session, market, book.portfolio, end, "ILS", View.NET)
+    assert report.total is not None and report.total.value == D("6000.00")
+    stale = report.lines[0].outdated
+    assert stale is not None and stale.as_of == date(2025, 3, 2)
+    found = [(v.kind, v.security_id, v.in_value) for v in report.last_known]
+    assert found == [("last_price", w.id, True)]
+
+
 def test_what_another_account_used_on_the_outdated_accounts_day_is_not_in_the_value(
     session: Session,
 ) -> None:
