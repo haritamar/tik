@@ -3,18 +3,22 @@ when it equals a number in the TASE catalogs (old#567): no catalog kind, fee lis
 
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
+
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.fund_metadata import FundFacts
-from tik.db.enums import PriceUnit, SecurityKind
-from tik.db.models import Security
+from tik.db.enums import CurrencySource, PriceSource, PriceUnit, SecurityKind
+from tik.db.models import FundExposure, Price, Security
 from tik.ingest.staging import _default_kind
 from tik.marketdata import fee_listings, fund_catalog
 from tik.marketdata.edit import set_ticker
 from tik.marketdata.kinds import derived_kind, reclassify
 from tik.marketdata.prices import PriceError, ticker_for
-from tik.marketdata.refresh import funder_number
+from tik.marketdata.refresh import RefreshReport, funder_number, refresh
 from tik.marketdata.tase import is_tase_number, tase_number
 from tik.marketdata.yahoo_ter import fee_ticker, foreign_etf_ticker
 
@@ -121,3 +125,51 @@ def test_a_foreign_funds_number_gives_no_catalog_class(session: Session) -> None
     assert facts.class_entry(dollar.id) is None  # no ISIN either
     entry = facts.class_entry(shekel.id)
     assert entry is not None and entry.number == MUTUAL_NUMBER
+
+
+def test_a_refresh_drops_another_funds_funder_rows(session: Session) -> None:
+    """Rows from before old#567: Funder's page for a broker's own number is another fund's."""
+    day = date(2025, 3, 6)
+    stated, picked = CurrencySource.REPORT, CurrencySource.MANUAL
+    dollar = sec(session, "5100003", "USD", K.MUTUAL_FUND, currency_source=stated)
+    euro = sec(session, "5100004", "EUR", currency_source=picked)
+    shekel = sec(session, "5100005", "ILS", currency_source=stated)
+    unknown = sec(session, "5100006", None)  # its currency isn't known: read as TASE's
+    # A dividend paid in dollars, say: it may be an Israeli fund, whose old rows can't come back.
+    assumed = sec(session, "5100007", "USD")
+    clean = sec(session, "5100008", "USD", currency_source=stated)
+    for s in (dollar, euro, shekel, unknown, assumed):
+        session.add(Price(security_id=s.id, date=day, source=PriceSource.FUNDER,
+                          close=Decimal("101.25"), currency="ILS",
+                          unit=PriceUnit.AGOROT))  # fmt: skip
+        session.add(FundExposure(security_id=s.id, date=day, equity_exposure_pct=Decimal("40")))
+    others = (PriceSource.MANUAL, PriceSource.YFINANCE)
+    for s in (dollar, clean):
+        for source in others:  # its own prices stay
+            session.add(Price(security_id=s.id, date=day, source=source, close=Decimal("7"),
+                              currency="USD", unit=PriceUnit.MAJOR))  # fmt: skip
+    session.commit()
+
+    def offline(*_: object) -> str:
+        raise OSError("no network")
+
+    def dropped(report: RefreshReport) -> list[tuple[int | None, str]]:
+        return [(i, lv) for i, lv, n in report.results if n.code == "other_fund_dropped"]
+
+    report = refresh(session, date(2025, 3, 10), get=offline)
+    session.rollback()  # what stays is what the refresh committed
+    from_funder = {(s.id, PriceSource.FUNDER) for s in (shekel, unknown, assumed)}
+    own = {(s.id, source) for s in (dollar, clean) for source in others}
+    kept = {tuple(r) for r in session.execute(select(Price.security_id, Price.source))}
+    assert kept == from_funder | own
+    exposed = select(FundExposure.security_id)
+    assert set(session.scalars(exposed)) == {shekel.id, unknown.id, assumed.id}
+    assert dropped(report) == [(dollar.id, "info"), (euro.id, "info")]
+    assert dollar.kind is K.ETF  # no longer a mutual fund on another fund's prices
+
+    # Later reports state the currencies: one number was a broker's own, the other is TASE's.
+    unknown.currency, unknown.currency_source = "USD", stated
+    assumed.currency, assumed.currency_source = "ILS", stated
+    again = refresh(session, date(2025, 3, 11), get=offline)
+    assert dropped(again) == [(unknown.id, "info")]
+    assert set(session.scalars(exposed)) == {shekel.id, assumed.id}
