@@ -144,7 +144,7 @@ def pension(demo: Demo, clock: Clock, arrived: tuple[int, Parts]) -> None:
     months = quarter.month
     moves_whole = [
         (GAINS if made >= 0 else LOSSES, (opening * made).quantize(D(1), ROUND_HALF_EVEN)),
-        ("דמי ניהול שנגבו בשנה זו", D(-35 * months)),
+        ("דמי ניהול שנגבו בשנה זו", -(opening * D("0.0021") * months / 12).quantize(D(1))),
         ("עלות ביטוח לסיכוני נכות", D(-62 * months)),
     ]
     pages = pensions.phoenix_quarterly_pages(

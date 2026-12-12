@@ -8,7 +8,7 @@ A portfolio of invented data that can be shown to anyone, with meaningful number
 | --- | --- | --- |
 | Otsar Ha-Hayal | A manual history file, yearly transaction exports, holdings today | Manual history, ETFs, a mutual fund, custody fees, a sale with tax, transfers out |
 | Excellence | Transaction exports of three months, an end-of-day report today | Deposits, purchases, units that arrived from the bank, days confirmed as quiet |
-| Spark | A transaction export per calendar year, holdings | A study fund in the retirement group; **its last months' statements are missing on purpose** |
+| Spark | A transaction export per calendar year, holdings | A study fund; **its last months' statements are missing on purpose** |
 | Interactive Brokers | A Flex report per year | Shekels converted to dollars, two funds listed abroad |
 | Kraken | One ledger | Coins, rewards |
 | Phoenix and Clal pension funds | A yearly report per year that has one, the newest quarterly one (Phoenix) | An old fund that moved into the new one and was answered as closed |
