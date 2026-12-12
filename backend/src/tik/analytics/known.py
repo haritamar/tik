@@ -300,7 +300,7 @@ def _fit(
 
 # ---- Estimated prices
 
-ESTIMATED_SHARE = Decimal("0.2")  # more than this of its value estimated: said more strongly
+ESTIMATED_SHARE = Decimal("0.2")  # more than this roughly estimated: said more strongly
 
 
 def _with_estimated(d: AccountData, market: Market, end: date, currency: str) -> AccountData:
@@ -309,10 +309,11 @@ def _with_estimated(d: AccountData, market: Market, end: date, currency: str) ->
 
 
 def estimated_prices(d: AccountData, market: Market, end: date, currency: str) -> Note | None:
-    """That on some days of the account's history (from its transactions on) estimated prices
-    (between two prices, or held from a cost or a later price: old#444) make up more than a fifth of
-    its value, from the first such day to the last. Its figures still show; this says more
-    strongly than the per-price labels that they rest on estimates."""
+    """That on some days of the account's history (from its transactions on) roughly estimated
+    prices (held from a cost or a later price, or between two prices more than about a month and a
+    half apart: `Market.rough`) make up more than a fifth of its value, from the first such day to
+    the last. An estimate between two monthly statements is close enough not to count. Its figures
+    still show; this says more strongly than the per-price labels that they rest on estimates."""
     if not d.history:
         return None
     last = d.last_day(end)
@@ -339,7 +340,7 @@ SAMPLE_DAYS = 7  # how often the share is checked; the period's two ends are fou
 def _estimated_days(
     d: AccountData, market: Market, last: date, currency: str
 ) -> tuple[date, date] | None:
-    """The first and last day on which estimated prices make up more than ESTIMATED_SHARE of the
+    """The first and last day on which rough estimates make up more than ESTIMATED_SHARE of the
     account's value (holdings and cash counted gross, so a loan doesn't shrink it). Checked once
     a week (and on each stretch's first and last day), then day by day next to the first and the
     last week found: an estimate between two prices costs a logarithm, and a fund's prices can be
@@ -351,17 +352,20 @@ def _estimated_days(
             first = max(s.first, begin)
             if s.position.early is not None or first > s.last:
                 continue  # estimated from its statements: said by `estimated_history`
-            unsure = [i for i in s.position.quantities if not market.covered(i, first, s.last)]
+            unsure = [i for i in s.position.quantities if not market.never_rough(i, first, s.last)]
             if unsure:
                 parts.append((first, s.last, s.position, unsure))
 
         def over(position: Position, unsure: list[int], day: date) -> bool:
             try:
+                rough = [i for i in unsure if market.rough(i, day)]
+                if not rough:
+                    return False
                 values = {i: abs(market.value(i, q, day, currency))
                           for i, q in position.quantities.items()}  # fmt: skip
                 cash = sum((abs(market.convert(a, c, day, currency))
                             for c, a in position.cash.items()), ZERO)  # fmt: skip
-                estimated = sum((values[i] for i in unsure if market.estimated(i, day)), ZERO)
+                estimated = sum((values[i] for i in rough), ZERO)
             except MarketError:
                 return False
             whole = cash + sum(values.values(), ZERO)

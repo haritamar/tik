@@ -1031,3 +1031,29 @@ def test_fx_currencies_include_other_listings(session: Session) -> None:
 
     holding(session, security(), date(2025, 3, 31), None)  # held only in shekels
     assert "USD" in fx_currencies(session)
+
+
+@pytest.mark.parametrize("gaps", [(5, 45, 11), (10, 46, 10), (46, 5, 5), (30, 30, 60), (56, 1, 1)])
+def test_never_rough_agrees_with_every_day_looked_at(gaps: tuple[int, ...]) -> None:
+    """The shortcut finds exactly the spans without a rough day up to the last close, and after it
+    never hides one (a later trade makes the days before it a long gap)."""
+    start = date(2025, 1, 1)
+    days = [start]
+    for gap in gaps:
+        days.append(days[-1] + timedelta(days=gap))
+    closes = [PricePoint(day, PriceSource.HOLDINGS_REPORT, D(100), PriceUnit.MAJOR, "ILS")
+              for day in days]  # fmt: skip
+    trade = PricePoint(days[-1] + timedelta(days=80), PriceSource.TRANSACTION, D(120),
+                       PriceUnit.MAJOR, "ILS")  # fmt: skip
+    alone, traded = PriceTable(closes), PriceTable([*closes, trade])
+    whole = [start + timedelta(days=n) for n in range((days[-1] - start).days + 31)]
+    for i in range(0, len(whole), 4):
+        rough = {"alone": False, "traded": False}
+        for last in whole[i:]:
+            for name, table in (("alone", alone), ("traded", traded)):
+                rough[name] |= table.quote(last).rough
+                if table.never_rough(whole[i], last):
+                    assert not rough[name], (name, whole[i], last)
+                elif last <= days[-1]:
+                    assert rough[name], (name, whole[i], last)
+    assert not alone.never_rough(start - timedelta(days=1), start)
