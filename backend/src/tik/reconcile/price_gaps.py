@@ -13,7 +13,8 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.analytics.flows import AccountData
+from tik.analytics.flows import TRANSFERS, AccountData
+from tik.analytics.known import checked
 from tik.db.enums import PriceSource, SecurityKind
 from tik.db.models import Account, Price, Security
 from tik.marketdata.funder import FUNDER
@@ -34,15 +35,20 @@ class PriceGap:
     days: int  # held days whose price is estimated (`PriceQuote.estimated`) or missing
     first: date
     last: date
-    missing: int = 0  # of `days`, those with no price at all: no figure can count them
+    # Of `days`, those with no price at all (no figure can count them), the first and the last.
+    missing: int = 0
+    missing_first: date | None = None
+    missing_last: date | None = None
     # A money-market fund: its value moves slowly (it tracks the Bank of Israel rate), so the
     # file is worth adding but not urgent.
     money_market: bool = False
 
 
-def held_days(data: AccountData, today: date) -> dict[int, set[date]]:
+def held_days(data: AccountData, today: date, needed: bool = False) -> dict[int, set[date]]:
     """Per security, the days the account held it: from the day it came in (for an opening
-    position the day before, whose close values it) to the day it was last held, or today."""
+    position the day before, whose close values it) to the day it left, or today. With `needed`,
+    only the days no figure can do without its price: those that end with units of it, and those
+    of a transfer, whose units are a flow at that day's price."""
     opening = data.health.opening
     if opening is None or data.health.status == "fail":
         return {}
@@ -63,12 +69,15 @@ def held_days(data: AccountData, today: date) -> dict[int, set[date]]:
         if t.security_id is None or not t.quantity or t.value_date < opening.start:
             continue
         s = t.security_id
+        if needed and t.type in TRANSFERS and t.value_date <= end:
+            held[s].add(t.value_date)
         before = quantities.get(s, ZERO)
         quantities[s] = before + t.quantity
         if before <= ZERO < quantities[s]:
             since[s] = t.value_date
         elif before > ZERO >= quantities[s] and s in since:
-            close(s, min(t.value_date, end))
+            left = t.value_date - timedelta(days=1) if needed else t.value_date
+            close(s, min(left, end))
     for s in list(since):
         close(s, end)
     return held
@@ -107,9 +116,15 @@ def price_gaps(
     `only`, that security alone)."""
     today = today or local_today()
     held: dict[int, set[date]] = defaultdict(set)
+    needed: dict[int, set[date]] = defaultdict(set)
     for account in accounts:
-        for sid, days in held_days(AccountData.load(session, account), today).items():
+        data = checked(session, account)  # the data the figures count, also when a check fails
+        if data is None:
+            continue
+        for sid, days in held_days(data, today).items():
             held[sid] |= days
+        for sid, days in held_days(data, today, needed=True).items():
+            needed[sid] |= days
     out = []
     cuts = early_cuts(session, portfolio_id)
     for security_id, days in held.items():
@@ -119,16 +134,19 @@ def price_gaps(
         if security is None or not takes_price_file(session, security):
             continue
         table = load_table(session, security, portfolio_id, cuts)
-        wanted, missing = [], 0
+        wanted: list[date] = []
+        missing: list[date] = []
         for day in sorted(days):
             try:
                 if table.quote(day).estimated:
                     wanted.append(day)
             except PriceError:
-                wanted.append(day)
-                missing += 1
+                if day in needed[security_id]:
+                    wanted.append(day)
+                    missing.append(day)
         if wanted:
             out.append(PriceGap(security.id, security.name, security.tase_number or "",
-                                len(wanted), wanted[0], wanted[-1], missing,
+                                len(wanted), wanted[0], wanted[-1], len(missing),
+                                missing[0] if missing else None, missing[-1] if missing else None,
                                 security.kind is SecurityKind.MONEY_MARKET))  # fmt: skip
     return sorted(out, key=lambda g: (g.name, g.security_id))

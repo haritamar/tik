@@ -11401,13 +11401,27 @@
               }
             ],
             "description": "price: its ticker, or a price entered by hand; price_file: its price history from Maya (a suggestion in `/health/prices`); rate: refresh the market data; statement: a monthly statement that shows it; null when tik can't tell"
+          },
+          "restores_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restores From",
+            "description": "the day the account's history would start from with a price for the security, when that alone cuts it"
           }
         },
         "type": "object",
         "required": [
           "account_id",
           "note",
-          "fix"
+          "fix",
+          "restores_from"
         ],
         "title": "MissingOut",
         "description": "Something the figures can't count an account's days without, and what would bring it."
@@ -12422,6 +12436,30 @@
             "title": "Missing",
             "description": "of `days`, those with no price at all"
           },
+          "missing_first": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing First"
+          },
+          "missing_last": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Last"
+          },
           "cuts": {
             "items": {
               "$ref": "#/components/schemas/HistoryCutOut"
@@ -12448,6 +12486,8 @@
           "range_end",
           "maya_url",
           "missing",
+          "missing_first",
+          "missing_last",
           "cuts",
           "money_market"
         ],

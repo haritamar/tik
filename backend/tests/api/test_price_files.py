@@ -226,7 +226,8 @@ def check_data_health(client: TestClient) -> None:
                    "range_start": "2024-01-09", "range_end": "2024-03-27",
                    "maya_url": maya.maya_history_url(ms.MAYA_FUND, date(2024, 1, 9),
                                                      date(2024, 3, 27)),
-                   "money_market": False, "missing": 0, "cuts": []}  # fmt: skip
+                   "money_market": False, "missing": 0, "missing_first": None,
+                   "missing_last": None, "cuts": []}  # fmt: skip
     days = [date.fromordinal(date(2024, 1, 9).toordinal() + i) for i in range(75)]
     data = ms.maya_prices_csv(prices={d: D("10100") + i for i, d in enumerate(days)})
     key = upload(client, data)["prices"]["key"]

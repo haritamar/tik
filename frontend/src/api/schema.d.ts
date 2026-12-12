@@ -4056,6 +4056,11 @@ export interface components {
       note: components["schemas"]["NoteOut"];
       /** @description price: its ticker, or a price entered by hand; price_file: its price history from Maya (a suggestion in `/health/prices`); rate: refresh the market data; statement: a monthly statement that shows it; null when tik can't tell */
       fix: components["schemas"]["Fix"] | null;
+      /**
+       * Restores From
+       * @description the day the account's history would start from with a price for the security, when that alone cuts it
+       */
+      restores_from: string | null;
     };
     /** MyFeedbackOut */
     MyFeedbackOut: {
@@ -4520,6 +4525,10 @@ export interface components {
        * @description of `days`, those with no price at all
        */
       missing: number;
+      /** Missing First */
+      missing_first: string | null;
+      /** Missing Last */
+      missing_last: string | null;
       /**
        * Cuts
        * @description the accounts whose history it cuts, which the file would bring back

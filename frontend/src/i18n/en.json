@@ -143,6 +143,7 @@
         "price_file": "To bring the days back, add the fund's price history from Maya, under “Better prices” below.",
         "rate": "To bring the days back, refresh the market data below: the exchange rates are fetched with it.",
         "statement": "To bring the days back, add a monthly statement from that time that shows what is missing.",
+        "adminRate": "To bring the days back, an exchange rate from that time is needed. Market data is shared by everyone, so only the administrator can refresh it.",
         "admin": "To bring the days back, the security needs a price from that time. Prices are shared by everyone, so only the administrator can add one."
       }
     },
@@ -1925,7 +1926,7 @@
     "currency_conflict": "This report states <security>{{security_name}}</security> in {{reported}}, while an earlier report stated {{stored}}. That can happen when a security trades on two exchanges, and you may hold a different listing than the one the earlier report covered. Check which listing this report is for.",
     "account_incomplete": "{{account}}: its data isn't complete. See Data for what's missing.",
     "history_from": "Its history counts from {{date}}, because something it held before then can't be valued.",
-    "history_from_price": "Its history counts from {{date}}, because <security>{{security_name}}</security>, which it held before then, has no price at all, nor a price it was bought at.",
+    "history_from_price": "Its history counts from {{date}}, because <security>{{security_name}}</security>, which it held before then, has no price for that time, nor a price it was bought at by then.",
     "history_from_rate": "Its history counts from {{date}}, because there is no {{currency}} exchange rate before then.",
     "no_price_held": "<security>{{security_name}}</security> has no price at all on the days it was held, from {{start}} to {{end}}.",
     "estimated_prices_large": "From {{start}} to {{end}}, estimated prices make up more than a fifth of its value on some days, so its figures for that time are rough. Prices for those securities, where the Data page offers to add them, would replace the estimates.",

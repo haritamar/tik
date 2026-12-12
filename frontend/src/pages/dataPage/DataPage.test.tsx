@@ -3426,6 +3426,8 @@ function gap(over: Partial<PriceGap> = {}): PriceGap {
       "https://maya.tase.co.il/he/funds/mutual-funds/7654321/historical-data?period=4&fromDate=2024-01-08T22:00:00.000Z&toDate=2024-03-26T21:00:00.000Z",
     money_market: false,
     missing: 0,
+    missing_first: null,
+    missing_last: null,
     cuts: [],
     ...over,
   };
@@ -3458,6 +3460,7 @@ describe("what is missing from the figures", () => {
     {
       account_id: 1,
       fix: "price",
+      restores_from: null,
       note: {
         code: "history_from_price",
         params: {
@@ -3472,6 +3475,7 @@ describe("what is missing from the figures", () => {
     {
       account_id: 1,
       fix: "price_file",
+      restores_from: null,
       note: {
         code: "no_price_held",
         params: {
@@ -3487,6 +3491,7 @@ describe("what is missing from the figures", () => {
     {
       account_id: 2,
       fix: "rate",
+      restores_from: null,
       note: {
         code: "history_from_rate",
         params: { account: "Bank B", date: "2024-02-02", currency: "USD" },
@@ -3496,6 +3501,7 @@ describe("what is missing from the figures", () => {
     {
       account_id: 2,
       fix: "statement",
+      restores_from: null,
       note: {
         code: "statements_gap",
         params: { account: "Bank B", start: "2022-01-31", end: "2022-09-30" },
@@ -3505,6 +3511,7 @@ describe("what is missing from the figures", () => {
     {
       account_id: 3,
       fix: null,
+      restores_from: null,
       note: { code: "history_from", params: { account: "Bank C", date: "2024-01-05" }, text: "x" },
     },
   ];
@@ -3516,7 +3523,7 @@ describe("what is missing from the figures", () => {
     const rows = within(region).getAllByRole("listitem");
     expect(rows).toHaveLength(5);
     expect(rows[0]).toHaveTextContent(
-      "Bank A: Its history counts from 21/03/2024, because Gone share, which it held before then, has no price at all",
+      "Bank A: Its history counts from 21/03/2024, because Gone share, which it held before then, has no price for that time",
     );
     expect(rows[0]).toHaveTextContent(s.missing.fix.price);
     expect(within(region).getByRole("button", { name: "Gone share" })).toBeInTheDocument();
@@ -3529,6 +3536,23 @@ describe("what is missing from the figures", () => {
     expect(rows[3]).toHaveTextContent(s.missing.fix.statement);
     expect(rows[4]).toHaveTextContent("Bank C: Its history counts from 05/01/2024");
     expect(rows[4]).not.toHaveTextContent("To bring the days back");
+  });
+
+  it("points someone who isn't the administrator to them, for prices and rates", async () => {
+    state.missing = items;
+    state.writes["GET /api/me"] = () => [
+      200,
+      { id: 2, email: "a@b.c", name: "n", locale: "en", is_local: false, is_admin: false },
+    ];
+    renderPage();
+    const region = await screen.findByRole("region", { name: s.missing.title });
+    const rows = within(region).getAllByRole("listitem");
+    await waitFor(() => {
+      expect(rows[0]).toHaveTextContent(s.missing.fix.admin);
+    });
+    expect(rows[1]).toHaveTextContent(s.missing.fix.admin);
+    expect(rows[2]).toHaveTextContent(s.missing.fix.adminRate);
+    expect(rows[3]).toHaveTextContent(s.missing.fix.statement);
   });
 
   it("is there for a viewer without what to do, and not at all with nothing missing", async () => {
@@ -3608,7 +3632,10 @@ describe("a fund's price history from Maya", () => {
   it("says a fund with no price cuts an account's history, and from when the file brings it back", async () => {
     state.priceGaps = [
       gap({
-        missing: 65,
+        days: 212,
+        missing: 121,
+        missing_first: "2024-01-16",
+        missing_last: "2024-02-28",
         money_market: true,
         cuts: [
           {
@@ -3624,7 +3651,7 @@ describe("a fund's price history from Maya", () => {
     renderPage();
     const card = await screen.findByRole("article", { name: "Money fund" });
     expect(card).toHaveTextContent(
-      "There is no price for Money fund (7654321) on 65 days it was held (01/2024–03/2024).",
+      "There is no price for Money fund (7654321) on 121 days it was held (01/2024–02/2024).",
     );
     expect(card).not.toHaveTextContent("estimated between known prices");
     expect(card).not.toHaveTextContent(s.prices.moneyMarket);

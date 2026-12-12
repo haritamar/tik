@@ -217,7 +217,7 @@ def _prices(session: Session, portfolio: Portfolio) -> list[PriceGapOut]:
     gaps = price_gaps(session, portfolio.id, accounts, today)
     cuts: dict[object, list[HistoryCutOut]] = {}
     # Only a missing price cuts a history, so nothing is worked out for estimates alone.
-    for m in missing_data(session, portfolio.id, today) if any(g.missing for g in gaps) else []:
+    for m in missing_check(session, portfolio) if any(g.missing for g in gaps) else []:
         if m.note.code == "history_from_price":
             params = m.note.params
             cuts.setdefault(params["security_id"], []).append(HistoryCutOut(
@@ -231,7 +231,8 @@ def _prices(session: Session, portfolio: Portfolio) -> list[PriceGapOut]:
             security_id=g.security_id, name=g.name, tase_number=g.tase_number, days=g.days,
             first=g.first, last=g.last, range_start=start, range_end=end,
             maya_url=maya_history_url(g.tase_number, start, end), money_market=g.money_market,
-            missing=g.missing, cuts=cuts.get(g.security_id, []),
+            missing=g.missing, missing_first=g.missing_first, missing_last=g.missing_last,
+            cuts=cuts.get(g.security_id, []),
         ))  # fmt: skip
     return out
 
@@ -252,7 +253,9 @@ def missing_check(session: Session, portfolio: Portfolio) -> list[MissingOut]:
 
 def _missing(session: Session, portfolio: Portfolio) -> list[MissingOut]:
     return [
-        MissingOut(account_id=m.account_id, note=note_out(m.note), fix=m.fix)
+        MissingOut(
+            account_id=m.account_id, note=note_out(m.note), fix=m.fix, restores_from=m.restores_from
+        )
         for m in missing_data(session, portfolio.id, _today())
     ]
 

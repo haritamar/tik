@@ -469,8 +469,8 @@ def history_from(account: str, day: date, cause: Note | None) -> Note:
         name = cause.params["security_name"]
         return Note(
             "history_from_price",
-            f"{said}{name}, which it held before then, has no price at all, nor a price it was "
-            "bought at",
+            f"{said}{name}, which it held before then, has no price for that time, nor a "
+            "price it was bought at by then",
             account=account, date=day, security_id=cause.params["security_id"],
             security_name=name,
         )  # fmt: skip

@@ -16,11 +16,12 @@ function FixText({ item }: { item: MissingData }) {
   const { t } = useTranslation();
   const notAdmin = useNotAdmin();
   if (!item.fix) return null;
-  // Securities and their prices are shared: only the administrator sets them.
-  const shared = item.fix === "price" || item.fix === "price_file";
+  // Prices and rates are shared: only the administrator sets or refreshes them.
+  const key =
+    !notAdmin || item.fix === "statement" ? item.fix : item.fix === "rate" ? "adminRate" : "admin";
   return (
     <Text fz={14} lh={1.5} c={token("muted")}>
-      {t(`data.missing.fix.${shared && notAdmin ? "admin" : item.fix}`)}
+      {t(`data.missing.fix.${key}`)}
     </Text>
   );
 }

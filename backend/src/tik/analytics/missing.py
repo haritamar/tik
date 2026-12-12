@@ -1,22 +1,29 @@
 """What is missing from the figures and cuts an account's history (#39): a security with no price
 at all on days the account held it, an exchange rate, a monthly statement. Data lists each with what
-would bring the days back; Returns names the same causes among its `problems`. Reads the DB only."""
+would bring the days back; Returns names the same causes among its `problems`. In shekels, the
+pages' default: a rate only a dollar view needs is said on that view. Reads the DB only."""
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from enum import StrEnum
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.analytics.flows import DAY, AccountData
+from tik.analytics.flows import AccountData
 from tik.analytics.known import checked, has_begun, history_notes, settle, since
 from tik.analytics.market import Market, MarketError
+from tik.db.enums import PriceSource, PriceUnit
 from tik.db.models import Account, Security
+from tik.marketdata.prices import PricePoint
 from tik.notes import Note
 from tik.reconcile.price_gaps import held_days, takes_price_file
+
+log = logging.getLogger(__name__)
 
 
 class Fix(StrEnum):
@@ -33,8 +40,8 @@ class Missing:
     account_id: int
     note: Note
     fix: Fix | None  # None: tik can't tell
-    # When the account's history counts from a later day because of this security alone: the day
-    # it would start from with a price for it.
+    # When this security alone cuts the account's history: the day it would start from with a
+    # price for it.
     restores_from: date | None = None
 
 
@@ -60,7 +67,10 @@ def missing_data(session: Session, portfolio_id: int, today: date) -> list[Missi
     for account in session.scalars(
         select(Account).where(Account.portfolio_id == portfolio_id).order_by(Account.id)
     ):
-        out += _of_account(session, account, market, today)
+        try:
+            out += _of_account(session, account, market, today)
+        except Exception as e:  # type only: one account failing leaves the others
+            log.warning("couldn't list what an account misses (%s)", type(e).__name__)
     return out
 
 
@@ -78,13 +88,9 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
             continue
         said.add(about)
         restores = None
-        if (
-            note.code == "history_from_price"
-            and loaded is not None
-            and set(unpriced) == {about}
-            and _rates_known(loaded, market)
-        ):
-            restores = loaded.start
+        if note.code == "history_from_price" and isinstance(security_id, int):
+            cut = date.fromisoformat(str(note.params["date"]))
+            restores = _start_with_a_price(session, account, security_id, cut, today)
         out.append(
             Missing(account.id, note, _fix(session, FIXES[note.code], security_id), restores)
         )
@@ -100,7 +106,28 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
             end=last,
         )  # fmt: skip
         out.append(Missing(account.id, note, _fix(session, Fix.PRICE, security_id)))
+    if not unpriced:
+        return out
+    # What the missing prices hide: the figures stop at the first cause they meet, so a missing
+    # rate or statement behind it is found as if every security had a price.
+    priced = Market(session, account.portfolio_id)
+    for security_id, (first, _) in unpriced.items():
+        _suppose_priced(priced, security_id, first)
+    for note in _figure_notes(session, account, priced, today):
+        fix = FIXES.get(note.code)
+        about = note.params.get("security_id") or note.params.get("currency") or note.code
+        if fix in (Fix.RATE, Fix.STATEMENT) and about not in said:
+            said.add(about)
+            out.append(Missing(account.id, note, fix))
     return out
+
+
+def _suppose_priced(market: Market, security_id: int, day: date) -> None:
+    """One price of the security, on `day` (worked out on a market made for it)."""
+    currency = market.session.get_one(Security, security_id).currency or "ILS"
+    market.suppose(
+        security_id, PricePoint(day, PriceSource.MANUAL, Decimal(1), PriceUnit.MAJOR, currency)
+    )
 
 
 def _fix(session: Session, fix: Fix | None, security_id: object) -> Fix | None:
@@ -123,22 +150,17 @@ def _figure_notes(session: Session, account: Account, market: Market, today: dat
             for n in notes]  # fmt: skip
 
 
-def _rates_known(d: AccountData, market: Market) -> bool:
-    """Whether every currency the account ever had has a rate the day before its start (once there
-    is one, the last is kept), so that no rate would cut its history after the prices are in."""
-    opening = d.health.opening
-    assert opening is not None
-    ids = {t.security_id for t in d.transactions} | set(opening.quantities)
-    currencies = {t.currency for t in d.transactions} | set(opening.cash)
-    for security_id in ids - {None}:
-        currencies.add(market.session.get_one(Security, security_id).currency or "ILS")
-    try:
-        with market.unrecorded():
-            for currency in currencies:
-                market.rate(currency, d.start - DAY)
-    except MarketError:
-        return False
-    return True
+def _start_with_a_price(
+    session: Session, account: Account, security_id: int, day: date, today: date
+) -> date | None:
+    """The day the account's history would start from if the security had one price, on `day`
+    (worked out, with a market of its own where it has); None when something else still cuts it."""
+    market = Market(session, account.portfolio_id)
+    _suppose_priced(market, security_id, day)
+    found = settle(session, account, market, today, daily=True)
+    if isinstance(found, Note) or not found.history or found.known_from is not None:
+        return None
+    return found.start
 
 
 def _unpriced(d: AccountData, market: Market, today: date) -> dict[int, tuple[date, date]]:
@@ -155,7 +177,7 @@ def _unpriced(d: AccountData, market: Market, today: date) -> dict[int, tuple[da
         return False
 
     out: dict[int, tuple[date, date]] = {}
-    for security_id, days in held_days(d, today).items():
+    for security_id, days in held_days(d, today, needed=True).items():
         if not days:
             continue
         first, last = min(days), max(days)

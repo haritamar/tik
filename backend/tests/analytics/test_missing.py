@@ -102,7 +102,7 @@ def test_with_two_the_second_is_said_with_its_days_and_nothing_is_promised(
     assert cut.restores_from is None  # Y still cuts it
     assert other.note.code == "no_price_held"
     assert other.note.params == {"account": "Bank", "security_id": y.id, "security_name": y.name,
-                                 "start": "2024-11-01", "end": "2025-03-01"}  # fmt: skip
+                                 "start": "2024-11-01", "end": "2025-02-28"}  # fmt: skip
     assert "S1200001 has no price at all" in other.note
 
 
@@ -114,8 +114,10 @@ def test_nothing_is_promised_where_a_rate_is_missing_too(session: Session) -> No
     w.row(w.file(bank, period=(d(1, 1, 2024), d(31, 12))), d(1, 2, 2024), T.BUY, "-10", usd, "1",
           currency="USD")  # fmt: skip
     w.rate("USD", d(1, 6, 2024), "3.5")
-    [cut] = [m for m in found(w) if m.note.code == "history_from_price"]
-    assert cut.restores_from is None
+    cut, rate = found(w)
+    assert (cut.note.code, cut.restores_from) == ("history_from_price", None)
+    assert (rate.note.code, rate.fix) == ("history_from_rate", Fix.RATE)  # named as well
+    assert rate.note.params["currency"] == "USD"
     w.rate("USD", d(31, 12, 2023), "3.5")
     [cut] = found(w)
     assert cut.restores_from == d(1, 1, 2024)
@@ -188,7 +190,7 @@ def test_a_fund_that_cuts_the_history_is_suggested_with_the_days_and_the_account
     [m] = found(w)
     assert m.fix is Fix.PRICE_FILE
     [g] = price_gaps(session, w.portfolio.id, [bank], END)
-    first, last = d(1, 11, 2024), d(1, 3)
+    first, last = d(1, 11, 2024), d(28, 2)
     assert (g.first, g.last) == (first, last)
     assert g.days == g.missing == (last - first).days + 1
     monkeypatch.setattr("tik.api.routes.datahealth.local_today", lambda: END)
@@ -202,6 +204,106 @@ def test_a_fund_that_cuts_the_history_is_suggested_with_the_days_and_the_account
     w.price(y, d(1, 12, 2024), "50")
     [out] = _prices(session, w.portfolio)
     assert (out.missing, out.cuts) == (0, []) and out.days > 0
+
+
+def test_only_the_days_with_no_price_are_said_to_have_none(session: Session) -> None:
+    """Later it is bought at a cost: those days are estimated, the first ones have no price."""
+    w = World(session)
+    y = fund(w)
+    bank = moved_through(w, y)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 4), T.BUY, "-100", y, "2")
+    [g] = price_gaps(session, w.portfolio.id, [bank], END)
+    assert (g.first, g.last) == (d(1, 11, 2024), END)
+    assert (g.missing_first, g.missing_last) == (d(1, 11, 2024), d(28, 2))
+    assert g.missing == 120 < g.days
+
+
+def test_in_and_out_on_one_day_needs_no_price(session: Session) -> None:
+    w = World(session)
+    y = fund(w)
+    bank = moved_through(w)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 11, 2024), T.INTERNAL_TRANSFER, "0", y, "2")
+    w.row(rows, d(1, 11, 2024), T.INTERNAL_TRANSFER, "0", y, "-2")
+    assert found(w) == []
+    assert price_gaps(session, w.portfolio.id, [bank], END) == []
+
+
+def test_transferred_in_and_out_on_one_day_needs_a_price(session: Session) -> None:
+    """Each transfer is a flow at that day's price."""
+    w = World(session)
+    y = fund(w)
+    bank = moved_through(w)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 11, 2024), T.SECURITY_TRANSFER_IN, "0", y, "2")
+    w.row(rows, d(1, 11, 2024), T.SECURITY_TRANSFER_OUT, "0", y, "-2")
+    [m] = found(w)
+    assert (m.note.params["security_id"], m.restores_from) == (y.id, d(1, 1, 2024))
+    [g] = price_gaps(session, w.portfolio.id, [bank], END)
+    assert (g.missing, g.missing_first) == (1, d(1, 11, 2024))
+
+
+def test_the_price_brings_the_monthly_statements_back_too(session: Session) -> None:
+    """The opening holds Y, so the statements before the transactions count only once it has a
+    price: the promised day is the first statement's."""
+    w = World(session)
+    x, y = w.security("1100001", {d(31, 12, 2023): "100"}), fund(w)
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", y, "-2")
+    for day, held, values in (
+        (d(31, 10, 2023), {x: "10", y: "2"}, {x: "1000", y: "100"}),
+        (d(30, 11, 2023), {x: "10", y: "2"}, {x: "1000", y: "100"}),
+        (END, {x: "10"}, None),
+    ):
+        imp = w.holdings(bank, day, held, values=values)
+        imp.as_of = day
+    session.flush()
+    [m] = found(w)
+    assert m.note.code == "history_from_price"
+    w.price(y, d(1, 2, 2024), "50")
+    settled = settle(session, bank, w.market(), END, daily=True)
+    assert isinstance(settled, AccountData)
+    assert m.restores_from == settled.start == d(1, 11, 2023)
+
+
+def test_another_cause_leaves_nothing_promised(session: Session) -> None:
+    w = World(session)
+    bank = moved_through(w, share(w, "1200001"))
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 6, 2024), T.SECURITY_TRANSFER_IN, "0")
+    [cut] = found(w)
+    assert cut.restores_from is None
+
+
+def test_the_fund_is_suggested_while_the_newest_report_fails(session: Session) -> None:
+    """The figures count the data before that report, so the suggestion covers it as well."""
+    w = World(session)
+    y = fund(w)
+    bank = moved_through(w, y)
+    [x] = [s for s in session.query(Security) if s.id != y.id]
+    w.holdings(bank, d(31, 3), {x: "10"})
+    w.holdings(bank, d(31, 5), {x: "12"})
+    assert AccountData.load(session, bank).health.status == "fail"
+    assert Fix.PRICE_FILE in [m.fix for m in found(w)]
+    assert [g.security_id for g in price_gaps(session, w.portfolio.id, [bank], END)] == [y.id]
+
+
+def test_one_account_failing_leaves_the_others(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w = World(session)
+    moved_through(w, share(w, "1200001"), name="Bad")
+    good = moved_through(w, share(w, "1200002"), name="Good")
+
+    def failing(session: Session, account: Account, *a: object, **k: object) -> object:
+        if account.display_name == "Bad":
+            raise RuntimeError("unexpected")
+        return settle(session, account, *a, **k)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("tik.analytics.missing.settle", failing)
+    assert [m.account_id for m in found(w)] == [good.id]
 
 
 def test_what_the_monthly_statements_lack(session: Session) -> None:

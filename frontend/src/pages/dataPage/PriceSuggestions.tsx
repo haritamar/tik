@@ -67,9 +67,9 @@ function Suggestion({
           {t(gap.missing > 0 ? "data.prices.missing" : "data.prices.suggestion", {
             name: gap.name,
             number: gap.tase_number,
-            count: gap.days,
-            from: monthYear(gap.first),
-            to: monthYear(gap.last),
+            count: gap.missing > 0 ? gap.missing : gap.days,
+            from: monthYear(gap.missing_first ?? gap.first),
+            to: monthYear(gap.missing_last ?? gap.last),
           })}
         </Text>
         {gap.cuts.map((cut) => (

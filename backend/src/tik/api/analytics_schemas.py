@@ -749,6 +749,10 @@ class MissingOut(BaseModel):
         "from Maya (a suggestion in `/health/prices`); rate: refresh the market data; statement: a "
         "monthly statement that shows it; null when tik can't tell"
     )
+    restores_from: date | None = Field(
+        description="the day the account's history would start from with a price for the security, "
+        "when that alone cuts it"
+    )
 
 
 class PriceGapOut(BaseModel):
@@ -765,6 +769,8 @@ class PriceGapOut(BaseModel):
     range_end: date
     maya_url: str
     missing: int = Field(description="of `days`, those with no price at all")
+    missing_first: date | None
+    missing_last: date | None
     cuts: list[HistoryCutOut] = Field(
         description="the accounts whose history it cuts, which the file would bring back"
     )
