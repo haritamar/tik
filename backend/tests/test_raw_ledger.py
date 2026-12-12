@@ -226,6 +226,9 @@ def test_a_refresh_drops_another_funds_maya_rows_and_their_record(
     assert price_file_problems(session, settings) == []  # and a rebuild can still put them back
     sec.currency_source = CurrencySource.REPORT
     session.flush()
+    # A rebuild before the next refresh isn't blocked: it reads the record as before.
+    assert price_file_problems(session, settings) == []
+    assert replay_price_files(session, settings) == 1
     assert after_refresh() == (["other_fund_dropped"], 0, 0)
     assert [p.source for p in session.scalars(select(Price))] == [PriceSource.MANUAL]  # its own
     assert after_refresh() == ([], 0, 0)
