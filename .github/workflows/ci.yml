@@ -3,8 +3,9 @@ name: ci
 # CI runs once a PR is ready (decided 27/11/2026, old#179): PRs open as drafts and run nothing;
 # `gh pr ready` starts CI, and every later push runs it again (old#217). A Markdown-only PR runs
 # only `changes`, `pre-commit` (privacy and secrets) and `ci-ok`, unless it changes the plan's
-# parsers section, which a backend test reads. Every push to main runs every job: a
-# deployment takes only a commit whose own run on main is green, and that run also tests the
+# parsers section, which a backend test reads. A PR that changes only backend tests or scripts/
+# skips the jobs it can't break (the `paths` step of `changes`). Every push to main runs every
+# job: a deployment takes only a commit whose own run on main is green, and that run also tests the
 # combinations a pull request's didn't. The ruleset on main requires `ci-ok`. GitHub counts a skipped
 # check as passing, so `ci-ok` is never skipped: on a draft it runs and fails ("not run"), and
 # draft runs get a concurrency group of their own, so they never cancel a real run. For a
@@ -38,6 +39,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       backend: ${{ steps.paths.outputs.backend }}
+      postgres: ${{ steps.paths.outputs.postgres }}
+      backend_src: ${{ steps.paths.outputs.backend_src }}
       frontend: ${{ steps.paths.outputs.frontend }}
       code: ${{ steps.paths.outputs.code }}
       checks: ${{ steps.paths.outputs.checks }}
@@ -48,27 +51,42 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          # backend: the backend's tests may see the change (they also read scripts/, the plan's
+          #   parsers section, frontend/src and firebase.json).
+          # postgres: the same, but not for scripts/ alone: their tests use no database.
+          # backend_src: the app's own backend may have changed, not only what its tests read.
+          #   backend/tests/synthetic counts: the e2e servers import those files.
+          # code: backend_src or frontend. checks: pre-commit.
+          # tests/test_ci_filters.py runs this step on lists of files.
           if [ -z "$BASE" ]; then
             # A push to main, or by hand: run everything.
-            echo "backend=true" >> "$GITHUB_OUTPUT"; echo "frontend=true" >> "$GITHUB_OUTPUT"
-            echo "code=true" >> "$GITHUB_OUTPUT"; echo "checks=true" >> "$GITHUB_OUTPUT"; exit 0
+            for name in backend postgres backend_src frontend code checks; do
+              echo "$name=true" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
           fi
           git diff -z --no-renames --name-only "$BASE"...HEAD > "$RUNNER_TEMP/changed"
           files=$(tr '\0' '\n' < "$RUNNER_TEMP/changed")
           printf '%s\n' "$files"
-          all=false; backend=false; frontend=false
-          if grep -qE '^(\.github/|justfile$|\.pre-commit-config\.yaml$|\.nvmrc$|Dockerfile$|\.dockerignore$)' <<< "$files"; then all=true; fi
-          if grep -qE '^(backend/|scripts/|docs/plan/05-parsers/|frontend/src/|frontend/index\.html$|firebase\.json$)' <<< "$files"; then backend=true; fi
+          not_tests=$(grep -vE '^backend/tests/' <<< "$files" || true)
+          backend=false; postgres=false; backend_src=false; frontend=false; code=false
+          if grep -qE '^scripts/' <<< "$files"; then backend=true; fi
+          if grep -qE '^(backend/|docs/plan/05-parsers/|firebase\.json$)' <<< "$files"; then backend=true; postgres=true; fi
+          if grep -qE '^(backend/|frontend/src/|frontend/index\.html$)' <<< "$not_tests"; then backend_src=true; fi
+          if grep -qE '^backend/tests/synthetic/' <<< "$files"; then backend_src=true; fi
           if grep -qE '^frontend/' <<< "$files"; then frontend=true; fi
-          if [ "$all" = true ]; then backend=true; frontend=true; fi
-          code=false
-          if [ "$backend" = true ] || [ "$frontend" = true ]; then code=true; fi
-          echo "backend=$backend" >> "$GITHUB_OUTPUT"
-          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
-          # Pre-commit (privacy, secrets) runs on every pull request: text can leak too.
-          checks=true
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+          if grep -qE '^(\.github/|justfile$|\.pre-commit-config\.yaml$|\.nvmrc$|Dockerfile$|\.dockerignore$)' <<< "$files"; then backend_src=true; frontend=true; fi
+          if [ "$backend_src" = true ]; then backend=true; postgres=true; code=true; fi
+          if [ "$frontend" = true ]; then code=true; fi
+          {
+            echo "backend=$backend"
+            echo "postgres=$postgres"
+            echo "backend_src=$backend_src"
+            echo "frontend=$frontend"
+            echo "code=$code"
+            # Pre-commit (privacy, secrets) runs on every pull request: text can leak too.
+            echo "checks=true"
+          } >> "$GITHUB_OUTPUT"
 
   backend:
     needs: changes
@@ -95,7 +113,7 @@ jobs:
 
   migrations:
     needs: changes
-    if: needs.changes.outputs.backend == 'true'
+    if: needs.changes.outputs.backend_src == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults: { run: { working-directory: backend } }
@@ -111,7 +129,7 @@ jobs:
   # throwaway Postgres 18. Coverage is gated on the SQLite run in `backend`.
   postgres:
     needs: changes
-    if: needs.changes.outputs.backend == 'true'
+    if: needs.changes.outputs.postgres == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults: { run: { working-directory: backend } }
@@ -227,7 +245,7 @@ jobs:
           # must be in the filter map.
           printf '%s\n' "$RESULTS" | jq -e '
             . as $n | .changes.outputs as $o
-            | {"backend": "backend", "migrations": "backend", "postgres": "backend",
+            | {"backend": "backend", "migrations": "backend_src", "postgres": "postgres",
                "frontend": "frontend",
                "contract": "code", "e2e": "code", "pre-commit": "checks"} as $filter
             | $n.changes.result == "success"
