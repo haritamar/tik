@@ -522,6 +522,23 @@ describe("Allocation", () => {
     expect(empty).toHaveTextContent(/Pension B/);
   });
 
+  it("counts the missing figures when nothing is held and no account is left out", async () => {
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/allocation": {
+          ...ALLOCATION,
+          holdings: [],
+          left_out: [],
+          problems: [CUT, CUT],
+        },
+      }),
+    );
+    renderWithProviders(<AllocationPage />);
+    const empty = (await screen.findByText(/נתון אחד לא חושב/)).closest("[data-fb='empty']");
+    expect(empty).toHaveTextContent(/Broker A: .*Fund Z/);
+    expect(screen.queryByText(/עוד אין אחזקות/)).not.toBeInTheDocument();
+  });
+
   it("says what to do with no holdings, names problems, and retries", async () => {
     fakeApi(
       portfolioRoutes({

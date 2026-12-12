@@ -42,6 +42,7 @@ import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { PHONE_QUERY } from "../../shell/nav";
 import { token } from "../../theme/theme";
 import { Card, CardSkeleton, CardTitle, EmptyState, ErrorState, Segmented } from "../common";
+import { distinctNotes } from "../dataPage/Notice";
 import { GroupHelp } from "../GroupHelp";
 import { InfoButton } from "../InfoButton";
 import { PageTitle, PortfolioGate } from "../Page";
@@ -728,9 +729,11 @@ function AllocationContent() {
         <EmptyState action={{ href: "#/data", label: t("analytics.toData") }}>
           {data.left_out.length > 0
             ? t("analytics.leftOut", { count: data.left_out.length })
-            : scopeChoice === "all"
-              ? t("allocation.empty")
-              : t("allocation.emptyGroup")}
+            : data.problems.length > 0
+              ? t("analytics.problems", { count: distinctNotes(data.problems).length })
+              : scopeChoice === "all"
+                ? t("allocation.empty")
+                : t("allocation.emptyGroup")}
         </EmptyState>
         <ProblemList problems={data.problems} />
       </Card>,
