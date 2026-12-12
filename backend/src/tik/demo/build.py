@@ -235,10 +235,18 @@ def _answer(
 
 
 def _check(session: Session, ids: dict[str, int]) -> None:
-    """The reports agree with each other, as tik's own checks see them."""
+    """The reports agree with each other: no gap between an account's transactions, and its holdings
+    report is exactly what they leave (units tik had to place before the first one would be a
+    difference between the two)."""
     for key, account_id in ids.items():
         health = account_health(session, session.get_one(Account, account_id))
         failed = [m.text for m in health.messages if m.level == "fail"]
+        if len(health.coverage.segments) != 1:
+            failed.append("a period has no transactions")
+        if health.anchor is not None and health.opening is not None:
+            before = [*health.opening.quantities.values(), *health.opening.cash.values()]
+            if any(abs(v) > Decimal("0.01") for v in before):
+                failed.append("the holdings aren't what the transactions leave")
         if failed:
             raise DemoError(f"{key}: {'; '.join(failed)}")
 
@@ -291,7 +299,9 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
             old = _swap(session, portfolio_id)
         except BaseException:  # Ctrl-C too: nothing half-built stays
             session.rollback()
-            delete_portfolio(session, settings, portfolio_id)
+            session.refresh(portfolio)
+            if not portfolio.is_demo:  # else it stopped just after the swap: this is the demo
+                delete_portfolio(session, settings, portfolio_id)
             raise
         for replaced in old:
             delete_portfolio(session, settings, replaced)

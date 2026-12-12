@@ -80,7 +80,7 @@ packages = ["tik"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-# xlrd (legacy .xls reader), xlwt (synthetic .xls writer) and yfinance ship no type information, nor does google.cloud (storage).
+# xlrd (legacy .xls reader), xlwt (writes the demo's .xls) and yfinance ship no type information, nor does google.cloud (storage).
 module = ["xlrd", "xlrd.*", "xlwt", "yfinance", "yfinance.*", "google.cloud", "google.cloud.*"]
 ignore_missing_imports = true
 

@@ -9,7 +9,8 @@ A FastAPI backend in Python and a React + TypeScript frontend with Mantine. All 
 | Runtime, deps | Python 3.14, uv | 3.14 for coverage's `sys.monitoring` core (branch coverage is slow on the older tracer); ruff targets py313 so `except (A, B):` keeps its parentheses (PEP 758 drops them under py314) |
 | API | FastAPI, uvicorn, pydantic v2 | OpenAPI schema is the contract with the frontend |
 | DB | SQLAlchemy 2, Alembic | SQLite locally, Postgres (psycopg 3) hosted; both are tested in CI |
-| Read xlsx | own reader (stdlib zip + XML) | openpyxl rejects Otsar's holdings export; see Parsers. openpyxl is a dev dependency, used only to write synthetic fixtures |
+| Read xlsx | own reader (stdlib zip + XML) | openpyxl rejects Otsar's holdings export; see Parsers. openpyxl only writes: the demo portfolio's reports and the synthetic fixtures |
+| Write xlsx, xls | openpyxl, xlwt | The demo portfolio's reports; see Demo portfolio |
 | Read legacy xls | xlrd | Otsar transactions export |
 | Read PDF | pypdf | Pension and insurance reports |
 | Read XML | defusedxml | Uploaded files: entities and DTDs are refused |
@@ -59,6 +60,7 @@ tik/
       reconcile/       # coverage, roll back and forward, transfers, freshness, Data Health
       marketdata/      # the refresh job: prices, FX, CPI, splits, fund data, catalogs
       analytics/       # flows, returns, series, costs, allocation, classification, fund facts
+      demo/            # the demo portfolio: invented reports, the build and its replacement
       diagnostics/     # masking for the error log
       api/             # the app, dependencies, schemas, and one router per area in routes/
     tests/

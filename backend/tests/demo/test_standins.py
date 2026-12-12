@@ -1,0 +1,46 @@
+from datetime import date, timedelta
+from decimal import Decimal
+
+from tik.demo import standins
+from tik.demo.catalog import FUND, HOLDINGS, check_digit_holds
+from tik.demo.ledger import Standins
+from tik.marketdata import fund_catalog
+from tik.marketdata.catalog import catalog
+
+DAY = date(2026, 3, 4)
+
+
+def test_a_standin_depends_on_the_day_alone() -> None:
+    for holding in HOLDINGS:
+        prices = {holding.standin(DAY + timedelta(days=n)) for n in range(30)}
+        assert holding.standin(DAY) in prices and all(p > 0 for p in prices)
+        assert len(prices) > 1, holding.key
+    assert standins.rate("USD", DAY) == standins.rate("USD", DAY)
+    assert standins.rate("CHF", DAY) > 0  # one with no shape of its own
+
+
+def test_a_rate_meets_the_first_stored_one() -> None:
+    first = (DAY, Decimal("3.2100"))
+    assert standins.rate("USD", DAY, first) == Decimal("3.2100")
+    assert abs(standins.rate("USD", DAY - timedelta(days=1), first) - first[1]) < Decimal("0.05")
+
+
+def test_the_index_stands_in_only_before_the_first_stored_month() -> None:
+    months = ["2025-01", "2025-02", "2025-03", "2025-04"]
+    assert set(standins.index_before({}, months)) == set(months)
+    before = standins.index_before({"2025-03": Decimal("200.0")}, months)
+    assert set(before) == {"2025-01", "2025-02"}
+    assert all(abs(v - 200) < 3 for v in before.values())
+
+
+def test_every_tase_number_is_real_but_the_invented_funds() -> None:
+    for holding in HOLDINGS:
+        if holding.tase and holding is not FUND:
+            assert check_digit_holds(holding.key), holding.key
+            assert holding.key in catalog(), holding.key  # tik has its Yahoo ticker
+    assert not check_digit_holds(FUND.key)
+    assert FUND.key not in catalog() and fund_catalog.lookup(FUND.key) is None
+
+
+def test_standins_know_no_split() -> None:
+    assert Standins().split(FUND, DAY, DAY + timedelta(days=400)) == 1

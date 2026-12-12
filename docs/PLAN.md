@@ -46,3 +46,4 @@ A reference like `docs/PLAN.md, "Version pins"` names a heading or a paragraph's
 - [Open questions and edge cases](plan/17-open-questions-and-edge-cases.md)
 - [Pension and gemel track data](plan/18-pension-and-gemel-tracks.md)
 - [Feedback and the error log](plan/19-feedback-and-error-log.md)
+- [Demo portfolio](plan/20-demo-portfolio.md)

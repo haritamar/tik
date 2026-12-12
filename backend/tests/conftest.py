@@ -6,6 +6,9 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+# Before anything imports openpyxl (tik.demo's writers do): `make_synthetic` says why.
+os.environ["OPENPYXL_LXML"] = "False"
+
 import pytest
 from alembic import command
 from alembic.config import Config

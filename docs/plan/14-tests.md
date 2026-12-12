@@ -3,7 +3,7 @@
 Backend tests in pytest, frontend tests in Vitest, and a Playwright smoke test end to end. Two fixture sets. Real reports with their expected values stay local and gitignored. Synthetic reports in the same formats are committed, so the suite runs anywhere.
 
 - **`tests/fixtures/` (gitignored):** real sample reports, for whoever has them, plus `expected.yaml`, keyed by file name. Tests in this set are skipped when the directory is absent.
-- **`tests/synthetic/` (committed):** a script `make_synthetic.py` writes fake reports with the exact sheet names, header rows, column names, action strings and quirks of each source (Excel serial dates, agorot prices, newest-first order, running balances, reversed names, zip-wrapped CSV). Values are invented, with known expected results.
+- **`tests/synthetic/` (committed):** a script `make_synthetic.py` writes fake reports with the exact sheet names, header rows, column names, action strings and quirks of each source (Excel serial dates, agorot prices, newest-first order, running balances, reversed names, zip-wrapped CSV). Values are invented, with known expected results. The code that writes each layout is in `src/tik/demo/writers/`, shared with the demo portfolio; the script holds the values.
 
 **Per-test timeout (old#622).** `pytest-timeout` fails any backend test that runs over 300 seconds (`timeout` in `backend/pyproject.toml`), by name, instead of letting it hold a CI runner for hours. A test that must take longer marks itself `@pytest.mark.timeout(N)`: so far only `test_many_files_are_approved_together` (900 s; about a minute on Postgres, two on a loaded machine).
 

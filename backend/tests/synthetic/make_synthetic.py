@@ -42,16 +42,26 @@ from tik.demo.writers.pensions import ClalMove, Parts, PhxMove
 from tik.demo.writers.policies import (
     POLICY_COST_PAID,
     POLICY_COST_SAVINGS,
+    POLICY_DEPOSITS,  # noqa: F401 - for the tests
     POLICY_GAINS,
     POLICY_IN,
     POLICY_LOSSES,
+    POLICY_OUT,  # noqa: F401 - for the tests
     POLICY_ZERO,
     PhxPolicyMove,
     PolicyMove,
     PolicyParts,
+    _rev,  # noqa: F401 - for the tests
 )
+from tik.demo.writers.policies import policy_amounts as _policy_amounts  # noqa: F401
 from tik.demo.writers.policies import policy_parts as _policy_parts
-from tik.demo.writers.sheets import ExcTx, OtsarForeignHolding, OtsarTx, SparkTx
+from tik.demo.writers.sheets import (
+    OTSAR_STATEMENT_HEADER,  # noqa: F401 - for the tests
+    ExcTx,
+    OtsarForeignHolding,
+    OtsarTx,
+    SparkTx,
+)
 from tik.demo.writers.sheets import currency_row as _ccy
 from tik.demo.writers.sheets import foreign_trade as _trade
 

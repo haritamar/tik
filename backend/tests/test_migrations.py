@@ -360,7 +360,10 @@ def test_transfer_outcome_migration() -> None:
 def _portfolio_scoped_rows(conn, column: str, table: str) -> dict[str, list[tuple]]:  # type: ignore[no-untyped-def]
     """Every row of the tables that carry the portfolio id, keyed by table, ids included."""
     return {
-        "owners": [tuple(r) for r in conn.execute(text(f"SELECT * FROM {table} ORDER BY id"))],
+        "owners": [
+            tuple(r)
+            for r in conn.execute(text(f"SELECT id, name, locale FROM {table} ORDER BY id"))
+        ],
         "accounts": [
             tuple(r) for r in conn.execute(text(f"SELECT id, {column} FROM accounts ORDER BY id"))
         ],
@@ -742,10 +745,13 @@ def test_external_id_per_account_migration() -> None:
         engine.dispose()
         return names
 
-    add(Portfolio(id=1, name="A"), Portfolio(id=2, name="B"))
     engine = make_engine(settings.db_url)
     with engine.begin() as conn:  # plain SQL: the model has columns this revision doesn't
         for i in (1, 2):
+            conn.execute(
+                text("INSERT INTO portfolios (id, name, locale) VALUES (:i, :n, 'he')"),
+                {"i": i, "n": "AB"[i - 1]},
+            )
             conn.execute(
                 text(
                     "INSERT INTO accounts (id, portfolio_id, display_name, institution, "
@@ -1014,5 +1020,38 @@ def test_bond_kind_migration() -> None:
     command.downgrade(cfg, "b4e81c2d7a39")
     assert stored() == {"fund": "mutual_fund", "bond": "etf"}
     refused("bond")
+    engine.dispose()
+    command.upgrade(cfg, "head")
+
+
+def test_demo_portfolio_migration() -> None:
+    """Portfolios from before the flag are nobody's demo and stay open; one demo at most after it;
+    the previous release, which doesn't name the columns, still adds a portfolio."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "e5a7c3b91f42")
+    engine = make_engine(settings.db_url)
+    insert = text("INSERT INTO portfolios (name, locale) VALUES (:n, 'he')")
+
+    def stored() -> list[tuple[str, bool, object]]:
+        with engine.connect() as conn:
+            found = conn.execute(
+                text("SELECT name, is_demo, hidden_since FROM portfolios ORDER BY id")
+            )
+            return [(r.name, bool(r.is_demo), r.hidden_since) for r in found]
+
+    with engine.begin() as conn:
+        conn.execute(insert, {"n": "Demo"})
+    command.upgrade(cfg, "a4d7e9c2b615")
+    with engine.begin() as conn:
+        conn.execute(insert, {"n": "added by the previous release"})
+    assert stored() == [("Demo", False, None), ("added by the previous release", False, None)]
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE portfolios SET is_demo = true WHERE id = 1"))
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(text("UPDATE portfolios SET is_demo = true WHERE id = 2"))
+    command.downgrade(cfg, "e5a7c3b91f42")
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM portfolios")).scalar_one() == 2
     engine.dispose()
     command.upgrade(cfg, "head")
