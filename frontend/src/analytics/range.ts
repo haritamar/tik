@@ -6,7 +6,8 @@ export type SeriesFreq = components["schemas"]["Freq"];
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const MS_PER_DAY = 86_400_000;
 
-/** Up to a year is drawn by the day, up to five years (the API's daily limit) by the week. */
+/** Up to a year is drawn by the day, up to five years (the API's daily limit) by the week.
+ * The backend's warmer stores the default chart by the same limits (`tik/api/warming.py`). */
 export const DAILY_MAX_DAYS = 366;
 export const WEEKLY_MAX_DAYS = 5 * 366;
 

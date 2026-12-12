@@ -8,6 +8,7 @@ tests at the end use the database's real counter."""
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from collections import Counter
@@ -24,6 +25,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from tik.analytics.series import Freq
 from tik.api import figures_cache, main, warming
 from tik.api.main import create_app
 from tik.api.routes import analytics
@@ -73,6 +75,9 @@ HOME = [
 ]
 HOME_ENDPOINTS = ("summary", "allocation", "returns", "value_series")
 NET = {"currency": "ILS", "view": "net"}
+# The series a value chart asks for: the monthly one, and the weekly one it draws while the
+# synthetic history (from the turn of 2025) is under about 5 years long.
+CHART = 2 if date.today() < date(2029, 12, 1) else 1
 
 
 def drill_downs(
@@ -83,6 +88,8 @@ def drill_downs(
     `useValueSeries` and, when the portfolio has tags, `useReturnsByTag`); an account's securities
     opened (`useSecurityReturns`, `useSecurityYearsOf`)."""
     found: list[tuple[str, dict[str, str]]] = [("costs", {"currency": "ILS"})]
+    if tagged:
+        found.append(("returns", {"by": "tag"} | NET))
     for g in groups:
         found += [
             ("summary", NET | {"group": g}),
@@ -438,10 +445,22 @@ def test_the_cache_is_off_where_there_is_no_data_version(
 # ---- ahead of time ----
 
 
+def drawn(client: TestClient, group: str | None = None, **kw: Any) -> dict[str, str]:
+    """The series the value chart draws by default, asked for once the monthly one is there
+    (`WealthCard`, `freqForDays`)."""
+    scope = {"currency": "ILS"} | ({"group": group} if group else {})
+    points = json.loads(get(client, "value_series", {"freq": "month"} | scope, **kw))["points"]
+    start = points[0]["day"][:8] + "01"
+    days = (date.fromisoformat(points[-1]["day"]) - date.fromisoformat(start)).days
+    if days <= 366:
+        return {"freq": "day", "start": start} | scope
+    return {"freq": "week" if days <= 5 * 366 else "month"} | scope
+
+
 def default_requests(client: TestClient, cache: Cache, **kw: Any) -> None:
     """The home page's requests: served from the table, without computing."""
     before = Counter(cache.counts)
-    for endpoint, query in HOME:
+    for endpoint, query in [*HOME, ("value_series", drawn(client, **kw))]:
         assert get(client, endpoint, query, **kw) == fresh(client, endpoint, query, **kw)
     assert cache.counts == before
 
@@ -451,10 +470,10 @@ def test_warm_stores_the_home_pages_defaults_for_every_portfolio(
 ) -> None:
     mine, other = second_portfolio(client)
     warming.warm(database(client))
-    # Each portfolio: the home page's four, then costs, its one group's summary, returns and value
-    # series, and two by security for each account (the first portfolio has two, the second one).
+    # Each portfolio: the home page's, then costs, its one group's summary, returns and value
+    # chart, and two by security for each account (the first portfolio has two, the second one).
     assert cache.counts == Counter(
-        summary=4, allocation=2, returns=2 + 2 + 2 * 3, value_series=2 + 2, costs=2
+        summary=4, allocation=2, returns=2 + 2 + 2 * 3, value_series=4 * CHART, costs=2
     )
     assert {(r.portfolio_id, r.endpoint) for r in rows(client)} == {
         (p, e) for p in (mine, other) for e in (*HOME_ENDPOINTS, "costs")
@@ -470,7 +489,7 @@ def test_warm_stores_the_home_pages_defaults_for_every_portfolio(
     cache.bump()
     warming.warm(database(client), [other])  # only the one asked for
     assert cache.counts == Counter(
-        summary=2, allocation=1, returns=1 + 1 + 2, value_series=1 + 1, costs=1
+        summary=2, allocation=1, returns=1 + 1 + 2, value_series=2 * CHART, costs=1
     )
 
 
@@ -498,12 +517,13 @@ def test_warm_stores_the_drill_downs_after_every_portfolios_home_page(
             r.endpoint == "costs"
             or '"group": null' not in r.params
             or '"by": "security"' in r.params
+            or '"by": "tag"' in r.params
         )
     }
-    # Costs, the groups (and the first portfolio's two by tag), the open accounts.
-    assert len(later) == 2 + (2 + 1) * 3 + 2 + 2 * 2
+    # Costs, the groups, the first portfolio's by tag (the whole and two groups), the open accounts.
+    assert len(later) == 2 + (2 + 1) * (2 + CHART) + 3 + 2 * 2
     by_tag = [r.portfolio_id for r in found if '"by": "tag"' in r.params]
-    assert by_tag == [mine, mine]  # never where there are no tags
+    assert by_tag == [mine] * 3  # never where there are no tags
     assert max(r.id for r in found if r.id not in later) < min(later)  # home pages first
     cache.counts.clear()
     header = {"headers": {"X-Tik-Portfolio": str(mine)}}
@@ -519,6 +539,67 @@ def test_warm_stores_the_drill_downs_after_every_portfolios_home_page(
     for endpoint, query in drill_downs(["investments"], [theirs]):
         assert get(client, endpoint, query, **header) == fresh(client, endpoint, query, **header)
     assert cache.counts == Counter()
+
+
+@pytest.mark.parametrize(
+    ("days", "start", "freq"),
+    [
+        (0, date(2025, 1, 1), Freq.DAY),
+        (366, date(2025, 1, 1), Freq.DAY),
+        (367, None, Freq.WEEK),
+        (5 * 366, None, Freq.WEEK),
+        (5 * 366 + 1, None, Freq.MONTH),
+    ],
+)
+def test_the_chart_is_drawn_by_the_days_since_the_first_points_month_began(
+    days: int, start: date | None, freq: Freq
+) -> None:
+    end = date(2025, 1, 1) + timedelta(days=days)
+    for first in (date(2025, 1, 1), date(2025, 1, 31)):
+        assert warming._chart_request(first, end) == (start, freq)
+
+
+@pytest.mark.parametrize(
+    ("today", "freq"),
+    [(date(2025, 7, 31), "day"), (date(2026, 11, 1), "week"), (date(2032, 11, 1), "month")],
+)
+def test_warm_stores_the_series_the_value_chart_draws(
+    client: TestClient,
+    cache: Cache,
+    accounts: tuple[Account, Account],
+    monkeypatch: Any,
+    today: date,
+    freq: str,
+) -> None:
+    class Today(date):
+        @classmethod
+        def today(cls) -> Today:  # type: ignore[override]
+            return cls(today.year, today.month, today.day)
+
+    get(client, "summary", {})  # the routes are built on the first request: before the new date
+    monkeypatch.setattr(analytics, "date", Today)
+    with database(client).sessions() as session:  # both groups
+        session.get_one(Account, accounts[1].id).portfolio_group = PortfolioGroup.RETIREMENT
+        session.commit()
+    warming.warm(database(client))
+    # The whole portfolio and each group: the monthly series, and the finer one if there is one.
+    assert cache.counts["value_series"] == 3 * (1 if freq == "month" else 2)
+    cache.counts.clear()
+    for group in (None, "investments", "retirement"):
+        query = drawn(client, group)
+        assert query["freq"] == freq
+        found = get(client, "value_series", query)
+        assert found == fresh(client, "value_series", query)
+        assert json.loads(found)["points"][-1]["day"] == today.isoformat()
+    assert cache.counts == Counter()  # served from the table
+
+
+def test_a_portfolio_with_no_history_asks_for_no_second_series(
+    client: TestClient, cache: Cache
+) -> None:
+    client.post("/api/portfolios", json={"name": "Noa"})
+    warming.warm(database(client))
+    assert cache.counts["value_series"] == 1  # the monthly one, with no points
 
 
 def test_the_warmer_warms_every_home_page_asked_for_before_the_drill_downs(
@@ -701,9 +782,11 @@ def test_the_warmer_survives_a_failure_and_stops_with_the_app(client: TestClient
 
 # ---- after a deploy ----
 
-# The home page's four, then costs, the one group's summary, returns and value series, and each of
+# The home page's, then costs, the one group's summary, returns and value chart, and each of
 # the two accounts' securities with and without their years.
-HOME_COUNTS = Counter(summary=2, allocation=1, returns=1 + 1 + 2 * 2, value_series=1 + 1, costs=1)
+HOME_COUNTS = Counter(
+    summary=2, allocation=1, returns=1 + 1 + 2 * 2, value_series=2 * CHART, costs=1
+)
 
 
 def start(app_ready: Callable[[TestClient], None] | None = None) -> None:
