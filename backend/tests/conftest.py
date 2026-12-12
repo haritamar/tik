@@ -1,0 +1,322 @@
+import os
+import shutil
+import uuid
+from collections.abc import Callable, Iterator
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Engine, create_engine, event, pool, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
+
+from tik.config import sqlite_url
+from tik.db.models import Base
+from tik.db.session import make_engine, sqlite_path
+
+from .fake_gcs import FakeBucket, FakeClient
+
+
+@event.listens_for(Engine, "connect")
+def _no_fsync(dbapi_connection: Any, _record: Any) -> None:
+    """Tests never need a commit to survive a power cut: skip SQLite's fsync on every commit,
+    which costs far more on CI's Linux disks than on a Mac."""
+    if type(dbapi_connection).__module__.startswith("sqlite3"):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA synchronous=OFF")
+        cursor.close()
+
+
+# TIK_TEST_PG_URL: a Postgres server (any database on it, e.g. .../postgres) the tests may create
+# and drop databases on. Set, every test gets its own database there (a copy of one built by
+# alembic once per worker) instead of a SQLite file; unset, tests use SQLite. See `just test-pg`.
+PG_URL = os.environ.get("TIK_TEST_PG_URL")
+
+
+def _pg_admin() -> Engine:
+    assert PG_URL
+    return create_engine(PG_URL, isolation_level="AUTOCOMMIT", poolclass=pool.NullPool)
+
+
+def _pg_url_of(name: str) -> str:
+    assert PG_URL
+    return make_url(PG_URL).set(database=name).render_as_string(hide_password=False)
+
+
+def _pg_create(template: str | None = None) -> str:
+    """A new database on the test server, from `template` when given. Returns its name."""
+    name = f"tik_{os.environ.get('PYTEST_XDIST_WORKER', 'main')}_{uuid.uuid4().hex[:10]}"
+    sql = f'CREATE DATABASE "{name}"' + (f' TEMPLATE "{template}"' if template else "")
+    engine = _pg_admin()
+    with engine.connect() as conn:
+        conn.execute(text(sql))
+    engine.dispose()
+    return name
+
+
+def _pg_drop(name: str) -> None:
+    engine = _pg_admin()
+    with engine.connect() as conn:
+        conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+    engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def pg_template() -> Iterator[str | None]:
+    """A Postgres database upgraded to head by the real migrations, built once per worker."""
+    if PG_URL is None:
+        yield None
+        return
+    name = _pg_create()
+    cfg = Config(str(Path(__file__).parents[1] / "alembic.ini"))
+    cfg.attributes["db_url"] = _pg_url_of(name)
+    command.upgrade(cfg, "head")
+    yield name
+    _pg_drop(name)
+
+
+@pytest.fixture(scope="session")
+def migrated_template(tmp_path_factory: pytest.TempPathFactory) -> Callable[[], Path]:
+    """A SQLite file upgraded to head, built once per worker on first use."""
+    built: list[Path] = []
+    upgrade = command.upgrade  # the real one: captured before any test patches it
+
+    def template() -> Path:
+        if not built:
+            path = tmp_path_factory.mktemp("template") / "tik.db"
+            cfg = Config(str(Path(__file__).parents[1] / "alembic.ini"))
+            cfg.attributes["db_url"] = sqlite_url(path)
+            upgrade(cfg, "head")
+            built.append(path)
+        return built[0]
+
+    return template
+
+
+@pytest.fixture(autouse=True)
+def local_test_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A browser on the local app has Host `localhost` and sends `X-Tik-Csrf` (old#633): every
+    TestClient does too, unless the test says otherwise (a hosted app, which has its own checks
+    and tests them with the client's own headers, is left as it is)."""
+    from fastapi.testclient import TestClient
+
+    original = TestClient.__init__
+
+    def init(self: TestClient, app: Any, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("base_url", "http://localhost")
+        auth = getattr(getattr(app, "state", None), "auth", None)
+        if auth is not None and not auth.google:
+            kwargs["headers"] = {"X-Tik-Csrf": "1", **(kwargs.get("headers") or {})}
+        original(self, app, *args, **kwargs)
+
+    monkeypatch.setattr(TestClient, "__init__", init)
+
+
+@pytest.fixture(autouse=True)
+def no_leftover_jobs() -> Iterator[None]:
+    """`marketdata._running` is process-wide: a test that claims a job and never finishes it would
+    make a later test in the same worker see that job as live."""
+    from tik.api.routes import marketdata
+
+    marketdata._running.clear()
+    yield
+    marketdata._running.clear()
+
+
+@pytest.fixture(autouse=True)
+def no_ticker_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The refresh job searches Yahoo for a foreign security's ticker (old#547): no network in
+    tests, so a refresh that isn't given a search finds nothing."""
+    monkeypatch.setattr("tik.marketdata.refresh.yahoo_search", lambda query: [])
+
+
+@pytest.fixture(autouse=True)
+def no_remembered_bucket_files() -> Iterator[None]:
+    """The bucket files found present are remembered process-wide (`raw_store._found`); each test
+    gets a fresh fake bucket under the same name."""
+    from tik.ingest.raw_store import forget_found
+
+    forget_found()
+    yield
+    forget_found()
+
+
+@pytest.fixture(autouse=True)
+def no_settling(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The import queue's worker recomputes a due preview at once (it waits a few seconds for a run
+    of commits to end, in production), so a test reads it right after the change."""
+    monkeypatch.setattr("tik.ingest.queue.SETTLE", timedelta(0))
+    monkeypatch.setattr("tik.api.import_queue.IDLE_WAIT", 0.01)
+
+
+@pytest.fixture(autouse=True)
+def worker_before_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Locally a request starts the import queue's worker as a thread (old#524) that outlives it; a
+    test waits for it, so a test client's `post` returns once the worker is done, as it did when
+    the worker was the request's background task."""
+    from tik.api import import_queue
+
+    def start_and_wait(db: Any, settings: Any, job_id: int) -> None:
+        import_queue._start_thread(db, settings, job_id).join(timeout=120)
+
+    monkeypatch.setattr(import_queue, "_start_after_response", start_and_wait)
+
+
+@pytest.fixture(autouse=True)
+def upgrade_from_template(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    migrated_template: Callable[[], Path],
+) -> None:
+    """Upgrading a new SQLite file to head starts from a copy of the template instead of
+    replaying every revision (about half a second per test). The real upgrade still runs
+    afterwards (a no-op at head), and so do the seed sync and backfills in migrate().
+    test_migrations.py and the `migrations` CI job replay the revisions for real."""
+    if request.node.get_closest_marker("real_migrations"):
+        return
+    upgrade = command.upgrade
+
+    def from_template(config: Config, revision: str, *args: Any, **kwargs: Any) -> None:
+        url = config.attributes.get("db_url")
+        path = sqlite_path(url) if isinstance(url, str) else None
+        if (
+            revision == "head"
+            and path is not None
+            and (not path.exists() or not path.stat().st_size)
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(migrated_template(), path)
+        upgrade(config, revision, *args, **kwargs)
+
+    monkeypatch.setattr(command, "upgrade", from_template)
+
+
+@pytest.fixture(autouse=True)
+def isolated_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """Never let a test touch the real data/ directory."""
+    data_dir = tmp_path / "data"
+    monkeypatch.setenv("TIK_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("TIK_DB_URL", raising=False)
+    monkeypatch.delenv("TIK_RAW_STORE", raising=False)
+    monkeypatch.setenv("TIK_AUTO_REFRESH", "0")  # no refresh at app start (the network)
+    # This machine's lock ID: not ~/.config, and outside tmp_path (tests list its files).
+    machine = tmp_path_factory.mktemp("machine") / "machine-id"
+    monkeypatch.setenv("TIK_MACHINE_ID_FILE", str(machine))
+    return data_dir
+
+
+@pytest.fixture(autouse=True)
+def postgres_db(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_env: Path,
+    pg_template: str | None,
+) -> Iterator[None]:
+    """With TIK_TEST_PG_URL set, point TIK_DB_URL at a database of this test's own: an empty one
+    for the migration tests, otherwise a copy of the migrated template."""
+    if pg_template is None:
+        if request.node.get_closest_marker("postgres_only"):
+            pytest.skip("needs Postgres (TIK_TEST_PG_URL)")
+        yield
+        return
+    if request.node.get_closest_marker("sqlite_only"):
+        pytest.skip("SQLite only")
+    empty = request.node.get_closest_marker("real_migrations") is not None
+    name = _pg_create(None if empty else pg_template)
+    monkeypatch.setenv("TIK_DB_URL", _pg_url_of(name))
+    try:
+        yield
+    finally:
+        _pg_drop(name)
+
+
+@pytest.fixture(autouse=True)
+def no_stored_figures(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """The analytics figures are stored on Postgres (`tik.api.figures_cache`): off by default, so
+    a test that replaces a computation or reads the figures after a write that bypasses the
+    database's counter isn't served a stored answer. `tests/api/test_figures_cache.py` turns it
+    on with a controlled token; a test marked `stored_figures` keeps the real one (on, on
+    Postgres) and checks every response, the Data checks' too (old#557), against a fresh
+    computation (old#541). The warming when
+    the app starts (old#549) is off for every test: it would race the test's own writes;
+    `tests/api/test_figures_cache.py` turns it on where it tests it."""
+    monkeypatch.setattr("tik.api.main._warm_at_start", lambda app: None)
+    if not request.node.get_closest_marker("stored_figures"):
+        monkeypatch.setattr("tik.api.figures_cache.token", lambda session: None)
+        yield
+        return
+    from tik.api import figures_cache, warming
+    from tik.api.routes import analytics, datahealth
+
+    real = figures_cache.cached
+    stale: list[str] = []  # the warmer logs an exception and goes on: collected, failed below
+
+    def checked(
+        session: Session,
+        portfolio_id: int,
+        endpoint: str,
+        params: dict[str, Any],
+        model: Any,
+        compute: Callable[[], Any],
+    ) -> Any:
+        served = real(session, portfolio_id, endpoint, params, model, compute)
+        fresh = compute()
+        session.rollback()  # as `cached` leaves it: nothing the check read is kept
+        adapter = figures_cache._adapter(model)
+        if adapter.dump_json(served) != adapter.dump_json(fresh):
+            stale.append(f"{endpoint} {figures_cache.normalised(params)}")
+        return served
+
+    def warm_now(self: warming.Warmer, portfolio_id: int) -> None:
+        """The app's warmer works inline: no thread outlives the test and its database."""
+        warming.warm(self._db, [portfolio_id], self._settings)
+
+    monkeypatch.setattr(analytics, "cached", checked)
+    monkeypatch.setattr(datahealth, "cached", checked)
+    monkeypatch.setattr(warming.Warmer, "ask", warm_now)
+    yield
+    assert not stale, f"stored figures differ from a fresh computation: {stale}"
+
+
+@pytest.fixture(autouse=True)
+def no_network(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unit tests never reach a real source, even through a default argument."""
+    if request.node.get_closest_marker("live"):
+        return
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("network access in a unit test")
+
+    monkeypatch.setattr("tik.marketdata.refresh.http_get", refuse)
+    monkeypatch.setattr("tik.marketdata.refresh.yfinance_history", refuse)
+
+
+@pytest.fixture
+def session(tmp_path: Path) -> Iterator[Session]:
+    pg_name = _pg_create() if PG_URL else None
+    engine = make_engine(_pg_url_of(pg_name) if pg_name else f"sqlite:///{tmp_path / 'models.db'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as s:
+        yield s
+    engine.dispose()
+    if pg_name:
+        _pg_drop(pg_name)
+
+
+@pytest.fixture
+def bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeBucket]:
+    """Hosted storage: `TIK_RAW_BUCKET` is set and Cloud Storage is an in-memory fake."""
+    from tik import storage
+
+    client = FakeClient()
+    monkeypatch.setenv("TIK_RAW_BUCKET", "test-bucket")
+    storage.set_client_factory(lambda: client)
+    yield client.bucket("test-bucket")
+    storage.set_client_factory(None)

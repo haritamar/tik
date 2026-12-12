@@ -1,0 +1,253 @@
+"""The ticker catalog: reading TASE downloads, matching to Yahoo, and the shipped catalog.
+
+The CSVs are written here with invented securities and prices, in the shape of TASE's downloads.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+from decimal import Decimal as D
+from pathlib import Path
+
+import pytest
+
+from tik.marketdata.catalog import (
+    CatalogError,
+    Closes,
+    Listing,
+    build,
+    candidates,
+    catalog,
+    listing_kind,
+    match,
+    read_listings,
+    write,
+    yahoo_symbol,
+)
+
+AS_OF = date(2026, 3, 2)
+BOM = "﻿"
+
+
+def csv_file(tmp_path: Path, name: str, title: str, header: str, rows: list[str]) -> Path:
+    path = tmp_path / name
+    lines = [f"{BOM}{title},,,", "As of 02/03/2026", header, *rows]
+    path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+    return path
+
+
+def israeli_etfs(tmp_path: Path) -> Path:
+    header = "Full Name,Security No,Last Price (0.01 ILS),Change (%),ISIN ,Symbol "
+    return csv_file(tmp_path, "etfs.csv", "ETFs & Hi-Tech Funds", header, [
+        "Alpha ETF S&P 500,09990011,1234.50,0.1,IL0099900115,ALF.F1",
+        "Beta ETF TA-35,09990029,987.00,-0.2,IL0099900297,BTA.F22",
+        "No price,09990037,,0,IL0099900370,BTA.F23",
+        "Total,,,,,",
+    ])  # fmt: skip
+
+
+def shares(tmp_path: Path) -> Path:
+    header = "Name,Symbol ,ISIN,Last Price (0.01 ILS),Security ID,Issuer No."
+    return csv_file(tmp_path, "shares.csv", "Market Data - Shares", header, [
+        "GAMMA LTD,GAMA,IL0099910411,\"1,520.00\",9991041,123",
+    ])  # fmt: skip
+
+
+def foreign(tmp_path: Path) -> Path:
+    header = "Name,Security Status,Security No,Last Price (0.01 ILS),Fund Mng.,ISIN "
+    return csv_file(tmp_path, "foreign.csv", "Foreign ETFs - Market Data", header, [
+        "ISH.FRF WORLD,,09992007,12340.00,BLACKROCK IRLND,IE0000000001",
+        "INV.FRF S&P,,09992015,4816.00,INVESCO INVES.,IE0000000002",
+        "OTHER.FRF,,09992023,100.00,SOMEONE ELSE,IE0000000003",
+    ])  # fmt: skip
+
+
+def test_read_listings(tmp_path: Path) -> None:
+    as_of, etfs = read_listings(israeli_etfs(tmp_path))
+    assert as_of == AS_OF
+    assert etfs == [
+        Listing("9990011", "Alpha ETF S&P 500", D("1234.50"), symbol="ALF.F1", list_name="etf"),
+        Listing("9990029", "Beta ETF TA-35", D("987.00"), symbol="BTA.F22", list_name="etf"),
+    ]
+    _, [gamma] = read_listings(shares(tmp_path))
+    assert gamma == Listing("9991041", "GAMMA LTD", D("1520.00"), symbol="GAMA", list_name="share")
+    _, funds = read_listings(foreign(tmp_path))
+    assert [(f.number, f.symbol, f.issuer, f.list_name) for f in funds] == [
+        ("9992007", None, "BLACKROCK IRLND", "foreign_etf"),
+        ("9992015", None, "INVESCO INVES.", "foreign_etf"),
+        ("9992023", None, "SOMEONE ELSE", "foreign_etf"),
+    ]
+
+
+def test_read_listings_rejects_other_files(tmp_path: Path) -> None:
+    other = tmp_path / "other.csv"
+    other.write_text("a,b\n1,2\n", encoding="utf-8")
+    with pytest.raises(CatalogError, match="not a TASE market-data download"):
+        read_listings(other)
+    bad_date = tmp_path / "bad.csv"
+    bad_date.write_text("Title\nAs of 2026-03-02 17:30\nName,Security No\n", encoding="utf-8")
+    with pytest.raises(CatalogError, match="unexpected date line"):
+        read_listings(bad_date)
+    no_price = csv_file(tmp_path, "x.csv", "X", "Name,Security No,Symbol ", [])
+    with pytest.raises(CatalogError, match="no security number or last price"):
+        read_listings(no_price)
+    unknown = csv_file(tmp_path, "z.csv", "Z", "Name,Number,Last Price (0.01 ILS),Symbol ", [])
+    with pytest.raises(CatalogError, match="no security number or last price"):
+        read_listings(unknown)
+    odd = csv_file(tmp_path, "w.csv", "W", "Name,Security ID,Last Price (0.01 ILS),Symbol ", [])
+    with pytest.raises(CatalogError, match="unknown layout"):  # a shares file needs Issuer No.
+        read_listings(odd)
+    no_symbol = csv_file(tmp_path, "y.csv", "Y", "Name,Security No,Last Price (0.01 ILS)", [])
+    with pytest.raises(CatalogError, match="neither a symbol nor a fund manager"):
+        read_listings(no_symbol)
+
+
+def test_yahoo_symbol() -> None:
+    assert yahoo_symbol("KSM.F247") == "KSM-F247.TA"
+    assert yahoo_symbol(" abra ") == "ABRA.TA"
+
+
+def closes(**last: str) -> Closes:
+    """Each ticker (underscores for dashes) closed at its price on AS_OF, after an older close."""
+    return {
+        k.replace("_", "-") + ".TA": [(date(2026, 2, 26), D("1")), (AS_OF, D(v))]
+        for k, v in last.items()
+    }
+
+
+def test_match_by_symbol() -> None:
+    alpha = Listing("1", "Alpha", D("1234.5"), symbol="ALF.F1")
+    beta = Listing("2", "Beta", D("987"), symbol="BTA.F22")
+    gone = Listing("3", "Gone", D("5"), symbol="GONE")
+    built = match([alpha, beta, gone, alpha], AS_OF, closes(ALF_F1="1234.5", BTA_F22="986"))
+    assert built.tickers == {"1": "ALF-F1.TA"}
+    assert built.skipped == [
+        (beta, "BTA-F22.TA closed at 986.00, not 987"),
+        (gone, "GONE.TA not on Yahoo"),
+    ]
+
+
+def test_match_uses_the_last_close_on_or_before_the_date() -> None:
+    later = {"ALF-F1.TA": [(date(2026, 2, 26), D("10")), (date(2026, 3, 3), D("11"))]}
+    built = match([Listing("1", "Alpha", D("10"), symbol="ALF.F1")], AS_OF, later)
+    assert built.tickers == {"1": "ALF-F1.TA"}
+
+
+def test_match_foreign_funds_by_price() -> None:
+    world = Listing("10", "World", D("12340"), issuer="BLACKROCK IRLND")
+    sp = Listing("11", "S&P", D("4816"), issuer="INVESCO INVES.")
+    other = Listing("12", "Other", D("100"), issuer="SOMEONE ELSE")
+    unknown = Listing("13", "Unknown", D("100"))
+    none = Listing("14", "No match", D("777"), issuer="BLACKROCK IRLND")
+    source = closes(IS_FF201="12340", IS_FF202="5670", IN_FF1="4816", IN_FF7="48980")
+    built = match([world, sp, other, unknown, none], AS_OF, source)
+    assert built.tickers == {"10": "IS-FF201.TA", "11": "IN-FF1.TA"}
+    assert built.skipped == [
+        (other, "no Yahoo family for SOMEONE ELSE"),
+        (unknown, "no Yahoo family for this issuer"),
+        (none, "0 tickers close at 777"),
+    ]
+
+
+def test_match_foreign_funds_only_when_unambiguous() -> None:
+    a = Listing("20", "A", D("500"), issuer="BLACKROCK IRLND")
+    b = Listing("21", "B", D("600"), issuer="BLACKROCK IRLND")
+    c = Listing("22", "C", D("600"), issuer="BLACKROCK IRLND")
+    built = match([a, b, c], AS_OF, closes(IS_FF201="500", IS_FF202="500", IS_FF203="600"))
+    assert built.tickers == {}
+    assert built.skipped == [
+        (a, "2 tickers close at 500"),
+        (b, "2 funds match IS-FF203.TA"),
+        (c, "2 funds match IS-FF203.TA"),
+    ]
+    # a price match that is another listing's own symbol isn't taken
+    own = Listing("23", "Own", D("700"), symbol="IS.FF204")
+    d = Listing("24", "D", D("700"), issuer="BLACKROCK IRLND")
+    built = match([own, d], AS_OF, closes(IS_FF204="700"))
+    assert built.tickers == {"23": "IS-FF204.TA"}
+    assert built.skipped == [(d, "IS-FF204.TA is another security's symbol")]
+
+
+def test_candidates() -> None:
+    listings = [
+        Listing("1", "A", D(1), symbol="ALF.F1"),
+        Listing("2", "B", D(1), issuer="INVESCO INVES."),
+        Listing("3", "C", D(1), issuer="SOMEONE"),
+    ]
+    found = candidates(listings)
+    assert "ALF-F1.TA" in found and "IN-FF1.TA" in found and "IN-FF40.TA" in found
+    assert not any(t.startswith("IS-FF") for t in found)
+    assert found == sorted(found)
+
+
+def test_build_and_write(tmp_path: Path) -> None:
+    requested: list[tuple[int, date, date]] = []
+
+    def fetch(tickers: list[str], start: date, end: date) -> Closes:
+        requested.append((len(tickers), start, end))
+        return closes(ALF_F1="1234.50", BTA_F22="987", GAMA="1520", IS_FF201="12340", IN_FF1="4816")
+
+    paths = [israeli_etfs(tmp_path), shares(tmp_path), foreign(tmp_path)]
+    as_of, built = build(paths, fetch)
+    assert as_of == AS_OF
+    # 3 symbols, 180 iShares and 40 Invesco candidates, from 10 days before the files' date
+    assert requested == [(3 + 180 + 40, date(2026, 2, 20), AS_OF)]
+    assert built.tickers == {
+        "9990011": "ALF-F1.TA",
+        "9990029": "BTA-F22.TA",
+        "9991041": "GAMA.TA",
+        "9992007": "IS-FF201.TA",
+        "9992015": "IN-FF1.TA",
+    }
+    out = tmp_path / "tickers.json"
+    assert built.lists == {
+        "9990011": "etf",
+        "9990029": "etf",
+        "9991041": "share",
+        "9992007": "foreign_etf",
+        "9992015": "foreign_etf",
+    }
+    write(as_of, built.tickers, built.lists, out)
+    body = json.loads(out.read_text(encoding="utf-8"))
+    assert body["as_of"] == "2026-03-02"
+    assert list(body["tickers"]) == ["9990011", "9990029", "9991041", "9992007", "9992015"]
+    assert body["lists"] == {
+        "share": ["9991041"],
+        "etf": ["9990011", "9990029"],
+        "foreign_etf": ["9992007", "9992015"],
+    }
+
+
+def test_build_needs_files_from_one_day(tmp_path: Path) -> None:
+    later = tmp_path / "later.csv"
+    text = israeli_etfs(tmp_path).read_text(encoding="utf-8").replace("02/03/2026", "03/03/2026")
+    later.write_text(text, encoding="utf-8")
+    with pytest.raises(CatalogError, match="different days"):
+        build([israeli_etfs(tmp_path), later], lambda *_: {})
+
+
+def test_shipped_catalog() -> None:
+    tickers = catalog()
+    assert len(tickers) > 1000
+    assert all(n.isdigit() and not n.startswith("0") for n in tickers)
+    assert all(t.endswith(".TA") for t in tickers.values())
+    assert len(set(tickers.values())) == len(tickers)
+    assert tickers["1158989"] == "IS-FF201.TA"  # a foreign fund, matched by price
+
+
+def test_a_list_is_recorded_only_for_a_matched_number() -> None:
+    share = Listing("1", "S", D("5"), symbol="SHR", list_name="share")
+    gone = Listing("2", "G", D("5"), symbol="GONE", list_name="share")
+    plain = Listing("3", "P", D("5"), symbol="PLN")  # no list known
+    built = match(iter([share, gone, plain]), AS_OF, closes(SHR="5", PLN="5"))
+    assert built.lists == {"1": "share"}
+
+
+def test_listing_kind() -> None:
+    assert listing_kind("1158989") == "foreign_etf"
+    assert listing_kind("1142538") == "etf"
+    assert listing_kind(None) is None
+    assert listing_kind("9999991") is None
+    lists = {n: listing_kind(n) for n in catalog()}
+    assert set(lists.values()) == {"share", "etf", "foreign_etf"}  # every number has a list

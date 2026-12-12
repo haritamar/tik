@@ -1,0 +1,133 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { runInNewContext } from "node:vm";
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import en from "../i18n/en.json";
+import he from "../i18n/he.json";
+
+// The service worker, run as the browser would: its source with a stand-in for its global scope.
+
+const source = readFileSync(join(__dirname, "..", "..", "public", "sw.js"), "utf8");
+
+type Handler = (event: Record<string, unknown>) => void;
+
+let handlers: Record<string, Handler>;
+let tabs: Record<"focus" | "postMessage", ReturnType<typeof vi.fn>>[];
+const shown = vi.fn<(title: string, options: Record<string, unknown>) => Promise<void>>();
+const openWindow = vi.fn<(page: string) => Promise<null>>();
+
+beforeEach(() => {
+  handlers = {};
+  tabs = [];
+  shown.mockClear();
+  openWindow.mockClear();
+  const self = {
+    addEventListener: (name: string, handler: Handler) => {
+      handlers[name] = handler;
+    },
+    registration: { showNotification: shown },
+    clients: { matchAll: () => Promise.resolve(tabs), openWindow },
+  };
+  runInNewContext(source, { self });
+});
+
+function tab(focus: () => Promise<unknown> = () => Promise.resolve()) {
+  const made = {
+    focus: vi.fn(focus),
+    postMessage: vi.fn(),
+  };
+  tabs.push(made);
+  return made;
+}
+
+async function fire(name: string, event: Record<string, unknown>) {
+  let work: unknown;
+  handlers[name]?.({ ...event, waitUntil: (p: unknown) => (work = p) });
+  await work;
+}
+
+const push = (message: unknown) => fire("push", { data: { json: () => message } });
+
+describe("the service worker", () => {
+  it("has no part in loading the app", () => {
+    expect(Object.keys(handlers).sort()).toEqual([
+      "activate",
+      "install",
+      "notificationclick",
+      "push",
+    ]);
+  });
+
+  it.each([
+    ["en", en, "ltr"],
+    ["he", he, "rtl"],
+  ] as const)("says it in the reader's language (%s), as the locale file does", async (...c) => {
+    const [lang, words, dir] = c;
+    const pages = {
+      approval_waiting: "/#/settings",
+      report_due: "/#/data",
+      updates_failing: "/#/data",
+      invited: "/#/",
+      invitation_accepted: "/#/settings",
+    };
+    const { other, ...told } = words.notifications.words;
+    expect(Object.keys(told).sort()).toEqual(Object.keys(pages).sort());
+    for (const code of Object.keys(pages) as (keyof typeof pages)[]) {
+      await push({ code, lang });
+      expect(shown.mock.lastCall?.[0]).toBe(told[code]);
+      expect(shown.mock.lastCall?.[1]).toMatchObject({
+        lang,
+        dir,
+        tag: code,
+        renotify: true,
+        data: { page: pages[code] },
+      });
+    }
+    await push({ code: "from_a_newer_version", lang });
+    expect(shown.mock.lastCall?.[0]).toBe(other);
+    expect(shown.mock.lastCall?.[1]).toMatchObject({ data: { page: "/" } });
+  });
+
+  it("shows something also for a message it can't read", async () => {
+    await fire("push", { data: null });
+    await push({ code: "toString", lang: "constructor" });
+    expect(shown.mock.calls.map(([title]) => title)).toEqual([
+      he.notifications.words.other,
+      he.notifications.words.other,
+    ]);
+  });
+
+  it("tells an open page, so it reads its list again", async () => {
+    const open = tab();
+    await push({ code: "approval_waiting", lang: "en" });
+    expect(open.postMessage).toHaveBeenCalledWith({ notification: "approval_waiting" });
+  });
+
+  describe("a tap", () => {
+    const close = vi.fn();
+    const tap = () =>
+      fire("notificationclick", { notification: { close, data: { page: "/#/settings" } } });
+
+    it("opens the page in a new window when tik isn't open", async () => {
+      await tap();
+      expect(close).toHaveBeenCalled();
+      expect(openWindow).toHaveBeenCalledWith("/#/settings");
+    });
+
+    it("goes there in the open one", async () => {
+      const open = tab();
+      await tap();
+      expect(open.postMessage).toHaveBeenCalledWith({ open: "/#/settings" });
+      expect(open.focus).toHaveBeenCalled();
+      expect(openWindow).not.toHaveBeenCalled();
+    });
+
+    it("opens a new one when the open one can't be used", async () => {
+      tab(() => Promise.reject(new TypeError("closed")));
+      await tap();
+      expect(openWindow).toHaveBeenCalledWith("/#/settings");
+    });
+  });
+});

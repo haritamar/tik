@@ -1,0 +1,5 @@
+﻿Invented ETFs
+As of 27/11/2026 11:42
+Full Name,Security No,Underlying Asset,Exposure profile,Classification,Last Price (0.01 ILS),Change (%),Turnover (K ILS),Last Trade,Unit Price,Purchase Price,Redemption Price,Last update of fund's prices and yields,Fund Features,Tax Status,Code,Change (ILS),Block transactions Turnover,Time of Last Block Transaction,Payment Policy,Sales Load,Distribution Commission,Transactions,Volume,Market Cap (K ILS),Minimum amount for continuous trading phase,Minimum amount for Block Orders,Ex Type,Capital Listed for Trading,ISIN ,Symbol ,Management Fee (%),Fund Trustee
+Invented ETF,09100001,Invented index,4A,"Israeli Shares - Stocks, General - Invented Index",,,,,,,,,"Tracking fund, by investment policy",,,,,,,0.000,Exempt,,,,,,,,IL0009000011,,0.050,
+Invented ETF,09100002,Invented index,60,"Leveraged - Short Leveraged, High-Risk - Stocks in Israel",,,,,,,,,"Leveraged,Tracking fund, by investment policy,Reverse exposure fund, by investment policy,Reverse exposure fund, by investment policy ",,,,,,,0.000,Exempt,,,,,,,,IL0009000011,,,

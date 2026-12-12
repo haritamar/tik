@@ -1,0 +1,218 @@
+"""Portfolios and their accounts."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from fastapi import APIRouter, BackgroundTasks
+from sqlalchemy import select
+from sqlalchemy import text as sql
+from sqlalchemy.orm import Session
+
+from tik import access, user_keys
+from tik.access import name_taken, portfolios, role_in
+from tik.api.deps import (
+    DatabaseDep,
+    PortfolioDep,
+    SessionDep,
+    SettingsDep,
+    UserDep,
+    WritablePortfolioDep,
+    WritableSessionDep,
+    WritableUserDep,
+)
+from tik.api.errors import ApiError, not_found
+from tik.api.guard import NoRebuild
+from tik.api.import_queue import kick_if_work
+from tik.api.schemas import (
+    AccountIn,
+    AccountOut,
+    AccountPatch,
+    Id,
+    PortfolioIn,
+    PortfolioOut,
+    PortfolioPatch,
+)
+from tik.db.enums import Role
+from tik.db.models import Account, Portfolio, User
+from tik.ingest.fetch import fetchable, may_fetch_hosted
+from tik.ingest.queue import mark_previews_due
+from tik.ingest.staging import ACCOUNT_DEFAULTS
+from tik.reconcile.cadence import expected_cadence
+
+router = APIRouter(tags=["portfolios"])
+
+# A name is unique among the user's portfolios, which no database constraint can express, so the
+# check and the write happen under one lock: a double click can't create two portfolios with one
+# name. Locally one API process serves (a thread lock); hosted, the instance runs two processes
+# (old#558), so on Postgres an advisory lock, held until the transaction ends, also holds them.
+_names = threading.Lock()
+NAMES_ADVISORY_KEY = 0x74696B6E  # "tikn"
+
+
+@contextmanager
+def _names_lock(session: Session) -> Iterator[None]:
+    with _names:
+        if session.get_bind().dialect.name == "postgresql":
+            session.execute(sql("SELECT pg_advisory_xact_lock(:key)"), {"key": NAMES_ADVISORY_KEY})
+        yield
+
+
+def portfolio_out(portfolio: Portfolio, role: Role) -> PortfolioOut:
+    return PortfolioOut(id=portfolio.id, name=portfolio.name, locale=portfolio.locale, role=role)
+
+
+def account_out(session: Session, account: Account, user: User | None = None) -> AccountOut:
+    if user is not None and user_keys.uses_stored_keys(user):
+        # hosted: only with the user's own keys, into a portfolio they manage, and an account
+        # their keys fetched (another manager's fetch is theirs to repeat)
+        can_fetch = fetchable(
+            session, account.id, account.institution, user.id
+        ) and may_fetch_hosted(session, user, account.portfolio_id, account.institution.value)
+    else:
+        can_fetch = fetchable(session, account.id, account.institution)
+    return AccountOut(
+        id=account.id,
+        institution=account.institution,
+        external_account_no=account.external_account_no,
+        display_name=account.display_name,
+        account_kind=account.account_kind,
+        cash_model=account.cash_model,
+        base_currency=account.base_currency,
+        group=account.group,
+        group_is_default=account.portfolio_group is None,
+        cadence=expected_cadence(session, account),
+        cadence_is_default=account.report_cadence is None,
+        fetchable=can_fetch,
+    )
+
+
+def _taken(name: str) -> ApiError:
+    return ApiError(409, "portfolio_exists", f"a portfolio named {name!r} exists")
+
+
+@router.get("/portfolios", operation_id="listPortfolios")
+def list_portfolios(session: SessionDep, user: UserDep) -> list[PortfolioOut]:
+    """The portfolios the user can open, with their role (the switcher reads this)."""
+    return [portfolio_out(o, role) for o, role in portfolios(session, user)]
+
+
+@router.post(
+    "/portfolios", dependencies=[NoRebuild], operation_id="createPortfolio", status_code=201
+)
+def create_portfolio(body: PortfolioIn, session: WritableSessionDep, user: UserDep) -> PortfolioOut:
+    """A new portfolio; its creator manages it."""
+    with _names_lock(session):
+        if name_taken(session, user, body.name):
+            raise _taken(body.name)
+        portfolio = access.create_portfolio(
+            session, user, Portfolio(name=body.name, locale=body.locale)
+        )
+        session.commit()
+    return portfolio_out(portfolio, Role.MANAGE)
+
+
+@router.patch(
+    "/portfolios/{portfolio_id}", dependencies=[NoRebuild], operation_id="updatePortfolio"
+)
+def update_portfolio(
+    portfolio_id: Id, body: PortfolioPatch, session: WritableSessionDep, user: UserDep
+) -> PortfolioOut:
+    """Rename a portfolio or change its language. Needs the manage role."""
+    role = role_in(session, user, portfolio_id)
+    portfolio = session.get(Portfolio, portfolio_id) if role is not None else None
+    if portfolio is None:
+        raise not_found("portfolio", portfolio_id)
+    if role is not Role.MANAGE:
+        raise ApiError(403, "forbidden", "you can view this portfolio but not change it")
+    with _names_lock(session):
+        if body.name is not None and body.name != portfolio.name:
+            if name_taken(session, user, body.name, besides=portfolio.id):
+                raise _taken(body.name)
+            portfolio.name = body.name
+        if body.locale is not None:
+            portfolio.locale = body.locale
+        session.commit()
+    return portfolio_out(portfolio, role)
+
+
+@router.get("/accounts", operation_id="listAccounts")
+def list_accounts(session: SessionDep, portfolio: PortfolioDep, user: UserDep) -> list[AccountOut]:
+    accounts = session.scalars(
+        select(Account).where(Account.portfolio_id == portfolio.id).order_by(Account.id)
+    )
+    return [account_out(session, a, user) for a in accounts]
+
+
+@router.post("/accounts", dependencies=[NoRebuild], operation_id="createAccount", status_code=201)
+def create_account(
+    body: AccountIn,
+    session: WritableSessionDep,
+    portfolio: WritablePortfolioDep,
+    user: WritableUserDep,
+    db: DatabaseDep,
+    settings: SettingsDep,
+    tasks: BackgroundTasks,
+) -> AccountOut:
+    """An account with no report yet (a fully manual one, say). Importing a report creates its
+    account on the way, so this is rarely needed."""
+    kind, cash_model, currency = ACCOUNT_DEFAULTS[body.institution]
+    if kind is None:
+        if body.account_kind is None:
+            raise ApiError(422, "account_kind_required", "choose the account kind")
+        kind = body.account_kind
+    elif body.account_kind not in (None, kind):
+        raise ApiError(422, "account_kind_fixed", f"{body.institution} accounts are {kind}")
+    number = body.external_account_no
+    if number is not None:
+        holder = session.scalar(
+            select(Account).where(
+                Account.portfolio_id == portfolio.id,
+                Account.institution == body.institution,
+                Account.external_account_no == number,
+            )
+        )
+        if holder is not None:
+            # Unique per portfolio: another portfolio's number answers as if it didn't exist.
+            raise ApiError(409, "account_number_taken", f"account number {number} is in use")
+    account = Account(portfolio_id=portfolio.id, institution=body.institution,
+                      external_account_no=number,
+                      display_name=body.display_name, account_kind=kind, cash_model=cash_model,
+                      base_currency=currency)  # fmt: skip
+    session.add(account)
+    # The account question of the staged files with no account lists it now.
+    mark_previews_due(session, portfolio.id, accountless=True)
+    session.commit()
+    kick_if_work(tasks, db, settings)
+    return account_out(session, account, user)
+
+
+@router.patch("/accounts/{account_id}", dependencies=[NoRebuild], operation_id="updateAccount")
+def update_account(
+    account_id: Id,
+    body: AccountPatch,
+    session: WritableSessionDep,
+    portfolio: WritablePortfolioDep,
+    user: WritableUserDep,
+    db: DatabaseDep,
+    settings: SettingsDep,
+    tasks: BackgroundTasks,
+) -> AccountOut:
+    account = session.get(Account, account_id)
+    if account is None or account.portfolio_id != portfolio.id:
+        raise not_found("account", account_id)
+    if "display_name" in body.model_fields_set:
+        if body.display_name is None:
+            raise ApiError(422, "name_required", "a name can't be empty")
+        account.display_name = body.display_name
+        # The name is in the account question of the staged files with no account.
+        mark_previews_due(session, portfolio.id, accountless=True)
+    if "portfolio_group" in body.model_fields_set:
+        account.portfolio_group = body.portfolio_group
+    if "report_cadence" in body.model_fields_set:
+        account.report_cadence = body.report_cadence
+    session.commit()
+    kick_if_work(tasks, db, settings)
+    return account_out(session, account, user)

@@ -1,0 +1,937 @@
+"""What a report says about a security that others hold too (old#335): the import is saved with what
+is stored, nothing shared changes until an admin accepts, and neither portfolio hears of the other.
+Reports are built in the test (invented values), read through the real import flow."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from dataclasses import replace
+from datetime import UTC, date, datetime
+from decimal import Decimal as D
+from itertools import count
+from threading import Barrier
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tik.analytics.market import Market
+from tik.config import Settings, get_settings
+from tik.db.enums import (
+    ClaimField,
+    ClaimStatus,
+    CurrencySource,
+    FxSource,
+    Institution,
+    PriceUnit,
+    ReportKind,
+    SecurityKind,
+    TransactionType,
+)
+from tik.db.migrate import migrate
+from tik.db.models import (
+    Account,
+    FxRate,
+    HoldingsSnapshot,
+    Import,
+    Portfolio,
+    Security,
+    SecurityClaim,
+    SecurityClaimSource,
+    Transaction,
+)
+from tik.db.session import open_database
+from tik.importers.base import (
+    ParsedHolding,
+    ParsedTransaction,
+    ParseResult,
+    ReportFile,
+    SecurityRef,
+)
+from tik.ingest import claims
+from tik.ingest.merge_securities import MergeConflictError, merge_security
+from tik.ingest.rebuild import rebuild
+from tik.ingest.staging import ImportError_, ImportService, Preview, PreviewChangedError
+from tik.marketdata.edit import set_manual_price
+from tik.reconcile.health import account_health
+
+ISIN, OTHER_ISIN = "IL0011111111", "IL0022222222"
+DAY = date(2025, 6, 30)
+BY_ISIN = SecurityRef(key=ISIN, isin=ISIN, currency="ILS", currency_stated=True,
+                      price_unit=PriceUnit.MAJOR, name="Fund abroad",
+                      kind=SecurityKind.ETF)  # fmt: skip
+BY_NUMBER = SecurityRef(key="1111111", currency="ILS", currency_stated=True,
+                        price_unit=PriceUnit.MAJOR, name="Fund")  # fmt: skip
+BOTH = replace(BY_NUMBER, isin=ISIN)
+
+Reader = Callable[[], ParseResult]
+
+
+class Desk:
+    """Two portfolios and what their reports say."""
+
+    def __init__(self, session: Session, settings: Settings, reports: dict[bytes, Reader]):
+        self.session, self.settings, self.reports = session, settings, reports
+        self.first, self.second = Portfolio(name="First"), Portfolio(name="Second")
+        session.add_all([self.first, self.second])
+        session.commit()
+        self.numbers = count(1)
+
+    def service(self, portfolio: Portfolio, admin: bool = False) -> ImportService:
+        return ImportService(self.session, self.settings, portfolio.id, admin=admin)
+
+    def stage(
+        self,
+        portfolio: Portfolio,
+        *refs: SecurityRef,
+        day: date = DAY,
+        admin: bool = False,
+        trades: bool = False,
+        account: str = "77",
+    ) -> tuple[ImportService, int]:
+        """A report holding 10 units at 100 of each security, or the buy of them."""
+        said = list(refs)
+
+        def read() -> ParseResult:
+            result = ParseResult(Institution.OTSAR, ReportKind.HOLDINGS, "test-1", account)
+            if not trades:
+                result.as_of = day
+                result.holdings = [
+                    ParsedHolding(i, r, D(10), {}, price=D(100)) for i, r in enumerate(said)
+                ]
+                return result
+            result.report_kind = ReportKind.TRANSACTIONS
+            result.period_from, result.period_to = date(day.year, 1, 1), day
+            result.transactions = [
+                ParsedTransaction(i, day, "buy", r.currency or "ILS", D(-1000), {}, security=r,
+                                  quantity=D(10), price=D(100), price_unit=r.price_unit,
+                                  type=TransactionType.BUY)
+                for i, r in enumerate(said)
+            ]  # fmt: skip
+            return result
+
+        data = f"report {next(self.numbers)}".encode()
+        self.reports[data] = read
+        self.said = said  # a parser fix: change it, and the same file reads differently
+        service = self.service(portfolio, admin)
+        imp = service.stage(ReportFile("r.xlsx", data))
+        if imp.account_id is None:
+            service.create_account(imp.id, f"Account {account}")
+        return service, imp.id
+
+    def load(self, portfolio: Portfolio, *refs: SecurityRef, **kw: object) -> Preview:
+        service, imp_id = self.stage(portfolio, *refs, **kw)  # type: ignore[arg-type]
+        preview = service.commit(imp_id)
+        self.session.commit()
+        return preview
+
+    def open(self, portfolio: Portfolio | None = None) -> list[tuple[ClaimField, str]]:
+        found = claims.open_claims(self.session, portfolio.id if portfolio else None)
+        return [(c.field, c.value) for c in found]
+
+    def claim(self) -> SecurityClaim:
+        [claim] = claims.open_claims(self.session)
+        return claim
+
+    def answer(self, accept: bool = True) -> int:
+        """The admin's answer to the one open question, as it shows; its id."""
+        claim = self.claim()
+        security = self.session.get_one(Security, claim.security_id)
+        other = claims.merges_with(self.session, security, claim)
+        done = claims.accept if accept else claims.keep
+        done(self.session, claim.id, claims.stored_value(security, claim.field),
+             other.id if other else None)  # fmt: skip
+        self.session.commit()
+        return claim.id
+
+    def number(self, key: str = "1111111") -> Security:
+        return self.session.scalars(select(Security).where(Security.tase_number == key)).one()
+
+    def held(self, portfolio: Portfolio) -> set[int]:
+        return {
+            h.security_id
+            for h in self.session.scalars(select(HoldingsSnapshot).join(Account).where(
+                Account.portfolio_id == portfolio.id))
+        }  # fmt: skip
+
+    def facts(self) -> list[tuple[object, ...]]:
+        self.session.expire_all()
+        return [
+            (s.id, s.name, s.tase_number, s.isin, s.symbol, s.currency, s.currency_source, s.kind)
+            for s in self.session.scalars(select(Security).order_by(Security.id))
+        ]
+
+    def value(self, portfolio: Portfolio, security: Security) -> D:
+        return Market(self.session, portfolio.id).value(security.id, D(10), DAY, "ILS")
+
+
+@pytest.fixture
+def desk(monkeypatch: pytest.MonkeyPatch) -> Iterator[Desk]:
+    reports: dict[bytes, Reader] = {}
+    monkeypatch.setattr(
+        "tik.ingest.staging.parse_file", lambda file, rules=None: reports[file.data]()
+    )
+    settings = get_settings()
+    migrate(settings)
+    database = open_database(settings)
+    with database.sessions() as session:
+        session.add(FxRate(currency="USD", date=DAY, source=FxSource.BOI, rate_to_ils=D("3.5")))
+        yield Desk(session, settings, reports)
+    database.close()
+
+
+def codes(preview: Preview) -> list[str]:
+    return [w.code for w in preview.warnings]
+
+
+CHANGES = [
+    (replace(BY_NUMBER, isin=ISIN), ClaimField.ISIN, ISIN),
+    (replace(BY_NUMBER, symbol="FND"), ClaimField.SYMBOL, "FND"),
+    (replace(BY_NUMBER, currency="USD"), ClaimField.CURRENCY, "USD"),
+]
+
+
+@pytest.mark.parametrize(("says", "field", "value"), CHANGES)
+def test_a_fact_of_a_security_others_hold_waits(
+    desk: Desk, says: SecurityRef, field: ClaimField, value: str
+) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    before = desk.facts()
+    preview = desk.load(desk.second, says)
+    # Saved at once, on the same security, which is as it was.
+    assert desk.facts() == before and desk.held(desk.second) == desk.held(desk.first)
+    assert codes(preview) == ["security_checked"] and not preview.conflicts
+    assert preview.warnings[0].params["value"] == value
+    # The importer is told, the other holder isn't.
+    assert desk.open(desk.second) == desk.open() == [(field, value)]
+    assert desk.open(desk.first) == []
+    accounts = {a.portfolio_id: a for a in desk.session.scalars(select(Account))}
+
+    def checked(p: Portfolio) -> bool:
+        messages = account_health(desk.session, accounts[p.id]).messages
+        return "security_checked" in [m.code for m in messages]
+
+    # (an ISIN or a symbol changes no value, so the account has nothing to warn about)
+    assert checked(desk.second) == (field is ClaimField.CURRENCY) and not checked(desk.first)
+    # Accepting changes it for both; taking that back asks again.
+    claim_id = desk.answer()
+    assert claims.stored_value(desk.number(), field) == value and desk.open() == []
+    assert not checked(desk.second)
+    claims.undo(desk.session, claim_id)
+    desk.session.commit()
+    assert desk.facts() == before and desk.open() == [(field, value)]
+    # Keeping leaves it, and a later report that says the same doesn't ask again.
+    desk.answer(accept=False)
+    assert desk.facts() == before and desk.open() == []
+    again = desk.load(desk.second, says, day=date(2025, 7, 31))
+    assert codes(again) == (["currency_kept"] if field is ClaimField.CURRENCY else [])
+    assert desk.facts() == before and desk.open() == []
+    # Changing "keep" brings the question back.
+    claims.undo(desk.session, claim_id)
+    assert desk.open() == [(field, value)]
+
+
+@pytest.mark.parametrize(("says", "field", "value"), CHANGES[:2])
+def test_a_fact_only_the_importer_holds_is_filled_in(
+    desk: Desk, says: SecurityRef, field: ClaimField, value: str
+) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    preview = desk.load(desk.first, says, day=date(2025, 7, 31))
+    assert codes(preview) == [] and desk.open() == []
+    assert claims.stored_value(desk.number(), field) == value
+
+
+def test_two_stated_currencies_block_the_only_holder(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    service, imp_id = desk.stage(desk.first, replace(BY_NUMBER, currency="USD"), day=DAY)
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["currency_conflict"]
+    with pytest.raises(ImportError_, match="can't commit"):
+        service.commit(imp_id)
+
+
+def test_the_importers_value_while_a_currency_is_checked_and_after(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(BY_NUMBER, currency="USD"))
+    fund = desk.number()
+
+    def doubts(p: Portfolio) -> list[tuple[str, int | None]]:
+        market = Market(desk.session, p.id)
+        market.value(fund.id, D(10), DAY, "ILS")
+        return [(v.kind, v.security_id) for v in market.approximate_values()
+                if v.kind == "currency_checked"]  # fmt: skip
+
+    # 10 units at 100, in the stored shekels: uncertain, for the importer only.
+    assert desk.value(desk.second, fund) == 1000 == desk.value(desk.first, fund)
+    assert doubts(desk.second) == [("currency_checked", fund.id)] and doubts(desk.first) == []
+    market = Market(desk.session, desk.second.id)
+    with market.unrecorded():
+        market.quote(fund.id, DAY)
+    assert market.approximate_values() == []
+    claim_id = desk.answer()
+    assert desk.value(desk.second, fund) == 3500 and doubts(desk.second) == []
+    # The reports that stated shekels say so again: decided already, so no question, no block.
+    later = desk.load(desk.first, BY_NUMBER, day=date(2025, 7, 31))
+    assert codes(later) == ["currency_kept"] and desk.open() == [] and not later.conflicts
+    assert fund.currency == "USD" and [c.id for c in claims.answered(desk.session)] == [claim_id]
+    claims.undo(desk.session, claim_id)
+    assert (fund.currency, fund.currency_source) == ("ILS", CurrencySource.REPORT)
+    desk.session.commit()
+    desk.answer(accept=False)
+    assert desk.value(desk.second, fund) == 1000 and doubts(desk.second) == []
+
+
+def test_an_unknown_currency_is_asked_only_when_a_report_states_it(desk: Desk) -> None:
+    unknown = replace(BY_NUMBER, currency=None, currency_stated=False)
+    desk.load(desk.first, unknown)
+    assumed = desk.load(desk.second, replace(BY_NUMBER, currency="USD", currency_stated=False))
+    assert codes(assumed) == [] and desk.open() == [] and desk.number().currency is None
+    desk.load(desk.second, replace(BY_NUMBER, currency="USD"), day=date(2025, 7, 31))
+    assert desk.open() == [(ClaimField.CURRENCY, "USD")] and desk.number().currency is None
+    assert claims.currencies_in_doubt(desk.session, desk.second.id) == set()  # not valued at all
+    claim_id = desk.answer()
+    assert desk.number().currency == "USD"
+    claims.undo(desk.session, claim_id)
+    assert desk.number().currency is None
+
+
+def test_a_currency_picked_by_hand_yields_only_for_the_only_holder(desk: Desk) -> None:
+    desk.load(desk.first, replace(BY_NUMBER, currency=None, currency_stated=False))
+    fund = desk.number()
+    fund.currency, fund.currency_source = "EUR", CurrencySource.MANUAL
+    desk.session.commit()
+    preview = desk.load(desk.second, replace(BY_NUMBER, currency="USD"))
+    assert codes(preview) == ["security_checked"] and fund.currency == "EUR"
+    # The same currency stated by a report confirms the pick only where nobody else holds it.
+    desk.load(desk.second, replace(BY_NUMBER, currency="EUR"), day=date(2025, 7, 31))
+    assert fund.currency_source is CurrencySource.MANUAL
+
+
+def rows_of(desk: Desk, security: Security) -> int:
+    found = select(HoldingsSnapshot).where(HoldingsSnapshot.security_id == security.id)
+    return len(desk.session.scalars(found).all())
+
+
+def test_a_number_of_a_security_others_hold_by_isin_is_its_own_until_accepted(desk: Desk) -> None:
+    desk.load(desk.first, BY_ISIN)
+    before = desk.facts()
+    [theirs] = desk.held(desk.first)
+    preview = desk.load(desk.second, BOTH)
+    note = preview.warnings[0]
+    assert codes(preview) == ["security_checked"]
+    assert "security_id" not in note.params and "abroad" not in note  # nothing of the other's
+    assert desk.facts()[:1] == before
+    fund = desk.number()
+    assert fund.isin is None and desk.held(desk.second) == {fund.id} != {theirs}
+    # A file that names it by the number alone joins the same one: the importer's rows stay whole.
+    desk.load(desk.second, BY_NUMBER, trades=True)
+    assert desk.session.scalars(select(Transaction.security_id)).all() == [fund.id]
+    assert desk.open() == [(ClaimField.ISIN, ISIN)]
+    duplicate = desk.session.get_one(Security, theirs)
+    assert claims.moves(desk.session, duplicate) == claims.Moves(0, 1, 0)
+    # Accepted: one security, every row once.
+    desk.answer()
+    desk.session.expire_all()
+    [merged] = desk.session.scalars(select(Security)).all()
+    assert (merged.tase_number, merged.isin) == ("1111111", ISIN) and rows_of(desk, merged) == 2
+    assert desk.held(desk.first) == desk.held(desk.second) == {merged.id}
+    assert desk.value(desk.first, merged) == desk.value(desk.second, merged) == 1000
+    # For good: not among the answers that can be changed back.
+    claim = desk.session.scalars(select(SecurityClaim)).one()
+    assert claim.final and claims.answered(desk.session) == []
+    with pytest.raises(claims.CannotUndoError):
+        claims.undo(desk.session, claim.id)
+    # Both kinds of report find it from now on.
+    desk.load(desk.first, BY_ISIN, day=date(2025, 7, 31))
+    desk.load(desk.second, BOTH, day=date(2025, 7, 31))
+    assert len(desk.facts()) == 1 and desk.open() == []
+
+
+def test_two_stored_securities_merge_only_when_accepted(desk: Desk) -> None:
+    desk.load(desk.first, BY_ISIN, account="1")
+    desk.load(desk.first, BY_NUMBER, account="2")
+    before = desk.facts()
+    desk.load(desk.second, BOTH)
+    assert desk.facts() == before and desk.held(desk.second) == {desk.number().id}
+    desk.answer(accept=False)
+    assert codes(desk.load(desk.second, BOTH, day=date(2025, 7, 31))) == []
+    assert desk.facts() == before and desk.open() == []
+
+
+def test_a_merge_an_account_contradicts_is_refused(desk: Desk) -> None:
+    desk.load(desk.first, BY_ISIN, BY_NUMBER)  # one account holds both on one day
+    desk.load(desk.second, BOTH)
+    with pytest.raises(MergeConflictError):
+        desk.answer()
+    desk.session.rollback()
+    assert len(desk.facts()) == 2 and desk.open() == [(ClaimField.ISIN, ISIN)]
+
+
+def test_the_question_is_checked_again_when_answered(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BOTH)
+    claim = desk.claim()
+    # Shown as filling in an ISIN; meanwhile another security came with it: now a merge.
+    desk.load(desk.first, BY_ISIN, account="2")
+    with pytest.raises(claims.ClaimChangedError):
+        claims.accept(desk.session, claim.id, None, None)
+    with pytest.raises(claims.ClaimChangedError):
+        claims.keep(desk.session, claim.id, "something else", None)
+    desk.answer()
+    for gone in (claim.id, 999):
+        with pytest.raises(claims.ClaimClosedError):
+            claims.accept(desk.session, gone, ISIN, None)
+    with pytest.raises(claims.ClaimClosedError):
+        claims.undo(desk.session, 999)
+
+
+def test_another_listing_is_never_a_question(desk: Desk) -> None:
+    desk.load(desk.first, replace(BY_ISIN, currency="USD"))
+    preview = desk.load(desk.second, BOTH)  # the same ISIN in shekels: two listings
+    assert codes(preview) == [] and desk.open() == [] and desk.number().isin is None
+
+
+def test_who_holds_it_is_read_at_the_commit(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    service, imp_id = desk.stage(desk.first, BOTH, day=date(2025, 7, 31))
+    seen = service.preview(imp_id)
+    assert codes(seen) == []
+    desk.load(desk.second, BY_NUMBER)
+    assert not service.preview(imp_id).still_as_seen(seen.token)  # the app shows it again
+    service.commit(imp_id)
+    assert desk.number().isin is None and desk.open(desk.first) == [(ClaimField.ISIN, ISIN)]
+
+
+def test_a_question_goes_with_the_report_that_asked_it(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    service, imp_id = desk.stage(desk.second, BOTH)
+    service.preview(imp_id)
+    service.discard(imp_id)
+    assert desk.open() == []  # a preview asks nothing
+    desk.load(desk.second, BOTH)
+    desk.load(desk.second, replace(BY_NUMBER, symbol="FND"), day=date(2025, 7, 31))
+    assert desk.open() == [(ClaimField.ISIN, ISIN), (ClaimField.SYMBOL, "FND")]
+    desk.load(desk.second, BY_NUMBER)  # the same day's holdings again, without the ISIN
+    assert desk.open() == [(ClaimField.SYMBOL, "FND")]
+
+
+def test_two_portfolios_that_say_the_same_ask_once(desk: Desk) -> None:
+    third = Portfolio(name="Third")
+    desk.session.add(third)
+    desk.session.commit()
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BOTH)
+    desk.load(third, BOTH)
+    assert desk.open() == desk.open(third) == desk.open(desk.second) == [(ClaimField.ISIN, ISIN)]
+    assert len(desk.session.scalars(select(SecurityClaimSource)).all()) == 2
+
+
+@pytest.mark.parametrize("says", [c[0] for c in CHANGES[:2]])
+def test_an_admins_import_says_it_changes_the_security_for_everyone(
+    desk: Desk, says: SecurityRef
+) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    preview = desk.load(desk.second, says, admin=True)
+    assert codes(preview) == ["security_changes_for_all"] and preview.replaces_rows
+    assert desk.open() == [] and (desk.number().isin or desk.number().symbol)
+
+
+BOND = replace(BY_NUMBER, kind=SecurityKind.BOND)
+
+
+def test_only_an_admins_import_makes_a_security_others_hold_a_bond(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    before = desk.facts()
+    assert codes(desk.load(desk.second, BOND)) == [] and desk.facts() == before
+    preview = desk.load(desk.second, BOND, admin=True, day=date(2025, 7, 31))
+    assert codes(preview) == ["security_changes_for_all"] and preview.replaces_rows
+    assert preview.warnings[0].params["field"] == "kind"
+    assert preview.warnings[0].params["value"] == "bond"
+    assert desk.number().kind is SecurityKind.BOND
+    # Said once: it is a bond now.
+    assert codes(desk.load(desk.second, BOND, admin=True, day=date(2025, 8, 31))) == []
+
+
+def test_an_admins_merge_into_a_bond_says_the_kind_changes_too(desk: Desk) -> None:
+    desk.load(desk.first, BY_ISIN)
+    desk.load(desk.second, BY_NUMBER)
+    preview = desk.load(desk.second, replace(BOND, isin=ISIN), admin=True, day=date(2025, 7, 31))
+    assert codes(preview) == ["securities_merge_for_all", "security_changes_for_all"]
+    assert desk.number().kind is SecurityKind.BOND
+    assert desk.held(desk.first) == {desk.number().id}
+
+
+def test_a_bonds_new_holder_is_checked_at_the_commit(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    service, imp_id = desk.stage(desk.first, BOND, day=date(2025, 7, 31), admin=True)
+    preview = service.preview(imp_id)
+    assert codes(preview) == []
+    desk.load(desk.second, BY_NUMBER)
+    with pytest.raises(PreviewChangedError):
+        service.commit(imp_id, seen=preview.token)
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_rebuild_makes_a_bond_only_of_what_one_portfolio_holds(desk: Desk, shared: bool) -> None:
+    """A bond stored before its report's kind counted (old#586)."""
+    desk.load(desk.first, BY_NUMBER)
+    said = desk.said
+    if shared:
+        desk.load(desk.second, BY_NUMBER)
+    said[0] = BOND
+    rebuild(desk.session, desk.settings)
+    assert desk.number().kind is (SecurityKind.ETF if shared else SecurityKind.BOND)
+    desk.number().kind = SecurityKind.BOND  # as an admin's import sets it
+    desk.session.commit()
+    rebuild(desk.session, desk.settings)
+    assert desk.number().kind is SecurityKind.BOND
+
+
+def test_a_bond_whose_currency_is_not_taken_changes_no_kind(desk: Desk) -> None:
+    """A broker's own number for a dollar bond may be a TASE fund's: the fund stays one."""
+    desk.load(desk.first, BY_NUMBER)
+    preview = desk.load(desk.second, replace(BOND, currency="USD"), admin=True)
+    assert codes(preview) == ["security_checked"]
+    assert desk.number().kind is SecurityKind.ETF and desk.number().currency == "ILS"
+
+
+def test_an_admins_import_numbers_or_merges_with_a_warning(desk: Desk) -> None:
+    desk.load(desk.first, BY_ISIN)
+    preview = desk.load(desk.second, BOTH, admin=True)
+    assert codes(preview) == ["security_changes_for_all"]
+    assert preview.warnings[0].params["field"] == "tase_number"
+    assert desk.held(desk.first) == desk.held(desk.second) == {desk.number().id}
+    other = replace(BOTH, key="2222222", isin=OTHER_ISIN)
+    desk.load(desk.first, replace(BY_ISIN, key=OTHER_ISIN, isin=OTHER_ISIN), account="5")
+    desk.load(desk.first, replace(other, isin=None), account="6")
+    preview = desk.load(desk.second, other, admin=True, day=date(2025, 7, 31))
+    assert codes(preview) == ["securities_merge_for_all"] and preview.replaces_rows
+    assert preview.warnings[0].params["holdings"] == 1
+    assert desk.number("2222222").isin == OTHER_ISIN and desk.open() == []
+
+
+def test_an_admin_is_still_asked_about_two_stated_currencies(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    preview = desk.load(desk.second, replace(BY_NUMBER, currency="USD"), admin=True)
+    assert codes(preview) == ["security_checked"] and desk.number().currency == "ILS"
+    assert desk.open() == [(ClaimField.CURRENCY, "USD")]
+
+
+def test_an_admins_answer_stands_when_nobody_else_holds_it(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(BY_NUMBER, currency="USD"))
+    dollars = replace(BY_NUMBER, currency="USD")
+    # Still waiting, and the other holder is gone: not a conflict that blocks, it is asked.
+    desk.session.query(HoldingsSnapshot).filter(
+        HoldingsSnapshot.account_id.in_(
+            select(Account.id).where(Account.portfolio_id == desk.first.id)
+        )
+    ).delete()
+    desk.session.commit()
+    assert codes(desk.load(desk.second, dollars, day=date(2025, 7, 31))) == ["security_checked"]
+    desk.answer(accept=False)
+    assert codes(desk.load(desk.second, dollars, day=date(2025, 8, 31))) == ["currency_kept"]
+    assert desk.number().currency == "ILS"
+
+
+def test_a_rebuild_keeps_the_questions_and_answers(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(BOTH, symbol="FND", currency="USD"))
+    said = desk.said
+    by_field = {c.field: c for c in claims.open_claims(desk.session)}
+    assert len(by_field) == 3
+    claims.keep(desk.session, by_field[ClaimField.SYMBOL].id, None, None)
+    claims.accept(desk.session, by_field[ClaimField.CURRENCY].id, "ILS", None)
+    desk.session.commit()
+    before = desk.facts()
+
+    def state() -> list[tuple[object, ...]]:
+        return [(c.id, c.field, c.value, c.status) for c in desk.session.scalars(
+            select(SecurityClaim).order_by(SecurityClaim.id))]  # fmt: skip
+
+    answers = state()
+    rebuild(desk.session, desk.settings)
+    assert desk.facts() == before and state() == answers
+    assert desk.open() == desk.open(desk.second) == [(ClaimField.ISIN, ISIN)]
+    # The file now reads another ISIN (a parser fix): the question follows, the fact still waits.
+    said[0] = replace(said[0], isin=OTHER_ISIN)
+    rebuild(desk.session, desk.settings)
+    assert desk.facts() == before and desk.open() == [(ClaimField.ISIN, OTHER_ISIN)]
+
+
+def test_a_rebuild_asks_about_what_only_a_parser_fix_says(desk: Desk) -> None:
+    """The importer's file replays first, when nobody's rows are back yet."""
+    desk.load(desk.second, BY_NUMBER)
+    said = desk.said
+    desk.load(desk.first, BY_NUMBER)
+    said[0] = replace(BOTH, currency="USD")
+    before = desk.facts()
+    rebuild(desk.session, desk.settings)
+    assert desk.facts() == before
+    assert set(desk.open(desk.second)) == {(ClaimField.ISIN, ISIN), (ClaimField.CURRENCY, "USD")}
+
+
+def test_a_rebuild_merges_what_one_portfolio_alone_holds(desk: Desk) -> None:
+    desk.load(desk.first, BY_ISIN, account="1")
+    desk.load(desk.first, BY_NUMBER, account="2")
+    desk.said[0] = replace(BOTH, symbol="FND")
+    rebuild(desk.session, desk.settings)
+    [only] = desk.session.scalars(select(Security)).all()
+    assert (only.isin, only.symbol) == (ISIN, "FND") and rows_of(desk, only) == 2
+
+
+def test_a_merge_takes_the_duplicates_claims(desk: Desk) -> None:
+    session = desk.session
+    desk.load(desk.first, BY_ISIN)
+    desk.load(desk.first, BY_NUMBER, account="2")
+    duplicate = session.scalars(select(Security).where(Security.isin == ISIN)).one()
+    survivor = desk.number()
+    imports = list(session.scalars(select(Import.id).order_by(Import.id)))
+    for security, value, status in [
+        (duplicate, "AAA", ClaimStatus.KEPT),
+        (survivor, "AAA", ClaimStatus.PENDING),
+        (duplicate, "BBB", ClaimStatus.PENDING),
+    ]:
+        for import_id in imports if security is duplicate else imports[:1]:
+            claims.record(session, security.id, ClaimField.SYMBOL, value, import_id)
+        found = claims.find(session, security.id, ClaimField.SYMBOL, value)
+        assert found is not None
+        found.status = status
+        found.answered_at = datetime.now(UTC) if status is ClaimStatus.KEPT else None
+    merge_security(session, duplicate, survivor)
+    session.expire_all()
+    left = {c.value: c for c in session.scalars(select(SecurityClaim))}
+    assert {c.security_id for c in left.values()} == {survivor.id} and set(left) == {"AAA", "BBB"}
+    assert left["AAA"].status is ClaimStatus.KEPT
+    assert len(session.scalars(select(SecurityClaimSource)).all()) == 2 * len(imports)
+
+
+def third(desk: Desk) -> Portfolio:
+    portfolio = Portfolio(name="Third")
+    desk.session.add(portfolio)
+    desk.session.commit()
+    return portfolio
+
+
+def troubles(desk: Desk, portfolio: Portfolio) -> list[str]:
+    account = desk.session.scalars(
+        select(Account).where(Account.portfolio_id == portfolio.id)
+    ).one()
+    return [m.code for m in account_health(desk.session, account).messages if m.level == "fail"]
+
+
+JULY = date(2025, 7, 31)
+IN_AGOROT = replace(BY_NUMBER, price_unit=PriceUnit.AGOROT)
+IN_DOLLARS = replace(BY_NUMBER, currency="USD")
+DOLLARS_BY_ISIN = replace(BY_ISIN, currency="USD")
+
+
+def test_a_currency_and_its_price_unit_change_together(desk: Desk) -> None:
+    desk.load(desk.first, IN_AGOROT)
+    desk.load(desk.second, IN_DOLLARS)
+    fund = desk.number()
+    assert desk.value(desk.first, fund) == 10  # 10 units at 100 agorot
+    claim_id = desk.answer()
+    assert (fund.currency, fund.price_unit) == ("USD", PriceUnit.MAJOR)
+    assert desk.value(desk.second, fund) == 3500
+    # A price typed by hand is in dollars, not in cents.
+    set_manual_price(desk.session, fund, DAY, D(110), confirm=True)
+    assert desk.value(desk.second, fund) == 3850
+    desk.session.rollback()
+    claims.undo(desk.session, claim_id)
+    assert (fund.currency, fund.price_unit) == ("ILS", PriceUnit.AGOROT)
+    assert desk.value(desk.first, fund) == 10
+
+
+def test_an_admins_change_is_checked_against_what_they_saw_at_the_commit(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    service, imp_id = desk.stage(desk.first, BOTH, day=JULY, admin=True)
+    seen = service.preview(imp_id).token
+    desk.load(desk.second, BY_NUMBER)
+    with pytest.raises(PreviewChangedError):
+        service.commit(imp_id, seen=seen)
+    assert codes(service.commit(imp_id, seen=service.preview(imp_id).token)) == [
+        "security_changes_for_all"
+    ]
+
+
+def test_the_only_holders_stated_currency_brings_its_unit(desk: Desk) -> None:
+    desk.load(desk.first, replace(IN_AGOROT, currency_stated=False))
+    desk.load(desk.first, IN_DOLLARS, day=JULY)
+    assert (desk.number().currency, desk.number().price_unit) == ("USD", PriceUnit.MAJOR)
+
+
+@pytest.mark.parametrize("unit", [PriceUnit.MAJOR, PriceUnit.AGOROT])
+def test_reports_by_isin_in_the_replaced_currency_stay_on_the_security(
+    desk: Desk, unit: PriceUnit
+) -> None:
+    desk.load(desk.first, replace(BOTH, currency="USD"))  # the number, the ISIN, dollars
+    other = third(desk)
+    desk.load(other, DOLLARS_BY_ISIN, trades=True)
+    desk.load(desk.second, replace(BY_NUMBER, price_unit=unit))
+    claim_id = desk.answer()
+    assert desk.number().currency == "ILS"
+    later = desk.load(other, DOLLARS_BY_ISIN)
+    assert codes(later) == ["currency_kept"] and desk.open() == []
+    assert desk.held(other) == {desk.number().id} and troubles(desk, other) == []
+    # Those reports don't rely on the answer, so it can still be changed back.
+    claims.undo(desk.session, claim_id)
+    desk.session.commit()
+    desk.load(other, DOLLARS_BY_ISIN, day=JULY)
+    assert desk.held(other) == {desk.number().id}
+
+
+def test_a_kept_currency_doesnt_join_another_listing(desk: Desk) -> None:
+    """An admin said the number is in shekels: the dollar shares abroad are another listing."""
+    desk.load(desk.first, BOTH)
+    desk.load(desk.second, IN_DOLLARS)
+    desk.answer(accept=False)
+    other = third(desk)
+    desk.load(other, replace(DOLLARS_BY_ISIN, symbol="FND"))
+    assert desk.held(other).isdisjoint({desk.number().id})
+
+
+def test_an_accepted_isin_a_report_relied_on_cant_be_undone(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BOTH)
+    claim_id = desk.answer()
+    # Reports that name it by its number don't rely on the ISIN.
+    desk.load(desk.second, BOTH, day=JULY)
+    assert [c.id for c in claims.answered(desk.session)] == [claim_id]
+    other = third(desk)
+    desk.load(other, BY_ISIN, trades=True)
+    assert claims.answered(desk.session) == []
+    with pytest.raises(claims.CannotUndoError):
+        claims.undo(desk.session, claim_id)
+    desk.load(other, BY_ISIN)
+    assert desk.held(other) == {desk.number().id} and troubles(desk, other) == []
+
+
+def test_an_accepted_currency_a_report_by_isin_relied_on_cant_be_undone(desk: Desk) -> None:
+    desk.load(desk.first, BOTH)
+    desk.load(desk.second, IN_DOLLARS)
+    claim_id = desk.answer()
+    other = third(desk)
+    desk.load(other, DOLLARS_BY_ISIN, trades=True)
+    assert desk.session.scalars(select(Transaction.security_id)).all() == [desk.number().id]
+    with pytest.raises(claims.CannotUndoError):
+        claims.undo(desk.session, claim_id)
+
+
+@pytest.mark.parametrize("unit", [PriceUnit.MAJOR, PriceUnit.AGOROT])
+def test_a_listing_of_its_own_stays_where_it_was(desk: Desk, unit: PriceUnit) -> None:
+    """A portfolio holds the dollar shares abroad as their own security when an admin accepts
+    dollars for the one with the ISIN: its next report stays with its rows."""
+    abroad = replace(DOLLARS_BY_ISIN, symbol="FND")
+    desk.load(desk.first, replace(BOTH, price_unit=unit))
+    other = third(desk)
+    desk.load(other, abroad, trades=True)
+    [theirs] = desk.session.scalars(select(Transaction.security_id)).all()
+    assert theirs != desk.number().id
+    desk.load(desk.second, IN_DOLLARS)
+    dollars = desk.answer()
+    desk.load(other, abroad)
+    assert desk.held(other) == {theirs} and troubles(desk, other) == []
+    # Nothing relied on the answer.
+    assert [c.id for c in claims.answered(desk.session)] == [dollars]
+    # Someone's report under another symbol joins the one with the ISIN; this one still stays.
+    fourth = Portfolio(name="Fourth")
+    desk.session.add(fourth)
+    desk.session.commit()
+    desk.load(fourth, replace(abroad, symbol="FNDX"))
+    assert desk.held(fourth) == {desk.number().id} and claims.answered(desk.session) == []
+    desk.answer(accept=False)  # (its symbol, which is asked about too)
+    desk.load(other, abroad)
+    assert desk.held(other) == {theirs} and troubles(desk, other) == []
+    # So it does when the portfolio holds both, and when another currency replaces the answer.
+    desk.load(other, BY_NUMBER, account="88")
+    desk.load(other, abroad, day=JULY)
+    desk.load(fourth, replace(BY_NUMBER, currency="EUR"), account="99")
+    desk.answer()
+    desk.load(other, abroad, day=date(2025, 8, 31))
+    assert rows_of(desk, desk.session.get_one(Security, theirs)) == 3
+
+
+def test_reports_that_joined_by_the_accepted_currency_stay_too(desk: Desk) -> None:
+    """The shares abroad are stored as their own security only after a report joined the one with
+    the ISIN: that report's account goes on there."""
+    abroad = replace(DOLLARS_BY_ISIN, symbol="FND")
+    desk.load(desk.first, BOTH)
+    desk.load(desk.second, IN_DOLLARS)
+    desk.answer()
+    other = third(desk)
+    desk.load(other, abroad, trades=True)
+    desk.session.add(Security(symbol="FND", name="Typed", currency="USD",
+                              price_unit=PriceUnit.MAJOR, kind=SecurityKind.ETF))  # fmt: skip
+    desk.session.commit()
+    desk.load(other, abroad)
+    assert desk.held(other) == {desk.number().id} and troubles(desk, other) == []
+
+
+def test_a_report_that_joined_by_a_replaced_answer_keeps_it(desk: Desk) -> None:
+    """Shekels, then dollars, then euros; a dollar report by ISIN joins, and euros are undone:
+    dollars can't be."""
+    desk.load(desk.first, BOTH)
+    desk.load(desk.second, IN_DOLLARS)
+    dollars = desk.answer()
+    desk.load(desk.second, replace(BY_NUMBER, currency="EUR"), day=JULY)
+    euros = desk.answer()
+    other = third(desk)
+    desk.load(other, DOLLARS_BY_ISIN, trades=True)
+    claims.undo(desk.session, euros)
+    desk.session.commit()
+    with pytest.raises(claims.CannotUndoError):
+        claims.undo(desk.session, dollars)
+    desk.load(other, DOLLARS_BY_ISIN)
+    assert desk.held(other) == {desk.number().id} and troubles(desk, other) == []
+
+
+def test_undoing_a_second_currency_returns_to_the_first_answer(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, IN_DOLLARS)
+    dollars = desk.answer()
+    desk.load(third(desk), replace(BY_NUMBER, currency="EUR"))
+    euros = desk.answer()
+    assert [c.id for c in claims.answered(desk.session)] == [euros]
+    # What was decided before isn't asked again.
+    again = desk.load(desk.second, IN_DOLLARS, day=JULY)
+    assert codes(again) == ["currency_kept"] and desk.open() == []
+    claims.undo(desk.session, euros)
+    assert desk.number().currency == "USD" and desk.open() == [(ClaimField.CURRENCY, "EUR")]
+    assert [c.id for c in claims.answered(desk.session)] == [dollars]
+    claims.undo(desk.session, dollars)
+    assert desk.number().currency == "ILS"
+
+
+def test_an_admins_merge_that_cant_be_done_is_asked_instead(desk: Desk) -> None:
+    desk.load(desk.first, BY_ISIN, BY_NUMBER)  # one account holds both on one day
+    preview = desk.load(desk.second, BOTH, admin=True)
+    assert codes(preview) == ["security_checked"] and desk.open() == [(ClaimField.ISIN, ISIN)]
+    with pytest.raises(MergeConflictError):
+        desk.answer()
+    desk.session.rollback()
+    desk.answer(accept=False)
+    assert desk.open() == []
+
+
+@pytest.mark.postgres_only
+def test_two_imports_of_the_same_securities_dont_deadlock(desk: Desk) -> None:
+    """Each changes one of two securities and adds rows of both, in opposite orders."""
+    two = replace(BY_NUMBER, key="2222222", name="Two")
+    desk.load(desk.first, BY_NUMBER, two)
+    desk.load(desk.second, BY_NUMBER, two)
+    mine = desk.stage(desk.first, replace(BY_NUMBER, symbol="ONE"), two, day=JULY, admin=True)[1]
+    theirs = desk.stage(desk.second, replace(two, symbol="TWO"), BY_NUMBER, day=JULY, admin=True)[1]
+    desk.session.commit()
+    start = Barrier(2)
+
+    def commit(portfolio_id: int, imp_id: int) -> None:
+        database = open_database(desk.settings)
+        try:
+            with database.sessions() as session:
+                service = ImportService(session, desk.settings, portfolio_id, admin=True)
+                start.wait(timeout=30)
+                service.commit(imp_id)
+                session.commit()
+        finally:
+            database.close()
+
+    jobs = [(desk.first.id, mine), (desk.second.id, theirs)]
+    desk.session.commit()
+    with ThreadPoolExecutor(2) as pool:
+        for done in [pool.submit(commit, *job) for job in jobs]:
+            done.result(timeout=60)
+    desk.session.expire_all()
+    assert (desk.number().symbol, desk.number("2222222").symbol) == ("ONE", "TWO")
+
+
+@pytest.mark.postgres_only
+def test_an_import_waits_for_another_that_is_adding_the_security(desk: Desk) -> None:
+    """Postgres: another portfolio's rows of the security aren't committed yet when this import
+    asks who else holds it. It waits for them, then leaves the fact to an admin."""
+    desk.load(desk.first, BY_NUMBER)
+    service, imp_id = desk.stage(desk.first, BOTH, day=date(2025, 7, 31))
+    desk.session.commit()
+    database = open_database(desk.settings)
+    try:
+        with database.sessions() as other, ThreadPoolExecutor(1) as pool:
+            theirs = ImportService(other, desk.settings, desk.second.id)
+            desk.session.commit()
+            desk.reports[b"race"] = lambda: ParseResult(
+                Institution.OTSAR, ReportKind.HOLDINGS, "test-1", "88", as_of=DAY,
+                holdings=[ParsedHolding(0, BY_NUMBER, D(10), {}, price=D(100))],
+            )  # fmt: skip
+            imp = theirs.stage(ReportFile("race.xlsx", b"race"))
+            theirs.create_account(imp.id, "Account 88")
+            theirs.commit(imp.id)  # written, not committed
+            waiting = pool.submit(service.commit, imp_id)
+            with pytest.raises(FutureTimeout):
+                waiting.result(timeout=1)
+            other.commit()
+            assert codes(waiting.result(timeout=30)) == ["security_checked"]
+        desk.session.commit()
+    finally:
+        database.close()
+    assert desk.number().isin is None and desk.open(desk.first) == [(ClaimField.ISIN, ISIN)]
+
+
+@pytest.mark.postgres_only
+def test_accepting_a_currency_waits_for_a_listing_that_is_being_saved(desk: Desk) -> None:
+    """Postgres: the first dollar buy by ISIN creates a listing of its own, not committed yet when
+    an admin accepts dollars for the security with the ISIN. The answer waits for it, so that
+    portfolio's next report stays with its rows."""
+    abroad = replace(DOLLARS_BY_ISIN, symbol="FND")
+    desk.load(desk.first, BOTH)
+    desk.load(desk.second, IN_DOLLARS)
+    other = third(desk)
+    _, imp_id = desk.stage(other, abroad, trades=True)
+    other_id = other.id
+    desk.session.commit()
+    database = open_database(desk.settings)
+    try:
+        with database.sessions() as session, ThreadPoolExecutor(1) as pool:
+            ImportService(session, desk.settings, other_id).commit(imp_id)  # written, not committed
+            waiting = pool.submit(desk.answer)
+            try:
+                with pytest.raises(FutureTimeout):
+                    waiting.result(timeout=1)
+            finally:
+                session.commit()
+            waiting.result(timeout=30)
+    finally:
+        database.close()
+    [theirs] = desk.session.scalars(select(Transaction.security_id)).all()
+    assert theirs != desk.number().id and desk.number().currency == "USD"
+    desk.load(other, abroad)
+    assert desk.held(other) == {theirs} and troubles(desk, other) == []
+
+
+@pytest.mark.postgres_only
+def test_a_new_listing_waits_for_a_currency_that_is_being_accepted(desk: Desk) -> None:
+    """Postgres, the other way round: the import waits for the answer, then its rows go to the
+    security with the ISIN, as its next report's do."""
+    abroad = replace(DOLLARS_BY_ISIN, symbol="FND")
+    desk.load(desk.first, BOTH)
+    desk.load(desk.second, IN_DOLLARS)
+    other = third(desk)
+    service, imp_id = desk.stage(other, abroad, trades=True)
+    claim_id = desk.claim().id
+    desk.session.commit()
+    database = open_database(desk.settings)
+    try:
+        with database.sessions() as session, ThreadPoolExecutor(1) as pool:
+            claims.accept(session, claim_id, "ILS", None)  # written, not committed
+            waiting = pool.submit(service.commit, imp_id)
+            try:
+                with pytest.raises(FutureTimeout):
+                    waiting.result(timeout=1)
+            finally:
+                session.commit()
+            waiting.result(timeout=30)
+        desk.session.commit()
+    finally:
+        database.close()
+    assert desk.session.scalars(select(Transaction.security_id)).all() == [desk.number().id]
+    desk.load(other, abroad)
+    assert desk.held(other) == {desk.number().id} and troubles(desk, other) == []

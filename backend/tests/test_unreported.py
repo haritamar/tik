@@ -1,0 +1,582 @@
+"""An unreported period: a pension account with no report between two reports gets the gap
+estimated and labelled (reconcile/unreported.py). Synthetic Clal PDFs."""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Iterator
+from datetime import UTC, date, datetime
+from decimal import Decimal as D
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from tik.analytics.flows import View
+from tik.analytics.market import Market
+from tik.analytics.report import portfolio_report
+from tik.config import Settings, get_settings
+from tik.db.enums import ImportStatus, ReportKind, TransactionType
+from tik.db.migrate import migrate
+from tik.db.models import Account, Import, Portfolio, Transaction
+from tik.db.session import open_database
+from tik.importers.base import ReportFile
+from tik.importers.manual import CORRECTION_ACTION
+from tik.ingest.estimates import _official
+from tik.ingest.staging import ImportService
+from tik.reconcile.health import account_health
+from tik.reconcile.transfers import suggest_cash_pairs
+from tik.reconcile.unreported import (
+    ESTIMATE,
+    OWNER,
+    UNREPORTED_DEPOSIT,
+    UNREPORTED_PARSER,
+    UNREPORTED_RETURN,
+    Gap,
+    _rows,
+    derived_gaps,
+    find_gaps,
+)
+
+from .synthetic import make_synthetic as ms
+
+T = TransactionType
+TODAY = date(2026, 11, 1)
+CLOSING_2023 = ms.clal_yearly_closing()  # parts; their sum is the report's closing, 94,868.85
+
+
+@pytest.fixture
+def settings() -> Settings:
+    s = get_settings()
+    migrate(s)
+    return s
+
+
+@pytest.fixture
+def session(settings: Settings) -> Iterator[Session]:
+    db = open_database(settings)
+    with db.sessions() as s:
+        yield s
+    db.close()
+
+
+@pytest.fixture
+def portfolio(session: Session) -> Portfolio:
+    o = Portfolio(name="Test Portfolio")
+    session.add(o)
+    session.flush()
+    return o
+
+
+def yearly(year: int, opening: ms.Parts = (D(0), D(0), D(0)), **kwargs: object) -> ReportFile:
+    return ReportFile(f"y{year}.pdf", ms.clal_yearly_pdf(year=year, opening=opening, **kwargs))
+
+
+def raised(by: D) -> ms.Parts:
+    """The 2023 closing with `by` more (or less) in the member's part: where a later report
+    opens when the balance jumped by that in between."""
+    return (CLOSING_2023[0] + by, CLOSING_2023[1], CLOSING_2023[2])
+
+
+def commit(svc: ImportService, file: ReportFile, account: Account | None = None) -> Account:
+    imp = svc.stage(file)
+    if account is None:
+        account = svc.create_account(imp.id, ms.CLAL_FUND)
+    else:
+        svc.update(imp.id, account_id=account.id)
+    svc.commit(imp.id)
+    return account
+
+
+def service(session: Session, settings: Settings, portfolio: Portfolio) -> ImportService:
+    return ImportService(session, settings, portfolio.id, today=TODAY)
+
+
+def estimated(session: Session) -> list[Transaction]:
+    return [
+        t
+        for t in session.scalars(
+            select(Transaction).order_by(Transaction.value_date, Transaction.id)
+        )
+        if (t.raw_json or {}).get("estimate") == ESTIMATE
+    ]
+
+
+def correction(*rows: str) -> ReportFile:
+    head = ["tik manual history,1", "institution,clal", "kind,correction"]
+    cols = "date,action,security,name,quantity,price,currency,amount,fee,tax,note"
+    return ReportFile("c.csv", ("\n".join([*head, "", cols, *rows]) + "\n").encode("utf-8-sig"))
+
+
+def two_reports(
+    session: Session, settings: Settings, portfolio: Portfolio, by: D = D("40000")
+) -> tuple[ImportService, Account]:
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023))
+    commit(svc, yearly(2025, raised(by)), account)
+    return svc, account
+
+
+# --- the estimate -----------------------------------------------------------------------------
+
+
+def test_the_gap_is_booked_as_average_deposits_and_the_rest_as_return(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    _, account = two_reports(session, settings, portfolio)
+    rows = estimated(session)
+    deposits = [t for t in rows if t.raw_action == UNREPORTED_DEPOSIT]
+    # 2023's ten deposits of 3,125 fall in ten months; 2024 has twelve months.
+    assert [t.value_date for t in deposits] == [
+        date(2024, m, 1).replace(day=d)
+        for m, d in zip(range(1, 13), (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31), strict=True)
+    ]
+    assert {t.amount_ccy for t in deposits} == {D("3125.00")} and {t.type for t in deposits} == {
+        T.CASH_DEPOSIT
+    }
+    (gain,) = [t for t in rows if t.raw_action == UNREPORTED_RETURN]
+    assert (gain.type, gain.value_date, gain.amount_ccy) == (
+        T.FUND_RETURN,
+        date(2024, 12, 31),
+        D("2500.00"),  # the 40,000 jump less 12 x 3,125
+    )
+    assert gain.raw_json["basis"] == "average deposits"
+    assert gain.raw_json["date_within"] == "2024-01-01/2024-12-31"
+    assert gain.account_id == account.id
+    (imp,) = session.scalars(select(Import).where(Import.parser_version == UNREPORTED_PARSER))
+    assert imp.report_kind is None and imp.status is ImportStatus.COMMITTED
+
+
+def test_a_fall_in_the_balance_is_a_negative_return(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    two_reports(session, settings, portfolio, by=D("-1000"))
+    (gain,) = [t for t in estimated(session) if t.raw_action == UNREPORTED_RETURN]
+    assert gain.amount_ccy == D("-38500.00")  # -1,000 less 37,500 of deposits
+
+
+def test_no_deposits_in_the_previous_report_means_all_return(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023, deposits=[]))
+    closing = ms.clal_yearly_closing(deposits=[])
+    commit(svc, yearly(2025, (closing[0] + D(900), closing[1], closing[2])), account)
+    rows = estimated(session)
+    assert [t.raw_action for t in rows] == [UNREPORTED_RETURN]
+    assert rows[0].amount_ccy == D("900.00")
+
+
+def test_a_gap_over_twelve_months_is_not_estimated(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023))
+    commit(svc, yearly(2026, raised(D(1))), account)  # 2024 and 2025 are missing
+    assert estimated(session) == []
+    assert derived_gaps(session, account.id) == []
+    codes = [m.code for m in account_health(session, account).messages]
+    assert not any(c.startswith("unreported_period") for c in codes)
+    (left_out,) = [
+        m
+        for m in account_health(session, account).messages
+        if m.code == "reports_left_out_of_coverage"
+    ]
+    assert (left_out.params["start"], left_out.params["end"]) == ("2023-01-01", "2023-12-31")
+    assert (left_out.params["gap_start"], left_out.params["gap_end"]) == (
+        "2024-01-01",
+        "2025-12-31",
+    )
+
+
+def test_the_months_split_to_the_agora() -> None:
+    gap = Gap(1, date(2024, 2, 10), date(2024, 4, 20), "average deposits", D("500"), D("100.00"))
+    rows = _rows(gap, D(0))
+    assert [(r[2], r[3]) for r in rows[:3]] == [
+        (date(2024, 2, 29), D("33.33")),
+        (date(2024, 3, 31), D("33.33")),
+        (date(2024, 4, 20), D("33.34")),  # the remainder, at the gap's last day
+    ]
+    assert rows[3] == (UNREPORTED_RETURN, T.FUND_RETURN, date(2024, 4, 20), D("400.00"))
+
+
+def test_the_rows_are_nobodys_transfer_side(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    two_reports(session, settings, portfolio)
+    assert all(not _official(t) for t in estimated(session))
+    assert suggest_cash_pairs(session, portfolio.id) == []
+
+
+# --- health and reports -----------------------------------------------------------------------
+
+
+def test_health_warns_and_the_account_is_covered_from_the_first_report(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    _, account = two_reports(session, settings, portfolio)
+    health = account_health(session, account)
+    assert health.status == "warning", [m.text for m in health.messages]
+    (note,) = health.messages
+    assert note.code == "unreported_period_estimated"
+    assert (note.params["start"], note.params["end"]) == ("2024-01-01", "2024-12-31")
+    assert len(health.coverage.segments) == 1 and health.coverage.start == date(2023, 1, 1)
+
+
+def test_the_report_labels_the_estimate_and_includes_the_account(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    two_reports(session, settings, portfolio)
+    report = portfolio_report(
+        session, Market(session, portfolio.id), portfolio, date(2025, 12, 31), "ILS", View.NET
+    )
+    assert not report.problems
+    (line,) = report.lines
+    assert "includes an estimated unreported period (01/01/2024-31/12/2024)" in line.notes
+    assert report.total is not None and "an unreported period estimated" in report.total.name
+
+
+# --- derived: any order, and gone with a covering report --------------------------------------
+
+
+def snapshot(session: Session) -> list[tuple[date, str, D]]:
+    return [(t.value_date, t.raw_action, t.amount_ccy) for t in estimated(session)]
+
+
+def test_either_import_order_ends_the_same(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    two_reports(session, settings, portfolio)
+    first = snapshot(session)
+    assert len(first) == 13
+    other = Portfolio(name="Other")
+    session.add(other)
+    session.flush()
+    svc = service(session, settings, other)
+    account = commit(svc, yearly(2025, raised(D("40000"))))
+    assert estimated_for(session, account) == []  # nothing before it to bridge from yet
+    commit(svc, yearly(2023), account)
+    assert [
+        (t.value_date, t.raw_action, t.amount_ccy) for t in estimated_for(session, account)
+    ] == first
+
+
+def estimated_for(session: Session, account: Account) -> list[Transaction]:
+    return [t for t in estimated(session) if t.account_id == account.id]
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations([2023, 2024, 2025])))
+def test_a_report_covering_the_gap_removes_the_estimate(
+    session: Session, settings: Settings, portfolio: Portfolio, order: tuple[int, ...]
+) -> None:
+    """2023 and 2025 leave 2024 to estimate; the missing yearly report, whenever it comes,
+    takes the derived import and its rows away and leaves no unreported-period warning."""
+    closing_2024 = ms.clal_yearly_closing(year=2024, opening=CLOSING_2023)
+    files = {
+        2023: yearly(2023),
+        2024: yearly(2024, CLOSING_2023),
+        2025: yearly(2025, closing_2024),
+    }
+    svc = service(session, settings, portfolio)
+    account: Account | None = None
+    for n, year in enumerate(order):
+        account = commit(svc, files[year], account)
+        have = {2023, 2025} <= set(order[: n + 1]) and 2024 not in order[: n + 1]
+        assert bool(estimated(session)) is have
+    assert account is not None
+    assert estimated(session) == []
+    imports = session.scalars(select(Import).where(Import.parser_version == UNREPORTED_PARSER))
+    assert imports.all() == []
+    codes = [m.code for m in account_health(session, account).messages]
+    assert not any(c.startswith("unreported_period") for c in codes)
+    assert "reports_left_out_of_coverage" not in codes
+
+
+def test_an_estimate_follows_a_reimported_neighbour(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    svc, account = two_reports(session, settings, portfolio)
+    later = svc.stage(yearly(2025, raised(D("42000"))))
+    svc.update(later.id, account_id=account.id)
+    svc.commit(later.id)
+    (gain,) = [t for t in estimated(session) if t.raw_action == UNREPORTED_RETURN]
+    assert gain.amount_ccy == D("4500.00")
+    assert (
+        len(session.scalars(select(Import).where(Import.parser_version == UNREPORTED_PARSER)).all())
+        == 1
+    )
+
+
+# --- the owner's deposits ---------------------------------------------------------------------
+
+PAYSLIPS = ("15/03/2024,deposit,,,,,ILS,3000,,,", "15/06/2024,deposit,,,,,ILS,3500,,,")
+
+
+@pytest.mark.parametrize("corrections_first", [True, False])
+def test_the_owners_deposits_replace_the_estimated_ones(
+    session: Session, settings: Settings, portfolio: Portfolio, corrections_first: bool
+) -> None:
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023))
+    if corrections_first:
+        commit(svc, correction(*PAYSLIPS), account)
+    commit(svc, yearly(2025, raised(D("40000"))), account)
+    if not corrections_first:
+        assert len([t for t in estimated(session) if t.raw_action == UNREPORTED_DEPOSIT]) == 12
+        commit(svc, correction(*PAYSLIPS), account)
+    rows = estimated(session)
+    assert [t.raw_action for t in rows] == [UNREPORTED_RETURN]
+    assert rows[0].amount_ccy == D("33500.00")  # 40,000 less 3,000 and 3,500
+    assert rows[0].raw_json["basis"] == OWNER
+    (gap,) = derived_gaps(session, account.id)
+    assert gap.basis == OWNER
+    health = account_health(session, account)
+    assert [m.code for m in health.messages] == ["unreported_period_gain_estimated"]
+    assert health.status == "warning"
+    # Replacing the corrections file re-derives it.
+    commit(svc, correction("15/03/2024,deposit,,,,,ILS,1000,,,"), account)
+    (gain,) = estimated(session)
+    assert gain.amount_ccy == D("39000.00")
+
+
+def test_a_rebuild_derives_the_estimate_again(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    from tik.ingest.rebuild import rebuild
+
+    two_reports(session, settings, portfolio)
+    session.commit()
+    before = snapshot(session)
+    assert len(before) == 13
+    rebuild(session, settings)
+    session.expire_all()
+    assert snapshot(session) == before
+    imports = session.scalars(select(Import).where(Import.parser_version == UNREPORTED_PARSER))
+    assert len(imports.all()) == 1
+
+
+# --- a fund that was empty -----------------------------------------------------------------------
+
+
+def empty_between(
+    session: Session, settings: Settings, portfolio: Portfolio, order: str
+) -> Account:
+    """A fund that moved everything out in 2020 and had money again from 2023, more than twelve
+    months later: its reports close and open at zero."""
+    files = [yearly(2020, close_out=True), yearly(2023)]
+    svc = service(session, settings, portfolio)
+    account: Account | None = None
+    for file in files if order == "forward" else files[::-1]:
+        account = commit(svc, file, account)
+    assert account is not None
+    return account
+
+
+@pytest.mark.parametrize("order", ["forward", "backward"])
+def test_a_gap_between_two_zero_balances_is_bridged_without_rows(
+    session: Session, settings: Settings, portfolio: Portfolio, order: str
+) -> None:
+    account = empty_between(session, settings, portfolio, order)
+    assert estimated(session) == []  # nothing happened, so nothing is booked
+    health = account_health(session, account)
+    assert health.status == "warning", [m.text for m in health.messages]
+    (note,) = [m for m in health.messages if m.code == "account_empty_between"]
+    assert (note.params["start"], note.params["end"]) == ("2021-01-01", "2022-12-31")
+    assert len(health.coverage.segments) == 1 and health.coverage.start == date(2020, 1, 1)
+    report = portfolio_report(
+        session, Market(session, portfolio.id), portfolio, date(2023, 12, 31), "ILS", View.NET
+    )
+    assert not report.problems and len(report.lines) == 1
+    assert not any("unreported" in n for n in report.lines[0].notes)  # no estimate to label
+
+
+def test_a_phoenix_fund_emptied_and_refilled_is_bridged_too(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    opening = ms.PHX_OPENING
+    deposits = tuple(sum(d[i] for d in ms.PHX_DEPOSITS) for i in (3, 4, 5))
+    rest = ms.PHX_MOVES[1:]
+    out = ms.PhxMove(
+        "כספים שהעברת מהחשבון",
+        tuple(-(opening[i] + deposits[i] + sum(m.parts[i] for m in rest)) for i in range(3)),  # type: ignore[arg-type]
+    )
+    svc = service(session, settings, portfolio)
+    first = svc.stage(ReportFile("p20.pdf", ms.phoenix_yearly_pdf(year=2020, moves=[out, *rest])))
+    account = svc.create_account(first.id, ms.PHX_FUND)
+    svc.commit(first.id)
+    again = svc.stage(
+        ReportFile("p23.pdf", ms.phoenix_yearly_pdf(year=2023, opening=(D(0), D(0), D(0))))
+    )
+    svc.update(again.id, account_id=account.id)
+    svc.commit(again.id)
+    health = account_health(session, account)
+    assert [m.code for m in health.messages] == ["account_empty_between"]
+    assert health.coverage.start == date(2020, 1, 1) and len(health.coverage.segments) == 1
+
+
+# --- the owner's deposits and a report that later covers them ---------------------------------
+
+
+def corrections_left(session: Session, account: Account) -> list[Transaction]:
+    return [
+        t
+        for t in session.scalars(select(Transaction).where(Transaction.account_id == account.id))
+        if t.raw_action.startswith(CORRECTION_ACTION)
+    ]
+
+
+def test_a_report_replaces_the_owners_deposits_inside_it(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    closing_2024 = ms.clal_yearly_closing(year=2024, opening=CLOSING_2023)
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023))
+    commit(svc, yearly(2025, closing_2024), account)
+    commit(svc, correction(*PAYSLIPS), account)
+    assert len(corrections_left(session, account)) == 2
+    imp = svc.stage(yearly(2024, CLOSING_2023))
+    svc.update(imp.id, account_id=account.id)
+    preview = svc.preview(imp.id)
+    (note,) = [w for w in preview.warnings if w.code == "corrections_replaced_by_report"]
+    assert note.params == {"count": 2, "first": "2024-03-15", "last": "2024-06-15"}
+    svc.commit(imp.id)
+    assert corrections_left(session, account) == []
+    assert estimated(session) == []
+    assert (
+        session.scalars(select(Import).where(Import.parser_version == UNREPORTED_PARSER)).all()
+        == []
+    )
+    health = account_health(session, account)
+    assert health.status != "fail"
+    assert not any(m.code.startswith("unreported_period") for m in health.messages)
+    # The same corrections file again is not offered as a re-add: it is blocked.
+    again = svc.stage(correction(*PAYSLIPS))
+    svc.update(again.id, account_id=account.id)
+    assert [c.code for c in svc.preview(again.id).conflicts] == ["corrections_inside_report"]
+    # A rebuild replays the commits in order and ends in the same state.
+    from tik.ingest.rebuild import rebuild
+
+    session.commit()
+    before = session.scalars(select(func.count(Transaction.id))).one()
+    rebuild(session, settings)
+    session.expire_all()
+    assert corrections_left(session, account) == []
+    assert session.scalars(select(func.count(Transaction.id))).one() == before
+    assert not any(
+        m.code.startswith("unreported_period") for m in account_health(session, account).messages
+    )
+
+
+def test_a_typed_deposit_on_the_reports_own_day_counts_as_replaced(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """Typed on the fund's usual deposit day, a row pairs with the report's deposit of that
+    day and is overwritten in place: the preview still says it is replaced."""
+    closing_2024 = ms.clal_yearly_closing(year=2024, opening=CLOSING_2023)
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023))
+    commit(svc, yearly(2025, closing_2024), account)
+    commit(
+        svc,
+        correction("12/03/2024,deposit,,,,,ILS,3000,,,", "15/06/2024,deposit,,,,,ILS,3500,,,"),
+        account,
+    )
+    imp = svc.stage(yearly(2024, CLOSING_2023))
+    svc.update(imp.id, account_id=account.id)
+    preview = svc.preview(imp.id)
+    assert preview.diff is not None and len(preview.diff.changed) == 1
+    (note,) = [w for w in preview.warnings if w.code == "corrections_replaced_by_report"]
+    assert note.params == {"count": 2, "first": "2024-03-12", "last": "2024-06-15"}
+    svc.commit(imp.id)
+    assert corrections_left(session, account) == []
+    assert account_health(session, account).status != "fail"
+
+
+def test_corrections_inside_an_imported_report_are_blocked(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    closing_2024 = ms.clal_yearly_closing(year=2024, opening=CLOSING_2023)
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023))
+    commit(svc, yearly(2025, closing_2024), account)
+    commit(svc, yearly(2024, CLOSING_2023), account)
+    mixed = correction("15/03/2024,deposit,,,,,ILS,3000,,,", "15/03/2026,deposit,,,,,ILS,100,,,")
+    imp = svc.stage(mixed)
+    svc.update(imp.id, account_id=account.id)
+    preview = svc.preview(imp.id)
+    (conflict,) = [c for c in preview.conflicts if c.code == "corrections_inside_report"]
+    assert conflict.params["file_name"] == "y2024.pdf"
+    assert conflict.params["first"] == "2024-01-01" and conflict.params["last"] == "2024-12-31"
+    assert conflict.params["rows"] == "6"  # the file row (line) number
+    assert preview.blockers
+    before = session.scalars(select(func.count(Transaction.id))).one()
+    with pytest.raises(Exception):  # noqa: B017 - the blocked preview refuses to commit
+        svc.commit(imp.id)
+    assert session.scalars(select(func.count(Transaction.id))).one() == before
+    assert corrections_left(session, account) == []
+
+
+def test_derived_imports_are_not_listed_as_uploaded_files(settings: Settings) -> None:
+    """The derived import of a gap has no file and a new id on every re-derive: it is not in
+    `GET /imports` (Data's lists are of what the user uploaded)."""
+    from fastapi.testclient import TestClient
+
+    from tik.api.main import create_app
+
+    with TestClient(create_app()) as client:
+        created = client.post("/api/portfolios", json={"name": "Dana"}).json()
+        db = open_database(settings)
+        with db.sessions() as session:
+            portfolio = session.get(Portfolio, created["id"])
+            assert portfolio is not None
+            two_reports(session, settings, portfolio)
+            parsers = {i.parser_version for i in session.scalars(select(Import))}
+            assert UNREPORTED_PARSER in parsers  # the gap was derived
+            session.commit()
+        db.close()
+        listed = client.get("/api/imports", headers={"X-Tik-Portfolio": str(created["id"])}).json()
+        assert [i["file_name"] for i in listed] == ["y2023.pdf", "y2025.pdf"][::-1]
+
+
+def test_an_estimated_gap_before_the_covered_stretch_is_not_warned_about(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """Reports of 2019 and 2021 (a gap of 2020, estimated), then 2024 (a gap of two years: too
+    long to estimate, so coverage starts at 2024): the 2020 estimate precedes the covered
+    stretch and health says nothing about it, only that the earlier reports are left out."""
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2019))
+    open21 = (ms.clal_yearly_closing(year=2019)[0] + D("40000"), D(0), D(0))
+    commit(svc, yearly(2021, open21), account)
+    closing21 = ms.clal_yearly_closing(year=2021, opening=open21)
+    commit(svc, yearly(2024, (closing21[0] + D("40000"), closing21[1], closing21[2])), account)
+    assert [g.start.year for g in find_gaps(session, account)] == [2020]
+    codes = [m.code for m in account_health(session, account).messages]
+    assert "reports_left_out_of_coverage" in codes
+    assert "unreported_period_estimated" not in codes
+
+
+def test_a_report_inside_an_earlier_one_does_not_move_the_gap_search_back(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """A later-listed report that ends before the previous one's end (it lies inside it) leaves
+    the previous report as the one the next gap starts after."""
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023))
+    commit(svc, yearly(2025, raised(D("40000"))), account)
+    inner = Import(
+        portfolio_id=portfolio.id, account_id=account.id, institution=account.institution,
+        report_kind=ReportKind.TRANSACTIONS, file_name="inner.pdf", file_sha256="1" * 64,
+        raw_path="x", imported_at=datetime(2026, 1, 1, tzinfo=UTC),
+        period_from=date(2023, 3, 1), period_to=date(2023, 6, 30),
+        status=ImportStatus.COMMITTED,
+        summary_json={"statement": {"opening": "1", "closing": "1"}},
+    )  # fmt: skip
+    session.add(inner)
+    session.flush()
+    session.add(Transaction(account_id=account.id, import_id=inner.id, fingerprint="inner",
+                            value_date=date(2023, 4, 1), type=T.CASH_DEPOSIT, raw_action="x",
+                            currency="ILS", amount_ccy=D(1), raw_json={}))  # fmt: skip
+    session.flush()
+    gaps = find_gaps(session, account)
+    assert [(g.start, g.end) for g in gaps] == [(date(2024, 1, 1), date(2024, 12, 31))]

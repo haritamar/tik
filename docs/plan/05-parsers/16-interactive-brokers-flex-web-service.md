@@ -1,0 +1,6 @@
+### Interactive Brokers: Flex Web Service (`ingest/ibkr_api.py`)
+
+- **Token:** a Flex Web Service token (portal: Flex Queries → Flex Web Service Configuration), which can only read reports, never trade. IBKR\_FLEX\_TOKEN and IBKR\_FLEX\_QUERY\_ID (the saved query's id) come from the environment, else from the repo's gitignored `.env`.
+- **Two calls:** `SendRequest` (token, query id, version 3) returns a reference code; `GetStatement` returns the report once generated. "In progress" (1019) is asked again after a pause, "too many requests" (1018) after a longer one, a few times; any other failure ends with IBKR's message and code. Errors never include the token (requests are rebuilt, never echoed; HTTP errors give only their status).
+- **Saved** as `DATA_DIR/fetched/ibkr-flex-<from>-<to>.xml` and imported through the normal flow. Each fetch is a new file (IBKR stamps the time it generated the report), so fetching again imports it: unchanged rows match by id and its snapshot is written again with the same values; a later report replaces its window's rows and adds a snapshot at its end. A byte-identical file is "already imported", which counts as a success.
+- The third kind of network access besides the market-data refresh, and only when the user runs it.

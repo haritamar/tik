@@ -1,0 +1,354 @@
+"""Merging two securities that turn out to be one: the same ISIN, stored twice because no file
+linked them until now (IBKR's by ISIN, and a TASE number first seen without its ISIN).
+
+Everything pointing at the duplicate moves to the survivor: transactions, staged rows, holdings,
+prices (the survivor's own price wins on a day both have, per source), fund metadata (the
+survivor's figures win; its empty ones are filled from what was entered by hand on the duplicate,
+a fee with its date and link), Funder exposure days (the survivor's own win), fee rows (per
+source: the survivor's own, else the duplicate's, with the log row saying which ticker a Yahoo fee
+came from), Maya price files, classification (the survivor's wins), tags (each portfolio's links
+move), what reports say that an admin decides (`SecurityClaim`) and refresh jobs' lines (the
+survivor's wins where both have the same kind). The survivor
+keeps its own fields and fills what it lacks (symbol, ticker). Securities are shared by portfolios,
+so the move covers every portfolio's rows."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session
+
+from tik.db.enums import ClaimStatus, FeeSource, PriceUnit, SplitSource
+from tik.db.models import (
+    FundExposure,
+    FundFee,
+    FundMetadata,
+    FundYahooMix,
+    HoldingsSnapshot,
+    Job,
+    MarketdataFetch,
+    Price,
+    PriceFile,
+    Security,
+    SecurityClaim,
+    SecurityClaimSource,
+    SecurityClassification,
+    SecuritySplit,
+    SecurityTag,
+    StagedTransaction,
+    StatementChange,
+    Transaction,
+)
+from tik.marketdata.refresh import SEPARATE
+from tik.marketdata.yahoo_mix import MARK as MIX_MARK
+from tik.marketdata.yahoo_ter import MARK
+
+
+class MergeConflictError(ValueError):
+    pass
+
+
+def same_prices(stored: Security, price_unit: PriceUnit, currency: str | None) -> bool:
+    """The same price unit and a compatible currency: a share listed in shekels at TASE and in
+    dollars abroad is two listings, priced apart."""
+    currencies = {stored.currency, currency} - {None}
+    return stored.price_unit == price_unit and len(currencies) <= 1
+
+
+def same_listing(stored: Security, price_unit: PriceUnit, currency: str | None) -> bool:
+    """Whether a security stored by ISIN alone is the listing a TASE number names: it has no
+    TASE number of its own, and the same prices."""
+    return stored.tase_number is None and same_prices(stored, price_unit, currency)
+
+
+def can_merge(duplicate: Security, survivor: Security) -> bool:
+    return same_listing(duplicate, survivor.price_unit, survivor.currency)
+
+
+def _merge_fund_metadata(session: Session, old: int, new: int) -> None:
+    """One row per security. A manual row replaces one that isn't, and of two manual rows the
+    survivor's figures win and its empty ones are filled from the duplicate's. The row has one
+    date and link for all its figures: the duplicate's come with its fee (even when empty: the
+    survivor's never described that fee), or when the survivor had no figure at all; otherwise
+    the survivor's stay."""
+    mine, theirs = session.get(FundMetadata, new), session.get(FundMetadata, old)
+    if theirs is None:
+        return
+    if mine is None or (theirs.is_manual and not mine.is_manual):
+        if mine is not None:
+            session.delete(mine)
+            session.flush()
+        session.execute(
+            update(FundMetadata).where(FundMetadata.security_id == old).values(security_id=new)
+        )
+        return
+    if theirs.is_manual:
+        # The fee is one figure in two columns (`ter_pct`, else `mgmt_fee_pct`): never mixed.
+        no_fee = mine.ter_pct is None and mine.mgmt_fee_pct is None
+        takes_fee = no_fee and (theirs.ter_pct is not None or theirs.mgmt_fee_pct is not None)
+        empty = no_fee and mine.equity_exposure_pct is None and mine.fx_exposure_pct is None
+        if takes_fee:
+            mine.ter_pct, mine.mgmt_fee_pct = theirs.ter_pct, theirs.mgmt_fee_pct
+        if takes_fee or empty:
+            mine.as_of, mine.source = theirs.as_of, theirs.source
+            mine.source_url = theirs.source_url
+        if mine.equity_exposure_pct is None:
+            mine.equity_exposure_pct = theirs.equity_exposure_pct
+        if mine.fx_exposure_pct is None:
+            mine.fx_exposure_pct = theirs.fx_exposure_pct
+    session.delete(theirs)
+    session.flush()
+
+
+def _merge_exposure(session: Session, old: int, new: int) -> None:
+    kept = set(session.scalars(select(FundExposure.date).where(FundExposure.security_id == new)))
+    for row in session.scalars(select(FundExposure).where(FundExposure.security_id == old)).all():
+        if row.date in kept:
+            session.delete(row)
+        else:
+            row.security_id = new
+    session.flush()
+
+
+def _merge_yahoo_mix(session: Session, old: int, new: int) -> None:
+    """Yahoo's mix rows per day (the survivor's own win), with their log row (which ticker they
+    came from): moved only when the duplicate's rows moved; the duplicate's own never outlives
+    it."""
+    kept = set(session.scalars(select(FundYahooMix.date).where(FundYahooMix.security_id == new)))
+    moved = False
+    for row in session.scalars(select(FundYahooMix).where(FundYahooMix.security_id == old)).all():
+        if row.date in kept:
+            session.delete(row)
+        else:
+            row.security_id = new
+            moved = True
+    marks = MarketdataFetch.source == MIX_MARK
+    mine = MarketdataFetch.key.endswith(f"|{new}")
+    theirs = MarketdataFetch.key.endswith(f"|{old}")
+    if moved and not session.scalars(select(MarketdataFetch).where(marks, mine)).first():
+        for mark in session.scalars(select(MarketdataFetch).where(marks, theirs)).all():
+            mark.key = f"{mark.key.rsplit('|', 1)[0]}|{new}"
+    session.execute(delete(MarketdataFetch).where(marks, theirs))
+    session.flush()
+
+
+def _merge_fees(session: Session, old: int, new: int) -> None:
+    """Fee rows per source: the survivor's own, else the duplicate's. A Yahoo fee's log row (which
+    ticker it came from) goes with its rows; the duplicate's own never outlives its id."""
+    have = set(session.scalars(select(FundFee.source).where(FundFee.security_id == new)))
+    moved_yahoo = False
+    for fee in session.scalars(select(FundFee).where(FundFee.security_id == old)).all():
+        if fee.source in have:
+            session.delete(fee)
+        else:
+            fee.security_id = new
+            moved_yahoo = moved_yahoo or fee.source is FeeSource.YAHOO
+    marks = MarketdataFetch.source == MARK
+    mine = MarketdataFetch.key.endswith(f"|{new}")
+    theirs = MarketdataFetch.key.endswith(f"|{old}")
+    if moved_yahoo:
+        session.execute(delete(MarketdataFetch).where(marks, mine))
+        for mark in session.scalars(select(MarketdataFetch).where(marks, theirs)).all():
+            mark.key = f"{mark.key.rsplit('|', 1)[0]}|{new}"
+    session.execute(delete(MarketdataFetch).where(marks, theirs))
+    session.flush()
+
+
+def _merge_claims(session: Session, old: int, new: int) -> None:
+    """What reports said of the duplicate (old#335) is said of the survivor. A claim both have is
+    one, with both's imports; an admin's answer to either stands."""
+    mine = {
+        (c.field, c.value): c
+        for c in session.scalars(select(SecurityClaim).where(SecurityClaim.security_id == new))
+    }
+    for claim in session.scalars(
+        select(SecurityClaim).where(SecurityClaim.security_id == old)
+    ).all():
+        same = mine.get((claim.field, claim.value))
+        if same is None:
+            claim.security_id = new
+            continue
+        have = select(SecurityClaimSource.import_id).where(SecurityClaimSource.claim_id == same.id)
+        session.execute(
+            update(SecurityClaimSource)
+            .where(
+                SecurityClaimSource.claim_id == claim.id,
+                SecurityClaimSource.import_id.not_in(have),
+            )
+            .values(claim_id=same.id)
+        )
+        if same.status is ClaimStatus.PENDING and claim.status is ClaimStatus.KEPT:
+            same.status, same.answered_at = claim.status, claim.answered_at
+        session.delete(claim)
+    session.flush()
+
+
+# What a refresh says of a security's prices themselves: each security it asked about has one.
+PRICE_OUTCOMES = SEPARATE | {"prices_new", "prices_failed", "no_ticker", "default_ticker_unknown"}
+
+
+def _merge_job_result(result: dict[str, Any], old: int, new: int) -> dict[str, Any] | None:
+    """A stored refresh with its lines about `old` on `new` (None: it has none). They name
+    securities by id: a deleted id would hide them, and SQLite may give it to a new security,
+    which would show them to another portfolio.
+
+    Where the refresh said the same kind of thing of both (one code, source and day; in `scoped`,
+    to one portfolio), the survivor's line stays and the duplicate's goes, also from `securities`,
+    which repeats the text of `results`.
+
+    A line for later holders only (`RefreshReport.for_others`: in `results`, not in `securities`)
+    says that the holders' own rows rejected the prices. It goes when the other security has a
+    price outcome of its own: that one's holders would be told of a failure that isn't theirs."""
+    lines = result.get("securities", [])
+    notes = {k: result[k] for k in ("results", "scoped") if k in result}
+    if not any(i == old for i, _ in lines) and not any(
+        n["security_id"] == old for found in notes.values() for n in found
+    ):
+        return None
+
+    def kind(note: dict[str, Any]) -> tuple[object, ...]:
+        # Both codes of a fund priced separately say one thing: how new its prices are.
+        if note["code"] in SEPARATE:
+            return ("prices_separate",)
+        params = note["params"]
+        return note.get("portfolio_id"), note["code"], params.get("provider"), params.get("date")
+
+    told = {(i, text) for i, text in lines}
+    if "results" in notes:
+        outcomes = {
+            n["security_id"]
+            for n in notes["results"]
+            if n["code"] in PRICE_OUTCOMES and (n["security_id"], n["text"]) in told
+        }
+        other = {old: new, new: old}
+        notes["results"] = [
+            n
+            for n in notes["results"]
+            if (n["security_id"], n["text"]) in told or other.get(n["security_id"]) not in outcomes
+        ]
+
+    moved: dict[str, Any] = {}
+    dropped: set[str] = set()  # the texts of the duplicate's lines in `results` that go
+    for key, found in notes.items():
+        said = {kind(n) for n in found if n["security_id"] == new}
+        moved[key] = []
+        for note in found:
+            if note["security_id"] != old:
+                moved[key].append(note)
+            elif kind(note) not in said:
+                moved[key].append({**note, "security_id": new})
+            elif key == "results":
+                dropped.add(note["text"])
+    if "securities" in result:
+        dropped |= {text for i, text in lines if i == new}
+        moved["securities"] = [
+            [new if i == old else i, text] for i, text in lines if i != old or text not in dropped
+        ]
+    return {**result, **moved}
+
+
+def held_together(session: Session, old: int, new: int) -> bool:
+    """Whether an account holds both securities on the same day, so they can't be merged."""
+
+    def days(security_id: int) -> set[tuple[int, object]]:
+        rows = session.execute(
+            select(HoldingsSnapshot.account_id, HoldingsSnapshot.as_of).where(
+                HoldingsSnapshot.security_id == security_id
+            )
+        )
+        return {(a, d) for a, d in rows}
+
+    return bool(days(old) & days(new))
+
+
+def merge_security(session: Session, duplicate: Security, survivor: Security) -> None:
+    """Move everything from `duplicate` to `survivor` and delete it (its ISIN goes with it, so
+    the caller can then give the survivor that ISIN)."""
+    old, new = duplicate.id, survivor.id
+    session.flush()
+
+    if held_together(session, old, new):
+        raise MergeConflictError(
+            "two securities share an ISIN, but an account holds both on the same day: "
+            "check the reports"
+        )
+    for model in (Transaction, StagedTransaction, HoldingsSnapshot):
+        session.execute(update(model).where(model.security_id == old).values(security_id=new))
+    kept = {
+        (p.date, p.source) for p in session.scalars(select(Price).where(Price.security_id == new))
+    }
+    for price in session.scalars(select(Price).where(Price.security_id == old)).all():
+        if (price.date, price.source) in kept:
+            session.delete(price)
+        else:
+            price.security_id = new
+    # The answers about changes between old statements; one given for both keeps the survivor's.
+    answered = {
+        (c.account_id, c.start, c.end)
+        for c in session.scalars(select(StatementChange).where(StatementChange.security_id == new))
+    }
+    for change in session.scalars(
+        select(StatementChange).where(StatementChange.security_id == old)
+    ).all():
+        if (change.account_id, change.start, change.end) in answered:
+            session.delete(change)
+        else:
+            change.security_id = new
+    # Splits are per security and day: the survivor keeps its own, except that the portfolio's
+    # manual one wins over a fetched one.
+    have = {sp.date: sp for sp in session.scalars(
+        select(SecuritySplit).where(SecuritySplit.security_id == new))}  # fmt: skip
+    for split in session.scalars(select(SecuritySplit).where(SecuritySplit.security_id == old)):
+        mine = have.get(split.date)
+        if mine is None:
+            split.security_id = new
+        elif mine.source is not SplitSource.MANUAL and split.source is SplitSource.MANUAL:
+            mine.ratio, mine.source = split.ratio, split.source
+            session.delete(split)
+        else:
+            session.delete(split)
+    session.flush()
+    _merge_fund_metadata(session, old, new)
+    session.execute(update(PriceFile).where(PriceFile.security_id == old).values(security_id=new))
+    _merge_exposure(session, old, new)
+    _merge_fees(session, old, new)
+    _merge_yahoo_mix(session, old, new)
+    _merge_claims(session, old, new)
+    # The user's own answers: a portfolio's tags on the duplicate move to the survivor (one it
+    # already has is dropped), and the survivor's own classification wins over the duplicate's.
+    have_tags = set(session.scalars(
+        select(SecurityTag.portfolio_tag_id).where(SecurityTag.security_id == new)))  # fmt: skip
+    for link in session.scalars(select(SecurityTag).where(SecurityTag.security_id == old)):
+        if link.portfolio_tag_id in have_tags:
+            session.delete(link)
+        else:
+            session.execute(
+                update(SecurityTag)
+                .where(SecurityTag.security_id == old,
+                       SecurityTag.portfolio_tag_id == link.portfolio_tag_id)
+                .values(security_id=new)
+            )  # fmt: skip
+    session.flush()
+    if session.get(SecurityClassification, new) is None:
+        session.execute(
+            update(SecurityClassification)
+            .where(SecurityClassification.security_id == old)
+            .values(security_id=new)
+        )
+    session.execute(delete(SecurityClassification).where(SecurityClassification.security_id == old))
+    for job in session.scalars(select(Job).where(Job.result_json.is_not(None))):
+        moved = _merge_job_result(job.result_json or {}, old, new)
+        if moved is not None:
+            job.result_json = moved
+    survivor.symbol = survivor.symbol or duplicate.symbol
+    survivor.ticker = survivor.ticker or duplicate.ticker
+    survivor.gsheet_ticker = survivor.gsheet_ticker or duplicate.gsheet_ticker
+    survivor.found_ticker = survivor.found_ticker or duplicate.found_ticker
+    # A ticker answers the question the "no ticker" answer settled (as `set_ticker` keeps it).
+    survivor.no_ticker = (survivor.no_ticker or duplicate.no_ticker) and survivor.ticker is None
+    if survivor.currency is None:
+        survivor.currency = duplicate.currency
+        survivor.currency_source = duplicate.currency_source
+    session.delete(duplicate)
+    session.flush()

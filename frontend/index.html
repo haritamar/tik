@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>tik</title>
+    <!--
+      Installable on a phone's home screen: the manifest (Android, desktop Chrome), the Apple
+      tags iOS still reads, and the browser bar's color, which matches the header (the card
+      token in src/theme/theme.ts). viewport-fit=cover lets the shell pad itself around the
+      notch and the home indicator (env(safe-area-inset-*) in src/shell/Shell.tsx).
+    -->
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#161922" media="(prefers-color-scheme: dark)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="tik" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <!--
+      Before first paint: the theme (what Mantine's ColorSchemeScript renders, with tik's
+      storage key and the "auto" default) and the language's lang/dir, so neither flashes.
+      Keep the keys in step with src/theme/theme.ts and src/i18n/index.ts.
+    -->
+    <script data-mantine-script>
+      try {
+        var scheme = window.localStorage.getItem("tik-color-scheme");
+        if (scheme !== "light" && scheme !== "dark") {
+          scheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-mantine-color-scheme", scheme);
+        var language = window.localStorage.getItem("tik-language");
+        if (language === "en") {
+          document.documentElement.lang = "en";
+          document.documentElement.dir = "ltr";
+        }
+      } catch (e) {}
+    </script>
+    <!--
+      The first screen, before the script bundle has loaded and until the first answer from the
+      server (a cold start can take seconds): the page's own ground color (the bg tokens in
+      src/theme/theme.ts) with the wordmark and a spinner. React replaces #root's content on mount
+      and src/app/Splash.tsx draws the same thing with the same classes, so nothing jumps.
+    -->
+    <style>
+      html {
+        background: #f4f5f8;
+      }
+      html[data-mantine-color-scheme="dark"] {
+        background: #0e1015;
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+      }
+      .tik-boot {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        background: #f4f5f8;
+        color: #101828;
+        font-family: system-ui, sans-serif;
+      }
+      html[data-mantine-color-scheme="dark"] .tik-boot {
+        background: #0e1015;
+        color: #f2f4f7;
+      }
+      .tik-boot--cover {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+      }
+      .tik-boot__mark {
+        font-size: 28px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
+      .tik-boot__spin {
+        width: 22px;
+        height: 22px;
+        border: 3px solid currentColor;
+        border-inline-end-color: transparent;
+        border-radius: 50%;
+        opacity: 0.4;
+        animation: tik-boot-spin 0.9s linear infinite;
+      }
+      .tik-boot__note {
+        margin: 0;
+        font-size: 15px;
+        opacity: 0.7;
+      }
+      @keyframes tik-boot-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .tik-boot__spin {
+          animation-duration: 3s;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="tik-boot" role="status" aria-label="tik">
+        <div class="tik-boot__mark">tik</div>
+        <div class="tik-boot__spin"></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

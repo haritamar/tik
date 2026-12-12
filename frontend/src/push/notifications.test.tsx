@@ -1,0 +1,439 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { App } from "../App";
+import { createQueryClient, Providers } from "../app/Providers";
+import { signOut, signOutEverywhere } from "../auth/signOut";
+import en from "../i18n/en.json";
+import { followNotifications } from "./opened";
+
+// "Notifications on this device" in Settings and what signing out does to it, with stand-ins for
+// the server and for the browser's push API.
+
+const w = en.notifications;
+const KEY = "AQID"; // bytes 1, 2, 3
+const KEYS = { p256dh: "invented-key", auth: "invented-auth" };
+
+const ANYONE = ["report_due", "invitations"];
+
+interface DeviceBody {
+  address: string;
+  kinds: string[];
+  kind: string;
+  on: boolean;
+}
+
+let me: { is_local: boolean; is_admin: boolean };
+let publicKey: string | null;
+/** The addresses the server has for this user, and what each is told. */
+let saved: string[];
+let told: Record<string, string[]>;
+let failing: string | null;
+let failure: string;
+const sent: string[] = [];
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+async function answer(request: Request): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  sent.push(`${request.method} ${path}`);
+  if (path === failing) return json({ code: failure, message: "", details: {} }, 500);
+  if (path === "/api/me")
+    return json({ id: 1, email: "boss@example.com", name: "Boss", locale: "en", ...me });
+  if (path === "/api/people") return json({ people: [], requests: [] });
+  if (path === "/api/feedback/mine") return json({ feedback: [], errors: [] });
+  if (path === "/api/me/invitations") return json([]);
+  if (path === "/api/portfolios")
+    return json([{ id: 7, name: "Invented", locale: "en", role: "manage" }]);
+  if (path === "/api/notifications")
+    return json({
+      public_key: publicKey,
+      kinds: me.is_admin ? [...ANYONE, "approvals", "updates_failing"] : ANYONE,
+    });
+  if (path.startsWith("/api/notifications/device")) {
+    const body = (await request.json()) as DeviceBody;
+    const { address } = body;
+    const on = saved.includes(address);
+    if (path.endsWith("/status")) return json({ on, kinds: on ? told[address] : [] });
+    if (path.endsWith("/kind")) {
+      const others = (told[address] ?? []).filter((k) => k !== body.kind);
+      told[address] = body.on ? [...others, body.kind] : others;
+      return new Response(null, { status: 204 });
+    }
+    saved = saved.filter((a) => a !== address);
+    if (!path.endsWith("/remove")) {
+      expect(body).toEqual({ address, kinds: body.kinds, ...KEYS });
+      saved.push(address);
+      told[address] = body.kinds;
+    }
+    return new Response(null, { status: 204 });
+  }
+  if (path.startsWith("/api/auth/")) return new Response(null, { status: 204 });
+  return json([]);
+}
+
+/** The browser's side: the permission, and one subscription at a time. */
+class Browser {
+  permission: NotificationPermission = "default";
+  answers: NotificationPermission = "granted";
+  current: PushSubscription | null = null;
+  made = 0;
+  registered = false;
+  stuck = false;
+  listeners = new Set<(event: { data: unknown }) => void>();
+
+  subscribe = ({ applicationServerKey }: { applicationServerKey: Uint8Array<ArrayBuffer> }) => {
+    this.made += 1;
+    const made = {
+      endpoint: `https://push.example/${String(this.made)}`,
+      options: { applicationServerKey: applicationServerKey.buffer },
+      toJSON: () => ({ keys: KEYS }),
+      unsubscribe: () => {
+        if (this.stuck) return Promise.reject(new Error("no network"));
+        this.current = null;
+        return Promise.resolve(true);
+      },
+    } as unknown as PushSubscription;
+    this.current = made;
+    return Promise.resolve(made);
+  };
+
+  install() {
+    const worker = {
+      pushManager: {
+        getSubscription: () => Promise.resolve(this.current),
+        subscribe: this.subscribe,
+      },
+    };
+    const container = {
+      getRegistration: () => Promise.resolve(this.registered ? worker : undefined),
+      register: (url: string) => {
+        expect(url).toBe("/sw.js");
+        this.registered = true;
+        return Promise.resolve(worker);
+      },
+      ready: Promise.resolve(worker),
+      addEventListener: (_: string, f: (event: { data: unknown }) => void) => this.listeners.add(f),
+      removeEventListener: (_: string, f: (event: { data: unknown }) => void) =>
+        this.listeners.delete(f),
+    };
+    Object.defineProperty(navigator, "serviceWorker", { value: container, configurable: true });
+    vi.stubGlobal("PushManager", vi.fn());
+    const permission = () => this.permission;
+    vi.stubGlobal("Notification", {
+      get permission() {
+        return permission();
+      },
+      requestPermission: () => {
+        this.permission = this.answers;
+        return Promise.resolve(this.answers);
+      },
+    });
+  }
+
+  /** As if turned on earlier, with the server knowing it. */
+  async on(key = [1, 2, 3]) {
+    this.permission = "granted";
+    this.registered = true;
+    const made = await this.subscribe({ applicationServerKey: new Uint8Array(key) });
+    saved.push(made.endpoint);
+    told[made.endpoint] = ["approvals"];
+  }
+}
+
+let browser: Browser;
+const assign = vi.fn();
+
+function openSettings() {
+  window.location.hash = "#/settings";
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  render(
+    <Providers queryClient={client} env="test">
+      <App />
+    </Providers>,
+  );
+}
+
+const theSwitch = (kind: keyof typeof w.kinds = "approvals") =>
+  screen.findByRole("switch", { name: w.kinds[kind].label });
+
+async function flip(kind: keyof typeof w.kinds, on: boolean) {
+  await waitFor(async () => {
+    expect(await theSwitch(kind)).toBeEnabled();
+  });
+  fireEvent.click(await theSwitch(kind));
+  await waitFor(async () => {
+    expect((await theSwitch(kind)).matches(":checked")).toBe(on);
+  });
+}
+
+beforeEach(() => {
+  sent.length = 0;
+  saved = [];
+  told = {};
+  failing = null;
+  failure = "internal";
+  publicKey = KEY;
+  me = { is_local: false, is_admin: true };
+  browser = new Browser();
+  window.localStorage.setItem("tik-language", "en");
+  vi.stubGlobal("fetch", vi.fn(answer));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, "serviceWorker");
+  window.location.hash = "";
+});
+
+describe("notifications on this device", () => {
+  it("asks for the permission, then turns on and off", async () => {
+    browser.install();
+    openSettings();
+    expect(await theSwitch()).not.toBeChecked();
+    expect(browser.registered).toBe(false); // nothing is installed before it is asked for
+    fireEvent.click(await theSwitch());
+    await waitFor(async () => {
+      expect(await theSwitch()).toBeChecked();
+    });
+    expect(saved).toEqual([browser.current?.endpoint]);
+    await waitFor(async () => {
+      expect(await theSwitch()).toBeEnabled();
+    });
+    fireEvent.click(await theSwitch());
+    await waitFor(async () => {
+      expect(await theSwitch()).not.toBeChecked();
+    });
+    expect(saved).toEqual([]);
+    expect(browser.current).toBeNull();
+  });
+
+  it("has a switch for each kind, on one subscription", async () => {
+    browser.install();
+    me = { is_local: false, is_admin: false };
+    openSettings();
+    await theSwitch("report_due");
+    expect(screen.queryByRole("switch", { name: w.kinds.approvals.label })).toBeNull();
+    expect(screen.queryByRole("switch", { name: w.kinds.updates_failing.label })).toBeNull();
+    const here = () => told[browser.current?.endpoint ?? ""];
+    await flip("report_due", true);
+    expect(here()).toEqual(["report_due"]);
+    await flip("invitations", true);
+    expect(here()).toEqual(["report_due", "invitations"]);
+    await flip("report_due", false);
+    expect(here()).toEqual(["invitations"]);
+    expect(browser.made).toBe(1);
+    await flip("invitations", false); // the last one: nothing is left of it
+    expect(saved).toEqual([]);
+    expect(browser.current).toBeNull();
+  });
+
+  it("starts again, with the others, when the subscription ended meanwhile", async () => {
+    browser.install();
+    await browser.on();
+    openSettings();
+    await waitFor(async () => {
+      expect(await theSwitch()).toBeChecked();
+    });
+    browser.current = null; // signed out in another tab
+    await flip("invitations", true);
+    expect(browser.made).toBe(2);
+    expect(await theSwitch()).toBeChecked();
+    browser.current = null;
+    await flip("invitations", false);
+    expect(browser.made).toBe(2);
+  });
+
+  it("doesn't count what is on but no longer the user's", async () => {
+    browser.install();
+    await browser.on(); // approvals, from when they were an admin
+    me = { is_local: false, is_admin: false };
+    openSettings();
+    expect(await theSwitch("report_due")).not.toBeChecked();
+    await flip("report_due", true);
+    expect(told[browser.current?.endpoint ?? ""]).toEqual(["report_due"]);
+  });
+
+  it("stays off when the browser's question is closed, and says when they are blocked", async () => {
+    browser.install();
+    browser.answers = "default";
+    openSettings();
+    fireEvent.click(await theSwitch());
+    expect(await screen.findByText(w.notAllowed)).toBeInTheDocument();
+    expect(browser.made).toBe(0);
+    browser.answers = "denied";
+    await waitFor(async () => {
+      expect(await theSwitch()).toBeEnabled();
+    });
+    fireEvent.click(await theSwitch());
+    expect(await screen.findByText(w.blocked)).toBeInTheDocument();
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("leaves no subscription behind when the server refuses it", async () => {
+    browser.install();
+    failing = "/api/notifications/device";
+    openSettings();
+    fireEvent.click(await theSwitch());
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(await theSwitch()).not.toBeChecked();
+    expect(browser.made).toBe(1);
+    expect(browser.current).toBeNull();
+  });
+
+  it("says so when tik can't reach this browser's push service", async () => {
+    browser.install();
+    failing = "/api/notifications/device";
+    failure = "unknown_push_service";
+    openSettings();
+    fireEvent.click(await theSwitch());
+    expect(await screen.findByText(w.errors.unknown_push_service)).toBeInTheDocument();
+  });
+
+  it("is off when the server forgot the device", async () => {
+    browser.install();
+    await browser.on();
+    saved = []; // signed out on all devices since
+    openSettings();
+    expect(await theSwitch()).not.toBeChecked();
+  });
+
+  it("is off when it was made for another key, and turning it on makes a new one", async () => {
+    browser.install();
+    await browser.on([9, 9, 9]);
+    openSettings();
+    expect(await theSwitch()).not.toBeChecked();
+    fireEvent.click(await theSwitch());
+    await waitFor(async () => {
+      expect(await theSwitch()).toBeChecked();
+    });
+    expect(browser.made).toBe(2);
+  });
+
+  it("says where it works when this browser can't", async () => {
+    openSettings();
+    expect(await screen.findByText(w.unsupported)).toBeInTheDocument();
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it.each([
+    ["this tik sends none", { is_local: false, is_admin: true }, null],
+    ["tik runs locally", { is_local: true, is_admin: true }, KEY],
+  ])("isn't offered when %s", async (_, who, key) => {
+    browser.install();
+    me = who;
+    publicKey = key;
+    openSettings();
+    await screen.findByRole("heading", { name: en.settings.display });
+    await waitFor(() => {
+      expect(sent).toContain("GET /api/feedback/mine");
+    });
+    expect(screen.queryByRole("region", { name: w.title })).toBeNull();
+    expect(sent.includes("GET /api/notifications")).toBe(key === null);
+  });
+
+  it.each([
+    ["the user's invitations", "GET /api/me/invitations"],
+    ["the portfolio's members", "GET /api/portfolios/7/members"],
+    ["its pending invitations", "GET /api/portfolios/7/invitations"],
+  ])("reads %s again when a notification comes while tik is open", async (_, path) => {
+    browser.install();
+    openSettings();
+    await theSwitch();
+    const asked = () => sent.filter((s) => s === path).length;
+    await waitFor(() => {
+      expect(asked()).toBe(1);
+    });
+    browser.listeners.forEach((f) => {
+      f({ data: { notification: "invitation_accepted" } });
+    });
+    await waitFor(() => {
+      expect(asked()).toBe(2);
+    });
+  });
+
+  it("reads People again when a notification comes while tik is open", async () => {
+    browser.install();
+    openSettings();
+    await theSwitch();
+    const asked = () => sent.filter((s) => s === "GET /api/people").length;
+    const before = asked();
+    browser.listeners.forEach((f) => {
+      f({ data: { notification: "approval_waiting" } });
+    });
+    await waitFor(() => {
+      expect(asked()).toBe(before + 1);
+    });
+  });
+});
+
+describe("a tap while tik is open", () => {
+  it("goes to the page, and nowhere else", () => {
+    browser.install();
+    followNotifications();
+    const say = (data: unknown) => {
+      browser.listeners.forEach((f) => {
+        f({ data });
+      });
+    };
+    window.location.hash = "#/";
+    for (const other of [null, "x", { notification: "approval_waiting" }, { open: "https://a.b/" }])
+      say(other);
+    expect(window.location.hash).toBe("#/");
+    say({ open: "/#/settings" });
+    expect(window.location.hash).toBe("#/settings");
+  });
+
+  it("is nothing to a browser without service workers", () => {
+    expect(followNotifications).not.toThrow();
+  });
+});
+
+describe("signing out", () => {
+  beforeEach(() => {
+    assign.mockClear();
+    vi.stubGlobal("location", {
+      href: window.location.href,
+      origin: window.location.origin,
+      assign,
+    });
+    browser.install();
+  });
+
+  it("ends this device's notifications while the session is still there", async () => {
+    await browser.on();
+    await signOut();
+    expect(sent).toEqual(["POST /api/notifications/device/remove", "POST /api/auth/logout"]);
+    expect(saved).toEqual([]);
+    expect(browser.current).toBeNull();
+    expect(assign).toHaveBeenCalledWith("/");
+  });
+
+  it("asks nothing when they were off", async () => {
+    await signOut();
+    expect(sent).toEqual(["POST /api/auth/logout"]);
+  });
+
+  it("goes on when they can't be ended", async () => {
+    await browser.on();
+    browser.stuck = true;
+    failing = "/api/notifications/device/remove";
+    await signOut();
+    expect(sent).toContain("POST /api/auth/logout");
+    expect(assign).toHaveBeenCalledWith("/");
+  });
+
+  it("ends the browser's half when signing out everywhere", async () => {
+    await browser.on();
+    await signOutEverywhere();
+    expect(sent[0]).toBe("POST /api/auth/logout-all");
+    expect(browser.current).toBeNull();
+    expect(assign).toHaveBeenCalledWith("/");
+  });
+});

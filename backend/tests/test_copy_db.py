@@ -1,0 +1,645 @@
+"""`tik copy-db` (old#297): a local SQLite database and raw folder copied into an empty Postgres
+database and the bucket. Invented data only; the output must hold counts, never values."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from decimal import Decimal as D
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import Connection, Table, delete, func, select, update
+
+from tests.fake_gcs import FakeBucket
+from tests.synthetic import make_synthetic as ms
+from tik import copy_db
+from tik.cli import main
+from tik.config import Settings, get_settings, sqlite_url
+from tik.copy_db import CopyDbError, run_copy
+from tik.db.enums import (
+    ErrorKind,
+    FetchStatus,
+    FxSource,
+    JobKind,
+    JobStatus,
+    PriceSource,
+    PriceUnit,
+    SecurityKind,
+)
+from tik.db.migrate import migrate
+from tik.db.models import (
+    ActionMapping,
+    AllowedPerson,
+    Cpi,
+    ErrorLog,
+    FxRate,
+    Import,
+    Job,
+    MarketdataFetch,
+    Portfolio,
+    Price,
+    Security,
+    Transaction,
+    User,
+    UserSecret,
+)
+from tik.db.session import make_engine, open_database
+from tik.importers.base import ReportFile
+from tik.ingest.raw_store import LocalRawStore, sha256_hex
+from tik.ingest.staging import ImportService
+
+NAME = "Zebra Family Trust"  # an invented portfolio name that must never be printed
+PRICE = D("123456.123456789012")  # 12 decimal places: money stays exact
+FX = D("3.5")
+MANUAL_ACTION = "invented manual action"
+
+postgres = pytest.mark.postgres_only
+
+
+@dataclass
+class Source:
+    db: Path
+    raw: Path
+    settings: Settings
+
+
+@pytest.fixture
+def source(tmp_path: Path) -> Source:
+    """A local database at head with an import, a price and an answer, and its raw folder."""
+    data = tmp_path / "local"
+    settings = Settings(
+        data_dir=data,
+        db_url=sqlite_url(data / "tik.db"),
+        raw_store=data / "raw",
+        auto_refresh=False,
+    )
+    migrate(settings)
+    db = open_database(settings)
+    with db.sessions.begin() as session:
+        portfolio = Portfolio(name=NAME)
+        session.add(portfolio)
+        session.flush()
+        svc = ImportService(session, settings, portfolio.id, today=date(2026, 11, 1))
+        imp = svc.stage(ReportFile("e.xlsx", ms.excellence_transactions_xlsx(ms.EXC_TXS[:3])))
+        svc.create_account(imp.id, "Excellence")
+        svc.commit(imp.id)
+        security = Security(
+            name="Invented Fund",
+            price_unit=PriceUnit.MAJOR,
+            kind=SecurityKind.ETF,
+            symbol="INV",
+        )
+        session.add(security)
+        session.flush()
+        session.add(
+            Price(
+                security_id=security.id,
+                date=date(2026, 10, 30),
+                source=PriceSource.MANUAL,
+                close=PRICE,
+                currency="USD",
+                unit=PriceUnit.MAJOR,
+            )
+        )
+        session.add(
+            FxRate(currency="USD", date=date(2026, 10, 30), source=FxSource.BOI, rate_to_ils=FX)
+        )
+        session.add(Portfolio(name="Second invented portfolio"))
+    db.close()
+    assert any(settings.raw_store.iterdir())
+    return Source(data / "tik.db", settings.raw_store, settings)
+
+
+def target_counts() -> dict[str, int]:
+    out: dict[str, int] = {}
+    db = open_database(get_settings())
+    with db.engine.connect() as conn:
+        for table in copy_db._tables():
+            out[table.name] = conn.scalar(select(func.count()).select_from(table)) or 0
+    db.close()
+    return out
+
+
+def source_counts(src: Source) -> dict[str, int]:
+    db = open_database(src.settings)
+    with db.engine.connect() as conn:
+        out = {
+            t.name: conn.scalar(select(func.count()).select_from(t)) or 0 for t in copy_db._tables()
+        }
+    db.close()
+    return out
+
+
+def copy_args(src: Source) -> list[str]:
+    return ["copy-db", "--source", str(src.db), "--raw-dir", str(src.raw)]
+
+
+@pytest.fixture
+def raw_bucket(bucket: FakeBucket) -> FakeBucket:
+    return bucket
+
+
+@postgres
+def test_copies_every_table_exactly(
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(copy_args(source)) == 0
+    out = capsys.readouterr().out
+
+    # Counts equal on every table, and the data is really there.
+    expected = source_counts(source)
+    assert target_counts() == expected
+    assert expected["transactions"] > 0 and expected["portfolios"] == 2
+    assert expected["users"] == 1 and expected["action_mappings"] > 0
+
+    # Counts only: no name, amount, rate or date from the data.
+    assert "transactions: " in out and "database copied" in out
+    for secret in (NAME, "Invented", "123456", "789012", "2026-10-30", "Excellence"):
+        assert secret not in out
+
+    # Money exact, to 12 places, and the built-in local user is the migrated one.
+    db = open_database(get_settings())
+    with db.sessions() as session:
+        assert session.scalar(select(Price.close)) == PRICE
+        assert session.scalar(select(FxRate.rate_to_ils)) == FX
+        assert session.scalar(select(User.is_local)) is True
+        imported = session.scalars(select(Transaction.amount_ccy)).all()
+    db.close()
+    src_db = open_database(source.settings)
+    with src_db.sessions() as session:
+        assert sorted(session.scalars(select(Transaction.amount_ccy)).all()) == sorted(imported)
+    src_db.close()
+
+    # The raw files are in the bucket's raw store, by their hash.
+    names = sorted(p.name for p in source.raw.iterdir())
+    assert raw_bucket.names("raw/") == [f"raw/{n}" for n in names]
+    assert f"raw files: {len(names)} copied, 0 already there" in out
+
+
+@postgres
+def test_sequences_continue_after_the_copied_ids(source: Source, raw_bucket: FakeBucket) -> None:
+    assert main(copy_args(source)) == 0
+    db = open_database(get_settings())
+    with db.sessions.begin() as session:
+        top = session.scalar(select(func.max(Portfolio.id)))
+        fresh = Portfolio(name="After the copy")
+        session.add(fresh)
+        session.flush()
+        assert top is not None and fresh.id == top + 1
+        imp_top = session.scalar(select(func.max(Import.id)))
+        assert imp_top is not None
+        session.add(
+            ActionMapping(  # a table that also had seed rows
+                portfolio_id=fresh.id,
+                institution=session.scalar(select(ActionMapping.institution)),
+                raw_action=MANUAL_ACTION,
+                normalized_type=session.scalar(select(ActionMapping.normalized_type)),
+            )
+        )
+    db.close()
+
+
+@postgres
+def test_refuses_a_target_with_data(source: Source, raw_bucket: FakeBucket) -> None:
+    settings = get_settings()
+    migrate(settings)
+    db = open_database(settings)
+    with db.sessions.begin() as session:
+        session.add(Portfolio(name="Already here"))
+    db.close()
+    with pytest.raises(CopyDbError, match=r"already holds data \(portfolios\)"):
+        run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert raw_bucket.names() == []  # nothing was copied either
+
+
+@postgres
+def test_second_copy_is_refused(source: Source, raw_bucket: FakeBucket) -> None:
+    assert main(copy_args(source)) == 0
+    assert main(copy_args(source)) == 1
+
+
+KEPT = ("users", "user_secrets", "allowed_people", "push_devices", "notifications")
+
+
+def hosted_user(
+    settings: Settings, email: str = "owner@example.invalid", secret: bool = True
+) -> int:
+    migrate(settings)
+    db = open_database(settings)
+    with db.sessions.begin() as session:
+        user = User(email=email, name="Invented Owner", google_sub="sub-invented")
+        session.add(user)
+        session.flush()
+        if secret:
+            now = datetime(2026, 12, 1, tzinfo=UTC)
+            session.add(
+                UserSecret(
+                    user_id=user.id, kind="kraken", ciphertext="invented", created_at=now,
+                    updated_at=now,
+                )
+            )  # fmt: skip
+            session.add(AllowedPerson(email="family@example.invalid", created_at=now))
+        uid = user.id
+    db.close()
+    return uid
+
+
+@postgres
+def test_a_signed_in_user_and_their_key_are_kept(
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    uid = hosted_user(get_settings())
+    assert main(copy_args(source)) == 0
+    capsys.readouterr()
+    counts = target_counts()
+    expected = source_counts(source)
+    assert counts["users"] == expected["users"] + 1
+    assert counts["user_secrets"] == 1 and counts["allowed_people"] == 1
+    assert {k: v for k, v in counts.items() if k not in KEPT} == {
+        k: v for k, v in expected.items() if k not in KEPT
+    }
+    db = open_database(get_settings())
+    with db.sessions() as session:
+        owner = session.scalar(select(User).where(User.google_sub == "sub-invented"))
+        assert owner is not None and owner.id == uid and owner.email == "owner@example.invalid"
+        assert session.scalar(select(User.is_local).where(User.is_local.is_(True))) is True
+        assert session.scalar(select(UserSecret.ciphertext)) == "invented"
+        fresh = User(email="next@example.invalid", name="Next")
+        session.add(fresh)
+        session.flush()
+        assert fresh.id > max(uid, 1)
+    db.close()
+
+
+@postgres
+def test_a_user_colliding_with_a_hosted_one_is_refused(
+    source: Source, raw_bucket: FakeBucket
+) -> None:
+    src_db = open_database(source.settings)
+    with src_db.sessions.begin() as session:
+        session.add(User(email="owner@example.invalid", name="Same email"))
+    src_db.close()
+    hosted_user(get_settings(), secret=False)
+    with pytest.raises(CopyDbError, match=r"collide with users already in the target \(users: 1"):
+        run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    counts = target_counts()
+    assert counts["portfolios"] == 0 and counts["users"] == 2  # the local user and the hosted one
+
+
+@postgres
+def test_refuses_a_source_behind_head(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    con = sqlite3.connect(source.db)
+    con.execute("UPDATE alembic_version SET version_num = '000000000000'")
+    con.commit()
+    con.close()
+    with pytest.raises(CopyDbError, match="run `tik migrate`"):
+        run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+
+
+def test_refuses_a_source_with_other_seed_mappings(source: Source) -> None:
+    con = sqlite3.connect(source.db)
+    con.execute("DELETE FROM action_mappings WHERE id = (SELECT MIN(id) FROM action_mappings)")
+    con.commit()
+    con.close()
+    with pytest.raises(CopyDbError, match="seed mappings differ"):
+        engine = make_engine(sqlite_url(source.db), read_only=True)
+        try:
+            copy_db.check_source(engine, source.settings)
+        finally:
+            engine.dispose()
+
+
+def test_refuses_a_sqlite_target(source: Source, raw_bucket: FakeBucket) -> None:
+    with pytest.raises(CopyDbError, match="not a Postgres"):
+        run_copy(source.settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+
+
+def test_refuses_without_a_bucket_or_a_source(source: Source) -> None:
+    settings = get_settings()
+    with pytest.raises(CopyDbError, match="does not exist"):
+        run_copy(settings, source=source.db.with_name("none.db"), raw_dir=source.raw,
+                 from_bucket_prefix=None)  # fmt: skip
+    with pytest.raises(CopyDbError, match="give --source"):
+        run_copy(settings, source=None, raw_dir=None, from_bucket_prefix=None)
+    assert main(["copy-db"]) == 1
+
+
+def break_a_table(table_name: str, damage: Callable[[Connection, Table], None]) -> Any:
+    real = copy_db._copy_table
+
+    def copy(src: Connection, dst: Connection, table: Table) -> int:
+        n = real(src, dst, table)
+        if table.name == table_name:
+            damage(dst, table)
+        return n
+
+    return copy
+
+
+@postgres
+@pytest.mark.parametrize(
+    ("table_name", "damage", "message"),
+    [
+        (
+            "prices",
+            lambda c, t: c.execute(update(t).values(close=D("123456.123456789013"))),
+            r"prices: 1 rows differ",
+        ),
+        (
+            "transactions",
+            lambda c, t: c.execute(
+                delete(t).where(t.c.id == select(func.min(t.c.id)).scalar_subquery())
+            ),
+            r"transactions: \d+ rows in the source, \d+ copied",
+        ),
+    ],
+)
+def test_a_mismatch_fails_and_rolls_everything_back(
+    source: Source,
+    raw_bucket: FakeBucket,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    table_name: str,
+    damage: Callable[[Connection, Table], None],
+    message: str,
+) -> None:
+    real = copy_db._copy_table
+    monkeypatch.setattr(copy_db, "_copy_table", break_a_table(table_name, damage))
+    assert main(copy_args(source)) == 1
+    out = capsys.readouterr().out
+    assert "nothing was written" in out
+    assert "123456" not in out and NAME not in out
+    import re
+
+    assert re.search(message, out)
+    # Rolled back: only what `tik migrate` made is there.
+    counts = target_counts()
+    assert {k: v for k, v in counts.items() if v} == {
+        "users": 1,
+        "action_mappings": counts["action_mappings"],
+    }
+    # ... and the local user and the seed rows are the migrated ones, so a retry works.
+    monkeypatch.setattr(copy_db, "_copy_table", real)
+    assert main(copy_args(source)) == 0
+
+
+@postgres
+def test_an_existing_raw_file_is_skipped(source: Source, raw_bucket: FakeBucket) -> None:
+    first = sorted(source.raw.iterdir())[0]
+    raw_bucket.blob(f"raw/{first.name}").upload_from_string(first.read_bytes())
+    settings = get_settings()
+    report = run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert report.raw.skipped == 1
+    assert report.raw.copied == len(list(source.raw.iterdir())) - 1
+    assert raw_bucket.refused == 0
+
+
+@postgres
+def test_a_raw_file_that_is_not_its_hash_stops_the_copy(
+    source: Source, raw_bucket: FakeBucket
+) -> None:
+    (source.raw / ("0" * 64 + ".xlsx")).write_bytes(b"not its hash")
+    with pytest.raises(CopyDbError, match="1 named other than their hash"):
+        run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert {k: v for k, v in target_counts().items() if v}.keys() == {"users", "action_mappings"}
+
+
+@postgres
+def test_a_differing_file_already_in_the_bucket_is_an_error(
+    source: Source, raw_bucket: FakeBucket
+) -> None:
+    first = sorted(source.raw.iterdir())[0]
+    raw_bucket.blob(f"raw/{first.name}").upload_from_string(b"something else")
+    with pytest.raises(CopyDbError, match="differs from the source file"):
+        run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+
+
+@postgres
+def test_the_job_reads_the_upload_from_the_bucket(
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw_bucket.blob("copy-db/tik.db").upload_from_string(source.db.read_bytes())
+    for path in source.raw.iterdir():
+        raw_bucket.blob(f"copy-db/raw/{path.name}").upload_from_string(path.read_bytes())
+    assert main(["copy-db", "--from-bucket-prefix", "copy-db"]) == 0
+    assert target_counts() == source_counts(source)
+    store = LocalRawStore(source.raw)
+    for name in store.list():
+        assert raw_bucket.blob(f"raw/{name}").download_as_bytes() == store.get(name)
+        assert sha256_hex(store.get(name)) == name.partition(".")[0]
+    assert NAME not in capsys.readouterr().out
+
+
+def test_the_bucket_upload_must_exist(raw_bucket: FakeBucket) -> None:
+    with pytest.raises(CopyDbError, match=r"copy-db/tik\.db is not in the bucket"):
+        run_copy(get_settings(), source=None, raw_dir=None, from_bucket_prefix="copy-db/")
+
+
+def test_every_table_has_a_primary_key_to_compare_rows_by() -> None:
+    tables = copy_db._tables()
+    assert {t.name for t in tables} >= {"users", "transactions", "prices", "imports"}
+    assert all(t.primary_key.columns for t in tables)
+
+
+def refresh_leftovers(settings: Settings, status: JobStatus) -> None:
+    """What the daily refresh and trying the app out leave in a hosted database."""
+    migrate(settings)
+    now = datetime(2026, 12, 6, 7, 0, tzinfo=UTC)
+    db = open_database(settings)
+    with db.sessions.begin() as session:
+        session.add(Job(kind=JobKind.MARKETDATA_REFRESH, status=status, created_at=now))
+        # The same keys as the source's rows: they must be replaced, not collide.
+        session.add(
+            FxRate(currency="USD", date=date(2026, 10, 30), source=FxSource.BOI, rate_to_ils=D(4))
+        )
+        session.add(Cpi(period="2026-10", value=D("101.5"), base_period="2024-01"))
+        session.add(
+            MarketdataFetch(
+                source="boi", key="USD", rows_received=1, status=FetchStatus.OK, fetched_at=now
+            )
+        )
+        session.add(
+            ErrorLog(
+                first_seen_at=now,
+                last_seen_at=now,
+                fingerprint="f" * 64,
+                kind=ErrorKind.IMPORT_READ,
+            )
+        )
+    db.close()
+
+
+@postgres
+def test_refresh_and_testing_leftovers_are_replaced(
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    refresh_leftovers(get_settings(), JobStatus.SUCCEEDED)
+    assert main(copy_args(source)) == 0
+    out = capsys.readouterr().out
+    for name in ("jobs", "fx_rates", "cpi", "marketdata_fetches", "error_log"):
+        assert f"{name}: 1 rows of the target replaced" in out
+    assert target_counts() == source_counts(source)
+    db = open_database(get_settings())
+    with db.sessions() as session:
+        assert session.scalar(select(FxRate.rate_to_ils)) == FX  # the source's, not the target's
+    db.close()
+
+
+@postgres
+@pytest.mark.parametrize("status", [JobStatus.RUNNING, JobStatus.PENDING])
+def test_a_refresh_in_progress_refuses(
+    source: Source, raw_bucket: FakeBucket, status: JobStatus
+) -> None:
+    refresh_leftovers(get_settings(), status)
+    with pytest.raises(CopyDbError, match=r"jobs \(pending or running\)"):
+        run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert target_counts()["jobs"] == 1 and target_counts()["portfolios"] == 0
+
+
+@postgres
+def test_a_portfolio_scoped_error_log_row_refuses(source: Source, raw_bucket: FakeBucket) -> None:
+    settings = get_settings()
+    refresh_leftovers(settings, JobStatus.SUCCEEDED)
+    db = open_database(settings)
+    with db.sessions.begin() as session:
+        portfolio = Portfolio(name="Hosted")
+        session.add(portfolio)
+        session.flush()
+        session.execute(update(ErrorLog).values(portfolio_id=portfolio.id))
+    db.close()
+    with pytest.raises(CopyDbError, match="portfolios, error_log"):
+        run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+
+
+@postgres
+def test_values_postgres_cannot_take_are_refused_by_count(
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    con = sqlite3.connect(source.db)
+    con.execute("UPDATE portfolios SET name = ? WHERE id = 1", ("LONGSECRET" + "x" * 250,))
+    con.execute("UPDATE portfolios SET name = ? WHERE id = 2", ("NULSECRET\x00tail",))
+    con.commit()
+    con.close()
+    assert main(copy_args(source)) == 1
+    out = capsys.readouterr().out
+    assert "portfolios.name: 1 values longer than 200" in out
+    assert "portfolios.name: 1 values with a NUL character" in out
+    assert "SECRET" not in out
+    assert raw_bucket.names() == [] and target_counts()["portfolios"] == 0
+
+
+@postgres
+def test_a_database_error_names_only_its_class(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    from sqlalchemy.exc import IntegrityError
+
+    def fail(*args: object) -> int:
+        raise IntegrityError(
+            "INSERT ...", {"name": "ROWSECRET"}, Exception("Key (name)=(ROWSECRET)")
+        )
+
+    monkeypatch.setattr(copy_db, "_copy_table", fail)
+    assert main(copy_args(source)) == 1
+    out = capsys.readouterr().out
+    assert "IntegrityError" in out and "ROWSECRET" not in out
+    assert target_counts()["portfolios"] == 0
+
+
+@postgres
+def test_an_unreadable_raw_file_is_counted(source: Source, raw_bucket: FakeBucket) -> None:
+    class Gone(LocalRawStore):
+        def get(self, key: str) -> bytes:
+            raise FileNotFoundError(key)
+
+    with pytest.raises(CopyDbError, match=r"0 named other than their hash, 0 failed.*unreadable"):
+        copy_db.copy_database(source.db, Gone(source.raw), get_settings())
+
+
+def mark_fetched(source: Source) -> None:
+    """The source's one import was fetched through a broker's API (as `tik fetch` does)."""
+    con = sqlite3.connect(source.db)
+    con.execute("UPDATE accounts SET institution = 'kraken'")
+    con.execute("UPDATE imports SET summary_json = ?", ('{"fetched": "kraken", "rows": 3}',))
+    con.commit()
+    con.close()
+
+
+def target_summaries() -> list[Any]:
+    db = open_database(get_settings())
+    with db.sessions() as session:
+        found = list(session.scalars(select(Import.summary_json)))
+    db.close()
+    return found
+
+
+@postgres
+def test_fetched_imports_get_the_hosted_user(
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mark_fetched(source)
+    uid = hosted_user(get_settings())
+    assert main([*copy_args(source), "--fetched-by", " Owner@Example.invalid "]) == 0
+    assert "fetched imports given the hosted user: 1" in capsys.readouterr().out
+    assert target_summaries() == [{"fetched": "kraken", "rows": 3, "fetched_by": uid}]
+
+
+@postgres
+def test_without_the_flag_nothing_is_stamped(
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mark_fetched(source)
+    assert main(copy_args(source)) == 0
+    assert "left without an owner (no --fetched-by): 1" in capsys.readouterr().out
+    assert target_summaries() == [{"fetched": "kraken", "rows": 3}]
+
+
+@postgres
+def test_an_unknown_fetched_by_user_refuses(
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mark_fetched(source)
+    assert main([*copy_args(source), "--fetched-by", "nobody@example.invalid"]) == 1
+    out = capsys.readouterr().out
+    assert "sign in to the hosted app" in out and "nobody@example.invalid" not in out
+    assert target_counts()["portfolios"] == 0
+
+
+def mark_fetched_by_name(source: Source, summary: str | None) -> None:
+    """Fetched before the flag existed: only the file name says so (`ingest.fetch.was_fetched`)."""
+    con = sqlite3.connect(source.db)
+    con.execute("UPDATE accounts SET institution = 'ibkr'")
+    con.execute(
+        "UPDATE imports SET file_name = 'ibkr-flex-20250601-20250630.xml', summary_json = ?",
+        (summary,),
+    )
+    con.commit()
+    con.close()
+
+
+@postgres
+@pytest.mark.parametrize("summary", [None, "{}"])
+def test_a_fetched_import_without_the_flag_is_stamped(
+    source: Source, raw_bucket: FakeBucket, summary: str | None
+) -> None:
+    mark_fetched_by_name(source, summary)
+    uid = hosted_user(get_settings())
+    assert main([*copy_args(source), "--fetched-by", "owner@example.invalid"]) == 0
+    assert target_summaries() == [{"fetched_by": uid}]
+
+
+@postgres
+@pytest.mark.parametrize("summary", [None, "{}"])
+def test_a_fetched_import_without_the_flag_is_counted_unowned(
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str], summary: str | None
+) -> None:
+    mark_fetched_by_name(source, summary)
+    assert main(copy_args(source)) == 0
+    assert "left without an owner (no --fetched-by): 1" in capsys.readouterr().out

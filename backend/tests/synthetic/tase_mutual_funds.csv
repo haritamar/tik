@@ -1,0 +1,4 @@
+﻿Fund Name,Fund Number,Exposure Profile Share,Exposure Profile FX,Classification Major,Classification Main,Classification Secondary,Features,Manager Name,Trustee Name,Tax Status,Management Fee,Trustee Fee,Asset Value,Rates As Of,Purchase Price,Redemption Price,Day Yield %,Month Yield,Yaer Yield,12 Month Yield,Standard Deviation,Underlying Assets,Distribution Commission
+Invented Stocks,9000001,4,A,Foreign Shares,FX Geographical Stocks,Global,"Unlimited, foreign securities,Tracking fund, by investment policy",Invented Managers,,,0.190,0.0070,123.4,25/11/2026,,,,,,,,Invented index,0.35%
+Invented Money,9000002,0,0,Money Market Fund,Shekel,,,Invented Managers,,,0.100,0.0200,123.4,26/11/2026,,,,,,,,Invented index,Exempt
+Invented Short,9000003,2,0,Leveraged and Strategic,"Leveraged, High-Risk",,"Leveraged,Reverse exposure fund, by investment policy ",Invented Managers,,,,,123.4,,,,,,,,,Invented index,

@@ -1,0 +1,334 @@
+"""Enumerations stored as strings (with CHECK constraints) in the DB."""
+
+from enum import StrEnum
+
+
+class Locale(StrEnum):
+    HE = "he"
+    EN = "en"
+
+
+class Role(StrEnum):
+    """What a member may do in a portfolio: manage it (import, confirm, edit) or only view it."""
+
+    MANAGE = "manage"
+    VIEW = "view"
+
+
+class ReportCadence(StrEnum):
+    """How often an account's reports are expected (see "Staying up to date"): a monthly,
+    quarterly or yearly report, or data fetched through an API whenever the user fetches it."""
+
+    MONTHLY = "monthly"
+    QUARTERLY = "quarterly"
+    YEARLY = "yearly"
+    ON_FETCH = "on_fetch"
+
+
+class Institution(StrEnum):
+    OTSAR = "otsar"
+    EXCELLENCE = "excellence"
+    SPARK = "spark"
+    KRAKEN = "kraken"
+    PHOENIX = "phoenix"  # הפניקס: pension funds (reports state balances, not units)
+    IBKR = "ibkr"  # Interactive Brokers: Flex Query reports (XML)
+    CLAL = "clal"  # כלל: pension funds (the same kind of reports as Phoenix's, in visual order)
+
+    @property
+    def is_pension(self) -> bool:
+        """A pension fund: its reports state balances and make only pension accounts."""
+        return self in (Institution.PHOENIX, Institution.CLAL)
+
+    @property
+    def track_company(self) -> str | None:
+        """The word that names this fund's managing company in the regulator's track data
+        (a whole word of `PensionTrack.managing_corporation`), for a pension institution."""
+        return {Institution.PHOENIX: "הפניקס", Institution.CLAL: "כלל"}.get(self)
+
+    @property
+    def default_cadence(self) -> ReportCadence:
+        """The expected report, detected from the source: the pension funds (Phoenix, Clal)
+        report quarterly, Kraken and IBKR are fetched through their APIs, brokers and funds
+        report monthly. An account's own reports can say otherwise
+        (`tik.reconcile.cadence.detected_cadence`)."""
+        if self.is_pension:
+            return ReportCadence.QUARTERLY
+        if self in (Institution.KRAKEN, Institution.IBKR):
+            return ReportCadence.ON_FETCH
+        return ReportCadence.MONTHLY
+
+
+class PortfolioGroup(StrEnum):
+    """Which total an account counts in: money the user invests, or retirement savings with a
+    different horizon (a provident fund, a pension). Defaults from the kind; the user can move
+    an account."""
+
+    INVESTMENTS = "investments"
+    RETIREMENT = "retirement"
+
+
+class AccountKind(StrEnum):
+    BANK_SECURITIES = "bank_securities"
+    BROKERAGE = "brokerage"
+    GEMEL = "gemel"  # קופת גמל (a regular provident fund, including one managed as an IRA)
+    GEMEL_LEHASHKAA = "gemel_lehashkaa"  # קופת גמל להשקעה
+    HISHTALMUT = "hishtalmut"
+    CRYPTO = "crypto"
+    PENSION = "pension"  # קרן פנסיה: valued by the balances its reports state
+
+    @property
+    def default_group(self) -> PortfolioGroup:
+        retirement = self in (AccountKind.GEMEL, AccountKind.PENSION)
+        return PortfolioGroup.RETIREMENT if retirement else PortfolioGroup.INVESTMENTS
+
+    @property
+    def tax_advantaged(self) -> bool:
+        """Provident and study funds: v1 shows their returns before tax. The kind decides this,
+        not the institution (Spark, for example, also offers ordinary taxable accounts)."""
+        return self in (
+            AccountKind.GEMEL,
+            AccountKind.GEMEL_LEHASHKAA,
+            AccountKind.HISHTALMUT,
+            AccountKind.PENSION,
+        )
+
+
+# Accounts valued by the balances their reports state: a balance has no look-through yet, so it
+# is unknown (unclassified), never 0% stocks.
+BALANCE_ACCOUNTS = frozenset(
+    {AccountKind.PENSION, AccountKind.GEMEL, AccountKind.GEMEL_LEHASHKAA, AccountKind.HISHTALMUT}
+)
+
+
+class CashModel(StrEnum):
+    INSIDE = "inside"
+    OUTSIDE = "outside"
+
+
+class FeeSource(StrEnum):
+    MAYA_FILE = "maya_file"  # the fee columns of a fund's price file downloaded from Maya
+    YAHOO = "yahoo"  # a foreign ETF's expense ratio from Yahoo, one dated row per refresh day
+
+
+class TrackDataset(StrEnum):
+    """Which public dataset a pension or gemel track comes from (their ids never overlap)."""
+
+    PENSIA = "pensia"
+    GEMEL = "gemel"
+
+
+class PriceUnit(StrEnum):
+    AGOROT = "agorot"
+    MAJOR = "major"
+    CRYPTO = "crypto"
+
+
+class CurrencySource(StrEnum):
+    """Where a security's currency came from: a report states it, or the user picked it."""
+
+    REPORT = "report"
+    MANUAL = "manual"
+
+
+class ClaimField(StrEnum):
+    """A shared fact of a security that a report may say (old#335). An ISIN another security has
+    means the two are one."""
+
+    ISIN = "isin"
+    SYMBOL = "symbol"
+    CURRENCY = "currency"
+
+
+class ClaimStatus(StrEnum):
+    PENDING = "pending"  # the admin hasn't answered
+    KEPT = "kept"  # what is stored stays: a report that says it again doesn't ask
+    ACCEPTED = "accepted"
+
+
+class SecurityKind(StrEnum):
+    ETF = "etf"
+    MUTUAL_FUND = "mutual_fund"
+    MONEY_MARKET = "money_market"
+    STOCK = "stock"
+    BOND = "bond"  # a single bond (government or corporate), held directly: not a bond fund
+    CRYPTO = "crypto"
+    CASH = "cash"
+
+
+class AssetClass(StrEnum):
+    """What a holding is made of, for the allocation (see "Classification"). `UNCLASSIFIED` is
+    unknown, never a guess; a designated (guaranteed) bond is `BONDS` with a flag."""
+
+    STOCKS = "stocks"
+    BONDS = "bonds"
+    MONEY_MARKET = "money_market"
+    CASH = "cash"
+    CRYPTO = "crypto"
+    COMMODITIES = "commodities"
+    REAL_ESTATE = "real_estate"
+    UNCLASSIFIED = "unclassified"
+
+
+class Region(StrEnum):
+    ISRAEL = "israel"
+    NORTH_AMERICA = "north_america"
+    EUROPE = "europe"
+    ASIA_PACIFIC = "asia_pacific"
+    EMERGING = "emerging"
+    GLOBAL = "global"
+    ABROAD = "abroad"  # foreign, region not given
+    NONE = "none"  # cash, crypto, commodities: no region
+    UNCLASSIFIED = "unclassified"
+
+
+class Style(StrEnum):
+    BROAD = "broad"
+    SECTOR = "sector"
+    SIZE = "size"
+    SINGLE_STOCK = "single_stock"
+    GOVERNMENT = "government"
+    CORPORATE = "corporate"
+    MIXED_BONDS = "mixed_bonds"
+    LEVERAGED = "leveraged"
+    NONE = "none"
+    UNCLASSIFIED = "unclassified"
+
+
+class ReportKind(StrEnum):
+    TRANSACTIONS = "transactions"
+    HOLDINGS = "holdings"
+
+
+class ImportStatus(StrEnum):
+    # An uploaded file waiting for the import worker, then being read by it (old#502); a file it
+    # couldn't read is `failed`, with its reason, until the user dismisses it.
+    QUEUED = "queued"
+    PROCESSING = "processing"
+    FAILED = "failed"
+    STAGED = "staged"
+    COMMITTED = "committed"
+    DISCARDED = "discarded"
+
+
+class TransferOutcome(StrEnum):
+    """What happened to units that left an account with no arrival in any other: the portfolio's
+    answer, which only stops the question (the out row stays a flow at market value)."""
+
+    SOLD = "sold"  # sold, and the money left the portfolio
+    GIVEN = "given"  # given to someone else
+    ELSEWHERE = "elsewhere"  # moved to an account of the portfolio's that isn't in tik
+    NOT_A_TRANSFER = "not_a_transfer"  # a cash out the user said wasn't moved to their account
+
+
+class TransactionType(StrEnum):
+    BUY = "BUY"
+    SELL = "SELL"
+    CASH_DEPOSIT = "CASH_DEPOSIT"
+    CASH_WITHDRAWAL = "CASH_WITHDRAWAL"
+    SECURITY_TRANSFER_IN = "SECURITY_TRANSFER_IN"
+    SECURITY_TRANSFER_OUT = "SECURITY_TRANSFER_OUT"
+    DIVIDEND = "DIVIDEND"
+    INTEREST = "INTEREST"
+    STAKING_REWARD = "STAKING_REWARD"
+    FEE_MGMT = "FEE_MGMT"
+    FEE_ACCOUNT = "FEE_ACCOUNT"
+    FEE_CUSTODY = "FEE_CUSTODY"
+    FEE_OTHER = "FEE_OTHER"
+    TAX = "TAX"
+    TAX_REFUND = "TAX_REFUND"
+    CRYPTO_BUY = "CRYPTO_BUY"
+    INTERNAL_TRANSFER = "INTERNAL_TRANSFER"  # units moved inside the account (wallets, an exchange)
+    FX_CONVERSION = "FX_CONVERSION"  # one currency's cash for another's, inside the account
+    FUND_RETURN = "FUND_RETURN"  # a fund's credited gain or loss (pension: no units, no prices)
+    INSURANCE = "INSURANCE"  # a pension's insurance premium: money leaving to pay for cover
+    UNKNOWN = "UNKNOWN"
+
+
+class MappingCondition(StrEnum):
+    """Extra row-level condition on an action mapping, beyond action and description."""
+
+    ANY = "any"
+    AMOUNT_POSITIVE = "amount_positive"
+    AMOUNT_NEGATIVE = "amount_negative"
+    HAS_SECURITY = "has_security"
+    NO_SECURITY = "no_security"
+
+
+class CashSource(StrEnum):
+    REPORTED = "reported"
+    DERIVED = "derived"
+    MANUAL = "manual"
+
+
+class PriceSource(StrEnum):
+    YFINANCE = "yfinance"
+    FUNDER = "funder"  # Israeli mutual funds, read from funder.co.il fund pages
+    GSHEET = "gsheet"
+    HOLDINGS_REPORT = "holdings_report"
+    TRANSACTION = "transaction"  # approximate: a nearby trade's price
+    MANUAL = "manual"
+    OTHER_LISTING = "other_listing"  # the same fund listed abroad, converted (checked to track)
+    MAYA_FILE = "maya_file"  # a fund's price history downloaded by hand from Maya (TASE)
+
+
+class SplitSource(StrEnum):
+    YFINANCE = "yfinance"
+    MANUAL = "manual"
+
+
+class FxSource(StrEnum):
+    BOI = "boi"
+    YFINANCE = "yfinance"
+    MANUAL = "manual"
+
+
+class NotificationKind(StrEnum):
+    """What a user may be told on a device, each with a switch (old#357, old#360; `tik.notify`)."""
+
+    REPORT_DUE = "report_due"
+    INVITATIONS = "invitations"
+    APPROVALS = "approvals"  # admins only, as the next
+    UPDATES_FAILING = "updates_failing"
+
+
+class JobKind(StrEnum):
+    MARKETDATA_REFRESH = "marketdata_refresh"
+    REBUILD = "rebuild"
+    FETCH_KRAKEN = "fetch_kraken"
+    FETCH_IBKR = "fetch_ibkr"
+    IMPORT_QUEUE = "import_queue"  # the worker that reads uploaded files (old#502)
+
+
+class JobStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class FetchStatus(StrEnum):
+    OK = "ok"
+    EMPTY = "empty"
+    ERROR = "error"
+
+
+class FeedbackStatus(StrEnum):
+    """Where a feedback item or a logged error stands: open, fixed (with its PR), or won't fix
+    (with a reason)."""
+
+    OPEN = "open"
+    DONE = "done"
+    WONT_FIX = "wont_fix"
+
+
+class ErrorKind(StrEnum):
+    """What went wrong, in terms a user can be told (docs/plan/19-feedback-and-error-log.md)."""
+
+    IMPORT_READ = "import_read"  # a file couldn't be detected or read
+    IMPORT_PARSE = "import_parse"
+    IMPORT_COMMIT = "import_commit"
+    SERVER_ERROR = "server_error"  # an unexpected 500
+    REBUILD_FAILED = "rebuild_failed"
+    FETCH_FAILED = "fetch_failed"
+    PRICE_FILE_FAILED = "price_file_failed"
+    CLIENT_CRASH = "client_crash"  # a screen failed to render (type and component path only)

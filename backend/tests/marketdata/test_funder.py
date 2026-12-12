@@ -1,0 +1,311 @@
+"""Funder: parsing fund pages and pricing mutual funds in the refresh job. Invented values."""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+from collections.abc import Callable
+from datetime import date
+from decimal import Decimal as D
+from email.message import Message
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tik.analytics.fund_metadata import Basis, FundFacts
+from tik.db.enums import FetchStatus, PriceSource, PriceUnit, SecurityKind
+from tik.db.models import FundExposure, MarketdataFetch, Price
+from tik.marketdata import fund_catalog
+from tik.marketdata.fund_catalog import FundEntry
+from tik.marketdata.funder import (
+    BOND_LABEL,
+    EQUITY_LABEL,
+    FX_LABEL,
+    Exposure,
+    FunderError,
+    fund_url,
+    parse_exposure,
+    parse_fund_page,
+)
+from tik.marketdata.kinds import derived_kind, priced_from_funder
+from tik.marketdata.refresh import RefreshReport, refresh_prices
+
+from .test_prices import TODAY, History, holding, security
+
+
+def holdings(equity: str | None = "98.5", fx: str | None = "12", bond: str | None = "3.25") -> str:
+    """The holdings block: groups of items, the exposure lines among those of the group "other"."""
+    other = [{"aName": "invented holding", "perc": "40"}, {"aName": "x", "perc": "-1"}]
+    for label, value in ((EQUITY_LABEL, equity), (FX_LABEL, fx), (BOND_LABEL, bond)):
+        if value is not None:
+            other.append({"aName": label, "perc": value})
+    groups = [{"title": "other", "holdingItemsList": other},
+              {"title": "deposits", "holdingItemsList": [{"aName": "d", "perc": "5"}]}]  # fmt: skip
+    return f"var fundHoldingItemsData = {json.dumps(groups, ensure_ascii=False)};\n"
+
+
+def page(points: object, block: str | None = None) -> str:
+    """A fund page as Funder serves it: data in JavaScript variables around the markup."""
+    graph = json.dumps({"x": points})
+    block = holdings() if block is None else block
+    return ('<html><script>var lastUpdateFData = {"x":[{"lastUpdate":"13/03/25"}]};\n'
+            f"var fundGraphData = {graph};\n{block}"
+            'var fundData = {"x":[{"1day":0.01}]};</script><div>קרן</div></html>')  # fmt: skip
+
+
+def test_parse_fund_page() -> None:
+    html = page([{"c": "2025-03-06", "p": 101.25}, {"c": "2025-03-09T00:00:00", "p": 102}])
+    assert parse_fund_page(html) == {date(2025, 3, 6): D("101.25"), date(2025, 3, 9): D(102)}
+    assert parse_fund_page(page([])) == {}
+
+
+@pytest.mark.parametrize(
+    ("html", "message"),
+    [
+        ("<html>no data</html>", "no price history"),
+        (page([{"c": "2025-03-06", "p": 0}]), "unexpected Funder price"),
+        (page([{"c": "2025-03-06", "p": "101"}]), "unexpected Funder price"),
+        (page([{"c": "2025-03-06", "p": True}]), "unexpected Funder price"),
+        (page([{"c": "2025-03-06", "p": 1.5}, {"c": "2025-03-06", "p": 1.6}]), "two Funder prices"),
+        (page([{"c": "06/03/2025", "p": 1.5}]), "unexpected Funder data: ValueError"),
+        (page([{"p": 1.5}]), "unexpected Funder data: KeyError"),
+        (page([{"c": "2025-03-06", "p": 1.0000000000001}]), "doesn't fit a money value"),
+        ("var fundGraphData = {broken", "unexpected Funder data"),
+    ],
+)
+def test_parse_rejects(html: str, message: str) -> None:
+    with pytest.raises(FunderError, match=message):
+        parse_fund_page(html)
+
+
+def test_fund_url() -> None:
+    assert fund_url("5100000") == "https://www.funder.co.il/fund/5100000"
+    with pytest.raises(FunderError, match="needs a security number"):
+        fund_url("BTC")
+
+
+def test_refresh_prices_from_funder(session: Session) -> None:
+    fund = security(tase_number="5100000", name="Kaspit", kind=SecurityKind.MONEY_MARKET,
+                    ticker="FUNDER")  # fmt: skip
+    holding(session, fund, date(2025, 3, 8), "101.30")
+    urls: list[str] = []
+
+    def get(url: str) -> str:
+        urls.append(url)
+        return page([{"c": "2025-03-06", "p": 101.25}, {"c": "2025-03-10", "p": 101.28}])
+
+    yahoo = History({})
+    report = RefreshReport()
+    refresh_prices(session, yahoo, TODAY, report, get)
+    assert not report.failed, report.lines
+    assert urls == ["https://www.funder.co.il/fund/5100000"] and yahoo.calls == []
+    assert report.lines == ["Kaspit (5100000): 2 new price(s) from FUNDER:5100000"]
+    assert [n.params for _, _, n in report.results] == [{"count": 2, "provider": "funder"}]
+    rows = session.scalars(select(Price)).all()
+    assert {(r.date, r.close, r.source, r.unit, r.currency) for r in rows} == {
+        (date(2025, 3, 6), D("101.25"), PriceSource.FUNDER, PriceUnit.AGOROT, "ILS"),
+        (date(2025, 3, 10), D("101.28"), PriceSource.FUNDER, PriceUnit.AGOROT, "ILS"),
+    }
+    fetch = session.scalars(select(MarketdataFetch)).one()
+    assert (fetch.source, fetch.key, fetch.status) == ("funder", "FUNDER:5100000", FetchStatus.OK)
+
+
+def test_funder_page_changes_fail_loudly(session: Session) -> None:
+    fund = security(tase_number="5100000", ticker="FUNDER")
+    holding(session, fund, date(2025, 3, 8), "101.30")
+    report = RefreshReport()
+    refresh_prices(session, History({}), TODAY, report, lambda url: "<html>redesigned</html>")
+    assert report.failed and "no price history" in report.lines[0]
+    report = RefreshReport()
+    wrong = page([{"c": "2025-03-06", "p": 250.0}])  # another fund's prices
+    refresh_prices(session, History({}), TODAY, report, lambda url: wrong)
+    assert report.failed and "wrong ticker?" in report.lines[0]
+    assert session.scalars(select(Price)).all() == []
+
+
+@pytest.mark.live
+def test_live_funder_page() -> None:  # pragma: no cover - network
+    from tik.marketdata.refresh import http_get
+
+    prices = parse_fund_page(http_get(fund_url("5124573")))  # a public fund, not the portfolio's
+    assert len(prices) > 100 and max(prices) > date(2026, 9, 1)
+
+
+def test_a_funder_security_without_a_number_is_listed(session: Session) -> None:
+    holding(
+        session, security(tase_number=None, symbol="X", ticker="FUNDER"), date(2025, 3, 8), None
+    )
+    report = RefreshReport()
+    refresh_prices(session, History({}), TODAY, report, lambda url: "")
+    assert report.lines == ["no ticker for 1 security(ies), set with `tik ticker`: Fund (X)"]
+    assert [text for _, text in report.securities] == ["no ticker: set one"]
+    assert [(lv, n.code) for _, lv, n in report.results] == [("warning", "no_ticker")]
+
+
+def test_a_tase_security_without_a_ticker_is_tried_on_funder(session: Session) -> None:
+    fund = security(tase_number="5100000", name="Kaspit")  # no ticker
+    holding(session, fund, date(2025, 3, 8), "101.30")
+    report = RefreshReport()
+    refresh_prices(session, History({}), TODAY, report,
+                   lambda url: page([{"c": "2025-03-06", "p": 101.25}]))  # fmt: skip
+    assert report.lines == ["Kaspit (5100000): 1 new price(s) from FUNDER:5100000"]
+    assert fund.ticker is None  # still a default, not a setting
+
+
+def test_a_default_funder_failure_other_than_not_found_is_loud(session: Session) -> None:
+    holding(session, security(tase_number="5100000"), date(2025, 3, 8), "101.30")
+    for answer in ("<html>redesigned</html>", OSError("down"), http_error(500)):
+        report = RefreshReport()
+        refresh_prices(session, History({}), TODAY, report, raising(answer))
+        assert report.failed, answer
+    report = RefreshReport()
+    refresh_prices(session, History({}), TODAY, report, raising(http_error(404)))
+    assert not report.failed
+    assert report.lines == ["no ticker for 1 security(ies), set with `tik ticker`: Fund (5100000)"]
+    fetch = session.scalars(select(MarketdataFetch).order_by(MarketdataFetch.id.desc())).first()
+    assert fetch is not None and fetch.error and "Funder has no fund 5100000" in fetch.error
+
+
+def test_a_number_funder_does_not_know_has_no_funder_prices_and_stays_an_etf(
+    session: Session,
+) -> None:
+    """Funder's page 404s for ETF and share numbers, so stored Funder prices stay evidence of a
+    mutual fund only (`kinds.priced_from_funder`)."""
+    etf = security(tase_number="9999911")
+    holding(session, etf, date(2025, 3, 8), "101.30")
+    report = RefreshReport()
+    refresh_prices(session, History({}), TODAY, report, raising(http_error(404)))
+    assert not report.failed
+    funder_prices = select(Price).where(Price.source == PriceSource.FUNDER)
+    assert session.scalars(funder_prices).first() is None
+    assert etf.kind is SecurityKind.ETF
+    assert not priced_from_funder(session, etf)
+    assert derived_kind(session, etf) is SecurityKind.ETF
+
+
+def http_error(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("u", code, "x", Message(), None)
+
+
+def raising(answer: str | Exception) -> Callable[[str], str]:
+    def get(url: str) -> str:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return get
+
+
+def test_parse_exposure() -> None:
+    assert parse_exposure(page([])) == Exposure(D("98.5"), D("12"), D("3.25"))
+    assert parse_exposure(page([], holdings(bond=None))) == Exposure(D("98.5"), D("12"), None)
+    # derivatives: negative and above 100 are kept as given
+    assert parse_exposure(page([], holdings("101.5", "-2", "0"))) == Exposure(
+        D("101.5"), D("-2"), D(0)
+    )
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "",  # no block
+        "var fundHoldingItemsData = [{broken",
+        "var fundHoldingItemsData = {};\n",  # not a list of groups
+        'var fundHoldingItemsData = [{"title": "t"}];\n',  # no items list
+        holdings(None, None, None),  # none of the three lines
+        holdings("abc"),
+        holdings("NaN"),
+        holdings("1.0000000000001"),
+        holdings().replace(BOND_LABEL, EQUITY_LABEL),  # two figures for one line
+    ],
+)
+def test_parse_exposure_none(block: str) -> None:
+    assert parse_exposure(page([], block)) is None
+
+
+def _refresh(session: Session, html: str, today: date = TODAY) -> RefreshReport:
+    report = RefreshReport()
+    refresh_prices(session, History({}), today, report, lambda url: html)
+    return report
+
+
+def _fund(session: Session) -> int:
+    fund = security(tase_number="5100000", name="Kaspit", kind=SecurityKind.MONEY_MARKET,
+                    ticker="FUNDER")  # fmt: skip
+    holding(session, fund, date(2025, 3, 8), "101.30")
+    return fund.id
+
+
+def test_refresh_stores_exposure_once_per_day(session: Session) -> None:
+    fund_id = _fund(session)
+    points = [{"c": "2025-03-06", "p": 101.25}]
+    report = _refresh(session, page(points))
+    assert not report.failed
+    rows = session.scalars(select(FundExposure)).all()
+    assert [(r.security_id, r.date, r.equity_exposure_pct, r.fx_exposure_pct,
+             r.bond_exposure_pct) for r in rows] == [(fund_id, TODAY, D("98.5"), D("12"),
+                                                      D("3.25"))]  # fmt: skip
+    # the same day again: the first row stays
+    _refresh(session, page(points, holdings("50", "1", None)))
+    assert [r.equity_exposure_pct for r in session.scalars(select(FundExposure))] == [D("98.5")]
+    # another day: a second row
+    _refresh(session, page(points, holdings("60", "2", None)), date(2025, 3, 12))
+    rows = session.scalars(select(FundExposure).order_by(FundExposure.date)).all()
+    assert [(r.date, r.equity_exposure_pct, r.bond_exposure_pct) for r in rows] == [
+        (date(2025, 3, 12), D("60"), None), (TODAY, D("98.5"), D("3.25"))]  # fmt: skip
+
+
+@pytest.mark.parametrize("block", ["", "var fundHoldingItemsData = [{broken"])
+def test_refresh_without_exposure_still_stores_prices(session: Session, block: str) -> None:
+    fund_id = _fund(session)
+    report = _refresh(session, page([{"c": "2025-03-06", "p": 101.25}], block))
+    assert not report.failed
+    assert len(session.scalars(select(Price)).all()) == 1
+    assert session.scalars(select(FundExposure)).all() == []
+    assert [(i, lv, n.code) for i, lv, n in report.results if n.code == "funder_no_exposure"] == [
+        (fund_id, "info", "funder_no_exposure")
+    ]
+
+
+def test_a_failed_price_check_stores_no_exposure(session: Session) -> None:
+    _fund(session)
+    report = _refresh(session, page([{"c": "2025-03-06", "p": 250.0}]))  # another fund's prices
+    assert report.failed
+    assert session.scalars(select(FundExposure)).all() == []
+
+
+def test_a_page_without_figures_keeps_the_last_stored_one(session: Session) -> None:
+    fund_id = _fund(session)
+    points = [{"c": "2025-03-06", "p": 101.25}]
+    day2, day3 = date(2025, 3, 12), date(2025, 3, 13)
+    _refresh(session, page(points, holdings("60", "2", "10")), TODAY)
+    for block in ("", "var fundHoldingItemsData = [{broken"):  # a page without it, a malformed one
+        report = _refresh(session, page(points, block), day2)
+        assert not report.failed
+        assert [(i, n.code) for i, _, n in report.results if n.code == "funder_no_exposure"] == [
+            (fund_id, "funder_no_exposure")]  # fmt: skip
+    rows = session.scalars(select(FundExposure)).all()
+    assert [r.date for r in rows] == [TODAY]  # nothing stored for the bad days, no 0 either
+    got = FundFacts(session).equity(fund_id, day2)
+    assert got is not None and (got.pct, got.basis, got.as_of) == (D("60"), Basis.FUNDER, TODAY)
+    # a later good page adds its own figure, dated its day
+    assert not _refresh(session, page(points, holdings("70", "3", None)), day3).failed
+    facts = FundFacts(session)
+    assert [
+        (f.pct, f.as_of)
+        for f in (facts.equity(fund_id, day3), facts.bonds(fund_id, day3))
+        if f is not None
+    ] == [(D("70"), day3), (D("10"), TODAY)]  # a blank bond is no 0
+
+
+def test_without_any_stored_figure_the_band_is_used(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fund_id = _fund(session)
+    entry = FundEntry(number="5100000", kind="mutual_fund", share_band="2")
+    monkeypatch.setattr(fund_catalog, "lookup", lambda n: entry)
+    monkeypatch.setattr(fund_catalog, "as_of", lambda: {"mutual_fund": TODAY})
+    _refresh(session, page([{"c": "2025-03-06", "p": 101.25}], ""))
+    got = FundFacts(session).equity(fund_id, TODAY)
+    assert got is not None and (got.pct, got.basis, got.estimated) == (D(20), Basis.BAND, True)

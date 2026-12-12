@@ -1,0 +1,64 @@
+version: 2
+# One PR per ecosystem a month (majors in a PR of their own), not one per package a week.
+# CI runs these PRs on GitHub's runners and dependabot-review.yml has Claude review them; an
+# approved patch or minor update merges once `ci-ok` is green (old#301, docs/plan, "Code quality
+# and CI"). The cooldown waits a few days after a release before proposing it, so a hijacked
+# release is more likely yanked first. Security updates skip the cooldown and open at once.
+updates:
+  - package-ecosystem: uv
+    directory: /backend
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7, semver-major-days: 14 }
+    groups:
+      backend:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      backend-major:
+        patterns: ["*"]
+        update-types: [major]
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7, semver-major-days: 14 }
+    groups:
+      frontend:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      frontend-major:
+        patterns: ["*"]
+        update-types: [major]
+    ignore:
+      # Pinned in docs/PLAN.md (Version pins): eslint-plugin-jsx-a11y needs ESLint 9,
+      # openapi-typescript needs TypeScript 5.x. Lift when upstream catches up.
+      - dependency-name: eslint
+        versions: [">=10"]
+      - dependency-name: "@eslint/js"
+        versions: [">=10"]
+      - dependency-name: typescript
+        versions: [">=6"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      actions-major:
+        patterns: ["*"]
+        update-types: [major]
+  # The Dockerfile's base images, pinned by digest (old#308).
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups:
+      docker:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # Node follows .nvmrc's major and Python the backend's .python-version: majors by hand.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

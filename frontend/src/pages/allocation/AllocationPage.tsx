@@ -1,0 +1,826 @@
+import { Group, Stack, Text, UnstyledButton } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
+import { type ReactNode, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { Approximate } from "../../analytics/Approximate";
+import {
+  classesSum,
+  classSlices,
+  classText,
+  dimSlices,
+  isUnclassified,
+} from "../../analytics/classes";
+import { type Estimate, EstimatedFoot } from "../../analytics/EstimatedFoot";
+import { EstimatedNote } from "../../analytics/EstimatedHistory";
+import {
+  type AccountOut,
+  type AllocationOut,
+  DEFAULT_LENS,
+  type Group as PortfolioGroup,
+  type Scope,
+  useAccounts,
+  useAllocation,
+  useSecurities,
+  useSummary,
+} from "../../analytics/queries";
+import { ValueNotice } from "../../analytics/ValueNotice";
+import { Donut, type DonutSlice } from "../../charts/Donut";
+import { seriesColor } from "../../charts/palette";
+import { useLanguage } from "../../i18n/LanguageProvider";
+import {
+  formatDate,
+  formatMoney,
+  formatMonth,
+  formatPercent,
+  formatPrice,
+  formatUnits,
+} from "../../lib/format";
+import { Isolated } from "../../lib/Isolated";
+import { useSearchParams } from "../../lib/useSearchParams";
+import { usePortfolio } from "../../portfolio/PortfolioProvider";
+import { PHONE_QUERY } from "../../shell/nav";
+import { token } from "../../theme/theme";
+import { Card, CardSkeleton, CardTitle, EmptyState, ErrorState, Segmented } from "../common";
+import { GroupHelp } from "../GroupHelp";
+import { InfoButton } from "../InfoButton";
+import { PageTitle, PortfolioGate } from "../Page";
+import { SecurityDrawer } from "../returns/SecurityDrawer";
+
+export const DIMS = ["class", "currency", "account", "region", "style", "manager"] as const;
+export type Dim = (typeof DIMS)[number];
+type SimpleDim = "currency" | "account";
+
+type ScopeChoice = "all" | PortfolioGroup;
+
+type Holding = AllocationOut["holdings"][number];
+
+/** Holdings largest first by their share of the net total (a float, never money compared). */
+export function sortedHoldings(allocation: AllocationOut): Holding[] {
+  return [...allocation.holdings].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0));
+}
+
+/** Negative cash: an account's loan. */
+export function isLoan(h: Holding): boolean {
+  return h.security_id === null && h.value.startsWith("-");
+}
+
+/** The slices of the chosen split: exposure per currency or per account, largest first. */
+export function slicesOf(
+  allocation: AllocationOut,
+  dim: SimpleDim,
+  names: ReadonlyMap<number, string>,
+  format: { money: (v: string) => string; percent: (v: number) => string },
+): DonutSlice[] {
+  const source = dim === "currency" ? allocation.by_currency : allocation.by_account;
+  return source.map((x, i) => ({
+    key: x.key,
+    label: dim === "currency" ? x.key : (names.get(Number(x.key)) ?? x.key),
+    weight: x.share ?? 0,
+    display: x.share === null ? "—" : format.percent(x.share),
+    amount: format.money(x.value),
+    color: seriesColor(i),
+  }));
+}
+
+function ExposureCard({
+  allocation,
+  names,
+}: {
+  allocation: AllocationOut;
+  names: ReadonlyMap<number, string>;
+}) {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  const money = (v: string) => formatMoney(v, allocation.currency, language);
+  const loans = allocation.holdings.filter(isLoan);
+  const row = (label: string, value: string, strong = false) => (
+    <Group key={label} justify="space-between" wrap="nowrap" gap={12}>
+      <Text fz={15} c={strong ? token("text") : token("muted")} fw={strong ? 600 : 400}>
+        {label}
+      </Text>
+      <Text fz={strong ? 20 : 15} fw={strong ? 700 : 500}>
+        <Isolated>{value}</Isolated>
+      </Text>
+    </Group>
+  );
+  return (
+    <Card fb="exposure" style={{ flex: "1 1 300px" }} aria-labelledby="alloc-exposure">
+      <CardTitle id="alloc-exposure">{t("allocation.exposureTitle")}</CardTitle>
+      {row(t("allocation.exposure"), money(allocation.exposure))}
+      {loans.map((loan) =>
+        row(
+          names.has(loan.account_id)
+            ? t("allocation.marginAt", { account: names.get(loan.account_id) })
+            : t("allocation.marginLoan"),
+          money(loan.value),
+        ),
+      )}
+      <div style={{ borderTop: `1px solid ${token("line")}` }} />
+      {row(t("allocation.netWorth"), money(allocation.total), true)}
+      <Text fz={13} c={token("muted")}>
+        {t("allocation.exposureNote")}
+      </Text>
+    </Card>
+  );
+}
+
+/** "60%", and "unknown" (never 0%) for a holding with no figure; a loan has none to show. */
+export function stockText(
+  h: Pick<Holding, "stock_share" | "security_id" | "value">,
+  percent: (v: number) => string,
+  unknown: string,
+): string {
+  if (h.stock_share !== null) return percent(h.stock_share);
+  return h.security_id === null && h.value.startsWith("-") ? "—" : unknown;
+}
+
+function StocksCard({
+  allocation,
+  names,
+}: {
+  allocation: AllocationOut;
+  names: ReadonlyMap<number, string>;
+}) {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  const percent = (v: number) => formatPercent(v, language, { decimals: 0 });
+  const { share, coverage } = allocation.stocks;
+  const accounts = allocation.by_account;
+  const leftOut = allocation.left_out;
+  return (
+    <Card fb="stocks" aria-labelledby="alloc-stocks">
+      <Group justify="space-between" wrap="nowrap" gap={8}>
+        <CardTitle id="alloc-stocks">{t("allocation.stocksTitle")}</CardTitle>
+        <InfoButton label={t("allocation.stocksInfoLabel")}>
+          <Text fz={13}>{t("allocation.stocksInfo")}</Text>
+        </InfoButton>
+      </Group>
+      {share === null || coverage === null ? (
+        <Text fz={14} c={token("muted")}>
+          {t("allocation.stocksUnknown")}
+        </Text>
+      ) : (
+        <>
+          <Text fz={28} fw={700}>
+            <Isolated>{t("allocation.stocksValue", { share: percent(share) })}</Isolated>
+          </Text>
+          <Text fz={14} c={token("muted")}>
+            {t("allocation.stocksCoverage", { coverage: percent(coverage) })}
+          </Text>
+        </>
+      )}
+      {(accounts.length > 1 || leftOut.length > 0) && (
+        <Stack gap={2} aria-label={t("allocation.stocksByAccount")} role="group">
+          {accounts.map((x) => (
+            <Group key={x.key} justify="space-between" wrap="nowrap" gap={12}>
+              <Text fz={14} c={token("muted")}>
+                <Isolated>{names.get(Number(x.key)) ?? x.key}</Isolated>
+              </Text>
+              <Text fz={14}>
+                <Isolated>
+                  {x.stock_share === null
+                    ? t("allocation.stockUnknown")
+                    : t("allocation.stocksAccount", {
+                        share: percent(x.stock_share),
+                        coverage: percent(x.stock_coverage ?? 0),
+                      })}
+                </Isolated>
+              </Text>
+            </Group>
+          ))}
+          {leftOut.map((id) => (
+            <Group key={`left-out-${String(id)}`} justify="space-between" wrap="nowrap" gap={12}>
+              <Text fz={14} c={token("muted")}>
+                <Isolated>{names.get(id) ?? String(id)}</Isolated>
+              </Text>
+              <Text fz={14} c={token("muted")}>
+                {t("allocation.stocksLeftOut")}
+              </Text>
+            </Group>
+          ))}
+        </Stack>
+      )}
+    </Card>
+  );
+}
+
+/** A pension's balance arrives as its cash: it is the fund's balance, not cash. */
+export function isFundBalance(h: Holding, account: AccountOut | undefined): boolean {
+  return h.security_id === null && account?.account_kind === "pension";
+}
+
+function HoldingsTable({
+  allocation,
+  accounts,
+  valuedTo,
+  estimates,
+  onOpen,
+}: {
+  allocation: AllocationOut;
+  accounts: ReadonlyMap<number, AccountOut>;
+  /** Accounts valued only to an earlier day (their latest report), marked †. */
+  valuedTo: ReadonlyMap<number, string>;
+  /** Accounts estimated from their investment track after their latest report. */
+  estimates: ReadonlyMap<number, Estimate>;
+  onOpen: (h: Holding, name: string) => void;
+}) {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  const phone = useMediaQuery(PHONE_QUERY, false, { getInitialValueInEffect: false });
+  const securities = useSecurities();
+  const names = new Map((securities.data ?? []).map((s) => [s.id, s.name]));
+  const rows = sortedHoldings(allocation);
+  const money = (v: string) => formatMoney(v, allocation.currency, language);
+  const share = (h: Holding) =>
+    h.share === null ? t("allocation.loan") : formatPercent(h.share, language);
+  const units = (h: Holding) => (h.quantity === null ? "—" : formatUnits(h.quantity, language));
+  const price = (h: Holding) =>
+    h.price === null ? "—" : formatPrice(h.price, h.currency, language);
+  const nameOf = (h: Holding) => {
+    if (isFundBalance(h, accounts.get(h.account_id))) return t("allocation.fundBalance");
+    return h.security_id === null
+      ? t("analytics.cash", { currency: h.currency })
+      : (names.get(h.security_id) ?? String(h.security_id));
+  };
+  const name = (h: Holding) =>
+    h.security_id === null ? (
+      <Isolated>{nameOf(h)}</Isolated>
+    ) : (
+      <UnstyledButton
+        onClick={() => {
+          onOpen(h, nameOf(h));
+        }}
+        aria-label={t("allocation.openSecurity", { name: nameOf(h) })}
+        style={{ color: token("link"), textAlign: "start", minHeight: 32, fontWeight: 500 }}
+      >
+        <Isolated>{nameOf(h)}</Isolated>
+      </UnstyledButton>
+    );
+  const where = (h: Holding) => {
+    const held = valuedTo.get(h.account_id);
+    const estimate = estimates.get(h.account_id);
+    return (
+      <span style={{ fontSize: 13, color: token("muted") }}>
+        <Isolated>{accounts.get(h.account_id)?.display_name}</Isolated>
+        {held && (
+          <span style={{ color: token("warn") }}>
+            {" † "}
+            {estimate
+              ? t("analytics.estimatedTo", { month: formatMonth(estimate.to) })
+              : t("analytics.computedTo", { date: formatDate(held) })}
+          </span>
+        )}
+      </span>
+    );
+  };
+  const percent = (v: number) => formatPercent(v, language, { decimals: 0 });
+  const stocks = (h: Holding) => (
+    <>
+      <Isolated>{stockText(h, percent, t("allocation.stockUnknown"))}</Isolated>
+      {h.stock_estimated && (
+        <span style={{ fontSize: 12, color: token("muted") }}>
+          {" "}
+          {t("allocation.stockEstimated")}
+        </span>
+      )}
+    </>
+  );
+  const classification = (h: Holding) => {
+    const text = isLoan(h)
+      ? null
+      : classText(h.classes, t, (c) =>
+          formatPercent(c.share_of_holding ?? 0, language, { decimals: 0 }),
+        );
+    return (
+      <>
+        <Isolated>{text ?? (isLoan(h) ? "—" : t("allocation.unclassifiedLabel"))}</Isolated>
+        {h.manual && (
+          <span
+            style={{
+              marginInlineStart: 6,
+              padding: "1px 8px",
+              borderRadius: 999,
+              fontSize: 12,
+              background: token("soft"),
+              color: token("text"),
+            }}
+          >
+            {t("allocation.manualBadge")}
+          </span>
+        )}
+      </>
+    );
+  };
+  const key = (h: Holding) => `${String(h.account_id)}-${String(h.security_id ?? h.currency)}`;
+
+  return (
+    <Card fb="holdings-table" padding="20px 8px 12px" aria-labelledby="alloc-holdings">
+      <Group justify="space-between" px={20} gap={4}>
+        <CardTitle id="alloc-holdings">{t("allocation.tableTitle")}</CardTitle>
+        <Text fz={14} c={token("muted")}>
+          {t("allocation.tableNote")}
+        </Text>
+      </Group>
+      {phone ? (
+        <ul style={{ listStyle: "none", margin: 0, padding: "0 8px" }}>
+          {rows.map((h) => (
+            <li
+              key={key(h)}
+              style={{
+                borderTop: `1px solid ${token("soft")}`,
+                padding: "12px 8px",
+                display: "flex",
+                justifyContent: "space-between",
+                gap: 8,
+              }}
+            >
+              <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+                {name(h)}
+                {where(h)}
+                <span style={{ fontSize: 12, color: token("muted") }}>
+                  {h.security_id !== null && (
+                    <>
+                      <Isolated>{units(h)}</Isolated> {t("allocation.unitsAt")}{" "}
+                      <Isolated>{price(h)}</Isolated>
+                      {" · "}
+                    </>
+                  )}
+                  {classification(h)}
+                  {" · "}
+                  {t("allocation.colStocks")}: {stocks(h)}
+                </span>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
+                <b>
+                  <Isolated>{money(h.value)}</Isolated>
+                </b>
+                <span style={{ fontSize: 12, color: token("muted") }}>
+                  <Isolated>{share(h)}</Isolated>
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 15, minWidth: 860 }}>
+            <thead>
+              <tr style={{ color: token("muted"), fontSize: 13 }}>
+                {(
+                  [
+                    ["allocation.colSecurity", "8px 20px"],
+                    ["allocation.colUnits", "8px 12px"],
+                    ["allocation.colPrice", "8px 12px"],
+                    ["allocation.colValue", "8px 12px"],
+                    ["allocation.colShare", "8px 12px"],
+                    ["allocation.colCurrency", "8px 12px"],
+                    ["allocation.colStocks", "8px 12px"],
+                    ["allocation.colClass", "8px 20px"],
+                  ] as const
+                ).map(([label, padding]) => (
+                  <th
+                    key={label}
+                    scope="col"
+                    style={{ textAlign: "start", fontWeight: 500, padding }}
+                  >
+                    {t(label)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((h) => (
+                <tr key={key(h)} style={{ borderTop: `1px solid ${token("soft")}` }}>
+                  <th
+                    scope="row"
+                    style={{ textAlign: "start", fontWeight: 400, padding: "10px 20px" }}
+                  >
+                    <div
+                      style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}
+                    >
+                      {name(h)}
+                      {where(h)}
+                    </div>
+                  </th>
+                  <td style={{ padding: "10px 12px" }}>
+                    <Isolated>{units(h)}</Isolated>
+                  </td>
+                  <td style={{ padding: "10px 12px" }}>
+                    <Isolated>{price(h)}</Isolated>
+                  </td>
+                  <td style={{ padding: "10px 12px", fontWeight: 500 }}>
+                    <Isolated>{money(h.value)}</Isolated>
+                  </td>
+                  <td style={{ padding: "10px 12px", color: token("muted") }}>
+                    <Isolated>{share(h)}</Isolated>
+                  </td>
+                  <td style={{ padding: "10px 12px" }}>
+                    <Isolated>{h.currency}</Isolated>
+                  </td>
+                  <td style={{ padding: "10px 12px" }}>{stocks(h)}</td>
+                  <td style={{ padding: "10px 20px", color: token("muted") }}>
+                    {classification(h)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** Where the security names stand: a card that names securities waits for them. */
+interface NamesState {
+  pending: boolean;
+  failed: boolean;
+  retry: () => void;
+}
+
+function NamesGate({ state, children }: { state: NamesState; children: ReactNode }) {
+  if (state.pending) return <CardSkeleton lines={3} />;
+  if (state.failed) return <ErrorState retry={state.retry} />;
+  return <>{children}</>;
+}
+
+function ConcentrationCard({
+  allocation,
+  securityNames,
+  namesState,
+  onOpen,
+}: {
+  allocation: AllocationOut;
+  securityNames: ReadonlyMap<number, string>;
+  namesState: NamesState;
+  onOpen: (securityId: number) => void;
+}) {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  const { lines, diversified, cash, top5_share, top10_share, over } = allocation.concentration;
+  const percent = (v: number | null) => (v === null ? "—" : formatPercent(v, language));
+  const row = (label: string, value: string) => (
+    <Group key={label} justify="space-between" wrap="nowrap" gap={12}>
+      <Text fz={14} c={token("muted")}>
+        {label}
+      </Text>
+      <Text fz={14} fw={500}>
+        <Isolated>{value}</Isolated>
+      </Text>
+    </Group>
+  );
+  return (
+    <Card fb="concentration" aria-labelledby="alloc-conc">
+      <CardTitle id="alloc-conc">{t("allocation.concTitle")}</CardTitle>
+      <NamesGate state={namesState}>
+        {lines.length === 0 ? (
+          <Text fz={14} c={token("muted")}>
+            {t("allocation.concNone")}
+          </Text>
+        ) : (
+          <Stack gap={8} component="ul" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            {lines.map((line) => {
+              const id = line.security_id;
+              const name =
+                id === null ? (line.manager ?? line.key) : (securityNames.get(id) ?? String(id));
+              return (
+                <li key={line.key}>
+                  <Group justify="space-between" wrap="nowrap" gap={12}>
+                    {id === null ? (
+                      <Text fz={14}>
+                        <Isolated>{name}</Isolated>
+                      </Text>
+                    ) : (
+                      <UnstyledButton
+                        onClick={() => {
+                          onOpen(id);
+                        }}
+                        aria-label={t("allocation.openSecurity", { name })}
+                        style={{ color: token("link"), textAlign: "start", minHeight: 32 }}
+                      >
+                        <Text fz={14} fw={500} component="span">
+                          <Isolated>{name}</Isolated>
+                        </Text>
+                      </UnstyledButton>
+                    )}
+                    <Text fz={14} fw={500}>
+                      <Isolated>{percent(line.share)}</Isolated>
+                    </Text>
+                  </Group>
+                  {over.includes(line.key) && (
+                    <Text fz={13} c={token("warn")}>
+                      {id === null ? t("allocation.concOverManager") : t("allocation.concOver")}
+                    </Text>
+                  )}
+                </li>
+              );
+            })}
+          </Stack>
+        )}
+        <div style={{ borderTop: `1px solid ${token("line")}` }} />
+        {row(t("allocation.concDiversified"), percent(diversified.share))}
+        {row(t("allocation.concCash"), percent(cash.share))}
+        {row(t("allocation.concTop5"), percent(top5_share))}
+        {row(t("allocation.concTop10"), percent(top10_share))}
+      </NamesGate>
+    </Card>
+  );
+}
+
+function UnclassifiedCard({
+  holdings,
+  securityNames,
+  namesState,
+  onOpen,
+}: {
+  holdings: readonly Holding[];
+  securityNames: ReadonlyMap<number, string>;
+  namesState: NamesState;
+  onOpen: (securityId: number) => void;
+}) {
+  const { t } = useTranslation();
+  const ids = [
+    ...new Set(
+      holdings.flatMap((h) => (isUnclassified(h) && h.security_id !== null ? [h.security_id] : [])),
+    ),
+  ];
+  if (ids.length === 0) return null;
+  return (
+    <Card
+      fb="unclassified"
+      style={{ background: token("warn-soft") }}
+      aria-label={t("allocation.unclassified", { count: ids.length })}
+    >
+      <Text fz={15} fw={600} c={token("warn")}>
+        {t("allocation.unclassified", { count: ids.length })}
+      </Text>
+      <Text fz={14}>{t("allocation.unclassifiedBody")}</Text>
+      <NamesGate state={namesState}>
+        <Stack gap={0} component="ul" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+          {ids.map((id) => {
+            const name = securityNames.get(id) ?? String(id);
+            return (
+              <li key={id}>
+                <UnstyledButton
+                  onClick={() => {
+                    onOpen(id);
+                  }}
+                  aria-label={t("allocation.openSecurity", { name })}
+                  style={{ color: token("link"), textAlign: "start", minHeight: 32 }}
+                >
+                  <Text fz={14} fw={500} component="span">
+                    <Isolated>{name}</Isolated>
+                  </Text>
+                </UnstyledButton>
+              </li>
+            );
+          })}
+        </Stack>
+      </NamesGate>
+    </Card>
+  );
+}
+
+function SplitCard({
+  allocation,
+  dim,
+  names,
+}: {
+  allocation: AllocationOut;
+  dim: Dim;
+  names: ReadonlyMap<number, string>;
+}) {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  const format = { language, currency: allocation.currency, t };
+  const slices =
+    dim === "class"
+      ? classSlices(allocation, format)
+      : dim === "region"
+        ? dimSlices(allocation.by_region, "region", format)
+        : dim === "style"
+          ? dimSlices(allocation.by_style, "style", format)
+          : dim === "manager"
+            ? dimSlices(allocation.by_manager, "manager", format)
+            : slicesOf(allocation, dim, names, {
+                money: (v) => formatMoney(v, allocation.currency, language),
+                percent: (v) => formatPercent(v, language),
+              });
+  const title = t(`allocation.by.${dim}`);
+  const leverage = dim === "class" ? classesSum(allocation) : null;
+  const estimated = dim === "class" && allocation.by_class.some((c) => c.estimated);
+  return (
+    <Card
+      fb="split"
+      style={{ flex: "2 1 320px" }}
+      aria-labelledby="alloc-split"
+      component="section"
+    >
+      <CardTitle id="alloc-split">{title}</CardTitle>
+      <Donut
+        slices={slices}
+        label={title}
+        idle={{
+          label: t("allocation.totalExposure"),
+          value: formatMoney(allocation.exposure, allocation.currency, language, {
+            compact: true,
+          }),
+        }}
+      />
+      {leverage !== null && (
+        <Text fz={14} c={token("muted")}>
+          <Isolated>
+            {t("allocation.leverageLine", {
+              sum: formatPercent(leverage, language, { decimals: 0 }),
+            })}
+          </Isolated>
+        </Text>
+      )}
+      {estimated && (
+        <Group gap={4} wrap="nowrap">
+          <Text fz={13} c={token("warn")}>
+            {t("allocation.classEstimated")}
+          </Text>
+          <InfoButton label={t("allocation.classInfoLabel")}>
+            <Text fz={13}>{t("allocation.classInfo")}</Text>
+          </InfoButton>
+        </Group>
+      )}
+    </Card>
+  );
+}
+
+function AllocationContent() {
+  const { t } = useTranslation();
+  const [dim, setDim] = useState<Dim>("class");
+  const [drawer, setDrawer] = useState<{ id: number; name: string; accountId: number } | null>(
+    null,
+  );
+  // The group lives in the URL (?scope=investments|retirement; absent or unknown = all), like
+  // Returns; every request on the page takes it, so no figure is of another group.
+  const [params, setParams] = useSearchParams();
+  const scopeParam = params.get("scope");
+  const scopeChoice: ScopeChoice =
+    scopeParam === "investments" || scopeParam === "retirement" ? scopeParam : "all";
+  const scope: Scope = scopeChoice === "all" ? {} : { group: scopeChoice };
+  const allocation = useAllocation(DEFAULT_LENS.currency, scope);
+  const accounts = useAccounts();
+  const securities = useSecurities();
+  const securityNames = new Map((securities.data ?? []).map((s) => [s.id, s.name]));
+  const namesState: NamesState = {
+    pending: securities.isPending,
+    failed: securities.isError,
+    retry: () => void securities.refetch(),
+  };
+  const summary = useSummary(DEFAULT_LENS, scope.group);
+  const valuedTo = new Map(
+    (summary.data?.lines ?? []).flatMap((l) =>
+      l.account_id !== null && l.valued_to !== null ? [[l.account_id, l.valued_to] as const] : [],
+    ),
+  );
+  const byId = new Map((accounts.data ?? []).map((a) => [a.id, a]));
+  const names = new Map((accounts.data ?? []).map((a) => [a.id, a.display_name]));
+
+  const scopeControl = (
+    <Group gap={10} wrap="wrap" data-fb="scope">
+      <Segmented
+        label={t("returns.scope")}
+        options={(["all", "investments", "retirement"] as const).map((s) => ({
+          value: s,
+          label: t(`returns.scopes.${s}`),
+        }))}
+        value={scopeChoice}
+        onChange={(s) => {
+          setParams(
+            (prev) => {
+              const next = new URLSearchParams(prev);
+              if (s === "all") next.delete("scope");
+              else next.set("scope", s);
+              return next;
+            },
+            { replace: true },
+          );
+        }}
+      />
+      <GroupHelp />
+    </Group>
+  );
+  const withScope = (body: ReactNode) => (
+    <Stack gap={20}>
+      {scopeControl}
+      {body}
+    </Stack>
+  );
+  if (allocation.isPending || accounts.isPending)
+    return withScope(
+      <Card fb="loading">
+        <CardSkeleton lines={5} />
+      </Card>,
+    );
+  if (allocation.isError) return withScope(<ErrorState retry={() => void allocation.refetch()} />);
+  const data = allocation.data;
+  if (data.holdings.length === 0)
+    return withScope(
+      <Card fb="empty">
+        <EmptyState action={{ href: "#/data", label: t("analytics.toData") }}>
+          {data.problems.length > 0
+            ? t("analytics.leftOut", { count: data.problems.length })
+            : scopeChoice === "all"
+              ? t("allocation.empty")
+              : t("allocation.emptyGroup")}
+        </EmptyState>
+      </Card>,
+    );
+  const openSecurity = (id: number) => {
+    const holding = data.holdings.find((h) => h.security_id === id);
+    setDrawer({
+      id,
+      name: securityNames.get(id) ?? String(id),
+      accountId: holding?.account_id ?? 0,
+    });
+  };
+  return (
+    <Stack gap={20}>
+      {scopeControl}
+      <Group gap={12} wrap="wrap" justify="space-between" data-fb="filters">
+        <Segmented
+          label={t("allocation.splitBy")}
+          options={DIMS.map((d) => ({ value: d, label: t(`allocation.dims.${d}`) }))}
+          value={dim}
+          onChange={setDim}
+        />
+        <Text fz={14} c={token("muted")}>
+          {t("allocation.asOf", { date: formatDate(data.day) })}
+        </Text>
+      </Group>
+      <ValueNotice
+        entries={data.approximate}
+        end={data.day}
+        without={data.left_out.map((id) => ({
+          id,
+          name: byId.get(id)?.display_name ?? String(id),
+        }))}
+        outdated={data.outdated}
+        accounts={accounts.data ?? []}
+      />
+      <Group gap={20} align="stretch" wrap="wrap">
+        <SplitCard allocation={data} dim={dim} names={names} />
+        <Stack gap={20} style={{ flex: "1 1 300px" }}>
+          <ExposureCard allocation={data} names={names} />
+          <StocksCard allocation={data} names={names} />
+          <ConcentrationCard
+            allocation={data}
+            securityNames={securityNames}
+            namesState={namesState}
+            onOpen={openSecurity}
+          />
+          <UnclassifiedCard
+            holdings={data.holdings}
+            securityNames={securityNames}
+            namesState={namesState}
+            onOpen={openSecurity}
+          />
+        </Stack>
+      </Group>
+      <Approximate entries={data.approximate} />
+      <EstimatedFoot estimates={data.estimates} />
+      <EstimatedNote history={data.estimated_history} />
+      {data.problems.length > 0 && (
+        <Text fz={14} c={token("warn")}>
+          {t("analytics.problems", { count: data.problems.length })}
+        </Text>
+      )}
+      <HoldingsTable
+        allocation={data}
+        accounts={byId}
+        valuedTo={valuedTo}
+        estimates={new Map(data.estimates.map((e) => [e.account_id, e]))}
+        onOpen={(h, name) => {
+          setDrawer({ id: h.security_id ?? 0, name, accountId: h.account_id });
+        }}
+      />
+      <SecurityDrawer
+        security={drawer}
+        lens={DEFAULT_LENS}
+        accountName={drawer ? (names.get(drawer.accountId) ?? "") : ""}
+        onClose={() => {
+          setDrawer(null);
+        }}
+      />
+    </Stack>
+  );
+}
+
+export function AllocationPage() {
+  const { t } = useTranslation();
+  const portfolioId = usePortfolio().current?.id ?? null;
+  return (
+    <Stack gap={20} data-fb="allocation">
+      <PageTitle>{t("nav.allocation")}</PageTitle>
+      <PortfolioGate>
+        <AllocationContent key={String(portfolioId)} />
+      </PortfolioGate>
+    </Stack>
+  );
+}

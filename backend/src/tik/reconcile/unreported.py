@@ -1,0 +1,321 @@
+"""An unreported period: a pension account with no report for a stretch between two reports.
+
+A pension's reports state balances, so when one report starts some days after the previous one
+ended (a yearly report is missing, say), the balance jumped by what that stretch's deposits and
+gains made. Rather than dropping the account (or all its history before the gap), tik books the
+gap itself, labelled as an estimate, when the gap is at most 12 months:
+
+- **Estimated deposits** (when the account has no manual corrections dated inside the gap): the
+  previous report's deposits total over the number of distinct months its deposits fall in, times
+  the number of calendar months in the gap: one CASH_DEPOSIT row per gap month, at that month's
+  end (the last at the gap's end), equal shares to the agora, the remainder on the last. None when
+  the previous report has no deposits.
+- **The rest of the jump** (this report's opening minus the previous report's closing, less the
+  deposits) is one FUND_RETURN row at the gap's last day; it may be negative.
+- **Corrections instead** (the gap's deposits typed by hand, from payslips say, as a manual
+  corrections file): their rows dated inside the gap are the gap's movements, no deposits are
+  estimated, and only the residual (the jump less their sum) is the estimated FUND_RETURN row.
+
+The rows are derived, like `ingest/estimates.py`'s dates: recomputed after every commit and on a
+rebuild from the reports the account then holds, so the order of imports doesn't matter, and they
+go when a report covering the gap arrives. Storage: one derived import per gap (no file, no
+period, so no coverage window of its own; `report_kind` is None, like a derived arrival), holding
+the rows, which say `estimate: "unreported period"` in `raw_json`. Reports and health read the
+gaps back from it. A gap over 12 months, or between reports that overlap, isn't estimated.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from decimal import ROUND_HALF_EVEN, Decimal
+from typing import Any
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from tik.db.enums import ImportStatus, ReportKind, TransactionType
+from tik.db.models import Account, Import, Transaction
+from tik.importers.manual import CORRECTION_ACTION
+from tik.importers.phoenix import CURRENT_DEPOSITS, YEARLY_DEPOSITS
+
+UNREPORTED_PARSER = "derived-unreported-1"
+UNREPORTED_DEPOSIT = "tik: estimated deposits in an unreported period"
+UNREPORTED_RETURN = "tik: estimated return in an unreported period"
+UNREPORTED_ACTIONS = (UNREPORTED_DEPOSIT, UNREPORTED_RETURN)
+ESTIMATE = "unreported period"  # raw_json["estimate"] of the rows
+TRACK_ESTIMATE = "track months"  # raw_json["estimate"] of a linked track's rows (track_estimate.py)
+# raw_json["estimate"] of the trades estimated between two statements (analytics/early.py).
+STATEMENT_ESTIMATE = "statements"
+AVERAGE = "average deposits"  # basis: the deposits and the gains are both estimated
+EMPTY = "account empty"  # basis: both ends are zero, so nothing happened in between
+OWNER = "owner deposits"  # basis: the deposits are the owner's, only the gains are estimated
+MAX_MONTHS = 12
+CENT = Decimal("0.01")
+ONE_DAY = timedelta(days=1)
+DEPOSITS = (YEARLY_DEPOSITS, CURRENT_DEPOSITS)
+
+
+def is_estimate(t: Transaction) -> bool:
+    """A row tik derived as an estimate: for an unreported period, for the months after a pension's
+    latest report from its linked track, or between two statements from before the transactions
+    (never a report's row, never a transfer)."""
+    return (t.raw_json or {}).get("estimate") in (
+        ESTIMATE, TRACK_ESTIMATE, STATEMENT_ESTIMATE)  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Gap:
+    account_id: int
+    start: date
+    end: date
+    basis: str
+    jump: Decimal  # this report's opening less the previous report's closing
+    deposits: Decimal  # the estimated deposits (zero with the owner's)
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "account_id": self.account_id,
+            "start": self.start.isoformat(),
+            "end": self.end.isoformat(),
+            "basis": self.basis,
+            "jump": format(self.jump, "f"),
+            "deposits": format(self.deposits, "f"),
+        }
+
+
+def _months(start: date, end: date) -> list[tuple[int, int]]:
+    out = []
+    year, month = start.year, start.month
+    while (year, month) <= (end.year, end.month):
+        out.append((year, month))
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return out
+
+
+def _month_end(year: int, month: int) -> date:
+    nxt = date(year + (month == 12), month % 12 + 1, 1)
+    return nxt - ONE_DAY
+
+
+def _live_reports(session: Session, account_id: int) -> list[Import]:
+    """The account's committed reports that state balances and still hold rows (a replaced
+    report keeps its status but not its rows), oldest first."""
+    holding = select(Transaction.id).where(Transaction.import_id == Import.id).exists()
+    found = [
+        imp
+        for imp in session.scalars(
+            select(Import).where(
+                Import.account_id == account_id,
+                Import.report_kind == ReportKind.TRANSACTIONS,
+                Import.status == ImportStatus.COMMITTED,
+                holding,
+            )
+        )
+        if imp.period_from and imp.period_to and (imp.summary_json or {}).get("statement")
+    ]
+    return sorted(found, key=lambda i: (i.period_from, i.period_to, i.id))
+
+
+def _deposits_per_month(session: Session, report: Import) -> Decimal:
+    rows = session.scalars(
+        select(Transaction).where(
+            Transaction.import_id == report.id,
+            Transaction.type == TransactionType.CASH_DEPOSIT,
+            Transaction.raw_action.in_(DEPOSITS),
+        )
+    ).all()
+    if not rows:
+        return Decimal(0)
+    months = {(t.value_date.year, t.value_date.month) for t in rows}
+    return sum((t.amount_ccy for t in rows), Decimal(0)) / len(months)
+
+
+def _corrections(session: Session, account_id: int, start: date, end: date) -> list[Transaction]:
+    return list(
+        session.scalars(
+            select(Transaction).where(
+                Transaction.account_id == account_id,
+                Transaction.raw_action.startswith(CORRECTION_ACTION),
+                Transaction.value_date.between(start, end),
+            )
+        )
+    )
+
+
+def find_gaps(session: Session, account: Account) -> list[Gap]:
+    """The unreported periods of a pension account: between a report and the next one that
+    starts more than a day after the previous reports end, up to 12 months."""
+    gaps: list[Gap] = []
+    previous: Import | None = None
+    for report in _live_reports(session, account.id):
+        assert report.period_from and report.period_to
+        if previous is not None:
+            assert previous.period_to
+            start, end = previous.period_to + ONE_DAY, report.period_from - ONE_DAY
+            months = _months(start, end)
+            before = (previous.summary_json or {})["statement"]
+            after = (report.summary_json or {})["statement"]
+            jump = Decimal(after["opening"]) - Decimal(before["closing"])
+            slack = Decimal(1) if before.get("rounded") or after.get("rounded") else CENT
+            if (
+                start <= end
+                and abs(Decimal(before["closing"])) <= slack
+                and abs(Decimal(after["opening"])) <= slack
+            ):
+                # The fund was empty at both ends: no deposits, no gains, at any length.
+                gaps.append(Gap(account.id, start, end, EMPTY, Decimal(0), Decimal(0)))
+            elif start <= end and len(months) <= MAX_MONTHS:
+                own = _corrections(session, account.id, start, end)
+                if own:
+                    basis, deposits = OWNER, Decimal(0)
+                else:
+                    per_month = _deposits_per_month(session, previous)
+                    basis = AVERAGE
+                    deposits = (per_month * len(months)).quantize(CENT, ROUND_HALF_EVEN)
+                gaps.append(Gap(account.id, start, end, basis, jump, deposits))
+        if previous is None or (report.period_to or date.min) > (previous.period_to or date.min):
+            previous = report
+    return gaps
+
+
+def _rows(gap: Gap, owner_sum: Decimal) -> list[tuple[str, TransactionType, date, Decimal]]:
+    if gap.basis == EMPTY:
+        return []
+    months = _months(gap.start, gap.end)
+    rows: list[tuple[str, TransactionType, date, Decimal]] = []
+    if gap.deposits:
+        share = (gap.deposits / len(months)).quantize(CENT, ROUND_HALF_EVEN)
+        for n, (year, month) in enumerate(months):
+            last = n == len(months) - 1
+            amount = gap.deposits - share * (len(months) - 1) if last else share
+            day = gap.end if last else min(_month_end(year, month), gap.end)
+            rows.append((UNREPORTED_DEPOSIT, TransactionType.CASH_DEPOSIT, day, amount))
+    residual = gap.jump - gap.deposits - owner_sum
+    rows.append((UNREPORTED_RETURN, TransactionType.FUND_RETURN, gap.end, residual))
+    return rows
+
+
+def _write(
+    session: Session,
+    portfolio_id: int,
+    account: Account,
+    gap: Gap,
+    summary: dict[str, Any],
+    owner_sum: Decimal,
+) -> None:
+    key = f"derived-unreported-{account.id}-{gap.start}-{gap.end}"
+    imp = Import(
+        portfolio_id=portfolio_id,
+        account_id=account.id,
+        institution=account.institution,
+        report_kind=None,
+        file_name=f"derived: unreported period {gap.start}..{gap.end}",
+        file_sha256=hashlib.sha256(key.encode()).hexdigest(),
+        raw_path="",
+        imported_at=datetime.now(UTC),
+        parser_version=UNREPORTED_PARSER,
+        status=ImportStatus.COMMITTED,
+        summary_json=summary,
+    )
+    session.add(imp)
+    session.flush()
+    for n, (action, ttype, day, amount) in enumerate(_rows(gap, owner_sum)):
+        session.add(
+            Transaction(
+                account_id=account.id,
+                import_id=imp.id,
+                fingerprint=hashlib.sha256(f"{key}-{n}".encode()).hexdigest(),
+                value_date=day,
+                type=ttype,
+                raw_action=action,
+                currency=account.base_currency,
+                amount_ccy=amount,
+                amount_ils=amount,
+                raw_json={
+                    "estimate": ESTIMATE,
+                    "basis": gap.basis,
+                    "date_within": f"{gap.start.isoformat()}/{gap.end.isoformat()}",
+                },
+            )
+        )
+
+
+def _remove(session: Session, imp: Import) -> None:
+    session.execute(delete(Transaction).where(Transaction.import_id == imp.id))
+    session.delete(imp)
+
+
+def derive_unreported(session: Session, portfolio_id: int) -> int:
+    """Derive every pension account's unreported periods afresh: what is already right stays,
+    the rest is replaced, and a gap a report now covers goes. Returns how many gaps changed."""
+    have: dict[tuple[int, str, str], Import] = {}
+    for imp in session.scalars(
+        select(Import).where(
+            Import.portfolio_id == portfolio_id, Import.parser_version == UNREPORTED_PARSER
+        )
+    ):
+        s = imp.summary_json or {}
+        have[(int(s["account_id"]), str(s["start"]), str(s["end"]))] = imp
+    changed = 0
+    wanted: set[tuple[int, str, str]] = set()
+    for account in session.scalars(select(Account).where(Account.portfolio_id == portfolio_id)):
+        if not account.institution.is_pension:
+            continue
+        for gap in find_gaps(session, account):
+            owner_sum = sum(
+                (t.amount_ccy for t in _corrections(session, account.id, gap.start, gap.end)),
+                Decimal(0),
+            )
+            summary = {**gap.summary(), "owner_sum": format(owner_sum, "f")}
+            key = (account.id, summary["start"], summary["end"])
+            wanted.add(key)
+            old = have.get(key)
+            if old is not None and old.summary_json == summary:
+                continue
+            if old is not None:
+                _remove(session, old)
+            _write(session, portfolio_id, account, gap, summary, owner_sum)
+            changed += 1
+    for key, imp in have.items():
+        if key not in wanted:
+            _remove(session, imp)
+            changed += 1
+    session.flush()
+    return changed
+
+
+@dataclass(frozen=True)
+class DerivedGap:
+    start: date
+    end: date
+    basis: str
+    amount: Decimal  # the estimated return (the rest of the jump)
+
+
+def derived_gaps(session: Session, account_id: int) -> list[DerivedGap]:
+    """The unreported periods currently estimated for an account, oldest first."""
+    out = []
+    for imp in session.scalars(
+        select(Import).where(
+            Import.account_id == account_id,
+            Import.parser_version == UNREPORTED_PARSER,
+            Import.status == ImportStatus.COMMITTED,
+        )
+    ):
+        s = imp.summary_json or {}
+        ret = session.scalar(
+            select(Transaction.amount_ccy).where(
+                Transaction.import_id == imp.id, Transaction.raw_action == UNREPORTED_RETURN
+            )
+        )
+        out.append(
+            DerivedGap(
+                date.fromisoformat(s["start"]),
+                date.fromisoformat(s["end"]),
+                str(s["basis"]),
+                ret if ret is not None else Decimal(0),
+            )
+        )
+    return sorted(out, key=lambda g: g.start)

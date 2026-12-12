@@ -1,0 +1,299 @@
+from __future__ import annotations
+
+import csv
+import io
+import json
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from tests.synthetic import make_synthetic as syn
+from tik.marketdata import fund_catalog as fc
+
+SYN = Path(__file__).parent.parent / "synthetic"
+FILES = [SYN / "tase_mutual_funds.csv", SYN / "tase_etfs.csv", SYN / "tase_foreign_etfs.csv"]
+
+
+def _write(tmp_path: Path, name: str, data: bytes) -> Path:
+    p = tmp_path / name
+    p.write_bytes(data)
+    return p
+
+
+def _replace(data: bytes, old: str, new: str) -> bytes:
+    text = data.decode()
+    assert old in text
+    return text.replace(old, new, 1).encode()
+
+
+@pytest.fixture
+def body() -> dict[str, object]:
+    return fc.build(FILES)
+
+
+def test_build_counts_and_dates(body: dict) -> None:
+    assert body["as_of"] == {
+        "mutual_fund": "2026-11-26",  # the latest "Rates As Of"
+        "etf": "2026-11-27",
+        "foreign_etf": "2026-11-27",
+    }
+    assert sorted(body["funds"]) == [
+        "9000001",
+        "9000002",
+        "9000003",
+        "9100001",
+        "9100002",
+        "9200001",
+    ]
+
+
+def test_mutual_fund_entry(body: dict) -> None:
+    stocks = body["funds"]["9000001"]
+    assert stocks == {
+        "kind": "mutual_fund",
+        "class_major": "Foreign Shares",
+        "class_main": "FX Geographical Stocks",
+        "class_secondary": "Global",
+        "share_band": "4",
+        "fx_band": "A",
+        "features": ["Unlimited, foreign securities", "Tracking fund, by investment policy"],
+        "underlying_asset": "Invented index",
+        "management_fee": "0.190",
+        "trustee_fee": "0.0070",
+        "distribution_commission": "0.35",
+        "manager": "Invented Managers",
+        "rates_as_of": "2026-11-25",
+    }
+    # Exempt is explicit; an empty secondary class is dropped.
+    money = body["funds"]["9000002"]
+    assert money["distribution_commission"] == "exempt"
+    assert "class_secondary" not in money and "features" not in money
+    # Blank fees, commission and rates date are unknown (absent), never 0.
+    short = body["funds"]["9000003"]
+    for key in ("management_fee", "trustee_fee", "distribution_commission", "rates_as_of"):
+        assert key not in short
+    assert short["features"] == ["Leveraged", "Reverse exposure fund, by investment policy"]
+
+
+def test_etf_entries(body: dict) -> None:
+    etf = body["funds"]["9100001"]  # "09100001" without its zero
+    assert etf["kind"] == "etf"
+    assert etf["classification"] == "Israeli Shares - Stocks, General - Invented Index"
+    assert (etf["share_band"], etf["fx_band"]) == ("4", "A")
+    assert etf["distribution_commission"] == "exempt"
+    assert etf["sales_load"] == "0.000" and etf["management_fee"] == "0.050"
+    assert etf["isin"] == "IL0009000011"
+    assert "trustee_fee" not in etf and "class_major" not in etf
+    short = body["funds"]["9100002"]
+    assert (short["share_band"], short["fx_band"]) == ("6", "0")
+    assert "management_fee" not in short
+    # Repeated features collapse; the reverse-exposure marker stays visible.
+    assert short["features"] == [
+        "Leveraged",
+        "Tracking fund, by investment policy",
+        "Reverse exposure fund, by investment policy",
+    ]
+
+
+def test_foreign_etf_entry(body: dict) -> None:
+    assert body["funds"]["9200001"] == {
+        "kind": "foreign_etf",
+        "classification": "Foreign Shares-FX Geographical Stocks-Global",
+        "underlying_asset": "Invented World Index",
+        "manager": "INVENTED IRLND",
+        "isin": "IE00INVENTED1",
+    }
+
+
+def test_deterministic_and_order_independent(tmp_path: Path) -> None:
+    first = fc.render(fc.build(FILES))
+    assert fc.render(fc.build(FILES)) == first
+    assert fc.render(fc.build(FILES[::-1])) == first
+    out = tmp_path / "out.json"
+    fc.write(fc.build(FILES), out)
+    assert out.read_text("utf-8") == first
+    assert not (tmp_path / "out.json.tmp").exists()
+    numbers = list(json.loads(first)["funds"])
+    assert numbers == sorted(numbers, key=int)
+
+
+def test_lookup_round_trip(monkeypatch: pytest.MonkeyPatch, body: dict) -> None:
+    monkeypatch.setattr(fc, "_load", lambda: json.loads(fc.render(body)))
+    fc._body.cache_clear()
+    try:
+        entry = fc.lookup("9000001")
+        assert entry is not None and entry.kind == "mutual_fund"
+        assert entry.management_fee == Decimal("0.19")
+        assert entry.trustee_fee == Decimal("0.007")
+        assert entry.distribution_commission == Decimal("0.35") and not entry.distribution_exempt
+        assert entry.rates_as_of == date(2026, 11, 25)
+        assert entry.features[1] == "Tracking fund, by investment policy"
+        assert fc.lookup("09100001") == fc.lookup("9100001")  # zeros ignored
+        etf = fc.lookup("9100001")
+        assert etf and etf.distribution_exempt and etf.distribution_commission is None
+        assert etf.sales_load == Decimal(0) and etf.isin == "IL0009000011"
+        short = fc.lookup("9000003")
+        assert short and short.management_fee is None and short.rates_as_of is None
+        assert "Reverse exposure fund, by investment policy" in short.features
+        assert fc.lookup("1") is None
+        assert fc.as_of()["etf"] == date(2026, 11, 27)
+    finally:
+        fc._body.cache_clear()
+
+
+def test_committed_catalog_sanity() -> None:
+    body = fc._body()
+    assert set(body["as_of"]) == {"mutual_fund", "etf", "foreign_etf"}
+    for day in body["as_of"].values():
+        date.fromisoformat(day)
+    funds = body["funds"]
+    assert len(funds) > 1000
+    kinds = {e["kind"] for e in funds.values()}
+    assert kinds == {"mutual_fund", "etf", "foreign_etf"}
+    for number, e in funds.items():
+        assert number.isdigit() and not number.startswith("0")
+        for key in ("management_fee", "trustee_fee", "sales_load"):
+            if key in e:
+                assert Decimal(e[key]) >= 0
+        if "share_band" in e:
+            assert e["share_band"] in fc.SHARE_BANDS and e["fx_band"] in fc.FX_BANDS
+    assert any("Reverse exposure fund" in f for e in funds.values() for f in e.get("features", []))
+    entry = fc.lookup(next(iter(funds)))
+    assert entry is not None
+
+
+# --- failures: each is a clear error and no file is written ---
+
+
+def _fails(tmp_path: Path, name: str, data: bytes, match: str) -> None:
+    others = [f for f in FILES if f.name != name]
+    with pytest.raises(fc.FundCatalogError, match=match):
+        fc.build([_write(tmp_path, name, data), *others])
+
+
+def test_unknown_header(tmp_path: Path) -> None:
+    _fails(
+        tmp_path,
+        "tase_mutual_funds.csv",
+        _replace(FILES[0].read_bytes(), "Yaer Yield", "Year Yield"),
+        "unknown header",
+    )
+    _fails(
+        tmp_path,
+        "tase_etfs.csv",
+        _replace(FILES[1].read_bytes(), "Symbol ", "Symbol"),
+        "unknown header",
+    )
+    with pytest.raises(fc.FundCatalogError, match="unknown header"):
+        fc.read_file(_write(tmp_path, "empty.csv", b""))
+
+
+def test_wrong_column_count(tmp_path: Path) -> None:
+    data = FILES[0].read_bytes() + b"9000009,1\r\n"
+    _fails(tmp_path, "tase_mutual_funds.csv", data, "columns, expected 24")
+    _fails(tmp_path, "tase_etfs.csv", FILES[1].read_bytes() + b"a,b\r\n", "columns, expected 33")
+
+
+@pytest.mark.parametrize("fee", ["abc", "1.5.0", "-0.1", "NaN"])
+def test_bad_fee(tmp_path: Path, fee: str) -> None:
+    data = _replace(FILES[0].read_bytes(), "0.190", fee)
+    _fails(tmp_path, "tase_mutual_funds.csv", data, "not a")
+    data = _replace(FILES[1].read_bytes(), "0.050", fee)
+    _fails(tmp_path, "tase_etfs.csv", data, "not a")
+
+
+def test_bad_commission_and_dash_is_unknown(tmp_path: Path) -> None:
+    _fails(
+        tmp_path, "tase_mutual_funds.csv", _replace(FILES[0].read_bytes(), "0.35%", "abc"), "not a"
+    )
+    for bad in ("1_0", "1e-1", "0x1"):
+        data = _replace(FILES[0].read_bytes(), "0.35%", bad)
+        _fails(tmp_path, "tase_mutual_funds.csv", data, "not a")
+    # One rule with Maya price files: an empty cell, a dash of any kind or "n/a" is unknown.
+    for placeholder in ("-", "\u2014", "\u2013", "n/a", "N/A"):
+        ok = _replace(FILES[0].read_bytes(), "0.35%", placeholder)
+        kind, _, entries = fc.read_file(_write(tmp_path, "m.csv", ok))
+        assert kind == "mutual_fund" and "distribution_commission" not in entries["9000001"]
+
+
+def test_bad_band(tmp_path: Path) -> None:
+    mutual = FILES[0].read_bytes().decode()
+    bad_share = mutual.replace("Invented Stocks,9000001,4,A", "Invented Stocks,9000001,7,A")
+    _fails(tmp_path, "tase_mutual_funds.csv", bad_share.encode(), "bad exposure band")
+    bad_fx = mutual.replace("Invented Stocks,9000001,4,A", "Invented Stocks,9000001,4,G")
+    _fails(tmp_path, "tase_mutual_funds.csv", bad_fx.encode(), "bad exposure band")
+    _fails(
+        tmp_path, "tase_etfs.csv", _replace(FILES[1].read_bytes(), "4A", "4Z"), "bad exposure band"
+    )
+    _fails(
+        tmp_path, "tase_etfs.csv", _replace(FILES[1].read_bytes(), "4A", "4"), "bad exposure band"
+    )
+
+
+def test_bad_dates(tmp_path: Path) -> None:
+    _fails(
+        tmp_path,
+        "tase_mutual_funds.csv",
+        _replace(FILES[0].read_bytes(), "25/11/2026", "31/02/2026"),
+        "bad date",
+    )
+    _fails(
+        tmp_path,
+        "tase_etfs.csv",
+        _replace(FILES[1].read_bytes(), "As of 27/11/2026", "As of 32/11/2026"),
+        "bad date",
+    )
+    _fails(
+        tmp_path,
+        "tase_etfs.csv",
+        _replace(FILES[1].read_bytes(), "As of 27/11/2026 11:42", "Yesterday"),
+        "As of",
+    )
+
+
+def test_no_rates_date_at_all(tmp_path: Path) -> None:
+    rows = list(csv.reader(io.StringIO(FILES[0].read_text("utf-8-sig"))))[1:]
+    for r in rows:
+        r[fc.MUTUAL_HEADER.index("Rates As Of")] = ""
+    _fails(
+        tmp_path,
+        "tase_mutual_funds.csv",
+        syn.tase_mutual_funds_csv(rows),
+        "no fund has a rates date",
+    )
+
+
+def test_bad_security_number(tmp_path: Path) -> None:
+    for bad in ("00000000", "12a45", ""):
+        data = _replace(FILES[1].read_bytes(), "09100001", bad)
+        _fails(tmp_path, "tase_etfs.csv", data, "bad security number")
+
+
+def test_duplicates(tmp_path: Path) -> None:
+    rows = list(csv.reader(io.StringIO(FILES[1].read_text("utf-8-sig"))))[3:]
+    same = syn.tase_etfs_csv([*rows, rows[0]])  # an identical repeat is harmless
+    assert len(fc.read_file(_write(tmp_path, "e.csv", same))[2]) == 2
+    other = list(rows[0])
+    other[fc.ETF_HEADER.index("Management Fee (%)")] = "0.9"
+    _fails(tmp_path, "tase_etfs.csv", syn.tase_etfs_csv([*rows, other]), "appears twice")
+    # The same number in two files with different data.
+    foreign_rows = list(csv.reader(io.StringIO(FILES[2].read_text("utf-8-sig"))))[3:]
+    foreign_rows[0][fc.FOREIGN_ETF_HEADER.index("Security No")] = "09100001"
+    data = syn.tase_foreign_etfs_csv(foreign_rows)
+    _fails(tmp_path, "tase_foreign_etfs.csv", data, "appears in two files")
+
+
+def test_second_file_of_a_kind(tmp_path: Path) -> None:
+    copy = _write(tmp_path, "again.csv", FILES[1].read_bytes())
+    with pytest.raises(fc.FundCatalogError, match="a second etf file"):
+        fc.build([*FILES, copy])
+
+
+def test_failed_write_leaves_no_file(tmp_path: Path) -> None:
+    bad = _write(tmp_path, "bad.csv", b"x,y\r\n")
+    out = tmp_path / "fund_catalog.json"
+    with pytest.raises(fc.FundCatalogError):
+        fc.write(fc.build([bad]), out)
+    assert not out.exists()

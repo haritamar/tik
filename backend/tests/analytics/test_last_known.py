@@ -1,0 +1,240 @@
+"""The last known price or rate is kept (old#393): a holding is never left out of a value for want
+of a fresh price, and every page says which price (or rate) and from which day."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from decimal import Decimal as D
+
+import pytest
+from sqlalchemy.orm import Session
+
+from tik.analytics.allocation import allocation
+from tik.analytics.flows import View
+from tik.analytics.market import Market
+from tik.analytics.periods import by_year
+from tik.analytics.report import (
+    allocation_lines,
+    costs_lines,
+    format_report,
+    portfolio_report,
+    returns_by_year,
+)
+from tik.analytics.series import Freq, value_series
+from tik.db.enums import FxSource, PriceSource, PriceUnit, TransactionType
+from tik.db.models import FxRate, Price, Security
+
+from .helpers import Book
+
+LAST_PRICE = date(2025, 6, 30)
+# 11 days and 100 days after the last price.
+OLD_ENDS = [date(2025, 7, 11), date(2025, 10, 8)]
+
+
+def held(session: Session, currency: str = "ILS") -> tuple[Book, Security]:
+    """10 units bought for 1,000 on 01/03/2025; a close of 100 that day and 117 on 30/06/2025."""
+    book = Book(session)
+    sec = book.security("1100001", {date(2025, 3, 1): D(100), LAST_PRICE: D(117)})
+    if currency != "ILS":
+        sec.currency = currency
+        for p in session.query(Price).filter(Price.security_id == sec.id):
+            p.currency = currency
+    book.add(book.account, sec, date(2025, 3, 1), TransactionType.BUY, "10", "-1000")
+    session.flush()
+    return book, sec
+
+
+@pytest.mark.parametrize("end", OLD_ENDS)
+def test_an_old_price_keeps_the_account_in_every_number(session: Session, end: date) -> None:
+    book, sec = held(session)
+    market = Market(session, book.portfolio.id)
+    report = portfolio_report(session, market, book.portfolio, end, "ILS", View.NET)
+    assert report.problems == [] and report.left_out == []
+    assert report.total is not None and report.total.value == D("1170.00")
+    assert [line.value for line in report.lines] == [D("1170.00")]
+    loaded = book.loaded()
+    points = value_series(loaded, market, date(2025, 3, 1), end, Freq.MONTH)
+    assert points[-1].day == end and points[-1].value == D("1170.00")
+    assert allocation(loaded, market, end).total == D("1170.00")
+    assert not any(x.startswith("skipped") for x in returns_by_year(loaded, market, end, "ILS",
+                                                                    View.NET))  # fmt: skip
+    assert by_year(loaded, market, end, "ILS", View.NET)
+    assert not any(x.startswith("skipped") for x in costs_lines(loaded, market, end, "ILS"))
+    assert "total 1,170.00" in allocation_lines(session, loaded, market, end, "ILS")[0]
+    # Each is labelled with the day of the price it rests on.
+    [value] = [v for v in market.approximate_values() if v.kind == "last_price"]
+    assert (value.what, value.security_id, value.as_of) == ("price", sec.id, LAST_PRICE)
+    assert value.name == "S1100001 (1100001)"
+    # The CLI names it, outside the capped list.
+    report.last_known = [value]
+    assert "last known price of S1100001 (1100001): from 30/06/2025" in format_report(report)
+
+
+def test_the_last_known_price_ends_the_label_when_a_newer_one_arrives(session: Session) -> None:
+    book, sec = held(session)
+    end = OLD_ENDS[0]
+    market = Market(session, book.portfolio.id)
+    assert market.value(sec.id, D(10), end, "ILS") == D("1170")
+    assert [v.kind for v in market.approximate_values()] == ["last_price"]
+    session.add(Price(security_id=sec.id, date=end, source=PriceSource.MANUAL, close=D(120),
+                      currency="ILS", unit=PriceUnit.MAJOR))  # fmt: skip
+    session.flush()
+    fresh = Market(session, book.portfolio.id)
+    assert fresh.value(sec.id, D(10), end, "ILS") == D("1200")
+    assert fresh.approximate_values() == []
+
+
+def test_only_the_old_security_is_named(session: Session) -> None:
+    book, old = held(session)
+    end = OLD_ENDS[1]
+    today = book.security("1100002", {date(2025, 3, 1): D(50), end: D(55)})
+    book.add(book.account, today, date(2025, 3, 1), TransactionType.BUY, "2", "-100")
+    market = Market(session, book.portfolio.id)
+    report = portfolio_report(session, market, book.portfolio, end, "ILS", View.NET)
+    assert report.total is not None and report.total.value == D("1170.00") + D("110.00")
+    assert [(v.security_id, v.as_of) for v in report.last_known] == [(old.id, LAST_PRICE)]
+
+
+def test_other_sources_are_labelled_too(session: Session) -> None:
+    for number, source in [("1100004", PriceSource.OTHER_LISTING), ("1100005", PriceSource.MANUAL)]:
+        book = Book(session)
+        sec = book.security(number, {})
+        session.add(Price(security_id=sec.id, date=LAST_PRICE, source=source, close=D(117),
+                          currency="ILS", unit=PriceUnit.MAJOR))  # fmt: skip
+        session.flush()
+        market = Market(session, book.portfolio.id)
+        market.quote(sec.id, OLD_ENDS[0])
+        [value] = market.approximate_values()
+        assert value.kind == "last_price" and value.as_of == LAST_PRICE, source  # not "verified"
+    # A money-market fund's exemption needs a gap between two prices, never a last known price.
+    from tik.db.enums import SecurityKind
+
+    book = Book(session)
+    fund = book.security("1100009", {LAST_PRICE: D(117)})
+    fund.kind = SecurityKind.MONEY_MARKET
+    session.flush()
+    market = Market(session, book.portfolio.id)
+    market.quote(fund.id, OLD_ENDS[1])
+    assert [v.kind for v in market.approximate_values()] == ["last_price"]
+
+
+@pytest.mark.parametrize("end", OLD_ENDS)
+def test_an_old_rate_keeps_the_account_in_the_total(session: Session, end: date) -> None:
+    book, _ = held(session, "USD")
+    day = date(2025, 2, 20)
+    while day <= LAST_PRICE:  # rates every day until the 30th; the price is current too
+        session.add(FxRate(currency="USD", date=day, source=FxSource.BOI, rate_to_ils=D(4)))
+        day += timedelta(days=1)
+    session.add(Price(security_id=session.query(Security).one().id, date=end,
+                      source=PriceSource.MANUAL, close=D(117), currency="USD",
+                      unit=PriceUnit.MAJOR))  # fmt: skip
+    session.flush()
+    market = Market(session, book.portfolio.id)
+    report = portfolio_report(session, market, book.portfolio, end, "ILS", View.NET)
+    assert report.problems == [] and report.left_out == []
+    assert report.total is not None and report.total.value == D("4680.00")  # 10 x 117 x 4
+    [rate] = [v for v in market.approximate_values() if v.kind == "last_rate"]
+    assert (rate.what, rate.name, rate.as_of, rate.security_id) == ("rate", "USD", LAST_PRICE, None)
+    assert "last known USD exchange rate: from 30/06/2025" in format_report(report)
+    loaded = book.loaded()
+    assert value_series(loaded, market, date(2025, 3, 1), end, Freq.MONTH)[-1].value == D("4680.00")
+    assert allocation(loaded, market, end).total == D("4680.00")
+
+
+def test_no_price_at_all_still_fails(session: Session) -> None:
+    book, sec = held(session)
+    market = Market(session, book.portfolio.id)
+    from tik.analytics.market import MarketError
+
+    # Before the first price: held back, as its own kind (old#444), never as a last known price.
+    back = market.quote(sec.id, date(2025, 2, 28))
+    assert (back.held, back.last_known, back.day) == ("first_price", False, date(2025, 3, 1))
+    nothing = book.security("1100003", {})
+    with pytest.raises(MarketError) as e:
+        market.quote(nothing.id, LAST_PRICE)
+    assert e.value.note.code == "no_price"
+    # An account that starts after the end isn't "left out".
+    report = portfolio_report(session, market, book.portfolio, date(2023, 12, 31), "ILS", View.NET)
+    assert report.left_out == [] and [p.code for p in report.problems] == ["starts_after_end"]
+
+
+def test_the_report_names_each_last_known_value_and_never_cuts_them(session: Session) -> None:
+    import dataclasses
+
+    book, _ = held(session)
+    market = Market(session, book.portfolio.id)
+    report = portfolio_report(session, market, book.portfolio, OLD_ENDS[0], "ILS", View.NET)
+    [one] = report.last_known
+    many = dataclasses.replace(
+        report,
+        approximate={f"USD rate on {d:02d}/01/2025" for d in range(1, 13)},
+        last_known=[dataclasses.replace(one, name=f"S{n}") for n in range(12)],
+    )
+    text = format_report(many)
+    named = [t for t in text if t.startswith("last known price of ")]
+    assert len(named) == 12 and all(t.endswith(": from 30/06/2025") for t in named)
+    assert "  ... and 2 more" in text  # the other approximate values stay capped
+
+
+def test_the_report_command_says_so(session: Session, capsys: pytest.CaptureFixture[str]) -> None:
+    from tik.cli import main
+
+    held(session)
+    session.commit()
+    args = ["report", "--portfolio", "Portfolio", "--end", "08/10/2025"]
+    assert main([*args, "--costs", "--allocation"]) == 0  # old prices alone don't make it fail
+    out = capsys.readouterr().out
+    assert "value 1,170.00" in out
+    assert out.count("last known price of S1100001 (1100001): from 30/06/2025") == 1
+    assert "(last known " not in out  # the day-by-day strings stay out of the capped list
+    assert "Allocation on 08/10/2025, total 1,170.00 ILS" in out
+
+
+def _two_accounts(session: Session) -> tuple[Book, Security, Security, Security]:
+    """ "Bank" fails (it holds Y, which arrived with neither a price nor a cost, so nothing
+    estimates it: old#444) after using Z's and W's old prices; "Other" is counted, with X's and W's
+    old prices."""
+    book = Book(session)
+    prices = {date(2025, 3, 1): D(100), LAST_PRICE: D(117)}
+    x, z, w = (book.security(n, prices) for n in ("1100001", "1100002", "1100003"))
+    y = book.security("1100004", {})
+    other = book.add_account("Other")
+    book.add(book.account, z, date(2025, 3, 1), TransactionType.BUY, "1", "-100")
+    book.add(book.account, w, date(2025, 3, 1), TransactionType.BUY, "1", "-100")
+    book.add(book.account, y, date(2025, 3, 2), TransactionType.SECURITY_TRANSFER_IN, "1", "0")
+    book.add(other, x, date(2025, 3, 1), TransactionType.BUY, "1", "-100")
+    book.add(other, w, date(2025, 3, 1), TransactionType.BUY, "1", "-100")
+    return book, x, z, w
+
+
+def test_an_outdated_account_leaves_no_old_price_on_the_notice(session: Session) -> None:
+    """Bank is valued on 01/03/2025, at that day's own prices (Y's arrival can't be valued, so it
+    adds nothing): Z's old price isn't what the total rests on (W's is, through Other)."""
+    book, x, _z, w = _two_accounts(session)
+    end = OLD_ENDS[1]
+    market = Market(session, book.portfolio.id)
+    report = portfolio_report(session, market, book.portfolio, end, "ILS", View.NET)
+    assert report.left_out == [] and [line.value for line in report.lines] == [D(200), D(234)]
+    stale = report.lines[0].outdated
+    assert stale is not None and stale.as_of == date(2025, 3, 1)
+    assert {v.security_id for v in report.last_known} == {x.id, w.id}
+    assert not any("S1100002" in label for label in market.approximate)
+
+
+def test_a_securitys_chart_leaves_out_the_account_that_fails(session: Session) -> None:
+    from tik.api.routes.analytics import _without_failures
+
+    book, x, _, _ = _two_accounts(session)
+    market = Market(session, book.portfolio.id)
+    problems: list = []
+
+    def compute(ds: list) -> list[str]:
+        for d in ds:
+            for security_id in d.position(OLD_ENDS[1]).quantities:
+                market.quote(security_id, OLD_ENDS[1])
+        return [d.account.display_name for d in ds]
+
+    found, kept = _without_failures(book.loaded(), problems, compute, market)
+    assert found == ["Other"] and [d.account.display_name for d in kept] == ["Other"]
+    assert len(problems) == 1 and x.id in {v.security_id for v in market.approximate_values()}
+    assert not any("S1100002" in label for label in market.approximate)

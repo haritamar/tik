@@ -1,0 +1,382 @@
+"""The portfolio's committed transactions, newest first, with the totals of every row that
+matches."""
+
+from __future__ import annotations
+
+import threading
+from collections import OrderedDict
+from collections.abc import Sequence
+from datetime import date
+from decimal import Decimal
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Query
+from sqlalchemy import ColumnElement, and_, false, func, or_, select
+from sqlalchemy.orm import QueryableAttribute, Session
+
+from tik.analytics.flows import (
+    CASH_MOVES,
+    INSIDE_EXTERNAL,
+    OUTSIDE_EXTERNAL,
+    TRANSFERS,
+    ZERO,
+    AnalyticsError,
+    cancelled_pairs,
+    is_external,
+    transaction_cost,
+    transaction_flow,
+)
+from tik.analytics.market import Market, MarketError
+from tik.api.deps import PortfolioDep, SessionDep, SettingsDep
+from tik.api.errors import ApiError, not_found
+from tik.api.routes.dataversion import version_of
+from tik.api.schemas import (
+    GroupCrossingOut,
+    Id,
+    TransactionOut,
+    TransactionPage,
+    TransactionTotals,
+)
+from tik.db.enums import CashModel, TransactionType
+from tik.db.models import Account, Import, Security, Transaction
+from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION
+from tik.reconcile.unreported import ESTIMATE, TRACK_ESTIMATE
+from tik.text import DOUBLE_QUOTE_MARKS, SINGLE_QUOTE_MARKS, SPACE_MARKS, normalize_text
+
+router = APIRouter(tags=["transactions"])
+
+MAX_PAGE_SIZE = 500
+MAX_PAGE = 1_000_000
+MAX_SEARCH = 200
+ILS = "ILS"
+_COMPUTED = ("external", "manual", "corrected", "direction", "flow_ils", "amount_in_ils",
+             "paired", "crosses_groups", "file_name", "estimate")  # fmt: skip
+ESTIMATE_KINDS = {ESTIMATE: "unreported", TRACK_ESTIMATE: "track"}
+
+
+def direction(t: Transaction, account: Account) -> Literal["in", "out"] | None:
+    """Into or out of the portfolio, from the row alone (no market data): a transfer by its
+    side, any other external row by the sign of its flow (a rate never changes it)."""
+    if not is_external(t, account.cash_model):
+        return None
+    if t.type in TRANSFERS:
+        return "in" if t.type is TransactionType.SECURITY_TRANSFER_IN else "out"
+    outside = account.cash_model is CashModel.OUTSIDE
+    flow = t.amount_ccy if outside else -(t.amount_ccy + t.commission)
+    if not flow:
+        return None
+    return "in" if flow < 0 else "out"
+
+
+def _flow(t: Transaction, account: Account, market: Market, cancel: bool = False) -> Decimal | None:
+    """The row's net flow in shekels (portfolio's point of view), or None when it can't be
+    valued."""
+    try:
+        return transaction_flow(t, account.cash_model, market, ILS, cancel)
+    except (MarketError, AnalyticsError):
+        return None
+
+
+def _in_ils(t: Transaction, market: Market) -> Decimal | None:
+    if t.amount_ils is not None:
+        return t.amount_ils
+    try:
+        return market.convert(t.amount_ccy, t.currency, t.value_date, ILS)
+    except MarketError:
+        return None
+
+
+def transaction_out(
+    t: Transaction,
+    account: Account,
+    market: Market,
+    file_name: str,
+    paired: bool = False,
+    crosses: GroupCrossingOut | None = None,
+) -> TransactionOut:
+    way = direction(t, account)
+    flow = _flow(t, account, market) if way else None
+    stored = {
+        name: getattr(t, name) for name in TransactionOut.model_fields if name not in _COMPUTED
+    }
+    return TransactionOut.model_validate(
+        {
+            **stored,
+            "external": is_external(t, account.cash_model),
+            "manual": t.raw_action.startswith((HISTORY_ACTION, CORRECTION_ACTION)),
+            "corrected": t.raw_action.startswith(CORRECTION_ACTION),
+            "direction": way,
+            "flow_ils": abs(flow) if flow is not None else None,
+            "amount_in_ils": _in_ils(t, market),
+            "paired": paired,
+            "crosses_groups": crosses,
+            "file_name": file_name,
+            "estimate": ESTIMATE_KINDS.get((t.raw_json or {}).get("estimate", "")),
+        }
+    )
+
+
+def totals(
+    rows: Sequence[Transaction], accounts: dict[int, Account], market: Market
+) -> TransactionTotals:
+    """Money in, money out and costs over `rows`, in shekels. A row that can't be valued is
+    left out of every sum and counted, so the sums never mix in a guess; a row valued at an
+    approximate rate or price is counted too, so the page can say so."""
+    cancelled = cancelled_pairs(rows)
+    into = out_of = costs = ZERO
+    unvalued = approximate = 0
+    for t in rows:
+        account = accounts[t.account_id]
+        market.approximate.clear()  # what this row's values were estimated from
+        try:
+            cost = market.convert(transaction_cost(t), t.currency, t.value_date, ILS)
+        except MarketError:
+            unvalued += 1
+            continue
+        flow: Decimal | None = ZERO
+        if is_external(t, account.cash_model):
+            flow = _flow(t, account, market, t.transfer_ref in cancelled)
+        if flow is None:
+            unvalued += 1
+            continue
+        costs += cost
+        if market.approximate:
+            approximate += 1
+        if flow < 0:
+            into -= flow
+        else:
+            out_of += flow
+    return TransactionTotals(
+        into=into, out_of=out_of, costs=costs, unvalued=unvalued, approximate=approximate
+    )
+
+
+TOTALS_CACHE_SIZE = 64
+_totals_cache: OrderedDict[tuple[Any, ...], tuple[int, TransactionTotals]] = OrderedDict()
+_totals_lock = threading.Lock()
+
+
+def _cached_totals(key: tuple[Any, ...]) -> tuple[int, TransactionTotals] | None:
+    with _totals_lock:
+        hit = _totals_cache.get(key)
+        if hit is not None:
+            _totals_cache.move_to_end(key)
+        return hit
+
+
+def _remember_totals(key: tuple[Any, ...], value: tuple[int, TransactionTotals]) -> None:
+    with _totals_lock:
+        _totals_cache[key] = value
+        _totals_cache.move_to_end(key)
+        while len(_totals_cache) > TOTALS_CACHE_SIZE:
+            _totals_cache.popitem(last=False)
+
+
+def _external(accounts: dict[int, Account]) -> ColumnElement[bool]:
+    """Rows that cross their account's boundary (`is_external`, in SQL)."""
+    by_model: dict[CashModel, list[int]] = {CashModel.INSIDE: [], CashModel.OUTSIDE: []}
+    for a in accounts.values():
+        by_model[a.cash_model].append(a.id)
+    types = {CashModel.INSIDE: INSIDE_EXTERNAL, CashModel.OUTSIDE: OUTSIDE_EXTERNAL}
+    clauses = [
+        and_(Transaction.account_id.in_(ids), Transaction.type.in_(types[model] | TRANSFERS))
+        for model, ids in by_model.items()
+        if ids
+    ]
+    if outside := by_model[CashModel.OUTSIDE]:  # an exchange's fee, paid from checking
+        clauses.append(
+            and_(
+                Transaction.account_id.in_(outside),
+                Transaction.type == TransactionType.INTERNAL_TRANSFER,
+                Transaction.amount_ccy != ZERO,
+            )
+        )
+    return or_(*clauses) if clauses else false()
+
+
+COLLAPSE_ROUNDS = 6  # runs of up to 64 spaces
+
+
+def _quotes_normalized(column: QueryableAttribute[Any]) -> ColumnElement[Any]:
+    """The column spelled as `normalize_text` spells it, in SQL: a stored name (a security's,
+    from any source) may keep gershayim or typographic quotes, and non-breaking or repeated
+    spaces."""
+    out: ColumnElement[Any] = func.replace(column, "''", '"')
+    for mark in SPACE_MARKS:
+        out = func.replace(out, mark, " ")
+    for _ in range(COLLAPSE_ROUNDS):  # each round halves a run of spaces
+        out = func.replace(out, "  ", " ")
+    for mark in DOUBLE_QUOTE_MARKS:
+        out = func.replace(out, mark, '"')
+    for mark in SINGLE_QUOTE_MARKS:
+        out = func.replace(out, mark, "'")
+    return out
+
+
+def _search(text: str, accounts: dict[int, Account]) -> ColumnElement[bool]:
+    """The row's action, description or notes, its security's name, symbol or number, or its
+    account's name contains `text`, ignoring case and how quote marks are spelled."""
+    needle = normalize_text(text).lower()
+    fields = [Transaction.raw_action, Transaction.raw_description, Transaction.notes,
+              Security.name, Security.symbol, Security.tase_number]  # fmt: skip
+    named = [a.id for a in accounts.values() if needle in normalize_text(a.display_name).lower()]
+    return or_(
+        *(func.lower(_quotes_normalized(f)).contains(needle, autoescape=True) for f in fields),
+        Transaction.account_id.in_(named),
+    )
+
+
+def _pairs(session: Session, page: list[Transaction], account_ids: list[int]) -> set[str]:
+    """The refs of the page's transfers whose other side is in tik and still matches."""
+    refs = {t.transfer_ref for t in page if t.type in TRANSFERS | CASH_MOVES and t.transfer_ref}
+    if not refs:
+        return set()
+    sides = session.scalars(
+        select(Transaction).where(
+            Transaction.transfer_ref.in_(refs), Transaction.account_id.in_(account_ids)
+        )
+    ).all()
+    return cancelled_pairs(sides)
+
+
+def _crossings(
+    session: Session, page: list[Transaction], pairs: set[str], accounts: dict[int, Account]
+) -> dict[int, GroupCrossingOut]:
+    """For each paired row of the page whose two sides are in different portfolio groups: from
+    which group the money or units went to which (each group counts its side as a flow)."""
+    refs = {t.transfer_ref for t in page if t.transfer_ref in pairs}
+    if not refs:
+        return {}
+    sides: dict[str, list[Transaction]] = {}
+    for t in session.scalars(
+        select(Transaction).where(
+            Transaction.transfer_ref.in_(refs), Transaction.account_id.in_(list(accounts))
+        )
+    ):
+        assert t.transfer_ref is not None
+        sides.setdefault(t.transfer_ref, []).append(t)
+    found: dict[int, GroupCrossingOut] = {}
+    for t in page:
+        for other in sides.get(t.transfer_ref or "", []):
+            if other.id == t.id:
+                continue
+            mine, theirs = accounts[t.account_id].group, accounts[other.account_id].group
+            if mine is not theirs:
+                went_out = t.type in (
+                    TransactionType.SECURITY_TRANSFER_OUT,
+                    TransactionType.CASH_WITHDRAWAL,
+                )
+                found[t.id] = GroupCrossingOut(
+                    from_group=mine if went_out else theirs, to_group=theirs if went_out else mine
+                )
+    return found
+
+
+@router.get("/transactions", operation_id="listTransactions")
+def list_transactions(
+    session: SessionDep,
+    settings: SettingsDep,
+    portfolio: PortfolioDep,
+    account_id: Id | None = None,
+    security_id: Id | None = None,
+    types: Annotated[list[TransactionType] | None, Query(alias="type")] = None,
+    date_from: Annotated[date | None, Query(alias="from")] = None,
+    date_to: Annotated[date | None, Query(alias="to")] = None,
+    q: Annotated[
+        str | None,
+        Query(
+            max_length=MAX_SEARCH,
+            description="text in the action, description, notes, security or account name",
+        ),
+    ] = None,
+    external: Annotated[
+        bool | None,
+        Query(description="true: only money into or out of the portfolio; false: only internal"),
+    ] = None,
+    order: Literal["desc", "asc"] = "desc",
+    page: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 100,
+) -> TransactionPage:
+    # Read first, before anything the totals are built from (the accounts too), so a write
+    # during the request can only make a cached entry look older than it is.
+    version = version_of(settings.db_url, session)
+    accounts = {
+        a.id: a
+        for a in session.scalars(select(Account).where(Account.portfolio_id == portfolio.id))
+    }
+    if account_id is not None and account_id not in accounts:
+        raise not_found("account", account_id)
+    if date_from and date_to and date_from > date_to:
+        raise ApiError(422, "bad_range", "from is after to")
+    where: list[ColumnElement[bool]] = [
+        Transaction.account_id.in_([account_id] if account_id else list(accounts))
+    ]
+    if security_id is not None:
+        where.append(Transaction.security_id == security_id)
+    if types:
+        where.append(Transaction.type.in_(types))
+    if date_from:
+        where.append(Transaction.value_date >= date_from)
+    if date_to:
+        where.append(Transaction.value_date <= date_to)
+    if external is not None:
+        crosses = _external(accounts)
+        where.append(crosses if external else ~crosses)
+    if q and q.strip():
+        where.append(_search(q, accounts))
+    newest = order == "desc"
+    # The totals (and the count) depend on the filters and the data, never on the order or the
+    # page. The data version (read above) moves on every committed write to the database (rows,
+    # accounts, prices, rates), from any process: SQLite's file change counter counts each
+    # commit. A backend without such a token ("static") is never cached.
+    key = (
+        settings.db_url, portfolio.id, version, account_id, security_id,
+        tuple(sorted(t.value for t in types)) if types else None, date_from, date_to,
+        q.strip() if q and q.strip() else None, external,
+    )  # fmt: skip
+    cached = _cached_totals(key) if version != "static" else None
+    statement = (
+        select(Transaction)
+        .outerjoin(Security, Security.id == Transaction.security_id)
+        .where(*where)
+        .order_by(
+            Transaction.value_date.desc() if newest else Transaction.value_date.asc(),
+            Transaction.id.desc() if newest else Transaction.id.asc(),
+        )
+    )
+    market = Market(session, portfolio.id)
+    if cached is not None:  # only the page's rows are read
+        count, summed = cached
+        shown = list(
+            session.scalars(statement.limit(page_size).offset((page - 1) * page_size)).all()
+        )
+    else:
+        rows = session.scalars(statement).all()
+        count, summed = len(rows), totals(rows, accounts, market)
+        if version != "static":
+            _remember_totals(key, (count, summed))
+        shown = list(rows[(page - 1) * page_size : page * page_size])
+    imported = select(Import.id, Import.file_name).where(
+        Import.id.in_({t.import_id for t in shown})
+    )
+    files: dict[int, str] = dict(session.execute(imported).all())
+    pairs = _pairs(session, shown, list(accounts))
+    crossings = _crossings(session, shown, pairs, accounts)
+    items = [
+        transaction_out(
+            t,
+            accounts[t.account_id],
+            market,
+            files[t.import_id],
+            t.transfer_ref in pairs,
+            crossings.get(t.id),
+        )
+        for t in shown
+    ]
+    return TransactionPage(
+        items=items,
+        total=count,
+        page=page,
+        page_size=page_size,
+        totals=summed,
+    )

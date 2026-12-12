@@ -1,0 +1,52 @@
+repos:
+  # Privacy first: real reports never reach git.
+  - repo: local
+    hooks:
+      - id: privacy
+        name: privacy (block real reports and local data)
+        entry: python3 scripts/check_privacy.py
+        language: system
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=500]
+        exclude: ^backend/src/tik/marketdata/fund_catalog\.json$  # the TASE fund catalog, ~1.2 MB
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.0
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.3
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+        files: ^backend/
+      - id: ruff-format
+        files: ^backend/
+
+  - repo: local
+    hooks:
+      - id: prettier
+        name: prettier (frontend)
+        entry: scripts/frontend-hook.sh prettier --write --ignore-unknown
+        language: system
+        files: ^frontend/
+        exclude: ^frontend/package-lock\.json$
+      - id: eslint
+        name: eslint (frontend)
+        entry: scripts/frontend-hook.sh eslint --max-warnings=0 --no-warn-ignored
+        language: system
+        files: ^frontend/.*\.(ts|tsx|js)$
+        # One process: each type-checked ESLint run loads the whole TS program (over 1 GB), and
+        # pre-commit's default of one process per CPU was OOM-killed on the CI runners (old#252).
+        require_serial: true

@@ -1,0 +1,237 @@
+name: ci
+
+# CI runs once a PR is ready (decided 27/11/2026, old#179): PRs open as drafts and run nothing;
+# `gh pr ready` starts CI, and every later push runs it again (old#217). A Markdown-only PR runs
+# only `changes`, `pre-commit` (privacy and secrets) and `ci-ok`, unless it changes the plan's
+# parsers section, which a backend test reads. Every push to main runs every job: a
+# deployment takes only a commit whose own run on main is green, and that run also tests the
+# combinations a pull request's didn't. The ruleset on main requires `ci-ok`. GitHub counts a skipped
+# check as passing, so `ci-ok` is never skipped: on a draft it runs and fails ("not run"), and
+# draft runs get a concurrency group of their own, so they never cancel a real run. For a
+# status on every commit again, drop the draft condition in `changes`.
+#
+# Every job runs on GitHub's runners, and no runner of our own may ever be registered to this
+# repository: a pull request from a fork can change `runs-on` and run code there. The jobs need no
+# secret and only read the repository, so a fork's pull request can run them.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run. On main a started run always finishes, and
+# only the newest of the commits that land meanwhile waits for it (GitHub drops the others), so a
+# busy main still gets finished runs. The event is in the group, so a run started by hand never takes
+# the place of a push's.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.draft && 'draft' || 'run' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.paths.outputs.backend }}
+      frontend: ${{ steps.paths.outputs.frontend }}
+      code: ${{ steps.paths.outputs.code }}
+      checks: ${{ steps.paths.outputs.checks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -z "$BASE" ]; then
+            # A push to main, or by hand: run everything.
+            echo "backend=true" >> "$GITHUB_OUTPUT"; echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "code=true" >> "$GITHUB_OUTPUT"; echo "checks=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git diff -z --no-renames --name-only "$BASE"...HEAD > "$RUNNER_TEMP/changed"
+          files=$(tr '\0' '\n' < "$RUNNER_TEMP/changed")
+          printf '%s\n' "$files"
+          all=false; backend=false; frontend=false
+          if grep -qE '^(\.github/|justfile$|\.pre-commit-config\.yaml$|\.nvmrc$|Dockerfile$|\.dockerignore$)' <<< "$files"; then all=true; fi
+          if grep -qE '^(backend/|scripts/|docs/plan/05-parsers/|frontend/src/|frontend/index\.html$|firebase\.json$)' <<< "$files"; then backend=true; fi
+          if grep -qE '^frontend/' <<< "$files"; then frontend=true; fi
+          if [ "$all" = true ]; then backend=true; frontend=true; fi
+          code=false
+          if [ "$backend" = true ] || [ "$frontend" = true ]; then code=true; fi
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+          # Pre-commit (privacy, secrets) runs on every pull request: text can leak too.
+          checks=true
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      # The 30 slowest setups and tests print in the log; every test's time is in the artifact.
+      - run: uv run pytest -n auto --cov --cov-report=term --cov-report=json --durations=30 --junitxml=pytest-times.xml
+      - run: python3 ../scripts/check_coverage.py coverage.json
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-test-times
+          path: backend/pytest-times.xml
+          retention-days: 14
+
+  migrations:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --locked
+      - run: echo "TIK_DB_URL=sqlite:///$RUNNER_TEMP/tik.db" >> "$GITHUB_ENV"
+      - run: uv run alembic upgrade head
+      - run: uv run alembic check
+
+  # A server runs tik on Postgres (old#140): the migrations and every backend test run there too, on a
+  # throwaway Postgres 18. Coverage is gated on the SQLite run in `backend`.
+  postgres:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults: { run: { working-directory: backend } }
+    env:
+      PG_SERVER_URL: postgresql+psycopg://postgres:pg@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --locked
+      - name: Start Postgres 18
+        run: |
+          docker run -d --name tik-pg -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=pg postgres:18 \
+            -c fsync=off -c max_connections=200
+          for _ in $(seq 60); do docker exec tik-pg pg_isready -h 127.0.0.1 -U postgres && exit 0; sleep 1; done
+          echo "Postgres did not start"; exit 1
+      - name: Migrations on an empty Postgres database
+        env:
+          TIK_DB_URL: postgresql+psycopg://postgres:pg@127.0.0.1:5432/tik
+        run: |
+          uv run python -c "import sqlalchemy as sa; sa.create_engine('$PG_SERVER_URL', isolation_level='AUTOCOMMIT').connect().execute(sa.text('CREATE DATABASE tik'))"
+          uv run alembic upgrade head
+          uv run alembic check
+          # The seed sync, in a scratch data directory (never the real one).
+          TIK_DATA_DIR="$RUNNER_TEMP/tik-data" uv run tik migrate
+      - name: Backend tests on Postgres
+        env:
+          TIK_TEST_PG_URL: ${{ env.PG_SERVER_URL }}
+        run: uv run pytest -n auto --durations=30
+
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npm run test:coverage
+
+  contract:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: cd backend && uv sync --locked && uv run tik openapi -o openapi.json
+      - run: cd frontend && npm ci && npm run gen-client
+      - name: Generated client must match the committed one
+        run: git diff --exit-code -- backend/openapi.json frontend/src/api/schema.d.ts
+
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: cd backend && uv sync --locked
+      - run: cd frontend && npm ci && npx playwright install --with-deps chromium
+      - run: cd frontend && npm run build
+      - run: cd frontend && npx playwright test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-traces
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
+
+  pre-commit:
+    needs: changes
+    if: needs.changes.outputs.checks == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: cd frontend && npm ci
+      - uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
+
+  # The one check the ruleset on main requires (old#217): green only when `changes` ran and every
+  # other job passed or was skipped by its path filter. It always runs, so it is never a
+  # skipped check (which GitHub would count as passing): on a draft it fails.
+  ci-ok:
+    needs: [changes, backend, migrations, postgres, frontend, contract, e2e, pre-commit]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s\n' "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          # A job may be skipped only where its path filter says so: a run cancelled after
+          # `changes` leaves the others skipped, and that is not a pass. Every job in `needs`
+          # must be in the filter map.
+          printf '%s\n' "$RESULTS" | jq -e '
+            . as $n | .changes.outputs as $o
+            | {"backend": "backend", "migrations": "backend", "postgres": "backend",
+               "frontend": "frontend",
+               "contract": "code", "e2e": "code", "pre-commit": "checks"} as $filter
+            | $n.changes.result == "success"
+              and (([$n | keys[] | select(. != "changes")] - ($filter | keys)) == [])
+              and ($filter | to_entries | all(
+                    $n[.key].result == "success"
+                    or ($n[.key].result == "skipped" and $o[.value] != "true")))' > /dev/null

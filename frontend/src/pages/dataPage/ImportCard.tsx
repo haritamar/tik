@@ -1,0 +1,748 @@
+import {
+  Box,
+  Checkbox,
+  NativeSelect,
+  Stack,
+  Text,
+  TextInput,
+  UnstyledButton,
+  VisuallyHidden,
+} from "@mantine/core";
+import { type ReactNode, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { useLanguage } from "../../i18n/LanguageProvider";
+import { formatDate, formatNumber } from "../../lib/format";
+import { token } from "../../theme/theme";
+import {
+  type Account,
+  type AccountKind,
+  type Import,
+  useAccounts,
+  useCommitImport,
+  useDiscardImport,
+  useUpdateImport,
+} from "./dataApi";
+import { importFlow, type Standing, standing, type Step } from "./importFlow";
+import { type NoteData, NoteText } from "./Notice";
+import { actionQuestionId } from "./Questions";
+import { ActionButton, errorCode, importCardId, Note } from "./ui";
+
+// One staged file, step by step (Import pipeline): its source, account, period or holdings
+// date, unknown actions, the preview, removals, then Confirm or Cancel. Everything shown is
+// the API's answer, so a file left half-way resumes where it stopped.
+
+/** The kinds a Spark account can be: its files don't say. */
+export const SPARK_KINDS: readonly AccountKind[] = [
+  "gemel",
+  "gemel_lehashkaa",
+  "hishtalmut",
+  "brokerage",
+];
+
+function ErrorNote({ error }: { error: unknown }) {
+  const { t } = useTranslation();
+  if (!error) return null;
+  return (
+    <Note tone="loss" role="alert">
+      {t(`data.errors.${errorCode(error)}`, { defaultValue: t("data.errors.unknown") })}
+    </Note>
+  );
+}
+
+function Buttons({ children }: { children: ReactNode }) {
+  return <Box style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>{children}</Box>;
+}
+
+function AccountStep({ imp, accounts }: { imp: Import; accounts: Map<number, Account> }) {
+  const { t } = useTranslation();
+  const update = useUpdateImport(imp.id);
+  const q = imp.preview?.account_question ?? null;
+  const [mode, setMode] = useState<"answer" | "choose" | "create">(
+    q?.decision === "choose" ? "choose" : q?.decision === "create" || !q ? "create" : "answer",
+  );
+  const [chosen, setChosen] = useState<string>("");
+  const [name, setName] = useState(q?.default_name ?? "");
+  const [kind, setKind] = useState<AccountKind | "">("");
+  const needsKind = q?.needs_kind ?? false;
+  const label = (id: number, fallback: string) => accounts.get(id)?.display_name ?? fallback;
+
+  if (mode === "answer" && q?.suggested_account_id != null) {
+    const suggested = q.suggested_account_id;
+    return (
+      <Stack gap={8}>
+        <Text fz={15}>
+          {t("data.import.isItFrom", { account: label(suggested, String(suggested)) })}
+        </Text>
+        <Buttons>
+          <ActionButton
+            primary
+            loading={update.isPending}
+            onClick={() => {
+              update.mutate({ account_id: suggested });
+            }}
+          >
+            {t("data.import.yesThisAccount")}
+          </ActionButton>
+          <ActionButton
+            onClick={() => {
+              setMode("choose");
+            }}
+          >
+            {t("data.import.anotherAccount")}
+          </ActionButton>
+        </Buttons>
+        <ErrorNote error={update.error} />
+      </Stack>
+    );
+  }
+  if (mode === "choose" && q && q.candidates.length > 0) {
+    return (
+      <Stack gap={8}>
+        <NativeSelect
+          label={t("data.import.whichAccount")}
+          value={chosen}
+          onChange={(e) => {
+            setChosen(e.currentTarget.value);
+          }}
+          data={[
+            { value: "", label: t("data.import.chooseAccount") },
+            ...q.candidates.map((c) => ({
+              value: String(c.account_id),
+              label: label(c.account_id, c.label),
+            })),
+            { value: "new", label: t("data.import.newAccount") },
+          ]}
+          size="md"
+        />
+        <Buttons>
+          <ActionButton
+            primary
+            disabled={chosen === ""}
+            loading={update.isPending}
+            onClick={() => {
+              if (chosen === "new") setMode("create");
+              else update.mutate({ account_id: Number(chosen) });
+            }}
+          >
+            {t("data.import.useAccount")}
+          </ActionButton>
+        </Buttons>
+        <ErrorNote error={update.error} />
+      </Stack>
+    );
+  }
+  return (
+    <Stack gap={8}>
+      <Text fz={14} c={token("muted")}>
+        {t("data.import.createNote")}
+      </Text>
+      <TextInput
+        label={t("data.import.accountName")}
+        value={name}
+        onChange={(e) => {
+          setName(e.currentTarget.value);
+        }}
+        size="md"
+      />
+      {needsKind && (
+        <NativeSelect
+          label={t("data.import.accountKind")}
+          value={kind}
+          onChange={(e) => {
+            setKind(e.currentTarget.value as AccountKind | "");
+          }}
+          data={[
+            { value: "", label: t("data.import.chooseKind") },
+            ...SPARK_KINDS.map((k) => ({ value: k, label: t(`data.kinds.${k}`) })),
+          ]}
+          size="md"
+        />
+      )}
+      <Buttons>
+        <ActionButton
+          primary
+          disabled={needsKind && kind === ""}
+          loading={update.isPending}
+          onClick={() => {
+            update.mutate({
+              new_account: {
+                display_name: name.trim() || null,
+                account_kind: kind === "" ? null : kind,
+              },
+            });
+          }}
+        >
+          {t("data.import.createAccount")}
+        </ActionButton>
+        {q && q.candidates.length > 0 && (
+          <ActionButton
+            onClick={() => {
+              setMode("choose");
+            }}
+          >
+            {t("data.import.anotherAccount")}
+          </ActionButton>
+        )}
+      </Buttons>
+      <ErrorNote error={update.error} />
+    </Stack>
+  );
+}
+
+function DatesStep({ imp, reason }: { imp: Import; reason: Step["reason"] }) {
+  const { t } = useTranslation();
+  const update = useUpdateImport(imp.id);
+  const holdings = imp.report_kind === "holdings";
+  const [from, setFrom] = useState(imp.period_from ?? "");
+  const [to, setTo] = useState(imp.period_to ?? "");
+  const [asOf, setAsOf] = useState(imp.as_of ?? "");
+  if (holdings) {
+    return (
+      <Stack gap={8}>
+        <Text fz={14} c={token("muted")}>
+          {reason === "confirm" ? t("data.import.asOfFromFile") : t("data.import.asOfMissing")}
+        </Text>
+        <TextInput
+          type="date"
+          label={t("data.import.asOf")}
+          value={asOf}
+          onChange={(e) => {
+            setAsOf(e.currentTarget.value);
+          }}
+          size="md"
+          maw={260}
+        />
+        <Buttons>
+          <ActionButton
+            primary
+            disabled={asOf === ""}
+            loading={update.isPending}
+            onClick={() => {
+              update.mutate({ as_of: asOf });
+            }}
+          >
+            {t("data.import.confirmDate")}
+          </ActionButton>
+        </Buttons>
+        <ErrorNote error={update.error} />
+      </Stack>
+    );
+  }
+  return (
+    <Stack gap={8}>
+      <Text fz={14} c={token("muted")}>
+        {reason === "confirm" ? t("data.import.periodSuggested") : t("data.import.periodMissing")}
+      </Text>
+      <Box style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+        <TextInput
+          type="date"
+          label={t("data.import.from")}
+          value={from}
+          onChange={(e) => {
+            setFrom(e.currentTarget.value);
+          }}
+          size="md"
+        />
+        <TextInput
+          type="date"
+          label={t("data.import.to")}
+          value={to}
+          onChange={(e) => {
+            setTo(e.currentTarget.value);
+          }}
+          size="md"
+        />
+      </Box>
+      <Buttons>
+        <ActionButton
+          primary
+          disabled={from === "" || to === "" || from > to}
+          loading={update.isPending}
+          onClick={() => {
+            update.mutate({ period: { start: from, end: to } });
+          }}
+        >
+          {t("data.import.confirmPeriod")}
+        </ActionButton>
+      </Buttons>
+      <ErrorNote error={update.error} />
+    </Stack>
+  );
+}
+
+function Chip({ n, label, tone }: { n: number; label: string; tone: "accent" | "warn" | "soft" }) {
+  const { language } = useLanguage();
+  const colors = {
+    accent: ["accent-soft", "accent-text"],
+    warn: ["warn-soft", "warn"],
+    soft: ["soft", "muted"],
+  } as const;
+  const [bg, fg] = colors[tone];
+  return (
+    <span
+      style={{
+        fontSize: 13,
+        padding: "4px 10px",
+        borderRadius: 999,
+        background: token(bg),
+        color: token(fg),
+      }}
+    >
+      <bdi>{formatNumber(String(n), language)}</bdi> {label}
+    </span>
+  );
+}
+
+function PreviewStep({ imp, conflicts }: { imp: Import; conflicts: NoteData[] }) {
+  const { t } = useTranslation();
+  const preview = imp.preview;
+  if (!preview) return null;
+  const d = preview.diff;
+  return (
+    <Stack gap={8}>
+      <Box style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {imp.report_kind === "holdings" ? (
+          <>
+            <Chip n={preview.holdings_new} label={t("data.import.holdings")} tone="accent" />
+            {preview.holdings_replaced > 0 && (
+              <Chip
+                n={preview.holdings_replaced}
+                label={t("data.import.holdingsReplaced")}
+                tone="warn"
+              />
+            )}
+          </>
+        ) : (
+          d && (
+            <>
+              <Chip n={d.added} label={t("data.import.added")} tone="accent" />
+              {d.changed > 0 && <Chip n={d.changed} label={t("data.import.changed")} tone="warn" />}
+              {d.refreshed > 0 && (
+                <Chip n={d.refreshed} label={t("data.import.refreshed")} tone="warn" />
+              )}
+              <Chip n={d.unchanged} label={t("data.import.unchanged")} tone="soft" />
+              <Chip
+                n={d.removed}
+                label={t("data.import.removed")}
+                tone={d.removed ? "warn" : "soft"}
+              />
+            </>
+          )
+        )}
+      </Box>
+      {preview.estimated_rows.length > 0 && (
+        <Note tone="warn">
+          {t("data.import.estimated", { count: preview.estimated_rows.length })}
+        </Note>
+      )}
+      {[...preview.warnings, ...conflicts].map((w) => (
+        <Note key={`${w.code}:${JSON.stringify(w.params)}`} tone="warn">
+          <span aria-hidden="true">! </span>
+          <NoteText note={w} />
+        </Note>
+      ))}
+    </Stack>
+  );
+}
+
+function StepRow({ step, title, children }: { step: Step; title: string; children?: ReactNode }) {
+  const { t } = useTranslation();
+  const mark = step.state === "done" ? "✓" : step.state === "ask" ? "!" : "·";
+  const color = step.state === "done" ? "gain" : step.state === "ask" ? "warn" : "muted";
+  return (
+    <li
+      aria-current={step.state === "ask" ? "step" : undefined}
+      style={{ display: "flex", gap: 10, alignItems: "flex-start" }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          flex: "none",
+          width: 24,
+          height: 24,
+          borderRadius: 999,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          fontSize: 13,
+          fontWeight: 700,
+          background: token(
+            step.state === "done" ? "gain-soft" : step.state === "ask" ? "warn-soft" : "soft",
+          ),
+          color: token(color),
+        }}
+      >
+        {mark}
+      </span>
+      <Stack gap={6} style={{ flex: 1, minWidth: 0 }}>
+        <Text fz={14} fw={600}>
+          {title}
+          <VisuallyHidden> ({t(`data.import.state.${step.state}`)})</VisuallyHidden>
+        </Text>
+        {children}
+      </Stack>
+    </li>
+  );
+}
+
+const STANDING_TONE = {
+  ready: "gain",
+  ask: "warn",
+  replaces: "warn",
+  blocked: "loss",
+  saving: "gain",
+} as const;
+
+function Pill({ tone, children }: { tone: "gain" | "warn" | "loss"; children: ReactNode }) {
+  return (
+    <Text
+      component="span"
+      fz={13}
+      fw={600}
+      style={{
+        color: token(tone),
+        background: token(`${tone}-soft`),
+        padding: "2px 10px",
+        borderRadius: 999,
+      }}
+    >
+      {children}
+    </Text>
+  );
+}
+
+/** One file's line in a long list: what it is and how it stands; pressing it opens its steps. */
+function CardLine({
+  imp,
+  about,
+  dates,
+  state,
+  open,
+  onToggle,
+}: {
+  imp: Import;
+  about: string;
+  dates: string | null;
+  state: Standing;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation();
+  const notes = (imp.preview?.warnings.length ?? 0) + (imp.preview?.estimated_rows.length ? 1 : 0);
+  return (
+    <UnstyledButton
+      onClick={onToggle}
+      onMouseDown={(e) => {
+        // Safari gives a pressed button's focus to the card around it, which would open the card
+        // just before the click closes it again: a press moves no focus.
+        e.preventDefault();
+      }}
+      aria-expanded={open}
+      mih={44}
+      style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 12px" }}
+    >
+      <span aria-hidden="true">{open ? "▴" : "▾"}</span>
+      <bdi dir="ltr" style={{ fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" }}>
+        {imp.file_name}
+      </bdi>
+      <Text component="span" fz={14} c={token("muted")}>
+        {about}
+        {dates && (
+          <>
+            {" · "}
+            <bdi>{dates}</bdi>
+          </>
+        )}
+      </Text>
+      <Pill tone={STANDING_TONE[state]}>
+        {state === "ask" ? t("data.import.held") : t(`data.import.line.${state}`)}
+      </Pill>
+      {notes > 0 && (
+        <Text component="span" fz={13} c={token("warn")}>
+          {t("data.import.line.notes", { count: notes })}
+        </Text>
+      )}
+    </UnstyledButton>
+  );
+}
+
+export function ImportCard({
+  imp,
+  canManage,
+  compact = false,
+  busy = false,
+  onCommitted,
+}: {
+  /** The file from the page's one list (its stored preview included). */
+  imp: Import;
+  canManage: boolean;
+  /** One of many: a line that opens (also when something takes the focus to the card). */
+  compact?: boolean;
+  /** Files are being saved together: this one waits. */
+  busy?: boolean;
+  onCommitted: (imp: Import) => void;
+}) {
+  const { t } = useTranslation();
+  const importId = imp.id;
+  const accounts = useAccounts();
+  const commit = useCommitImport(importId);
+  const discard = useDiscardImport(importId);
+  // The counts the portfolio agreed to remove: a new preview with other counts asks again.
+  const [removalsFor, setRemovalsFor] = useState<string | null>(null);
+  const [discarding, setDiscarding] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const open = !compact || opened;
+
+  if (imp.status !== "staged") return null;
+  const d = imp.preview?.diff;
+  const removalCounts = d
+    ? `${String(d.removed)}/${String(d.changed)}/${String(d.existing_in_window)}`
+    : "";
+  const removalsOk = removalsFor === removalCounts;
+  const flow = importFlow(imp, removalsOk);
+  const byId = new Map((accounts.data ?? []).map((a) => [a.id, a]));
+  const institution = imp.institution ? t(`data.institutions.${imp.institution}`) : "";
+  const kind = imp.report_kind ? t(`data.import.kind.${imp.report_kind}`) : "";
+  const step = (id: Step["id"]) => flow.steps.find((s) => s.id === id);
+  const account = imp.account_id === null ? undefined : byId.get(imp.account_id);
+  const unknown = imp.preview?.unknown_actions ?? [];
+  const firstUnknown = unknown[0];
+  const dates =
+    imp.report_kind === "holdings"
+      ? imp.as_of && formatDate(imp.as_of)
+      : imp.period_from &&
+        imp.period_to &&
+        `${formatDate(imp.period_from)}–${formatDate(imp.period_to)}`;
+
+  const content: Record<Step["id"], ReactNode> = {
+    source: (
+      <Text fz={14} c={token("muted")}>
+        {institution} · {kind}
+      </Text>
+    ),
+    account:
+      step("account")?.state === "done" ? (
+        <Text fz={14} c={token("muted")}>
+          {account?.display_name}
+        </Text>
+      ) : canManage ? (
+        <AccountStep imp={imp} accounts={byId} />
+      ) : null,
+    dates:
+      step("dates")?.state === "done" ? (
+        <Text fz={14} c={token("muted")}>
+          <bdi>{dates}</bdi>
+        </Text>
+      ) : canManage ? (
+        <DatesStep
+          key={`${imp.period_from ?? ""}${imp.as_of ?? ""}`}
+          imp={imp}
+          reason={step("dates")?.reason}
+        />
+      ) : null,
+    actions:
+      unknown.length === 0 ? (
+        <Text fz={14} c={token("muted")}>
+          {t("data.import.actionsKnown")}
+        </Text>
+      ) : (
+        <Text fz={14}>
+          {t("data.import.actionsHeld", { count: unknown.length })}{" "}
+          {firstUnknown && (
+            <a
+              href={`#${actionQuestionId(imp.id)}`}
+              onClick={(e) => {
+                e.preventDefault();
+                const card = document.getElementById(actionQuestionId(imp.id));
+                card?.scrollIntoView({ behavior: "smooth", block: "center" });
+                card?.focus();
+              }}
+              style={{ color: token("link") }}
+            >
+              {t("data.freshness.toQuestion")}
+            </a>
+          )}
+        </Text>
+      ),
+    preview:
+      step("preview")?.state === "done" ? (
+        <PreviewStep imp={imp} conflicts={flow.conflicts} />
+      ) : (
+        <Text fz={14} c={token("muted")}>
+          {t("data.import.previewWaits")}
+        </Text>
+      ),
+    removals: imp.preview?.diff && (
+      <Checkbox
+        checked={removalsOk}
+        disabled={!canManage || step("preview")?.state !== "done"}
+        onChange={(e) => {
+          setRemovalsFor(e.currentTarget.checked ? removalCounts : null);
+        }}
+        label={t("data.import.confirmRemovals", {
+          count: imp.preview.diff.removed + imp.preview.diff.changed,
+          existing: imp.preview.diff.existing_in_window,
+        })}
+        color="orange"
+      />
+    ),
+  };
+
+  return (
+    <Box
+      component="article"
+      data-fb="import-card"
+      id={importCardId(importId)}
+      tabIndex={-1}
+      aria-label={imp.file_name}
+      onFocus={(e) => {
+        if (e.target === e.currentTarget) setOpened(true);
+      }}
+      style={{
+        background: token("soft"),
+        borderRadius: 14,
+        padding: open ? 14 : "0 14px",
+      }}
+    >
+      <Stack gap={12}>
+        {compact ? (
+          <CardLine
+            imp={imp}
+            about={[account?.display_name ?? institution, kind].filter(Boolean).join(" · ")}
+            dates={dates}
+            state={standing(imp)}
+            open={open}
+            onToggle={() => {
+              setOpened((o) => !o);
+            }}
+          />
+        ) : (
+          <Box style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 12px" }}>
+            <bdi dir="ltr" style={{ fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" }}>
+              {imp.file_name}
+            </bdi>
+            {imp.in_run ? (
+              <Pill tone="gain">{t("data.import.line.saving")}</Pill>
+            ) : (
+              flow.held && <Pill tone="warn">{t("data.import.held")}</Pill>
+            )}
+          </Box>
+        )}
+        {open && (
+          // A file waiting in a run is only read: the server saves it next.
+          <fieldset
+            disabled={imp.in_run}
+            style={{
+              border: 0,
+              margin: 0,
+              padding: 0,
+              minWidth: 0,
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+            }}
+          >
+            <ol
+              style={{
+                margin: 0,
+                padding: 0,
+                listStyle: "none",
+                display: "flex",
+                flexDirection: "column",
+                gap: 12,
+              }}
+            >
+              {flow.steps.map((s) => (
+                <StepRow
+                  key={s.id}
+                  step={s}
+                  title={t(
+                    s.id === "dates"
+                      ? imp.report_kind === "holdings"
+                        ? "data.import.step.asOf"
+                        : "data.import.step.period"
+                      : `data.import.step.${s.id}`,
+                  )}
+                >
+                  {content[s.id]}
+                </StepRow>
+              ))}
+            </ol>
+            {canManage &&
+              (discarding ? (
+                <Stack gap={8}>
+                  <Note tone="warn">{t("data.import.discardNote")}</Note>
+                  <Buttons>
+                    <ActionButton
+                      color="red"
+                      primary
+                      loading={discard.isPending}
+                      onClick={() => {
+                        discard.mutate();
+                      }}
+                    >
+                      {t("data.import.discard")}
+                    </ActionButton>
+                    <ActionButton
+                      onClick={() => {
+                        setDiscarding(false);
+                      }}
+                    >
+                      {t("data.import.keep")}
+                    </ActionButton>
+                  </Buttons>
+                  <ErrorNote error={discard.error} />
+                </Stack>
+              ) : (
+                <Stack gap={8}>
+                  <Buttons>
+                    <ActionButton
+                      primary
+                      disabled={!flow.canCommit || busy || imp.in_run}
+                      loading={commit.isPending}
+                      onClick={() => {
+                        commit.mutate(
+                          {
+                            confirmRemovals: flow.needsRemovals && removalsOk,
+                            seen: imp.preview?.token ?? null,
+                          },
+                          { onSuccess: onCommitted },
+                        );
+                      }}
+                    >
+                      {t("data.import.confirm")}
+                    </ActionButton>
+                    <ActionButton
+                      onClick={() => {
+                        setDiscarding(true);
+                      }}
+                    >
+                      {t("data.import.cancel")}
+                    </ActionButton>
+                  </Buttons>
+                  {!flow.canCommit && flow.current && (
+                    <Text fz={13} c={token("muted")}>
+                      {t("data.import.stillNeeded")}
+                    </Text>
+                  )}
+                  <ErrorNote error={commit.error} />
+                  {errorCode(commit.error) === "replaced_since_staged" && (
+                    <Buttons>
+                      <ActionButton
+                        onClick={() => {
+                          setDiscarding(true);
+                        }}
+                      >
+                        {t("data.import.discardReplaced")}
+                      </ActionButton>
+                    </Buttons>
+                  )}
+                </Stack>
+              ))}
+          </fieldset>
+        )}
+      </Stack>
+    </Box>
+  );
+}

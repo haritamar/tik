@@ -1,0 +1,294 @@
+"""Market data for analytics: prices, FX and CPI, read from the DB only (never fetched here).
+See docs/plan/08-market-data.md, "Market data" (caching rules)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tik.db.enums import PriceSource, SecurityKind
+from tik.db.models import Cpi, FxRate, Security
+from tik.ingest.claims import currencies_in_doubt
+from tik.marketdata.cpi import Convention, CpiError, CpiSeries
+from tik.marketdata.fx import FxError, FxTable
+from tik.marketdata.prices import (
+    MONEY_MARKET_GAP_MONTHS,
+    PriceError,
+    PriceQuote,
+    PriceTable,
+    load_table,
+    within_months,
+)
+from tik.notes import Note
+from tik.reconcile.early_reports import Cut, early_cuts
+
+
+@dataclass(frozen=True)
+class ApproximateValue:
+    """Every day one security's price (or one currency's rate) was approximate, one way."""
+
+    what: str  # "price" or "rate"
+    name: str
+    # estimated, trade, fx_fallback, last_price, last_rate, currency_checked, cost or first_price
+    kind: str
+    days: int
+    first: date
+    last: date
+    # For the last known price or rate, a cost or a first price held back (old#444): the security
+    # (its price) and the day it is from.
+    security_id: int | None = None
+    as_of: date | None = None
+
+
+LAST_KNOWN_KINDS = ("last_price", "last_rate")
+LAST_KNOWN_MARK = "(last known "  # in the per-day label of a last known price or rate
+
+
+class MarketError(RuntimeError):
+    """A value can't be computed from the stored market data. Carries a coded `note`."""
+
+    def __init__(self, text: str, code: str = "problem", **params: object) -> None:
+        super().__init__(text)
+        self.note = Note(code, text, **params)
+
+
+@dataclass(frozen=True)
+class _Described:
+    """What wording a price needs of its security, kept with its loaded prices: a fund unpriced
+    or estimated for years is worded on every day of them, which must cost no query."""
+
+    name: str
+    label: str  # the name with its number or symbol
+    kind: SecurityKind
+
+
+def _label(security: Security) -> str:
+    return f"{security.name} ({security.tase_number or security.symbol or security.id})"
+
+
+def _small_money_market_gap(kind: SecurityKind, quote: PriceQuote) -> bool:
+    """A money-market fund's day estimated between two known prices close enough together that
+    the estimate is as good as exact (by the stored kind, never by the fund's name)."""
+    if kind is not SecurityKind.MONEY_MARKET:
+        return False
+    if quote.estimated_between is None:
+        return False
+    lo, hi = quote.estimated_between
+    return within_months(lo, hi, MONEY_MARKET_GAP_MONTHS)
+
+
+@dataclass
+class Market:
+    session: Session
+    portfolio_id: int  # whose holdings-report and trade prices may price a security
+    convention: Convention = Convention.KNOWN
+    _prices: dict[int, PriceTable] = field(default_factory=dict)
+    _described: dict[int, _Described] = field(default_factory=dict)  # each security in `_prices`
+    # Each price looked up, by security and day: a page values the same days several times (per
+    # account, year and scope), and an estimate between two prices is slow to compute.
+    _quotes: dict[tuple[int, date], PriceQuote] = field(default_factory=dict)
+    _fx: dict[str, FxTable] = field(default_factory=dict)
+    _cpi: CpiSeries | None = None
+    approximate: set[str] = field(default_factory=set)  # what was estimated, for labels
+    _recording: bool = True
+    # Each account's history from before its transactions, worked out once (analytics/early.py).
+    early: dict[object, object] = field(default_factory=dict)
+    # Each account's days on which estimated prices make up much of its value (known.py), the same.
+    estimated_shares: dict[object, object] = field(default_factory=dict)
+    _cuts: dict[int, Cut] | None = None  # the accounts' early reports (reconcile/early_reports.py)
+    _doubtful: set[int] | None = None  # securities whose currency an admin is asked about (old#335)
+    # The same, grouped: (what, name, kind, security id, day of the last known price or rate)
+    # -> the days it applied to.
+    _approximate_days: dict[tuple[str, str, str, int | None, date | None], set[date]] = field(
+        default_factory=dict
+    )
+
+    @contextmanager
+    def unrecorded(self) -> Iterator[None]:
+        """Quotes inside don't count as approximate values: a valuation made only for an
+        estimate (fund fees) isn't a price the user's numbers rest on."""
+        before, self._recording = self._recording, False
+        try:
+            yield
+        finally:
+            self._recording = before
+
+    def mark(
+        self,
+    ) -> tuple[set[str], dict[tuple[str, str, str, int | None, date | None], set[date]]]:
+        """What has been recorded so far, to `forget_since` what a failed valuation recorded."""
+        return set(self.approximate), {k: set(v) for k, v in self._approximate_days.items()}
+
+    def forget_since(
+        self,
+        mark: tuple[set[str], dict[tuple[str, str, str, int | None, date | None], set[date]]],
+    ) -> None:
+        """Discard what was recorded since `mark`: the values of an account that then failed
+        aren't ones the page's numbers rest on (what a counted account recorded before it, or
+        records again, stays)."""
+        self.approximate, self._approximate_days = (
+            set(mark[0]),
+            {k: set(v) for k, v in mark[1].items()},
+        )
+
+    def approximate_values(self) -> list[ApproximateValue]:
+        """What was approximate, grouped by security or currency and kind, sorted by name."""
+        return sorted(
+            (ApproximateValue(what, name, kind, len(days), min(days), max(days), sid, as_of)
+             for (what, name, kind, sid, as_of), days in self._approximate_days.items()),
+            key=lambda v: (v.name, v.kind, v.as_of or date.min),
+        )  # fmt: skip
+
+    @property
+    def doubtful(self) -> set[int]:
+        """Securities whose stored currency one of the portfolio's own reports disputes, until an
+        admin answers: every value of them is uncertain."""
+        if self._doubtful is None:
+            self._doubtful = currencies_in_doubt(self.session, self.portfolio_id)
+        return self._doubtful
+
+    def record_doubt(self, security_id: int, day: date) -> None:
+        """A value of `day` that rests on the security's stored currency: approximate while that
+        is in doubt (also one priced from old statements, not by `quote`: analytics/early.py)."""
+        if not self._recording or security_id not in self.doubtful:
+            return
+        name = _label(self.session.get_one(Security, security_id))
+        self.approximate.add(f"price of {name} on {day:%d/%m/%Y} (its currency is checked)")
+        group = ("price", name, "currency_checked", security_id, None)
+        self._approximate_days.setdefault(group, set()).add(day)
+
+    def _table(self, security_id: int) -> PriceTable:
+        if security_id not in self._prices:
+            security = self.session.get(Security, security_id)
+            if security is None:
+                raise MarketError(f"no security {security_id}", "no_security")
+            if self._cuts is None:
+                self._cuts = early_cuts(self.session, self.portfolio_id)
+            self._prices[security_id] = load_table(
+                self.session, security, self.portfolio_id, self._cuts
+            )
+            self._described[security_id] = _Described(
+                security.name, _label(security), security.kind
+            )
+        return self._prices[security_id]
+
+    def covered(self, security_id: int, first: date, last: date) -> bool:
+        """Whether the security has a recent close on every day from `first` to `last`, so no
+        value of it those days is estimated (`PriceTable.covered`)."""
+        return self._table(security_id).covered(first, last)
+
+    def estimated(self, security_id: int, day: date) -> bool:
+        """Whether the security's price on `day` is an estimate (between two prices, or held
+        from a cost or a later price), one worth saying: a money-market fund's short gap isn't."""
+        quote = self.quote(security_id, day)
+        kind = self._described[security_id].kind
+        return quote.estimated and not _small_money_market_gap(kind, quote)
+
+    def quote(self, security_id: int, day: date) -> PriceQuote:
+        table = self._table(security_id)
+        try:
+            quote = self._quotes.get((security_id, day))
+            if quote is None:
+                quote = table.quote(day)
+                self._quotes[security_id, day] = quote
+        except PriceError as e:
+            name = self._described[security_id].name
+            raise MarketError(
+                f"{name}: {e}", "no_price", security_id=security_id, security_name=name
+            ) from e
+        self.record_doubt(security_id, day)
+        # A fund's listing abroad, checked to track the Tel Aviv one, is a verified source: no
+        # caveat unless the day itself was estimated between two of its closes.
+        # (a last known price, from any source, never is.)
+        verified = (
+            quote.source is PriceSource.OTHER_LISTING
+            and not quote.estimated
+            and not quote.last_known
+        )
+        if quote.approximate and not verified and self._recording:
+            described = self._described[security_id]
+            if _small_money_market_gap(described.kind, quote):
+                return quote
+            name = described.label
+            label = f"price of {name} on {day:%d/%m/%Y}"
+            key: tuple[int | None, date | None]
+            if quote.last_known:
+                label += f" {LAST_KNOWN_MARK}price, from {quote.day:%d/%m/%Y})"
+                kind, key = "last_price", (security_id, quote.day)
+            elif quote.held is not None:
+                said = (
+                    "estimated from what was paid on"
+                    if quote.held == "cost"
+                    else ("estimated from its first known price, of")
+                )
+                label += f" ({said} {quote.day:%d/%m/%Y})"
+                kind, key = quote.held, (security_id, quote.day)
+            else:
+                if quote.estimated_between:
+                    lo, hi = quote.estimated_between
+                    label += f" (estimated between {lo:%d/%m/%Y} and {hi:%d/%m/%Y})"
+                kind, key = "estimated" if quote.estimated_between else "trade", (None, None)
+            self.approximate.add(label)
+            self._approximate_days.setdefault(("price", name, kind, *key), set()).add(day)
+        return quote
+
+    def rate(self, currency: str, day: date) -> Decimal:
+        """Shekels per unit of `currency` on `day`."""
+        if currency == "ILS":
+            return Decimal(1)
+        if currency not in self._fx:
+            rows = self.session.execute(
+                select(FxRate.date, FxRate.source, FxRate.rate_to_ils).where(
+                    FxRate.currency == currency
+                )
+            )
+            self._fx[currency] = FxTable(currency, [(d, s, r) for d, s, r in rows])
+        try:
+            quote = self._fx[currency].quote(day)
+        except FxError as e:
+            raise MarketError(str(e), "no_rate", currency=currency) from e
+        if quote.approximate and self._recording:
+            group: tuple[str, str, str, int | None, date | None]
+            if quote.last_known:
+                self.approximate.add(
+                    f"{currency} rate on {day:%d/%m/%Y} {LAST_KNOWN_MARK}rate, "
+                    f"from {quote.day:%d/%m/%Y})"
+                )
+                group = ("rate", currency, "last_rate", None, quote.day)
+            else:
+                self.approximate.add(f"{currency} rate on {day:%d/%m/%Y}")
+                group = ("rate", currency, "fx_fallback", None, None)
+            self._approximate_days.setdefault(group, set()).add(day)
+        return quote.rate
+
+    def convert(self, amount: Decimal, currency: str, day: date, to: str) -> Decimal:
+        """`amount` of `currency` on `day`, in `to`, through shekels."""
+        if currency == to:
+            return amount
+        return amount * self.rate(currency, day) / self.rate(to, day)
+
+    def value(self, security_id: int, quantity: Decimal, day: date, to: str) -> Decimal:
+        quote = self.quote(security_id, day)
+        return self.convert(quantity * quote.price, quote.currency, day, to)
+
+    @property
+    def cpi(self) -> CpiSeries:
+        if self._cpi is None:
+            rows = self.session.execute(select(Cpi.period, Cpi.value, Cpi.base_period))
+            self._cpi = CpiSeries.from_rows(
+                {"period": p, "value": v, "base_period": b} for p, v, b in rows
+            )
+        return self._cpi
+
+    def inflation(self, start: date, end: date) -> Decimal:
+        """How much prices rose from `start` to `end` (a factor, e.g. 1.03)."""
+        try:
+            return self.cpi.ratio(start, end, self.convention)
+        except CpiError as e:
+            raise MarketError(str(e), "no_cpi") from e

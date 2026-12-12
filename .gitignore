@@ -1,0 +1,45 @@
+# Privacy: real reports, the DB and raw files never reach git.
+data/
+backend/tests/fixtures/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+pytest-times.xml
+coverage.json
+htmlcov/
+*.egg-info/
+
+# Node
+node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/test-results/
+frontend/playwright-report/
+
+# Local DBs anywhere
+*.db
+*.sqlite
+*.sqlite3
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Env
+.env
+.env.*
+
+# A person's own instructions for their agents (AGENTS.md)
+AGENTS.local.md
+
+# Headless workers' logs from before old#351 (scripts/orchestrate.py)
+.orchestrate/

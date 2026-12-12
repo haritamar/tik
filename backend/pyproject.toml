@@ -1,0 +1,112 @@
+[project]
+name = "tik"
+version = "0.1.0"
+description = "Portfolio analysis from official broker reports"
+license = "Apache-2.0"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "alembic>=1.20.1",
+    "certifi>=2026.11.20",
+    "cryptography>=51.0.1",
+    "defusedxml>=0.7.1",
+    "fastapi>=0.165.0",
+    "google-auth>=2.40",
+    "google-cloud-storage>=3.17.3",
+    "itsdangerous>=2.2.0",
+    "psycopg[binary]>=3.3.9",
+    "pydantic>=2.14.4",
+    "pyjwt[crypto]>=2.15.1",
+    "pypdf>=7.2.0",
+    "python-multipart>=0.0.34",
+    "pyxirr>=0.10.8",
+    "pyyaml>=6.0.4",
+    "sqlalchemy>=2.1.8",
+    "uvicorn[standard]>=0.55.0",
+    "xlrd>=2.0.2",
+    "yfinance>=1.8.0",
+]
+
+[project.scripts]
+tik = "tik.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tik"]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.16.2",
+    "mypy>=2.4.1",
+    "openpyxl>=3.1.5",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "pytest-timeout>=2.4.0",
+    "pytest-xdist>=3.8.0",
+    "ruff>=0.17.4",
+    "types-defusedxml>=0.7.0.20260504",
+    "types-openpyxl>=3.1.5.20261122",
+    "types-pyyaml>=6.0.12.20261122",
+    "xlwt>=1.3.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"  # py314 drops the parentheses in `except (A, B):` (PEP 758)
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "C4", "RUF"]
+# Hebrew labels are the institutions' own strings: these letters are not typos for Latin ones.
+allowed-confusables = ["ן", "ט", "י", "ו"]  # Hebrew letters in report labels
+
+[tool.ruff.lint.per-file-ignores]
+# The normalizer exists to handle look-alike quote marks.
+"src/tik/text.py" = ["RUF001"]
+"tests/test_text.py" = ["RUF001"]
+# The masked form of a word is its length in angle quotes.
+"tests/api/test_feedback.py" = ["RUF001"]
+"tests/test_feedback_masking.py" = ["RUF001"]
+# The mask mark is U+2039 n U+203A, written out in expected values.
+"tests/diagnostics/*.py" = ["RUF001"]
+
+[tool.mypy]
+strict = true
+python_version = "3.14"
+mypy_path = "src"
+packages = ["tik"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# xlrd (legacy .xls reader), xlwt (synthetic .xls writer) and yfinance ship no type information, nor does google.cloud (storage).
+module = ["xlrd", "xlrd.*", "xlwt", "yfinance", "yfinance.*", "google.cloud", "google.cloud.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers -m 'not live'"
+markers = [
+    "live: hits real external APIs; excluded from CI",
+    "sqlite_only: needs a SQLite file or SQLite behaviour; skipped when TIK_TEST_PG_URL is set",
+    "postgres_only: needs a Postgres server (TIK_TEST_PG_URL); skipped without one",
+    "real_migrations: upgrades a new database through every revision, not from the template",
+    "stored_figures: keeps the stored analytics figures on (Postgres) and checks each against a fresh computation",
+]
+filterwarnings = ["error"]
+# A test that runs this long has hung or regressed: fail it by name instead of holding a CI runner
+# for hours (old#622). The slowest, the 200-file approval test (about a minute on Postgres, two on a
+# loaded machine), marks itself @pytest.mark.timeout(900); others take seconds.
+timeout = 300
+
+[tool.coverage.run]
+source = ["tik"]
+branch = true
+# Python 3.14 + sys.monitoring: far cheaper than the C tracer with branch coverage.
+core = "sysmon"
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
+skip_covered = true

@@ -1,0 +1,155 @@
+import { fireEvent, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { setCurrentPortfolio } from "../../api/client";
+import { fakeApi, portfolioRoutes, renderWithProviders } from "../../testing/fakeApi";
+import { distinctNotes, NoteText, trimZeros } from "./Notice";
+
+// tik's messages, translated from their codes (in English, so the strings read as the locale file).
+
+beforeEach(() => {
+  window.localStorage.setItem("tik-language", "en");
+  fakeApi(portfolioRoutes());
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setCurrentPortfolio(null);
+  window.localStorage.clear();
+});
+
+describe("NoteText", () => {
+  it("writes a message from its code, with dates and amounts as the page shows them", () => {
+    renderWithProviders(
+      <NoteText
+        note={{
+          code: "no_new_rows",
+          params: { through: "2026-09-30" },
+          text: "no new rows: the data is now checked through 2026-09-30",
+        }}
+      />,
+    );
+    expect(
+      screen.getByText("There are no new rows. The data is now checked through 30/09/2026."),
+    ).toBeInTheDocument();
+  });
+
+  it("picks the plural form by count, and the wording by direction", () => {
+    renderWithProviders(
+      <>
+        <p>
+          <NoteText note={{ code: "tax_shield_skipped", params: { count: 1 }, text: "x" }} />
+        </p>
+        <p>
+          <NoteText note={{ code: "tax_shield_skipped", params: { count: 3 }, text: "x" }} />
+        </p>
+        <p>
+          <NoteText
+            note={{
+              code: "statement_restated",
+              params: { date: "2026-01-01", amount: "50", direction: "out" },
+              text: "x",
+            }}
+          />
+        </p>
+        <p>
+          <NoteText
+            note={{
+              code: "statement_restated",
+              params: { date: "2026-01-01", amount: "50", direction: "in" },
+              text: "x",
+            }}
+          />
+        </p>
+      </>,
+    );
+    expect(screen.getByText("1 tax-shield row was skipped (it isn't cash).")).toBeInTheDocument();
+    expect(
+      screen.getByText("3 tax-shield rows were skipped (they aren't cash)."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/below the previous report's closing balance/)).toBeInTheDocument();
+    expect(screen.getByText(/above the previous report's closing balance/)).toBeInTheDocument();
+  });
+
+  it("says a kind of security in words", () => {
+    const { container } = renderWithProviders(
+      <NoteText
+        note={{
+          code: "security_changes_for_all",
+          params: { security_id: 7, security_name: "Synthetic 1", field: "kind", value: "bond" },
+          text: "x",
+        }}
+      />,
+    );
+    expect(container.textContent).toMatch(/The report gives the kind of .*Synthetic 1.* as Bond\./);
+  });
+
+  it("names the account a market problem left out", () => {
+    renderWithProviders(
+      <NoteText
+        note={{
+          code: "no_rate",
+          params: { currency: "EUR", account: "Broker" },
+          text: "x",
+        }}
+      />,
+    );
+    // The name alone is isolated, and the colon is outside it, on the text's own side.
+    const name = screen.getByText("Broker");
+    expect(name.tagName).toBe("BDI");
+    expect(name.nextSibling?.textContent).toBe(": ");
+    expect(screen.getByText(/no EUR exchange rate/i)).toBeInTheDocument();
+  });
+
+  it("shows the server's English text for a code it doesn't know", () => {
+    renderWithProviders(
+      <NoteText note={{ code: "from_a_newer_server", params: {}, text: "Something new" }} />,
+    );
+    const text = screen.getByText("Something new");
+    expect(text).toHaveAttribute("lang", "en");
+  });
+
+  it("names a security and opens its details from the name", async () => {
+    renderWithProviders(
+      <NoteText
+        note={{
+          code: "currency_unknown",
+          params: { security_id: 10, security_name: "Fund A" },
+          text: "x",
+        }}
+      />,
+    );
+    const link = screen.getByRole("button", { name: "Fund A" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(link);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("never mentions a command anywhere in the English or Hebrew wording", async () => {
+    const { default: en } = await import("../../i18n/en.json");
+    const { default: he } = await import("../../i18n/he.json");
+    const strings = (node: unknown): string[] =>
+      typeof node === "string"
+        ? [node]
+        : node && typeof node === "object"
+          ? Object.values(node).flatMap(strings)
+          : [];
+    const command =
+      /`|\btik (split|health|import|fetch|ticker|quiet|transfers|price|accounts|report|migrate)\b/;
+    for (const text of [...strings(en), ...strings(he)]) expect(text).not.toMatch(command);
+    expect(Object.keys(he.notes).length).toBeGreaterThanOrEqual(Object.keys(en.notes).length);
+  });
+});
+
+describe("helpers", () => {
+  it("trims the zeros of an exact decimal, and leaves integers alone", () => {
+    expect(trimZeros("30.00000000")).toBe("30");
+    expect(trimZeros("0.50")).toBe("0.5");
+    expect(trimZeros("100")).toBe("100");
+  });
+
+  it("keeps each message once", () => {
+    const a = { code: "x", params: { n: 1 }, text: "a" };
+    expect(distinctNotes([a, { ...a }, { ...a, params: { n: 2 } }])).toHaveLength(2);
+  });
+});

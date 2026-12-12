@@ -1,0 +1,117 @@
+import { describe, expect, it } from "vitest";
+
+import type { Import } from "./dataApi";
+import { importFlow, standing } from "./importFlow";
+import { diff, staged } from "./testFixtures";
+
+const states = (imp: Import, removals = false) =>
+  Object.fromEntries(importFlow(imp, removals).steps.map((s) => [s.id, s.state]));
+
+describe("importFlow", () => {
+  it("lets a settled transactions file be committed", () => {
+    const flow = importFlow(staged());
+    expect(flow.steps.map((s) => s.id)).toEqual([
+      "source",
+      "account",
+      "dates",
+      "actions",
+      "preview",
+    ]);
+    expect(flow.current).toBeNull();
+    expect(flow.canCommit).toBe(true);
+    expect(flow.held).toBe(false);
+  });
+
+  it("asks for the account first, and the preview waits for it", () => {
+    const imp = staged({ account_id: null }, { diff: null, blockers: ["assign an account"] });
+    const flow = importFlow(imp);
+    expect(flow.current).toBe("account");
+    expect(states(imp)).toMatchObject({ account: "ask", preview: "wait" });
+    expect(flow.canCommit).toBe(false);
+    expect(flow.conflicts).toEqual([]);
+  });
+
+  it("asks to confirm a suggested period, and to set a missing one", () => {
+    const suggested = importFlow(staged({ period_source: "suggested" }));
+    expect(suggested.steps[2]).toEqual({ id: "dates", state: "ask", reason: "confirm" });
+    expect(suggested.canCommit).toBe(false);
+    const missing = importFlow(staged({ period_from: null, period_to: null }, { diff: null }));
+    expect(missing.steps[2]).toEqual({ id: "dates", state: "ask", reason: "set" });
+  });
+
+  it("asks to confirm a holdings date taken from the file, or to set one", () => {
+    const holdings = { report_kind: "holdings" as const, period_from: null, period_to: null };
+    const fromFile = staged(
+      { ...holdings, as_of: "2026-10-31", as_of_source: "file" },
+      { diff: null },
+    );
+    expect(importFlow(fromFile).steps[2]).toEqual({ id: "dates", state: "ask", reason: "confirm" });
+    const none = staged({ ...holdings, as_of: null }, { diff: null });
+    expect(importFlow(none).steps[2]).toEqual({ id: "dates", state: "ask", reason: "set" });
+    const stated = staged(
+      { ...holdings, as_of: "2026-10-31", as_of_source: "report" },
+      { diff: null },
+    );
+    const flow = importFlow(stated);
+    expect(states(stated)).toMatchObject({ dates: "done", preview: "done" });
+    expect(flow.canCommit).toBe(true);
+  });
+
+  it("holds a file with unknown actions", () => {
+    const imp = staged(
+      {},
+      {
+        unknown_actions: [{ raw_action: "x", description: null }],
+        blockers: ["map the unknown actions"],
+      },
+    );
+    const flow = importFlow(imp);
+    expect(flow.held).toBe(true);
+    expect(flow.current).toBe("actions");
+    expect(flow.canCommit).toBe(false);
+  });
+
+  it("needs the removals confirmed when many rows would go", () => {
+    const imp = staged({}, { diff: diff({ removed: 8, warning: true }) });
+    expect(importFlow(imp).steps.at(-1)).toEqual({ id: "removals", state: "ask" });
+    expect(importFlow(imp).canCommit).toBe(false);
+    expect(importFlow(imp).needsRemovals).toBe(true);
+    expect(importFlow(imp, true).canCommit).toBe(true);
+    const waiting = staged({ account_id: null }, { diff: diff({ warning: true }) });
+    expect(states(waiting).removals).toBe("wait");
+  });
+
+  it("keeps the server's other blockers and refuses to commit", () => {
+    const conflict = { code: "covered_by_report", params: { file_name: "a.pdf" }, text: "x" };
+    const flow = importFlow(
+      staged({}, { conflicts: [conflict], blockers: ["a row lies outside the period"] }),
+    );
+    expect(flow.conflicts).toEqual([conflict]);
+    expect(flow.canCommit).toBe(false);
+  });
+
+  it("shows a conflict that leaves no diff", () => {
+    const conflict = { code: "rows_dont_fit", params: {}, text: "x" };
+    const imp = staged({}, { ready: false, diff: null, conflicts: [conflict], blockers: ["x"] });
+    expect(states(imp).preview).toBe("done");
+    expect(importFlow(imp).canCommit).toBe(false);
+    expect(standing(imp)).toBe("blocked");
+  });
+
+  it("never commits what isn't staged or has no preview", () => {
+    expect(importFlow(staged({ status: "committed" })).canCommit).toBe(false);
+    expect(importFlow(staged({ preview: null })).canCommit).toBe(false);
+  });
+});
+
+describe("standing", () => {
+  it("says how a file stands in one word", () => {
+    expect(standing(staged())).toBe("ready");
+    const not = { ready: false };
+    expect(standing(staged({ period_source: "suggested" }, not))).toBe("ask");
+    expect(standing(staged({}, { ...not, blockers: ["covered"] }))).toBe("blocked");
+    expect(standing(staged({}, { ...not, diff: diff({ removed: 1 }) }))).toBe("replaces");
+    const many = staged({}, { ...not, diff: diff({ removed: 9, warning: true }) });
+    expect(standing(many)).toBe("replaces");
+  });
+});

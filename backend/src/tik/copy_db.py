@@ -1,0 +1,598 @@
+"""A one-off copy of a local database and its raw files into a hosted tik's empty ones (old#297).
+
+`tik copy-db` runs where the hosted database is reachable (a job beside the app, say, so the
+database password never lands on a laptop). It:
+
+1. checks the source SQLite file is at this code's alembic head, with the seed mappings this code
+   ships (otherwise: run `tik migrate` locally first);
+2. upgrades the target Postgres to head and syncs seed data (`tik migrate`'s code path);
+3. refuses unless the target holds no portfolio data. Users other than the built-in local one,
+   their saved keys and the people allowed to sign in (`KEPT_TABLES`) may be there
+   (someone already signed in) and are kept untouched; a source row colliding
+   with one of them (id or unique value) is refused;
+4. copies every raw file into the raw store (hash checked after writing; a file already there
+   with the same hash is skipped);
+5. in ONE transaction: removes the rows `tik migrate` made (the built-in local user and the seed
+   action mappings), copies every table in foreign-key order with the source's ids, resets every
+   id sequence past the largest id (of both sides), and compares both sides (row counts, then
+   every column of every row, money exactly as Decimal) before committing. Any mismatch rolls
+   it all back.
+
+Output is counts only: table names and numbers, never a value. Every failure is a `CopyDbError`
+whose message is safe to show.
+"""
+
+from __future__ import annotations
+
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import (
+    JSON,
+    Connection,
+    Engine,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    UniqueConstraint,
+    column,
+    delete,
+    func,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.engine import make_url
+
+from tik.config import Settings, sqlite_url
+from tik.db.base import Base
+from tik.db.enums import Institution, JobStatus
+from tik.db.migrate import alembic_config, migrate
+from tik.db.models import Account, ActionMapping, Import, Job, User
+from tik.db.seed import SEED_MAPPINGS
+from tik.db.session import make_engine
+from tik.ingest.fetch import was_fetched
+from tik.ingest.raw_store import GcsRawStore, LocalRawStore, RawStore, raw_store, sha256_hex
+from tik.ingest.staging import FETCHED_BY
+
+BATCH = 2000
+SOURCE_DB_NAME = "tik.db"
+SOURCE_RAW_DIR = "raw/"
+
+
+class CopyDbError(RuntimeError):
+    """A refusal or a failed check; the message never holds a value from the data."""
+
+
+@dataclass
+class RawReport:
+    copied: int = 0
+    skipped: int = 0  # already in the store with the same hash
+    bad_name: int = 0  # a name that is not its content's SHA-256
+    bad_copy: int = 0  # written, but not read back as the same bytes
+    missing: int = 0  # listed, but gone or unreadable when read
+
+    @property
+    def failed(self) -> int:
+        return self.bad_name + self.bad_copy + self.missing
+
+    def describe(self) -> str:
+        return (
+            f"{self.bad_name} named other than their hash, {self.bad_copy} failed the check "
+            f"after copying, {self.missing} unreadable"
+        )
+
+
+@dataclass
+class CopyReport:
+    counts: dict[str, int] = field(default_factory=dict)  # rows per table (equal on both sides)
+    raw: RawReport = field(default_factory=RawReport)
+    removed: dict[str, int] = field(default_factory=dict)  # target rows replaced, per table
+    stamped: int = 0  # fetched imports given `fetched_by` (with --fetched-by)
+    unowned: int = 0  # fetched imports left without one (without it)
+
+    @property
+    def rows(self) -> int:
+        return sum(self.counts.values())
+
+
+# Not copied: the target's own data version (its triggers move it with the copy) and the stored
+# figures (computed from the target's data, never carried over).
+NOT_COPIED = frozenset({"data_version", "analytics_cache"})
+
+
+def _tables() -> list[Table]:
+    """The schema's tables in foreign-key order, without NOT_COPIED, with JSON columns that keep
+    a missing value as SQL NULL (the default would write the JSON `null` for a None), so the copy
+    is exact."""
+    metadata = MetaData()
+    copies = {
+        t.name: t.to_metadata(metadata)
+        for t in Base.metadata.tables.values()
+        if t.name not in NOT_COPIED
+    }
+    for table in copies.values():
+        for col in table.columns:
+            if isinstance(col.type, JSON):
+                col.type = JSON(none_as_null=True)
+    return [copies[t.name] for t in Base.metadata.sorted_tables if t.name in copies]
+
+
+def check_source(engine: Engine, settings: Settings) -> None:
+    """Refuse a source that is not at this code's head with this code's seed mappings."""
+    head = ScriptDirectory.from_config(alembic_config(settings.db_url)).get_current_head()
+    with engine.connect() as conn:
+        if MigrationContext.configure(conn).get_current_revision() != head:
+            raise CopyDbError(
+                "the source database is not at this version's schema: run `tik migrate` on it "
+                "(locally) first"
+            )
+        rows = conn.execute(
+            select(
+                ActionMapping.institution,
+                ActionMapping.raw_action,
+                ActionMapping.description_regex,
+                ActionMapping.condition,
+                ActionMapping.normalized_type,
+                ActionMapping.priority,
+            ).where(ActionMapping.is_seed.is_(True))
+        ).all()
+    have = {(r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows}
+    want = {(*m.key, m.normalized_type, m.priority) for m in SEED_MAPPINGS}
+    if have != want or len(rows) != len(want):
+        raise CopyDbError(
+            "the source database's seed mappings differ from this version's: run `tik migrate` "
+            "on it (locally) first"
+        )
+
+
+# Per-user rows that are not portfolio data: the hosted database may already hold a
+# signed-in user, saved API keys, the people allowed to sign in, the devices that get
+# notifications and what was told there. They are kept untouched; the copy refuses if a source row
+# collides with one of them. (Feedback and the error log are not listed: they may point at
+# portfolios, so they count as data.)
+KEPT_TABLES = ("users", "user_secrets", "allowed_people", "push_devices", "notifications")
+
+
+# Rows the hosted database may already hold that are not portfolio data, and that the source's
+# rows replace (deleted from the target inside the copy transaction, counts printed):
+# - what only the refresh job fills (the daily refresh runs from the first deploy): shared
+#   re-fetchable market data and its fetch log;
+#   pension tracks, fund data and securities are not here: a person or an import makes them;
+# - finished jobs (a pending or running one refuses the copy);
+# - error_log and feedback rows with no portfolio (from trying the app out).
+REFRESH_TABLES = ("cpi", "fx_rates", "prices", "marketdata_fetches")
+PORTFOLIO_LESS_TABLES = ("error_log", "feedback")
+ACTIVE_JOBS = (JobStatus.PENDING, JobStatus.RUNNING)
+
+
+def non_empty_tables(conn: Connection, tables: list[Table]) -> list[str]:
+    """The tables that hold portfolio data or anything else the copy would mix with: every table
+    except KEPT_TABLES (per-user rows), REFRESH_TABLES and finished jobs, portfolio-less
+    PORTFOLIO_LESS_TABLES rows (all replaced by the copy) and the seed action mappings that
+    `tik migrate` makes. A pending or running job is listed as `jobs (running)`. Empty list: no
+    portfolio data."""
+    found: list[str] = []
+    for table in tables:
+        if table.name in KEPT_TABLES or table.name in REFRESH_TABLES:
+            continue
+        query = select(func.count()).select_from(table)
+        name = table.name
+        if table.name == ActionMapping.__tablename__:
+            query = query.where(
+                ~(table.c.is_seed.is_(True) & table.c.portfolio_id.is_(None)),
+            )
+        elif table.name == Job.__tablename__:
+            query = query.where(table.c.status.in_(ACTIVE_JOBS))
+            name = "jobs (pending or running)"
+        elif table.name in PORTFOLIO_LESS_TABLES:
+            query = query.where(table.c.portfolio_id.is_not(None))
+        if conn.scalar(query):
+            found.append(name)
+    return found
+
+
+def clear_replaced(conn: Connection, tables: list[Table]) -> dict[str, int]:
+    """Delete the target rows the source's replace (see REFRESH_TABLES); rows deleted per table."""
+    removed: dict[str, int] = {}
+    for table in tables:
+        if table.name in REFRESH_TABLES:
+            statement = delete(table)
+        elif table.name == Job.__tablename__:
+            statement = delete(table).where(table.c.status.not_in(ACTIVE_JOBS))
+        elif table.name in PORTFOLIO_LESS_TABLES:
+            statement = delete(table).where(table.c.portfolio_id.is_(None))
+        else:
+            continue
+        removed[table.name] = conn.execute(statement).rowcount
+    return {k: v for k, v in removed.items() if v}
+
+
+def kept_counts(conn: Connection, tables: list[Table]) -> dict[str, int]:
+    """Rows of KEPT_TABLES that stay in the target (every user but the built-in local one)."""
+    out: dict[str, int] = {}
+    for table in tables:
+        if table.name not in KEPT_TABLES:
+            continue
+        query = select(func.count()).select_from(table)
+        if table.name == "users":
+            query = query.where(table.c.is_local.is_(False))
+        out[table.name] = conn.scalar(query) or 0
+    return out
+
+
+def check_collisions(source: Connection, target: Connection, tables: list[Table]) -> None:
+    """Refuse when a source row of a kept table has the id or a unique value of a target row that
+    stays (counts only)."""
+    bad: list[str] = []
+    for table in tables:
+        if table.name not in KEPT_TABLES:
+            continue
+        unique = [
+            tuple(c.name for c in con.columns)
+            for con in table.constraints
+            if isinstance(con, UniqueConstraint)
+        ] + [(c.name,) for c in table.columns if c.unique]
+        keys = [tuple(c.name for c in table.primary_key.columns), *unique]
+        stay = select(table)
+        if table.name == "users":
+            stay = stay.where(table.c.is_local.is_(False))
+        kept = [dict(r._mapping) for r in target.execute(stay)]
+        n = 0
+        for row in (dict(r._mapping) for r in source.execute(select(table))):
+            if any(
+                all(row[c] is not None for c in key)
+                and any(all(k[c] == row[c] for c in key) for k in kept)
+                for key in keys
+            ):
+                n += 1
+        if n:
+            bad.append(f"{table.name}: {n} rows")
+    if bad:
+        raise CopyDbError(
+            "rows of the source collide with users already in the target ("
+            + "; ".join(bad)
+            + "); remove the hosted user first (and its keys), then run the copy again"
+        )
+
+
+def scan_source(source: Connection, tables: list[Table]) -> None:
+    """Refuse, before anything is written, a source value Postgres would not take: text longer
+    than its column's length, or containing NUL. Counts per column only, never a value."""
+    bad: list[str] = []
+    for table in tables:
+        for col in table.columns:
+            if not isinstance(col.type, String):
+                continue
+            limit = getattr(col.type, "length", None)
+            long = nul = 0
+            # Untyped, so an unknown enum value is read as text, not raised with its value.
+            rows: Any = source.execute(select(column(col.name)).select_from(table))
+            for row in rows:
+                value: Any = row[0]
+                if isinstance(value, str):
+                    long += limit is not None and len(value) > limit
+                    nul += "\x00" in value
+            if long:
+                bad.append(f"{table.name}.{col.name}: {long} values longer than {limit}")
+            if nul:
+                bad.append(f"{table.name}.{col.name}: {nul} values with a NUL character")
+    if bad:
+        raise CopyDbError(
+            "the source holds values Postgres cannot take (fix them locally first): "
+            + "; ".join(bad)
+        )
+
+
+def _copy_table(source: Connection, target: Connection, table: Table) -> int:
+    count = 0
+    result = source.execution_options(stream_results=True).execute(select(table))
+    for part in result.partitions(BATCH):
+        rows = [dict(row._mapping) for row in part]
+        target.execute(table.insert(), rows)
+        count += len(rows)
+    return count
+
+
+def _is_unowned_fetch(name: str, summary: Any, institution: Institution | None) -> bool:
+    """A fetched import (by `ingest.fetch.was_fetched`'s own rule: its flag, else, with no flag,
+    its file name; a NULL summary included) that has no `fetched_by`."""
+    if institution is None or not was_fetched(name, summary, institution):
+        return False
+    return FETCHED_BY not in (summary or {})
+
+
+def _stamped(name: str, summary: Any, institution: Institution | None, user_id: int | None) -> Any:
+    """The import summary as the copy leaves it: a fetched import without `fetched_by` gets the
+    hosted user's id (a local fetch has none; hosted, such an import is nobody's and its account
+    could not be fetched again)."""
+    if user_id is not None and _is_unowned_fetch(name, summary, institution):
+        return {**(summary or {}), FETCHED_BY: user_id}
+    return summary
+
+
+def _institutions(conn: Connection) -> dict[int, Institution]:
+    return {int(i): inst for i, inst in conn.execute(select(Account.id, Account.institution))}
+
+
+def hosted_user_id(conn: Connection, email: str) -> int:
+    row = conn.scalar(
+        select(User.id).where(User.email == email.strip().lower(), User.is_local.is_(False))
+    )
+    if row is None:
+        raise CopyDbError(
+            "no user with the --fetched-by email exists in the target: sign in to the hosted "
+            "app with that account first"
+        )
+    return int(row)
+
+
+def stamp_fetched(conn: Connection, table: Table, user_id: int | None) -> tuple[int, int]:
+    """(stamped, unowned): with a user, give every copied fetched import without `fetched_by`
+    that id; without, only count them."""
+    done = left = 0
+    institutions = _institutions(conn)
+    rows = conn.execute(
+        select(table.c.id, table.c.file_name, table.c.account_id, table.c.summary_json)
+    ).all()
+    for imp_id, name, account_id, summary in rows:
+        institution = institutions.get(account_id)
+        if not _is_unowned_fetch(name, summary, institution):
+            continue
+        if user_id is None:
+            left += 1
+            continue
+        conn.execute(
+            update(table)
+            .where(table.c.id == imp_id)
+            .values(summary_json=_stamped(name, summary, institution, user_id))
+        )
+        done += 1
+    return done, left
+
+
+def _reset_sequences(conn: Connection, tables: list[Table]) -> None:
+    """Every id sequence continues after the largest copied id (a new row gets a fresh id)."""
+    quote = conn.dialect.identifier_preparer.quote
+    for table in tables:
+        pk = list(table.primary_key.columns)
+        if len(pk) != 1 or not isinstance(pk[0].type, Integer):
+            continue
+        sequence = conn.scalar(
+            text("SELECT pg_get_serial_sequence(:t, :c)"),
+            {"t": quote(table.name), "c": pk[0].name},
+        )
+        if sequence is None:  # the key is not generated (a foreign key, say)
+            continue
+        column = quote(pk[0].name)
+        conn.execute(
+            text(
+                "SELECT setval(CAST(:s AS regclass), "
+                f"COALESCE((SELECT MAX({column}) FROM {quote(table.name)}), 0) + 1, false)"
+            ),
+            {"s": sequence},
+        )
+
+
+def _rows_by_key(conn: Connection, table: Table) -> dict[tuple[Any, ...], tuple[Any, ...]]:
+    keys = [c.name for c in table.primary_key.columns]
+    out: dict[tuple[Any, ...], tuple[Any, ...]] = {}
+    for row in conn.execution_options(stream_results=True).execute(select(table)):
+        mapping = row._mapping
+        out[tuple(mapping[k] for k in keys)] = tuple(row)
+    return out
+
+
+def verify(
+    source: Connection,
+    target: Connection,
+    tables: list[Table],
+    kept: dict[str, int],
+    fetched_by: int | None = None,
+) -> dict[str, int]:
+    """Row counts per table and then every row's every column (Decimal money compared exactly,
+    since the values are read back through the same types), on both sides. Raises with table
+    names and counts only. A kept table's target also holds its kept rows. Returns the source's
+    row counts."""
+    counts: dict[str, int] = {}
+    bad: list[str] = []
+    for table in tables:
+        if not table.primary_key.columns:
+            raise CopyDbError(f"{table.name} has no primary key to compare rows by")
+        n_source = source.scalar(select(func.count()).select_from(table)) or 0
+        n_target = target.scalar(select(func.count()).select_from(table)) or 0
+        if n_source + kept.get(table.name, 0) != n_target:
+            bad.append(f"{table.name}: {n_source} rows in the source, {n_target} copied")
+            continue
+        counts[table.name] = n_source
+        want = _rows_by_key(source, table)
+        if table.name == Import.__tablename__ and fetched_by is not None:
+            names = [c.name for c in table.columns]
+            at, name_at, acct_at = (
+                names.index(n) for n in ("summary_json", "file_name", "account_id")
+            )
+            institutions = _institutions(source)
+            want = {
+                k: (
+                    *row[:at],
+                    _stamped(row[name_at], row[at], institutions.get(row[acct_at]), fetched_by),
+                    *row[at + 1 :],
+                )
+                for k, row in want.items()
+            }
+        have = _rows_by_key(target, table)
+        differ = sum(1 for key, row in want.items() if have.get(key) != row)
+        if differ:
+            bad.append(f"{table.name}: {differ} rows differ")
+    if bad:
+        raise CopyDbError(
+            "the copy does not match the source (nothing was written): " + "; ".join(bad)
+        )
+    return counts
+
+
+def copy_raw(source: RawStore, target: RawStore) -> RawReport:
+    """Every file of `source` into `target` under its hash key, checked after copying."""
+    report = RawReport()
+    try:
+        names = source.list()
+    except Exception as e:
+        raise CopyDbError(f"raw store: listing failed ({type(e).__name__})") from None
+    for name in names:
+        digest = name.partition(".")[0]
+        try:
+            data = source.get(name)
+        except (OSError, ValueError):  # gone, or unreadable (the store words it as OSError)
+            report.missing += 1
+            continue
+        if sha256_hex(data) != digest:  # not the content-addressed name tik gave it
+            report.bad_name += 1
+            continue
+        try:
+            key = (
+                target.put(data, name[len(digest) :])
+                if not _present(target, name, digest)
+                else None
+            )
+            if key is None:
+                report.skipped += 1
+            elif key == name.lower() and sha256_hex(target.get(key)) == digest:
+                report.copied += 1
+            else:
+                report.bad_copy += 1
+        except CopyDbError:
+            raise
+        except Exception as e:
+            raise CopyDbError(f"raw store: writing failed ({type(e).__name__})") from None
+    return report
+
+
+def _present(target: RawStore, name: str, digest: str) -> bool:
+    key = name.lower()
+    if not target.has(key):
+        return False
+    if sha256_hex(target.get(key)) != digest:
+        raise CopyDbError("a file in the raw store differs from the source file of its name")
+    return True
+
+
+def copy_database(
+    source_db: Path,
+    source_raw: RawStore,
+    settings: Settings,
+    *,
+    migrate_target: Callable[[Settings], object] = migrate,
+    fetched_by: str | None = None,
+) -> CopyReport:
+    if not source_db.is_file():
+        raise CopyDbError("the source database file does not exist")
+    if make_url(settings.db_url).get_backend_name() != "postgresql":
+        raise CopyDbError("the target (TIK_DB_URL) is not a Postgres database")
+    if not settings.raw_bucket:
+        raise CopyDbError("TIK_RAW_BUCKET must name the bucket the raw files are copied to")
+
+    source_engine = make_engine(sqlite_url(source_db), read_only=True)
+    target_engine = make_engine(
+        settings.db_url, read_only=settings.db_read_only, hide_parameters=True
+    )
+    try:
+        check_source(source_engine, settings)
+        tables = _tables()
+        with source_engine.connect() as src:
+            scan_source(src, tables)
+        migrate_target(settings)
+        with target_engine.connect() as conn:
+            used = non_empty_tables(conn, tables)
+        if used:
+            raise CopyDbError(
+                "the target database already holds data (" + ", ".join(used) + "); "
+                "the copy needs a fresh one"
+            )
+        report = CopyReport(raw=copy_raw(source_raw, raw_store(settings)))
+        if report.raw.failed:
+            raise CopyDbError(
+                f"raw files failed ({report.raw.describe()}); the database was not copied"
+            )
+        step = "the copy"
+        try:
+            with source_engine.connect() as src, target_engine.begin() as dst:
+                # What `tik migrate` made: the source has the same rows (checked above for the
+                # seed; the local user is the same fixed row), with the ids its own tables refer
+                # to.
+                # The replaced rows go first: a portfolio-less error or feedback row may name the
+                # target's local user.
+                owner = hosted_user_id(dst, fetched_by) if fetched_by else None
+                report.removed = clear_replaced(dst, tables)
+                dst.execute(delete(ActionMapping).where(ActionMapping.is_seed.is_(True)))
+                dst.execute(delete(User).where(User.is_local.is_(True)))
+                kept = kept_counts(dst, tables)
+                check_collisions(src, dst, tables)
+                for table in tables:
+                    step = table.name
+                    _copy_table(src, dst, table)
+                step = "the fetched imports"
+                imports = next(t for t in tables if t.name == Import.__tablename__)
+                report.stamped, report.unowned = stamp_fetched(dst, imports, owner)
+                step = "the id sequences"
+                _reset_sequences(dst, tables)
+                step = "the final check"
+                report.counts = verify(src, dst, tables, kept, owner)
+        except CopyDbError:
+            raise
+        except Exception as e:  # a driver's message can hold a row's values: the class only
+            raise CopyDbError(
+                f"database error in {step} ({type(e).__name__}); nothing was written"
+            ) from None
+        return report
+    finally:
+        source_engine.dispose()
+        target_engine.dispose()
+
+
+def local_source(source: Path, raw_dir: Path) -> tuple[Path, RawStore]:
+    return source, LocalRawStore(raw_dir)
+
+
+def bucket_source(settings: Settings, prefix: str, scratch: Path) -> tuple[Path, RawStore]:
+    """Download `<prefix>tik.db` to `scratch`; the raw files are read in place."""
+    from tik.storage import bucket
+
+    if not settings.raw_bucket:
+        raise CopyDbError("TIK_RAW_BUCKET must name the bucket that holds the upload")
+    prefix = prefix if prefix.endswith("/") else prefix + "/"
+    blob = bucket(settings.raw_bucket).blob(prefix + SOURCE_DB_NAME)
+    try:
+        found = blob.exists()
+        if found:
+            data = blob.download_as_bytes()
+    except Exception as e:
+        raise CopyDbError(f"the bucket can't be read ({type(e).__name__})") from None
+    if not found:
+        raise CopyDbError(f"{prefix}{SOURCE_DB_NAME} is not in the bucket")
+    path = scratch / SOURCE_DB_NAME
+    path.write_bytes(data)
+    return path, GcsRawStore(settings.raw_bucket, prefix + SOURCE_RAW_DIR)
+
+
+def run_copy(
+    settings: Settings,
+    *,
+    source: Path | None,
+    raw_dir: Path | None,
+    from_bucket_prefix: str | None,
+    fetched_by: str | None = None,
+) -> CopyReport:
+    if from_bucket_prefix is not None:
+        with tempfile.TemporaryDirectory(prefix="tik-copy-db-") as scratch:
+            db, raw = bucket_source(settings, from_bucket_prefix, Path(scratch))
+            return copy_database(db, raw, settings, fetched_by=fetched_by)
+    if source is None or raw_dir is None:
+        raise CopyDbError("give --source and --raw-dir, or --from-bucket-prefix")
+    db, raw = local_source(source, raw_dir)
+    return copy_database(db, raw, settings, fetched_by=fetched_by)

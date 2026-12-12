@@ -1,0 +1,409 @@
+"""What a report says about a security others hold too (old#335).
+
+Securities are shared, so a report of one portfolio may change a security's ISIN, symbol or
+currency (or merge two securities) by itself only when no other portfolio holds the securities
+involved. Otherwise it is kept as a claim, which an admin accepts or not, and the import is saved
+with what is stored. See docs/plan/13-storage-backup-and-hosting-readiness.md, "Reports and shared
+securities".
+
+A claim is open while it is pending, an import that says it still has rows of the security, and
+accepting it would still change something: all three are read when asked, so replacing the import
+or learning the fact another way ends the question with nothing to clean up.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from sqlalchemy import delete, exists, func, or_, select, update
+from sqlalchemy.orm import Session
+
+from tik.db.enums import ClaimField, ClaimStatus, CurrencySource, PriceUnit
+from tik.db.models import (
+    Account,
+    HoldingsSnapshot,
+    Import,
+    Price,
+    Security,
+    SecurityClaim,
+    SecurityClaimSource,
+    Transaction,
+)
+from tik.ingest.merge_securities import can_merge, merge_security, same_prices
+from tik.notes import Note
+
+
+class ClaimClosedError(RuntimeError):
+    """The claim isn't open any more (answered, or nothing says it now)."""
+
+
+class ClaimChangedError(RuntimeError):
+    """Accepting would now do something else than what the admin was shown."""
+
+
+class CannotUndoError(RuntimeError):
+    """A merge, a fact that changed again since, or one that a report has since relied on."""
+
+
+def lock_securities(session: Session, *ids: int) -> None:
+    """Hold the securities until the transaction ends and read them again. On Postgres an import
+    that is adding rows of one finishes first (a row's foreign key holds its security), so who
+    holds them is known for certain afterwards. SQLite has one writer at a time: a no-op UPDATE
+    takes its lock (as `lock_portfolio`)."""
+    session.flush()
+    if session.get_bind().dialect.name == "sqlite":
+        session.execute(update(Security).where(Security.id.in_(ids)).values(id=Security.id))
+    session.scalars(
+        select(Security)
+        .where(Security.id.in_(ids))
+        .order_by(Security.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    for found in list(session):  # an admin may have answered while this waited
+        if isinstance(found, SecurityClaim):
+            session.expire(found)
+
+
+def holders(session: Session) -> dict[int, set[int]]:
+    """The portfolios with rows of each security (a rebuild takes it before it deletes them)."""
+    found: dict[int, set[int]] = {}
+    for model in (Transaction, HoldingsSnapshot):
+        for security_id, portfolio_id in session.execute(
+            select(model.security_id, Account.portfolio_id)
+            .join(Account, Account.id == model.account_id)
+            .distinct()
+        ):
+            if security_id is not None:
+                found.setdefault(security_id, set()).add(portfolio_id)
+    return found
+
+
+def others_hold(session: Session, security_id: int, portfolio_id: int) -> bool:
+    """Whether another portfolio has rows of the security."""
+    others = select(Account.id).where(Account.portfolio_id != portfolio_id)
+    return any(
+        session.scalar(
+            select(model.id)
+            .where(model.security_id == security_id, model.account_id.in_(others))
+            .limit(1)
+        )
+        is not None
+        for model in (Transaction, HoldingsSnapshot)
+    )
+
+
+def stored_value(security: Security, field: ClaimField) -> str | None:
+    if field is ClaimField.ISIN:
+        return security.isin
+    return security.symbol if field is ClaimField.SYMBOL else security.currency
+
+
+def merges_with(session: Session, security: Security, claim: SecurityClaim) -> Security | None:
+    """The security that already has the claimed ISIN: accepting makes the two one."""
+    if claim.field is not ClaimField.ISIN:
+        return None
+    return session.scalar(
+        select(Security).where(Security.isin == claim.value, Security.id != security.id)
+    )
+
+
+def find(session: Session, security_id: int, field: ClaimField, value: str) -> SecurityClaim | None:
+    return session.scalar(
+        select(SecurityClaim).where(
+            SecurityClaim.security_id == security_id,
+            SecurityClaim.field == field,
+            SecurityClaim.value == value,
+        )
+    )
+
+
+def replaced_currency(
+    session: Session, security: Security, price_unit: PriceUnit, currency: str | None
+) -> bool:
+    """Whether an admin's answer replaced this currency and unit: a report that names the security
+    by its ISIN still means this one, not another listing."""
+    if currency is None or currency == security.currency:
+        return False
+    claim = find(session, security.id, ClaimField.CURRENCY, currency)
+    if claim is None or claim.price_unit is not price_unit:
+        return False
+    # Accepted once and replaced since, or stored before any answer (`accept` settles it).
+    return claim.status is ClaimStatus.ACCEPTED or (
+        claim.status is ClaimStatus.KEPT and claim.answered_at is None
+    )
+
+
+def joined_by_currency(
+    session: Session, security: Security, price_unit: PriceUnit, currency: str | None
+) -> SecurityClaim | None:
+    """The accepted currency without which a report that names this security by its ISIN would
+    mean another listing (also when a later answer replaced it)."""
+    if currency is None:
+        return None
+    claim = find(session, security.id, ClaimField.CURRENCY, currency)
+    if claim is None or claim.status is not ClaimStatus.ACCEPTED:
+        return None
+    before = Security(currency=claim.replaced_value, price_unit=claim.replaced_unit or price_unit)
+    return None if same_prices(before, price_unit, currency) else claim
+
+
+def relied_on(
+    session: Session, security: Security, isin: str, price_unit: PriceUnit, currency: str | None
+) -> list[SecurityClaim]:
+    """The accepted claims without which a report that names this security by its ISIN alone
+    wouldn't find it."""
+    by_isin = find(session, security.id, ClaimField.ISIN, isin)
+    if by_isin is not None and by_isin.status is not ClaimStatus.ACCEPTED:
+        by_isin = None
+    by_currency = joined_by_currency(session, security, price_unit, currency)
+    return [c for c in (by_isin, by_currency) if c is not None]
+
+
+def record(
+    session: Session,
+    security_id: int,
+    field: ClaimField,
+    value: str,
+    import_id: int,
+    price_unit: PriceUnit | None = None,
+) -> None:
+    """An import's report says this (`price_unit`: a currency's): asked about unless it was
+    answered before."""
+    claim = find(session, security_id, field, value)
+    if claim is None:
+        claim = SecurityClaim(
+            security_id=security_id,
+            field=field,
+            value=value,
+            status=ClaimStatus.PENDING,
+            created_at=datetime.now(UTC),
+            final=False,
+        )
+        session.add(claim)
+        session.flush()
+    if claim.status is ClaimStatus.PENDING and field is ClaimField.CURRENCY:
+        claim.price_unit = price_unit
+    if session.get(SecurityClaimSource, (claim.id, import_id)) is None:
+        session.add(SecurityClaimSource(claim_id=claim.id, import_id=import_id))
+        session.flush()
+
+
+def forget_import(session: Session, import_id: int) -> None:
+    """Before an import is committed (again): what it says now is recorded as it commits."""
+    session.execute(delete(SecurityClaimSource).where(SecurityClaimSource.import_id == import_id))
+
+
+def _asks(session: Session, claim: SecurityClaim) -> bool:
+    """Whether accepting the claim would change something."""
+    security = session.get_one(Security, claim.security_id)
+    stored = stored_value(security, claim.field)
+    if claim.field is ClaimField.CURRENCY:
+        return stored != claim.value and security.price_unit is not PriceUnit.CRYPTO
+    if stored is not None:  # an ISIN and a symbol are only ever filled in
+        return False
+    other = merges_with(session, security, claim)
+    return other is None or can_merge(other, security)
+
+
+def open_claims(
+    session: Session, portfolio_id: int | None = None, account_id: int | None = None
+) -> list[SecurityClaim]:
+    """The claims waiting for an admin: all, or those one portfolio's (one account's) own reports
+    make. Nobody but an admin is shown another portfolio's."""
+    source = SecurityClaimSource
+    rows = [
+        exists().where(
+            model.import_id == source.import_id, model.security_id == SecurityClaim.security_id
+        )
+        for model in (Transaction, HoldingsSnapshot)
+    ]
+    live = (
+        select(source.claim_id)
+        .join(Import, Import.id == source.import_id)
+        .where(source.claim_id == SecurityClaim.id, or_(*rows))
+    )
+    if portfolio_id is not None:
+        live = live.where(Import.portfolio_id == portfolio_id)
+    if account_id is not None:
+        live = live.where(Import.account_id == account_id)
+    found = session.scalars(
+        select(SecurityClaim)
+        .where(SecurityClaim.status == ClaimStatus.PENDING, live.exists())
+        .order_by(SecurityClaim.id)
+    )
+    return [c for c in found if _asks(session, c)]
+
+
+def currencies_in_doubt(session: Session, portfolio_id: int) -> set[int]:
+    """Securities whose stored currency one of the portfolio's own reports disputes."""
+    return {
+        c.security_id
+        for c in open_claims(session, portfolio_id)
+        if c.field is ClaimField.CURRENCY
+        and session.get_one(Security, c.security_id).currency is not None
+    }
+
+
+FIELD_NAMES = {
+    "isin": "ISIN",
+    "symbol": "symbol",
+    "currency": "currency",
+    "tase_number": "TASE number",
+    "kind": "kind",
+}
+
+
+def checked_note(name: str, security_id: int | None, field: ClaimField, value: str) -> Note:
+    """For whoever imported the report: says what is checked, never that (or which) others hold
+    the security."""
+    return Note(
+        "security_checked",
+        f"{name}: the report gives its {FIELD_NAMES[field.value]} as {value}, which isn't what tik "
+        "has; the administrator is asked, and until then tik uses what it has",
+        security_id=security_id,
+        security_name=name,
+        field=field.value,
+        value=value,
+    )
+
+
+@dataclass(frozen=True)
+class Moves:
+    """What merging moves, in every portfolio."""
+
+    transactions: int
+    holdings: int
+    prices: int
+
+
+def moves(session: Session, duplicate: Security) -> Moves:
+    def count(model: type[Transaction] | type[HoldingsSnapshot] | type[Price]) -> int:
+        return (
+            session.scalar(
+                select(func.count()).select_from(model).where(model.security_id == duplicate.id)
+            )
+            or 0
+        )
+
+    return Moves(count(Transaction), count(HoldingsSnapshot), count(Price))
+
+
+def _answerable(
+    session: Session, claim_id: int, stored: str | None, other_id: int | None
+) -> tuple[SecurityClaim, Security, Security | None]:
+    """The open claim with its securities held, when it is still what the admin was shown: the
+    same stored value, and the same security to merge with."""
+    claim = session.get(SecurityClaim, claim_id)
+    if claim is None:
+        raise ClaimClosedError
+    lock_securities(session, *(i for i in (claim.security_id, other_id) if i is not None))
+    session.expire_all()  # what was read before the lock may have changed since
+    claim = session.get(SecurityClaim, claim_id)
+    if claim is None or claim.id not in {c.id for c in open_claims(session)}:
+        raise ClaimClosedError
+    security = session.get_one(Security, claim.security_id)
+    other = merges_with(session, security, claim)
+    if stored_value(security, claim.field) != stored or (other.id if other else None) != other_id:
+        raise ClaimChangedError
+    return claim, security, other
+
+
+def accept(session: Session, claim_id: int, stored: str | None, other_id: int | None) -> None:
+    """Change the shared fact for every holder (MergeConflictError: an account holds both
+    securities on the same day)."""
+    claim, security, other = _answerable(session, claim_id, stored, other_id)
+    if claim.field is ClaimField.SYMBOL:
+        security.symbol = claim.value
+    elif claim.field is ClaimField.ISIN:
+        if other is not None:
+            merge_security(session, other, security)
+            claim.final = True
+        security.isin = claim.value
+    else:
+        claim.replaced_value, claim.replaced_source = security.currency, security.currency_source
+        claim.replaced_unit = security.price_unit
+        claim.newest_security = session.scalar(select(func.max(Security.id)))
+        if security.currency is not None:
+            # The reports that stated the old one will again: decided already.
+            old = find(session, security.id, ClaimField.CURRENCY, security.currency)
+            if old is None:
+                old = SecurityClaim(
+                    security_id=security.id,
+                    field=ClaimField.CURRENCY,
+                    value=security.currency,
+                    status=ClaimStatus.PENDING,
+                    created_at=datetime.now(UTC),
+                    final=False,
+                )
+                session.add(old)
+            old.price_unit = security.price_unit
+            if old.status is not ClaimStatus.ACCEPTED:  # (an earlier answer can return)
+                old.status, old.answered_at = ClaimStatus.KEPT, None  # tik's, not one to list
+        security.currency, security.currency_source = claim.value, CurrencySource.REPORT
+        security.price_unit = claim.price_unit or security.price_unit
+    claim.status, claim.answered_at = ClaimStatus.ACCEPTED, datetime.now(UTC)
+    session.flush()
+
+
+def keep(session: Session, claim_id: int, stored: str | None, other_id: int | None) -> None:
+    """Leave what is stored; a report that says the same doesn't ask again."""
+    claim, _, _ = _answerable(session, claim_id, stored, other_id)
+    claim.status, claim.answered_at = ClaimStatus.KEPT, datetime.now(UTC)
+    session.flush()
+
+
+def can_undo(session: Session, claim: SecurityClaim) -> bool:
+    """Whether the answer can be changed back: "keep" always, an accepted fact while it is still
+    what is stored and no report has found the security by it, a merge never."""
+    if claim.answered_at is None or claim.status is ClaimStatus.PENDING:
+        return False
+    if claim.status is ClaimStatus.KEPT:
+        return True
+    security = session.get_one(Security, claim.security_id)
+    return not claim.final and stored_value(security, claim.field) == claim.value
+
+
+def answered(session: Session) -> list[SecurityClaim]:
+    """The admin's answers that can be changed back, the newest first."""
+    found = session.scalars(
+        select(SecurityClaim)
+        .where(
+            SecurityClaim.status != ClaimStatus.PENDING,
+            SecurityClaim.answered_at.is_not(None),
+        )
+        .order_by(SecurityClaim.answered_at.desc(), SecurityClaim.id.desc())
+    )
+    return [c for c in found if can_undo(session, c)]
+
+
+def undo(session: Session, claim_id: int) -> None:
+    """Take an answer back: the stored fact returns to what it was, and the question with it."""
+    claim = session.get(SecurityClaim, claim_id)
+    if claim is None:
+        raise ClaimClosedError
+    lock_securities(session, claim.security_id)
+    session.expire_all()
+    claim = session.get(SecurityClaim, claim_id)
+    if claim is None:
+        raise ClaimClosedError
+    if not can_undo(session, claim):
+        raise CannotUndoError
+    if claim.status is ClaimStatus.ACCEPTED:
+        security = session.get_one(Security, claim.security_id)
+        if claim.field is ClaimField.ISIN:
+            security.isin = None
+        elif claim.field is ClaimField.SYMBOL:
+            security.symbol = None
+        else:
+            security.currency = claim.replaced_value
+            security.currency_source = claim.replaced_source
+            security.price_unit = claim.replaced_unit or security.price_unit
+            if claim.replaced_value is not None:  # stored again: nothing to remember about it
+                old = find(session, security.id, ClaimField.CURRENCY, claim.replaced_value)
+                if old is not None and old.status is not ClaimStatus.ACCEPTED:
+                    session.delete(old)
+        claim.replaced_value = claim.replaced_source = claim.replaced_unit = None
+    claim.status, claim.answered_at = ClaimStatus.PENDING, None
+    session.flush()

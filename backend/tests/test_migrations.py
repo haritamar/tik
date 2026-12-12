@@ -1,0 +1,1018 @@
+import logging
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.script import ScriptDirectory
+from sqlalchemy import inspect, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from tik.config import Settings, get_settings
+from tik.db import lock
+from tik.db.base import RETIRED_TABLES
+from tik.db.enums import AccountKind, CashModel, Institution, MappingCondition, TransactionType
+from tik.db.migrate import (
+    ReadOnlyError,
+    SchemaBehindError,
+    alembic_config,
+    migrate,
+    require_head,
+)
+from tik.db.models import Account, ActionMapping, Base, Import, Portfolio, Transaction
+from tik.db.seed import SEED_MAPPINGS
+from tik.db.session import Database, make_engine, open_database, sqlite_path
+from tik.text import normalize_text
+
+pytestmark = pytest.mark.real_migrations
+
+
+def test_upgrade_head_matches_models() -> None:
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "head")
+    command.check(cfg)  # autogenerate finds no difference from the models
+    engine = make_engine(settings.db_url)
+    tables = set(inspect(engine).get_table_names()) - {"alembic_version"}
+    # A retired table stays until a later release drops it (the previous one still uses it).
+    assert tables == set(Base.metadata.tables) | RETIRED_TABLES
+    assert not RETIRED_TABLES & set(Base.metadata.tables)
+    engine.dispose()
+
+
+def test_downgrade_to_base_and_back() -> None:
+    cfg = alembic_config(get_settings().db_url)
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "head")
+
+
+def test_migrate_creates_data_dir_and_seeds(isolated_env: Path) -> None:
+    assert not isolated_env.exists()
+    result = migrate(get_settings())
+    assert result.seed.added == len(SEED_MAPPINGS)
+    if sqlite_path(get_settings().db_url) is not None:
+        assert (isolated_env / "tik.db").is_file()
+    assert not (isolated_env / ".lock").exists()  # released
+    again = migrate(get_settings())
+    assert (again.seed.added, again.seed.updated, again.seed.removed) == (0, 0, 0)
+    engine = make_engine(get_settings().db_url)
+    with engine.connect() as conn:
+        assert len(conn.execute(select(ActionMapping.id)).all()) == len(SEED_MAPPINGS)
+    engine.dispose()
+
+
+@pytest.mark.sqlite_only
+def test_migrate_refuses_read_only(isolated_env: Path) -> None:
+    settings: Settings = get_settings()
+    migrate(settings)
+    lock.acquire(settings.lock_path, lock.LockInfo(hostname="elsewhere", pid=1))
+    with pytest.raises(ReadOnlyError):
+        migrate(settings)
+
+
+@pytest.mark.sqlite_only
+def test_internal_transfer_migration_round_trip() -> None:
+    """The INTERNAL_TRANSFER migration widens the CHECK constraint and keeps the others."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    insert = text(
+        "INSERT INTO action_mappings (institution, raw_action, description_regex, condition,"
+        " normalized_type, priority, is_seed) VALUES ('kraken', 'x', '', 'any', :t, 0, 1)"
+    )
+    command.upgrade(cfg, "6b21c1482590")
+    engine = make_engine(settings.db_url)
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(insert, {"t": "INTERNAL_TRANSFER"})
+    engine.dispose()
+
+    command.upgrade(cfg, "head")
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:
+        conn.execute(insert, {"t": "INTERNAL_TRANSFER"})
+        schema = conn.execute(
+            text(
+                "SELECT group_concat(sql, ' ') FROM sqlite_master"
+                " WHERE tbl_name = 'action_mappings'"
+            )
+        ).scalar_one()
+    for check in ("ck_action_mappings_institution", "ck_action_mappings_mapping_condition"):
+        assert check in schema  # other enums' constraints survived the table rebuild
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(insert, {"t": "NOT_A_TYPE"})
+    engine.dispose()
+
+    command.downgrade(cfg, "6b21c1482590")  # removes INTERNAL_TRANSFER rows first
+    command.upgrade(cfg, "head")
+
+
+@pytest.mark.sqlite_only
+def test_phoenix_migration_round_trip() -> None:
+    """The Phoenix migration widens four constraints; going back removes Phoenix's data and the
+    new types, which the old constraints can't hold, and keeps everything else."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    migrate(settings)
+    engine = make_engine(settings.db_url)
+    with Session(engine) as session:
+        portfolio = Portfolio(name="o")
+        session.add(portfolio)
+        session.flush()
+        ids = {}
+        for institution, kind in (
+            (Institution.PHOENIX, AccountKind.PENSION),
+            (Institution.SPARK, AccountKind.GEMEL),
+        ):
+            account = Account(
+                portfolio_id=portfolio.id,
+                institution=institution,
+                display_name="a",
+                account_kind=kind,
+                cash_model=CashModel.INSIDE,
+                base_currency="ILS",
+            )
+            session.add(account)
+            session.flush()
+            imp = Import(
+                portfolio_id=portfolio.id,
+                account_id=account.id,
+                institution=institution,
+                file_name="f",
+                file_sha256=institution.value,
+                raw_path="r",
+                imported_at=datetime.now(UTC),
+            )
+            session.add(imp)
+            session.flush()
+            for ttype in (TransactionType.CASH_DEPOSIT, TransactionType.INSURANCE):
+                session.add(
+                    Transaction(
+                        account_id=account.id,
+                        import_id=imp.id,
+                        fingerprint=ttype.value,
+                        value_date=date(2025, 1, 1),
+                        type=ttype,
+                        raw_action="x",
+                        currency="ILS",
+                        amount_ccy=Decimal(1),
+                        raw_json={},
+                    )
+                )
+            ids[institution] = account.id
+        session.commit()
+    engine.dispose()
+
+    command.downgrade(cfg, "a2b98923d226")
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:
+        left = conn.execute(text("SELECT account_id, type FROM transactions ORDER BY id")).all()
+        institutions = conn.execute(text("SELECT institution FROM accounts")).scalars().all()
+        phoenix_maps = conn.execute(
+            text("SELECT count(*) FROM action_mappings WHERE institution = 'phoenix'")
+        ).scalar_one()
+    engine.dispose()
+    spark = ids[Institution.SPARK]
+    assert [tuple(r) for r in left] == [(spark, "CASH_DEPOSIT"), (spark, "UNKNOWN")]
+    assert institutions == ["spark"] and phoenix_maps == 0
+    command.upgrade(cfg, "head")
+
+
+@pytest.mark.sqlite_only
+def test_clal_migration_round_trip() -> None:
+    """The Clal migration widens the institution constraints; going back removes Clal's data
+    (its accounts, rows, imports and mappings), which the old constraints can't hold, and keeps
+    everything else."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    migrate(settings)
+    engine = make_engine(settings.db_url)
+    with Session(engine) as session:
+        portfolio = Portfolio(name="o")
+        session.add(portfolio)
+        session.flush()
+        ids = {}
+        for institution, kind in (
+            (Institution.CLAL, AccountKind.PENSION),
+            (Institution.PHOENIX, AccountKind.PENSION),
+        ):
+            account = Account(
+                portfolio_id=portfolio.id,
+                institution=institution,
+                display_name="a",
+                account_kind=kind,
+                cash_model=CashModel.INSIDE,
+                base_currency="ILS",
+            )
+            session.add(account)
+            session.flush()
+            imp = Import(
+                portfolio_id=portfolio.id,
+                account_id=account.id,
+                institution=institution,
+                file_name="f",
+                file_sha256=institution.value,
+                raw_path="r",
+                imported_at=datetime.now(UTC),
+            )
+            session.add(imp)
+            session.flush()
+            session.add(
+                Transaction(
+                    account_id=account.id,
+                    import_id=imp.id,
+                    fingerprint=institution.value,
+                    value_date=date(2025, 1, 1),
+                    type=TransactionType.CASH_DEPOSIT,
+                    raw_action="x",
+                    currency="ILS",
+                    amount_ccy=Decimal(1),
+                    raw_json={},
+                )
+            )
+            ids[institution] = account.id
+        session.commit()
+    engine.dispose()
+
+    command.downgrade(cfg, "cd5cb6c5ab6e")
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:
+        left = conn.execute(text("SELECT account_id FROM transactions")).scalars().all()
+        institutions = conn.execute(text("SELECT institution FROM accounts")).scalars().all()
+        imports = conn.execute(text("SELECT institution FROM imports")).scalars().all()
+        clal_maps = conn.execute(
+            text("SELECT count(*) FROM action_mappings WHERE institution = 'clal'")
+        ).scalar_one()
+    engine.dispose()
+    assert left == [ids[Institution.PHOENIX]]
+    assert institutions == imports == ["phoenix"] and clal_maps == 0
+    command.upgrade(cfg, "head")
+
+
+@pytest.mark.sqlite_only
+def test_report_cadence_migration() -> None:
+    """The cadence column takes the cadences or NULL, and keeps the accounts' other
+    constraints through the table rebuild."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(settings.db_url)
+    insert = text(
+        "INSERT INTO accounts (portfolio_id, institution, display_name, account_kind, cash_model,"
+        " base_currency, report_cadence) VALUES (:o, 'otsar', 'a', 'bank_securities', 'outside',"
+        " 'ILS', :c)"
+    )
+    with engine.begin() as conn:
+        portfolio_id = conn.execute(
+            text("INSERT INTO portfolios (name, locale) VALUES ('o', 'he')")
+        ).lastrowid
+        for cadence in ("monthly", "quarterly", "yearly", "on_fetch", None):
+            conn.execute(insert, {"o": portfolio_id, "c": cadence})
+        schema = conn.execute(
+            text("SELECT sql FROM sqlite_master WHERE name = 'accounts'")
+        ).scalar_one()
+    for check in ("ck_accounts_institution", "ck_accounts_portfolio_group"):
+        assert check in schema
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(insert, {"o": portfolio_id, "c": "weekly"})
+    engine.dispose()
+    command.downgrade(cfg, "885a7434ec26")
+    command.upgrade(cfg, "head")
+
+
+def test_yearly_cadence_migration() -> None:
+    """Accounts keep their cadence, "yearly" is taken after it only, and going back returns an
+    account set to it to its source's (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "4318dcbf6885")
+    engine = make_engine(settings.db_url)
+    insert = text(
+        "INSERT INTO accounts (portfolio_id, institution, display_name, account_kind, cash_model,"
+        " base_currency, report_cadence) VALUES (:o, 'clal', :n, 'pension', 'inside', 'ILS', :c)"
+    )
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO portfolios (name, locale) VALUES ('o', 'he')"))
+        portfolio_id = conn.execute(text("SELECT id FROM portfolios")).scalar_one()
+        for name, cadence in (("set", "monthly"), ("default", None)):
+            conn.execute(insert, {"o": portfolio_id, "n": name, "c": cadence})
+        # A row that goes with its account: rebuilding the table on SQLite must keep it.
+        conn.execute(
+            text(
+                "INSERT INTO notifications (user_id, code, key, account_id, created_at) "
+                "SELECT (SELECT min(id) FROM users), 'report_due', 'k', id, '2026-01-01 00:00:00' "
+                "FROM accounts WHERE display_name = 'set'"
+            )
+        )
+
+    def refused(cadence: str) -> None:
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(insert, {"o": portfolio_id, "n": "refused", "c": cadence})
+
+    def stored() -> dict[str, str | None]:
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT display_name, report_cadence FROM accounts"))
+            return {r.display_name: r.report_cadence for r in rows}
+
+    refused("yearly")
+    command.upgrade(cfg, "d8a3f6c1e475")
+    assert stored() == {"set": "monthly", "default": None}
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM notifications")).scalar_one() == 1
+    refused("weekly")
+    with engine.begin() as conn:
+        conn.execute(insert, {"o": portfolio_id, "n": "policy", "c": "yearly"})
+    command.downgrade(cfg, "4318dcbf6885")
+    assert stored() == {"set": "monthly", "default": None, "policy": None}
+    refused("yearly")
+    engine.dispose()
+    command.upgrade(cfg, "head")
+
+
+@pytest.mark.sqlite_only
+def test_transfer_outcome_migration() -> None:
+    """The outcome takes sold, given, elsewhere or NULL, and the transactions keep their other
+    constraints through the table rebuild."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:
+        schema = conn.execute(
+            text("SELECT sql FROM sqlite_master WHERE name = 'transactions'")
+        ).scalar_one()
+    for check in ("ck_transactions_transaction_type", "ck_transactions_transfer_outcome"):
+        assert check in schema
+    for value in ("sold", "given", "elsewhere"):
+        assert f"'{value}'" in schema
+    assert "transfer_outcome_at" in schema
+    engine.dispose()
+    command.downgrade(cfg, "b7e4d2c19a05")
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:
+        columns = {c["name"] for c in inspect(conn).get_columns("transactions")}
+    assert not {"transfer_outcome", "transfer_outcome_at"} & columns
+    engine.dispose()
+    command.upgrade(cfg, "head")
+
+
+def _portfolio_scoped_rows(conn, column: str, table: str) -> dict[str, list[tuple]]:  # type: ignore[no-untyped-def]
+    """Every row of the tables that carry the portfolio id, keyed by table, ids included."""
+    return {
+        "owners": [tuple(r) for r in conn.execute(text(f"SELECT * FROM {table} ORDER BY id"))],
+        "accounts": [
+            tuple(r) for r in conn.execute(text(f"SELECT id, {column} FROM accounts ORDER BY id"))
+        ],
+        "imports": [
+            tuple(r) for r in conn.execute(text(f"SELECT id, {column} FROM imports ORDER BY id"))
+        ],
+        "memberships": [
+            tuple(r)
+            for r in conn.execute(
+                text(f"SELECT id, user_id, {column}, role FROM memberships ORDER BY id")
+            )
+        ],
+    }
+
+
+@pytest.mark.sqlite_only
+def test_owner_to_portfolio_rename_keeps_every_row() -> None:
+    """The rename keeps rows and ids, points every foreign key at the portfolio, leaves nothing
+    named after the owner behind (indexes and constraints included), and going back restores
+    the old names."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "a9d4e6b1c730")  # the last revision with the old names
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO owners (id, name, locale) VALUES (7, 'a', 'he')"))
+        conn.execute(text("INSERT INTO owners (id, name, locale) VALUES (9, 'b', 'en')"))
+        conn.execute(
+            text(
+                "INSERT INTO users (id, google_sub, email, name, locale, is_local)"
+                " VALUES (3, 'sub-3', 'u@example.com', 'u', 'he', 0)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO memberships (id, user_id, owner_id, role) VALUES (1, 3, 7, 'manage'),"
+                " (2, 3, 9, 'view')"
+            )
+        )
+        for account_id, owner_id in ((11, 7), (12, 7), (13, 9)):
+            conn.execute(
+                text(
+                    "INSERT INTO accounts (id, owner_id, institution, display_name, account_kind,"
+                    " cash_model, base_currency) VALUES (:i, :o, 'otsar', 'a', 'bank_securities',"
+                    " 'outside', 'ILS')"
+                ),
+                {"i": account_id, "o": owner_id},
+            )
+        for import_id, owner_id, account_id in ((21, 7, 11), (22, 9, 13)):
+            conn.execute(
+                text(
+                    "INSERT INTO imports (id, owner_id, account_id, file_name, file_sha256,"
+                    " raw_path, imported_at, status) VALUES (:i, :o, :a, 'f', :h, 'r',"
+                    " '2025-01-01 00:00:00', 'committed')"
+                ),
+                {"i": import_id, "o": owner_id, "a": account_id, "h": str(import_id)},
+            )
+        conn.execute(
+            text(
+                "INSERT INTO transactions (id, account_id, import_id, fingerprint, value_date,"
+                " type, raw_action, currency, amount_ccy, commission, custody_fee, tax_il,"
+                " tax_foreign, raw_json) VALUES (31, 11, 21, 'x', '2025-01-01', 'CASH_DEPOSIT',"
+                " 'x', 'ILS', '1', '0', '0', '0', '0', '{}')"
+            )
+        )
+        before = _portfolio_scoped_rows(conn, "owner_id", "owners")
+    engine.dispose()
+
+    command.upgrade(cfg, "head")
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:
+        after = _portfolio_scoped_rows(conn, "portfolio_id", "portfolios")
+        assert after == before  # same rows, same ids, same links
+        assert conn.execute(text("SELECT count(*) FROM transactions")).scalar_one() == 1
+        assert conn.execute(text("PRAGMA foreign_key_check")).all() == []
+        names = conn.execute(
+            text("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
+        ).all()
+        # (the valuation cache's scope value "owner" is stored data, not a name)
+        leftovers = [
+            name
+            for name, sql in names
+            if "owner" in name or (name != "valuation_cache" and "owner" in (sql or ""))
+        ]
+        assert leftovers == []
+        index_names = {n for n, _ in names}
+        assert {
+            "ix_accounts_portfolio_id",
+            "ix_imports_portfolio_id",
+            "ix_memberships_portfolio_id",
+        } <= index_names
+        memberships = conn.execute(
+            text("SELECT sql FROM sqlite_master WHERE name = 'memberships'")
+        ).scalar_one()
+        assert "uq_memberships_user_id_portfolio_id" in memberships
+        assert "fk_memberships_portfolio_id_portfolios" in memberships
+        with pytest.raises(IntegrityError):  # the unique pair still holds
+            conn.execute(
+                text("INSERT INTO memberships (user_id, portfolio_id, role) VALUES (3, 7, 'view')")
+            )
+    engine.dispose()
+
+    command.downgrade(cfg, "a9d4e6b1c730")
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:
+        assert _portfolio_scoped_rows(conn, "owner_id", "owners") == before
+        assert conn.execute(text("PRAGMA foreign_key_check")).all() == []
+        names = {n for (n,) in conn.execute(text("SELECT name FROM sqlite_master"))}
+        assert "owners" in names and "portfolios" not in names
+        assert "ix_accounts_owner_id" in names and "ix_accounts_portfolio_id" not in names
+    engine.dispose()
+    command.upgrade(cfg, "head")
+    command.check(cfg)
+
+
+@pytest.mark.sqlite_only
+def test_security_classifications_migration() -> None:
+    """The table takes a class, region and style from their lists or NULL, and goes with a
+    downgrade."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(settings.db_url)
+    insert = text(
+        "INSERT INTO security_classifications (security_id, asset_class, region, style,"
+        " guaranteed, manager, updated_at) VALUES (:s, :c, :r, :y, 0, NULL, '2026-11-28 00:00:00')"
+    )
+    with engine.begin() as conn:
+        for i, row in enumerate([("bonds", "israel", "government"), (None, None, None)], start=1):
+            conn.execute(
+                text(
+                    "INSERT INTO securities (id, name, currency, price_unit, kind)"
+                    " VALUES (:i, 's', 'ILS', 'major', 'etf')"
+                ),
+                {"i": i},
+            )
+            conn.execute(insert, {"s": i, "c": row[0], "r": row[1], "y": row[2]})
+        schema = conn.execute(
+            text("SELECT sql FROM sqlite_master WHERE name = 'security_classifications'")
+        ).scalar_one()
+    for check in (
+        "ck_security_classifications_asset_class",
+        "ck_security_classifications_region",
+        "ck_security_classifications_style",
+    ):
+        assert check in schema
+    for bad in (
+        {"c": "gold", "r": None, "y": None},
+        {"c": None, "r": "mars", "y": None},
+        {"c": None, "r": None, "y": "flashy"},
+    ):
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO securities (id, name, currency, price_unit, kind)"
+                    " VALUES (9, 's', 'ILS', 'major', 'etf')"
+                )
+            )
+            conn.execute(insert, {"s": 9, **bad})
+    engine.dispose()
+    command.downgrade(cfg, "ae04eae1c6a8")
+    engine = make_engine(settings.db_url)
+    assert "security_classifications" not in inspect(engine).get_table_names()
+    engine.dispose()
+    command.upgrade(cfg, "head")
+
+
+def test_only_revisions_up_to_the_postgres_baseline_are_single_dialect() -> None:
+    """A revision after the baseline must run on SQLite and Postgres alike: none may be
+    marked `sqlite_only` or `postgres_only`, or it would silently do nothing on one of them."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    cfg = Config(str(Path(__file__).parents[1] / "alembic.ini"))
+    script = ScriptDirectory.from_config(cfg)
+    baseline = "c9f2b6a8d4e1"
+    before = {r.revision for r in script.iterate_revisions(baseline, "base")}
+    for rev in script.walk_revisions():
+        source = Path(rev.path).read_text(encoding="utf-8")
+        marked = "sqlite_only" in source or "postgres_only" in source
+        if rev.revision not in before:
+            assert not marked, f"{rev.revision} is single-dialect after the baseline"
+        else:
+            assert marked, f"{rev.revision} before the baseline isn't marked"
+
+
+def _database_at(revision: str | None) -> Database:
+    db = open_database(get_settings())
+    with db.engine.begin() as conn:
+        conn.execute(text("DELETE FROM alembic_version"))
+        if revision is not None:
+            conn.execute(text("INSERT INTO alembic_version VALUES (:r)"), {"r": revision})
+    return db
+
+
+def test_require_head_serves_head_and_newer_but_not_behind() -> None:
+    from tik.db import migrate as migrate_module
+
+    settings = get_settings()
+    migrate(settings)
+    script = ScriptDirectory.from_config(alembic_config(settings.db_url))
+    head = script.get_current_head()
+    assert head is not None
+    older = script.get_revision(head).down_revision
+    assert isinstance(older, str)
+
+    db = _database_at(head)
+    require_head(db, settings)  # at head: serve
+    db.close()
+
+    db = _database_at("ffffffffffff")  # a revision this code doesn't know: a newer release
+    # alembic's logging setup (run by migrate) disables the logger and drops root's handlers
+    migrate_module.log.disabled = False
+    seen: list[str] = []
+
+    class Catch(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append(record.getMessage())
+
+    handler = Catch(level=logging.WARNING)
+    migrate_module.log.addHandler(handler)
+    try:
+        require_head(db, settings)
+    finally:
+        migrate_module.log.removeHandler(handler)
+    assert seen == ["the database schema is newer than this version of tik; serving it"]
+    db.close()
+
+    for behind in (older, None):  # an earlier revision, or an empty database
+        db = _database_at(behind)
+        with pytest.raises(SchemaBehindError):
+            require_head(db, settings)
+        db.close()
+
+
+def test_action_mappings_per_portfolio_migration_keeps_every_portfolios_classification() -> None:
+    """Before the migration every non-seed row applied to all portfolios; afterwards each
+    portfolio has its own copy and classifies exactly as before, and a later seed sync recreates
+    the seed that a user's override had mutated."""
+    from tik.importers.base import ReportFile
+    from tik.importers.detect import parse_file
+    from tik.importers.mapping import MappingRule
+    from tik.ingest.staging import mapping_rules
+
+    from .synthetic import make_synthetic as ms
+
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "f2a427a4b509")
+    overridden = (normalize_text("קניה רצף"), "spark")
+    engine = make_engine(settings.db_url)
+    columns = (
+        "institution, raw_action, description_regex, condition, normalized_type, priority, is_seed"
+    )
+    insert = text(f"INSERT INTO action_mappings ({columns}) VALUES (:i, :a, :d, :c, :t, :p, :s)")
+    with engine.begin() as conn:
+        for name in ("one", "two"):
+            conn.execute(
+                text("INSERT INTO portfolios (name, locale) VALUES (:n, 'he')"), {"n": name}
+            )
+        for m in SEED_MAPPINGS:
+            if (normalize_text(m.raw_action), m.institution.value) == overridden:
+                continue  # mutated below
+            values = (m.institution.value, normalize_text(m.raw_action), m.description_regex)
+            values += (m.condition.value, m.normalized_type.value, m.priority, True)
+            conn.execute(insert, dict(zip("iadctps", values, strict=True)))
+        user_rows = [
+            (
+                "spark",
+                normalize_text("קניה רצף"),
+                "",
+                "any",
+                "SELL",
+                10,
+                False,
+            ),  # the seed, overridden in place
+            ("spark", normalize_text("שונות מזומן בשח"), "^התאמה$", "any", "FEE_OTHER", 10, False),
+        ]
+        for i, a, d, c, t, p, s in user_rows:
+            conn.execute(insert, {"i": i, "a": a, "d": d, "c": c, "t": t, "p": p, "s": s})
+        old = conn.execute(
+            text(
+                "SELECT institution, raw_action, normalized_type, condition, description_regex,"
+                " priority FROM action_mappings"
+            )
+        ).all()
+    old_rules = [
+        MappingRule(Institution(i), a, TransactionType(t), MappingCondition(c), d, p)
+        for i, a, t, c, d, p in old
+    ]
+    engine.dispose()
+
+    def classify(rules: list[MappingRule]) -> list[TransactionType]:
+        file = ReportFile("s.xlsx", ms.spark_transactions_xlsx(ms.SPARK_TXS))
+        return [r.type for r in parse_file(file, rules).transactions]
+
+    before = classify(old_rules)
+    assert TransactionType.SELL in before and TransactionType.UNKNOWN not in before
+
+    migrate(settings)  # upgrades, then syncs the seeds
+    engine = make_engine(settings.db_url)
+    with Session(engine) as session:
+        portfolio_ids = list(session.scalars(select(Portfolio.id).order_by(Portfolio.id)))
+        assert len(portfolio_ids) == 2
+        own = session.execute(
+            select(ActionMapping.portfolio_id, ActionMapping.raw_action, ActionMapping.priority)
+            .where(ActionMapping.is_seed.is_(False))
+            .order_by(ActionMapping.portfolio_id, ActionMapping.raw_action)
+        ).all()
+        assert [(p, a, pr) for p, a, pr in own] == [
+            (pid, a, 10) for pid in portfolio_ids for a in sorted(("קניה רצף", "שונות מזומן בשח"))
+        ]
+        seeds = session.scalars(
+            select(ActionMapping).where(ActionMapping.portfolio_id.is_(None))
+        ).all()
+        assert len(seeds) == len(SEED_MAPPINGS)  # the overridden seed is back
+        assert not session.scalars(
+            select(ActionMapping).where(
+                ActionMapping.portfolio_id.is_(None), ActionMapping.is_seed.is_(False)
+            )
+        ).all()
+        for pid in portfolio_ids:
+            assert classify(mapping_rules(session, pid)) == before
+    engine.dispose()
+
+    command.downgrade(cfg, "f2a427a4b509")  # one global row per key again
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT raw_action, is_seed FROM action_mappings WHERE NOT is_seed"
+                " AND raw_action IN ('קניה רצף', 'שונות מזומן בשח')"
+            )
+        ).all()
+    engine.dispose()
+    assert sorted((a, bool(s)) for a, s in rows) == [
+        ("קניה רצף", False),
+        ("שונות מזומן בשח", False),
+    ]
+    command.upgrade(cfg, "head")
+
+
+def test_external_id_per_account_migration() -> None:
+    """Rows, ids and the other constraints survive the swap; an id may then repeat in another
+    account but not in its own; the downgrade refuses while one repeats."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "dd3ed22a7e58")
+
+    def transaction(account: int, external_id: str | None) -> Transaction:
+        return Transaction(
+            account_id=account, import_id=1, fingerprint=external_id or "f",
+            external_id=external_id, value_date=date(2026, 1, 2),
+            type=TransactionType.CASH_DEPOSIT, raw_action="deposit", currency="USD",
+            amount_ccy=Decimal("10.5"), raw_json={},
+        )  # fmt: skip
+
+    def add(*rows: object) -> None:
+        engine = make_engine(settings.db_url)
+        try:
+            with Session(engine) as s:
+                s.add_all(rows)
+                s.commit()
+        finally:
+            engine.dispose()
+
+    def stored() -> list[tuple[object, ...]]:
+        engine = make_engine(settings.db_url)
+        with engine.connect() as conn:
+            found = conn.execute(text("SELECT * FROM transactions ORDER BY id")).mappings().all()
+        engine.dispose()
+        return [tuple(str(r[k]) for k in sorted(r)) for r in found]
+
+    def checks() -> set[str | None]:
+        engine = make_engine(settings.db_url)
+        names = {c["name"] for c in inspect(engine).get_check_constraints("transactions")}
+        names |= {i["name"] for i in inspect(engine).get_indexes("transactions")
+                  if not i.get("duplicates_constraint")}  # fmt: skip
+        engine.dispose()
+        return names
+
+    add(Portfolio(id=1, name="A"), Portfolio(id=2, name="B"))
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:  # plain SQL: the model has columns this revision doesn't
+        for i in (1, 2):
+            conn.execute(
+                text(
+                    "INSERT INTO accounts (id, portfolio_id, display_name, institution, "
+                    "account_kind, base_currency, cash_model) VALUES "
+                    "(:i, :i, 'Kraken', 'kraken', 'crypto', 'USD', 'inside')"
+                ),
+                {"i": i},
+            )
+        conn.execute(
+            text(
+                "INSERT INTO imports (id, portfolio_id, account_id, file_name, file_sha256, "
+                "raw_path, imported_at, status) VALUES "
+                "(1, 1, 1, 'k.zip', :sha, 'k.zip', '2026-01-03 00:00:00.000000', 'staged')"
+            ),
+            {"sha": "0" * 64},
+        )
+    engine.dispose()
+    add(transaction(1, "TX1"), transaction(1, None), transaction(2, None))
+    with pytest.raises(IntegrityError):
+        add(transaction(2, "TX1"))
+    before, kept = stored(), checks()
+
+    command.upgrade(cfg, "b5e9c3d17a42")
+    assert stored() == before and checks() == kept
+    add(transaction(2, "TX1"))
+    with pytest.raises(IntegrityError):
+        add(transaction(2, "TX1"))
+    with pytest.raises(RuntimeError, match="two accounts hold the same"):
+        command.downgrade(cfg, "dd3ed22a7e58")
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:  # nothing left behind: it works once the repeat is gone
+        conn.execute(text("DELETE FROM transactions WHERE account_id = 2 AND external_id = 'TX1'"))
+    engine.dispose()
+    command.downgrade(cfg, "dd3ed22a7e58")
+    assert stored() == before and checks() == kept
+
+
+def test_devices_from_before_the_kinds_are_told_of_approvals_only() -> None:
+    """Also those the previous release saves after a rollback: its insert names no kind."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "df126464b9ff")
+    engine = make_engine(settings.db_url)
+    with engine.connect() as conn:
+        user_id = conn.execute(text("SELECT id FROM users")).scalar_one()
+    add = text(
+        "INSERT INTO push_devices (user_id, address, p256dh, auth, created_at) "
+        "VALUES (:user, :address, 'k', 'a', '2026-01-01 00:00:00')"
+    )
+    with engine.begin() as conn:
+        conn.execute(add, {"user": user_id, "address": "before"})
+    command.upgrade(cfg, "4318dcbf6885")
+    with engine.begin() as conn:
+        conn.execute(add, {"user": user_id, "address": "rolled back"})
+        kinds = conn.execute(
+            text(
+                "SELECT approvals, report_due_since, invitations_since, updates_failing_since "
+                "FROM push_devices"
+            )
+        ).all()
+    engine.dispose()
+    assert [tuple(k) for k in kinds] == [(True, None, None, None)] * 2
+
+
+def test_import_queue_statuses_migration() -> None:
+    """Imports keep their status and jobs their kind, the queue's statuses and job kind are taken
+    after it only, and going back discards a file not yet read and the worker's jobs (on both
+    databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "aadb679f163b")
+    engine = make_engine(settings.db_url)
+    insert = text(
+        "INSERT INTO imports (portfolio_id, file_name, file_sha256, raw_path, imported_at, status)"
+        " VALUES (:o, :n, 'sha', 'raw', '2026-01-01 00:00:00', :s)"
+    )
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO portfolios (name, locale) VALUES ('o', 'he')"))
+        portfolio_id = conn.execute(text("SELECT id FROM portfolios")).scalar_one()
+        for status in ("staged", "committed"):
+            conn.execute(insert, {"o": portfolio_id, "n": status, "s": status})
+
+    def refused(status: str) -> None:
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(insert, {"o": portfolio_id, "n": "refused", "s": status})
+
+    def stored() -> dict[str, str]:
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT file_name, status FROM imports"))
+            return {r.file_name: r.status for r in rows}
+
+    job = text("INSERT INTO jobs (kind, status, created_at) VALUES (:k, 'pending', '2026-01-01')")
+
+    def job_refused(kind: str) -> None:
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(job, {"k": kind})
+
+    def jobs() -> list[str]:
+        with engine.connect() as conn:
+            return sorted(conn.execute(text("SELECT kind FROM jobs")).scalars())
+
+    refused("queued")
+    job_refused("import_queue")
+    with engine.begin() as conn:
+        conn.execute(job, {"k": "rebuild"})
+    command.upgrade(cfg, "b5e2d7a9c3f1")
+    assert stored() == {"staged": "staged", "committed": "committed"}
+    assert jobs() == ["rebuild"]
+    refused("waiting")
+    job_refused("imports")
+    with engine.begin() as conn:
+        for status in ("queued", "processing", "failed"):
+            conn.execute(insert, {"o": portfolio_id, "n": status, "s": status})
+        conn.execute(job, {"k": "import_queue"})
+    assert jobs() == ["import_queue", "rebuild"]
+    command.downgrade(cfg, "aadb679f163b")
+    assert jobs() == ["rebuild"]
+    job_refused("import_queue")
+    assert stored() == {
+        "staged": "staged",
+        "committed": "committed",
+        "queued": "discarded",
+        "processing": "discarded",
+        "failed": "discarded",
+    }
+    refused("queued")
+    engine.dispose()
+    command.upgrade(cfg, "head")
+
+
+def test_import_queue_columns_migration() -> None:
+    """The queue's columns are added empty, existing imports keep everything, a row can take
+    them and a preview or error as JSON, and going back drops them without losing a row (on both
+    databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "b5e2d7a9c3f1")
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO portfolios (name, locale) VALUES ('o', 'he')"))
+        portfolio_id = conn.execute(text("SELECT id FROM portfolios")).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO imports (portfolio_id, file_name, file_sha256, raw_path, imported_at,"
+                " status) VALUES (:o, 'a.xls', 'sha', 'raw', '2026-01-01 00:00:00', 'staged')"
+            ),
+            {"o": portfolio_id},
+        )
+    new = {"uploaded_by", "file_modified", "queued_at", "processing_since", "ready_at",
+           "preview_json", "preview_due", "error_json"}  # fmt: skip
+
+    def columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("imports")}
+
+    assert not new & columns()
+    command.upgrade(cfg, "a93e96dd9b61")
+    assert new <= columns()
+    assert "ix_imports_status" in {i["name"] for i in inspect(engine).get_indexes("imports")}
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT file_name, status, uploaded_by, preview_json FROM imports"))
+        assert [tuple(r) for r in row] == [("a.xls", "staged", None, None)]
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE imports SET uploaded_by = 7, queued_at = '2026-01-02 00:00:00',"
+                " preview_json = :p, error_json = :e"
+            ),
+            {"p": '{"ready": true}', "e": '{"code": "x"}'},
+        )
+    command.downgrade(cfg, "b5e2d7a9c3f1")
+    assert not new & columns()
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM imports")).scalar_one() == 1
+    engine.dispose()
+
+
+def test_import_runs_migration() -> None:
+    """The run table and the imports' run columns are added empty, existing imports keep
+    everything, a run takes its progress as JSON, and going back drops them without losing a file
+    (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "a93e96dd9b61")
+    engine = make_engine(settings.db_url)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO portfolios (name, locale) VALUES ('o', 'he')"))
+        portfolio_id = conn.execute(text("SELECT id FROM portfolios")).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO imports (portfolio_id, file_name, file_sha256, raw_path, imported_at,"
+                " status) VALUES (:o, 'a.xls', 'sha', 'raw', '2026-01-01 00:00:00', 'staged')"
+            ),
+            {"o": portfolio_id},
+        )
+    new = {"commit_run_id", "commit_seen", "commit_order"}
+
+    def columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("imports")}
+
+    assert not new & columns() and "import_runs" not in inspect(engine).get_table_names()
+    command.upgrade(cfg, "2d8d59db1bd4")
+    assert new <= columns() and "import_runs" in inspect(engine).get_table_names()
+    assert "ix_imports_commit_run_id" in {i["name"] for i in inspect(engine).get_indexes("imports")}
+    with engine.begin() as conn:
+        row = conn.execute(text("SELECT file_name, status, commit_run_id FROM imports"))
+        assert [tuple(r) for r in row] == [("a.xls", "staged", None)]
+        conn.execute(
+            text(
+                "INSERT INTO import_runs (portfolio_id, user_id, created_at, count, saved,"
+                " not_saved) VALUES (:o, 1, '2026-01-02 00:00:00', 2, 1, :n)"
+            ),
+            {
+                "o": portfolio_id,
+                "n": '[{"id": 3, "file_name": "b.xls", "code": "preview_changed"}]',
+            },
+        )
+        run_id = conn.execute(text("SELECT id FROM import_runs")).scalar_one()
+        conn.execute(
+            text("UPDATE imports SET commit_run_id = :r, commit_seen = 'tok', commit_order = 0"),
+            {"r": run_id},
+        )
+    command.downgrade(cfg, "a93e96dd9b61")
+    assert not new & columns() and "import_runs" not in inspect(engine).get_table_names()
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM imports")).scalar_one() == 1
+    engine.dispose()
+    command.upgrade(cfg, "head")
+
+
+def test_bond_kind_migration() -> None:
+    """Securities keep their kind, "bond" is taken after it only, and going back returns a bond
+    to the ETF default (on both databases); a row that refers to a security survives."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "b4e81c2d7a39")
+    engine = make_engine(settings.db_url)
+    insert = text(
+        "INSERT INTO securities (name, tase_number, currency, price_unit, kind)"
+        " VALUES (:n, :t, 'ILS', 'agorot', :k)"
+    )
+    with engine.begin() as conn:
+        conn.execute(insert, {"n": "fund", "t": "1000001", "k": "mutual_fund"})
+        conn.execute(
+            text(
+                "INSERT INTO fund_metadata (security_id, is_manual) "
+                "SELECT id, true FROM securities WHERE name = 'fund'"
+            )
+        )
+
+    def refused(kind: str) -> None:
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(insert, {"n": "refused", "t": "1000009", "k": kind})
+
+    def stored() -> dict[str, str]:
+        with engine.connect() as conn:
+            return {r.name: r.kind for r in conn.execute(text("SELECT name, kind FROM securities"))}
+
+    refused("bond")
+    command.upgrade(cfg, "a3f9d2c6b851")
+    assert stored() == {"fund": "mutual_fund"}
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM fund_metadata")).scalar_one() == 1
+    refused("option")
+    with engine.begin() as conn:
+        conn.execute(insert, {"n": "bond", "t": "1000002", "k": "bond"})
+    command.downgrade(cfg, "b4e81c2d7a39")
+    assert stored() == {"fund": "mutual_fund", "bond": "etf"}
+    refused("bond")
+    engine.dispose()
+    command.upgrade(cfg, "head")

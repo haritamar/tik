@@ -1,0 +1,188 @@
+import { Anchor, Box, Button, type ButtonProps, Stack, Text, Title } from "@mantine/core";
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import { ApiFailure } from "../../api/client";
+import { token } from "../../theme/theme";
+
+// Small building blocks the Data page's sections share.
+
+export function Panel({
+  labelledBy,
+  children,
+  padding = "22px 20px",
+  fb,
+}: {
+  labelledBy: string;
+  children: ReactNode;
+  padding?: string;
+  /** The section's `data-fb` name (feedback picking): a short lowercase word, never data. */
+  fb?: string;
+}) {
+  return (
+    <Box
+      component="section"
+      data-fb={fb}
+      aria-labelledby={labelledBy}
+      style={{ background: token("card"), borderRadius: 20, padding, scrollMarginTop: 88 }}
+    >
+      <Stack gap={16}>{children}</Stack>
+    </Box>
+  );
+}
+
+export function SectionTitle({
+  id,
+  title,
+  note,
+  order = 2,
+}: {
+  id: string;
+  title: ReactNode;
+  note?: ReactNode;
+  order?: 2 | 3;
+}) {
+  return (
+    <Stack gap={4}>
+      <Title id={id} order={order} fz={order === 2 ? 19 : 17} fw={600}>
+        {title}
+      </Title>
+      {note !== undefined && (
+        <Text fz={14} c={token("muted")}>
+          {note}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+/** A 44px button in the page's look: primary (accent) or plain (outlined). */
+export function ActionButton({
+  primary = false,
+  children,
+  ...props
+}: ButtonProps & {
+  primary?: boolean;
+  onClick?: () => void;
+  type?: "button" | "submit";
+  "aria-describedby"?: string;
+}) {
+  return (
+    <Button
+      type="button"
+      mih={44}
+      radius={12}
+      fz={15}
+      fw={primary ? 600 : 400}
+      variant={primary ? "filled" : "default"}
+      styles={{ label: { whiteSpace: "normal", lineHeight: 1.3 } }}
+      {...props}
+    >
+      {children}
+    </Button>
+  );
+}
+
+/** A tinted note: good news, a warning, or neutral. */
+export function Note({
+  tone,
+  children,
+  role,
+}: {
+  tone: "gain" | "warn" | "soft" | "loss";
+  children: ReactNode;
+  role?: "status" | "alert";
+}) {
+  const colors = {
+    gain: ["gain-soft", "gain"],
+    warn: ["warn-soft", "warn"],
+    loss: ["loss-soft", "loss"],
+    soft: ["soft", "text"],
+  } as const;
+  const [bg, fg] = colors[tone];
+  return (
+    <Box
+      role={role}
+      style={{
+        background: token(bg),
+        color: token(fg),
+        borderRadius: 12,
+        padding: "10px 12px",
+        fontSize: 14,
+        lineHeight: 1.5,
+      }}
+    >
+      {children}
+    </Box>
+  );
+}
+
+/** The error's code, for `data.errors.<code>` (anything else reads as the generic message). */
+export function errorCode(error: unknown): string {
+  return error instanceof ApiFailure ? error.code : "unknown";
+}
+
+/** The id of a staged import's card, so a fetch can take the portfolio to it. */
+export function importCardId(importId: number): string {
+  return `import-${String(importId)}`;
+}
+
+/** Scrolls to a staged import's card and focuses it, once it has been drawn. */
+export function revealImport(importId: number, tries = 40): void {
+  // A retry can outlive the page (or a test's document): then there is nothing to reveal.
+  if (typeof document === "undefined") return;
+  const card = document.getElementById(importCardId(importId));
+  if (card) {
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.focus();
+  } else if (tries > 0) {
+    window.setTimeout(() => {
+      revealImport(importId, tries - 1);
+    }, 100);
+  }
+}
+
+/**
+ * Why a fetch failed, in words: keys that are missing (locally the variables to set, hosted a
+ * pointer to Settings), keys that can't be read, or the broker's own message (English).
+ */
+export function FetchFailure({
+  code,
+  names,
+  message,
+}: {
+  code: string | null | undefined;
+  names: readonly string[];
+  message: string | null | undefined;
+}) {
+  const { t } = useTranslation();
+  if (code === "keys_missing" && names.length > 0) {
+    return <>{t("data.fetch.keysMissing", { names: names.join(", ") })}</>;
+  }
+  if (code === "keys_missing" || code === "keys_unreadable") {
+    return (
+      <>
+        {t(code === "keys_missing" ? "data.fetch.keysMissingHosted" : "data.fetch.keysUnreadable")}{" "}
+        <Anchor href="#/settings">{t("data.fetch.toSettings")}</Anchor>
+      </>
+    );
+  }
+  return (
+    <>
+      {t("data.fetch.failed")}{" "}
+      <span lang="en" dir="auto">
+        {message}
+      </span>
+    </>
+  );
+}
+
+/** Where a shared security's edit controls would be, for a user who isn't the administrator. */
+export function AdminOnlyEdits() {
+  const { t } = useTranslation();
+  return (
+    <Text fz={13} c={token("muted")}>
+      {t("security.adminOnly")}
+    </Text>
+  );
+}

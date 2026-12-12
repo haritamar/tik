@@ -1,0 +1,33 @@
+"""The codes a file's failure (or a result that isn't an import) can carry to the UI (old#635).
+
+The frontend words each as `data.upload.<code>` in both languages; a code with no wording there
+shows as "tik hit an unexpected error". Every place that builds such an answer uses a member of
+this list, and `tests/test_file_codes.py` fails when a member isn't worded. A new code is added
+here first."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class FileCode(StrEnum):
+    UNRECOGNIZED_FILE = "unrecognized_file"
+    SPREADSHEET_TOO_LARGE = "spreadsheet_too_large"
+    PARSE_ERROR = "parse_error"
+    IMPORT_ERROR = "import_error"
+    VALUE_TOO_LONG = "value_too_long"
+    INTERNAL_ERROR = "internal_error"
+    ALREADY_IMPORTED = "already_imported"
+    ALREADY_IMPORTED_RESTORED = "already_imported_restored"
+    ALREADY_WAITING = "already_waiting"
+    UPLOADER_LEFT = "uploader_left"  # the file's uploader no longer manages its portfolio
+    FILE_TOO_LARGE = "file_too_large"
+    TRACK_FILE_TOO_LARGE = "track_file_too_large"
+    DIRECT_UPLOAD_TOO_LARGE = "direct_upload_too_large"
+    UPLOAD_FAILED = "upload_failed"  # the browser's own: the PUT to the bucket failed
+    UPLOAD_NOT_FOUND = "upload_not_found"
+    UPLOADS_DIRECT = "uploads_direct"
+    MAYA_UNKNOWN_FUND = "maya_unknown_fund"
+    MAYA_INVALID = "maya_invalid"
+    TRACK_INVALID = "track_invalid"
+    POLICY_QUARTERLY_NOT_READ = "policy_quarterly_not_read"

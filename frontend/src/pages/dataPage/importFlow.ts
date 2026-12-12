@@ -1,0 +1,97 @@
+import type { Import } from "./dataApi";
+import type { NoteData } from "./Notice";
+
+// The import steps of one staged file (Import pipeline), derived from the API's answer alone,
+// so a file left half-way resumes where it stopped. Pure: the components only render this.
+
+export type StepId = "source" | "account" | "dates" | "actions" | "preview" | "removals";
+
+/**
+ * done: settled. ask: the portfolio's turn. wait: comes once an earlier step is settled.
+ */
+export type StepState = "done" | "ask" | "wait";
+
+export interface Step {
+  id: StepId;
+  state: StepState;
+  /** For `dates`: a suggestion to confirm, or nothing to go on yet. */
+  reason?: "confirm" | "set";
+}
+
+export interface ImportFlow {
+  steps: Step[];
+  /** The first step waiting for the portfolio, if any. */
+  current: StepId | null;
+  /** UNKNOWN actions keep the file out of every number until answered. */
+  held: boolean;
+  /** Many existing rows would go: committing must say so. */
+  needsRemovals: boolean;
+  /** What the server still refuses beyond the steps above (translated by its code). */
+  conflicts: NoteData[];
+  canCommit: boolean;
+}
+
+/** How a staged file stands, in one word, for its line in a long list. */
+export type Standing = "ready" | "ask" | "replaces" | "blocked" | "saving";
+
+export function standing(imp: Import): Standing {
+  if (imp.in_run) return "saving";
+  if (imp.preview?.ready) return "ready";
+  const { current } = importFlow(imp);
+  if (current !== null && current !== "removals") return "ask";
+  return (imp.preview?.blockers.length ?? 1) > 0 ? "blocked" : "replaces";
+}
+
+function datesStep(imp: Import): Step {
+  if (imp.report_kind === "holdings") {
+    if (imp.as_of === null) return { id: "dates", state: "ask", reason: "set" };
+    if (imp.as_of_source === "file") return { id: "dates", state: "ask", reason: "confirm" };
+    return { id: "dates", state: "done" };
+  }
+  if (imp.period_from === null || imp.period_to === null)
+    return { id: "dates", state: "ask", reason: "set" };
+  // A period guessed from the rows' dates is the portfolio's to confirm, as the CLI asks.
+  if (imp.period_source === "suggested") return { id: "dates", state: "ask", reason: "confirm" };
+  return { id: "dates", state: "done" };
+}
+
+export function importFlow(imp: Import, removalsConfirmed = false): ImportFlow {
+  const preview = imp.preview;
+  const unknown = preview?.unknown_actions.length ?? 0;
+  const account: Step = { id: "account", state: imp.account_id === null ? "ask" : "done" };
+  const dates = datesStep(imp);
+  const actions: Step = { id: "actions", state: unknown > 0 ? "ask" : "done" };
+  const ready = account.state === "done" && dates.state === "done";
+  const conflicts = preview?.conflicts ?? [];
+  // The diff needs the account and the period; a holdings file's counts need the account. A
+  // conflict can leave no diff: it is what there is to show.
+  const previewReady =
+    ready && (imp.report_kind === "holdings" || preview?.diff != null || conflicts.length > 0);
+  const needsRemovals = preview?.diff?.warning ?? false;
+
+  const steps: Step[] = [
+    { id: "source", state: "done" },
+    account,
+    dates,
+    actions,
+    { id: "preview", state: previewReady ? "done" : "wait" },
+  ];
+  if (needsRemovals) {
+    steps.push({
+      id: "removals",
+      state: removalsConfirmed ? "done" : previewReady ? "ask" : "wait",
+    });
+  }
+  const current = steps.find((s) => s.state === "ask")?.id ?? null;
+  return {
+    steps,
+    current,
+    held: imp.status === "staged" && unknown > 0,
+    needsRemovals,
+    conflicts,
+    canCommit:
+      imp.status === "staged" &&
+      steps.every((s) => s.state === "done") &&
+      (preview?.blockers.length ?? 1) === 0,
+  };
+}

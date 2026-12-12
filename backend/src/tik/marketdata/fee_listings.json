@@ -1,0 +1,271 @@
+{
+ "_comment": "A Tel Aviv foreign ETF (kind foreign_etf in fund_catalog.json) -> a listing abroad of the SAME ISIN, whose Yahoo expense ratio (percent points) is its fee. Found by Yahoo's ISIN search (`found`), never by name: a fee belongs to a share class. A test checks every ISIN against the catalog. `issuer` (pct, source, date) holds the issuer's own figure, used instead of Yahoo's, read by hand: iShares' and Invesco's terms forbid copying, so nothing is read automatically, and an entry without `issuer` is 'not checked against the issuer'. `ticker: null` = no usable listing (see `note`); `withheld: true` = Yahoo's figure is doubtful and unchecked, kept out by hand, and a rebuild never gives it a ticker back. Rebuild: python -m tik.marketdata.fee_listings.",
+ "funds": {
+  "1158989": {
+   "isin": "IE00BYXYYK40",
+   "ticker": "JPEA.L",
+   "name": "iShares J.P. Morgan $ EM Bond UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: JPEA.L, IE00BYXYYK40.SG"
+  },
+  "1159060": {
+   "isin": "IE00B1FZSC47",
+   "ticker": "IUST.DE",
+   "name": "iShares $ TIPS UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: IUST.DE"
+  },
+  "1159078": {
+   "isin": "IE00BYXYYL56",
+   "ticker": "IHYA.L",
+   "name": "iShares $ High Yield Corp Bond UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: IHYA.L"
+  },
+  "1159086": {
+   "isin": "IE00BDFGJ627",
+   "ticker": "FLOA.L",
+   "name": "iShares $ Floating Rate Bond UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: FLOA.L"
+  },
+  "1159094": {
+   "isin": "IE00B4K48X80",
+   "ticker": null,
+   "found": "Yahoo ISIN search 2026-12-07: IMEA.SW",
+   "note": "Yahoo's figure (0.20) is doubtful: the issuer publishes another one, used instead.",
+   "withheld": true,
+   "issuer": {
+    "pct": "0.12",
+    "source": "iShares' page of the fund (SMEA, EUR Acc), Total Expense Ratio",
+    "date": "2026-12-08"
+   }
+  },
+  "1159102": {
+   "isin": "IE00BZ043R46",
+   "ticker": "AGGU.L",
+   "name": "iShares Core Global Aggregate Bond UCITS ETF USD Hedged (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: AGGU.L"
+  },
+  "1159110": {
+   "isin": "IE00BQT3WG13",
+   "ticker": null,
+   "found": "Yahoo ISIN search 2026-12-07: CNYAN.MX; none with an expense ratio",
+   "note": "Yahoo has no expense ratio for a listing of this ISIN. Not checked against the issuer."
+  },
+  "1159128": {
+   "isin": "IE00BYZK4776",
+   "ticker": "HEAL.L",
+   "name": "iShares Healthcare Innovation UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: HEAL.L"
+  },
+  "1159136": {
+   "isin": "IE00BYZK4883",
+   "ticker": "DGIT.L",
+   "name": "iShares Digitalisation UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: DGIT.L"
+  },
+  "1159144": {
+   "isin": "IE00BYZK4552",
+   "ticker": "RBOT.L",
+   "name": "iShares Automation & Robotics UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: RBOT.L"
+  },
+  "1159151": {
+   "isin": "IE00BYXYYP94",
+   "ticker": null,
+   "found": "Yahoo ISIN search 2026-12-07: ISVQF; none with an expense ratio",
+   "note": "Yahoo has no expense ratio for a listing of this ISIN. Not checked against the issuer."
+  },
+  "1159169": {
+   "isin": "IE00BKM4GZ66",
+   "ticker": "EIMI.L",
+   "name": "iShares Core MSCI EM IMI UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: EIMI.L"
+  },
+  "1159177": {
+   "isin": "IE00BYXPSP02",
+   "ticker": "IBTA.L",
+   "name": "iShares $ Treasury Bond 1-3yr UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: IBTA.L"
+  },
+  "1159185": {
+   "isin": "IE00BYXYYJ35",
+   "ticker": "LQDA.L",
+   "name": "iShares $ Corp Bond UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: LQDA.L"
+  },
+  "1159193": {
+   "isin": "IE00B3WJKG14",
+   "ticker": "IITU.L",
+   "name": "iShares S&P 500 Information Technology Sector UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: IITU.L"
+  },
+  "1159201": {
+   "isin": "IE00B43HR379",
+   "ticker": "IUHC.L",
+   "name": "iShares S&P 500 Health Care Sector UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: IUHC.L"
+  },
+  "1159219": {
+   "isin": "IE00B4JNQZ49",
+   "ticker": "UIFS.L",
+   "name": "iShares S&P 500 Financials Sector UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: UIFS.L"
+  },
+  "1159227": {
+   "isin": "IE00B4MCHD36",
+   "ticker": "ICDU.L",
+   "name": "iShares S&P 500 Consumer Discretionary Sector UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: ICDU.L"
+  },
+  "1159235": {
+   "isin": "IE00B6R52259",
+   "ticker": "SSAC.L",
+   "name": "iShares MSCI All Country World UCITS ETF USD Acc",
+   "found": "Yahoo ISIN search 2026-12-07: SSAC.L"
+  },
+  "1159243": {
+   "isin": "IE00B53SZB19",
+   "ticker": "CSNDX.SW",
+   "name": "iShares NASDAQ 100 UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: CSNDX.SW"
+  },
+  "1159250": {
+   "isin": "IE00B5BMR087",
+   "ticker": "CSSPX.MI",
+   "name": "iShares Core S&P 500 UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: CSSPX.MI"
+  },
+  "1159268": {
+   "isin": "IE00B3VWN518",
+   "ticker": "CSBGU0.SW",
+   "name": "iShares VII PLC - iShares $ Treasury Bd 7-10y ETF USD Acc",
+   "found": "Yahoo ISIN search 2026-12-07: CSBGU0.SW"
+  },
+  "1159276": {
+   "isin": "IE00B3VWN393",
+   "ticker": "CSBGU7.SW",
+   "name": "iShares $ Treasury Bond 3-7yr UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: CSBGU7.SW, IE00B3VWN393.SG"
+  },
+  "1183441": {
+   "isin": "IE00B3YCGJ38",
+   "ticker": "SPXS.L",
+   "name": "Invesco S&P 500 UCITS ETF",
+   "found": "Yahoo ISIN search 2026-12-07: SPXS.L, IE00B3YCGJ38.SG"
+  },
+  "1183458": {
+   "isin": "IE00BKS7L097",
+   "ticker": null,
+   "found": "Yahoo ISIN search 2026-12-07: SPXE.L, IE00BKS7L097.SG; none with an expense ratio",
+   "note": "Yahoo has no expense ratio for a listing of this ISIN. Not checked against the issuer."
+  },
+  "1183466": {
+   "isin": "IE00B42Q4896",
+   "ticker": "XLFS.L",
+   "name": "Invesco Financials S&P US Select Sector UCITS ETF",
+   "found": "Yahoo ISIN search 2026-12-07: XLFS.L"
+  },
+  "1183474": {
+   "isin": "IE00B3WMTH43",
+   "ticker": "XLVS.L",
+   "name": "Invesco Health Care S&P US Select Sector UCITS ETF",
+   "found": "Yahoo ISIN search 2026-12-07: XLVS.L, IE00B3WMTH43.SG"
+  },
+  "1183482": {
+   "isin": "IE00BYMS5W68",
+   "ticker": "FTEK.L",
+   "name": "Invesco KBW NASDAQ Fintech UCITS ETF",
+   "found": "Yahoo ISIN search 2026-12-07: IE00BYMS5W68.SG, FTEK.L"
+  },
+  "1183490": {
+   "isin": "IE00B3DWVS88",
+   "ticker": null,
+   "found": "Yahoo ISIN search 2026-12-07: MXFP.L, IE00B3DWVS88.SG",
+   "withheld": true,
+   "note": "Yahoo's figure is doubtful and could not be checked against the issuer: kept out, so the fee stays a question on Data."
+  },
+  "1185164": {
+   "isin": "IE00B60SX394",
+   "ticker": "MXWO.L",
+   "name": "Invesco MSCI World UCITS ETF",
+   "found": "Yahoo ISIN search 2026-12-07: MXWO.L, SC0J.DE"
+  },
+  "1185172": {
+   "isin": "IE00B60SWW18",
+   "ticker": null,
+   "found": "Yahoo ISIN search 2026-12-07: no listing; none with an expense ratio",
+   "note": "Yahoo has no expense ratio for a listing of this ISIN. Not checked against the issuer."
+  },
+  "1185180": {
+   "isin": "IE00B3VSSL01",
+   "ticker": "XLKS.L",
+   "name": "Invesco Technology S&P US Select Sector UCITS ETF",
+   "found": "Yahoo ISIN search 2026-12-07: XLKS.L, IE00B3VSSL01.SG"
+  },
+  "1185206": {
+   "isin": "IE00BFZPF322",
+   "ticker": "AT1.L",
+   "name": "Invesco USD AT1 CoCo Bond UCITS ETF Acc",
+   "found": "Yahoo ISIN search 2026-12-07: AT1.L"
+  },
+  "1186055": {
+   "isin": "IE00BGBN6P67",
+   "ticker": "BCHN.L",
+   "name": "Invesco CoinShares Global Blockchain UCITS ETF",
+   "found": "Yahoo ISIN search 2026-12-07: BCHN.L, IE00BGBN6P67.SG"
+  },
+  "1186063": {
+   "isin": "IE00BNRQM384",
+   "ticker": null,
+   "found": "Yahoo ISIN search 2026-12-07: IE00BNRQM384.SG; none with an expense ratio",
+   "note": "Yahoo has no expense ratio for a listing of this ISIN. Not checked against the issuer."
+  },
+  "1186071": {
+   "isin": "IE00BK80XL30",
+   "ticker": "MCHN.L",
+   "name": "Invesco MSCI China All Shares Connect UCITS ETF",
+   "found": "Yahoo ISIN search 2026-12-07: IE00BK80XL30.SG, MCHN.L"
+  },
+  "1206895": {
+   "isin": "IE00B60SX402",
+   "ticker": null,
+   "found": "Yahoo ISIN search 2026-12-07: SC0K.DE",
+   "withheld": true,
+   "note": "Yahoo's figure is doubtful and could not be checked against the issuer: kept out, so the fee stays a question on Data."
+  },
+  "1207190": {
+   "isin": "IE00B60SWX25",
+   "ticker": "SC0D.DE",
+   "name": "Invesco EURO STOXX 50 UCITS ETF",
+   "found": "Yahoo ISIN search 2026-12-07: SC0D.DE"
+  },
+  "1207208": {
+   "isin": "IE00BNGJJT35",
+   "ticker": null,
+   "found": "Yahoo ISIN search 2026-12-07: IE00BNGJJT35.SG; none with an expense ratio",
+   "note": "Yahoo has no expense ratio for a listing of this ISIN. Not checked against the issuer."
+  },
+  "1209220": {
+   "isin": "IE000716YHJ7",
+   "ticker": null,
+   "found": "Yahoo ISIN search 2026-12-07: IE000716YHJ7.SG; none with an expense ratio",
+   "note": "Yahoo has no expense ratio for a listing of this ISIN. Not checked against the issuer."
+  },
+  "1248368": {
+   "isin": "IE00B42NKQ00",
+   "ticker": "IESU.L",
+   "name": "iShares S&P 500 Energy Sector UCITS ETF USD (Acc)",
+   "found": "Yahoo ISIN search 2026-12-07: IESU.L"
+  },
+  "1248376": {
+   "isin": "IE000I8KRLL9",
+   "ticker": "SEMI.AS",
+   "name": "iShares MSCI Global Semiconductors UCITS ETF USD Acc",
+   "found": "Yahoo ISIN search 2026-12-07: SEMI.AS, IE000I8KRLL9.SG"
+  },
+  "1248384": {
+   "isin": "IE00BZCQB185",
+   "ticker": "NDIA.L",
+   "name": "iShares MSCI India UCITS ETF USD Acc",
+   "found": "Yahoo ISIN search 2026-12-07: NDIA.L"
+  }
+ }
+}

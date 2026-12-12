@@ -1,0 +1,75 @@
+{
+  "_comment": "A TASE ticker whose Yahoo history starts late -> the same fund's listing abroad. Its close x that day's rate to ILS x factor is the TASE price in its own unit (agorot). Checked: median ratio over the overlap within 1% of the factor over at least 20 days, and the listing abroad is the same share class (the same ISIN, or the same fund and class name as the listing found by the ISIN).",
+  "IN-FF11.TA": {
+    "ticker": "BCHN.L",
+    "factor": "100",
+    "currency": "USD",
+    "place": "london"
+  },
+  "IN-FF13.TA": {
+    "ticker": "MCHN.L",
+    "factor": "100",
+    "currency": "USD",
+    "place": "london"
+  },
+  "IS-FF101.TA": {
+    "ticker": "EIMI.L",
+    "factor": "100",
+    "currency": "USD",
+    "place": "london"
+  },
+  "IS-FF102.TA": {
+    "ticker": "IBTA.L",
+    "factor": "100",
+    "currency": "USD",
+    "place": "london"
+  },
+  "IS-FF201.TA": {
+    "ticker": "JPEA.L",
+    "factor": "100",
+    "currency": "USD",
+    "place": "london"
+  },
+  "IS-FF501.TA": {
+    "ticker": "IUIT.L",
+    "factor": "100",
+    "currency": "USD",
+    "place": "london"
+  },
+  "IS-FF502.TA": {
+    "ticker": "IUHC.L",
+    "factor": "100",
+    "currency": "USD",
+    "place": "london"
+  },
+  "IS-FF503.TA": {
+    "ticker": "IUFS.L",
+    "factor": "100",
+    "currency": "USD",
+    "place": "london"
+  },
+  "IS-FF504.TA": {
+    "ticker": "IUCD.L",
+    "factor": "100",
+    "currency": "USD",
+    "place": "london"
+  },
+  "IS-FF505.TA": {
+    "ticker": "ISAC.L",
+    "factor": "100",
+    "currency": "USD",
+    "place": "london"
+  },
+  "IS-FF701.TA": {
+    "ticker": "CNDX.L",
+    "factor": "100",
+    "currency": "USD",
+    "place": "london"
+  },
+  "IS-FF702.TA": {
+    "ticker": "CSPX.L",
+    "factor": "100",
+    "currency": "USD",
+    "place": "london"
+  }
+}

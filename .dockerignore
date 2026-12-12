@@ -1,0 +1,31 @@
+# The image is built from backend/ and frontend/ only. Nothing private or heavy enters it: real
+# reports, the database, keys, tests, tooling.
+*
+!backend
+!frontend
+**/.env
+**/.env.*
+backend/tests/
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/*.xls
+**/*.xlsx
+**/*.xlsm
+**/*.ods
+**/*.csv
+**/*.zip
+**/*.pdf
+**/*.xml
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+backend/coverage.json
+frontend/dist
+frontend/coverage
+frontend/test-results
+frontend/playwright-report
+frontend/e2e

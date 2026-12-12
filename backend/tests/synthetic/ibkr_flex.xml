@@ -1,0 +1,29 @@
+<FlexQueryResponse queryName="tik" type="AF">
+<FlexStatements count="1">
+<FlexStatement accountId="U0000001" fromDate="20250601" toDate="20250630" period="Last365CalendarDays" whenGenerated="20250701;080000">
+<AccountInformation accountId="U0000001" currency="USD" accountType="Individual" name="Test Owner" dateOpened="20250602" />
+<CashReport>
+<CashReportCurrency accountId="U0000001" currency="BASE_SUMMARY" levelOfDetail="BaseCurrency" startingCash="0" endingCash="3069.04" />
+<CashReportCurrency accountId="U0000001" currency="ILS" levelOfDetail="Currency" startingCash="0" endingCash="1000" />
+<CashReportCurrency accountId="U0000001" currency="USD" levelOfDetail="Currency" startingCash="0" endingCash="291.26" />
+</CashReport>
+<OpenPositions>
+<OpenPosition accountId="U0000001" assetCategory="STK" subCategory="ETF" symbol="TSTX" isin="IE00TEST0001" description="TEST WORLD UCITS ETF" currency="USD" listingExchange="LSEETF" position="20" markPrice="111.5" positionValue="2230" side="Long" reportDate="20250630" levelOfDetail="SUMMARY" />
+</OpenPositions>
+<Trades>
+<Trade accountId="U0000001" assetCategory="CASH" symbol="USD.ILS" description="USD.ILS" currency="ILS" tradeDate="20250604" reportDate="20250604" settleDateTarget="20250605" dateTime="20250604;093000" transactionType="ExchTrade" buySell="BUY" quantity="2500" tradePrice="3.6" tradeMoney="9000" proceeds="-9000" netCash="0" ibCommission="-2" ibCommissionCurrency="USD" taxes="0" transactionID="9000001" levelOfDetail="EXECUTION" exchange="IDEALFX" />
+<Trade accountId="U0000001" assetCategory="STK" subCategory="ETF" symbol="TSTX" isin="IE00TEST0001" description="TEST WORLD UCITS ETF" currency="USD" listingExchange="LSEETF" tradeDate="20250605" reportDate="20250605" settleDateTarget="20250606" dateTime="20250605;101500" transactionType="ExchTrade" buySell="BUY" quantity="20" tradePrice="110.25" tradeMoney="2205.04" proceeds="-2205.04" netCash="-2206.74" ibCommission="-1.7" ibCommissionCurrency="USD" taxes="0" transactionID="9000002" levelOfDetail="EXECUTION" exchange="TRWBUKETF" />
+</Trades>
+<TransactionTaxes />
+<CashTransactions>
+<CashTransaction accountId="U0000001" type="Deposits/Withdrawals" currency="ILS" amount="10000" description="CASH RECEIPTS / ELECTRONIC FUND TRANSFERS" dateTime="20250530" reportDate="20250603" settleDate="20250530" transactionID="9000000" levelOfDetail="DETAIL" />
+</CashTransactions>
+<InterestAccruals />
+<Transfers />
+<CorporateActions />
+<ConversionRates>
+<ConversionRate reportDate="20250630" fromCurrency="ILS" toCurrency="USD" rate="0.28" />
+</ConversionRates>
+</FlexStatement>
+</FlexStatements>
+</FlexQueryResponse>
