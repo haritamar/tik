@@ -428,6 +428,10 @@ class HoldingOut(BaseModel):
         "or kind (settled by its kind: cash, crypto, a stock)"
     )
     stock_estimated: bool = Field(description="`stock_share` is an estimate (not a reported one)")
+    fund_balance: bool = Field(
+        description="cash that is a managed fund's balance, not cash: a pension, gemel or "
+        "hishtalmut account that has never held a security"
+    )
     classes: list[HoldingClassPartOut] = Field(
         description="its value by asset class (empty for a loan, which is not exposure)"
     )

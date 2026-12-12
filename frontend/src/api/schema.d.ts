@@ -3595,6 +3595,11 @@ export interface components {
        */
       stock_estimated: boolean;
       /**
+       * Fund Balance
+       * @description cash that is a managed fund's balance, not cash: a pension, gemel or hishtalmut account that has never held a security
+       */
+      fund_balance: boolean;
+      /**
        * Classes
        * @description its value by asset class (empty for a loan, which is not exposure)
        */

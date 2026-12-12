@@ -40,14 +40,13 @@ from tik.analytics import pension_mix
 from tik.analytics.fund_metadata import FUND_KINDS, FundFacts
 from tik.db.enums import (
     BALANCE_ACCOUNTS,
-    AccountKind,
     AssetClass,
     Institution,
     Region,
     SecurityKind,
     Style,
 )
-from tik.db.models import Security, SecurityClassification
+from tik.db.models import Account, HoldingsSnapshot, Security, SecurityClassification, Transaction
 from tik.marketdata import catalog, fund_catalog
 from tik.marketdata.fund_catalog import FundEntry
 from tik.marketdata.tase import tase_number
@@ -567,16 +566,16 @@ class Classifier:
         self,
         security_id: int | None,
         value: Decimal,
-        account_kind: AccountKind | None,
+        fund_balance: bool,
         day: date,
         institution: Institution | None = None,
         track_id: int | None = None,
     ) -> HoldingClass | None:
         """A holding's classification; None for a loan (negative cash), which is not exposure.
-        `security_id` None is cash in the account (`account_kind` and `institution` say whether
-        it is a pension or gemel balance, and whose; `track_id` is the track the account is
-        linked to, whose asset mix the balance is looked through by)."""
-        balance = security_id is None and account_kind in BALANCE_ACCOUNTS
+        `security_id` None is cash in the account; `fund_balance` says it is a managed fund's
+        balance (`fund_balance_accounts`), not cash, and `institution` whose; `track_id` is the
+        track the account is linked to, whose asset mix the balance is looked through by."""
+        balance = security_id is None and fund_balance
         if security_id is None:
             res = self.cash_class(balance, institution)
             mix = self.track_mix(track_id, day) if balance and track_id is not None else None
@@ -629,6 +628,26 @@ def guaranteed_value(value: Decimal, res: Resolved) -> Decimal:
         return ZERO
     pct = res.classes.get(AssetClass.BONDS, ZERO)
     return split_value(value, {AssetClass.BONDS: pct}).get(AssetClass.BONDS, ZERO)
+
+
+def fund_balance_accounts(session: Session, accounts: Iterable[Account]) -> set[int]:
+    """The ids of the accounts whose cash is a managed fund's balance: of a pension, gemel or
+    hishtalmut kind (`BALANCE_ACCOUNTS`) that has never held a security (no transaction and no
+    holdings row with one, on any day). An account of such a kind that holds or held a security
+    is self-directed: a brokerage in all but tax, its cash is cash."""
+    ids = [a.id for a in accounts if a.account_kind in BALANCE_ACCOUNTS]
+    if not ids:
+        return set()
+    held: set[int] = set()
+    for model in (Transaction, HoldingsSnapshot):
+        held.update(
+            session.scalars(
+                select(model.account_id)
+                .where(model.account_id.in_(ids), model.security_id.is_not(None))
+                .distinct()
+            )
+        )
+    return set(ids) - held
 
 
 # --- the stock share's manual figure ---

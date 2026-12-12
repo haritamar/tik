@@ -256,6 +256,7 @@ export const ALLOCATION: S["AllocationOut"] = {
       stock_share: 0.6,
       stock_basis: "band",
       stock_estimated: true,
+      fund_balance: false,
       classes: [
         { asset_class: "stocks", value: "39000", share_of_holding: 0.6 },
         { asset_class: "bonds", value: "26000", share_of_holding: 0.4 },
@@ -280,6 +281,7 @@ export const ALLOCATION: S["AllocationOut"] = {
       stock_share: null,
       stock_basis: null,
       stock_estimated: false,
+      fund_balance: false,
       classes: [],
       region: null,
       style: null,
@@ -301,6 +303,7 @@ export const ALLOCATION: S["AllocationOut"] = {
       stock_share: null,
       stock_basis: null,
       stock_estimated: false,
+      fund_balance: false,
       classes: [{ asset_class: "crypto", value: "40000", share_of_holding: 1 }],
       region: "none",
       style: "none",

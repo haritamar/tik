@@ -334,6 +334,7 @@ describe("Allocation", () => {
               stock_share: null,
               stock_basis: null,
               stock_estimated: false,
+              fund_balance: true,
               classes: [{ asset_class: "unclassified", value: "1", share_of_holding: 1 }],
               region: "unclassified" as const,
               style: "unclassified" as const,
@@ -353,6 +354,7 @@ describe("Allocation", () => {
               stock_share: null,
               stock_basis: null,
               stock_estimated: false,
+              fund_balance: false,
               classes: [{ asset_class: "unclassified", value: "1", share_of_holding: 1 }],
               region: "unclassified" as const,
               style: "unclassified" as const,
@@ -370,6 +372,43 @@ describe("Allocation", () => {
     const table = await screen.findByRole("region", { name: "אחזקות" });
     expect(await within(table).findByText("יתרה בקרן")).toBeInTheDocument();
     expect(within(table).getAllByText(/עד 30\/09\/2026/).length).toBeGreaterThan(0);
+  });
+
+  it("shows cash in a self-directed retirement account as cash, not as a fund balance", async () => {
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/allocation": {
+          ...ALLOCATION,
+          holdings: [
+            ...ALLOCATION.holdings,
+            {
+              account_id: 2,
+              security_id: null,
+              currency: "ILS",
+              value: "900",
+              weight: 0.01,
+              share: 0.01,
+              stock_share: 0,
+              stock_basis: "kind",
+              stock_estimated: false,
+              fund_balance: false,
+              classes: [{ asset_class: "cash", value: "900", share_of_holding: 1 }],
+              region: "none" as const,
+              style: "none" as const,
+              manager: { kind: "none" as const, name: null, institution: null },
+              class_source: "kind" as const,
+              class_estimated: false,
+              class_as_of: null,
+              manual: false,
+            },
+          ],
+        },
+      }),
+    );
+    renderWithProviders(<AllocationPage />);
+    const table = await screen.findByRole("region", { name: "אחזקות" });
+    expect(await within(table).findByText("מזומן (ILS)")).toBeInTheDocument();
+    expect(within(table).queryByText("יתרה בקרן")).not.toBeInTheDocument();
   });
 
   it("shows the share in stocks with its coverage, per account and per holding", async () => {

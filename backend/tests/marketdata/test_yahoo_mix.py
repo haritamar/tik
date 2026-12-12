@@ -357,14 +357,14 @@ def test_a_slightly_negative_cash_is_stored_as_zero(session: Session) -> None:
 
 def test_stocks_above_a_hundred_keep_the_class_view_adding_up(session: Session) -> None:
     from tik.analytics.classification import LEVERAGE, Classifier
-    from tik.db.enums import AccountKind, AssetClass
+    from tik.db.enums import AssetClass
 
     s = etf(session)
     run(session, [s], Fake({"VUSD.L": {"cashPosition": -0.04, "stockPosition": 1.04,
                                        "bondPosition": 0.0}}))  # fmt: skip
     eq = FundFacts(session).equity(s.id, TODAY)
     assert eq is not None and eq.pct == D(104)
-    got = Classifier(session).of(s.id, D(1000), AccountKind.BANK_SECURITIES, TODAY)
+    got = Classifier(session).of(s.id, D(1000), False, TODAY)
     assert got is not None
     assert got.parts[AssetClass.STOCKS] == D(1040) and got.parts[LEVERAGE] == D(-40)
     assert sum(got.parts.values(), D(0)) == D(1000)

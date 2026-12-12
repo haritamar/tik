@@ -68,9 +68,7 @@ def add_exposure(session: Session, track_id: int, month: date, pct: D | None) ->
 def pension(
     session: Session, track_id: int | None, value: str = "100000", day: date = DAY
 ) -> cl.HoldingClass:
-    held = Classifier(session).of(
-        None, D(value), AccountKind.PENSION, day, Institution.PHOENIX, track_id
-    )
+    held = Classifier(session).of(None, D(value), True, day, Institution.PHOENIX, track_id)
     assert held is not None
     return held
 
@@ -145,7 +143,7 @@ def test_a_mix_not_adding_up_to_100_is_not_used(session: Session) -> None:
     assert h.parts == {AssetClass.UNCLASSIFIED: D(100000)} and h.class_source is Source.NONE
     assert h.manager.institution is Institution.PHOENIX
     found = Allocation(DAY, "ILS", [Holding(1, None, "ILS", D(100000))])
-    assert stock_figures(found, session, {1: AccountKind.PENSION}, tracks={1: 1001}) == [None]
+    assert stock_figures(found, session, {1}, tracks={1: 1001}) == [None]
     add_mix(session, 1002, date(2023, 12, 1), {4701: D(50), 4705: None})  # a line with no share
     assert pension(session, 1002).class_source is Source.NONE
 
@@ -161,14 +159,14 @@ def test_no_link_and_no_mix_stay_unclassified(session: Session) -> None:
 
 def test_a_loan_in_a_linked_account_is_not_exposure(session: Session) -> None:
     add_mix(session, 1001, date(2023, 12, 1))
-    assert Classifier(session).of(None, D(-5), AccountKind.PENSION, DAY, None, 1001) is None
+    assert Classifier(session).of(None, D(-5), True, DAY, None, 1001) is None
 
 
 def test_a_gemel_balance_linked_to_a_track_is_looked_through_too(session: Session) -> None:
     add_mix(session, 1001, date(2023, 12, 1))
-    got = Classifier(session).of(None, D(1000), AccountKind.GEMEL, DAY, Institution.CLAL, 1001)
+    got = Classifier(session).of(None, D(1000), True, DAY, Institution.CLAL, 1001)
     assert got is not None and got.parts[AssetClass.STOCKS] == D("307.5")
-    unlinked = Classifier(session).of(None, D(1000), AccountKind.GEMEL, DAY, Institution.CLAL)
+    unlinked = Classifier(session).of(None, D(1000), True, DAY, Institution.CLAL)
     assert unlinked is not None and unlinked.parts == {AssetClass.UNCLASSIFIED: D(1000)}
 
 
@@ -215,7 +213,7 @@ def test_the_stock_figure_is_the_mixs_stocks_line_and_the_invariants_hold(
         Holding(3, None, "ILS", D(2000)),  # cash at a broker: 0%
         Holding(1, None, "ILS", D(-100)),  # a loan
     ])  # fmt: skip
-    kinds = {1: AccountKind.PENSION, 2: AccountKind.PENSION, 3: AccountKind.BROKERAGE}
+    kinds = {1, 2}  # fund balances
     tracks = {1: 1001, 2: None, 3: None}
     classifier = Classifier(session)
     figures = stock_figures(found, session, kinds, classifier=classifier, tracks=tracks)
@@ -244,8 +242,8 @@ def test_the_stock_figure_is_the_mixs_stocks_line_and_the_invariants_hold(
 
 def test_a_linked_pension_without_a_usable_mix_has_no_stock_figure(session: Session) -> None:
     found = Allocation(DAY, "ILS", [Holding(1, None, "ILS", D(100))])
-    assert stock_figures(found, session, {1: AccountKind.PENSION}, tracks={1: 1001}) == [None]
-    assert stock_figures(found, session, {1: AccountKind.PENSION}) == [None]  # no tracks given
+    assert stock_figures(found, session, {1}, tracks={1: 1001}) == [None]
+    assert stock_figures(found, session, {1}) == [None]  # no tracks given
 
 
 # --- Data's suggestion to add the track files ---
@@ -464,7 +462,7 @@ def test_the_class_view_and_the_stock_share_agree_on_the_exposure(session: Sessi
     assert held.parts[AssetClass.STOCKS] == D(60000)
     assert held.guaranteed_value == D(8000)
     found = Allocation(DAY, "ILS", [Holding(1, None, "ILS", D(100000))])
-    (figure,) = stock_figures(found, session, {1: AccountKind.PENSION}, tracks={1: 1001})
+    (figure,) = stock_figures(found, session, {1}, tracks={1: 1001})
     assert figure is not None and (figure.pct, figure.basis, figure.estimated) == (
         D(60), "track_mix", True,
     )  # fmt: skip

@@ -93,8 +93,9 @@ class AccountKind(StrEnum):
         )
 
 
-# Accounts valued by the balances their reports state: a balance has no look-through yet, so it
-# is unknown (unclassified), never 0% stocks.
+# Account kinds whose cash is a managed fund's balance, unless the account holds or held a
+# security (then it is self-directed: `analytics.classification.fund_balance_accounts`). A
+# balance is unknown (unclassified) unless a linked track looks through it, never 0% stocks.
 BALANCE_ACCOUNTS = frozenset(
     {AccountKind.PENSION, AccountKind.GEMEL, AccountKind.GEMEL_LEHASHKAA, AccountKind.HISHTALMUT}
 )

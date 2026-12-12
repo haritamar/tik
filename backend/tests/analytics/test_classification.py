@@ -20,7 +20,6 @@ from tik.analytics.classification import (
 )
 from tik.analytics.fund_metadata import FundFacts, main_class
 from tik.db.enums import (
-    AccountKind,
     AssetClass,
     Institution,
     PriceUnit,
@@ -97,10 +96,10 @@ def of(
     session: Session,
     sid: int | None,
     value: str = "1000",
-    kind: AccountKind | None = AccountKind.BANK_SECURITIES,
+    fund_balance: bool = False,
     institution: Institution | None = None,
 ) -> HoldingClass:
-    got = Classifier(session).of(sid, D(value), kind, DAY, institution)
+    got = Classifier(session).of(sid, D(value), fund_balance, DAY, institution)
     assert got is not None
     return got
 
@@ -469,7 +468,7 @@ def test_crypto_and_cash(session: Session) -> None:
 
 
 def test_a_loan_is_not_exposure(session: Session) -> None:
-    assert Classifier(session).of(None, D(-50), AccountKind.BROKERAGE, DAY) is None
+    assert Classifier(session).of(None, D(-50), False, DAY) is None
 
 
 def test_each_direct_share_is_its_own_manager_group(session: Session) -> None:
@@ -497,13 +496,12 @@ def test_a_bonds_only_holding_is_diversified() -> None:
 
 
 def test_a_balance_account_is_unclassified_under_its_institution(session: Session) -> None:
-    for account in (AccountKind.PENSION, AccountKind.GEMEL, AccountKind.HISHTALMUT):
-        h = of(session, None, kind=account, institution=Institution.PHOENIX)
-        assert h.parts == {AssetClass.UNCLASSIFIED: D(1000)}
-        assert (h.region, h.style) == (Region.UNCLASSIFIED, Style.UNCLASSIFIED)
-        assert h.manager == cl.ManagerKey(ManagerKind.INSTITUTION, None, Institution.PHOENIX)
-        assert h.manager.key == "institution:phoenix" and h.balance
-    unknown = of(session, None, kind=AccountKind.PENSION)
+    h = of(session, None, fund_balance=True, institution=Institution.PHOENIX)
+    assert h.parts == {AssetClass.UNCLASSIFIED: D(1000)}
+    assert (h.region, h.style) == (Region.UNCLASSIFIED, Style.UNCLASSIFIED)
+    assert h.manager == cl.ManagerKey(ManagerKind.INSTITUTION, None, Institution.PHOENIX)
+    assert h.manager.key == "institution:phoenix" and h.balance
+    unknown = of(session, None, fund_balance=True)
     assert unknown.manager.kind is ManagerKind.UNCLASSIFIED
 
 
@@ -910,16 +908,16 @@ def test_aggregation_sums_to_the_exposure(session: Session, funds: dict[str, Fun
     tag(session, bond, asset_class=AssetClass.BONDS, guaranteed=True)
     c = Classifier(session)
     inputs = [
-        (sec(session, "1001", SecurityKind.STOCK), "123.45", AccountKind.BANK_SECURITIES),
-        (sec(session, None, SecurityKind.STOCK, isin="US1"), "50.5", AccountKind.BROKERAGE),
-        (mixed, "333.333", AccountKind.BANK_SECURITIES),
-        (lever, "100", AccountKind.BROKERAGE),
-        (sec(session, "152", SecurityKind.MONEY_MARKET), "75", AccountKind.BANK_SECURITIES),
-        (bond, "40", AccountKind.BANK_SECURITIES),
-        (sec(session, None, SecurityKind.CRYPTO), "12.5", AccountKind.CRYPTO),
-        (None, "20", AccountKind.BROKERAGE),
-        (None, "-30", AccountKind.BROKERAGE),  # a loan: left out
-        (None, "900", AccountKind.PENSION),
+        (sec(session, "1001", SecurityKind.STOCK), "123.45", False),
+        (sec(session, None, SecurityKind.STOCK, isin="US1"), "50.5", False),
+        (mixed, "333.333", False),
+        (lever, "100", False),
+        (sec(session, "152", SecurityKind.MONEY_MARKET), "75", False),
+        (bond, "40", False),
+        (sec(session, None, SecurityKind.CRYPTO), "12.5", False),
+        (None, "20", False),
+        (None, "-30", False),  # a loan: left out
+        (None, "900", True),
     ]
     held = [h for sid, v, k in inputs if (h := c.of(sid, D(v), k, DAY, Institution.PHOENIX))]
     assert len(held) == len(inputs) - 1

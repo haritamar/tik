@@ -205,9 +205,10 @@ function StocksCard({
   );
 }
 
-/** A pension's balance arrives as its cash: it is the fund's balance, not cash. */
-export function isFundBalance(h: Holding, account: AccountOut | undefined): boolean {
-  return h.security_id === null && account?.account_kind === "pension";
+/** A managed fund's balance arrives as cash: it is the fund's balance, not cash (the API says
+ * so: the account never held a security). A self-directed account's cash is cash. */
+export function isFundBalance(h: Holding): boolean {
+  return h.security_id === null && h.fund_balance;
 }
 
 function HoldingsTable({
@@ -238,7 +239,7 @@ function HoldingsTable({
   const price = (h: Holding) =>
     h.price === null ? "—" : formatPrice(h.price, h.currency, language);
   const nameOf = (h: Holding) => {
-    if (isFundBalance(h, accounts.get(h.account_id))) return t("allocation.fundBalance");
+    if (isFundBalance(h)) return t("allocation.fundBalance");
     return h.security_id === null
       ? t("analytics.cash", { currency: h.currency })
       : (names.get(h.security_id) ?? String(h.security_id));
