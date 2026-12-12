@@ -21,9 +21,9 @@ from datetime import date
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from tik.access import demo_ids
+from tik.access import is_invented
 from tik.db.enums import PriceUnit, TransactionType
-from tik.db.models import Account, Security, Transaction
+from tik.db.models import Account, Portfolio, Security, Transaction
 from tik.marketdata import prices
 
 # Bloomberg exchange code -> Yahoo suffix (the ones a foreign fund at an Israeli broker uses).
@@ -121,8 +121,7 @@ def report_tickers(session: Session, securities: Iterable[Security]) -> dict[int
                 .group_by(Transaction.account_id, Transaction.value_date, Transaction.currency)
             )
         }  # fmt: skip
-    demos = demo_ids(session)
-    invented = set(session.scalars(select(Account.id).where(Account.portfolio_id.in_(demos))))
+    invented = set(session.scalars(select(Account.id).join(Portfolio).where(is_invented())))
     real: dict[int, Counter[str]] = {s.id: Counter() for s in rest}
     demo: dict[int, Counter[str]] = {s.id: Counter() for s in rest}
     for t in trades:

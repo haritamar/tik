@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import ColumnElement, delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from tik.db.enums import Role, SecurityKind
@@ -78,16 +78,15 @@ def role_in(session: Session, user: User, portfolio_id: int) -> Role | None:
     )
 
 
+def is_invented() -> ColumnElement[bool]:
+    """A portfolio of invented data: the demo, or a hidden one it is built in or replaced."""
+    return or_(Portfolio.is_demo.is_(True), Portfolio.hidden_since.is_not(None))
+
+
 def demo_ids(session: Session) -> set[int]:
-    """The portfolios of invented data: the demo, and the hidden ones it is built in or replaced.
-    Nothing about a shared security is decided by them: they don't count among who holds it."""
-    return set(
-        session.scalars(
-            select(Portfolio.id).where(
-                or_(Portfolio.is_demo.is_(True), Portfolio.hidden_since.is_not(None))
-            )
-        )
-    )
+    """The portfolios of invented data. Nothing about a shared security is decided by them: they
+    don't count among who holds it."""
+    return set(session.scalars(select(Portfolio.id).where(is_invented())))
 
 
 def name_taken(session: Session, user: User, name: str, *, besides: int | None = None) -> bool:
