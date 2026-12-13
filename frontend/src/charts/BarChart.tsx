@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import { Isolated } from "../lib/Isolated";
 import { token } from "../theme/theme";
+import { barAxis, LABEL_SIZE, NOTE_SIZE, type TextWidth } from "./barAxis";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
 import { linear, niceDomain } from "./scale";
 
@@ -16,9 +17,12 @@ export interface BarSeriesDef {
 
 export interface BarGroup {
   key: string;
-  /** Under the bars: the year, "2026 to date". */
+  /** Under the bars when the whole label doesn't fit. */
+  year: number;
+  /** Under the bars and in the tooltip: the year, "2026 to date". */
   label: string;
-  /** A second line under the label (the year's inflation). */
+  /** A second line under the label (the year's inflation), left out when there is no room: the
+   * tooltip has to say it too. */
   note?: string;
   /** Each series' value for placing the bar; null when there is none. */
   values: Record<string, number | null>;
@@ -56,9 +60,49 @@ export function stackSegments(
   return out;
 }
 
+interface Measured {
+  width: number;
+  textWidth: TextWidth;
+}
+
+/** How wide the chart is and how wide its texts are, measured again when either changes. */
+function useMeasured(ref: RefObject<HTMLElement | null>): Measured {
+  const [measured, setMeasured] = useState<Measured>({ width: 0, textWidth: () => 0 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const { width } = el.getBoundingClientRect();
+      const context = width > 0 ? document.createElement("canvas").getContext("2d") : null;
+      const { fontFamily } = getComputedStyle(el);
+      setMeasured({
+        width,
+        textWidth: (text, size) => {
+          // Without a canvas: about a digit's width for every letter.
+          if (!context) return 0.6 * size * text.length;
+          context.font = `${String(size)}px ${fontFamily}`;
+          return context.measureText(text).width;
+        },
+      });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    // The app's font replaces the system's once it loads, with other widths (jsdom has no fonts).
+    const fonts = "fonts" in document ? document.fonts : null;
+    fonts?.addEventListener("loadingdone", measure);
+    return () => {
+      observer.disconnect();
+      fonts?.removeEventListener("loadingdone", measure);
+    };
+  }, [ref]);
+  return measured;
+}
+
 /**
- * Grouped bars per period, oldest on the left in both languages. Each group is a button: hover,
- * tap or focus it for a tooltip with every value.
+ * Grouped bars per year, oldest on the left in both languages. Each group is a button: hover,
+ * tap or focus it for a tooltip with every value. Many years thin the labels, and scroll (from
+ * the latest) only once the bars would get too thin (`barAxis`).
  */
 export function BarChart({
   series,
@@ -75,7 +119,8 @@ export function BarChart({
   /** The dashed marker's name and colour, when the groups have one. */
   marker?: { label: string; color: string };
   height?: number;
-  /** The value above each bar (off on a phone, where the tooltip is enough). */
+  /** The value above each bar (off on a phone, where the tooltip is enough, and when
+   * the years are too dense). */
   showLabels?: boolean;
   /** One stacked bar per group (cost types), instead of bars side by side. */
   stacked?: boolean;
@@ -84,6 +129,18 @@ export function BarChart({
   dir: "rtl" | "ltr";
 }) {
   const [active, setActive] = useState<number | null>(null);
+  const [scrolled, setScrolled] = useState(0);
+  const container = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const { width: chartWidth, textWidth } = useMeasured(container);
+  const axis = barAxis(chartWidth, groups, textWidth);
+  const { dense, gap, scroll } = axis;
+  const scrolls = scroll !== null;
+  const showValues = showLabels && !dense;
+  useLayoutEffect(() => {
+    if (scrolls && scroller.current) scroller.current.scrollLeft = scroller.current.scrollWidth;
+  }, [scrolls, groups.length]);
+
   const all: number[] = [];
   for (const g of groups) {
     if (stacked) {
@@ -97,7 +154,7 @@ export function BarChart({
     if (marker && g.marker?.value != null) all.push(g.marker.value);
   }
   // Room above and below for the labels.
-  const pad = showLabels ? 22 : 4;
+  const pad = showValues ? 22 : 4;
   const { domain } = niceDomain(all, 4);
   const y = linear(domain, [height - pad, pad]);
   const zero = y(0);
@@ -133,183 +190,225 @@ export function BarChart({
 
   const current = active !== null && active < n ? active : null;
   const shown = current === null ? null : groups[current];
+  // The middle of the active group, across the visible part of the chart.
+  const xPercent =
+    current === null
+      ? 0
+      : scroll
+        ? (100 * (scroll.edge + current * (scroll.slot + gap) + scroll.slot / 2 - scrolled)) /
+          chartWidth
+        : (100 * (current + 0.5)) / n;
+  const stack = dense ? { left: "15%", width: "70%" } : { left: "28%", width: "44%" };
   return (
     <div
+      ref={container}
       dir="ltr"
       onMouseLeave={() => {
         setActive(null);
       }}
-      style={{ position: "relative", display: "flex", gap: 12, alignItems: "stretch" }}
+      style={{ position: "relative" }}
     >
-      {groups.map((g, i) => {
-        const rows = rowsFor(g);
-        const label = [g.label, ...rows.map((r) => `${r.label} ${r.value}`)].join(", ");
-        return (
-          <button
-            key={g.key}
-            type="button"
-            aria-label={label}
-            onMouseEnter={() => {
-              setActive(i);
-            }}
-            onFocus={() => {
-              setActive(i);
-            }}
-            onBlur={() => {
-              setActive(null);
-            }}
-            onClick={() => {
-              setActive(i);
-            }}
-            style={{
-              flex: 1,
-              minWidth: 0,
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-              alignItems: "center",
-              border: "none",
-              borderRadius: 10,
-              padding: 0,
-              background: current === i ? token("chart-hover") : "transparent",
-              color: "inherit",
-              font: "inherit",
-              cursor: "crosshair",
-            }}
-          >
-            <div
-              aria-hidden="true"
-              style={{
-                position: "relative",
-                width: "100%",
-                height,
-                borderBottom: `1px solid ${token("soft")}`,
-              }}
-            >
-              <div
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  top: zero,
-                  borderTop: `1px solid ${token("chart-zero")}`,
+      <div
+        ref={scroller}
+        onScroll={(e) => {
+          setScrolled(e.currentTarget.scrollLeft);
+        }}
+        style={scroll ? { overflowX: "auto", overflowY: "hidden" } : undefined}
+      >
+        <div
+          style={{
+            display: "flex",
+            gap,
+            alignItems: "stretch",
+            ...(scroll ? { width: "max-content", paddingInline: scroll.edge } : {}),
+          }}
+        >
+          {groups.map((g, i) => {
+            const rows = rowsFor(g);
+            const label = [g.label, ...rows.map((r) => `${r.label} ${r.value}`)].join(", ");
+            return (
+              <button
+                key={g.key}
+                type="button"
+                aria-label={label}
+                onMouseEnter={() => {
+                  setActive(i);
                 }}
-              />
-              {stacked && (
-                <>
-                  {stackSegments(series, g.values).map((seg) => {
-                    const color = series.find((x) => x.key === seg.key)?.color ?? token("muted");
-                    return (
-                      <div
-                        key={seg.key}
-                        data-bar={seg.key}
-                        style={{
-                          position: "absolute",
-                          left: "28%",
-                          width: "44%",
-                          top: y(seg.high),
-                          height: Math.max(MIN_BAR, y(seg.low) - y(seg.high)),
-                          background: color,
-                          boxSizing: "border-box",
-                          borderTop: `1px solid ${token("card")}`,
-                        }}
-                      />
-                    );
-                  })}
-                  {showLabels && g.total !== undefined && (
-                    <span
-                      style={{
-                        position: "absolute",
-                        left: 0,
-                        right: 0,
-                        textAlign: "center",
-                        top:
-                          Math.min(
-                            zero,
-                            ...stackSegments(series, g.values).map((seg) => y(seg.high)),
-                          ) - 17,
-                        fontSize: 12,
-                        fontWeight: 700,
-                      }}
-                    >
-                      <Isolated>{g.total}</Isolated>
-                    </span>
-                  )}
-                </>
-              )}
-              {!stacked &&
-                series.map((s, j) => {
-                  const v = g.values[s.key];
-                  if (v == null) return null;
-                  const top = Math.min(y(v), zero);
-                  const h = Math.max(MIN_BAR, Math.abs(y(v) - zero));
-                  const left = 18 + j * (width + 4);
-                  const labelTop = v >= 0 ? top - 17 : top + h + 3;
-                  return (
-                    <div key={s.key}>
-                      <div
-                        data-bar={s.key}
-                        style={{
-                          position: "absolute",
-                          left: `${String(left)}%`,
-                          width: `${String(width)}%`,
-                          top,
-                          height: h,
-                          background: s.outlined ? token("twr-fill") : s.color,
-                          border: s.outlined ? `1.5px solid ${s.color}` : "none",
-                          boxSizing: "border-box",
-                          borderRadius: 6,
-                        }}
-                      />
-                      {showLabels && (
+                onFocus={() => {
+                  setActive(i);
+                }}
+                onBlur={() => {
+                  setActive(null);
+                }}
+                onClick={() => {
+                  setActive(i);
+                }}
+                style={{
+                  flex: scroll ? `0 0 ${String(scroll.slot)}px` : 1,
+                  minWidth: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                  alignItems: "center",
+                  border: "none",
+                  borderRadius: 10,
+                  padding: 0,
+                  background: current === i ? token("chart-hover") : "transparent",
+                  color: "inherit",
+                  font: "inherit",
+                  cursor: "crosshair",
+                }}
+              >
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: "relative",
+                    width: "100%",
+                    height,
+                    borderBottom: `1px solid ${token("soft")}`,
+                  }}
+                >
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: zero,
+                      borderTop: `1px solid ${token("chart-zero")}`,
+                    }}
+                  />
+                  {stacked && (
+                    <>
+                      {stackSegments(series, g.values).map((seg) => {
+                        const color =
+                          series.find((x) => x.key === seg.key)?.color ?? token("muted");
+                        return (
+                          <div
+                            key={seg.key}
+                            data-bar={seg.key}
+                            style={{
+                              position: "absolute",
+                              ...stack,
+                              top: y(seg.high),
+                              height: Math.max(MIN_BAR, y(seg.low) - y(seg.high)),
+                              background: color,
+                              boxSizing: "border-box",
+                              borderTop: `1px solid ${token("card")}`,
+                            }}
+                          />
+                        );
+                      })}
+                      {showValues && g.total !== undefined && (
                         <span
                           style={{
                             position: "absolute",
-                            left: `${String(left - width / 2)}%`,
-                            width: `${String(width * 2)}%`,
+                            left: 0,
+                            right: 0,
                             textAlign: "center",
-                            top: labelTop,
+                            top:
+                              Math.min(
+                                zero,
+                                ...stackSegments(series, g.values).map((seg) => y(seg.high)),
+                              ) - 17,
                             fontSize: 12,
-                            fontWeight: s.outlined ? 500 : 700,
-                            color: s.outlined
-                              ? token("muted")
-                              : (g.colors?.[s.key] ?? token("text")),
+                            fontWeight: 700,
                           }}
                         >
-                          <Isolated>{g.display[s.key]}</Isolated>
+                          <Isolated>{g.total}</Isolated>
                         </span>
                       )}
-                    </div>
-                  );
-                })}
-              {marker && g.marker?.value != null && (
-                <div
-                  style={{
-                    position: "absolute",
-                    left: "8%",
-                    right: "8%",
-                    top: y(g.marker.value),
-                    borderTop: `2px dashed ${marker.color}`,
-                  }}
-                />
-              )}
-            </div>
-            <span dir={dir} style={{ fontSize: 14, textAlign: "center" }}>
-              {g.label}
-            </span>
-            {g.note && (
-              <span dir={dir} style={{ fontSize: 12, color: token("muted"), textAlign: "center" }}>
-                {g.note}
-              </span>
-            )}
-          </button>
-        );
-      })}
-      {shown && current !== null && (
+                    </>
+                  )}
+                  {!stacked &&
+                    series.map((s, j) => {
+                      const v = g.values[s.key];
+                      if (v == null) return null;
+                      const top = Math.min(y(v), zero);
+                      const h = Math.max(MIN_BAR, Math.abs(y(v) - zero));
+                      const left = 18 + j * (width + 4);
+                      const labelTop = v >= 0 ? top - 17 : top + h + 3;
+                      return (
+                        <div key={s.key}>
+                          <div
+                            data-bar={s.key}
+                            style={{
+                              position: "absolute",
+                              left: `${String(left)}%`,
+                              width: `${String(width)}%`,
+                              top,
+                              height: h,
+                              background: s.outlined ? token("twr-fill") : s.color,
+                              border: s.outlined ? `1.5px solid ${s.color}` : "none",
+                              boxSizing: "border-box",
+                              borderRadius: dense ? 2 : 6,
+                            }}
+                          />
+                          {showValues && (
+                            <span
+                              style={{
+                                position: "absolute",
+                                left: `${String(left - width / 2)}%`,
+                                width: `${String(width * 2)}%`,
+                                textAlign: "center",
+                                top: labelTop,
+                                fontSize: 12,
+                                fontWeight: s.outlined ? 500 : 700,
+                                color: s.outlined
+                                  ? token("muted")
+                                  : (g.colors?.[s.key] ?? token("text")),
+                              }}
+                            >
+                              <Isolated>{g.display[s.key]}</Isolated>
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  {marker && g.marker?.value != null && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: "8%",
+                        right: "8%",
+                        top: y(g.marker.value),
+                        borderTop: `2px dashed ${marker.color}`,
+                      }}
+                    />
+                  )}
+                </div>
+                {axis.labels[i] != null && (
+                  <span
+                    data-axis="label"
+                    // A short year's apostrophe comes before it in Hebrew too.
+                    dir={dense ? "ltr" : dir}
+                    style={{
+                      fontSize: LABEL_SIZE,
+                      textAlign: "center",
+                      ...(dense ? { whiteSpace: "nowrap" } : {}),
+                    }}
+                  >
+                    {axis.labels[i]}
+                  </span>
+                )}
+                {axis.notes && g.note && (
+                  <span
+                    data-axis="note"
+                    dir={dir}
+                    style={{ fontSize: NOTE_SIZE, color: token("muted"), textAlign: "center" }}
+                  >
+                    {g.note}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {shown && xPercent >= 0 && xPercent <= 100 && (
         <ChartTooltip
           title={shown.label}
           rows={rowsFor(shown)}
-          xPercent={(100 * (current + 0.5)) / n}
+          xPercent={xPercent}
           dir={dir}
           top={4}
         />

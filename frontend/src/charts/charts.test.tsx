@@ -281,6 +281,7 @@ describe("BarChart", () => {
   const groups = [
     {
       key: "2025",
+      year: 2025,
       label: "2025",
       note: "Inflation 3%",
       values: { m: 0.1, t: -0.05 },
@@ -288,7 +289,13 @@ describe("BarChart", () => {
       colors: { m: "green" },
       marker: { value: 0.03, display: "3%" },
     },
-    { key: "2026", label: "2026 to date", values: { m: null, t: 0.02 }, display: { t: "+2%" } },
+    {
+      key: "2026",
+      year: 2026,
+      label: "2026 to date",
+      values: { m: null, t: 0.02 },
+      display: { t: "+2%" },
+    },
   ];
   const series = [
     { key: "m", label: "XIRR", color: "blue" },
@@ -324,6 +331,61 @@ describe("BarChart", () => {
     render(<BarChart series={series} groups={groups} showLabels={false} dir="rtl" />);
     expect(screen.queryByText("+10%")).not.toBeInTheDocument();
   });
+
+  describe("with many years", () => {
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => {
+        const year = 2027 - n + i;
+        return {
+          key: String(year),
+          year,
+          label: i === n - 1 ? `${String(year)} to 15/11` : String(year),
+          note: "Inflation 3%",
+          values: { m: 0.1, t: 0.05 },
+          display: { m: "+10%", t: "+5%" },
+        };
+      });
+
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 318, 280),
+      );
+      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(704);
+      // jsdom has no canvas: the widths are estimated.
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("thins the labels and leaves the notes and partial years to the tooltip", () => {
+      render(<BarChart series={series} groups={many(17)} dir="rtl" />);
+      expect(screen.queryByText("+10%")).not.toBeInTheDocument();
+      expect(screen.queryByText("Inflation 3%")).not.toBeInTheDocument();
+      expect(screen.getByText("2010")).toBeInTheDocument();
+      expect(screen.getByText("2026")).toBeInTheDocument();
+      expect(screen.queryByText("2025")).not.toBeInTheDocument();
+      const last = screen.getByRole("button", { name: /^2026 to 15\/11, / });
+      fireEvent.click(last);
+      expect(screen.getByRole("status")).toHaveTextContent("2026 to 15/11");
+    });
+
+    it("scrolls from the latest year once the bars get too thin", () => {
+      render(<BarChart series={series} groups={many(40)} showLabels={false} dir="rtl" />);
+      const last = screen.getByRole("button", { name: /^2026 to 15\/11, / });
+      const scroller = last.parentElement?.parentElement as HTMLElement;
+      expect(scroller.style.overflowX).toBe("auto");
+      expect(scroller.scrollLeft).toBe(704);
+      // The tooltip follows its bar, and goes when the bar is scrolled out of sight.
+      scroller.scrollLeft = 386;
+      fireEvent.scroll(scroller);
+      fireEvent.click(last);
+      expect(screen.getByRole("status")).toHaveTextContent("2026 to 15/11");
+      scroller.scrollLeft = 0;
+      fireEvent.scroll(scroller);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe("stacked bars", () => {
@@ -349,6 +411,7 @@ describe("stacked bars", () => {
         groups={[
           {
             key: "1",
+            year: 2025,
             label: "2025",
             values: { a: 2, c: 3 },
             display: { a: "2", c: "3" },

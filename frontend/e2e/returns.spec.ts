@@ -1,5 +1,8 @@
+import type { Page } from "@playwright/test";
+
 import { origin, PORTS } from "../ports";
 import { expect, test } from "./base";
+import { ownUser } from "./user";
 
 // The synthetic portfolio of e2e/seed.py (invented values).
 test("Returns' period keeps its choice in the URL and labels the whole-period column", async ({
@@ -21,3 +24,127 @@ test("Returns' period keeps its choice in the URL and labels the whole-period co
   await period.getByRole("button", { name: "הכול" }).click();
   await expect(table.getByRole("columnheader", { name: "כל התקופה" })).toBeVisible();
 });
+
+interface YearRow {
+  /** The costs have it; the returns' year is their start's. */
+  year?: number;
+  partial?: boolean;
+  start: string;
+  end: string;
+}
+
+/** A first year from June, whole years, and the report's own last year. */
+function stretched<T extends YearRow>(rows: T[], count: number): T[] {
+  const last = rows.reduce((a, b) => (b.end > a.end ? b : a));
+  const end = Number(last.end.slice(0, 4));
+  return Array.from({ length: count }, (_, i) => {
+    const year = end - count + 1 + i;
+    const first = i === 0;
+    return {
+      ...last,
+      ...(last.year === undefined ? {} : { year }),
+      start: `${String(year)}-${first ? "06-01" : "01-01"}`,
+      ...(year === end ? {} : { end: `${String(year)}-12-31`, partial: first }),
+    };
+  });
+}
+
+/**
+ * The demo portfolio, with as many years in its yearly returns and costs as the returned function
+ * was last given. Each answer is asked for once: the demo's take a while to compute.
+ */
+async function withYears(page: Page): Promise<(years: number) => void> {
+  let count = 0;
+  type Body = { rows: (YearRow & { account_id: number | null })[]; totals?: YearRow[] };
+  const answers = new Map<string, Body>();
+  await page.route(/\/api\/analytics\/(returns\?.*by=year|costs)/, async (route) => {
+    const url = route.request().url();
+    const body = answers.get(url) ?? ((await (await route.fetch()).json()) as Body);
+    answers.set(url, body);
+    await route.fulfill({
+      json: body.totals
+        ? { ...body, totals: stretched(body.totals, count) }
+        : {
+            ...body,
+            rows: stretched(
+              body.rows.filter((r) => r.account_id === null),
+              count,
+            ),
+          },
+    });
+  });
+  return (years) => {
+    count = years;
+  };
+}
+
+/** Pairs of axis texts (labels and notes) whose boxes overlap. */
+async function overlaps(page: Page, chart: string): Promise<string[]> {
+  return page.locator(`${chart} [data-axis]`).evaluateAll((spans) => {
+    const boxes = spans.map((s) => ({ text: s.textContent, box: s.getBoundingClientRect() }));
+    return boxes.flatMap((a, i) =>
+      boxes
+        .slice(i + 1)
+        .filter(
+          (b) =>
+            a.box.left < b.box.right &&
+            b.box.left < a.box.right &&
+            a.box.top < b.box.bottom &&
+            b.box.top < a.box.bottom,
+        )
+        .map((b) => `${a.text} / ${b.text}`),
+    );
+  });
+}
+
+for (const { path, chart } of [
+  { path: "returns", chart: "[data-fb='annual-returns-chart']" },
+  { path: "costs", chart: "[data-fb='costs-chart']" },
+])
+  test.describe(`The ${path} by year on a phone`, () => {
+    // Every project reads the demo at once, as in demo.spec.ts.
+    test.describe.configure({ timeout: 120_000 });
+    test.use({ viewport: { width: 390, height: 844 } });
+
+    test("few years keep whole labels, many are thinned, too many scroll", async ({ page }) => {
+      await ownUser(page, test.info().project.use.locale === "en-US" ? "en" : "he");
+      await page.addInitScript(() => {
+        window.localStorage.setItem("tik-portfolio", "demo");
+      });
+      const setYears = await withYears(page);
+      const bars = page.locator(`${chart} button:has([data-bar])`);
+      const labels = page.locator(`${chart} [data-axis=label]`);
+      const notes = page.locator(`${chart} [data-axis=note]`);
+      const open = async (years: number) => {
+        setYears(years);
+        await page.goto(`${origin(PORTS.demo)}/#/${path}`);
+        await page.reload();
+        await expect(bars).toHaveCount(years, { timeout: 60_000 });
+        await bars.last().scrollIntoViewIfNeeded();
+        await page.evaluate(() => document.fonts.ready);
+        // Checked again until the app's font has replaced the system's.
+        await expect.poll(() => overlaps(page, chart)).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      };
+
+      await open(3);
+      await expect(labels).toHaveCount(3);
+      await expect(labels.first()).toContainText("01/06");
+      await expect(notes).toHaveCount(path === "returns" ? 3 : 0);
+
+      await open(17);
+      await expect(labels.first()).toHaveText(/^(20|')\d{2}$/);
+      await expect(labels.last()).toHaveText(/^(20|')\d{2}$/);
+      expect(await labels.count()).toBeGreaterThan(4);
+      await expect(notes).toHaveCount(0);
+      await expect(bars.first()).toBeInViewport({ ratio: 0.9 });
+      await expect(bars.last()).toBeInViewport({ ratio: 0.9 });
+      // What the axis leaves out of the partial first year is in the tooltip.
+      await bars.first().click();
+      await expect(page.locator(`${chart} [role=status]`)).toContainText("01/06");
+
+      await open(40);
+      await expect(bars.last()).toBeInViewport({ ratio: 0.9 });
+      await expect(bars.first()).not.toBeInViewport();
+    });
+  });

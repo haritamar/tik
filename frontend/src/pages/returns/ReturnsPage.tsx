@@ -213,6 +213,7 @@ function AnnualBars({ returns, real }: { returns: ReturnsOut; real: boolean }) {
     const twr = measure(r, "twr", real);
     return {
       key: String(yearOf(r)),
+      year: yearOf(r),
       label: yearLabel(r, returns.end, t),
       ...(!real && r.inflation !== null
         ? { note: t("returns.inflationNote", { rate: formatPercent(r.inflation, language) }) }
