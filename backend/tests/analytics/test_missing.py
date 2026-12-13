@@ -526,6 +526,30 @@ def test_statements_in_shekels_of_a_currency_with_no_rate_say_it_once(
     assert sum("EUR" in line for line in report if line.startswith("note:")) == 1
 
 
+@pytest.mark.parametrize("unpriced", [False, True])
+def test_statements_only_never_hide_the_rate_that_stops_the_account(
+    session: Session, unpriced: bool
+) -> None:
+    """The old euro security left between the statements, so only they need its rate."""
+    w = World(session)
+    bank = moved_through(w, *([share(w, "1200001")] if unpriced else []))
+    [x] = session.query(Security).filter_by(tase_number="1100000")
+    old, new = (w.security(f"120000{n}", {d(31, 12, 2023): "10"}, "EUR") for n in (8, 9))
+    rows = w.file(bank, period=(d(1, 1, 2024), END))
+    w.row(rows, d(1, 5), T.BUY, "-10", new, "1", currency="EUR")
+    w.holdings(bank, d(30, 9, 2023), {old: "2"})
+    for h in session.query(HoldingsSnapshot):
+        h.price = D(10)
+    w.holdings(bank, d(31, 10, 2023), {old: "2"}, values={old: "80"})
+    w.holdings(bank, d(30, 11, 2023), {})
+    w.holdings(bank, END, {x: "10", new: "1"})
+    settled = settle(session, bank, w.market(), END, daily=True)
+    assert isinstance(settled, AccountData) and settled.early_note is not None
+    assert settled.early_note.code == "statement_no_rate_at_all"
+    data = [n.code for n in (m.note for m in found(w)) if n.params.get("currency") == "EUR"]
+    assert data == ["no_rate_at_all"]
+
+
 def test_a_rate_that_stops_the_account_is_said_before_its_statements(session: Session) -> None:
     """Statements need a euro rate, and so does what was bought in May and is still held: Data's
     one line about the euro isn't only about the statements."""

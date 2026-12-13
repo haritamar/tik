@@ -85,12 +85,7 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
     out: list[Missing] = []
     said: set[object] = set()  # each security and each currency once
     behind: list[Note] = []
-    notes = _figure_notes(session, account, market, today)
-    # A rate that never was and stops the figures says more than that older statements need it.
-    never = {n.params["currency"] for n in notes if n.code == "no_rate_at_all"}
-    for note in notes:
-        if note.code == "statement_no_rate_at_all" and note.params["currency"] in never:
-            continue
+    for note in _without_repeats(_figure_notes(session, account, market, today)):
         if note.code in ("no_rate_before", "no_rate_at_all") and unpriced:
             behind.append(note)  # said below, with what is found as if there were a price
             continue
@@ -127,7 +122,7 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
     priced = Market(session, account.portfolio_id)
     for security_id, (first, _) in unpriced.items():
         _suppose_priced(priced, security_id, first)
-    for note in [*_figure_notes(session, account, priced, today), *behind]:
+    for note in _without_repeats([*_figure_notes(session, account, priced, today), *behind]):
         fix = FIXES.get(note.code)
         about = note.params.get("security_id") or note.params.get("currency") or note.code
         if fix in (Fix.RATE, Fix.STATEMENT) and about not in said:
@@ -136,6 +131,17 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
                 note = _without_a_start(priced, note)
             out.append(Missing(account.id, note, fix))
     return out
+
+
+def _without_repeats(notes: list[Note]) -> list[Note]:
+    """A currency with no rate at all that stops the figures says more than that older statements
+    need it: each currency gets one line, and it is that one."""
+    never = {n.params["currency"] for n in notes if n.code == "no_rate_at_all"}
+    return [
+        n
+        for n in notes
+        if n.code != "statement_no_rate_at_all" or n.params["currency"] not in never
+    ]
 
 
 def _without_a_start(market: Market, note: Note) -> Note:
