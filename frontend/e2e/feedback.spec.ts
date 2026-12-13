@@ -112,3 +112,50 @@ test("feedback: a click on a link picks its part without following it, and focus
   await expect(dialog).toBeHidden();
   await expect(button).toBeFocused();
 });
+
+// The header goes from one row to two when a late answer widens it (the portfolio's name, the
+// badge on Data). That must not replace the button focus returns to (#23).
+for (const during of ["picking", "the dialog"] as const) {
+  test(`feedback: focus returns after the header changed its rows during ${during}`, async ({
+    page,
+  }, info) => {
+    const locale = info.project.name.startsWith("he") ? "he" : "en";
+    const f = (locale === "he" ? he : en).feedback;
+    await ownUser(page, locale);
+    await page.addInitScript((l) => {
+      localStorage.setItem("tik-language", l);
+    }, locale);
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route("**/api/portfolios", async (route) => {
+      await answered;
+      await route.fulfill({
+        json: [{ id: 1, name: "The family's long-term portfolio", locale, role: "manage" }],
+      });
+    });
+    // Wide enough for one row without the portfolio's name, not with it.
+    await page.setViewportSize({ width: 1080, height: 800 });
+    await page.goto("/#/");
+    const header = page.getByRole("banner");
+    const layout = header.locator("[data-layout]");
+    const button = header.getByRole("button", { name: f.button, exact: true });
+    await button.press("Enter");
+    await expect(page.getByRole("region", { name: f.banner.label })).toBeVisible();
+    await expect(layout).toHaveAttribute("data-layout", "one-row");
+    const widen = async () => {
+      answer();
+      await expect(layout).toHaveAttribute("data-layout", "two-rows");
+    };
+
+    if (during === "picking") await widen();
+    await header.locator('nav a[href="#/data"]').click();
+    const dialog = page.getByRole("dialog", { name: f.dialog.title });
+    await expect(dialog).toBeVisible();
+    if (during === "the dialog") await widen();
+    await dialog.getByRole("button", { name: f.dialog.cancel }).click();
+    await expect(dialog).toBeHidden();
+    await expect(button).toBeFocused();
+  });
+}

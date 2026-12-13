@@ -231,6 +231,34 @@ describe("the desktop header's layout", () => {
     }
   });
 
+  it("keeps its controls, and the focus, when it changes between one row and two", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(100);
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(2000);
+    serve({ portfolios: ONE });
+    renderApp();
+    await screen.findByRole("heading", { level: 1, name: "סקירה" });
+    const layout = () => document.querySelector("[data-layout]")?.getAttribute("data-layout");
+    const button = screen.getByRole("button", { name: "משוב" });
+    const link = within(screen.getByRole("navigation")).getByRole("link", { name: /נתונים/ });
+    button.focus();
+    expect(layout()).toBe("one-row");
+    // A render measures again: the theme toggle is one that changes nothing else here.
+    const rerender = () => fireEvent.click(screen.getByRole("button", { name: /^מעבר למצב/ }));
+    for (const [px, rows] of [
+      [500, "two-rows"],
+      [2000, "one-row"],
+    ] as const) {
+      width.mockReturnValue(px);
+      rerender();
+      await waitFor(() => {
+        expect(layout()).toBe(rows);
+      });
+      expect(button).toBeInTheDocument();
+      expect(link).toBeInTheDocument();
+      expect(button).toHaveFocus();
+    }
+  });
+
   it("measures the logo, every link with its gaps, and the actions", () => {
     const el = document.createElement("div");
     el.innerHTML =

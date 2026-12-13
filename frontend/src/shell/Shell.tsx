@@ -1,4 +1,4 @@
-import { AppShell, Box, Drawer, Group, Stack, UnstyledButton } from "@mantine/core";
+import { AppShell, Box, Drawer, Group, UnstyledButton } from "@mantine/core";
 import { useDisclosure, useMediaQuery } from "@mantine/hooks";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -203,7 +203,7 @@ function DesktopHeader({
   const [twoRows, setTwoRows] = useState(false);
 
   // Measured after every render (the content may have changed) and on every size change of
-  // the parts. The observer is rebuilt after each layout switch; it calls the latest measure through a ref.
+  // the parts, which stay the same elements; the observer calls the latest measure through a ref.
   const measure = useRef(() => {});
   useLayoutEffect(() => {
     const el = container.current;
@@ -229,35 +229,41 @@ function DesktopHeader({
     return () => {
       observer.disconnect();
     };
-    // A switch between one and two rows remounts the parts: observe the current ones again.
-  }, [twoRows]);
+  }, []);
 
-  const logo = <Logo withName />;
-  const nav = <DesktopNav active={active} questions={questions} />;
-  const actions = <DesktopActions active={active} />;
+  // One grid whose keyed parts only change places: a switch, which a late answer can cause at any
+  // moment (the portfolio's name, the badge), must not remount them, or a control in use loses its
+  // focus and its open menu (#23). They move in the document too, so Tab follows what is seen.
+  const logo = <Logo key="logo" withName />;
+  const nav = (
+    <Box key="nav" style={{ minWidth: 0, gridColumn: twoRows ? "1 / -1" : undefined }}>
+      <DesktopNav active={active} questions={questions} />
+    </Box>
+  );
+  const actions = (
+    <Box key="actions" style={{ justifySelf: "end" }}>
+      <DesktopActions active={active} />
+    </Box>
+  );
   return (
     <Box
       ref={container}
       px={HEADER_PADDING}
+      pb={twoRows ? 8 : 0}
       maw={1248}
       mx="auto"
       data-layout={twoRows ? "two-rows" : "one-row"}
+      style={{
+        display: "grid",
+        gridTemplateColumns: twoRows ? "auto minmax(0, 1fr)" : "auto minmax(0, 1fr) auto",
+        gridTemplateRows: twoRows
+          ? `${String(HEADER_HEIGHT)}px auto`
+          : `${String(HEADER_HEIGHT)}px`,
+        columnGap: ROW_GAP,
+        alignItems: "center",
+      }}
     >
-      {twoRows ? (
-        <Stack gap={0} pb={8}>
-          <Group h={HEADER_HEIGHT} justify="space-between" wrap="nowrap">
-            {logo}
-            {actions}
-          </Group>
-          {nav}
-        </Stack>
-      ) : (
-        <Group h={HEADER_HEIGHT} gap={ROW_GAP} wrap="nowrap">
-          {logo}
-          <Box style={{ flex: 1, minWidth: 0 }}>{nav}</Box>
-          {actions}
-        </Group>
-      )}
+      {twoRows ? [logo, actions, nav] : [logo, nav, actions]}
     </Box>
   );
 }
