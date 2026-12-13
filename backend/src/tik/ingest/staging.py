@@ -2552,11 +2552,7 @@ class ImportService:
         """What else the file being imported holds of this ISIN, in other currencies: two
         listings on one day, of which a security has one row. None where this isn't held (its
         other rows' names may differ from its holding's)."""
-
-        def names(r: SecurityRef) -> tuple[object, ...]:
-            return r.isin, r.symbol or r.key, r.currency, r.price_unit
-
-        if names(ref) not in map(names, self._holding):
+        if not any(_same_listing_name(h, ref) for h in self._holding):
             return []
         return [
             r
@@ -2567,15 +2563,16 @@ class ImportService:
 
     def _held_beside(self, found: Security, ref: SecurityRef) -> bool:
         """Whether the security itself is another of the file's holdings. Of two that would both
-        only stay on it, the first."""
+        only stay on it, the first. A stored currency that no report states may yield to this
+        one, so a holding in it isn't a reason to leave."""
         for r in self._others_held(found, ref):
             if r.key.isdigit():
                 return True
             first = self._holding.index(r) < min(
-                i for i, h in enumerate(self._holding) if _same_name(h, ref)
+                i for i, h in enumerate(self._holding) if _same_listing_name(h, ref)
             )
             if (
-                same_prices(found, r.price_unit, r.currency)
+                (self._report_stated(found) and same_prices(found, r.price_unit, r.currency))
                 or claims.replaced_currency(self.session, found, r.price_unit, r.currency)
                 or (first and self._stays(found, r))
             ) and self._own_listing(found, r) is None:
@@ -3090,3 +3087,11 @@ def _transaction_fields(row: ParsedTransaction, fingerprint: str) -> dict[str, A
         "tax_foreign": row.tax_foreign,
         "raw_json": row.raw,
     }
+
+
+def _same_listing_name(one: SecurityRef, other: SecurityRef) -> bool:
+    """`_same_name`, with the same symbol and price unit too."""
+    return _same_name(one, other) and (one.symbol or one.key, one.price_unit) == (
+        other.symbol or other.key,
+        other.price_unit,
+    )

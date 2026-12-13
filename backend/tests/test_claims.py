@@ -2441,6 +2441,50 @@ def test_two_currencies_that_both_wait_are_two_listings_in_a_holdings_report(
     rebuild_changes_nothing(desk)
 
 
+@pytest.mark.parametrize("source", [None, CurrencySource.MANUAL])
+def test_shekels_beside_dollars_no_report_states_replace_them(
+    desk: Desk, source: CurrencySource | None
+) -> None:
+    """An assumed or picked currency yields to a stated one, also in a file with both."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, SHEKELS, day=JULY)
+    [shared] = desk.held(desk.second)
+    desk.load(desk.first, DIVIDEND, trades=True, admin=True, account="88")
+    security = desk.session.get_one(Security, shared)
+    assert security.currency == "USD" and security.currency_source is None
+    security.currency_source = source
+    desk.session.commit()
+    preview = desk.load(desk.second, SHEKELS, ABROAD, day=LAST, admin=True)
+    assert "security_changes_for_all" in codes(preview)
+    assert security.currency == "ILS" and rows_of(desk, security) == 3  # the dollars aren't there
+
+
+@pytest.mark.parametrize("rows", [(SHEKELS, IN_DOLLARS), (IN_DOLLARS, SHEKELS)])
+def test_a_trade_by_isin_of_a_holding_by_number(
+    desk: Desk, rows: tuple[SecurityRef, SecurityRef]
+) -> None:
+    """The holding in the trade's currency names it by a TASE number."""
+    shekels_beside_a_dividend(desk)
+    desk.load(desk.second, ABROAD, day=JULY)
+    held = tuple(replace(r, isin=ISIN, symbol="FND") for r in rows)
+    service, imp_id = desk.stage(desk.second, ABROAD, trades=True, day=LAST)
+    imp = desk.session.get_one(Import, imp_id)
+    key = service.raw.get(imp.raw_path)
+    read = desk.reports[key]
+
+    def with_holdings() -> ParseResult:
+        result = read()
+        result.as_of = LAST
+        result.holdings = [ParsedHolding(i, r, D(10), {}, price=D(100)) for i, r in enumerate(held)]
+        return result
+
+    desk.reports[key] = with_holdings
+    imp.as_of = LAST
+    assert service.commit(imp_id).conflicts == []
+    desk.session.commit()
+    rebuild(desk.session, desk.settings)
+
+
 def test_a_holding_by_number_beside_the_dollars_by_isin(desk: Desk) -> None:
     desk.load(desk.first, replace(BOTH, **NO_CURRENCY))
     desk.load(desk.second, DIVIDEND, trades=True)
