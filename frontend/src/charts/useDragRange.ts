@@ -42,6 +42,9 @@ export function useDragRange(onRange: ((from: number, to: number) => void) | und
     document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("keydown", onKey, true);
+      // No handler is left to end a drag in progress.
+      drag.current = null;
+      setShade(null);
     };
   }, [enabled]);
   return {

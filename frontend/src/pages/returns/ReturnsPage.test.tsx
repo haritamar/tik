@@ -314,6 +314,8 @@ describe("Returns", () => {
       expect(within(card).getByText("2026 עד היום")).toBeInTheDocument();
       fireEvent.click(within(range).getByRole("button", { name: "שנה" }));
       expect(shown(card)).toEqual(["2026"]);
+      // One year has nothing to drag across.
+      expect(within(card).queryByText(/^גררו על הגרף/)).not.toBeInTheDocument();
       fireEvent.click(within(range).getByRole("button", { name: "הכול" }));
       expect(shown(card)).toHaveLength(17);
     });

@@ -443,6 +443,23 @@ describe("BarChart", () => {
         expect(onResetZoom).toHaveBeenCalledOnce();
       });
 
+      it("drops a drag when the chart stops offering a zoom", () => {
+        const chart = (onZoom?: () => void) => (
+          <BarChart series={series} groups={many(17)} dir="ltr" onZoom={onZoom} />
+        );
+        const onZoom = vi.fn();
+        const { rerender } = render(chart(onZoom));
+        const row = screen.getByRole("button", { name: /^2026 to / }).parentElement as HTMLElement;
+        fireEvent.pointerDown(row, { ...mouse, clientX: 5 });
+        fireEvent.pointerMove(row, { ...mouse, clientX: 100 });
+        expect(screen.getByTestId("zoom-shade")).toBeInTheDocument();
+        rerender(chart());
+        expect(screen.queryByTestId("zoom-shade")).not.toBeInTheDocument();
+        rerender(chart(onZoom));
+        fireEvent.pointerUp(row, { ...mouse, clientX: 100 });
+        expect(onZoom).not.toHaveBeenCalled();
+      });
+
       it("drags nothing without a zoom callback", () => {
         render(<BarChart series={series} groups={many(17)} dir="ltr" />);
         const row = screen.getByRole("button", { name: /^2026 to / }).parentElement as HTMLElement;

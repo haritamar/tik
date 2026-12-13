@@ -337,7 +337,7 @@ function AnnualBars({ returns, real }: { returns: ReturnsOut; real: boolean }) {
           onResetZoom={zoomed ? years.reset : undefined}
         />
       </div>
-      {many && !phone && (
+      {many && !phone && groups.length > 1 && (
         <Text fz={13} c={token("muted")}>
           {t("returns.yearsDragHint")}
         </Text>
