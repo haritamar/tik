@@ -1,11 +1,15 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { portfolioKey, PORTFOLIOS_KEY } from "../api/keys";
 import { App } from "../App";
 import { createQueryClient, Providers } from "../app/Providers";
 import { signOut, signOutEverywhere } from "../auth/signOut";
 import en from "../i18n/en.json";
+import { PORTFOLIO_KEY, usePortfolio } from "../portfolio/PortfolioProvider";
 import { followNotifications } from "./opened";
+import { setTapped } from "./tapped";
 
 // "Notifications on this device" in Settings and what signing out does to it, with stand-ins for
 // the server and for the browser's push API.
@@ -28,6 +32,7 @@ let publicKey: string | null;
 /** The addresses the server has for this user, and what each is told. */
 let saved: string[];
 let told: Record<string, string[]>;
+let portfolios: { id: number; name: string; locale: string; role: string }[];
 let failing: string | null;
 let failure: string;
 const sent: string[] = [];
@@ -48,8 +53,7 @@ async function answer(request: Request): Promise<Response> {
   if (path === "/api/people") return json({ people: [], requests: [] });
   if (path === "/api/feedback/mine") return json({ feedback: [], errors: [] });
   if (path === "/api/me/invitations") return json([]);
-  if (path === "/api/portfolios")
-    return json([{ id: 7, name: "Invented", locale: "en", role: "manage" }]);
+  if (path === "/api/portfolios") return json(portfolios);
   if (path === "/api/notifications")
     return json({
       public_key: publicKey,
@@ -146,18 +150,36 @@ class Browser {
   }
 }
 
+const portfolio = (id: number, name: string) => ({ id, name, locale: "en", role: "manage" });
+
 let browser: Browser;
 const assign = vi.fn();
 
 function openSettings() {
   window.location.hash = "#/settings";
+  openTik();
+}
+
+/** As the pages that make or join a portfolio do. */
+let provider: ReturnType<typeof usePortfolio>;
+function Chooser() {
+  const state = usePortfolio();
+  useEffect(() => {
+    provider = state;
+  }, [state]);
+  return null;
+}
+
+function openTik() {
   const client = createQueryClient();
   client.setDefaultOptions({ queries: { retry: false } });
   render(
     <Providers queryClient={client} env="test">
       <App />
+      <Chooser />
     </Providers>,
   );
+  return client;
 }
 
 const theSwitch = (kind: keyof typeof w.kinds = "approvals") =>
@@ -177,6 +199,7 @@ beforeEach(() => {
   sent.length = 0;
   saved = [];
   told = {};
+  portfolios = [portfolio(7, "Invented")];
   failing = null;
   failure = "internal";
   publicKey = KEY;
@@ -392,6 +415,194 @@ describe("a tap while tik is open", () => {
 
   it("is nothing to a browser without service workers", () => {
     expect(followNotifications).not.toThrow();
+  });
+});
+
+describe("the portfolio a tapped notification is about", () => {
+  const remembered = () => window.localStorage.getItem(PORTFOLIO_KEY);
+  const tap = (id: number) => {
+    act(() => {
+      browser.listeners.forEach((f) => {
+        f({ data: { open: "/#/settings", portfolio: id } });
+      });
+    });
+  };
+  const isOpen = async (name: string) => {
+    expect(
+      await screen.findByRole("button", { name: `Portfolio shown: ${name}` }),
+    ).toBeInTheDocument();
+  };
+  const listRead = (times: number) =>
+    waitFor(() => {
+      expect(sent.filter((s) => s === "GET /api/portfolios")).toHaveLength(times);
+    });
+  const dropped = () =>
+    waitFor(() => {
+      expect(window.sessionStorage).toHaveLength(0);
+    });
+
+  beforeEach(() => {
+    portfolios = [portfolio(7, "First"), portfolio(8, "Second"), portfolio(9, "Third")];
+    window.localStorage.setItem(PORTFOLIO_KEY, "8");
+    browser.install();
+  });
+
+  afterEach(() => {
+    setTapped(null);
+    window.localStorage.removeItem(PORTFOLIO_KEY);
+  });
+
+  it("is opened when tik wasn't, and leaves the address", async () => {
+    window.location.hash = "#/settings?portfolio=9";
+    followNotifications();
+    expect(window.location.hash).toBe("#/settings");
+    openTik();
+    await isOpen("Third");
+    await dropped();
+    expect(remembered()).toBe("9");
+    await isOpen("Third");
+  });
+
+  it("is opened when tik was, with its page", async () => {
+    followNotifications();
+    openTik();
+    await isOpen("Second");
+    tap(9);
+    await isOpen("Third");
+    expect(window.location.hash).toBe("#/settings");
+    await dropped();
+    expect(remembered()).toBe("9");
+    await isOpen("Third");
+  });
+
+  it("is opened also when the browser puts the address in the open window", async () => {
+    followNotifications();
+    openTik();
+    await isOpen("Second");
+    act(() => {
+      window.location.hash = "#/settings?portfolio=9";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(window.location.hash).toBe("#/settings");
+    await isOpen("Third");
+  });
+
+  it("is opened when it is newer than the list", async () => {
+    followNotifications();
+    openTik();
+    await isOpen("Second");
+    portfolios = [...portfolios, portfolio(10, "Newest")];
+    tap(10);
+    await isOpen("Newest");
+  });
+
+  it.each([true, false])("changes nothing when it is no longer theirs (open: %s)", async (open) => {
+    if (!open) {
+      portfolios = portfolios.filter((p) => p.id !== 9);
+      window.location.hash = "#/settings?portfolio=9";
+    }
+    followNotifications();
+    openTik();
+    if (open) {
+      await isOpen("Second");
+      portfolios = portfolios.filter((p) => p.id !== 9);
+      tap(9);
+      await listRead(2);
+    }
+    await dropped();
+    await isOpen("Second");
+    expect(remembered()).toBe("8");
+  });
+
+  it("gives way to another that is chosen meanwhile", async () => {
+    followNotifications();
+    openTik();
+    await isOpen("Second");
+    let answerList: () => void = () => undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (request: Request) => {
+        if (new URL(request.url).pathname === "/api/portfolios")
+          await new Promise<void>((resolve) => (answerList = resolve));
+        return answer(request);
+      }),
+    );
+    tap(9);
+    fireEvent.click(await screen.findByRole("button", { name: "Portfolio shown: Third" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "First" }));
+    await isOpen("First");
+    answerList();
+    await listRead(2);
+    await isOpen("First");
+    expect(remembered()).toBe("7");
+  });
+
+  it.each([
+    ["opened", 9, "Third", "9"],
+    ["dropped", 10, "Second", "8"],
+  ])("is %s by the next list when the first can't be read", async (_, id, name, kept) => {
+    window.location.hash = `#/data?portfolio=${String(id)}`;
+    failing = "/api/portfolios";
+    followNotifications();
+    openTik();
+    const retry = await screen.findByRole("button", { name: en.errors.retry });
+    failing = null;
+    fireEvent.click(retry);
+    await dropped();
+    await isOpen(name);
+    expect(remembered()).toBe(kept);
+  });
+
+  it("leaves the page, and waits for the next list, when it can't be read again", async () => {
+    followNotifications();
+    const client = openTik();
+    await isOpen("Second");
+    failing = "/api/portfolios";
+    portfolios = [...portfolios, portfolio(10, "Newest")];
+    tap(10);
+    await waitFor(() => {
+      expect(client.getQueryState(PORTFOLIOS_KEY)?.status).toBe("error");
+    });
+    await isOpen("Second");
+    expect(screen.queryByRole("button", { name: en.errors.retry })).toBeNull();
+    failing = null;
+    await act(() => client.invalidateQueries({ queryKey: PORTFOLIOS_KEY }));
+    await isOpen("Newest");
+    expect(remembered()).toBe("10");
+    expect(client.getQueryCache().findAll({ queryKey: portfolioKey(8) })).toEqual([]);
+  });
+
+  it("isn't mistaken for one just made, which the list must hold", async () => {
+    const client = openTik();
+    await isOpen("Second");
+    failing = "/api/portfolios";
+    await act(() => client.invalidateQueries({ queryKey: PORTFOLIOS_KEY }));
+    expect(client.getQueryState(PORTFOLIOS_KEY)?.status).toBe("error");
+    expect(provider.isError).toBe(false);
+    portfolios = [...portfolios, portfolio(10, "Just made")];
+    act(() => {
+      provider.choose(10);
+    });
+    expect(provider.isError).toBe(true);
+    failing = null;
+    act(() => {
+      provider.retry();
+    });
+    await isOpen("Just made");
+    expect(provider.isError).toBe(false);
+  });
+
+  it("is kept until the list can be read, as after signing in", async () => {
+    window.location.hash = "#/settings?portfolio=9";
+    failing = "/api/portfolios";
+    followNotifications();
+    openTik();
+    await listRead(1);
+    expect(window.sessionStorage).toHaveLength(1);
+    vi.resetModules(); // the page loads again
+    const again = await import("./tapped");
+    const { renderHook } = await import("@testing-library/react");
+    expect(renderHook(() => again.useTapped()).result.current?.id).toBe(9);
   });
 });
 

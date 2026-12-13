@@ -4,8 +4,11 @@
 
 export const PORTFOLIOS_KEY = ["portfolios"] as const;
 
+/** What the key of everything about one portfolio starts with. */
+export const PORTFOLIO_SCOPE = "portfolio";
+
 export function portfolioKey(portfolioId: number | null, ...parts: readonly unknown[]): unknown[] {
-  return ["portfolio", portfolioId, ...parts];
+  return [PORTFOLIO_SCOPE, portfolioId, ...parts];
 }
 
 /**

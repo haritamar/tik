@@ -133,6 +133,15 @@ def _tell(
     return sent, ok
 
 
+def _portfolio(code: str, events: list[Event]) -> int | None:
+    """The portfolio a tap opens: the one all the events are in. None for an invitation, whose
+    portfolio the person can't open yet."""
+    if code == INVITED:
+        return None
+    ids = {e.portfolio_id for e in events}
+    return ids.pop() if len(ids) == 1 else None
+
+
 def _tell_one(
     db: Database,
     key: ec.EllipticCurvePrivateKey,
@@ -162,11 +171,11 @@ def _tell_one(
             for e in sorted(events, key=lambda e: e.key)
             if any(on < e.at for _, on in rows) and _record(session, e, now)
         ]
-        devices = [
-            push.Device(d.address, d.p256dh, d.auth, user.locale)
-            for d, on in rows
-            if any(on < e.at for e in new)
-        ]
+        devices = []
+        for d, on in rows:
+            if mine := [e for e in new if on < e.at]:
+                about = _portfolio(code, mine)
+                devices.append(push.Device(d.address, d.p256dh, d.auth, user.locale, about))
         session.commit()
     if not new:
         return False
