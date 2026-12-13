@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tik.access import demo_ids
-from tik.config import task_job
+from tik.config import tasks_in_process
 from tik.db.enums import (
     FeeSource,
     FetchStatus,
@@ -634,10 +634,11 @@ def refresh_prices(
     doesn't have is listed for the user to set a ticker; any other failure fails the
     refresh.
 
-    `skip_funder`: don't ask Funder at all (default: when hosted, `task_job()` is set). Its
+    `skip_funder`: don't ask Funder at all (default: when a hosted job runs the refresh, apart from
+    the app). Its
     securities are told their prices are updated separately. `only_funds`: only the securities
     priced from Funder, and only reports about them."""
-    skip = task_job() is not None if skip_funder is None else skip_funder
+    skip = not tasks_in_process() if skip_funder is None else skip_funder
     missing: list[Security] = []
     dropped: list[tuple[Security, str]] = []
     for security in held_securities(session):

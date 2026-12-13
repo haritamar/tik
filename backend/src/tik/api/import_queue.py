@@ -1,10 +1,10 @@
 """The import queue's worker (old#502): uploaded files are only stored and queued; this reads them.
 
 An upload records an `imports` row (`queued`) and starts the worker (`kick`): an `import_queue`
-job, one at a time (locally a thread in the API's process, which the app asks to stop between
-files as it stops; hosted an execution of the task job, `tik job run <id>`), plus a sweep from
-the scheduler (`tik job scheduled-imports`) so nothing waits for ever. The worker loops until
-nothing is left: it requeues the files a dead worker held, takes the oldest queued file and
+job, one at a time (`tik.api.launch`: a thread in the API's process, which the app asks to stop
+between files as it stops, or an execution of the hosted task job, `tik job run <id>`), plus a
+sweep from the scheduler (`tik job scheduled-imports`) so nothing waits for ever. The worker loops
+until nothing is left: it requeues the files a dead worker held, takes the oldest queued file and
 stages it into its row (the same steps the upload used to take: stage, `auto_steps`, preview),
 storing the preview on the row; when nothing is queued it recomputes one staged preview that is
 due (an input changed, `tik.ingest.queue.mark_previews_due`). One bad file fails on its own row
@@ -45,7 +45,7 @@ from tik.api.previews import (
 )
 from tik.api.routes.marketdata import ADVISORY_KEY, _running, _start_lock, claim_job
 from tik.api.warming import warm
-from tik.config import Settings, task_job
+from tik.config import Settings, jobs_elsewhere, tasks_in_process
 from tik.db.enums import ErrorKind, ImportStatus, JobKind, JobStatus
 from tik.db.models import Import, ImportRun, Job, Portfolio, User
 from tik.db.session import Database
@@ -78,8 +78,8 @@ def kick(tasks: BackgroundTasks | None, db: Database, settings: Settings) -> Non
     """Make sure a worker is running for the files just recorded: start one unless one is
     pending or running (it will find them: see `_finish`). Never fails the upload, whose files
     are safe on their rows: a rebuild running (409) or a launch that failed leaves them queued
-    for the sweep. Locally the worker is always a thread the app can ask to stop between files
-    (`stop_threads`), started after the response (`tasks`), or at once when `tasks` is None (a
+    for the sweep. In this process the worker is always a thread the app can ask to stop between
+    files (`stop_threads`), started after the response (`tasks`), or at once when `tasks` is None (a
     caller that is itself a background job: a rebuild that ended). Never the request's background
     task itself: the server waits for those before the app's shutdown runs, so a worker run as
     one would read the whole queue before a stop reached it (old#524)."""
@@ -94,12 +94,8 @@ def kick(tasks: BackgroundTasks | None, db: Database, settings: Settings) -> Non
         return
     if not created:
         return
-    if task_job() is not None:
-        launch(tasks or BackgroundTasks(), db, job_id, partial(run_queue, db, settings, job_id))
-    elif tasks is None:
-        _start_thread(db, settings, job_id)
-    else:
-        tasks.add_task(_start_after_response, db, settings, job_id)
+    start = _start_thread if tasks is None else _start_after_response
+    launch(tasks, db, job_id, partial(start, db, settings, job_id))
 
 
 def kick_if_work(tasks: BackgroundTasks | None, db: Database, settings: Settings) -> None:
@@ -135,7 +131,8 @@ def run_queue(
             job.status, job.started_at = JobStatus.RUNNING, datetime.now(UTC)
             session.commit()
         # Locally nothing starts another worker after this one stops, so it never stops for time.
-        deadline = time.monotonic() + budget.total_seconds() if task_job() else float("inf")
+        # On a server another process would take it for dead (`HOSTED_MAX_RUN`).
+        deadline = time.monotonic() + budget.total_seconds() if jobs_elsewhere() else float("inf")
         skipped: set[int] = set()  # previews that failed to compute in this run
         run_turn = [False]
         errors = 0
@@ -601,13 +598,14 @@ def _start_after_response(db: Database, settings: Settings, job_id: int) -> None
 
 
 def resume_local(db: Database, settings: Settings) -> threading.Thread | None:
-    """At a local app start, where no worker of an earlier process survives: the files it held
-    go back to the queue, and a worker (a thread) starts if there is anything to do. None when
-    there isn't (or the database is read-only)."""
-    if db.read_only or task_job() is not None:
+    """At the start of an app that reads the files itself: the files a worker of an earlier process
+    held go back to the queue, and a worker (a thread) starts if there is anything to do. Locally
+    none survives, so all of them; on a server another process may hold some (the sweep's), so
+    only those held too long. None when there is nothing to do (or the database is read-only)."""
+    if db.read_only or not tasks_in_process():
         return None
     with db.sessions() as session:
-        queue.requeue_stale(session, everything=True)
+        queue.requeue_stale(session, everything=not jobs_elsewhere())
         if not queue.has_work(session):
             return None
         try:

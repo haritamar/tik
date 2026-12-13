@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import logging
+import os
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -49,7 +50,9 @@ from tik.config import (
     get_allowed_hosts,
     get_auth_config,
     get_hosting_note,
-    task_job,
+    is_server,
+    task_runner,
+    tasks_in_process,
 )
 
 log = logging.getLogger(__name__)
@@ -97,7 +100,7 @@ def _mark_interrupted(app: FastAPI) -> None:
 
 def _resume_import_queue(app: FastAPI) -> threading.Thread | None:
     """Files an earlier process was reading go back to the queue, and a worker starts if any wait
-    (locally: hosted, the sweep does this). Never fails the app."""
+    (in this process: hosted jobs leave it to the sweep). Never fails the app."""
     try:
         return import_queue.resume_local(deps.open_app_database(app), deps.app_settings(app))
     except Exception:  # no database yet, a locked file: the next upload starts a worker
@@ -146,13 +149,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     if app.state.auth.google:
         # Hosted: the schema must already be at head (the deploy migrates); refuse to serve if not.
         deps.open_app_database(app)
+    if is_server() and tasks_in_process() and not os.environ.get("TIK_TASK_RUNNER", "").strip():
+        log.warning("long tasks run in the app's process; TIK_TASK_RUNNER=in_process confirms it")
     _mark_interrupted(app)
     app.state.queue_thread = _resume_import_queue(app)
     try:
         auto = deps.app_settings(app).auto_refresh
     except ConfigError:
         auto = False
-    if auto and task_job() is None:  # hosted, the Scheduler runs the daily refresh
+    if auto and tasks_in_process():  # else a scheduled job runs the daily refresh
         thread = threading.Thread(
             target=_refresh_at_start, args=(app,), name="refresh-at-start", daemon=True
         )
@@ -240,7 +245,9 @@ _warmer_lock = threading.Lock()
 def create_app(static_dir: Path | None = None, settings: Settings | None = None) -> FastAPI:
     """The app. The database opens on the first request that needs it (`tik.api.deps`), with
     `settings` or the environment's. A hosted app with no Google sign-in set up (or Google
-    sign-in missing a setting) raises ConfigError here: it refuses to start."""
+    sign-in missing a setting), or whose settings contradict each other on what runs long tasks,
+    raises ConfigError here: it refuses to start."""
+    task_runner()
     auth = settings.auth if settings is not None else get_auth_config()
     # Hosted, no public API documentation (`tik openapi` still works through `.openapi()`).
     app = FastAPI(

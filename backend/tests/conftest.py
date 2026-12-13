@@ -206,7 +206,8 @@ def isolated_env(
     monkeypatch.setenv("TIK_DATA_DIR", str(data_dir))
     monkeypatch.delenv("TIK_DB_URL", raising=False)
     monkeypatch.delenv("TIK_RAW_STORE", raising=False)
-    for name in ("TIK_MODE", "TIK_AUTH", "TIK_ALLOW_NETWORK", "K_SERVICE"):  # the local mode
+    local = ("TIK_MODE", "TIK_AUTH", "TIK_ALLOW_NETWORK", "K_SERVICE")  # the local mode
+    for name in (*local, "TIK_TASK_RUNNER", "TIK_TASK_JOB"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TIK_AUTO_REFRESH", "0")  # no refresh at app start (the network)
     # This machine's lock ID: not ~/.config, and outside tmp_path (tests list its files).
