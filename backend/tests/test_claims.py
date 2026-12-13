@@ -2908,6 +2908,18 @@ def test_replaced_trades_by_the_symbol_alone_arent_the_holding_by_isin(
     rebuild_changes_nothing(desk)
 
 
+def test_replaced_trades_by_the_symbol_alone_arent_a_dividend_by_number(desk: Desk) -> None:
+    """The dividend, paid in the trade's currency, is the only row left of the file."""
+    numbered = replace(BY_NUMBER, symbol="FND")
+    trade = replace(ALONE_FND, currency="USD")
+    desk.load(desk.first, numbered)
+    paid = replace(numbered, currency="USD", currency_stated=False)
+    trades_of(desk, desk.first, (paid, 1), (trade, 3))
+    trades_of(desk, desk.first, (trade, 3))
+    assert len(securities_of(desk, desk.first)) == 2
+    rebuild_changes_nothing(desk)
+
+
 def test_a_rebuild_keeps_the_question_of_replaced_holdings(desk: Desk) -> None:
     """Its trades still have rows of the security."""
     desk.load(desk.second, BY_NUMBER)

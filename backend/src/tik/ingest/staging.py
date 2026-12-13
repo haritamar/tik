@@ -2803,7 +2803,8 @@ class ImportService:
             alone = [s for s in found if not any(_names(r, s) for r in said)]
             if len(alone) == 1:
                 return alone[0], True
-            if len(found) == 1:
+            # (in another currency than its own, those rows are the other name's)
+            if len(found) == 1 and not _other_currency(found[0].currency, ref):
                 maybe = maybe or found[0]
         return maybe, False
 
