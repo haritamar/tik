@@ -142,6 +142,26 @@
               "minimum": 1,
               "title": "Security Id"
             }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
           }
         ],
         "requestBody": {
@@ -226,6 +246,26 @@
               "minimum": 1,
               "title": "Claim Id"
             }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
           }
         ],
         "requestBody": {
@@ -274,6 +314,26 @@
               "minimum": 1,
               "title": "Claim Id"
             }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
           }
         ],
         "responses": {
@@ -583,7 +643,7 @@
           "portfolios"
         ],
         "summary": "List Portfolios",
-        "description": "The portfolios the user can open, with their role (the switcher reads this).",
+        "description": "The portfolios the user can open, with their role (the switcher reads this): their own and\nthose shared with them, then the demo, if there is one, which everyone may view.",
         "operationId": "listPortfolios",
         "responses": {
           "200": {
@@ -12170,6 +12230,11 @@
           "role": {
             "$ref": "#/components/schemas/Role",
             "description": "the user's role: manage (change) or view (read only)"
+          },
+          "is_demo": {
+            "type": "boolean",
+            "title": "Is Demo",
+            "description": "the demo: invented data that every user may view and nobody may change"
           }
         },
         "type": "object",
@@ -12177,7 +12242,8 @@
           "id",
           "name",
           "locale",
-          "role"
+          "role",
+          "is_demo"
         ],
         "title": "PortfolioOut",
         "description": "A portfolio the user can open."

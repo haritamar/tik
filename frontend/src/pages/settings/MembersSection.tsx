@@ -355,12 +355,15 @@ function InviteMember() {
   );
 }
 
-/** Shown on a hosted tik only (the one local user owns everything, so it has no members). */
+/**
+ * Shown on a hosted tik only (the one local user owns everything, so it has no members), and not for
+ * the demo, which everyone may view and which has none.
+ */
 export function MembersSection() {
   const { t } = useTranslation();
   const me = useMe();
-  const hosted = me.data?.is_local === false;
   const { current } = usePortfolio();
+  const hosted = me.data?.is_local === false && current?.is_demo !== true;
   const { canManage } = usePortfolioScope();
   const members = useMembers(hosted);
   if (!hosted || !current) return null;

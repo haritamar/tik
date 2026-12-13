@@ -62,7 +62,8 @@ def _names_lock(session: Session) -> Iterator[None]:
 
 
 def portfolio_out(portfolio: Portfolio, role: Role) -> PortfolioOut:
-    return PortfolioOut(id=portfolio.id, name=portfolio.name, locale=portfolio.locale, role=role)
+    return PortfolioOut(id=portfolio.id, name=portfolio.name, locale=portfolio.locale, role=role,
+                        is_demo=portfolio.is_demo)  # fmt: skip
 
 
 def account_out(session: Session, account: Account, user: User | None = None) -> AccountOut:
@@ -110,8 +111,11 @@ def _taken(name: str) -> ApiError:
 
 @router.get("/portfolios", operation_id="listPortfolios")
 def list_portfolios(session: SessionDep, user: UserDep) -> list[PortfolioOut]:
-    """The portfolios the user can open, with their role (the switcher reads this)."""
-    return [portfolio_out(o, role) for o, role in portfolios(session, user)]
+    """The portfolios the user can open, with their role (the switcher reads this): their own and
+    those shared with them, then the demo, if there is one, which everyone may view."""
+    found = [portfolio_out(o, role) for o, role in portfolios(session, user)]
+    demo = access.demo_portfolio(session)
+    return found if demo is None else [*found, portfolio_out(demo, Role.VIEW)]
 
 
 @router.post(

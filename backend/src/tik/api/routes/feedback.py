@@ -10,7 +10,7 @@ from fastapi import APIRouter, Header, Path, Request
 from sqlalchemy import select
 
 from tik import __version__, version
-from tik.access import role_in
+from tik.access import demo_ids, role_in
 from tik.api.deps import (
     SessionDep,
     SettingsDep,
@@ -34,7 +34,7 @@ from tik.api.schemas import (
 from tik.db.enums import ErrorKind, FeedbackStatus
 from tik.db.models import ErrorLog, Feedback
 from tik.errorlog import CRASH_OPEN_CAP, enabled, record_error, release_file
-from tik.feedback import clean_params, mask_element
+from tik.feedback import FROM_DEMO, clean_params, mask_element
 from tik.importers.kraken import LOCAL_TZ
 from tik.ingest.raw_store import unreadable_store
 
@@ -63,6 +63,7 @@ def create_feedback(
     if body.portfolio_id is not None and role_in(session, user, body.portfolio_id) is None:
         # Missing or not theirs: the same answer, so membership isn't revealed.
         raise ApiError(404, "portfolio_not_found", f"no portfolio {body.portfolio_id}")
+    from_demo = body.portfolio_id is not None and body.portfolio_id in demo_ids(session)
     element = body.element.model_dump(exclude_none=True) if body.element else None
     row = Feedback(
         created_at=datetime.now(UTC),
@@ -71,7 +72,7 @@ def create_feedback(
         note=body.note,
         element=mask_element(element),
         route=body.route,
-        params=clean_params(body.params),
+        params=clean_params(body.params) | ({FROM_DEMO: 1} if from_demo else {}),
         language=body.language,
         theme=body.theme,
         viewport_w=body.viewport_w,

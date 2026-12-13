@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tik import __version__, version
+from tik.access import demo_ids
 from tik.db.enums import ErrorKind, FeedbackStatus
 from tik.db.models import ErrorLog
 from tik.db.session import Database
@@ -41,6 +42,7 @@ from tik.diagnostics import (
     read_xml,
     scrub,
 )
+from tik.feedback import FROM_DEMO
 from tik.importers.base import LocatedError, ParseError, ReportFile
 from tik.importers.detect import UnrecognizedFormatError, detect
 from tik.importers.vocabulary import known_vocabulary
@@ -322,6 +324,9 @@ def _write_rows(
 ) -> None:
     """Count a known fingerprint, or add it. With `cap`, a new fingerprint is dropped once its
     user has that many open rows of its kind (a known one is still counted)."""
+    if fields["portfolio_id"] in demo_ids(session):
+        # The link to the portfolio goes with the demo's next build, so the row says it itself.
+        fields = fields | {"context": {**(fields["context"] or {}), FROM_DEMO: True}}
     for attempt in (1, 2):
         # Counting is one UPDATE (never read-modify-write), and it reopens a closed row:
         # the problem came back.

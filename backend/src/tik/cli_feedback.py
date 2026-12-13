@@ -17,6 +17,7 @@ from sqlalchemy import select
 from tik.config import get_settings
 from tik.db.enums import FeedbackStatus
 from tik.db.models import ErrorLog, Feedback, User
+from tik.feedback import FROM_DEMO
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -72,9 +73,16 @@ def _ref(prefix: str, value: int | None) -> str:
     return f"{prefix}{value}" if value is not None else f"{prefix}-"
 
 
+def _from_demo(item: Item) -> bool:
+    """Whether it was sent from the demo (tik/demo), whose data is invented."""
+    noted = item.params if isinstance(item, Feedback) else item.context
+    return FROM_DEMO in (noted or {})
+
+
 def _line(item: Item) -> str:
     status = item.status.value
-    group = f" group={item.link_group}" if item.link_group else ""
+    group = " demo" if _from_demo(item) else ""
+    group += f" group={item.link_group}" if item.link_group else ""
     if isinstance(item, Feedback):
         role = (item.element or {}).get("role") or "-"
         return (

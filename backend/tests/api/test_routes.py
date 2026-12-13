@@ -62,7 +62,8 @@ def test_portfolios(client: TestClient) -> None:
     error(client.get("/api/accounts"), 409, "no_portfolio")
     resp = client.post("/api/portfolios", json={"name": "  Dana  "})
     assert resp.status_code == 201
-    assert resp.json() == {"id": 1, "name": "Dana", "locale": "he", "role": "manage"}
+    assert resp.json() == {"id": 1, "name": "Dana", "locale": "he", "role": "manage",
+                           "is_demo": False}  # fmt: skip
     error(client.post("/api/portfolios", json={"name": "Dana"}), 409, "portfolio_exists")
     error(client.post("/api/portfolios", json={"name": "  "}), 422, "invalid_request")
     client.post("/api/portfolios", json={"name": "Noa", "locale": "en"})

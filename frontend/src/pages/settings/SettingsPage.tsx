@@ -481,7 +481,9 @@ function AccountsSection() {
         title={t("settings.accounts")}
         note={t("settings.accountsNote")}
       />
-      {current && !canManage && <Note tone="soft">{t("settings.viewerNote")}</Note>}
+      {current && !canManage && (
+        <Note tone="soft">{t(current.is_demo ? "demo.readOnly" : "settings.viewerNote")}</Note>
+      )}
       {body}
     </Card>
   );

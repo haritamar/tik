@@ -9,8 +9,15 @@ export type Portfolio = components["schemas"]["PortfolioOut"];
 
 export const PORTFOLIO_KEY = "tik-portfolio";
 
+/** The stored choice of the demo: by name, as every build of it has a new id. */
+const DEMO = "demo";
+type Choice = number | typeof DEMO;
+
 interface PortfolioState {
+  /** The user's own portfolios and those shared with them. */
   portfolios: Portfolio[];
+  /** The demo (invented data, read only), when there is one: shown only once it is chosen. */
+  demo: Portfolio | null;
   current: Portfolio | null;
   choose: (id: number) => void;
   isLoading: boolean;
@@ -20,16 +27,18 @@ interface PortfolioState {
 
 const PortfolioContext = createContext<PortfolioState | null>(null);
 
-function storedPortfolio(): number | null {
+function storedPortfolio(): Choice | null {
   try {
-    const value = Number(window.localStorage.getItem(PORTFOLIO_KEY));
+    const stored = window.localStorage.getItem(PORTFOLIO_KEY);
+    if (stored === DEMO) return DEMO;
+    const value = Number(stored);
     return Number.isInteger(value) && value > 0 ? value : null;
   } catch {
     return null;
   }
 }
 
-function rememberPortfolio(id: number): void {
+function rememberPortfolio(id: Choice): void {
   try {
     window.localStorage.setItem(PORTFOLIO_KEY, String(id));
   } catch {
@@ -44,10 +53,15 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
     queryKey: PORTFOLIOS_KEY,
     queryFn: async () => unwrap(await api.GET("/api/portfolios")),
   });
-  const [chosen, setChosen] = useState<number | null>(storedPortfolio);
+  const [chosen, setChosen] = useState<Choice | null>(storedPortfolio);
 
-  const portfolios = useMemo(() => portfoliosQuery.data ?? [], [portfoliosQuery.data]);
-  const current = portfolios.find((p) => p.id === chosen) ?? portfolios[0] ?? null;
+  const portfolios = useMemo(
+    () => (portfoliosQuery.data ?? []).filter((p) => !p.is_demo),
+    [portfoliosQuery.data],
+  );
+  const demo = portfoliosQuery.data?.find((p) => p.is_demo) ?? null;
+  const current =
+    (chosen === DEMO ? demo : portfolios.find((p) => p.id === chosen)) ?? portfolios[0] ?? null;
   const currentId = current?.id ?? null;
 
   // Set during render (idempotent), so children's first requests already carry it.
@@ -57,12 +71,14 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   const value = useMemo<PortfolioState>(
     () => ({
       portfolios,
+      demo,
       current,
       choose: (id) => {
         if (id === currentId) return;
-        rememberPortfolio(id);
+        const choice = id === demo?.id ? DEMO : id;
+        rememberPortfolio(choice);
         setCurrentPortfolio(id);
-        setChosen(id);
+        setChosen(choice);
         // Drop what was cached for the previous portfolio, so nothing of it can show.
         queryClient.removeQueries({ queryKey: portfolioKey(currentId) });
       },
@@ -70,7 +86,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
       isError,
       retry: () => void refetch(),
     }),
-    [portfolios, current, currentId, isLoading, isError, refetch, queryClient],
+    [portfolios, demo, current, currentId, isLoading, isError, refetch, queryClient],
   );
 
   return <PortfolioContext.Provider value={value}>{children}</PortfolioContext.Provider>;

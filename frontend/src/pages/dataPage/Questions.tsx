@@ -15,6 +15,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { useMe } from "../../auth/useMe";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatMonth, formatNumber, formatUnits } from "../../lib/format";
+import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { type CurrencyQuestion, useCurrencyQuestions } from "../../portfolio/useCurrencyQuestions";
 import { useOpenQuestions } from "../../portfolio/useOpenQuestions";
 import { type SameFundQuestion, useSameFundQuestions } from "../../portfolio/useSameFundQuestions";
@@ -401,9 +402,10 @@ function Done({
 
 function ReadOnly() {
   const { t } = useTranslation();
+  const { current } = usePortfolio();
   return (
     <Text fz={13} c={token("muted")}>
-      {t("data.questions.managerCanAnswer")}
+      {t(current?.is_demo ? "demo.noAnswers" : "data.questions.managerCanAnswer")}
     </Text>
   );
 }

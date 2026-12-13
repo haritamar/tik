@@ -94,6 +94,15 @@ def change_routes(client: TestClient) -> list[tuple[str, str]]:
     return [r for r in found if r not in anyone]
 
 
+def filled(template: str, portfolio_id: int) -> str:
+    """The route's path with a value for each of its parameters."""
+    return template.format(
+        portfolio_id=portfolio_id, account_id=1, import_id=1, security_id=1, tag_id=1, out_id=1,
+        quiet_id=1, change_id=1, error_id=1, user_id=1, person_id=1, invitation_id=1, claim_id=1,
+        source="kraken", key="k", day="2025-01-01",
+    )  # fmt: skip
+
+
 def test_the_migration_adds_the_local_user(client: TestClient) -> None:
     with database(client).sessions() as session:
         user = access.local_user(session)
@@ -118,7 +127,7 @@ def test_a_member_sees_only_their_portfolios(
 ) -> None:
     as_user(client, monkeypatch, "noa@example.com", {two["Noa"]: Role.VIEW})
     assert client.get("/api/portfolios").json() == [
-        {"id": two["Noa"], "name": "Noa", "locale": "he", "role": "view"}
+        {"id": two["Noa"], "name": "Noa", "locale": "he", "role": "view", "is_demo": False}
     ]
     # One portfolio: no header needed.
     assert [a["display_name"] for a in client.get("/api/accounts").json()] == ["Noa coins"]
@@ -166,24 +175,7 @@ def test_a_viewer_is_refused_on_every_change(
     routes = change_routes(client)
     assert len(routes) >= 13  # a new route that changes data is covered automatically
     for method, template in routes:
-        path = template.format(
-            portfolio_id=two["Noa"],
-            account_id=1,
-            import_id=1,
-            security_id=1,
-            tag_id=1,
-            out_id=1,
-            quiet_id=1,
-            change_id=1,
-            error_id=1,
-            user_id=1,
-            person_id=1,
-            invitation_id=1,
-            claim_id=1,
-            source="kraken",
-            key="k",
-            day="2025-01-01",
-        )
+        path = filled(template, two["Noa"])
         resp = client.request(method, path, headers=headers, json={})
         assert resp.status_code == 403, f"{method} {template}: {resp.status_code}"
         admin_only = template.startswith(
@@ -196,24 +188,7 @@ def test_a_viewer_is_refused_on_every_change(
         if admin_only:  # refused before any portfolio is looked at: the answer says nothing of it
             continue
         # Naming someone else's portfolio answers as if it didn't exist, never "forbidden".
-        theirs = template.format(
-            portfolio_id=two["Dana"],
-            account_id=1,
-            import_id=1,
-            security_id=1,
-            tag_id=1,
-            out_id=1,
-            quiet_id=1,
-            change_id=1,
-            error_id=1,
-            user_id=1,
-            person_id=1,
-            invitation_id=1,
-            claim_id=1,
-            source="kraken",
-            key="k",
-            day="2025-01-01",
-        )
+        theirs = filled(template, two["Dana"])
         resp = client.request(
             method, theirs, headers={"X-Tik-Portfolio": str(two["Dana"])}, json={}
         )
@@ -255,7 +230,8 @@ def test_a_manager_member_changes_their_portfolio(
 ) -> None:
     as_user(client, monkeypatch, "dana@example.com", {two["Dana"]: Role.MANAGE})
     renamed = client.patch(f"/api/portfolios/{two['Dana']}", json={"name": "Dana B"}).json()
-    assert renamed == {"id": two["Dana"], "name": "Dana B", "locale": "he", "role": "manage"}
+    assert renamed == {"id": two["Dana"], "name": "Dana B", "locale": "he", "role": "manage",
+                       "is_demo": False}  # fmt: skip
     resp = client.post("/api/accounts", json={"institution": "kraken", "display_name": "More"})
     assert resp.status_code == 201
 

@@ -6,6 +6,7 @@ import { useLocation } from "wouter";
 
 import { FeedbackButton } from "../feedback/FeedbackButton";
 import { PeopleNotice } from "../people/PeopleNotice";
+import { DemoBanner } from "../portfolio/DemoBanner";
 import { Invitations } from "../portfolio/Invitations";
 import { useDataAttention } from "../portfolio/useOpenQuestions";
 import { token } from "../theme/theme";
@@ -446,6 +447,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </AppShell.Header>
       <AppShell.Main data-fb="page">
         <Box maw={1248} mx="auto" py={phone ? 16 : 28} style={sidePadding(phone ? 12 : 24)}>
+          <DemoBanner />
           <InstallBanner />
           <Invitations />
           {location === "/" && <PeopleNotice />}

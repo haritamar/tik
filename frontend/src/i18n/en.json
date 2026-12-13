@@ -35,7 +35,16 @@
     "signedInAs": "Signed in as {{email}}",
     "signOut": "Sign out",
     "privacy": "Privacy",
-    "settings": "Settings"
+    "settings": "Settings",
+    "choosePortfolio": "Choose a portfolio"
+  },
+  "demo": {
+    "name": "Demo portfolio",
+    "banner": "Demo: invented data",
+    "bannerNote": "You can look at everything, but not change it.",
+    "open": "Look at the demo portfolio",
+    "readOnly": "This is the demo, so nothing here can be changed. To use your own reports, create a portfolio from the portfolio menu at the top.",
+    "noAnswers": "In your own portfolio you answer this here. The demo can't be changed."
   },
   "pages": {
     "comingSoon": "This page comes in the next phase.",

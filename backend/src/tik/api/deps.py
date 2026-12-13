@@ -18,7 +18,7 @@ from sqlalchemy import inspect
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
-from tik.access import local_user, portfolios, role_in
+from tik.access import demo_portfolio, local_user, portfolios, role_in
 from tik.api import session as session_cookie
 from tik.api.errors import ApiError
 from tik.api.schemas import MAX_ID, Id
@@ -149,6 +149,10 @@ def require_admin(request: Request, session: SessionDep) -> User:
 AdminOnly = Depends(require_admin)
 
 
+def _read_only() -> ApiError:
+    return ApiError(403, "forbidden", "you can view this portfolio but not change it")
+
+
 def _portfolio(
     session: Session, request: Request, portfolio_id: int | None, *, change: bool
 ) -> Portfolio:
@@ -160,7 +164,7 @@ def _portfolio(
         if portfolio is None:
             raise ApiError(404, "portfolio_not_found", f"no portfolio {portfolio_id}")
     else:
-        mine = portfolios(session, user)
+        mine = portfolios(session, user)  # never the demo: it has to be asked for
         if not mine:
             raise ApiError(409, "no_portfolio", "add a portfolio first")
         if len(mine) > 1:
@@ -169,7 +173,7 @@ def _portfolio(
             )
         portfolio, role = mine[0]
     if change and role is not Role.MANAGE:
-        raise ApiError(403, "forbidden", "you can view this portfolio but not change it")
+        raise _read_only()
     # For the middleware that warms the figures after a change: only a portfolio this user
     # may see, as the route checked it, never one a request merely names.
     request.state.tik_portfolio_id = portfolio.id
@@ -208,10 +212,28 @@ def current_portfolio_member_writable(
     x_tik_portfolio: Annotated[Id | None, Header(description="the portfolio's id")] = None,
 ) -> Portfolio:
     """The portfolio for a change that an admin may also make as a viewer (answering about a
-    security others hold too): anyone else must manage it. The route decides the rest."""
-    return _portfolio(
+    security others hold too): anyone else must manage it. The route decides the rest. The demo
+    isn't changed by an admin either."""
+    portfolio = _portfolio(
         session, request, x_tik_portfolio, change=not identify(session, request).is_admin
     )
+    if portfolio.is_demo:
+        raise _read_only()
+    return portfolio
+
+
+def not_in_demo(
+    session: SessionDep,
+    x_tik_portfolio: Annotated[Id | None, Header(description="the portfolio's id")] = None,
+) -> None:
+    """For an admin's change that is about no one portfolio (an answer about a shared security):
+    refused while the demo is the portfolio shown, so nothing is changed from the demo."""
+    demo = demo_portfolio(session)
+    if demo is not None and demo.id == x_tik_portfolio:
+        raise _read_only()
+
+
+NotInDemo = Depends(not_in_demo)
 
 
 def path_portfolio(
