@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import time
+import urllib.error
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from email.message import Message
 from threading import Event, Thread, current_thread
 from typing import Any
 
@@ -56,7 +58,7 @@ from tik.db.models import (
 from tik.db.session import Database, open_database
 from tik.demo import build
 from tik.demo.build import DemoBusyError, DemoError, DemoLockLostError, StoredBook, build_demo
-from tik.demo.catalog import BTC, ETH, FUND, HOLDINGS, SP500, VT, WORLD
+from tik.demo.catalog import BOND, BTC, CASH_FUND, ETH, FUND, HOLDINGS, SP500, VT, WORLD
 from tik.demo.delete import (
     KEPT,
     NotADemoError,
@@ -71,7 +73,9 @@ from tik.importers.base import ReportFile
 from tik.ingest.raw_store import LocalRawStore, raw_store
 from tik.ingest.rebuild import preflight
 from tik.ingest.staging import ImportService
+from tik.marketdata import funder
 from tik.marketdata.price_files import backfill_price_files, price_file_issues, raw_key
+from tik.marketdata.refresh import Quotes, fetched_securities, refresh, refresh_funds
 from tik.reconcile.health import account_health
 
 TODAY = date(2026, 11, 18)
@@ -246,6 +250,71 @@ def test_every_page_of_the_demo_has_data(
 def test_a_build_before_the_years_first_row(db: Database, settings: Settings) -> None:
     """Two accounts of one broker would have the same empty file for the new year."""
     assert build_demo(db.sessions, settings, date(2026, 1, 1)).files
+
+
+def test_a_refresh_leaves_the_invented_securities_alone(
+    db: Database, small: None, settings: Settings
+) -> None:
+    """Nobody can give them a ticker, so a line about them would hide the real ones (#162)."""
+    build_demo(db.sessions, settings, TODAY)
+    asked: list[str] = []
+
+    def get(url: str) -> str:  # nobody has anything
+        asked.append(url)
+        if "funder" not in url:
+            raise OSError("offline")
+        raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
+
+    def history(symbol: str, start: date, end: date) -> Quotes:
+        asked.append(symbol)
+        return Quotes({}, None)
+
+    def search(query: str) -> list[str]:
+        asked.append(query)
+        return []
+
+    def nothing(symbol: str) -> object:
+        asked.append(symbol)
+        return None
+
+    with db.sessions() as session:
+        numbers = {s.tase_number: s.id for s in session.scalars(select(Security))}
+        invented = {numbers[FUND.key], numbers[BOND.key]}
+        # A user's fund whose owner answered that it has no Yahoo ticker, as the invented one's
+        # row says too: it is still asked about.
+        session.get_one(Security, numbers[CASH_FUND.key]).no_ticker = True
+        session.commit()
+        for run in (
+            lambda: refresh(session, TODAY, get, history, nothing, nothing, search=search),
+            lambda: refresh_funds(session, TODAY, get),
+        ):
+            asked.clear()
+            report = run()
+            assert funder.fund_url(CASH_FUND.key) in asked
+            assert not [a for a in asked if FUND.key in a or BOND.key in a or BOND.name in a]
+            about = {sid for sid, _, _ in report.results}
+            assert numbers[CASH_FUND.key] in about and not about & invented
+            (line,) = [x for x in report.lines if x.startswith("no ticker for")]
+            assert line.startswith("no ticker for 1 security") and CASH_FUND.key in line
+
+
+def test_a_foreign_security_with_an_invented_number_is_still_refreshed(
+    db: Database, settings: Settings
+) -> None:
+    """Its number is its broker's own, so it may equal any TASE number."""
+    with db.sessions() as session:
+        own = own_portfolio(session, settings, "mine", b"x")
+        trade = session.scalars(
+            select(Transaction).join(Account).where(Account.portfolio_id == own)
+        ).first()
+        assert trade is not None and trade.security_id is not None
+        security = session.get_one(Security, trade.security_id)
+        security.tase_number = BOND.key
+        session.flush()
+        assert fetched_securities(session) == []
+        security.currency = "USD"
+        session.flush()
+        assert fetched_securities(session) == [security]
 
 
 def test_the_command_builds_and_says_what_was_invented(
