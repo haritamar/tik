@@ -2394,6 +2394,36 @@ def test_an_answer_after_both_listings_are_saved_moves_neither(
     rebuild_changes_nothing(desk)
 
 
+@pytest.mark.parametrize("left", [SHEKELS, ABROAD])
+def test_a_replaced_file_with_both_listings_doesnt_stop_a_rebuild(
+    desk: Desk, left: SecurityRef
+) -> None:
+    """A later report of the day took over its rows, and then the dollars are accepted."""
+    dollars_beside_shekels(desk, BY_ISIN, kept=False)
+    desk.load(desk.second, SHEKELS, ABROAD, day=LAST)
+    desk.load(desk.second, left, day=LAST)
+    settle(desk, "USD")
+    before = where(desk)
+    rebuild(desk.session, desk.settings)
+    assert where(desk) == before
+    rebuild_changes_nothing(desk)
+
+
+def test_a_replaced_file_with_both_listings_after_the_currency_is_taken_back(desk: Desk) -> None:
+    """No stored currency: both of its rows would fit the security with the ISIN."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND)
+    desk.load(desk.first, BY_ISIN, day=JULY)
+    shekels = settle(desk, "ILS")
+    desk.load(desk.first, replace(ABROAD, currency="EUR"), SHEKELS, day=LAST)
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY), day=LAST)
+    take_back(desk, shekels)
+    before = where(desk)
+    rebuild(desk.session, desk.settings)
+    assert where(desk) == before
+    rebuild_changes_nothing(desk)
+
+
 def test_a_files_trades_go_with_its_holding_of_the_same_listing(desk: Desk) -> None:
     """A row's name and kind may differ from the holding's."""
     shared = shekels_beside_a_dividend(desk)
