@@ -20,6 +20,7 @@ from uvicorn.supervisors import Multiprocess
 
 from tik.api.main import create_app
 from tik.config import (
+    GOOGLE_ISSUER,
     REPO_ROOT,
     ConfigError,
     check_listen_address,
@@ -372,9 +373,66 @@ def cmd_accounts(args: argparse.Namespace) -> int:
         db.close()
 
 
+def _unlink_members(args: argparse.Namespace) -> int:
+    """`tik members unlink`: forget people's accounts at the sign-in provider, so that they can
+    sign in at another one."""
+    from tik import access
+    from tik.db.models import LOCAL_USER_EMAIL
+
+    if bool(args.email) == args.all:
+        print("say whom to unlink: tik members unlink EMAIL, or tik members unlink --all")
+        return 1
+    if args.portfolio or args.role:
+        print("unlink is about how a person signs in, in every portfolio: leave out "
+              "--portfolio and --role")  # fmt: skip
+        return 1
+    email = args.email.strip().lower() if args.email else None
+    if email == LOCAL_USER_EMAIL:
+        print(f"{email} is the built-in local user, which never signs in")
+        return 1
+    db = _writable_database("unlink accounts")
+    if db is None:
+        return 1
+    try:
+        with db.sessions() as session:
+            found = access.linked_users(session, email)
+            if not found:
+                whom = "nobody" if email is None else f"nobody with the email {email}"
+                print(f"{whom} has signed in; nothing to unlink")
+                return 0 if email is None else 1
+            print("this unlinks the sign-in account of:")
+            for user in found:
+                print(f"  {user.email} ({user.oidc_issuer or GOOGLE_ISSUER})")
+            print(
+                "They are signed out everywhere, and notifications on their devices stop. Their "
+                "portfolios and settings stay.\n"
+                "Whoever signs in next with the same verified email gets them, so change "
+                "the provider (TIK_AUTH, TIK_OIDC_ISSUER) first, and only to one you trust to "
+                "verify emails."
+            )
+            if not args.yes and not _agree("unlink? [y/N] "):
+                print("nothing changed")
+                return 1
+            for user in found:
+                access.unlink(session, user)
+            session.commit()
+            print(f"unlinked: {len(found)}")
+            return 0
+    finally:
+        db.close()
+
+
 def cmd_members(args: argparse.Namespace) -> int:
     from tik import access, people
 
+    if args.action == "unlink":
+        return _unlink_members(args)
+    if args.all or args.yes:
+        print("--all and --yes are only for tik members unlink")
+        return 1
+    if not args.portfolio:
+        print("name the portfolio: --portfolio NAME")
+        return 1
     if args.action != "list" and not args.email:
         print(f"name the member's email: tik members {args.action} EMAIL --portfolio NAME")
         return 1
@@ -1529,13 +1587,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_accounts.set_defaults(func=cmd_accounts)
 
     p_members = sub.add_parser(
-        "members", help="who may open a portfolio: add, list or remove a member by email"
+        "members",
+        help="who may open a portfolio: add, list or remove a member by email; or unlink a "
+        "person's sign-in account, to move them to another provider",
     )
-    p_members.add_argument("action", choices=["add", "list", "remove"])
-    p_members.add_argument("email", nargs="?", help="the member's email (add, remove)")
-    p_members.add_argument("--portfolio", required=True, help="portfolio name")
+    p_members.add_argument("action", choices=["add", "list", "remove", "unlink"])
+    p_members.add_argument("email", nargs="?", help="the person's email (add, remove, unlink)")
+    p_members.add_argument("--portfolio", help="portfolio name (add, list, remove)")
     p_members.add_argument("--role", choices=[r.value for r in Role], default=None,
                            help="manage (import, change) or view (add)")  # fmt: skip
+    p_members.add_argument("--all", action="store_true", help="everyone who signed in (unlink)")
+    p_members.add_argument("-y", "--yes", action="store_true", help="don't ask first (unlink)")
     p_members.set_defaults(func=cmd_members)
 
     p_rebuild = sub.add_parser(
