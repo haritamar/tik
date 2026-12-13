@@ -18,7 +18,9 @@ import retro  # noqa: E402
 
 orc = retro.orc  # the instance `retro` uses: other tests load their own copy
 UTC = timezone.utc  # noqa: UP017
-NOW = datetime.now(UTC).replace(microsecond=0)
+NOW = datetime.now(UTC).replace(
+    microsecond=0
+)  # when the tests were loaded: a long run is minutes past it
 R = "repos/{owner}/{repo}"
 OWNER = {"user": {"login": "boss", "type": "User"}, "author_association": "OWNER"}
 HELPER = {"user": {"login": "helper", "type": "User"}, "author_association": "COLLABORATOR"}
@@ -255,7 +257,7 @@ def test_a_retro_that_posted_is_stopped_and_reported(capsys: pytest.CaptureFixtu
     gh, claude = FakeGh(), FakeClaude()
     run = runner(gh, claude)
     step(run)
-    gh.issues.append(issue(77, "retro", "needs-maintainer", created=ago(minutes=-1)))
+    gh.issues.append(issue(77, "retro", "needs-maintainer", created=ago(hours=-1)))
     claude.sessions[0]["status"] = "idle"
     step(run)
     assert ("stop", "abc12345") in claude.calls
@@ -410,7 +412,7 @@ def test_a_run_without_watch_starts_it_and_waits_for_it(monkeypatch: pytest.Monk
     monkeypatch.setattr(run, "plan", orc.Plan)
 
     def sleep(_: float) -> None:
-        gh.issues.append(issue(77, "retro", created=ago(minutes=-1)))
+        gh.issues.append(issue(77, "retro", created=ago(hours=-1)))
         claude.sessions[0]["status"] = "idle"
 
     monkeypatch.setattr(orc.time, "sleep", sleep)
