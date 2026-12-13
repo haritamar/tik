@@ -178,6 +178,7 @@ def test_a_viewer_can_send_to_a_portfolio_they_open_but_not_to_others(
     assert len(client.get("/api/feedback/mine").json()["feedback"]) == 1
 
 
+@pytest.mark.postgres
 def test_ids_beyond_the_database_range_are_refused_not_crashed(client: TestClient) -> None:
     for bad in (0, -1, 2**31):
         resp = client.post("/api/feedback", json={"note": "x", "portfolio_id": bad})

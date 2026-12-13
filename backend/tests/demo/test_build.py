@@ -1163,6 +1163,7 @@ def test_a_logged_error_outlives_the_demo(db: Database, settings: Settings) -> N
         assert store.has(key)
 
 
+@pytest.mark.postgres
 def test_one_demo_at_most(db: Database) -> None:
     with db.sessions() as session:
         session.add_all(
