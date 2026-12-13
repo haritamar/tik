@@ -7009,6 +7009,11 @@
           "account_kind": {
             "$ref": "#/components/schemas/AccountKind"
           },
+          "is_ira": {
+            "type": "boolean",
+            "title": "Is Ira",
+            "description": "run as an IRA (the holder picks the securities): a gemel, gemel lehashkaa or hishtalmut account that holds or held a security; false for any other kind"
+          },
           "cash_model": {
             "$ref": "#/components/schemas/CashModel"
           },
@@ -7045,6 +7050,7 @@
           "external_account_no",
           "display_name",
           "account_kind",
+          "is_ira",
           "cash_model",
           "base_currency",
           "group",

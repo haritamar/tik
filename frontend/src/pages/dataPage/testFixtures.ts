@@ -65,6 +65,7 @@ export function account(id: number, over: Partial<Account> = {}): Account {
     external_account_no: null,
     display_name: `Account ${String(id)}`,
     account_kind: "bank_securities",
+    is_ira: false,
     cash_model: "outside",
     base_currency: "ILS",
     group: "investments",

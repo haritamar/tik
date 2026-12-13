@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { Isolated } from "../lib/Isolated";
 import { token } from "../theme/theme";
@@ -8,6 +8,8 @@ export interface DonutSlice {
   label: string;
   /** Its share of the whole (a fraction), for drawing. */
   weight: number;
+  /** A badge after the label in its legend row. */
+  badge?: ReactNode;
   /** The share as shown ("42.1%"). */
   display: string;
   /** What it amounts to, as shown (₪812,000), when known. */
@@ -148,6 +150,7 @@ export function Donut({
             />
             <span style={{ flex: 1, minWidth: 0 }}>
               <Isolated>{s.label}</Isolated>
+              {s.badge}
             </span>
             {s.amount && (
               <span style={{ color: token("muted") }}>

@@ -291,6 +291,18 @@ describe("Settings", () => {
     expect(screen.getByText(s.autoNote)).toBeInTheDocument();
   });
 
+  it("marks an IRA next to its kind, and no other account", async () => {
+    state.accounts = [
+      account(1, { display_name: "Managed", account_kind: "gemel" }),
+      account(2, { display_name: "Own picks", account_kind: "hishtalmut", is_ira: true }),
+    ];
+    renderPage();
+    const badge = await screen.findByText(en.analytics.ira);
+    const row = badge.closest("li");
+    expect(row).toHaveTextContent("Own picks");
+    expect(row).toHaveTextContent(`${en.data.kinds.hishtalmut}${en.analytics.ira}`);
+  });
+
   it("renames an account", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Rename Bank" }));

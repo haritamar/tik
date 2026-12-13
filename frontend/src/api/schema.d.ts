@@ -2177,6 +2177,11 @@ export interface components {
       /** Display Name */
       display_name: string;
       account_kind: components["schemas"]["AccountKind"];
+      /**
+       * Is Ira
+       * @description run as an IRA (the holder picks the securities): a gemel, gemel lehashkaa or hishtalmut account that holds or held a security; false for any other kind
+       */
+      is_ira: boolean;
       cash_model: components["schemas"]["CashModel"];
       /** Base Currency */
       base_currency: string;
