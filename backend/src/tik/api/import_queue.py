@@ -43,7 +43,13 @@ from tik.api.previews import (
     store_preview_on,
     unchecked_preview,
 )
-from tik.api.routes.marketdata import ADVISORY_KEY, _running, _start_lock, claim_job
+from tik.api.routes.marketdata import (
+    ADVISORY_KEY,
+    QUEUE_FAILED,
+    _running,
+    _start_lock,
+    claim_job,
+)
 from tik.api.warming import warm
 from tik.config import Settings, jobs_elsewhere, tasks_in_process
 from tik.db.enums import ErrorKind, ImportStatus, JobKind, JobStatus
@@ -147,7 +153,7 @@ def run_queue(
                 errors += 1
                 log.error("import queue step failed (%s)", type(e).__name__)
                 if errors >= MAX_ERRORS_IN_A_ROW:
-                    _finish(db, job_id, idle=False, error="queue_failed")
+                    _finish(db, job_id, idle=False, error=QUEUE_FAILED)
                     return
                 continue
             if worked:

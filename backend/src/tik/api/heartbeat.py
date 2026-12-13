@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from tik.api import import_queue
 from tik.api.routes import marketdata
@@ -22,6 +23,13 @@ from tik.db.session import Database
 
 log = logging.getLogger(__name__)
 BEAT_EVERY = timedelta(seconds=30)  # well under `marketdata.LOST_AFTER`: a few may fail
+
+# After this long with no job in sight the app stops looking, until it runs one again: a database
+# that sleeps when idle may. Longer than a deploy overlaps two instances.
+WATCH_FOR = timedelta(minutes=15)
+# Each look also covers this much before the last one: other instances' clocks differ a little, and
+# a start that failed is tried once more.
+OVERLAP = timedelta(minutes=1)
 
 
 def needed(db: Database) -> bool:
@@ -33,7 +41,8 @@ def needed(db: Database) -> bool:
 class Heartbeat:
     def __init__(self, db: Database, settings: Settings) -> None:
         self.db, self.settings = db, settings
-        self._others: set[int] = set()  # jobs other instances were running at the last look
+        self._looked = datetime.now(UTC)  # when the last look that worked began
+        self._quiet_since = time.monotonic()  # no job seen since
         self._stop = threading.Event()
         self.thread = threading.Thread(target=self._run, name="job-heartbeat", daemon=True)
 
@@ -42,12 +51,16 @@ class Heartbeat:
         caller resumes the queue."""
         marketdata.set_beating(True)
         self._safely(self._look)
-        self.thread.start()
+        try:
+            self.thread.start()
+        except Exception:  # no beat would follow a job's first: leave its jobs to the clock
+            marketdata.set_beating(False)
+            raise
 
     def stop(self, timeout: float) -> None:
-        """Stop, and start no worker any more."""
+        """Stop, and start no worker any more. A job claimed while the app stops still starts with
+        a heartbeat, so it isn't left to the clock if the process ends first."""
         self._stop.set()
-        marketdata.set_beating(False)
         self.thread.join(timeout=timeout)
 
     def _run(self) -> None:
@@ -55,17 +68,23 @@ class Heartbeat:
             self.tick()
 
     def tick(self) -> None:
-        self._safely(lambda: marketdata.beat(self.db))
+        if marketdata.runs_jobs():
+            self._quiet_since = time.monotonic()
+            self._safely(lambda: marketdata.beat(self.db))
+        elif time.monotonic() - self._quiet_since > WATCH_FOR.total_seconds():
+            return  # an idle app leaves the database alone
         if self._safely(self._look) and not self._stop.is_set():
             # Its files may wait: its process died, or it stopped before they were all read.
             import_queue.kick_if_work(None, self.db, self.settings)
 
     def _look(self) -> bool:
-        """End the lost jobs. Whether a job another instance was running is over."""
+        """End the lost jobs. Whether one is over since the last look, however it ended."""
+        now = datetime.now(UTC)
         marketdata.end_lost(self.db)
-        others = marketdata.beating_elsewhere(self.db)
-        over = bool(self._others - others)
-        self._others = others
+        active, over = marketdata.beating_jobs(self.db, self._looked - OVERLAP)
+        self._looked = now
+        if active:
+            self._quiet_since = time.monotonic()
         return over
 
     def _safely(self, step: Callable[[], bool | None]) -> bool:

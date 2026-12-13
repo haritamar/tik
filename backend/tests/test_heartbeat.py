@@ -120,7 +120,12 @@ def test_a_heartbeat_tells_whether_a_job_lives(waiting: tuple[Database, list[int
     assert not live(created_at=now - timedelta(minutes=11), heartbeat_at=now)  # never started
     assert live(started_at=now - timedelta(minutes=69))  # none: the clock
     marketdata._running.add(987003)  # this process's: its own beats may have failed
-    assert live(started_at=old, heartbeat_at=now - SILENT)
+    mine = Job(id=987003, kind=JobKind.REBUILD, created_at=old, started_at=old)
+    mine.heartbeat_at = now - SILENT
+    assert marketdata.is_live(mine, now)
+    assert not marketdata.is_live(mine, now, by_clock=True)
+    mine.heartbeat_at = now
+    assert marketdata.is_live(mine, now, by_clock=True)  # what a command on a computer sees
 
 
 def test_only_a_process_that_beats_gives_its_jobs_a_heartbeat(
@@ -278,7 +283,8 @@ def test_an_overlapping_instances_worker_is_left_alone_and_followed(
     finish_workers()
     assert (statuses(db), row(db, old).status) == (HALF, JobStatus.RUNNING)
     with db.sessions() as s:
-        s.get_one(Job, old).status = JobStatus.SUCCEEDED
+        ended = s.get_one(Job, old)
+        ended.status, ended.finished_at = JobStatus.SUCCEEDED, datetime.now(UTC)
         first = s.scalars(select(Import).order_by(Import.id)).first()
         assert first is not None
         first.status = ImportStatus.FAILED
@@ -300,7 +306,96 @@ def test_a_scheduled_command_leaves_the_apps_long_job_alone(
     assert row(db, mine).status is JobStatus.RUNNING
 
 
+def test_a_worker_that_came_and_went_between_two_looks_is_followed(
+    waiting: tuple[Database, list[int]],
+) -> None:
+    """An upload reached the old instance just before it stopped."""
+    db, _ = waiting
+    beat = Heartbeat(db, get_settings())
+    beat._look()
+    now = datetime.now(UTC)
+    add(db, JobKind.IMPORT_QUEUE, timedelta(0), status=JobStatus.SUCCEEDED, finished_at=now)
+    beat.tick()
+    finish_workers()
+    assert statuses(db) == READ
+
+
+def test_files_are_read_after_another_kind_of_job_ended_the_lost_worker(
+    waiting: tuple[Database, list[int]],
+) -> None:
+    db, _ = waiting
+    beat = Heartbeat(db, get_settings())
+    cut = add(db, JobKind.IMPORT_QUEUE, SILENT)
+    take(db)
+    with db.sessions() as s:
+        claim_job(s, JobKind.MARKETDATA_REFRESH)
+    assert row(db, cut).error == "interrupted"
+    assert statuses(db) == [ImportStatus.QUEUED, ImportStatus.QUEUED]
+    beat.tick()
+    finish_workers()
+    assert statuses(db) == READ
+
+
+def test_a_worker_that_gave_up_is_not_started_again(waiting: tuple[Database, list[int]]) -> None:
+    db, _ = waiting
+    beat = Heartbeat(db, get_settings())
+    add(db, JobKind.IMPORT_QUEUE, timedelta(0), status=JobStatus.FAILED,
+        error=marketdata.QUEUE_FAILED, finished_at=datetime.now(UTC))  # fmt: skip
+    beat.tick()
+    finish_workers()
+    assert statuses(db) == [ImportStatus.QUEUED, ImportStatus.QUEUED]
+
+
+def test_an_idle_app_leaves_the_database_alone(
+    waiting: tuple[Database, list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _ = waiting
+    looks: list[int] = []
+    monkeypatch.setattr(marketdata, "end_lost", lambda _db: looks.append(1))
+    beat = Heartbeat(db, get_settings())
+    beat.tick()
+    assert len(looks) == 1
+    beat._quiet_since -= heartbeat.WATCH_FOR.total_seconds() + 1
+    beat.tick()
+    assert len(looks) == 1
+    with db.sessions() as s:  # a job of its own: it watches again
+        claim_job(s, JobKind.MARKETDATA_REFRESH)
+    beat.tick()
+    marketdata._running.clear()
+    beat.tick()
+    assert len(looks) == 3
+
+
 # ---- when something fails ----
+
+
+def test_without_the_thread_the_clock_judges_the_apps_jobs(
+    waiting: tuple[Database, list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _ = waiting
+    beat = Heartbeat(db, get_settings())
+
+    def broken() -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(beat.thread, "start", broken)
+    with pytest.raises(RuntimeError):
+        beat.start()
+    with db.sessions() as s:
+        job, _ = claim_job(s, JobKind.MARKETDATA_REFRESH)
+    assert job.heartbeat_at is None
+
+
+def test_a_job_claimed_while_the_app_stops_is_not_left_to_the_clock(
+    waiting: tuple[Database, list[int]],
+) -> None:
+    db, _ = waiting
+    beat = Heartbeat(db, get_settings())
+    beat.start()
+    beat.stop(30)
+    with db.sessions() as s:
+        job, _ = claim_job(s, JobKind.MARKETDATA_REFRESH)
+    assert job.heartbeat_at is not None
 
 
 def test_a_database_that_fails_is_asked_again(

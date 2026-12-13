@@ -63,6 +63,7 @@ HOSTED_MAX_RUN = timedelta(minutes=60 + 10)
 # A server's app that runs its tasks itself says so on their rows (`tik.api.heartbeat`); one that
 # hasn't for this long is dead, whatever the times above say. Several beats (30 seconds apart).
 LOST_AFTER = timedelta(minutes=3)
+QUEUE_FAILED = "queue_failed"  # the error of an import queue worker that kept breaking
 ADVISORY_KEY = 0x74696B6A  # "tikj": Postgres advisory lock that makes claim_job one at a time
 DUE_AFTER = timedelta(days=1)  # the refresh at app start runs if the last success is older
 RETRY_AFTER = timedelta(hours=1)
@@ -81,18 +82,17 @@ def is_live(job: Job, now: datetime | None = None, by_clock: bool = False) -> bo
     (`_running`). On a server other processes run jobs too (`jobs_elsewhere`): one that this
     process is running is alive however long it takes, one with a heartbeat while that is recent,
     and for any other the clock tells.
-    `by_clock`: judge by the clock whatever this process is (a command on someone's computer
+    `by_clock`: judge by the row's times whatever this process is (a command on someone's computer
     looking at a database whose jobs run elsewhere)."""
     if not by_clock and not jobs_elsewhere():
         return job.id in _running
     now = now or datetime.now(UTC)
     if job.started_at is None and job.created_at < now - HOSTED_NEVER_STARTED:
         return False  # accepted and never started, though its process may live on
-    if not by_clock:
-        if job.id in _running:
-            return True
-        if job.heartbeat_at is not None:
-            return job.heartbeat_at >= now - LOST_AFTER
+    if not by_clock and job.id in _running:
+        return True
+    if job.heartbeat_at is not None:
+        return job.heartbeat_at >= now - LOST_AFTER
     return job.started_at is None or job.started_at >= now - HOSTED_MAX_RUN
 
 
@@ -418,11 +418,14 @@ def mark_interrupted(db: Database) -> int:
     return len(jobs)
 
 
-def _beating_jobs(session: Session) -> list[Job]:
-    """The pending and running jobs an app process said it runs, whichever it is."""
-    return list(session.scalars(select(Job).where(
-        Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
-        Job.heartbeat_at.is_not(None))))  # fmt: skip
+# The pending and running jobs an app process said it runs, whichever it is.
+_BEATING = select(Job).where(
+    Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]), Job.heartbeat_at.is_not(None)
+)
+
+
+def runs_jobs() -> bool:
+    return bool(_running)
 
 
 def beat(db: Database) -> None:
@@ -443,22 +446,28 @@ def beat(db: Database) -> None:
 def end_lost(db: Database) -> int:
     """End the jobs whose app process stopped saying it runs them. How many."""
     with db.sessions() as session:
-        if all(is_live(job) for job in _beating_jobs(session)):
+        if all(is_live(job) for job in session.scalars(_BEATING)):
             return 0
     with _start_lock, db.sessions() as session:
         _lock_jobs(session)
+        # Locked: a last beat or the job's own end may come in just now, and then it stands.
+        found = session.scalars(_BEATING.with_for_update()).all()
         now = datetime.now(UTC)
-        lost = [job for job in _beating_jobs(session) if not is_live(job, now)]
+        lost = [job for job in found if not is_live(job, now)]
         for job in lost:
             _interrupt(session, job, now)
         session.commit()
     return len(lost)
 
 
-def beating_elsewhere(db: Database) -> set[int]:
-    """The jobs that other instances of the app say they are running."""
+def beating_jobs(db: Database, since: datetime) -> tuple[bool, bool]:
+    """Whether an app process is running a job, and whether one it ran is over since then. Not
+    counting a queue worker that gave up (`queue_failed`): another would only do the same."""
+    ended = Job.heartbeat_at.is_not(None), Job.finished_at >= since
     with db.sessions() as session:
-        return {job.id for job in _beating_jobs(session)} - _running
+        active = session.scalars(_BEATING.limit(1)).first() is not None
+        errors = session.scalars(select(Job.error).where(*ended)).all()
+    return active, any(error != QUEUE_FAILED for error in errors)
 
 
 def last_refresh(session: Session, succeeded: bool = False) -> Job | None:

@@ -205,6 +205,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         threads.append(heartbeat.thread)
     for thread in threads:
         thread.join(timeout=THREAD_GRACE)
+    marketdata.set_beating(False)
     # A refresh or the queue's worker still running keeps its database (the process is ending; the
     # job ends as interrupted and the file it held goes back to the queue: locally at the next
     # start, on a server once its heartbeat is `marketdata.LOST_AFTER` old) rather than having it
