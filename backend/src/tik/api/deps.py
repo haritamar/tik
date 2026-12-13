@@ -18,7 +18,7 @@ from sqlalchemy import inspect
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
-from tik.access import demo_portfolio, local_user, portfolios, role_in
+from tik.access import demo_ids, local_user, portfolios, role_in
 from tik.api import session as session_cookie
 from tik.api.errors import ApiError
 from tik.api.schemas import MAX_ID, Id
@@ -228,8 +228,7 @@ def not_in_demo(
 ) -> None:
     """For an admin's change that is about no one portfolio (an answer about a shared security):
     refused while the demo is the portfolio shown, so nothing is changed from the demo."""
-    demo = demo_portfolio(session)
-    if demo is not None and demo.id == x_tik_portfolio:
+    if x_tik_portfolio in demo_ids(session):  # one just replaced too: a tab may still show it
         raise _read_only()
 
 

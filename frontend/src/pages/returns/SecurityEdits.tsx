@@ -9,6 +9,7 @@ import type { components } from "../../api/schema";
 import { useNotAdmin } from "../../auth/useMe";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatNumber } from "../../lib/format";
+import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { token } from "../../theme/theme";
 import { CardSkeleton, CardTitle, ErrorState } from "../common";
 import { CurrencyForm } from "../dataPage/CurrencyForm";
@@ -348,6 +349,7 @@ export function SecurityEdits({ securityId }: { securityId: number }) {
   const { t } = useTranslation();
   const { language } = useLanguage();
   const { canManage } = usePortfolioScope();
+  const { current } = usePortfolio();
   const notAdmin = useNotAdmin(); // securities are shared: only the administrator edits them
   const canEdit = canManage && !notAdmin;
   const priceText = usePriceText();
@@ -538,7 +540,7 @@ export function SecurityEdits({ securityId }: { securityId: number }) {
           <AdminOnlyEdits />
         ) : (
           <Text fz={13} c={token("muted")}>
-            {t("security.managerOnly")}
+            {t(current?.is_demo ? "demo.fixed" : "security.managerOnly")}
           </Text>
         )}
         <SecuritySplits securityId={security.id} canEdit={canEdit} />

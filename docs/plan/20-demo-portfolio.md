@@ -37,7 +37,7 @@ A portfolio of invented data that can be shown to anyone, with meaningful number
 - **Deleting** (`demo/delete.py`) covers every table that points at a portfolio, directly or through an account or an import, found from the schema, so a new table needs no change there. Feedback and logged errors stay, without their link to the portfolio. The rows go first, leaving a note of each raw file (a discarded import, which nothing reads); then the files, unless another portfolio's import or price file, or an open error, needs the same bytes; then the notes and the portfolio. So a deletion that stops half way, say because the bucket doesn't answer, never stands in the way of `tik rebuild`, and the next build finishes it. Only the demo or a hidden portfolio can be deleted; there is no such action for a user's own.
 - **No backup is taken**: a build replaces only invented rows.
 
-- **A deployment rebuilds it with `tik job demo-build`**, on its own schedule (weekly, say, and after each deploy), so its latest reports are never old. It is the same build; another build or a rebuild at work is then nothing to do (exit 0), where `tik demo build` exits 1. It has no row in `jobs`: nobody waits for it in the app.
+- **A deployment rebuilds it with `tik job demo-build`**, on its own schedule (weekly, say, and after each deploy), so its latest reports are never old. It is the same build; another build or a rebuild at work is then nothing to do (exit 0), where `tik demo build` exits 1. It has no row in `jobs`: nobody waits for it in the app. It ends by storing everyone's figures again, as a refresh does, since any write makes them stale. `tik copy-db` needs a server with no portfolio at all, so on a new server it comes before the first demo (#127).
 
 ### Who sees it
 

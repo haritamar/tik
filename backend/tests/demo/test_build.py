@@ -242,9 +242,18 @@ def test_the_command_builds_and_says_what_was_invented(
 
 
 def test_the_job_replaces_the_demo(
-    db: Database, small: None, capsys: pytest.CaptureFixture[str]
+    db: Database,
+    small: None,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    ids = []
+    ids, warmed = [], []
+
+    def warm(db: Database, settings: Settings) -> None:  # every portfolio, with the new demo
+        with db.sessions() as session:
+            warmed.append(visible(session)[0][0])
+
+    monkeypatch.setattr("tik.api.warming.warm", warm)
     for _ in range(2):
         assert main(["job", "demo-build"]) == 0
         assert "invented report(s) imported" in capsys.readouterr().out
@@ -253,7 +262,7 @@ def test_the_job_replaces_the_demo(
             assert is_demo
             ids.append(portfolio_id)
             assert session.scalars(select(Job)).all() == []  # no row: the app shows nothing of it
-    assert ids[0] != ids[1]
+    assert ids[0] != ids[1] and warmed == ids
 
 
 def test_the_command_needs_a_writable_database(

@@ -195,6 +195,11 @@ def test_the_admins_lists_leave_out_what_only_the_demo_holds(local: TestClient) 
         (sid,) = session.scalars(select(Security.id)).all()
     url = f"/api/admin/currency-questions/{sid}"
     error(local.post(url, headers=head(demo), json={"currency": "USD"}), 403, "forbidden")
+    with db(local).sessions() as session:  # replaced while the admin's tab still shows it
+        replaced = session.get_one(Portfolio, demo)
+        replaced.is_demo, replaced.hidden_since = False, datetime.now(UTC)
+        session.commit()
+    error(local.post(url, headers=head(demo), json={"currency": "USD"}), 403, "forbidden")
     assert local.post(url, headers=head(own), json={"currency": "USD"}).status_code == 204
 
 

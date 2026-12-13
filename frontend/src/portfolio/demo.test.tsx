@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { setCurrentPortfolio } from "../api/client";
+import { PORTFOLIO_HEADER, setCurrentPortfolio } from "../api/client";
 import type { components } from "../api/schema";
 import { App } from "../App";
 import en from "../i18n/en.json";
@@ -15,6 +15,7 @@ const DEMO = { id: 7, name: "Demo", locale: "he", role: "view", is_demo: true } 
 const QUESTION: components["schemas"]["CurrencyQuestionOut"] = { security_id: 1, name: "Fund" };
 
 let listed: components["schemas"]["PortfolioOut"][];
+let version: string;
 
 function renderApp(path = "/", locale: "en" | "he" = "en") {
   window.location.hash = `#${path}`;
@@ -29,6 +30,7 @@ function renderApp(path = "/", locale: "en" | "he" = "en") {
       is_admin: true,
     },
     "/api/me/invitations": [],
+    "/api/data-version": () => ({ version }),
     "/api/accounts": [],
     "/api/health/accounts": [],
     "/api/health/open-counts": { questions: 0, held_files: 0, stale: 0 },
@@ -47,7 +49,16 @@ function asked(path: string) {
   return requests.filter((url) => url.pathname === path);
 }
 
+/** The portfolio the latest request for Data's counts was about. */
+function countsAskedFor() {
+  const calls = vi.mocked(fetch).mock.calls.map(([request]) => request as Request);
+  return calls
+    .findLast((r) => new URL(r.url).pathname === "/api/health/open-counts")
+    ?.headers.get(PORTFOLIO_HEADER);
+}
+
 beforeEach(() => {
+  version = "1";
   listed = [...PORTFOLIOS, DEMO];
 });
 
@@ -70,21 +81,31 @@ describe("the demo portfolio", () => {
     expect(window.localStorage.getItem(PORTFOLIO_KEY)).toBe("demo");
   });
 
-  it("shows the next build of the demo to whoever had chosen it", async () => {
+  it("shows the next build of the demo to whoever had chosen it, also while it is open", async () => {
     window.localStorage.setItem(PORTFOLIO_KEY, "demo");
-    listed = [...PORTFOLIOS, { ...DEMO, id: 8 }];
     renderApp();
-    expect(await shown(en.demo.name)).toBeInTheDocument();
     await waitFor(() => {
-      expect(asked("/api/health/open-counts")).not.toHaveLength(0);
+      expect(countsAskedFor()).toBe("7");
     });
+    await waitFor(() => {
+      expect(asked("/api/data-version")).toHaveLength(1);
+    });
+    listed = [...PORTFOLIOS, { ...DEMO, id: 8 }];
+    version = "2";
+    fireEvent.focus(window); // the tab returns: it asks whether the data changed
+    await waitFor(() => {
+      expect(countsAskedFor()).toBe("8");
+    });
+    expect(await shown(en.demo.name)).toBeInTheDocument();
   });
 
-  it("goes back to the user's own portfolio when there is no demo any more", async () => {
+  it("goes back to the user's own portfolio when there is no demo, and stays when it is chosen", async () => {
     window.localStorage.setItem(PORTFOLIO_KEY, "demo");
     listed = [...PORTFOLIOS];
     renderApp();
-    expect(await shown("Mine")).toBeInTheDocument();
+    fireEvent.click(await shown("Mine"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Mine" }));
+    expect(window.localStorage.getItem(PORTFOLIO_KEY)).toBe("1");
   });
 
   it("never stands in for a first portfolio, but is offered", async () => {

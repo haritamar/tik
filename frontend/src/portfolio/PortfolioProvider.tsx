@@ -74,11 +74,12 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
       demo,
       current,
       choose: (id) => {
-        if (id === currentId) return;
+        // Remembered even when it is shown already: it may be there only in place of another choice.
         const choice = id === demo?.id ? DEMO : id;
         rememberPortfolio(choice);
-        setCurrentPortfolio(id);
         setChosen(choice);
+        if (id === currentId) return;
+        setCurrentPortfolio(id);
         // Drop what was cached for the previous portfolio, so nothing of it can show.
         queryClient.removeQueries({ queryKey: portfolioKey(currentId) });
       },
