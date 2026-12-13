@@ -45,7 +45,6 @@ SAMPLE = "needs-sample"
 STATUS_LABELS = {orc.READY, orc.CLAIMED, orc.ASK, SAMPLE, orc.HOLD}
 ACTIVE = timedelta(hours=12)
 WEEKS = 8
-DEPENDABOT = "dependabot[bot]"
 MAX_COST = Decimal(1_000_000)  # a recorded cost beyond this is a broken comment, not a cost
 PARALLEL = 8  # `gh api` calls at once for the merged PRs (one by one took minutes)
 
@@ -137,17 +136,6 @@ def closed_issues(body: str | None) -> list[tuple[int, bool]]:
 def week_start(when: datetime) -> datetime:
     day = when.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     return day - timedelta(days=day.weekday())
-
-
-def merged_pulls(gh: Gh, since: datetime) -> list[dict[str, Any]]:
-    """Closed PRs merged at or after `since`, newest first (pages stop once updates are older)."""
-    found: list[dict[str, Any]] = []
-    for page in range(1, 100):
-        batch = gh(f"{R}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page={page}")
-        found += [p for p in batch if p.get("merged_at") and orc.stamp(p["merged_at"]) >= since]
-        if len(batch) < 100 or orc.stamp(batch[-1]["updated_at"]) < since:
-            break
-    return sorted(found, key=lambda p: p["merged_at"], reverse=True)
 
 
 def finished(gh: Gh, pull: dict[str, Any], in_window: bool) -> dict[str, Any]:
@@ -270,7 +258,7 @@ def collect(gh: Gh = orc.gh_api, now: datetime | None = None, days: int = 30) ->
     for p in pulls:
         if not orc.trusted(p):
             hidden_prs += 1
-            dependency_prs += (p.get("user") or {}).get("login") == DEPENDABOT
+            dependency_prs += (p.get("user") or {}).get("login") == orc.DEPENDABOT
         elif p["number"] not in linked:
             open_prs.append(
                 {
@@ -278,13 +266,13 @@ def collect(gh: Gh = orc.gh_api, now: datetime | None = None, days: int = 30) ->
                     "title": orc.clean(p["title"]),
                     "draft": bool(p.get("draft")),
                     "ci": ci_result(gh, (p.get("head") or {}).get("sha")),
-                    "dependency": (p.get("user") or {}).get("login") == DEPENDABOT,
+                    "dependency": (p.get("user") or {}).get("login") == orc.DEPENDABOT,
                 }
             )
 
     window_start = now - timedelta(days=days)
     weeks_from = week_start(now) - timedelta(weeks=WEEKS - 1)
-    merged = merged_pulls(gh, min(window_start, weeks_from))
+    merged = orc.merged_pulls(gh, min(window_start, weeks_from))
     hidden_merged = 0
     shown = []
     for p in merged:

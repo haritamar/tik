@@ -127,6 +127,10 @@ Then relabel:
 - remove `needs-maintainer`, and `on-hold` if the issue has it;
 - (an issue whose title and description `show` hides never gets a worker, `ready` or not: open a
   new one in your own words if the maintainer wants it done);
+- a retro's issue (label `retro`) never gets `ready`: open an ordinary issue for each approved
+  change (`ship-pr`, step 0: the proposal's change, evidence and the number it should move, with its
+  own status label), name them in a comment on the retro, or say that none was approved, and close it.
+  No other retro starts while it is open;
 - add `ready` when a worker should pick the issue up with the answer (an answered issue without
   `ready` is never started; one a session will take by hand needs no `ready`);
 - an answer that puts the issue off (the maintainer chose to wait, or the answer is "not now")
