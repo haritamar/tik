@@ -2231,6 +2231,18 @@ def test_listings_of_overlapping_files_stay_apart(desk: Desk, others: str, state
     assert (abroad.currency, dollars.currency) == ("EUR", "USD")
 
 
+def test_a_rebuild_leaves_no_empty_listing_for_rows_another_file_took_over(desk: Desk) -> None:
+    """#184: the first file still has rows, of another security and of this one in the other
+    currency, when a later file takes over its dollars: read again, they make no listing."""
+    other = replace(BY_NUMBER, key="2222222", name="Another fund")
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    trades_of(desk, desk.second, (other, 1), (SHEKELS, 2), (ABROAD, 5))
+    trades_of(desk, desk.second, (ABROAD, 5), (ABROAD, 9))
+    settle(desk, "ILS")
+    assert len(desk.facts()) == 2
+    rebuild_changes_nothing(desk)
+
+
 def test_a_currency_a_parser_fix_corrects_is_another_listing_in_a_rebuild(desk: Desk) -> None:
     desk.load(desk.second, ABROAD, trades=True)
     desk.said[0] = replace(ABROAD, currency="EUR")
@@ -2247,6 +2259,77 @@ def test_a_currency_an_admins_import_gives_leaves_the_waiting_one_where_it_is(de
     rebuild_changes_nothing(desk)
     desk.load(desk.second, ABROAD, day=JULY)
     assert len({s for _, s in where(desk)}) == 1
+
+
+DIVIDEND = replace(ABROAD, currency_stated=False)
+
+
+@pytest.mark.parametrize("how", ["an admin's import", "a merge"])
+@pytest.mark.parametrize("later", ["holdings", "trades"])
+def test_only_dividends_stay_when_nobody_was_asked_about_a_currency(
+    desk: Desk, how: str, later: str
+) -> None:
+    """#184: the shekels came without a question, so only the dividend's row says where the
+    portfolio's dollars are."""
+    if how == "a merge":
+        desk.load(desk.first, replace(BY_NUMBER, symbol="FND"))
+    desk.load(third(desk), replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True)
+    if how == "a merge":
+        desk.load(desk.first, BOTH, day=JULY)
+        [claim] = claims.open_claims(desk.session, desk.first.id)
+        [duplicate] = securities_of(desk, desk.second)
+        claims.accept(desk.session, claim.id, None, duplicate)
+        desk.session.commit()
+    else:
+        desk.load(desk.first, BY_ISIN, admin=True)
+    [security] = desk.session.scalars(select(Security))
+    assert security.currency == "ILS"
+    assert not desk.session.scalars(
+        select(SecurityClaim).where(SecurityClaim.field == ClaimField.CURRENCY)
+    ).all()
+    rebuild_changes_nothing(desk)
+    preview = desk.load(desk.second, ABROAD, day=JULY, trades=later == "trades", account="88")
+    assert not preview.conflicts
+    assert {s for _, s in where(desk)} == {security.id}
+    assert (ClaimField.CURRENCY, "USD") in desk.open(desk.second)
+    rebuild_changes_nothing(desk)
+
+
+def test_dividends_dont_block_the_only_holders_dollar_shares(desk: Desk) -> None:
+    """Its bank states shekels for the number, so the dollars abroad are another listing: on the
+    same security they would be two stated currencies, which nobody else can settle."""
+    desk.load(desk.second, replace(BOTH, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True, account="88")
+    desk.load(desk.second, BOTH, day=JULY)
+    number = desk.number()
+    assert number.currency == "ILS" and {s for _, s in where(desk)} == {number.id}
+    assert desk.load(desk.second, ABROAD, account="88").conflicts == []
+    assert len(securities_of(desk, desk.second)) == 2
+    rebuild(desk.session, desk.settings)
+    assert [s for _, s in where(desk)].count(number.id) == 2  # the bank's
+    rebuild_changes_nothing(desk)
+
+
+def test_dividends_stay_once_nobody_elses_report_has_the_security(desk: Desk) -> None:
+    """No report left states the shekels, so the dollars are asked about, not blocked."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True)
+    desk.load(desk.first, BY_ISIN, admin=True)
+    leave(desk, desk.first)
+    assert desk.load(desk.second, ABROAD, day=JULY).conflicts == []
+    assert len(securities_of(desk, desk.second)) == 1
+    assert (ClaimField.CURRENCY, "USD") in desk.open(desk.second)
+    rebuild_changes_nothing(desk)
+
+
+def test_another_price_unit_is_another_listing_where_nobody_was_asked(desk: Desk) -> None:
+    agorot = replace(SHEKELS, price_unit=PriceUnit.AGOROT)
+    desk.load(desk.first, agorot)
+    desk.load(desk.second, agorot, trades=True)
+    desk.load(desk.second, SHEKELS, day=JULY)
+    assert len(securities_of(desk, desk.second)) == 2
+    rebuild_changes_nothing(desk)
 
 
 def test_a_rebuild_brings_an_account_split_before_together(

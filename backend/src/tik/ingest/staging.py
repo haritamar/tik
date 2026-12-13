@@ -2667,21 +2667,25 @@ class ImportService:
     def _stays(self, security: Security, ref: SecurityRef) -> bool:
         """Whether a report that names the security by its ISIN is about this one although
         another currency is stored (an admin accepted another report's, and this one's waits or
-        was kept out, #161): this import was on it before a rebuild, or an earlier report of the
-        portfolio that names it so, in that currency, is. Not one that names it by its TASE
-        number: a bank's rows say nothing about where a broker's shares abroad are."""
+        was kept out, #161, or none was asked about and it is as in `_waits_unasked`): this
+        import was on it before a rebuild, or an earlier report of the portfolio that names it
+        so, in that currency, is. Not one that names it by its TASE number: a bank's rows say
+        nothing about where a broker's shares abroad are."""
         key = (ref.isin or "", ref.currency)
         if key not in self._staying:
             self._staying[key] = self._is_on(security, ref)
         return self._staying[key]
 
     def _is_on(self, security: Security, ref: SecurityRef) -> bool:
-        # Where no admin was asked, another currency is another listing.
-        if not ref.currency or not claims.asked_about(self.session, security.id, ref.currency):
+        if not ref.currency:
             return False
+        asked = claims.asked_about(self.session, security.id, ref.currency)
+        if not asked and not self._waits_unasked(security, ref):
+            return False  # another currency is another listing
         were_on = self.were_on or {}
         current = self.session.get(Import, self._importing) if self._importing else None
-        if current and self._had_rows(current, were_on.get(current.id, set()), security, ref):
+        before = were_on.get(current.id, set()) if current else set()
+        if current and self._had_rows(current, before, security, ref, held_too=asked):
             return True
         own = self._listing_before(security, ref)
         if own is not None and claims.imports_on(self.session, own.id, self.portfolio_id):
@@ -2692,8 +2696,10 @@ class ImportService:
             for imp in claims.imports_on(self.session, security.id, self.portfolio_id)
             if imp.id != self._importing
         ]
-        if current and current.id not in were_on:
-            # A rebuild reads a replaced report again: it goes where those that replaced it were.
+        listing = self._by_symbol(ref, True)
+        if current and (listing is None or all(s != listing.id for s, _ in before)):
+            # A rebuild reads a report again whose rows of this were replaced (it may have others
+            # left): they go where those that replaced them were.
             on = [i for i, rows in were_on.items() if any(s == security.id for s, _ in rows)]
             earlier += [
                 (imp, were_on[imp.id])
@@ -2704,21 +2710,42 @@ class ImportService:
                 )
             ]
         return any(
-            self._had_rows(imp, rows, security, ref)
+            self._had_rows(imp, rows, security, ref, held_too=asked)
             for imp, rows in earlier
             # A broker names its securities one way: no need to read another's files.
             if current is None or imp.institution is current.institution
         )
 
+    def _waits_unasked(self, security: Security, ref: SecurityRef) -> bool:
+        """Whether reports in a currency no admin was asked about may stay on the security, which
+        got another one without a question (an admin's own import, or a merge) after a report that
+        only assumes its currency, a dividend's, was there (#184). Only where the next report that
+        states the currency then asks an admin: not for an only holder whose own reports state
+        the stored one (it would block the import), or where the stored one is a pick by hand or
+        assumed (it would yield)."""
+        if security.currency == ref.currency:  # (the price unit differs: another listing)
+            return False
+        return self._others_hold(security) or (
+            self._report_stated(security) and not self._currency_backed(security)
+        )
+
     def _had_rows(
-        self, imp: Import, rows: set[claims.RowOn], security: Security, ref: SecurityRef
+        self,
+        imp: Import,
+        rows: set[claims.RowOn],
+        security: Security,
+        ref: SecurityRef,
+        *,
+        held_too: bool = True,
     ) -> bool:
         """Whether some of these rows of an import are the security's, in the reference's currency
         and named by its ISIN alone. The rows say it, not only the file: it may have two listings
         of the ISIN, and a later file may have taken over the rows of one. A holding has no
-        currency stored, but a later report replaces all of a day's. A file that can't be read:
+        currency stored, but a later report replaces all of a day's (`held_too`: whether one
+        counts; a parser fix may have changed what its file says). A file that can't be read:
         whether it was recorded as stating the currency."""
-        traded, held = (security.id, ref.currency) in rows, (security.id, None) in rows
+        traded = (security.id, ref.currency) in rows
+        held = held_too and (security.id, None) in rows
         if not (traded or held):
             return False
         result = self._read_before(imp)
