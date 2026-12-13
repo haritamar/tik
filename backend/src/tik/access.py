@@ -265,8 +265,17 @@ def unlink(session: Session, user: User) -> None:
     sign-in by itself."""
     if user.is_local:
         raise LocalUserError
-    user.oidc_issuer = user.oidc_sub = user.google_sub = None
-    user.session_version = User.session_version + 1  # in SQL, as "sign out on all devices"
+    # Every column, whatever this session loaded: a sign-in may have filled one in meanwhile.
+    session.execute(
+        update(User)
+        .where(User.id == user.id)
+        .values(
+            oidc_issuer=None,
+            oidc_sub=None,
+            google_sub=None,
+            session_version=User.session_version + 1,
+        )
+    )
     push.remove_devices_of(session, user.id)
 
 

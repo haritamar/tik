@@ -400,7 +400,7 @@ def _unlink_members(args: argparse.Namespace) -> int:
                 whom = "nobody" if email is None else f"nobody with the email {email}"
                 print(f"{whom} has signed in; nothing to unlink")
                 return 0 if email is None else 1
-            print("this unlinks the sign-in account of:")
+            print("this unlinks the sign-in account (at the provider shown) of:")
             for user in found:
                 print(f"  {user.email} ({user.oidc_issuer or GOOGLE_ISSUER})")
             print(
@@ -1596,7 +1596,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_members.add_argument("--portfolio", help="portfolio name (add, list, remove)")
     p_members.add_argument("--role", choices=[r.value for r in Role], default=None,
                            help="manage (import, change) or view (add)")  # fmt: skip
-    p_members.add_argument("--all", action="store_true", help="everyone who signed in (unlink)")
+    p_members.add_argument(
+        "--all", action="store_true", help="everyone who signed in, at any provider (unlink)"
+    )
     p_members.add_argument("-y", "--yes", action="store_true", help="don't ask first (unlink)")
     p_members.set_defaults(func=cmd_members)
 

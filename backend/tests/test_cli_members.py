@@ -202,6 +202,28 @@ def test_unlink_asks_then_clears_only_that_persons_account(
 
 
 @pytest.mark.usefixtures("portfolio")
+def test_unlink_clears_an_account_completed_while_it_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A row of the previous release gets the new columns when its person signs in."""
+    person("noa@example.com", google_sub="s1")
+
+    def sign_in_then_yes(_prompt: str) -> str:
+        db = open_database(get_settings())
+        with db.sessions.begin() as session:
+            access.sign_in_user(
+                session, issuer=GOOGLE_ISSUER, sub="s1", email="noa@example.com", name="Noa"
+            )
+        db.close()
+        assert accounts() == {"noa@example.com": (GOOGLE_ISSUER, "s1", "s1", 0)}
+        return "y"
+
+    monkeypatch.setattr("builtins.input", sign_in_then_yes)
+    assert run("unlink", "noa@example.com") == 0
+    assert accounts() == {"noa@example.com": (None, None, None, 1)}
+
+
+@pytest.mark.usefixtures("portfolio")
 def test_unlink_all_is_everyone_who_signed_in(capsys: pytest.CaptureFixture[str]) -> None:
     assert run("unlink", "--all", "--yes") == 0
     assert "nothing to unlink" in capsys.readouterr().out
