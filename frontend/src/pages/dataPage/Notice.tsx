@@ -19,6 +19,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ACCOUNT_PREFIXED: ReadonlySet<string> = new Set([
   "no_price",
   "no_rate",
+  "no_rate_before",
   "no_cpi",
   "no_security",
   "history_from",

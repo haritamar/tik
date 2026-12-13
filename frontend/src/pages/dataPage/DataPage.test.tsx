@@ -3566,6 +3566,30 @@ describe("what is missing from the figures", () => {
     },
   ];
 
+  it("says a rate found behind a missing price with no start day of its own", async () => {
+    state.missing = [
+      ...items.slice(0, 1),
+      {
+        account_id: 1,
+        fix: "rate",
+        restores_from: null,
+        note: {
+          code: "no_rate_before",
+          params: { account: "Bank A", date: "2024-06-01", currency: "USD" },
+          text: "x",
+        },
+      },
+    ];
+    renderPage();
+    const region = await screen.findByRole("region", { name: s.missing.title });
+    const rows = within(region).getAllByRole("listitem");
+    expect(rows[1]).toHaveTextContent(
+      "Bank A: There is also no USD exchange rate before 01/06/2024.",
+    );
+    expect(rows[1]).toHaveTextContent(s.missing.fix.rate);
+    expect(within(region).getAllByText(/history counts from/)).toHaveLength(1);
+  });
+
   it("names each cause with what would bring the days back", async () => {
     state.missing = items;
     renderPage();
@@ -3709,7 +3733,7 @@ describe("a fund's price history from Maya", () => {
       "the history of Bank A counts only from 21/03/2024. Adding the file brings it back from 01/01/2023.",
     );
     expect(card).toHaveTextContent(
-      "the history of Bank B counts only from 22/03/2024. The file is needed to bring back the days before that, but something else is missing there too.",
+      "the history of Bank B counts only from 22/03/2024. The file is needed to bring back the days before that, but it may not be enough: something else there may be missing too, or need your answer.",
     );
   });
 
