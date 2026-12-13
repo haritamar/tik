@@ -454,7 +454,7 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
                 _tag(session, demo, portfolio)
                 _import_fund_prices(session, settings, demo, portfolio_id)
                 check_lock()
-                check_ours()  # and it stays so until the swap commits
+                check_ours()  # and it isn't deleted until the swap commits
             swapping = True
             old = _swap(session, portfolio_id)
         except BaseException as error:  # Ctrl-C too: nothing half-built stays
