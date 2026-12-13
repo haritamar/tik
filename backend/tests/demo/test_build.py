@@ -1109,7 +1109,8 @@ def test_a_portfolio_copied_with_the_id_of_the_one_being_deleted_stays(
     db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch, kind: str, files: bool
 ) -> None:
     """It is copied between the first look at the first file and that file's deletion, so the first
-    is put back, and the second, looked at only after the copy, is never deleted."""
+    is put back, and the second, looked at only after the copy, is never deleted. Feedback about
+    the copied one keeps its link."""
     store, remove = raw_store(settings), LocalRawStore.delete
     keys = sorted(store.put(data, ".xls") for data in (b"first", b"second"))
     removed: list[str] = []
@@ -1125,6 +1126,11 @@ def test_a_portfolio_copied_with_the_id_of_the_one_being_deleted_stays(
         def deleting(self: LocalRawStore, key: str) -> None:
             if not removed:
                 copied_over(db, portfolio_id, keys if files else [], **COPIED[kind])
+                with db.sessions() as other:
+                    user_id, now = access.local_user(other).id, datetime.now(UTC)
+                    about = {"user_id": user_id, "portfolio_id": portfolio_id}
+                    other.add(Feedback(created_at=now, note="about the copied one", **about))
+                    other.commit()
             removed.append(key)
             remove(self, key)
 
@@ -1135,6 +1141,7 @@ def test_a_portfolio_copied_with_the_id_of_the_one_being_deleted_stays(
     with db.sessions() as session:
         assert session.scalars(select(Portfolio.name)).all() == ["copied"]
         assert sorted(session.scalars(select(Import.raw_path))) == (keys if files else [])
+        assert session.scalars(select(Feedback.portfolio_id)).all() == [portfolio_id]
 
 
 @pytest.mark.postgres
