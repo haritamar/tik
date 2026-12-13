@@ -97,10 +97,64 @@ async function overlaps(page: Page, chart: string): Promise<string[]> {
   });
 }
 
-for (const { path, chart } of [
+/** The values above or below the bars that run into a bar or into another value. */
+async function collisions(page: Page, chart: string): Promise<string[]> {
+  return page.locator(`${chart} [data-value]`).evaluateAll((spans, within) => {
+    const values = spans.map((s) => {
+      const box = s.getBoundingClientRect();
+      // The digits take about 10px in the middle of their line.
+      const middle = box.top + box.height / 2;
+      return {
+        text: s.textContent,
+        left: box.left,
+        right: box.right,
+        top: middle - 5,
+        bottom: middle + 5,
+      };
+    });
+    const bars = [...document.querySelectorAll(`${within} [data-bar]`)].map((b) => {
+      const { left, right, top, bottom } = b.getBoundingClientRect();
+      return { text: "a bar", left, right, top, bottom };
+    });
+    return values.flatMap((a, i) =>
+      [...values.slice(i + 1), ...bars]
+        .filter((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)
+        .map((b) => `${a.text} / ${b.text}`),
+    );
+  }, chart);
+}
+
+const CHARTS = [
   { path: "returns", chart: "[data-fb='annual-returns-chart']" },
   { path: "costs", chart: "[data-fb='costs-chart']" },
-])
+];
+
+for (const { path, chart } of CHARTS)
+  test.describe(`The ${path} by year on a wide screen`, () => {
+    test.describe.configure({ timeout: 120_000 });
+    test.use({ viewport: { width: 1200, height: 900 } });
+
+    test("few years show every value, and with many none runs into a bar", async ({ page }) => {
+      await ownUser(page, test.info().project.use.locale === "en-US" ? "en" : "he");
+      await page.addInitScript(() => {
+        window.localStorage.setItem("tik-portfolio", "demo");
+      });
+      const setYears = await withYears(page);
+      const bars = page.locator(`${chart} button:has([data-bar])`);
+      const values = page.locator(`${chart} [data-value]`);
+      for (const years of [3, 10, 17]) {
+        setYears(years);
+        await page.goto(`${origin(PORTS.demo)}/#/${path}`);
+        await page.reload();
+        await expect(bars).toHaveCount(years, { timeout: 60_000 });
+        await page.evaluate(() => document.fonts.ready);
+        await expect.poll(() => collisions(page, chart)).toEqual([]);
+        if (years === 3) await expect(values).toHaveCount(path === "returns" ? 6 : 3);
+      }
+    });
+  });
+
+for (const { path, chart } of CHARTS)
   test.describe(`The ${path} by year on a phone`, () => {
     // Every project reads the demo at once, as in demo.spec.ts.
     test.describe.configure({ timeout: 120_000 });

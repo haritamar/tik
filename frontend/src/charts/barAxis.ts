@@ -21,11 +21,14 @@ export interface BarAxis {
   scroll: { slot: number; edge: number } | null;
 }
 
-/** A text's width in pixels at a font size. */
-export type TextWidth = (text: string, fontSize: number) => number;
+/** A text's width in pixels at a font size (and weight, when it isn't the normal one). */
+export type TextWidth = (text: string, fontSize: number, fontWeight?: number) => number;
 
 export const LABEL_SIZE = 14;
 export const NOTE_SIZE = 12;
+export const VALUE_SIZE = 12;
+/** From the top of a value's line to just under its digits. */
+const VALUE_HEIGHT = 15;
 const GAP = 12;
 const MIN_GAP = 2;
 /** The narrowest group: its bars take about two thirds of it, so 10px. */
@@ -98,4 +101,51 @@ export function barAxis(width: number, years: readonly AxisYear[], textWidth: Te
     gap,
     scroll: scrolls ? { slot: MIN_SLOT, edge: EDGE } : null,
   };
+}
+
+/** A value written above or below its bar, in pixels from its group's left and the chart's top. */
+export interface ValueText {
+  center: number;
+  width: number;
+  top: number;
+}
+
+/** A bar, in pixels from its group's left and the chart's top. */
+export interface Bar {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Which of a group's values have room on one line: inside the group (`slot` pixels wide, `gap`
+ * from the next one), and clear of its bars and of the values before them, so the first series'
+ * value wins. The rest are left to the tooltip.
+ */
+export function valuesThatFit(
+  texts: readonly ValueText[],
+  bars: readonly Bar[],
+  slot: number,
+  gap: number,
+): boolean[] {
+  const beyond = (gap - CLEAR) / 2;
+  const kept: Bar[] = [];
+  return texts.map(({ center, width, top }) => {
+    const box = {
+      left: center - width / 2,
+      right: center + width / 2,
+      top,
+      bottom: top + VALUE_HEIGHT,
+    };
+    const touches = (other: Bar) =>
+      box.left < other.right + CLEAR / 2 &&
+      other.left < box.right + CLEAR / 2 &&
+      box.top < other.bottom &&
+      other.top < box.bottom;
+    const fits =
+      box.left >= -beyond && box.right <= slot + beyond && ![...bars, ...kept].some(touches);
+    if (fits) kept.push(box);
+    return fits;
+  });
 }

@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { type AxisYear, type BarAxis, barAxis, everyNth, groupAt, groupPitch } from "./barAxis";
+import {
+  type AxisYear,
+  type BarAxis,
+  barAxis,
+  everyNth,
+  groupAt,
+  groupPitch,
+  valuesThatFit,
+} from "./barAxis";
 
 // Half the font size a character: "2019" is 28px, "'19" 21px, "Inflation" (the note) 54px.
 const textWidth = (text: string, size: number) => text.length * size * 0.5;
@@ -141,5 +149,66 @@ describe("groupAt", () => {
   it("finds nothing with no groups or no width", () => {
     expect(groupAt(5, 100, 0, axis)).toBeNull();
     expect(groupAt(5, 0, 3, axis)).toBeNull();
+  });
+});
+
+describe("valuesThatFit", () => {
+  // Two bars of 32% each in a group `slot` wide, as on Returns; each value 17px over its bar.
+  const fit = (slot: number, width: number, first: number, second: number) => {
+    const bars = [first, second].map((top, i) => ({
+      left: (0.18 + 0.36 * i) * slot,
+      right: (0.5 + 0.36 * i) * slot,
+      top,
+      bottom: 200,
+    }));
+    const texts = bars.map((b) => ({ center: (b.left + b.right) / 2, width, top: b.top - 17 }));
+    return valuesThatFit(texts, bars, slot, 12);
+  };
+
+  it("keeps both values while each has room, whatever the bars' heights", () => {
+    expect(fit(120, 36, 100, 100)).toEqual([true, true]);
+    expect(fit(120, 36, 100, 50)).toEqual([true, true]);
+    expect(fit(120, 36, 50, 100)).toEqual([true, true]);
+  });
+
+  it("keeps two values side by side down to 2px between them", () => {
+    // 10 years at 1200px: the values' middles are 36px apart.
+    expect(fit(100, 34, 100, 100)).toEqual([true, true]);
+    expect(fit(100, 35, 100, 100)).toEqual([true, false]);
+  });
+
+  it("drops a value that would start on a taller bar beside it", () => {
+    expect(fit(54, 34, 50, 100)).toEqual([true, false]);
+    expect(fit(54, 34, 100, 50)).toEqual([false, true]);
+  });
+
+  it("keeps the first of two values that would touch, and both when one is well above", () => {
+    expect(fit(54, 34, 100, 100)).toEqual([true, false]);
+    const texts = [
+      { center: 20, width: 34, top: 20 },
+      { center: 38, width: 34, top: 60 },
+    ];
+    expect(valuesThatFit(texts, [], 54, 12)).toEqual([true, true]);
+  });
+
+  it("keeps a value over its bar and one under a falling bar beside it", () => {
+    const bars = [
+      { left: 10, right: 27, top: 60, bottom: 100 },
+      { left: 29, right: 46, top: 100, bottom: 150 },
+    ];
+    const texts = [
+      { center: 18.5, width: 34, top: 43 },
+      { center: 37.5, width: 34, top: 153 },
+    ];
+    expect(valuesThatFit(texts, bars, 54, 12)).toEqual([true, true]);
+  });
+
+  it("drops a value wider than its group, which would reach the next one's", () => {
+    const total = (width: number) =>
+      valuesThatFit([{ center: 27, width, top: 10 }], [], 54, 12).at(0);
+    expect(total(62)).toBe(true);
+    expect(total(63)).toBe(false);
+    // With a narrow gap, less than the group's own width.
+    expect(valuesThatFit([{ center: 27, width: 54, top: 10 }], [], 54, 2)).toEqual([false]);
   });
 });

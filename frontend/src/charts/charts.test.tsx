@@ -370,6 +370,40 @@ describe("BarChart", () => {
       expect(screen.getByRole("status")).toHaveTextContent("2026 to 15/11");
     });
 
+    describe("on a wide screen", () => {
+      beforeEach(() => {
+        vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+          new DOMRect(0, 0, 1100, 280),
+        );
+      });
+
+      it("shows every value with few years", () => {
+        render(<BarChart series={series} groups={many(5)} dir="ltr" />);
+        expect(screen.getAllByText("+10%")).toHaveLength(5);
+        expect(screen.getAllByText("+5%")).toHaveLength(5);
+      });
+
+      it("leaves a value that would run into the taller bar beside it to the tooltip", () => {
+        // 17 years: 53px each, where a bar takes 17px and "+10%" about 29px.
+        render(<BarChart series={series} groups={many(17)} dir="ltr" />);
+        expect(screen.getByText("2026 to 15/11")).toBeInTheDocument();
+        expect(screen.getAllByText("+10%")).toHaveLength(17);
+        expect(screen.queryByText("+5%")).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: /^2025, / }));
+        expect(screen.getByRole("status")).toHaveTextContent("+5%");
+      });
+
+      it("leaves a total too wide for one line in its group to the tooltip", () => {
+        const groups = many(17).map((g, i) => ({
+          ...g,
+          total: i === 3 ? "at least ₪ 2,924" : "₪ 2,924",
+        }));
+        render(<BarChart series={series} groups={groups} stacked totalLabel="Total" dir="ltr" />);
+        expect(screen.getAllByText("₪ 2,924")).toHaveLength(16);
+        expect(screen.queryByText("at least ₪ 2,924")).not.toBeInTheDocument();
+      });
+    });
+
     describe("drag to zoom", () => {
       function setup(n = 17) {
         const onZoom = vi.fn();
