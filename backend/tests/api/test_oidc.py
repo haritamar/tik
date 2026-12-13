@@ -15,6 +15,7 @@ from email.message import Message
 from io import BytesIO
 from typing import Any
 from urllib.parse import parse_qs, urlparse
+from urllib.response import addinfourl
 
 import jwt
 import pytest
@@ -408,7 +409,7 @@ def test_the_name_is_short() -> None:
         get_auth_config({**OIDC, "TIK_OIDC_NAME": "x" * 41})
 
 
-# --- the requests themselves (no network: `_open` is replaced) ---------------------------------
+# --- the requests themselves (no network: `_open`, or what it opens with, is replaced) ---------
 
 
 class Answer(BytesIO):
@@ -454,6 +455,37 @@ def test_a_redirect_never_leaves_https() -> None:
     for url in ("http://id.example/keys", "ftp://id.example/keys"):
         with pytest.raises(urllib.error.URLError):
             handler.redirect_request(*ask, url)
+
+
+def test_the_requests_stay_on_https(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real `_open`, so its opener is built with the redirect rule. Only the two handlers that
+    would connect are replaced."""
+    sent: list[str] = []
+    target = ""
+
+    def answer(_handler: object, request: urllib.request.Request) -> addinfourl:
+        sent.append(request.full_url)
+        headers = Message()
+        if len(sent) == 1:
+            headers["Location"] = target
+        response = addinfourl(
+            BytesIO(b"{}"), headers, request.full_url, 302 if len(sent) == 1 else 200
+        )
+        response.msg = ""  # urllib's own handlers set it
+        return response
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", answer)
+    monkeypatch.setattr(urllib.request.HTTPHandler, "http_open", answer)
+
+    target = "https://other.example/keys"
+    assert oidc.get_json("https://id.example/keys")[0] == {}
+    assert sent == ["https://id.example/keys", target]
+
+    sent.clear()
+    target = "http://id.example/keys"
+    with pytest.raises(oidc.SignInError):
+        oidc.get_json("https://id.example/keys")
+    assert sent == ["https://id.example/keys"]
 
 
 @pytest.mark.parametrize("body", [[], "x", None, {}, {"id_token": 1}])
