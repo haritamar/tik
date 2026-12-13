@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import Connection, Table, delete, func, select, update
+from sqlalchemy.orm import Session, sessionmaker
 
 from tests.demo.test_build import bank_only
 from tests.fake_storage import FakeBucket, FakeObjects
@@ -1059,10 +1060,44 @@ def test_a_demo_that_cannot_be_deleted_stops_the_copy(
         assert main(copy_args(source)) == 1
     out = capsys.readouterr().out
     assert "couldn't be deleted" in out and "nothing was copied" in out
+    assert "The demo is hidden now" in out
+    assert "running the copy again finishes the deletion" in out
+    assert "`tik demo build` makes a new demo" in out
     assert "BUCKETSECRET" not in out
+    assert [is_demo for _, is_demo in target_portfolios()] == [False]  # there, but hidden
     assert main(copy_args(source)) == 0  # the retry finishes the deletion
     assert target_counts() == source_counts(source)
     assert raw_bucket.names("raw/") == sorted(f"raw/{p.name}" for p in source.raw.iterdir())
+
+
+@postgres
+@pytest.mark.parametrize(
+    ("answers", "said"),
+    [(True, "The demo is still there: run the copy again"), (False, "The demo may be hidden now")],
+)
+def test_a_demo_not_known_to_be_hidden_is_not_called_hidden(
+    source: Source,
+    raw_bucket: FakeBucket,
+    monkeypatch: pytest.MonkeyPatch,
+    answers: bool,
+    said: str,
+) -> None:
+    """The deletion failed before it hid the demo; then the database answers, or doesn't."""
+    settings = get_settings()
+    with_demo(settings, monkeypatch)
+    before = target_counts()
+
+    def lost(sessions: sessionmaker[Session], _settings: Settings) -> int:
+        if not answers:
+            monkeypatch.setattr(sessions.kw["bind"], "connect", lambda: 1 / 0)
+        raise RuntimeError("DBSECRET")
+
+    monkeypatch.setattr(copy_db, "delete_demo", lost)
+    with pytest.raises(CopyDbError) as failed:
+        run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert said in str(failed.value) and "is hidden now" not in str(failed.value)
+    assert "DBSECRET" not in str(failed.value)
+    assert target_counts() == before
 
 
 @postgres
