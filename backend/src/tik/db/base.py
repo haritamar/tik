@@ -23,8 +23,8 @@ class Base(DeclarativeBase):
 
 # Tables the code no longer uses, left in the database until a later release drops them: the
 # previous release still uses them, and a rollback must work (AGENTS.md, "Migrations"). `alembic
-# check` and autogenerate ignore them.
-RETIRED_TABLES = frozenset({"valuation_cache"})  # dropped by #17
+# check` and autogenerate ignore them. None at the moment.
+RETIRED_TABLES: frozenset[str] = frozenset()
 
 
 def str_enum(enum_cls: type[StrEnum], name: str) -> Enum:

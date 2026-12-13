@@ -442,12 +442,7 @@ def test_owner_to_portfolio_rename_keeps_every_row() -> None:
         names = conn.execute(
             text("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
         ).all()
-        # (the valuation cache's scope value "owner" is stored data, not a name)
-        leftovers = [
-            name
-            for name, sql in names
-            if "owner" in name or (name != "valuation_cache" and "owner" in (sql or ""))
-        ]
+        leftovers = [name for name, sql in names if "owner" in name or "owner" in (sql or "")]
         assert leftovers == []
         index_names = {n for n, _ in names}
         assert {
@@ -1096,6 +1091,43 @@ def test_job_heartbeat_migration() -> None:
     command.downgrade(cfg, "b8c4d1e7f52a")
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM jobs")).scalar_one() == 2
+    engine.dispose()
+    command.upgrade(cfg, "head")
+
+
+def test_drop_valuation_cache_migration() -> None:
+    """The table goes even if it holds a row, and the downgrade creates it again as it was."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    engine = make_engine(settings.db_url)
+
+    def shape() -> list[object]:
+        found = inspect(engine)
+        return [
+            [(c["name"], str(c["type"]), c["nullable"]) for c in found.get_columns(table)],
+            found.get_pk_constraint(table),
+            [(c["name"], c["sqltext"]) for c in found.get_check_constraints(table)],
+        ]
+
+    table = "valuation_cache"
+    insert = text(
+        "INSERT INTO valuation_cache (scope_kind, scope_id, date, currency, value,"
+        " net_contributions) VALUES ('security', 1, '2025-01-01', 'ILS', '1', '1')"
+    )
+    command.upgrade(cfg, "c3f8a1d6e920")
+    before = shape()
+    with engine.begin() as conn:
+        conn.execute(insert)
+    command.upgrade(cfg, "e7a2c5d90b34")
+    assert not inspect(engine).has_table(table)
+    command.downgrade(cfg, "c3f8a1d6e920")
+    assert shape() == before
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT count(*) FROM valuation_cache")).scalar_one() == 0
+        conn.execute(insert)
+        with pytest.raises(IntegrityError):  # the CHECK on the scope is back too
+            conn.execute(text("UPDATE valuation_cache SET scope_kind = 'other'"))
+        conn.rollback()
     engine.dispose()
     command.upgrade(cfg, "head")
 
