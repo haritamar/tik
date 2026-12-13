@@ -132,6 +132,14 @@ class ReplacedError(ImportError_):
     """A refresh whose earlier import a newer one replaced while it was staged."""
 
 
+class SecurityTwiceError(ImportError_):
+    """A holdings report has two rows of one security: `note` says which."""
+
+    def __init__(self, note: Note) -> None:
+        super().__init__(note)
+        self.note = note
+
+
 class PreviewChangedError(ImportError_):
     """It would change a security for every holder, which the preview that was approved didn't
     say."""
@@ -1185,7 +1193,6 @@ class ImportService:
                 )
             return preview
         self._security_notes(preview, result)
-        preview.conflicts += self._twice_notes(result)
         account = self.session.get(Account, imp.account_id)
         if result.opened and account and account.opened_at not in (None, result.opened):
             preview.warnings.append(
@@ -1346,6 +1353,7 @@ class ImportService:
     def _snapshot_preview(self, preview: Preview, imp: Import, result: ParseResult) -> None:
         """What committing the report's holdings and cash on its date replaces. Holdings or cash
         equal to what is stored for that day replace nothing (the same report saved again)."""
+        preview.conflicts += self._twice_notes(imp, result, preview)
         held = self.session.scalars(
             select(HoldingsSnapshot).where(
                 HoldingsSnapshot.account_id == imp.account_id,
@@ -1702,41 +1710,60 @@ class ImportService:
                     self._for_all_note(security, "kind", SecurityKind.BOND.value)
                 )
 
-    def _twice_notes(self, result: ParseResult) -> list[Note]:
+    def _twice_notes(self, imp: Import, result: ParseResult, preview: Preview) -> list[Note]:
         """The securities the report's holdings have on more than one row (#163). A day holds one
         row per security, and no layout is known to mean rows to add up, so the file can't be
-        saved. `_write_snapshot` refuses what this can't foresee."""
-        out: dict[str, Note] = {}
-        rows = [(h.security, self._identity(h.security)) for h in result.holdings]
-        for i, (ref, identity) in enumerate(rows):
-            for before, same in rows[:i]:
-                if ref.key.isdigit() and before.key.isdigit():
-                    twice = ref.key == before.key  # a TASE number names one, whatever the currency
-                else:  # another currency or price unit of an ISIN or a symbol is another listing
-                    twice = (
-                        identity == same
-                        and ref.price_unit is before.price_unit
-                        and len({ref.currency, before.currency} - {None}) <= 1
-                    )
-                if twice:
-                    security = self._find_security(before)
-                    name = security.name if security else before.name or before.key
-                    out.setdefault(before.key, _twice_note(name, security.id if security else None))
-                    break
-        return list(out.values())
+        saved. A TASE number on two rows is one security whatever else they say. Rows that share
+        another name may be one or several listings, and what saving makes of them depends on
+        what is stored and on the rows before them: so they are written, and taken back."""
+        rows = Counter(h.security.key for h in result.holdings if h.security.key.isdigit())
+        out = []
+        for ref in {h.security.key: h.security for h in result.holdings}.values():
+            if rows[ref.key] > 1:
+                security = self._find_security(ref)
+                name = security.name if security else ref.name or ref.key
+                out.append(_twice_note(name, security.id if security else None))
+        if out or not self._share_a_name([h.security for h in result.holdings]):
+            return out
+        d = preview.diff
+        written = [*d.changed, *d.refreshed, *d.unchanged] if d else []
+        held, backed = dict(self._held), dict(self._backed)
+        holders = self.holders and {k: set(v) for k, v in self.holders.items()}
+        trial = self.session.begin_nested()
+        try:  # as `_commit` does
+            claims.forget_import(self.session, imp.id)
+            self._settle_currencies(result, imp.id)
+            for new in [*(n for _, n in written), *(d.added if d else [])]:
+                self._security_id(new.item.security, imp.id)
+            self._write_snapshot(imp, result)
+        except SecurityTwiceError as e:
+            return [e.note]
+        except ImportError_:  # something else stops it, which saving says as before
+            return []
+        finally:
+            trial.rollback()
+            self.session.expire_all()  # also what the trial's bulk updates changed
+            self._held, self._backed, self.holders = held, backed, holders
+        return []
 
-    def _identity(self, ref: SecurityRef) -> tuple[str, object]:
-        """What tells apart the securities that the file's rows are saved to: the ISIN the security
-        has once the file is saved, else its id, or the report's key for a new one."""
-        security = self._find_security(ref)
-        if security is None:
-            free = ref.isin and self._isin_free(ref.isin)
-            return ("isin", ref.isin) if free else ("key", ref.key)
-        isin = security.isin
-        for p in self._proposals(security, ref):
-            if p.field is ClaimField.ISIN and not self._waits(security, p):
-                isin = p.value
-        return ("isin", isin) if isin else ("id", security.id)
+    def _share_a_name(self, refs: list[SecurityRef]) -> bool:
+        """Whether two of them, not both by TASE number, could name one security: by the same
+        symbol or ISIN, or because the same one is stored."""
+        if all(ref.key.isdigit() for ref in refs):
+            return False
+        seen: set[tuple[str, object]] = set()
+        for ref in refs:
+            names: set[tuple[str, object]] = {
+                ("symbol", ref.symbol or ref.key),
+                ("isin", ref.isin or ref.key),
+            }
+            security = self._find_security(ref)
+            if security is not None:
+                names |= {("id", security.id), ("isin", security.isin or ref.key)}
+            if names & seen:
+                return True
+            seen |= names
+        return False
 
     def _fact_note(
         self, security: Security, ref: SecurityRef, p: Proposal, preview: Preview
@@ -2181,7 +2208,7 @@ class ImportService:
                 )
             ):
                 security = self.session.get_one(Security, security_id)
-                raise ImportError_(_twice_note(security.name, security_id))
+                raise SecurityTwiceError(_twice_note(security.name, security_id))
             self.session.add(
                 HoldingsSnapshot(
                     account_id=imp.account_id,

@@ -483,7 +483,7 @@ def test_a_holdings_report_with_a_security_twice_is_refused_in_plain_words(
         service.commit(imp_id)
     desk.session.rollback()
     # What the preview doesn't foresee, saving refuses itself, never with a database error.
-    monkeypatch.setattr(service, "_twice_notes", lambda result: [])
+    monkeypatch.setattr(service, "_twice_notes", lambda *args: [])
     with pytest.raises(ImportError_, match=r"^(Fund|Fund abroad|BTC): .* more than one row"):
         service.commit(imp_id)
     desk.session.rollback()
@@ -515,6 +515,65 @@ def test_two_securities_of_one_isin_are_not_one_twice(
     assert desk.load(desk.first, *rows, day=LAST).conflicts == []
     stored = desk.session.scalars(select(HoldingsSnapshot).where(HoldingsSnapshot.as_of == LAST))
     assert len({h.security_id for h in stored}) == 2
+
+
+SWDA, EUNL, IWDA = (
+    replace(BY_ISIN, currency=currency, symbol=symbol, name=symbol)
+    for currency, symbol in (("USD", "SWDA"), ("EUR", "EUNL"), ("EUR", "IWDA"))
+)
+
+
+@pytest.mark.parametrize("dollars", ["same file", "stored", "others hold"])
+def test_listings_of_one_isin_in_one_currency_are_told_apart_by_their_symbols(
+    desk: Desk, dollars: str
+) -> None:
+    """Another listing has the ISIN, so each of these is its own security."""
+    if dollars != "same file":
+        desk.load(desk.first if dollars == "stored" else desk.second, SWDA)
+    rows = [SWDA, EUNL, IWDA] if dollars == "same file" else [EUNL, IWDA]
+    facts = desk.facts()
+    service, imp_id = desk.stage(desk.first, *rows, day=LAST)
+    assert service.preview(imp_id).conflicts == [] and desk.facts() == facts
+    service.commit(imp_id)
+    stored = desk.session.scalars(select(HoldingsSnapshot).where(HoldingsSnapshot.as_of == LAST))
+    assert len({h.security_id for h in stored}) == len(rows)
+    desk.session.commit()
+    rebuild(desk.session, desk.settings)
+
+
+@pytest.mark.parametrize("rows", [(EUNL, IWDA), (EUNL, IWDA, SWDA)])
+def test_listings_that_all_get_the_isin_are_one_twice(
+    desk: Desk, rows: tuple[SecurityRef, ...]
+) -> None:
+    """Nothing tells tik that the second one isn't the security that has the ISIN."""
+    service, imp_id = desk.stage(desk.first, *rows)
+    facts = desk.facts()
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["security_twice"]
+    assert desk.facts() == facts
+
+
+def test_a_replaced_currency_beside_the_accepted_one_is_one_twice(desk: Desk) -> None:
+    """A report in the currency an admin replaced still means the same security."""
+    desk.load(desk.first, BOTH)
+    desk.load(desk.second, replace(BOTH, currency="USD"))
+    desk.answer()
+    facts, asked = desk.facts(), desk.open()
+    service, imp_id = desk.stage(desk.first, SWDA, BY_ISIN, day=LAST)
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["security_twice"]
+    assert (desk.facts(), desk.open()) == (facts, asked)
+
+
+def test_the_preview_leaves_nothing_of_what_it_tries(desk: Desk) -> None:
+    """Also where the rows would merge two stored securities."""
+    two_stored(desk)
+    service, imp_id = desk.stage(desk.first, BY_ISIN, BOTH, day=LAST)
+    desk.session.commit()
+    before = desk.facts()
+    held = desk.held(desk.first)
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["security_twice"]
+    assert (desk.facts(), desk.held(desk.first)) == (before, held)
+    desk.session.rollback()
+    assert (desk.facts(), desk.held(desk.first)) == (before, held)
 
 
 @pytest.mark.parametrize("flip", [False, True])
