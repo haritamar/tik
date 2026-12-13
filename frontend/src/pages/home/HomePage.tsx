@@ -27,6 +27,7 @@ import { PortfolioGate } from "../Page";
 import { scopeRows } from "../returns/shape";
 import { Breakdown, ClassDonut } from "./Breakdown";
 import { heldAccounts, marginLoans } from "./rows";
+import { StagedNotice } from "./StagedNotice";
 import { WealthCard } from "./WealthCard";
 
 const LINK_STYLE = { minHeight: 32, display: "inline-flex", alignItems: "center" } as const;
@@ -362,6 +363,7 @@ export function HomePage() {
         <h1>{t("nav.home")}</h1>
       </VisuallyHidden>
       <PortfolioGate>
+        <StagedNotice />
         <HomeContent />
       </PortfolioGate>
     </Stack>
