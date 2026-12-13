@@ -606,7 +606,9 @@ def resume_local(db: Database, settings: Settings) -> threading.Thread | None:
     """At the start of an app that reads the files itself: the files a worker of an earlier process
     held go back to the queue, and a worker (a thread) starts if there is anything to do. Locally
     none survives, so all of them; on a server another process may hold some (the sweep's), so
-    only those held too long. None when there is nothing to do (or the database is read-only)."""
+    only those held too long (and those of a worker known to be lost, `tik.api.heartbeat`, which
+    also starts a worker once another instance's is over). None when there is nothing to do (or
+    the database is read-only)."""
     if db.read_only or not tasks_in_process():
         return None
     with db.sessions() as session:

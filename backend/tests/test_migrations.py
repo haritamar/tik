@@ -1076,6 +1076,30 @@ def test_kind_claims_migration() -> None:
     command.upgrade(cfg, "head")
 
 
+def test_job_heartbeat_migration() -> None:
+    """Jobs from before have no heartbeat (the clock judges them), and the previous release, which
+    doesn't name the column, still adds one."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "b8c4d1e7f52a")
+    engine = make_engine(settings.db_url)
+    insert = text(
+        "INSERT INTO jobs (kind, status, created_at)"
+        " VALUES ('import_queue', 'running', '2026-12-13 10:00:00')"
+    )
+    with engine.begin() as conn:
+        conn.execute(insert)
+    command.upgrade(cfg, "c3f8a1d6e920")
+    with engine.begin() as conn:
+        conn.execute(insert)
+        assert conn.execute(text("SELECT heartbeat_at FROM jobs")).scalars().all() == [None, None]
+    command.downgrade(cfg, "b8c4d1e7f52a")
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM jobs")).scalar_one() == 2
+    engine.dispose()
+    command.upgrade(cfg, "head")
+
+
 def test_demo_portfolio_migration() -> None:
     """Portfolios from before the flag are nobody's demo and stay open; one demo at most after it;
     the previous release, which doesn't name the columns, still adds a portfolio."""

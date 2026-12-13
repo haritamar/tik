@@ -98,11 +98,22 @@ def requeue_stale(
     on its own (nothing left) or stops between files (`tik.api.import_queue.stop_threads`) holds
     none, so such a restart costs a file nothing. The count put back."""
     now = now or datetime.now(UTC)
+    count = requeue_held(session, None if everything else now - PROCESSING_TIMEOUT)
+    session.commit()
+    return count
+
+
+def requeue_held(session: Session, before: datetime | None = None) -> int:
+    """`requeue_stale` in the caller's transaction (not committed): the files taken before then,
+    or every one. The caller knows that no worker that lives holds them. One whose row is locked is
+    left for the next look (Postgres): its worker lives after all, or its connection hasn't been
+    dropped yet, and waiting for it here would hold up every job."""
     held = select(Import.id, Import.processing_since, Import.summary_json).where(
         Import.status == ImportStatus.PROCESSING
     )
-    if not everything:
-        held = held.where(Import.processing_since < now - PROCESSING_TIMEOUT)
+    if before is not None:
+        held = held.where(Import.processing_since < before)
+    held = held.with_for_update(skip_locked=True)
     count = 0
     for import_id, since, summary in session.execute(held).all():
         attempts = int((summary or {}).get(ATTEMPTS, 0)) + 1
@@ -122,7 +133,6 @@ def requeue_stale(
             .execution_options(synchronize_session="fetch")
         )
         count += int(done.rowcount)  # type: ignore[attr-defined]
-    session.commit()
     return count
 
 
