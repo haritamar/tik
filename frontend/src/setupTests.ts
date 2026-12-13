@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 
 // Request and Response are Node's, which builds and reads a multipart body with the global File
@@ -18,6 +18,12 @@ for (const [name, value] of Object.entries({
 })) {
   Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 }
+
+// `findBy...` and `waitFor` wait this long, not their default of one second: a file's first visit to
+// a page loads its code (`lazy` in App.tsx), which takes longer on a busy machine. They return as
+// soon as the element is there, so only a failing test is slower. Keep it well below `testTimeout`
+// (vite.config.ts): then the failure names the element that is missing.
+configure({ asyncUtilTimeout: 5000 });
 
 // jsdom has neither: Mantine needs them. `phoneWidth` switches the phone media query,
 // `standalone` the installed app's.
