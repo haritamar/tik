@@ -625,7 +625,7 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
 
 
 def cmd_demo_build(args: argparse.Namespace) -> int:
-    from tik.demo.build import DemoBusyError, build_demo
+    from tik.demo.build import DemoBusyError, DemoLockLostError, build_demo
     from tik.reconcile.freshness import local_today
 
     db = _writable_database("build the demo")
@@ -639,6 +639,9 @@ def cmd_demo_build(args: argparse.Namespace) -> int:
         built = build_demo(db.sessions, get_settings(), local_today())
     except DemoBusyError:
         print("another build of the demo is at work; nothing to do")
+        return 1
+    except DemoLockLostError as e:
+        print(f"{e}. Run the command again")
         return 1
     finally:
         db.close()

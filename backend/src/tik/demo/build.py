@@ -9,13 +9,15 @@ portfolio is read or changed. See docs/plan/20-demo-portfolio.md.
 from __future__ import annotations
 
 import fcntl
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from pathlib import Path
 
 from sqlalchemy import delete, select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from tik.config import Settings
@@ -68,6 +70,17 @@ class DemoError(RuntimeError):
 
 class DemoBusyError(RuntimeError):
     """Another build is at work."""
+
+
+class DemoLockLostError(RuntimeError):
+    """The database closed the connection that keeps other builds out, before the new demo was in
+    place."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "the database closed the connection that keeps other builds of the demo out, so this "
+            "one stopped without replacing the demo"
+        )
 
 
 @dataclass(frozen=True)
@@ -168,12 +181,19 @@ def _stored_prices(session: Session, holding: Holding) -> PriceTable:
 # --- importing -----------------------------------------------------------------------------------
 
 
-def _import_files(session: Session, service: ImportService, demo: Demo) -> dict[str, int]:
+def _import_files(
+    session: Session, service: ImportService, demo: Demo, check_lock: Callable[[], None]
+) -> dict[str, int]:
     """Import every file into its account, as a user who accepts each preview; returns each
     account's id by its key. Nothing may need a choice the demo doesn't make."""
     accounts = {a.key: a for a in demo.accounts}
     ids: dict[str, int] = {}
     for file in demo.files:
+        check_lock()
+        key = sha256_hex(file.data) + Path(file.name).suffix.lower()
+        note = note_raw_file(service.portfolio_id, key)
+        session.add(note)  # the file is stored before its import is committed, as below
+        session.commit()
         imp = service.stage(ReportFile(file.name, file.data))
         if file.account not in ids:
             account = accounts[file.account]
@@ -183,6 +203,7 @@ def _import_files(session: Session, service: ImportService, demo: Demo) -> dict[
         if blockers := service.preview(imp.id).blockers:
             raise DemoError(f"{file.name}: {'; '.join(blockers)}")
         service.commit(imp.id, backup=False)
+        session.delete(note)  # the import's own row names the file now
         session.commit()
     return ids
 
@@ -270,23 +291,39 @@ def _check(session: Session, ids: dict[str, int]) -> None:
 
 
 @contextmanager
-def _only_build(sessions: sessionmaker[Session], settings: Settings) -> Iterator[None]:
+def _only_build(
+    sessions: sessionmaker[Session], settings: Settings
+) -> Iterator[Callable[[], None]]:
     """Hold the one place a build may have, until it ends or its process does: an advisory lock on
-    Postgres (a transaction's own, so it works through a pooler), a locked file locally."""
-    with sessions() as session:
+    Postgres (a transaction's own, so it works through a pooler), a locked file locally. Yields a
+    check that raises DemoLockLostError once the lock is gone, as it is when the database closes
+    the connection that holds it."""
+    session = sessions()
+    try:
         if session.get_bind().dialect.name == "postgresql":
             got = session.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": LOCK_KEY})
             if not got:
                 raise DemoBusyError
-            yield
+
+            def check_lock() -> None:
+                try:  # the lock lasts as long as this transaction, and that as its connection
+                    session.execute(text("SELECT 1"))
+                except DBAPIError as error:
+                    raise DemoLockLostError from error
+
+            yield check_lock
             return
+    finally:
+        # A connection that is gone has released the lock: nothing for a finished build to fail on.
+        with suppress(DBAPIError):
+            session.close()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     with (settings.data_dir / LOCK_FILE).open("w") as file:
         try:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise DemoBusyError from None
-        yield
+        yield lambda: None  # held as long as the file is open
 
 
 def _delete_leftovers(session: Session, settings: Settings) -> None:
@@ -317,8 +354,8 @@ def _swap(session: Session, portfolio_id: int) -> list[int]:
 
 def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date) -> Built:
     """Build the demo as of `today` and put it in place of the one there is. Raises DemoBusyError
-    when another build is at work."""
-    with _only_build(sessions, settings), sessions() as session:
+    when another build is at work, DemoLockLostError when one could have started meanwhile."""
+    with _only_build(sessions, settings) as check_lock, sessions() as session:
         _delete_leftovers(session, settings)
         book = StoredBook(session, first_month(today))
         demo = generate(today, book)
@@ -328,15 +365,19 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
         portfolio_id = portfolio.id
         try:
             service = ImportService(session, settings, portfolio_id, today)
-            ids = _import_files(session, service, demo)
+            ids = _import_files(session, service, demo, check_lock)
             _answer(session, settings, demo, portfolio_id, ids, today)
             _check(session, ids)
             _import_fund_prices(session, settings, demo, portfolio_id)
+            check_lock()
             old = _swap(session, portfolio_id)
-        except BaseException:  # Ctrl-C too: nothing half-built stays
+        except BaseException as error:  # Ctrl-C too: nothing half-built stays
             session.rollback()
-            session.refresh(portfolio)
-            if not portfolio.is_demo:  # else it stopped just after the swap: this is the demo
+            ours = session.get(Portfolio, portfolio_id, populate_existing=True)
+            if ours is None and isinstance(error, Exception):
+                # Only a build that started once the lock was lost deletes another's portfolio.
+                raise DemoLockLostError from error
+            if ours is not None and not ours.is_demo:  # else it is in place: this is the demo
                 delete_portfolio(session, settings, portfolio_id)
             raise
         for replaced in old:

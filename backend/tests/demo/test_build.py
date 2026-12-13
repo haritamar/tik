@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -52,11 +52,12 @@ from tik.db.models import (
 )
 from tik.db.session import Database, open_database
 from tik.demo import build
-from tik.demo.build import DemoBusyError, DemoError, StoredBook, build_demo
+from tik.demo.build import DemoBusyError, DemoError, DemoLockLostError, StoredBook, build_demo
 from tik.demo.catalog import BTC, ETH, FUND, HOLDINGS, SP500, VT, WORLD
 from tik.demo.delete import KEPT, NotADemoError, _rows_of, delete_portfolio
 from tik.demo.generate import generate
 from tik.demo.ledger import Book, Demo, Standins
+from tik.importers.base import ReportFile
 from tik.ingest.raw_store import LocalRawStore, raw_store
 from tik.ingest.rebuild import preflight
 from tik.ingest.staging import ImportService
@@ -426,6 +427,143 @@ def test_one_build_at_a_time(
         assert main(["demo", "build"]) == 1
         assert "rebuilding" in capsys.readouterr().out
     build_demo(db.sessions, settings, TODAY)
+
+
+@pytest.mark.parametrize("killed", [False, True], ids=["stopped", "killed"])
+def test_a_build_stopped_during_an_import_leaves_no_raw_file(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch, killed: bool
+) -> None:
+    """Between storing a file and committing its import. A killed process deletes nothing itself:
+    the next build does, and its own files are others (another day's)."""
+    store, stage, stored = raw_store(settings), ImportService.stage, set[str]()
+
+    def stopped(self: ImportService, file: ReportFile) -> Import:
+        imp = stage(self, file)
+        if imp.report_kind is ReportKind.HOLDINGS:  # after other files went in
+            stored.update(store.list())
+            assert imp.raw_path in stored
+            raise KeyboardInterrupt
+        return imp
+
+    with monkeypatch.context() as m:
+        m.setattr(ImportService, "stage", stopped)
+        if killed:
+            m.setattr(build, "delete_portfolio", lambda *args: None)
+        with pytest.raises(KeyboardInterrupt):
+            build_demo(db.sessions, settings, TODAY - timedelta(days=40))
+    assert len(stored) > 1
+    if killed:
+        assert set(store.list()) == stored
+        build_demo(db.sessions, settings, TODAY)
+        with db.sessions() as session:
+            imports = set(session.scalars(select(Import.raw_path)))
+            assert None not in imports
+            assert not set(session.scalars(select(Import.status))) - {ImportStatus.COMMITTED}
+            files = {f"{sha}.csv" for sha in session.scalars(select(PriceFile.sha256))}
+        assert set(store.list()) == imports | files
+    else:
+        assert store.list() == []
+
+
+def end_lock_connection(db: Database) -> None:
+    """Close the connection that holds the build's lock, as a host closes an idle one."""
+    with db.sessions() as session:
+        ended = session.scalars(
+            text(
+                "SELECT pg_terminate_backend(pid, 5000) FROM pg_locks WHERE locktype = 'advisory'"
+                " AND objid = :key AND database ="
+                " (SELECT oid FROM pg_database WHERE datname = current_database())"
+            ),
+            {"key": build.LOCK_KEY},
+        ).all()
+        assert ended == [True]
+
+
+@pytest.mark.postgres_only
+@pytest.mark.parametrize("step", ["_answer", "_import_fund_prices"])
+def test_a_build_that_lost_its_lock_stops_before_the_swap(
+    db: Database,
+    settings: Settings,
+    small: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    step: str,
+) -> None:
+    old = build_demo(db.sessions, settings, TODAY).portfolio_id
+    files = set(raw_store(settings).list())
+    with db.sessions() as session:
+        prices = fund_prices(session)
+    real = getattr(build, step)
+
+    def losing(*args: Any) -> None:
+        real(*args)
+        end_lock_connection(db)
+
+    monkeypatch.setattr(build, step, losing)
+    with pytest.raises(DemoLockLostError, match="closed the connection"):
+        build_demo(db.sessions, settings, TODAY - timedelta(days=1))
+    assert main(["demo", "build"]) == 1
+    assert "Run the command again" in capsys.readouterr().out
+    with db.sessions() as session:
+        assert list(session.scalars(select(Portfolio.id))) == [old]
+        assert visible(session) == [(old, True)]
+        assert fund_prices(session) == prices
+    assert set(raw_store(settings).list()) == files
+
+
+@pytest.mark.postgres_only
+def test_a_build_that_lost_its_lock_stops_at_the_next_file(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage, staged = ImportService.stage, list[str]()
+
+    def losing(self: ImportService, file: ReportFile) -> Import:
+        staged.append(file.name)
+        end_lock_connection(db)
+        return stage(self, file)
+
+    monkeypatch.setattr(ImportService, "stage", losing)
+    with pytest.raises(DemoLockLostError):
+        build_demo(db.sessions, settings, TODAY)
+    assert len(staged) == 1 and raw_store(settings).list() == []
+
+
+@pytest.mark.postgres_only
+def test_a_lock_lost_after_the_swap_is_no_error(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = build_demo(db.sessions, settings, TODAY).portfolio_id
+    swap = build._swap
+
+    def losing(session: Session, portfolio_id: int) -> list[int]:
+        replaced = swap(session, portfolio_id)
+        end_lock_connection(db)
+        return replaced
+
+    with monkeypatch.context() as m:
+        m.setattr(build, "_swap", losing)
+        new = build_demo(db.sessions, settings, TODAY).portfolio_id
+    assert new != old
+    with db.sessions() as session:
+        assert list(session.scalars(select(Portfolio.id))) == [new]
+        assert visible(session) == [(new, True)]
+    build_demo(db.sessions, settings, TODAY)  # the lock is free again
+
+
+def test_a_build_whose_portfolio_another_one_deleted_says_so(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lock was lost and a second build, starting, took this one's portfolio for a leftover."""
+
+    def deleted(session: Session, ids: dict[str, int]) -> None:
+        with db.sessions() as other:
+            build._delete_leftovers(other, settings)
+        raise DemoError("whatever fails next")
+
+    monkeypatch.setattr(build, "_check", deleted)
+    with pytest.raises(DemoLockLostError):
+        build_demo(db.sessions, settings, TODAY)
+    assert raw_store(settings).list() == []
 
 
 @pytest.mark.parametrize("failing", ["get", "delete"])
