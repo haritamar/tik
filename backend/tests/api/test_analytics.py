@@ -1353,3 +1353,28 @@ def test_an_account_outdated_for_want_of_a_price_is_named_on_every_route(
         settled.clear()
         assert get(route, "2025-07-31", **params)["outdated"] == []
         assert settled == []
+
+
+def test_an_old_price_an_outdated_account_rests_on_is_in_the_value_by_security(
+    client: TestClient,
+) -> None:
+    """X, last priced on 01/06, is all sold on 01/08, the day Y arrives without a price: the
+    account counts at its value of 31/07, which rests on X's old price (#129)."""
+    from ..analytics.test_known import World
+
+    with database(client).sessions() as session:
+        w = World(session)
+        x = w.security("1100001", {date(2025, 2, 2): "100", date(2025, 6, 1): "110"})
+        y = w.security("1100002", {})
+        rows = w.file(w.account("Bank"), period=(date(2025, 1, 1), date(2025, 12, 31)))
+        w.row(rows, date(2025, 1, 5), TransactionType.CASH_DEPOSIT, "1000")
+        w.row(rows, date(2025, 2, 2), TransactionType.BUY, "-1000", x, "10")
+        w.row(rows, date(2025, 8, 1), TransactionType.SELL, "1100", x, "-10")
+        w.row(rows, date(2025, 8, 1), TransactionType.SECURITY_TRANSFER_IN, "0", y, "5")
+        session.commit()
+    # The returns start on 01/08, so X's opening is valued on 31/07, at the old price.
+    params = {"by": "security", "start": "2025-08-01", "end": "2025-10-31"}
+    out = client.get("/api/analytics/returns", params=params).json()
+    assert [o["as_of"] for o in out["outdated"]] == ["2025-07-31"]
+    found = [(a["kind"], a["last"], a["in_value"]) for a in out["approximate"]]
+    assert found == [("last_price", "2025-07-31", True)]

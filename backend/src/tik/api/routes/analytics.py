@@ -284,8 +284,9 @@ def _valued_earlier(
 ) -> tuple[list[Outdated], set[ApproximateKey]]:
     """The accounts counted at an outdated value, and what the values of all those valued before
     `end` rest on. `settled`: the accounts come from `_settled`, so one known in full isn't
-    settled again. Those from `_checked` were never priced: one is settled only when what it holds
-    at `end` can't be valued that day, which is when `settle` would cut it to an earlier one."""
+    settled again. Those from `_checked` were never priced: one whose data reaches `end` is settled
+    only when what it holds then can't be valued, which is when `settle` would cut it to an earlier
+    day."""
     kept: list[AccountData] = []
     with market.unrecorded():
         for d in loaded:
