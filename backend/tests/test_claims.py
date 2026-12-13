@@ -1105,12 +1105,14 @@ def test_an_answer_counts_also_where_no_report_stated_the_duplicates_currency(
     preview = desk.load(desk.first, replace(BOTH, currency="USD"), day=NEXT, admin=shared)
     known = bool(survivors or duplicates)  # nothing is kept where neither has a currency
     merges = ["securities_merge_for_all"] if shared else []
-    assert codes(preview) == [*merges, *(["currency_kept"] if known else [])]
+    # The second portfolio's security had no currency, and gets the other one's.
+    gains = ["merge_changes_for_all"] if shared and survivors and not duplicates else []
+    assert codes(preview) == [*merges, *(["currency_kept"] if known else []), *gains]
     assert not preview.conflicts and desk.open() == []
     fund = desk.number()
     assert (fund.isin, fund.currency) == (ISIN, "ILS" if known else None)
     if known:
-        assert preview.warnings[-1].params["stored"] == "ILS"
+        assert preview.warnings[len(merges)].params["stored"] == "ILS"
 
 
 def test_an_answer_about_the_duplicate_settles_the_same_question_about_the_other(
@@ -1121,7 +1123,8 @@ def test_an_answer_about_the_duplicate_settles_the_same_question_about_the_other
     desk.load(desk.second, IN_DOLLARS)
     assert desk.open() == [(ClaimField.CURRENCY, "USD")]
     preview = desk.load(desk.first, replace(BOTH, currency="USD"), day=NEXT, admin=True)
-    assert codes(preview) == ["securities_merge_for_all", "currency_kept"]
+    assert codes(preview) == ["securities_merge_for_all", "currency_kept", "merge_changes_for_all"]
+    assert preview.warnings[-1].params["value"] == "ILS"  # the number had no currency
     assert desk.number().currency == "ILS" and desk.open() == []
 
 
@@ -1260,6 +1263,96 @@ def test_an_admins_merge_into_a_bond_says_the_kind_changes_too(desk: Desk) -> No
     assert codes(preview) == ["securities_merge_for_all", "security_changes_for_all"]
     assert desk.number().kind is SecurityKind.BOND
     assert desk.held(desk.first) == {desk.number().id}
+
+
+def two_to_merge(
+    desk: Desk,
+    holders: str,
+    symbols: tuple[str | None, str | None] = (None, ISIN),
+    currencies: tuple[str | None, str | None] = ("ILS", "ILS"),
+) -> None:
+    """The security with the number (first in each pair) and its duplicate with the ISIN, with the
+    others' portfolio (the second) holding one or both of them, as `holders` says."""
+    desk.load(desk.second if "number" in holders else desk.first, BY_NUMBER)
+    desk.load(desk.second if "isin" in holders else desk.first, BY_ISIN, account="88")
+    [duplicate] = desk.session.scalars(select(Security).where(Security.isin == ISIN))
+    for security, symbol, currency in zip(
+        (desk.number(), duplicate), symbols, currencies, strict=True
+    ):
+        security.symbol, security.currency, security.currency_source = symbol, currency, None
+    desk.session.commit()
+
+
+def merged_facts(
+    desk: Desk, says: SecurityRef
+) -> tuple[list[tuple[str, object, object]], Security]:
+    """What the admin's preview says changes for everyone, and the security the merge leaves."""
+    preview = desk.load(desk.first, says, day=NEXT, admin=True, account="66")
+    said = [(w.code, w.params["field"], w.params["value"]) for w in preview.warnings
+            if "field" in w.params]  # fmt: skip
+    desk.session.expire_all()
+    [left] = desk.session.scalars(select(Security))
+    return said, left
+
+
+HOLDERS = ["number", "isin", "number and isin", "nobody"]
+
+
+@pytest.mark.parametrize("holders", HOLDERS)
+@pytest.mark.parametrize("reports", [None, "FND"])
+@pytest.mark.parametrize("duplicates", [ISIN, "DUP"])
+@pytest.mark.parametrize("survivors", [None, "SRV"])
+def test_an_admins_merge_names_the_symbol_others_get(
+    desk: Desk, survivors: str | None, duplicates: str, reports: str | None, holders: str
+) -> None:
+    two_to_merge(desk, holders, symbols=(survivors, duplicates))
+    said, left = merged_facts(desk, replace(BOTH, symbol=reports))
+    real = duplicates if duplicates != ISIN else None  # the ISIN only stood in for one
+    assert left.symbol == (survivors or real or reports)
+    before = {"number": survivors, "isin": duplicates}
+    changes = any(k in holders and v != left.symbol for k, v in before.items())
+    code = "merge_changes_for_all" if survivors or real else "security_changes_for_all"
+    assert said == ([(code, "symbol", left.symbol)] if changes and left.symbol else [])
+
+
+@pytest.mark.parametrize("holders", HOLDERS)
+@pytest.mark.parametrize("reports", [(None, False), ("USD", False), ("ILS", True)])
+@pytest.mark.parametrize("duplicates", [None, "ILS"])
+@pytest.mark.parametrize("survivors", [None, "ILS"])
+def test_an_admins_merge_names_the_currency_others_get(
+    desk: Desk,
+    survivors: str | None,
+    duplicates: str | None,
+    reports: tuple[str | None, bool],
+    holders: str,
+) -> None:
+    two_to_merge(desk, holders, currencies=(survivors, duplicates))
+    currency, stated = reports
+    said, left = merged_facts(desk, replace(BOTH, currency=currency, currency_stated=stated))
+    assert left.currency == (survivors or duplicates or currency)
+    before = {"number": survivors, "isin": duplicates}
+    changes = any(k in holders and v != left.currency for k, v in before.items())
+    # The report's own, where it says so and the security with the number had none.
+    gives = survivors is None and (stated or duplicates is None)
+    code = "security_changes_for_all" if gives else "merge_changes_for_all"
+    assert said == ([(code, "currency", left.currency)] if changes else [])
+
+
+def test_a_file_that_states_and_assumes_a_currency_names_the_one_stored(desk: Desk) -> None:
+    """Its first row only assumes one, so there the merge's stands; its second states another."""
+    two_to_merge(desk, "number", currencies=(None, "ILS"))
+    states = replace(BOTH, currency="USD")
+    preview = desk.load(desk.first, replace(states, currency_stated=False), states, day=NEXT,
+                        admin=True, trades=True, account="66")  # fmt: skip
+    said = [w.params["value"] for w in preview.warnings if w.params.get("field") == "currency"]
+    assert said == [desk.number().currency] == ["USD"]
+
+
+def test_a_symbol_after_a_merge_without_one_is_filled_in(desk: Desk) -> None:
+    two_to_merge(desk, "nobody")
+    assert merged_facts(desk, BOTH)[1].symbol is None  # not the ISIN
+    desk.load(desk.first, replace(BOTH, symbol="FND"), day=LAST, account="66")
+    assert desk.number().symbol == "FND"
 
 
 def test_a_bonds_new_holder_is_checked_at_the_commit(desk: Desk) -> None:
