@@ -81,8 +81,14 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   // Set during render (idempotent), so children's first requests already carry it.
   setCurrentPortfolio(currentId);
 
-  // With a list to show, one that can't be read again is no error: the page stays.
-  const { isLoading, isLoadingError: isError, dataUpdatedAt, refetch } = portfoliosQuery;
+  const { isLoading, dataUpdatedAt, refetch } = portfoliosQuery;
+  // When the list can't be read again, the page stays, unless what was chosen isn't in it (a
+  // portfolio just made or joined): another one, or none, would show as if it was that one.
+  const isError =
+    portfoliosQuery.isLoadingError ||
+    (portfoliosQuery.isError &&
+      typeof chosen === "number" &&
+      !portfolios.some((p) => p.id === chosen));
 
   const settle = useCallback(
     (id: number, choice: Choice) => {

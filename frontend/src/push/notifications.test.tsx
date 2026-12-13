@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { portfolioKey, PORTFOLIOS_KEY } from "../api/keys";
@@ -6,7 +7,7 @@ import { App } from "../App";
 import { createQueryClient, Providers } from "../app/Providers";
 import { signOut, signOutEverywhere } from "../auth/signOut";
 import en from "../i18n/en.json";
-import { PORTFOLIO_KEY } from "../portfolio/PortfolioProvider";
+import { PORTFOLIO_KEY, usePortfolio } from "../portfolio/PortfolioProvider";
 import { followNotifications } from "./opened";
 import { setTapped } from "./tapped";
 
@@ -159,12 +160,23 @@ function openSettings() {
   openTik();
 }
 
+/** As the pages that make or join a portfolio do. */
+let provider: ReturnType<typeof usePortfolio>;
+function Chooser() {
+  const state = usePortfolio();
+  useEffect(() => {
+    provider = state;
+  }, [state]);
+  return null;
+}
+
 function openTik() {
   const client = createQueryClient();
   client.setDefaultOptions({ queries: { retry: false } });
   render(
     <Providers queryClient={client} env="test">
       <App />
+      <Chooser />
     </Providers>,
   );
   return client;
@@ -558,6 +570,26 @@ describe("the portfolio a tapped notification is about", () => {
     await isOpen("Newest");
     expect(remembered()).toBe("10");
     expect(client.getQueryCache().findAll({ queryKey: portfolioKey(8) })).toEqual([]);
+  });
+
+  it("isn't mistaken for one just made, which the list must hold", async () => {
+    const client = openTik();
+    await isOpen("Second");
+    failing = "/api/portfolios";
+    await act(() => client.invalidateQueries({ queryKey: PORTFOLIOS_KEY }));
+    expect(client.getQueryState(PORTFOLIOS_KEY)?.status).toBe("error");
+    expect(provider.isError).toBe(false);
+    portfolios = [...portfolios, portfolio(10, "Just made")];
+    act(() => {
+      provider.choose(10);
+    });
+    expect(provider.isError).toBe(true);
+    failing = null;
+    act(() => {
+      provider.retry();
+    });
+    await isOpen("Just made");
+    expect(provider.isError).toBe(false);
   });
 
   it("is kept until the list can be read, as after signing in", async () => {
