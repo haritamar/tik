@@ -465,7 +465,7 @@ class SecurityClaim(Base):
     # A currency's price unit in the report (shekels are read in agorot, dollars in dollars): the
     # two change together.
     price_unit: Mapped[PriceUnit | None] = mapped_column(str_enum(PriceUnit, "price_unit"))
-    # What accepting replaced (a currency, its source and its unit), to change it back.
+    # What accepting replaced (a kind; a currency, its source and its unit), to change it back.
     replaced_value: Mapped[str | None] = mapped_column(String(64))
     replaced_source: Mapped[CurrencySource | None] = mapped_column(
         str_enum(CurrencySource, "currency_source")
@@ -474,6 +474,9 @@ class SecurityClaim(Base):
     # The newest security when a currency was accepted: a listing of its own that existed then
     # keeps its reports (`ImportService._own_listing`). An id to compare with, not a reference.
     newest_security: Mapped[int | None] = mapped_column(Integer)
+    # A kind accepted together with a currency the same report states (#61): that currency's
+    # claim, whose undoing takes the kind back too. An id to compare with, not a reference.
+    settled_by: Mapped[int | None] = mapped_column(Integer)
     # Accepting can't be undone: it merged two securities, or a report has since found the
     # security by what was accepted (taking it back would split that account's rows).
     final: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")

@@ -33,6 +33,7 @@ from tik.db.models import (
     Portfolio,
     Price,
     Security,
+    SecurityClaimSource,
     User,
 )
 from tik.ingest import claims
@@ -241,7 +242,7 @@ def test_what_a_report_says_of_a_shared_security_is_the_admins_question(
     assert found[cur] == {
         "id": cur, "security_id": fund_id, "name": "S5555555", "tase_number": "5555555",
         "isin": None, "symbol": None, "field": "currency", "stored": "ILS", "reported": "USD",
-        "merge": None, "status": "pending", "previous": None,
+        "merge": None, "status": "pending", "previous": None, "settles_kind": None,
     }  # fmt: skip
     assert found[isin]["merge"] == {
         "security_id": twin_id, "name": "Twin", "tase_number": None, "symbol": None,
@@ -273,6 +274,37 @@ def test_what_a_report_says_of_a_shared_security_is_the_admins_question(
     assert client.get(url).json()[0]["id"] == cur
     with db(client).sessions() as s:
         assert s.get_one(Security, fund_id).currency == "ILS" and s.get(Security, twin_id) is None
+
+
+def test_a_currency_question_says_the_kind_it_settles(
+    client: TestClient, fake: FakeProvider
+) -> None:
+    with db(client).sessions() as session:
+        b = Book(session)
+        fund = b.security("5555555", {})
+        b.add(b.account, fund, date(2025, 1, 10), TransactionType.BUY, "10", "-1000")
+        theirs = Portfolio(name="Theirs")
+        session.add(theirs)
+        session.flush()
+        claim = _asked(session, b, theirs, fund, ClaimField.CURRENCY, "USD")
+        source = session.scalars(select(SecurityClaimSource.import_id)).one()
+        claims.record(session, fund.id, ClaimField.KIND, "bond", source)
+        session.commit()
+        fund_id, kind = fund.id, fund.kind.value
+    as_admin(client, fake, BOSS)
+    url = "/api/admin/security-questions"
+    [asked] = client.get(url).json()
+    assert (asked["id"], asked["settles_kind"]) == (claim, "bond")
+    body = {"answer": "accept", "stored": "ILS", "merges_with": None}
+    error(client.post(f"{url}/{claim}", json=body), 409, "question_changed")  # wasn't told
+    body["settles_kind"] = "bond"
+    assert client.post(f"{url}/{claim}", json=body).status_code == 204
+    answered = {q["field"]: q for q in client.get(url).json()}
+    assert (answered["kind"]["stored"], answered["kind"]["previous"]) == ("bond", kind)
+    assert answered["currency"]["settles_kind"] is None
+    assert client.delete(f"{url}/{claim}/answer").status_code == 204
+    with db(client).sessions() as s:
+        assert s.get_one(Security, fund_id).kind.value == kind
 
 
 def test_a_currency_the_admin_kept_shows_only_where_the_report_stated_another(

@@ -135,11 +135,12 @@ class CurrencySource(StrEnum):
 
 class ClaimField(StrEnum):
     """A shared fact of a security that a report may say (old#335). An ISIN another security has
-    means the two are one."""
+    means the two are one; a kind is only ever a bond (#61)."""
 
     ISIN = "isin"
     SYMBOL = "symbol"
     CURRENCY = "currency"
+    KIND = "kind"
 
 
 class ClaimStatus(StrEnum):

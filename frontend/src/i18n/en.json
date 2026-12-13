@@ -948,6 +948,7 @@
       "why": "tik keeps one entry of a security for all portfolios, so nothing changes until you answer. Your answer applies to every portfolio that has it. You can usually change it later, until another report relies on it.",
       "whyMerge": "These securities are also in other portfolios, so they stay separate until you answer.",
       "moves": "Merging them can't be undone. It moves, across all portfolios: transactions {{transactions}}, holdings {{holdings}}, stored prices {{prices}}.",
+      "alsoKind": "The same report gives its kind as {{kind}}. Using {{reported}} sets that too.",
       "accept": "Use {{reported}}",
       "keep": "Keep {{stored}}",
       "keepUnknown": "Don't save it",

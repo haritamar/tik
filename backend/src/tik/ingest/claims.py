@@ -1,7 +1,7 @@
 """What a report says about a security others hold too (old#335).
 
-Securities are shared, so a report of one portfolio may change a security's ISIN, symbol or
-currency (or merge two securities) by itself only when no other portfolio holds the securities
+Securities are shared, so a report of one portfolio may change a security's ISIN, symbol, currency
+or kind (or merge two securities) by itself only when no other portfolio holds the securities
 involved. Otherwise it is kept as a claim, which an admin accepts or not, and the import is saved
 with what is stored. So is a currency that differs from one no report with rows left states (#109).
 See docs/plan/13-storage-backup-and-hosting-readiness.md, "Reports and shared securities".
@@ -16,11 +16,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import Exists, delete, exists, func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, Exists, and_, delete, exists, func, or_, select, update
+from sqlalchemy.orm import Session, aliased
 
 from tik.access import demo_ids
-from tik.db.enums import ClaimField, ClaimStatus, CurrencySource, PriceUnit
+from tik.db.enums import ClaimField, ClaimStatus, CurrencySource, PriceUnit, SecurityKind
 from tik.db.models import (
     Account,
     HoldingsSnapshot,
@@ -32,6 +32,7 @@ from tik.db.models import (
     Transaction,
 )
 from tik.ingest.merge_securities import can_merge, merge_security, same_prices
+from tik.marketdata.kinds import DERIVED_KINDS
 from tik.notes import Note
 
 
@@ -102,6 +103,8 @@ def others_hold(session: Session, security_id: int, portfolio_id: int) -> bool:
 def stored_value(security: Security, field: ClaimField) -> str | None:
     if field is ClaimField.ISIN:
         return security.isin
+    if field is ClaimField.KIND:
+        return security.kind.value
     return security.symbol if field is ClaimField.SYMBOL else security.currency
 
 
@@ -208,26 +211,58 @@ def _asks(session: Session, claim: SecurityClaim) -> bool:
     stored = stored_value(security, claim.field)
     if claim.field is ClaimField.CURRENCY:
         return stored != claim.value and security.price_unit is not PriceUnit.CRYPTO
+    if claim.field is ClaimField.KIND:  # only a default kind yields to a report's
+        return stored != claim.value and security.kind in DERIVED_KINDS
     if stored is not None:  # an ISIN and a symbol are only ever filled in
         return False
     other = merges_with(session, security, claim)
     return other is None or can_merge(other, security)
 
 
+def _has_rows() -> ColumnElement[bool]:
+    """That the import which says the claim still has rows of its security."""
+    return or_(
+        *(
+            exists().where(
+                model.import_id == SecurityClaimSource.import_id,
+                model.security_id == SecurityClaim.security_id,
+            )
+            for model in (Transaction, HoldingsSnapshot)
+        )
+    )
+
+
+def _another_currency() -> Exists:
+    """That the import which says the claim states another currency than the security has."""
+    claim, source = aliased(SecurityClaim), aliased(SecurityClaimSource)
+    return (
+        select(claim.id)
+        .join(source, source.claim_id == claim.id)
+        .join(Security, Security.id == claim.security_id)
+        .where(
+            source.import_id == SecurityClaimSource.import_id,
+            claim.security_id == SecurityClaim.security_id,
+            claim.field == ClaimField.CURRENCY,
+            Security.currency.is_distinct_from(claim.value),
+        )
+        .exists()
+    )
+
+
 def _said(portfolio_id: int | None = None, account_id: int | None = None) -> Exists:
     """That an import (of the portfolio, of the account) which still has rows of the claim's
-    security says it."""
+    security says it. A kind doesn't count while the same import states another currency than is
+    stored: a broker's own number for a foreign bond may be some fund's TASE number, and then
+    the row isn't about this security (accepting the currency settles both, `settles_kind`)."""
     source = SecurityClaimSource
-    rows = [
-        exists().where(
-            model.import_id == source.import_id, model.security_id == SecurityClaim.security_id
-        )
-        for model in (Transaction, HoldingsSnapshot)
-    ]
     live = (
         select(source.claim_id)
         .join(Import, Import.id == source.import_id)
-        .where(source.claim_id == SecurityClaim.id, or_(*rows))
+        .where(
+            source.claim_id == SecurityClaim.id,
+            _has_rows(),
+            or_(SecurityClaim.field != ClaimField.KIND, ~_another_currency()),
+        )
     )
     if portfolio_id is not None:
         live = live.where(Import.portfolio_id == portfolio_id)
@@ -278,6 +313,32 @@ def currencies_in_doubt(session: Session, portfolio_id: int) -> set[int]:
         if c.field is ClaimField.CURRENCY
         and session.get_one(Security, c.security_id).currency is not None
     }
+
+
+def settles_kind(session: Session, claim: SecurityClaim) -> SecurityClaim | None:
+    """The kind that a report stating this waiting currency says too, and nobody answered:
+    accepting the currency means the report is about this security, so it accepts the kind."""
+    if claim.field is not ClaimField.CURRENCY or claim.status is not ClaimStatus.PENDING:
+        return None
+    stating = select(SecurityClaimSource.import_id).where(SecurityClaimSource.claim_id == claim.id)
+    said = exists().where(
+        and_(
+            SecurityClaimSource.claim_id == SecurityClaim.id,
+            SecurityClaimSource.import_id.in_(stating),
+            _has_rows(),
+        )
+    )
+    found = session.scalars(
+        select(SecurityClaim)
+        .where(
+            SecurityClaim.security_id == claim.security_id,
+            SecurityClaim.field == ClaimField.KIND,
+            SecurityClaim.status == ClaimStatus.PENDING,
+            said,
+        )
+        .order_by(SecurityClaim.id)
+    )
+    return next((c for c in found if _asks(session, c)), None)
 
 
 FIELD_NAMES = {
@@ -344,11 +405,35 @@ def _answerable(
     return claim, security, other
 
 
-def accept(session: Session, claim_id: int, stored: str | None, other_id: int | None) -> None:
+def _accept_kind(security: Security, claim: SecurityClaim, settled_by: int | None = None) -> None:
+    claim.replaced_value, claim.settled_by = security.kind.value, settled_by
+    security.kind = SecurityKind(claim.value)
+    claim.status, claim.answered_at = ClaimStatus.ACCEPTED, datetime.now(UTC)
+
+
+def _take_kind_back(security: Security, claim: SecurityClaim) -> None:
+    if claim.replaced_value is not None:
+        security.kind = SecurityKind(claim.replaced_value)
+    claim.replaced_value = claim.settled_by = None
+    claim.status, claim.answered_at = ClaimStatus.PENDING, None
+
+
+def accept(
+    session: Session,
+    claim_id: int,
+    stored: str | None,
+    other_id: int | None,
+    kind: str | None = None,
+) -> None:
     """Change the shared fact for every holder (MergeConflictError: an account holds both
-    securities on the same day)."""
+    securities on the same day). `kind`: what the admin was told that a currency settles too."""
     claim, security, other = _answerable(session, claim_id, stored, other_id)
-    if claim.field is ClaimField.SYMBOL:
+    also = settles_kind(session, claim)
+    if (also.value if also else None) != kind:
+        raise ClaimChangedError
+    if claim.field is ClaimField.KIND:
+        _accept_kind(security, claim)
+    elif claim.field is ClaimField.SYMBOL:
         security.symbol = claim.value
     elif claim.field is ClaimField.ISIN:
         if other is not None:
@@ -377,6 +462,8 @@ def accept(session: Session, claim_id: int, stored: str | None, other_id: int | 
                 old.status, old.answered_at = ClaimStatus.KEPT, None  # tik's, not one to list
         security.currency, security.currency_source = claim.value, CurrencySource.REPORT
         security.price_unit = claim.price_unit or security.price_unit
+        if also is not None:
+            _accept_kind(security, also, settled_by=claim.id)
     claim.status, claim.answered_at = ClaimStatus.ACCEPTED, datetime.now(UTC)
     session.flush()
 
@@ -426,7 +513,9 @@ def undo(session: Session, claim_id: int) -> None:
         raise CannotUndoError
     if claim.status is ClaimStatus.ACCEPTED:
         security = session.get_one(Security, claim.security_id)
-        if claim.field is ClaimField.ISIN:
+        if claim.field is ClaimField.KIND:
+            _take_kind_back(security, claim)
+        elif claim.field is ClaimField.ISIN:
             security.isin = None
         elif claim.field is ClaimField.SYMBOL:
             security.symbol = None
@@ -438,6 +527,14 @@ def undo(session: Session, claim_id: int) -> None:
                 old = find(session, security.id, ClaimField.CURRENCY, claim.replaced_value)
                 if old is not None and old.status is not ClaimStatus.ACCEPTED:
                     session.delete(old)
+            for kind in session.scalars(
+                select(SecurityClaim).where(
+                    SecurityClaim.security_id == security.id,
+                    SecurityClaim.settled_by == claim.id,
+                )
+            ).all():  # taken with the currency, so it goes with it
+                if can_undo(session, kind):
+                    _take_kind_back(security, kind)
         claim.replaced_value = claim.replaced_source = claim.replaced_unit = None
     claim.status, claim.answered_at = ClaimStatus.PENDING, None
     session.flush()

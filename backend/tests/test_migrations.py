@@ -1024,6 +1024,58 @@ def test_bond_kind_migration() -> None:
     command.upgrade(cfg, "head")
 
 
+def test_kind_claims_migration() -> None:
+    """Claims and their sources survive, "kind" is taken after it only, and going back drops the
+    claims about a kind (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "e6b3d9f2a714")
+    engine = make_engine(settings.db_url)
+    claim = text(
+        "INSERT INTO security_claims (security_id, field, value, status, created_at)"
+        " SELECT id, :f, 'x', 'pending', '2026-01-01 00:00:00' FROM securities"
+    )
+    source = text(
+        "INSERT INTO security_claim_sources (claim_id, import_id)"
+        " SELECT c.id, i.id FROM security_claims c, imports i WHERE c.field = :f"
+    )
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO portfolios (name, locale) VALUES ('o', 'he')"))
+        conn.execute(text(
+            "INSERT INTO imports (portfolio_id, file_name, file_sha256, raw_path, imported_at,"
+            " status) SELECT id, 'n', 'sha', 'raw', '2026-01-01 00:00:00', 'committed'"
+            " FROM portfolios"))  # fmt: skip
+        conn.execute(text(
+            "INSERT INTO securities (name, currency, price_unit, kind)"
+            " VALUES ('fund', 'ILS', 'agorot', 'etf')"))  # fmt: skip
+        conn.execute(claim, {"f": "symbol"})
+        conn.execute(source, {"f": "symbol"})
+
+    def refused(field: str) -> None:
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(claim, {"f": field})
+
+    def stored() -> list[str]:
+        with engine.connect() as conn:
+            return list(conn.execute(text(
+                "SELECT c.field FROM security_claims c JOIN security_claim_sources s"
+                " ON s.claim_id = c.id ORDER BY c.id")).scalars())  # fmt: skip
+
+    refused("kind")
+    command.upgrade(cfg, "b8c4d1e7f52a")
+    assert stored() == ["symbol"]
+    refused("name")
+    with engine.begin() as conn:
+        conn.execute(claim, {"f": "kind"})
+        conn.execute(source, {"f": "kind"})
+    assert stored() == ["symbol", "kind"]
+    command.downgrade(cfg, "e6b3d9f2a714")
+    assert stored() == ["symbol"]
+    refused("kind")
+    engine.dispose()
+    command.upgrade(cfg, "head")
+
+
 def test_demo_portfolio_migration() -> None:
     """Portfolios from before the flag are nobody's demo and stay open; one demo at most after it;
     the previous release, which doesn't name the columns, still adds a portfolio."""

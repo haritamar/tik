@@ -8082,10 +8082,11 @@
         "enum": [
           "isin",
           "symbol",
-          "currency"
+          "currency",
+          "kind"
         ],
         "title": "ClaimField",
-        "description": "A shared fact of a security that a report may say (old#335). An ISIN another security has\nmeans the two are one."
+        "description": "A shared fact of a security that a report may say (old#335). An ISIN another security has\nmeans the two are one; a kind is only ever a bond (#61)."
       },
       "ClaimStatus": {
         "type": "string",
@@ -13466,6 +13467,17 @@
             ],
             "title": "Merges With",
             "description": "the id of `merge`, when the question had one"
+          },
+          "settles_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecurityKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "to accept a currency: the question's `settles_kind`"
           }
         },
         "type": "object",
@@ -13832,6 +13844,17 @@
             ],
             "title": "Previous",
             "description": "accepted: what it replaced (null: it was unknown)"
+          },
+          "settles_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecurityKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "an open currency: the kind that the same report says, set with it if accepted"
           }
         },
         "type": "object",
@@ -13847,7 +13870,8 @@
           "reported",
           "merge",
           "status",
-          "previous"
+          "previous",
+          "settles_kind"
         ],
         "title": "SecurityQuestionOut",
         "description": "What a report says about a security that others hold too, for an admin to decide: what it\nis, never whose report it was or who holds it."
