@@ -15,7 +15,7 @@ Backend tests in pytest, frontend tests in Vitest, and a Playwright smoke test e
 - input limits: ids out of range, NUL characters, too-long text;
 - stored figures: one write of each kind, checked against a fresh computation;
 - access control: sign-in, members, invitations, people, the demo, portfolio scoping;
-- one pass through each main flow: upload and approve, a rebuild, a fetch, a refresh, the main pages (on the demo portfolio).
+- one pass through each main flow: upload and approve, a rebuild, a fetch, a refresh, the main pages (Home, Returns, costs, allocation, transactions, securities).
 
 A whole file is marked with `pytestmark`, or single tests where the rest of the file is slow or says nothing about the database. **Code that uses locks, raw SQL or a new column type gets a marked test, and so does a bug that only Postgres shows.** A slow test is worth marking only when it covers something no faster marked one does, or the job grows back.
 

@@ -89,7 +89,6 @@ def commit(client: TestClient, imp_id: int, **body: Any) -> Any:
     return client.post(f"/api/imports/{imp_id}/commit", json=body)
 
 
-@pytest.mark.postgres
 def test_upload_takes_every_step_it_can(client: TestClient) -> None:
     out = upload(client, "otsar_transactions.xls", "kraken_ledgers.zip", "excellence_holdings.xlsx",
                  **{"junk.csv": b"a,b\n1,2\n", "Big.xlsx": b""})  # fmt: skip
@@ -229,7 +228,6 @@ def test_holdings_date_and_account_choice(client: TestClient) -> None:
           "not_for_this_report")  # fmt: skip
 
 
-@pytest.mark.postgres
 def test_commit_asks_before_removing_rows(client: TestClient) -> None:
     first = staged(upload(client, "otsar_transactions.xls")["otsar_transactions.xls"])
     commit(client, first["id"])

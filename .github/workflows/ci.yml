@@ -160,7 +160,8 @@ jobs:
       - name: Backend tests marked `postgres`
         env:
           TIK_TEST_PG_URL: ${{ env.PG_SERVER_URL }}
-        run: uv run pytest -n auto -m "postgres and not live" --durations=30
+        # worksteal: an idle worker takes over tests queued behind another's slow one.
+        run: uv run pytest -n auto --dist worksteal -m "postgres and not live" --durations=30
 
   frontend:
     needs: changes

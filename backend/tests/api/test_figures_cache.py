@@ -338,7 +338,6 @@ def second_portfolio(client: TestClient) -> tuple[int, int]:
     return first, other
 
 
-@pytest.mark.postgres
 def test_one_portfolio_never_gets_the_rows_of_another(
     client: TestClient, cache: Cache, accounts: tuple[Account, Account]
 ) -> None:
