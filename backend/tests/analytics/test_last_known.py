@@ -3,7 +3,7 @@ of a fresh price, and every page says which price (or rate) and from which day."
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 
 import pytest
@@ -22,8 +22,15 @@ from tik.analytics.report import (
     returns_by_year,
 )
 from tik.analytics.series import Freq, value_series
-from tik.db.enums import FxSource, PriceSource, PriceUnit, TransactionType
-from tik.db.models import FxRate, Price, Security
+from tik.db.enums import (
+    ClaimField,
+    ClaimStatus,
+    FxSource,
+    PriceSource,
+    PriceUnit,
+    TransactionType,
+)
+from tik.db.models import FxRate, Import, Price, Security, SecurityClaim, SecurityClaimSource
 
 from .helpers import Book
 
@@ -224,6 +231,84 @@ def test_a_cost_on_the_end_day_is_named_like_an_old_price(
     report.approximate = set(market.approximate)
     listed = [line for line in format_report(report) if line.startswith("  price of ")]
     assert listed and all(line.startswith("  price of S1100001 (1100001) on ") for line in listed)
+
+
+def _dispute_currency(session: Session, book: Book, sec: Security) -> None:
+    """A report of the account says dollars, and no admin has answered yet."""
+    claim = SecurityClaim(
+        security_id=sec.id,
+        field=ClaimField.CURRENCY,
+        value="USD",
+        status=ClaimStatus.PENDING,
+        created_at=datetime.now(UTC),
+    )
+    session.add(claim)
+    session.flush()
+    imp_id = session.query(Import.id).filter(Import.account_id == book.account.id).scalar()
+    session.add(SecurityClaimSource(claim_id=claim.id, import_id=imp_id))
+    session.flush()
+
+
+def test_a_checked_currency_is_named_past_the_capped_list(
+    session: Session, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """X's stored currency is disputed, and ten estimated prices sort before its label: the report
+    still says that its value is uncertain (#105)."""
+    from tik.cli import main
+
+    start, end, later = date(2025, 3, 2), date(2025, 5, 1), date(2025, 7, 1)
+    book = Book(session)
+    for n in range(10):
+        other = book.security(f"110000{n}", {start: D(100), later: D(100)})
+        book.add(book.account, other, start, TransactionType.BUY, "1", "-100")
+    x = book.security("1100019", {start: D(100), end: D(120)})
+    book.add(book.account, x, start, TransactionType.BUY, "10", "-1000")
+    _dispute_currency(session, book, x)
+    session.commit()
+    assert main(["report", "--portfolio", "Portfolio", "--end", "01/05/2025", "--costs"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    said = "value of S1100019 (1100019) is uncertain: its currency is being checked"
+    assert out.count(said) == 1
+    assert sum("S1100019 (1100019)" in line and "uncertain" in line for line in out) == 1
+    # The list is cut before X, whose checked days aren't counted in it: 3 days of each of the
+    # others, and the 2 on which X's own price is estimated.
+    assert any(line.startswith("approximate values used: 32 ") for line in out)
+    assert "  ... and 22 more" in out
+
+
+def test_a_checked_currency_the_value_does_not_rest_on_stays_in_the_list(
+    session: Session,
+) -> None:
+    """X was sold before the end: only its days in the history are uncertain."""
+    start, end = date(2025, 3, 2), date(2025, 5, 1)
+    book = Book(session)
+    x = book.security("1100001", {start: D(100), date(2025, 4, 1): D(100)})
+    y = book.security("1100002", {start: D(100), end: D(120)})
+    for sec in (x, y):
+        book.add(book.account, sec, start, TransactionType.BUY, "10", "-1000")
+    book.add(book.account, x, date(2025, 4, 1), TransactionType.SELL, "-10", "1000")
+    _dispute_currency(session, book, x)
+    market = Market(session, book.portfolio.id)
+    value_series(book.loaded(), market, start, end, Freq.DAY)
+    report = portfolio_report(session, market, book.portfolio, end, "ILS", View.NET)
+    assert report.last_known == []
+    text = format_report(report)
+    assert not any("being checked" in line for line in text)
+    assert any(line.startswith("  price of S1100001 (1100001) on 02/03/2025 (its currency is")
+               for line in text)  # fmt: skip
+
+
+def test_a_checked_currency_an_outdated_account_rests_on_is_named(session: Session) -> None:
+    """Bank is counted at an earlier day's value, where X's currency is in doubt."""
+    book, x = _outdated_with_a_later_use(session)
+    _dispute_currency(session, book, x)
+    market = Market(session, book.portfolio.id)
+    report = portfolio_report(session, market, book.portfolio, OLD_ENDS[1], "ILS", View.NET)
+    assert report.lines[0].outdated is not None
+    text = format_report(report)
+    assert text.count(
+        "value of S1100001 (1100001) is uncertain: its currency is being checked") == 1  # fmt: skip
+    assert "price of S1100001 (1100001): estimated from what was paid on 02/03/2025" in text
 
 
 def test_a_first_price_held_back_on_the_end_day_is_named(session: Session) -> None:
