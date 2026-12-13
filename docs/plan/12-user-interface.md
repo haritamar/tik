@@ -34,7 +34,7 @@ The design was settled on mocks (2026-11-15): three styles were compared, and ev
 
 **Words on screen.** Two return measures and only these names: **XIRR**, "the return on your money" (deposit timing included; the plan's MWR), and **TWR**, "the investments' return" (without the effect of when you deposited). Each has a one-line plain explanation where it appears. Real figures say "real" in their titles. Partial periods say so ("2026 to date", "to 13/11, not annualized"). Hints never promise an interaction that isn't there.
 
-**Charts.** Every time chart and bar chart has a hover/tap tooltip (and keyboard focus on bars): the date or year and each series' value, so no number has to be read off an axis.
+**Charts.** Every time chart and bar chart has a hover/tap tooltip (and keyboard focus on bars): the date or year and each series' value, so no number has to be read off an axis. A chart by year (`BarChart`) always shows the whole history while it can: when the years get too narrow for their texts it drops the line under them (inflation) first, then shows bare years (`2019`, or `'19` when that shows more of them) and only every Nth if needed, always with the first and the last, and no values above the bars; the tooltip has what the axis leaves out (`charts/barAxis.ts`). It scrolls, inside its card and from the latest year, only once a year's bars together would be under about 10px.
 
 | Page | Contents |
 | --- | --- |

@@ -383,6 +383,7 @@ export function costBars(costs: CostsOut, unit: Unit, t: T, language: "he" | "en
       return unit === "ils"
         ? {
             key: String(row.year),
+            year: row.year,
             label: yearName(row, t),
             values: Object.fromEntries(COST_TYPES.map((k) => [k, plotValue(typeAmount(row, k))])),
             display,
@@ -390,6 +391,7 @@ export function costBars(costs: CostsOut, unit: Unit, t: T, language: "he" | "en
           }
         : {
             key: String(row.year),
+            year: row.year,
             label: yearName(row, t),
             values: { share: row.share },
             display: { ...display, share },
