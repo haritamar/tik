@@ -38,7 +38,7 @@ Live tests that hit real APIs are marked (`@pytest.mark.live`) and excluded from
 | --- | --- |
 | backend | uv sync (cached), ruff check, ruff format --check, mypy, pytest with coverage on synthetic fixtures, per-package coverage gate (`scripts/check_coverage.py`) |
 | migrations | alembic upgrade on an empty SQLite DB, then autogenerate must produce no changes |
-| postgres | start a throwaway Postgres 18 (Docker's `postgres:18`, its data directory in memory); `alembic upgrade head` and `alembic check` on an empty database, `tik migrate` (seed sync, scratch data directory), then the backend tests marked `postgres` with `TIK_TEST_PG_URL` set (docs/plan/14-tests.md, "Tests on Postgres"; no coverage gate: that stays on the SQLite run, which has every test). old#140, #73 |
+| postgres | start a throwaway Postgres 18 (Docker's `postgres:18`, its data directory in memory); `alembic upgrade head` and `alembic check` on an empty database, `tik migrate` (seed sync, scratch data directory), then the backend tests marked `postgres` with `TIK_TEST_PG_URL` set, and the container's own `pg_dump` and `pg_restore` on the PATH (docs/plan/14-tests.md, "Tests on Postgres"; no coverage gate: that stays on the SQLite run, which has every test). old#140, #73 |
 | frontend | npm ci (cached), ESLint, Prettier --check, tsc, Vitest with coverage |
 | contract | regenerate `backend/openapi.json` (`tik openapi`) and the TypeScript client from it, and fail on any diff to either committed file |
 | e2e | build frontend, start backend on a temp DB, Playwright smoke in Hebrew and English, light and dark; upload traces on failure |

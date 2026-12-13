@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import os
+import re
 import subprocess
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
@@ -724,39 +726,60 @@ def test_backup_missing_tool_timeout_and_config(
         backup.run_backup()
 
 
+def pg_client_problem(server_major: int) -> str | None:
+    """Why this machine can't dump and restore a database of that server, or None."""
+    for tool in ("pg_dump", "pg_restore"):
+        try:
+            done = subprocess.run([tool, "--version"], capture_output=True, text=True)
+        except FileNotFoundError:
+            return f"{tool} is not installed"
+        found = re.search(r"\(PostgreSQL\) (\d+)", done.stdout)
+        if found is None:
+            return f"{tool} --version failed (exit {done.returncode}): {done.stderr.strip()}"
+        if int(found[1]) != server_major:
+            return f"{tool} is version {found[1]}, and the server {server_major}"
+    return None
+
+
 @pytest.mark.postgres_only
 def test_backup_restores_on_postgres(
     buckets: FakeBuckets, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import shutil
     import uuid
 
     from sqlalchemy.engine import make_url
 
-    if not (shutil.which("pg_dump") and shutil.which("pg_restore")):
-        pytest.skip("pg_dump and pg_restore are not on PATH")
     assert main(["migrate"]) == 0
-    source = get_settings().db_url
     db = open_database(get_settings())
     add_job(db)
+    with db.engine.connect() as conn:
+        server = conn.execute(text("SHOW server_version_num")).scalar_one()
     db.close()
-    monkeypatch.setenv("TIK_BACKUP_DB_URL", source)
+    if problem := pg_client_problem(int(server) // 10000):
+        # CI's `postgres` job has the client: there a skip would hide that backups went untested.
+        if os.environ.get("CI"):
+            pytest.fail(problem)
+        pytest.skip(problem)
+    url = make_url(get_settings().db_url)
+
+    def libpq(database: str | None) -> str:  # as pg_dump takes it: without SQLAlchemy's driver
+        plain = url.set(drivername="postgresql", database=database)
+        return plain.render_as_string(hide_password=False)
+
+    monkeypatch.setenv("TIK_BACKUP_DB_URL", libpq(url.database))
     monkeypatch.setenv("TIK_BACKUP_BUCKET", "backups")
-    try:
-        name = backup.run_backup()
-    except backup.BackupError as e:  # e.g. a client older than the server
-        pytest.skip(f"pg_dump unusable here: {e}")
+    name = backup.run_backup()
     dump = tmp_path / name
     dump.write_bytes(buckets.bucket("backups").objects[name].data)
-    url = make_url(source)
     target = f"tik_restore_{uuid.uuid4().hex[:8]}"
     admin = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
         conn.execute(text(f'CREATE DATABASE "{target}"'))
     try:
-        restore = url.set(database=target).render_as_string(hide_password=False)
-        subprocess.run(["pg_restore", "--no-owner", f"--dbname={restore}", str(dump)], check=True)
-        engine = create_engine(restore)
+        subprocess.run(
+            ["pg_restore", "--no-owner", f"--dbname={libpq(target)}", str(dump)], check=True
+        )
+        engine = create_engine(url.set(database=target))
         with engine.connect() as conn:
             assert conn.execute(text("SELECT count(*) FROM jobs")).scalar() == 1
         engine.dispose()

@@ -142,12 +142,24 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --locked
       - name: Start Postgres 18
+        # /tmp is shared with the container for the client below: the tests' files are there.
         run: |
-          docker run -d --name tik-pg -p 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql \
+          docker run -d --name tik-pg -p 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql -v /tmp:/tmp \
             -e POSTGRES_PASSWORD=pg postgres:18 \
             -c fsync=off -c max_connections=200
           for _ in $(seq 60); do docker exec tik-pg pg_isready -h 127.0.0.1 -U postgres && exit 0; sleep 1; done
           echo "Postgres did not start"; exit 1
+      # The backup's test needs a client as new as the server, and the runner's is older: these run
+      # the container's own, as the runner's user, who owns the files they read and write.
+      - name: Postgres 18's pg_dump and pg_restore
+        run: |
+          mkdir "$RUNNER_TEMP/pg-client"
+          for tool in pg_dump pg_restore; do
+            printf '#!/bin/sh\nexec docker exec -u "$(id -u)" tik-pg %s "$@"\n' "$tool" > "$RUNNER_TEMP/pg-client/$tool"
+            chmod +x "$RUNNER_TEMP/pg-client/$tool"
+            "$RUNNER_TEMP/pg-client/$tool" --version
+          done
+          echo "$RUNNER_TEMP/pg-client" >> "$GITHUB_PATH"
       - name: Migrations on an empty Postgres database
         env:
           TIK_DB_URL: postgresql+psycopg://postgres:pg@127.0.0.1:5432/tik
