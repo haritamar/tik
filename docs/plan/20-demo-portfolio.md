@@ -70,4 +70,4 @@ Securities and prices are shared, so the demo's reports could otherwise change w
 - Its securities are never listed among those an admin is asked about for being without a currency.
 - A refresh neither fetches nor warns about the invented fund and bond (`INVENTED` in `demo/catalog.py`, `fetched_securities` in `marketdata/refresh.py`): no source has them and the demo is read only, so a "no ticker" line about them would only hide real ones. Every other security is still asked about, one whose owner answered that it has no Yahoo ticker included.
 
-What it leaves in the shared tables is public: the securities themselves, which the refresh then keeps priced, and the invented fund.
+What it leaves in the shared tables is public: the securities themselves, which the refresh then keeps priced, and the invented fund and bond, which it leaves out.
