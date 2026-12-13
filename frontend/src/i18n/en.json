@@ -2025,6 +2025,7 @@
     "security_checked_notAdmin": "Your report gives the {{field}} of <security>{{security_name}}</security> as {{value}}, which isn't what tik has. It is being checked: the administrator is asked, and until then tik uses what it has.",
     "security_changes_for_all": "The report gives the {{field}} of <security>{{security_name}}</security> as {{value}}. Saving the file sets it in every portfolio that holds this security.",
     "securities_merge_for_all": "The report says <security>{{security_name}}</security> and {{other_name}} are the same security ({{isin}}). Saving the file merges them in every portfolio, which can't be undone. What moves: transactions {{transactions}}, holdings {{holdings}}.",
+    "merge_changes_for_all": "Merging {{other_name}} with <security>{{security_name}}</security> sets the {{field}} to {{value}} in every portfolio that holds either of them.",
     "two_currencies": "Your report gives <security>{{security_name}}</security> in two currencies: {{first}} and {{second}}. tik keeps one currency for each security: after you save the file, a question on the Data page asks which is right.",
     "two_currencies_notAdmin": "Your report gives <security>{{security_name}}</security> in two currencies: {{first}} and {{second}}. tik keeps one currency for each security: after you save the file, the administrator is asked which is right.",
     "currency_kept": "The report says <security>{{security_name}}</security> is traded in {{reported}}. tik keeps {{stored}}, as the administrator decided."

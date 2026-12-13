@@ -79,6 +79,8 @@ from tik.ingest.merge_securities import (
     can_merge,
     held_together,
     merge_security,
+    merged_currency,
+    merged_symbol,
     same_listing,
     same_prices,
 )
@@ -169,7 +171,11 @@ ACCOUNT_DEFAULTS: dict[Institution, tuple[AccountKind | None, CashModel, str]] =
 
 
 # Warnings that say a commit changes what other portfolios see (an admin's import).
-FOR_ALL_NOTES = {"security_changes_for_all", "securities_merge_for_all"}
+FOR_ALL_NOTES = {
+    "security_changes_for_all",
+    "securities_merge_for_all",
+    "merge_changes_for_all",
+}
 
 # Warnings that say a commit rewrites something stored that the diff doesn't show: rows typed by
 # hand, a currency picked by hand, the next report's restated opening, a fact or a merge that also
@@ -1485,7 +1491,8 @@ class ImportService:
     def _proposals(self, security: Security, ref: SecurityRef) -> list[Proposal]:
         """The facts of a stored security this reference would fill or replace. A currency that
         contradicts the one a report stated for the security merged into it names that one. One
-        the report only assumes doesn't replace the one the merge fills in."""
+        the report only assumes doesn't replace the one the merge fills in, nor does any symbol
+        (an ISIN in its place isn't one)."""
         out = []
         if ref.isin and security.isin is None:
             other = self.session.scalar(select(Security).where(Security.isin == ref.isin))
@@ -1493,7 +1500,8 @@ class ImportService:
             if other is None or can_merge(other, security):
                 out.append(Proposal(ClaimField.ISIN, ref.isin, other))
         merged = self._merging(security, out)
-        if ref.symbol and security.symbol is None:
+        symbol = security.symbol if merged is None else merged_symbol(merged, security)
+        if ref.symbol and symbol is None:
             out.append(Proposal(ClaimField.SYMBOL, ref.symbol, merged=merged))
         unknown = security.currency is None and (
             ref.currency_stated or merged is None or merged.currency is None
@@ -1696,8 +1704,10 @@ class ImportService:
         picked yields to a stated one (a warning says so); one a report stated before is a
         conflict, never silently kept or replaced, unless an admin decides it. A fact of a
         security others hold waits for an admin (the import doesn't), or, for an admin importing,
-        is said here as a change for everyone."""
+        is said here as a change for everyone, and so is what a merge itself fills in."""
         said: set[tuple[object, ...]] = set()
+        merges: dict[int, tuple[Security, Security]] = {}
+        taken: set[tuple[int, ClaimField]] = set()  # what the report gives, also over the merge's
         for ref in self._refs(result):
             security = self._find_security(ref)
             if security is None:
@@ -1722,6 +1732,8 @@ class ImportService:
                 preview.warnings.append(self._for_all_note(security, "tase_number", ref.key))
             proposals = self._proposals(security, ref)
             for p in proposals:
+                if not self._waits(security, p) and not self._conflicts(security, p):
+                    taken.add((security.id, p.field))
                 key = (security.id, p.field, p.value, ref.currency_stated)
                 if key in said:
                     continue
@@ -1730,6 +1742,8 @@ class ImportService:
                 if note is not None and note not in preview.warnings:
                     preview.warnings.append(note)
             merged = self._merging(security, proposals)
+            if merged is not None:
+                merges[security.id] = (security, merged)
             if (
                 self._becomes_bond(security, ref)
                 and (security.id, "kind") not in said
@@ -1741,6 +1755,28 @@ class ImportService:
                 preview.warnings.append(
                     self._for_all_note(security, "kind", SecurityKind.BOND.value)
                 )
+        for security, merged in merges.values():
+            for fact, value in (
+                (ClaimField.SYMBOL, merged_symbol(merged, security)),
+                (ClaimField.CURRENCY, merged_currency(merged, security)),
+            ):
+                if (
+                    value is not None
+                    and (security.id, fact) not in taken
+                    and self._changes_for_others(fact, value, security, merged)
+                ):
+                    preview.warnings.append(self._merge_note(security, merged, fact, value))
+
+    def _changes_for_others(
+        self, field: ClaimField, value: str, security: Security, merged: Security | None
+    ) -> bool:
+        """Whether the value is new to another portfolio's security: the one that stays, or the
+        one this import merges into it."""
+        return any(
+            self._others_hold(s) and claims.stored_value(s, field) != value
+            for s in (security, merged)
+            if s is not None
+        )
 
     def _twice_notes(self, imp: Import, result: ParseResult, preview: Preview) -> list[Note]:
         """The securities the report's holdings have on more than one row (#163). A day holds one
@@ -1869,7 +1905,7 @@ class ImportService:
                 transactions=moved.transactions,
                 holdings=moved.holdings,
             )
-        if self._others_hold(security):
+        if self._changes_for_others(p.field, p.value, security, p.merged):
             return self._for_all_note(security, p.field.value, p.value)
         if p.field is ClaimField.CURRENCY and security.currency_source is CurrencySource.MANUAL:
             return Note(
@@ -1901,6 +1937,19 @@ class ImportService:
             security_id=security.id,
             security_name=security.name,
             field=field,
+            value=value,
+        )
+
+    @staticmethod
+    def _merge_note(security: Security, merged: Security, field: ClaimField, value: str) -> Note:
+        return Note(
+            "merge_changes_for_all",
+            f"{security.name}: merging {merged.name} into it makes the {claims.FIELD_NAMES[field]} "
+            f"{value} in every portfolio that holds either",
+            security_id=security.id,
+            security_name=security.name,
+            other_name=merged.name,
+            field=field.value,
             value=value,
         )
 

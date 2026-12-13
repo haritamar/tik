@@ -9,8 +9,9 @@ source: the survivor's own, else the duplicate's, with the log row saying which 
 came from), Maya price files, classification (the survivor's wins), tags (each portfolio's links
 move), what reports say that an admin decides (`SecurityClaim`) and refresh jobs' lines (the
 survivor's wins where both have the same kind). The survivor
-keeps its own fields and fills what it lacks (symbol, ticker, currency, and where the same currency
-came from). Securities are shared by portfolios, so the move covers every portfolio's rows."""
+keeps its own fields and fills what it lacks (symbol, unless it is the ISIN that stood in for one,
+ticker, currency, and where the same currency came from). Securities are shared by portfolios, so
+the move covers every portfolio's rows."""
 
 from __future__ import annotations
 
@@ -64,6 +65,17 @@ def same_listing(stored: Security, price_unit: PriceUnit, currency: str | None) 
 
 def can_merge(duplicate: Security, survivor: Security) -> bool:
     return same_listing(duplicate, survivor.price_unit, survivor.currency)
+
+
+def merged_symbol(duplicate: Security, survivor: Security) -> str | None:
+    """The symbol after a merge. One stored without a symbol has its ISIN in its place: that one
+    isn't passed on, so a report's real symbol can still fill it in."""
+    real = duplicate.symbol if duplicate.symbol != duplicate.isin else None
+    return survivor.symbol or real
+
+
+def merged_currency(duplicate: Security, survivor: Security) -> str | None:
+    return survivor.currency or duplicate.currency
 
 
 def _merge_fund_metadata(session: Session, old: int, new: int) -> None:
@@ -355,7 +367,7 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
         moved = _merge_job_result(job.result_json or {}, old, new)
         if moved is not None:
             job.result_json = moved
-    survivor.symbol = survivor.symbol or duplicate.symbol
+    survivor.symbol = merged_symbol(duplicate, survivor)
     survivor.ticker = survivor.ticker or duplicate.ticker
     survivor.gsheet_ticker = survivor.gsheet_ticker or duplicate.gsheet_ticker
     survivor.found_ticker = survivor.found_ticker or duplicate.found_ticker
