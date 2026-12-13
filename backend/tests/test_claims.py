@@ -2368,6 +2368,90 @@ def test_a_holdings_report_with_both_listings_is_saved_once_dollars_were_asked_a
     rebuild_changes_nothing(desk)
 
 
+@pytest.mark.parametrize("asked", ["by this file's portfolio", "before the shekels"])
+@pytest.mark.parametrize("accept", [True, False])
+def test_an_answer_after_both_listings_are_saved_moves_neither(
+    desk: Desk, asked: str, accept: bool
+) -> None:
+    if asked == "before the shekels":
+        dollars_beside_shekels(desk, BY_ISIN, kept=False)
+    else:
+        shekels_beside_a_dividend(desk)
+        desk.load(desk.second, ABROAD, day=JULY)
+    desk.load(desk.second, SHEKELS, ABROAD, day=LAST)
+    both = desk.held(desk.second) | securities_of(desk, desk.second)
+    assert len(both) == 2
+    settle(desk, "USD", accept=accept)
+    before = where(desk)
+    rebuild(desk.session, desk.settings)  # (it may ask whether the two in dollars are one)
+    assert where(desk) == before
+    for day, rows in (
+        (date(2025, 9, 30), (SHEKELS, ABROAD)),
+        (date(2025, 10, 31), (ABROAD, SHEKELS)),
+    ):
+        assert desk.load(desk.second, *rows, day=day).conflicts == []
+    assert securities_of(desk, desk.second) == both
+    rebuild_changes_nothing(desk)
+
+
+def test_a_files_trades_go_with_its_holding_of_the_same_listing(desk: Desk) -> None:
+    """A row's name and kind may differ from the holding's."""
+    shared = shekels_beside_a_dividend(desk)
+    desk.load(desk.second, ABROAD, day=JULY)
+    bought_as = replace(ABROAD, name="Its buy")
+    service, imp_id = desk.stage(desk.second, bought_as, trades=True, day=LAST)
+    key = service.raw.get(desk.session.get_one(Import, imp_id).raw_path)
+    read = desk.reports[key]
+
+    def with_holdings() -> ParseResult:
+        result = read()
+        result.as_of = LAST
+        result.holdings = [
+            ParsedHolding(i, r, D(10), {}, price=D(100)) for i, r in enumerate((SHEKELS, ABROAD))
+        ]
+        return result
+
+    desk.reports[key] = with_holdings
+    desk.session.get_one(Import, imp_id).as_of = LAST
+    service.commit(imp_id)
+    desk.session.commit()
+    [bought] = desk.session.scalars(
+        select(Transaction.security_id).where(Transaction.import_id == imp_id)
+    )
+    assert bought != shared and bought in desk.held(desk.second)
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("accept", [None, True])
+def test_two_currencies_that_both_wait_are_two_listings_in_a_holdings_report(
+    desk: Desk, accept: bool | None
+) -> None:
+    euros = replace(ABROAD, currency="EUR")
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, replace(euros, currency_stated=False), trades=True)
+    desk.load(desk.first, BY_ISIN, admin=True)
+    assert desk.load(desk.second, ABROAD, euros, day=JULY).conflicts == []
+    both = desk.held(desk.second)
+    assert len(both) == 2
+    if accept:
+        settle(desk, "USD")
+    rebuild(desk.session, desk.settings)
+    assert desk.load(desk.second, euros, ABROAD, day=LAST).conflicts == []
+    assert desk.held(desk.second) == both
+    rebuild_changes_nothing(desk)
+
+
+def test_a_holding_by_number_beside_the_dollars_by_isin(desk: Desk) -> None:
+    desk.load(desk.first, replace(BOTH, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True)
+    desk.load(desk.first, BOTH, admin=True)
+    for day in (JULY, LAST):
+        assert desk.load(desk.second, BY_NUMBER, ABROAD, day=day).conflicts == []
+    assert len(desk.held(desk.second)) == 2
+    rebuild(desk.session, desk.settings)
+    rebuild_changes_nothing(desk)
+
+
 def test_a_question_by_another_portfolio_doesnt_stop_a_rebuild_of_both_listings(
     desk: Desk,
 ) -> None:
@@ -2627,7 +2711,7 @@ def test_a_rebuild_brings_rows_split_by_an_answer_taken_back_together(
     other, own, dollars = listing_beside_dollars(desk)
     take_back(desk, dollars)
     with monkeypatch.context() as before:
-        before.setattr(ImportService, "_is_on_own", lambda *_: False)
+        before.setattr(ImportService, "_is_on_own", lambda *_, **__: False)
         desk.load(other, SHEKELS, day=JULY)
     assert len(securities_of(desk, other)) == 2
     rebuild(desk.session, desk.settings)
