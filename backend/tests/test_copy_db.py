@@ -1351,7 +1351,7 @@ def test_rows_of_others_counts_a_row_without_a_portfolio(source: Source) -> None
     db = open_database(source.settings)
     with db.sessions() as session:
         ids = list(session.scalars(select(Portfolio.id)))
-        mine = session.scalars(select(Account.portfolio_id)).one()
+        mine = session.scalars(select(Account.portfolio_id).distinct()).one()
         other = next(i for i in ids if i != mine)
         session.add(ErrorLog(first_seen_at=datetime(2026, 12, 1, tzinfo=UTC),
                              last_seen_at=datetime(2026, 12, 1, tzinfo=UTC),
