@@ -511,6 +511,13 @@ def test_a_refresh_in_progress_refuses(
     assert target_counts()["jobs"] == 1 and target_counts()["portfolios"] == 0
 
 
+SETTLED: dict[str, Any] = {
+    "status": FeedbackStatus.DONE,
+    "pr": 1,
+    "closed_at": datetime(2026, 12, 7, tzinfo=UTC),
+}
+
+
 def error_naming(settings: Settings, sha: str, **fields: Any) -> None:
     """An error with no portfolio whose kept file is `sha`."""
     migrate(settings)
@@ -541,12 +548,7 @@ def test_the_files_of_replaced_errors_are_deleted(
 ) -> None:
     kept_for_an_error(raw_bucket, b"an unreadable report", "unreadable")
     kept_for_an_error(raw_bucket, b"a demo's file", "raw")
-    settled = {
-        "status": FeedbackStatus.DONE,
-        "pr": 1,
-        "closed_at": datetime(2026, 12, 7, tzinfo=UTC),
-    }
-    kept_for_an_error(raw_bucket, b"a demo's file, its error settled", "raw", **settled)
+    kept_for_an_error(raw_bucket, b"a demo's file, its error settled", "raw", **SETTLED)
     raw_bucket.blob("unreadable/" + "a" * 64 + ".xlsx").upload_from_string(b"of no error")
     assert main(copy_args(source)) == 0
     assert "files of the target's replaced errors deleted: 3" in capsys.readouterr().out
@@ -660,6 +662,64 @@ def test_an_error_file_uploaded_again_meanwhile_is_put_back(
     report = run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
     assert report.error_files == 0
     assert raw_bucket.names("unreadable/") == [f"unreadable/{sha}.xlsx"]
+
+
+@postgres
+def test_an_error_file_gone_meanwhile_is_not_counted_as_left(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept_for_an_error(raw_bucket, b"an unreadable report", "unreadable")
+    read = GcsRawStore.get
+
+    def getting(store: GcsRawStore, key: str) -> bytes:
+        if store.prefix == UNREADABLE_PREFIX:
+            store.delete(key)
+        return read(store, key)
+
+    monkeypatch.setattr(GcsRawStore, "get", getting)
+    report = run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert (report.error_files, report.error_files_left) == (0, 0)
+    assert raw_bucket.names("unreadable/") == []
+
+
+@postgres
+def test_an_error_file_stays_when_the_check_after_its_delete_fails(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha = kept_for_an_error(raw_bucket, b"an unreadable report", "unreadable")
+    answers = [False]  # the check before the delete; the next one raises
+    monkeypatch.setattr(copy_db, "_error_wants", lambda *_: answers.pop())
+    report = run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert not answers
+    assert (report.error_files, report.error_files_left) == (0, 1)
+    assert raw_bucket.names("unreadable/") == [f"unreadable/{sha}.xlsx"]
+
+
+@postgres
+def test_a_settled_error_of_the_source_does_not_keep_the_file(
+    source: Source, raw_bucket: FakeBucket
+) -> None:
+    sha = kept_for_an_error(raw_bucket, b"an unreadable report", "unreadable")
+    error_naming(source.settings, sha, **SETTLED)
+    assert main(copy_args(source)) == 0
+    assert raw_bucket.names("unreadable/") == []
+
+
+@postgres
+def test_a_demo_file_that_an_error_kept_goes_with_the_copy(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = get_settings()
+    demo = with_demo(settings, monkeypatch)
+    db = open_database(settings)
+    with db.sessions() as session:
+        key = session.scalar(select(func.min(Import.raw_path)).where(Import.raw_path != ""))
+    db.close()
+    assert key is not None and f"raw/{key}" in raw_bucket.names()
+    error_naming(settings, key[:64], portfolio_id=demo)
+    report = run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert report.error_files == 1  # deleting the demo left it for the error
+    assert raw_bucket.names("raw/") == sorted(f"raw/{p.name}" for p in source.raw.iterdir())
 
 
 @postgres

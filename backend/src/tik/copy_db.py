@@ -235,9 +235,12 @@ def non_empty_tables(
     return found
 
 
-def clear_replaced(conn: Connection, tables: list[Table]) -> dict[str, int]:
-    """Delete the target rows the source's replace (see REPLACED_TABLES); rows deleted per table."""
+def clear_replaced(conn: Connection, tables: list[Table]) -> tuple[dict[str, int], set[str]]:
+    """Delete the target rows the source's replace (see REPLACED_TABLES): the rows deleted per
+    table, and the files (by hash) that the deleted errors named. Settled errors' too: settling one
+    deletes its file under `unreadable/`, not a demo's kept in the raw store."""
     removed: dict[str, int] = {}
+    files: set[str] = set()
     for table in reversed(tables):  # a security goes after what points at it
         if table.name in REPLACED_TABLES:
             statement = delete(table)
@@ -247,19 +250,14 @@ def clear_replaced(conn: Connection, tables: list[Table]) -> dict[str, int]:
             statement = delete(table).where(table.c.portfolio_id.is_(None))
         else:
             continue
-        removed[table.name] = conn.execute(statement).rowcount
-    return {k: v for k, v in removed.items() if v}
-
-
-def replaced_error_files(conn: Connection) -> set[str]:
-    """The files (by hash) that the error rows `clear_replaced` deletes name. Settled ones too:
-    settling an error deletes its file under `unreadable/`, not a demo's kept in the raw store."""
-    rows = conn.scalars(
-        select(ErrorLog.file_sha256).where(
-            ErrorLog.portfolio_id.is_(None), ErrorLog.file_sha256.is_not(None)
-        )
-    )
-    return {sha for sha in rows if sha}
+        if table.name == ErrorLog.__tablename__:
+            # From the delete itself: an error recorded just before it is among them.
+            named = conn.scalars(statement.returning(table.c.file_sha256)).all()
+            removed[table.name] = len(named)
+            files = {sha for sha in named if sha}
+        else:
+            removed[table.name] = conn.execute(statement).rowcount
+    return {k: v for k, v in removed.items() if v}, files
 
 
 def _error_wants(conn: Connection, sha: str) -> bool:
@@ -308,10 +306,17 @@ def drop_error_files(
                 with engine.connect() as conn:
                     if wants(conn, sha):
                         continue
-                data = store.get(key)
+                try:
+                    data = store.get(key)
+                except FileNotFoundError:  # gone meanwhile: declined, or the bucket's rule
+                    continue
                 store.delete(key)
-                with engine.connect() as conn:
-                    back = wants(conn, sha)
+                try:
+                    with engine.connect() as conn:
+                        back = wants(conn, sha)
+                except Exception:  # can't tell: it stays, and is counted
+                    store.put(data, key[len(sha) :])
+                    raise
                 if back:  # uploaded again meanwhile: put it back
                     store.put(data, key[len(sha) :])
                 else:
@@ -693,8 +698,7 @@ def _copy(
             # The replaced rows go first: a portfolio-less error or feedback row may name the
             # target's local user.
             owner = hosted_user_id(dst, fetched_by) if fetched_by else None
-            error_files = replaced_error_files(dst)
-            report.removed = clear_replaced(dst, tables)
+            report.removed, error_files = clear_replaced(dst, tables)
             dst.execute(delete(ActionMapping).where(ActionMapping.is_seed.is_(True)))
             dst.execute(delete(User).where(User.is_local.is_(True)))
             kept = kept_counts(dst, tables)
