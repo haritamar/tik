@@ -14,8 +14,8 @@ export type StepState = "done" | "ask" | "wait";
 export interface Step {
   id: StepId;
   state: StepState;
-  /** For `dates`: a suggestion to confirm, or nothing to go on yet. */
-  reason?: "confirm" | "set";
+  /** For `dates`: a suggestion to confirm, nothing to go on yet, or too short for the rows. */
+  reason?: "confirm" | "set" | "widen";
 }
 
 export interface ImportFlow {
@@ -42,6 +42,11 @@ export function standing(imp: Import): Standing {
   return (imp.preview?.blockers.length ?? 1) > 0 ? "blocked" : "replaces";
 }
 
+/** The server's conflict when the file has rows outside the period that was set. */
+export function outsidePeriod(imp: Import): NoteData | undefined {
+  return imp.preview?.conflicts.find((c) => c.code === "rows_outside_period");
+}
+
 function datesStep(imp: Import): Step {
   if (imp.report_kind === "holdings") {
     if (imp.as_of === null) return { id: "dates", state: "ask", reason: "set" };
@@ -50,6 +55,7 @@ function datesStep(imp: Import): Step {
   }
   if (imp.period_from === null || imp.period_to === null)
     return { id: "dates", state: "ask", reason: "set" };
+  if (outsidePeriod(imp)) return { id: "dates", state: "ask", reason: "widen" };
   // A period guessed from the rows' dates is the portfolio's to confirm, as the CLI asks.
   if (imp.period_source === "suggested") return { id: "dates", state: "ask", reason: "confirm" };
   return { id: "dates", state: "done" };

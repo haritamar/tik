@@ -23,7 +23,7 @@ import {
   useDiscardImport,
   useUpdateImport,
 } from "./dataApi";
-import { importFlow, type Standing, standing, type Step } from "./importFlow";
+import { importFlow, outsidePeriod, type Standing, standing, type Step } from "./importFlow";
 import { type NoteData, NoteText } from "./Notice";
 import { actionQuestionId } from "./Questions";
 import { ActionButton, errorCode, importCardId, Note } from "./ui";
@@ -201,8 +201,14 @@ function DatesStep({ imp, reason }: { imp: Import; reason: Step["reason"] }) {
   const { t } = useTranslation();
   const update = useUpdateImport(imp.id);
   const holdings = imp.report_kind === "holdings";
-  const [from, setFrom] = useState(imp.period_from ?? "");
-  const [to, setTo] = useState(imp.period_to ?? "");
+  // A period too short for the file starts from the dates that fit all its rows.
+  const { first, last } = outsidePeriod(imp)?.params ?? {};
+  const [from, setFrom] = useState(
+    [imp.period_from ?? "", ...(typeof first === "string" ? [first] : [])].sort()[0] ?? "",
+  );
+  const [to, setTo] = useState(
+    [imp.period_to ?? "", ...(typeof last === "string" ? [last] : [])].sort().at(-1) ?? "",
+  );
   const [asOf, setAsOf] = useState(imp.as_of ?? "");
   if (holdings) {
     return (
@@ -239,13 +245,15 @@ function DatesStep({ imp, reason }: { imp: Import; reason: Step["reason"] }) {
   return (
     <Stack gap={8}>
       <Text fz={14} c={token("muted")}>
-        {reason !== "confirm"
-          ? t("data.import.periodMissing")
-          : t(
-              imp.period_basis === null
-                ? "data.import.periodSuggested"
-                : SUGGESTED[imp.period_basis],
-            )}
+        {reason === "widen"
+          ? t("data.import.periodWiden")
+          : reason !== "confirm"
+            ? t("data.import.periodMissing")
+            : t(
+                imp.period_basis === null
+                  ? "data.import.periodSuggested"
+                  : SUGGESTED[imp.period_basis],
+              )}
       </Text>
       <Box style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
         <TextInput
@@ -521,6 +529,7 @@ export function ImportCard({
   const account = imp.account_id === null ? undefined : byId.get(imp.account_id);
   const unknown = imp.preview?.unknown_actions ?? [];
   const firstUnknown = unknown[0];
+  const outside = outsidePeriod(imp);
   const dates =
     imp.report_kind === "holdings"
       ? imp.as_of && formatDate(imp.as_of)
@@ -547,13 +556,23 @@ export function ImportCard({
         <Text fz={14} c={token("muted")}>
           <bdi>{dates}</bdi>
         </Text>
-      ) : canManage ? (
-        <DatesStep
-          key={`${imp.period_from ?? ""}${imp.period_to ?? ""}${imp.as_of ?? ""}`}
-          imp={imp}
-          reason={step("dates")?.reason}
-        />
-      ) : null,
+      ) : (
+        <>
+          {outside && (
+            <Note tone="warn">
+              <span aria-hidden="true">! </span>
+              <NoteText note={outside} />
+            </Note>
+          )}
+          {canManage && (
+            <DatesStep
+              key={`${imp.period_from ?? ""}${imp.period_to ?? ""}${imp.as_of ?? ""}`}
+              imp={imp}
+              reason={step("dates")?.reason}
+            />
+          )}
+        </>
+      ),
     actions:
       unknown.length === 0 ? (
         <Text fz={14} c={token("muted")}>

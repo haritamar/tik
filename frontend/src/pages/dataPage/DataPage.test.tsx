@@ -1082,6 +1082,34 @@ describe("the Data page", () => {
     ]);
   });
 
+  it("asks to widen a period shorter than the file's rows, from dates that fit them", async () => {
+    const params = { first: "2025-12-30", last: "2026-03-01" };
+    const conflict = { code: "rows_outside_period", params, text: "widen it" };
+    state.imports = [
+      staged(
+        { id: 5, period_source: "user", period_from: "2026-01-01", period_to: "2026-01-31" },
+        { ready: false, diff: null, conflicts: [conflict], blockers: ["widen it"] },
+      ),
+    ];
+    state.writes["PATCH /api/imports/5"] = () => {
+      state.imports = [staged({ id: 5, period_source: "user" })];
+      return [200, state.imports[0]];
+    };
+    renderPage();
+    const card = await screen.findByRole("article", { name: "report.xlsx" });
+    expect(within(card).getAllByText(/30\/12\/2025.*01\/03\/2026/)).toHaveLength(1);
+    expect(within(card).getByText(s.import.periodWiden)).toBeInTheDocument();
+    expect(within(card).getByLabelText(s.import.from)).toHaveValue("2025-12-30");
+    expect(within(card).getByLabelText(s.import.to)).toHaveValue("2026-03-01");
+    fireEvent.click(within(card).getByRole("button", { name: s.import.confirmPeriod }));
+    await waitFor(() => {
+      expect(within(card).queryByText(s.import.periodWiden)).toBeNull();
+    });
+    expect(writes("PATCH").map((c) => c.body)).toEqual([
+      { period: { start: "2025-12-30", end: "2026-03-01" } },
+    ]);
+  });
+
   it("shows a holdings file's counts, warnings and estimated rows", async () => {
     state.imports = [
       staged(

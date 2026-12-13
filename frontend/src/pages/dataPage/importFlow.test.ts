@@ -90,8 +90,21 @@ describe("importFlow", () => {
     expect(flow.canCommit).toBe(false);
   });
 
+  it("asks for the period again when the file has rows outside it", () => {
+    const params = { first: "2025-12-30", last: "2026-03-01" };
+    const conflict = { code: "rows_outside_period", params, text: "x" };
+    const left = { ready: false, diff: null, conflicts: [conflict], blockers: ["x"] };
+    const imp = staged({ period_source: "user" }, left);
+    const flow = importFlow(imp);
+    expect(flow.steps[2]).toEqual({ id: "dates", state: "ask", reason: "widen" });
+    expect(flow.current).toBe("dates");
+    expect(states(imp).preview).toBe("wait");
+    expect(flow.canCommit).toBe(false);
+    expect(standing(imp)).toBe("ask");
+  });
+
   it("shows a conflict that leaves no diff", () => {
-    const conflict = { code: "rows_dont_fit", params: {}, text: "x" };
+    const conflict = { code: "rows_in_another_account", params: {}, text: "x" };
     const imp = staged({}, { ready: false, diff: null, conflicts: [conflict], blockers: ["x"] });
     expect(states(imp).preview).toBe("done");
     expect(importFlow(imp).canCommit).toBe(false);

@@ -24,6 +24,7 @@ from tik.db.enums import (
     AccountKind,
     CashModel,
     CurrencySource,
+    ImportStatus,
     Institution,
     ReportKind,
     TransactionType,
@@ -177,6 +178,28 @@ def test_settle_what_tik_cannot_know(client: TestClient) -> None:
     # The mapping is remembered for the next file.
     again = upload(client, **{"later.xlsx": ms.spark_transactions_xlsx(ms.SPARK_TXS[:3])})
     assert staged(again["later.xlsx"])["preview"]["unknown_actions"] == []
+
+
+def test_a_period_set_too_short_can_be_widened(client: TestClient) -> None:
+    spark = staged(upload(client, "spark_transactions.xlsx")["spark_transactions.xlsx"])
+    url = f"/api/imports/{spark['id']}"
+    unknown = spark["preview"]["unknown_actions"]
+    short = {"start": "2025-01-03", "end": "2025-02-28"}
+    body = {"new_account": {"account_kind": "gemel"}, "period": short}
+    preview = client.patch(url, json=body).json()["preview"]
+    (conflict,) = preview["conflicts"]
+    assert conflict["code"] == "rows_outside_period"
+    assert conflict["params"] == {"first": "2025-01-02", "last": "2025-04-01"}
+    assert preview["diff"] is None and not preview["ready"]
+    # What else the file asks is still asked.
+    assert unknown and preview["unknown_actions"] == unknown
+    error(commit(client, spark["id"]), 409, "import_blocked")
+    wide = {"start": conflict["params"]["first"], "end": conflict["params"]["last"]}
+    body = {"period": wide, "mappings": [unknown[0] | {"type": "FEE_OTHER"}]}
+    widened = client.patch(url, json=body).json()["preview"]
+    assert widened["conflicts"] == [] and widened["ready"]
+    assert widened["diff"]["added"] == len(ms.SPARK_TXS)
+    assert commit(client, spark["id"]).json()["status"] == "committed"
 
 
 def test_a_suggestion_continues_a_file_saved_meanwhile(client: TestClient) -> None:
@@ -680,6 +703,31 @@ def test_a_file_whose_rows_went_elsewhere_can_be_seen_and_discarded(
     assert [c["code"] for c in preview["conflicts"]] == ["rows_dont_fit"]
     assert preview["blockers"] and not preview["ready"]
     assert client.delete(url).status_code == 204
+
+
+def test_rows_another_account_has_are_named_as_such(client: TestClient) -> None:
+    files = {"a.zip": ms.kraken_zip()}
+    first = staged(upload(client, **files)["a.zip"])
+    assert commit(client, first["id"]).json()["status"] == "committed"
+    with database(client).sessions() as session:
+        home = session.get_one(Account, first["account_id"])
+        other = Account(
+            portfolio_id=home.portfolio_id,
+            institution=home.institution,
+            account_kind=home.account_kind,
+            display_name="Second",
+            cash_model=home.cash_model,
+            base_currency=home.base_currency,
+        )
+        session.add(other)
+        session.flush()
+        imp = session.get_one(Import, first["id"])
+        imp.status, imp.account_id = ImportStatus.STAGED, other.id
+        imp.preview_json = None
+        session.commit()
+    recompute(client)
+    preview = client.get(f"/api/imports/{first['id']}").json()["preview"]
+    assert [c["code"] for c in preview["conflicts"]] == ["rows_in_another_account"]
 
 
 def test_a_currency_picked_by_hand_is_not_replaced_in_a_batch(client: TestClient) -> None:
