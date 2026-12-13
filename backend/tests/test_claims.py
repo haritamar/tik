@@ -409,6 +409,17 @@ def test_a_second_currency_the_admin_decided_against_names_the_one_the_file_sets
     assert desk.number().currency == "ILS" and desk.open() == []
 
 
+def test_a_blocked_file_names_the_currency_the_admin_kept(desk: Desk) -> None:
+    in_euros = replace(BY_NUMBER, currency="EUR")
+    desk.load(desk.first, BY_NUMBER, in_euros, trades=True)
+    desk.answer(accept=False)
+    service, imp_id = desk.stage(desk.first, IN_DOLLARS, in_euros, trades=True, account="2")
+    preview = service.preview(imp_id)
+    [conflict], [kept] = preview.conflicts, preview.warnings
+    assert (conflict.params["stored"], conflict.params["reported"]) == ("ILS", "USD")
+    assert (kept.code, kept.params["stored"]) == ("currency_kept", "ILS")
+
+
 def test_a_holdings_report_with_one_security_in_two_currencies_still_blocks(desk: Desk) -> None:
     """Two rows of one security on a day can't be saved, whatever an admin would answer."""
     desk.load(desk.first, BY_NUMBER, trades=True)
