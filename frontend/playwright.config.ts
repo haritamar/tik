@@ -12,6 +12,8 @@ const SEEDED_PORT = PORTS.seeded;
  * so the Otsar file the Data page's test answers about can't share the import server.
  */
 const ANSWERS_PORT = PORTS.answers;
+/** A fifth server with the demo portfolio and no other, for demo.spec.ts, which only reads. */
+const DEMO_PORT = PORTS.demo;
 
 export default defineConfig({
   testDir: "e2e",
@@ -73,6 +75,16 @@ export default defineConfig({
       url: `http://127.0.0.1:${String(SEEDED_PORT)}/api/health`,
       reuseExistingServer: false,
       timeout: 120_000,
+    },
+    {
+      // With no stored prices the demo is built at its stand-in ones: no network.
+      command:
+        "rm -rf test-results/e2e-demo && uv run --project ../backend tik demo build && " +
+        `uv run --project ../backend tik serve --no-open --port ${String(DEMO_PORT)} --dist dist`,
+      env: { TIK_DATA_DIR: "test-results/e2e-demo", TIK_AUTO_REFRESH: "0" },
+      url: `http://127.0.0.1:${String(DEMO_PORT)}/api/health`,
+      reuseExistingServer: false,
+      timeout: 180_000,
     },
   ],
 });

@@ -244,6 +244,7 @@ use `UTCDateTime` (aware UTC only). Enums are `StrEnum`s stored as strings with 
   or missing tests.** Never skip the expected-value tests.
 - Coverage gates (CI fails below): backend ≥ 85% lines overall, and `importers/`, `ingest/`,
   `reconcile/`, `analytics/` ≥ 95% each (`scripts/check_coverage.py`); frontend ≥ 80%.
+- A new table, page or value pages show comes with demo data (`backend/src/tik/demo/`), or an exemption that says why not: `backend/tests/demo/test_coverage.py` and `frontend/e2e/demo.spec.ts` fail otherwise.
 - No network in unit tests. Tests that hit real APIs are marked `@pytest.mark.live` and excluded
   by default.
 - The suite runs on the synthetic fixtures in `backend/tests/synthetic/`, which are committed. No

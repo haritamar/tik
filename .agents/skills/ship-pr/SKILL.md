@@ -43,6 +43,9 @@ changes, and a recommendation (say whose).
 ## Done when
 Checkable outcomes: behaviour, tests, plan or docs updated.
 
+Demo: the demo data this adds (a new table, page, account kind or other value pages show), or why
+none.
+
 ## Pointers
 The plan section(s) for the full design, code paths, related issues and PRs.
 

@@ -1,7 +1,7 @@
 /**
  * Every port the dev and e2e servers use, in one place.
  *
- * `TIK_PORT_BASE` unset (or empty): the classic ports (dev 8000/5173, e2e 8123-8126), as in the
+ * `TIK_PORT_BASE` unset (or empty): the classic ports (dev 8000/5173, e2e 8123-8127), as in the
  * main checkout and CI. Set: each port is the base plus its offset below. The justfile sets the
  * base for every git worktree other than the main checkout (from a hash of its path), so
  * sessions in different worktrees never share a port. A base owns the ten ports base..base+9.
@@ -13,9 +13,18 @@ const OFFSETS = {
   import: 4, // imports write data, so a server of their own
   seeded: 5, // a synthetic portfolio imported through the CLI
   answers: 6, // a fresh server for answering questions
+  demo: 7, // the demo portfolio, and no other
 } as const;
 
-const CLASSIC = { api: 8000, vite: 5173, e2e: 8123, import: 8124, seeded: 8125, answers: 8126 };
+const CLASSIC = {
+  api: 8000,
+  vite: 5173,
+  e2e: 8123,
+  import: 8124,
+  seeded: 8125,
+  answers: 8126,
+  demo: 8127,
+};
 
 const raw = process.env["TIK_PORT_BASE"];
 const base = raw ? Number(raw) : null;
