@@ -16,7 +16,7 @@ from tik.analytics.series import Freq
 from tik.api.routes.analytics import _compute_returns, _compute_value_series, summary
 from tik.api.routes.datahealth import _prices
 from tik.db.enums import CashModel, Institution, ReportKind, SecurityKind, TransactionType
-from tik.db.models import Account, HoldingsSnapshot, Security
+from tik.db.models import Account, HoldingsSnapshot, Security, StatementChange
 from tik.reconcile.price_gaps import price_gaps
 
 from .test_known import World, d
@@ -290,6 +290,7 @@ def test_a_rate_behind_a_price_is_dated_where_it_stops_being_needed(session: Ses
         ("10", "1000", "20", None),  # at 50 a unit it looks like a split: the statements wait
         ("10", "20", "20", None),  # at the supposed price of 1 it looks like one
         ("10", "1000", "10", d(1, 12, 2023)),
+        ("10", "1000", "11", d(1, 12, 2023)),  # too small a change for a split
         (None, None, "20", d(1, 12, 2023)),  # it appears: never a split
     ],
 )
@@ -314,6 +315,72 @@ def test_no_day_is_promised_where_the_units_changed(
     assert isinstance(settled, AccountData)
     waits = (stated, value, opening) == ("10", "1000", "20")
     assert settled.start == (d(1, 1, 2024) if waits else d(1, 12, 2023))
+
+
+def test_a_rate_the_statements_lack_gives_no_second_start_day(session: Session) -> None:
+    """Both causes are found at once here: Y cuts the history in March, and the dollar security
+    in the statements has no rate before 15 November."""
+    w = World(session)
+    y = share(w, "1200001")
+    bank = moved_through(w, y)
+    usd = w.security("1100009", {d(31, 12, 2023): "10"}, "USD")
+    w.rate("USD", d(15, 11, 2023), "3.5")
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", usd, "-2")
+    for day in (d(31, 10, 2023), d(30, 11, 2023)):
+        w.holdings(bank, day, {usd: "2"})
+    for h in session.query(HoldingsSnapshot):
+        h.price = D(10)
+    session.flush()
+    [x] = session.query(Security).filter_by(tase_number="1100000")
+    w.holdings(bank, END, {x: "10"})
+    cut, rate = found(w)
+    assert (cut.note.code, cut.restores_from) == ("history_from_price", d(16, 11, 2023))
+    assert (rate.note.code, rate.fix) == ("no_rate_before", Fix.RATE)
+    assert rate.note.params == {"account": "Bank", "currency": "USD", "date": "2023-11-15"}
+    returns = _compute_returns(session, w.portfolio, "year", END, "ILS", View.NET, None, None, None,
+                               False)  # fmt: skip
+    assert [n.code for n in returns.problems] == ["history_from_price", "no_rate_before"]
+    # With a price the rate is what the history starts at, and says so.
+    w.price(y, d(1, 12, 2024), "50")
+    [rate] = found(w)
+    assert (rate.note.code, rate.note.params["date"]) == ("history_from_rate", "2023-11-16")
+
+
+def test_a_fund_whose_file_may_change_the_statements_prices(session: Session) -> None:
+    """The units doubled between two statements: at their own prices a purchase, at Maya's maybe a
+    split. A share's price changes nothing there, so its day is promised."""
+    w = World(session)
+    x, y = w.security("1100001", {d(31, 12, 2023): "100"}), fund(w)
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", y, "-20")
+    for day, units, value in ((d(31, 10, 2023), "10", "1000"), (d(30, 11, 2023), "20", "2000")):
+        w.holdings(bank, day, {x: "10", y: units}, values={x: "1000", y: value})
+    w.holdings(bank, END, {x: "10"})
+    [m] = found(w)
+    assert (m.fix, m.restores_from) == (Fix.PRICE_FILE, None)
+    y.kind, y.ticker = SecurityKind.STOCK, "GONE.TA"
+    session.flush()
+    [m] = found(w)
+    assert (m.fix, m.restores_from) == (Fix.PRICE, d(1, 11, 2023))
+
+
+def test_an_answered_change_leaves_the_day_certain(session: Session) -> None:
+    w = World(session)
+    x, y = w.security("1100001", {d(31, 12, 2023): "100"}), fund(w)
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", y, "-20")
+    w.holdings(bank, d(30, 11, 2023), {x: "10", y: "10"}, values={x: "1000", y: "1000"})
+    w.holdings(bank, END, {x: "10"})
+    [m] = found(w)
+    assert m.restores_from is None
+    session.add(StatementChange(account_id=bank.id, security_id=y.id, start=d(30, 11, 2023),
+                                end=d(31, 12, 2023), split=True, answered_at=w.clock))  # fmt: skip
+    session.flush()
+    [m] = found(w)
+    assert m.restores_from == d(1, 12, 2023)
 
 
 def test_the_day_stands_where_the_statements_dont_reach_the_opening(session: Session) -> None:

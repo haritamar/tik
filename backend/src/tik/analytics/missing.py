@@ -14,7 +14,7 @@ from enum import StrEnum
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.analytics.early import early_history
+from tik.analytics.early import no_rate_before, price_may_ask
 from tik.analytics.flows import AccountData
 from tik.analytics.known import checked, has_begun, history_notes, settle, since
 from tik.analytics.market import Market, MarketError
@@ -54,6 +54,7 @@ FIXES: dict[str, Fix | None] = {
     "history_from_price": Fix.PRICE,
     "no_rate": Fix.RATE,
     "history_from_rate": Fix.RATE,
+    "no_rate_before": Fix.RATE,
     "statement_no_rate": Fix.RATE,
     "statements_gap": Fix.STATEMENT,
     "statement_unpriced": Fix.STATEMENT,
@@ -120,15 +121,15 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
         if fix in (Fix.RATE, Fix.STATEMENT) and about not in said:
             said.add(about)
             if note.code == "history_from_rate":
-                note = _no_rate_before(priced, note)
+                note = _without_a_start(priced, note)
             out.append(Missing(account.id, note, fix))
     return out
 
 
-def _no_rate_before(market: Market, note: Note) -> Note:
+def _without_a_start(market: Market, note: Note) -> Note:
     """A missing rate found behind a missing price, with the day the account needs it up to:
     the history doesn't start there while the price is missing (the price's own line says where)."""
-    name, currency = note.params["account"], str(note.params["currency"])
+    currency = str(note.params["currency"])
     # The history starts the day after the first one that can be valued: there may be a rate then.
     day = date.fromisoformat(str(note.params["date"]))
     try:
@@ -136,11 +137,7 @@ def _no_rate_before(market: Market, note: Note) -> Note:
         day -= timedelta(days=1)
     except MarketError:
         pass
-    return Note(
-        "no_rate_before",
-        f"{name}: there is also no {currency} exchange rate before {day:%d/%m/%Y}",
-        account=name, currency=currency, date=day,
-    )  # fmt: skip
+    return no_rate_before(str(note.params["account"]), currency, day)
 
 
 def _suppose_priced(market: Market, security_id: int, day: date) -> None:
@@ -182,20 +179,10 @@ def _start_with_a_price(
     found = settle(session, account, market, today, daily=True)
     if isinstance(found, Note) or not found.history or found.known_from is not None:
         return None
-    return None if _may_be_split(market, found, security_id) else found.start
-
-
-def _may_be_split(market: Market, d: AccountData, security_id: int) -> bool:
-    """Whether the security's units differ between the last monthly statement that counts and the
-    opening. Only its real price can tell whether that looks like a split, and then the statements
-    wait for an answer; the supposed price can neither raise that question nor rule it out."""
-    if any(q.security_id == security_id for q in early_history(market, d).questions):
-        return True
-    if d.early is None:
-        return False
-    last = d.early.parts[-1]
-    before, after = last.before.held.get(security_id), last.after.held.get(security_id)
-    return before is not None and after is not None and before.quantity != after.quantity
+    file = takes_price_file(session, session.get_one(Security, security_id))
+    if price_may_ask(market, found, security_id, all_prices=file):
+        return None
+    return found.start
 
 
 def _unpriced(d: AccountData, market: Market, today: date) -> dict[int, tuple[date, date]]:

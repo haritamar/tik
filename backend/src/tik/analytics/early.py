@@ -295,8 +295,13 @@ def _looks_split(a: Held, b: Held) -> bool:
     before, after = a.quantity * a.price, b.quantity * b.price
     if before <= 0 or after <= 0 or a.quantity <= 0 or b.quantity <= 0:
         return False
-    units, value = b.quantity / a.quantity, after / before
-    return max(units, 1 / units) >= SPLIT_UNITS and max(value, 1 / value) <= SPLIT_VALUE
+    value = after / before
+    return _units_like_a_split(a, b) and max(value, 1 / value) <= SPLIT_VALUE
+
+
+def _units_like_a_split(a: Held, b: Held) -> bool:
+    units = b.quantity / a.quantity
+    return units > 0 and max(units, 1 / units) >= SPLIT_UNITS
 
 
 # ---- The trades between them
@@ -483,6 +488,40 @@ def history_from(account: str, day: date, cause: Note | None) -> Note:
         )  # fmt: skip
     return Note("history_from", f"{said}something it held before then can't be valued",
                 account=account, date=day)  # fmt: skip
+
+
+def no_rate_before(account: str, currency: str, day: date) -> Note:
+    """A missing rate that isn't what the account's history starts at: something else cuts it
+    later, and says from which day."""
+    return Note(
+        "no_rate_before",
+        f"{account}: there is also no {currency} exchange rate before {day:%d/%m/%Y}",
+        account=account, currency=currency, date=day,
+    )  # fmt: skip
+
+
+def price_may_ask(market: Market, d: AccountData, security_id: int, *, all_prices: bool) -> bool:
+    """Whether a price for the security could raise (or settle) the question whether it was split,
+    so that the day its account's history starts can't be told without the price: its units
+    changed like a split's between the last statement that counts and the opening, the one line
+    valued at a market price. With `all_prices` (a Maya file, whose prices replace the
+    statements' own) between any two statements. An answered change asks nothing."""
+    assert d.health.opening is not None
+    opening = d.health.opening.start - DAY
+    if any(
+        q.security_id == security_id and (all_prices or q.end == opening)
+        for q in early_history(market, d).questions
+    ):
+        return True
+    if d.early is None:
+        return False
+    answers = _answers(market.session, d.account.id)
+    for p in d.early.parts if all_prices else d.early.parts[-1:]:
+        a, b = p.before.held.get(security_id), p.after.held.get(security_id)
+        answered = (security_id, p.before.day, p.after.day) in answers
+        if a is not None and b is not None and not answered and _units_like_a_split(a, b):
+            return True
+    return False
 
 
 def _rates_from(market: Market, early: Early, currency: str) -> tuple[date, Note | None]:

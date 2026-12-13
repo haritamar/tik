@@ -25,7 +25,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from tik.analytics.early import history_from, with_early
+from tik.analytics.early import history_from, no_rate_before, with_early
 from tik.analytics.flows import (
     DAY,
     INSIDE_EXTERNAL,
@@ -626,10 +626,16 @@ def late_history(d: AccountData) -> Note | None:
 
 
 def history_notes(d: AccountData) -> list[Note]:
-    """Why the account's history doesn't go back as far as its data."""
+    """Why the account's history doesn't go back as far as its data. It starts on one day: where
+    something cuts it later than its statements' missing rate does, the rate is said without one."""
     if not d.history:
         return []
-    return [n for n in (late_history(d), d.early_note) if n is not None]
+    late, early = late_history(d), d.early_note
+    if late is not None and early is not None and early.code == "history_from_rate":
+        # The estimated history starts the day after the first one with every rate.
+        day = date.fromisoformat(str(early.params["date"])) - DAY
+        early = no_rate_before(d.account.display_name, str(early.params["currency"]), day)
+    return [n for n in (late, early) if n is not None]
 
 
 def estimated_history(d: AccountData, end: date) -> Note | None:
