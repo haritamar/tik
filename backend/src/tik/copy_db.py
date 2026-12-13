@@ -18,7 +18,8 @@ database password never lands on a laptop). It:
    id sequence past the largest id (of both sides), and compares both sides (row counts, then
    every column of every row, money exactly as Decimal) before committing. Any mismatch rolls
    it all back;
-6. once that is committed, deletes the files that only the target's replaced errors named
+6. once that is committed, looks for each raw file again and puts back one that went meanwhile
+   (`restore_raw`), then deletes the files that only the target's replaced errors named
    (`drop_error_files`).
 
 Output is counts only: table names and numbers, never a value. Every failure is a `CopyDbError`
@@ -93,7 +94,11 @@ class RawReport:
     bad_name: int = 0  # a name that is not its content's SHA-256
     bad_copy: int = 0  # written, but not read back as the same bytes
     missing: int = 0  # listed, but gone or unreadable when read
-    shas: set[str] = field(default_factory=set)  # of the source's files, now all in the target
+    names: list[str] = field(default_factory=list)  # the source's files, now all in the target
+
+    @property
+    def shas(self) -> set[str]:
+        return {name.partition(".")[0] for name in self.names}
 
     @property
     def failed(self) -> int:
@@ -110,6 +115,8 @@ class RawReport:
 class CopyReport:
     counts: dict[str, int] = field(default_factory=dict)  # rows per table (equal on both sides)
     raw: RawReport = field(default_factory=RawReport)
+    raw_restored: int = 0  # raw files gone from the target by the commit, and put back
+    raw_lost: int = 0  # those that couldn't be looked for or put back (the copy stands)
     demos: int = 0  # the target's demo, and portfolios a build left, deleted before the copy
     removed: dict[str, int] = field(default_factory=dict)  # target rows replaced, per table
     stamped: int = 0  # fetched imports given `fetched_by` (with --fetched-by)
@@ -569,7 +576,7 @@ def copy_raw(source: RawStore, target: RawStore) -> RawReport:
         if sha256_hex(data) != digest:  # not the content-addressed name tik gave it
             report.bad_name += 1
             continue
-        report.shas.add(digest)
+        report.names.append(name)
         try:
             key = (
                 target.put(data, name[len(digest) :])
@@ -596,6 +603,31 @@ def _present(target: RawStore, name: str, digest: str) -> bool:
     if sha256_hex(target.get(key)) != digest:
         raise CopyDbError("a file in the raw store differs from the source file of its name")
     return True
+
+
+def restore_raw(source: RawStore, target: RawStore, names: Collection[str]) -> tuple[int, int]:
+    """Put back the raw files that went from the target since `copy_raw` found or wrote them: how
+    many were, and how many couldn't be looked for or put back. Never raises, as the copy stands.
+
+    Only once the copied rows are committed. A demo build that lost its lock can be deleting its
+    files during the copy, and the source's own demo can have the same ones. A file it deleted
+    before the commit, when no row it could see named it, is put back here; one it deletes later it
+    puts back itself, as it looks for such a row after each delete (`demo/delete.py`)."""
+    restored = lost = 0
+    for name in names:
+        digest = name.partition(".")[0]
+        try:
+            if target.has(name.lower()):
+                continue
+            data = source.get(name)
+            if sha256_hex(data) != digest:  # changed since it was copied
+                lost += 1
+                continue
+            target.put(data, name[len(digest) :])
+            restored += 1
+        except Exception:
+            lost += 1
+    return restored, lost
 
 
 def refuse_used(conn: Connection, tables: list[Table], demos: Collection[int] = ()) -> None:
@@ -677,7 +709,8 @@ def _copy(
     fetched_by: str | None,
 ) -> CopyReport:
     """The raw files, then every table in one transaction, into a target without a portfolio."""
-    report = CopyReport(raw=copy_raw(source_raw, raw_store(settings)))
+    target_raw = raw_store(settings)
+    report = CopyReport(raw=copy_raw(source_raw, target_raw))
     if report.raw.failed:
         raise CopyDbError(
             f"raw files failed ({report.raw.describe()}); the database was not copied"
@@ -722,6 +755,7 @@ def _copy(
         raise CopyDbError(
             f"database error in {step} ({type(e).__name__}); nothing was written"
         ) from None
+    report.raw_restored, report.raw_lost = restore_raw(source_raw, target_raw, report.raw.names)
     report.error_files, report.error_files_left = drop_error_files(
         target_engine, settings, error_files, report.raw.shas
     )
