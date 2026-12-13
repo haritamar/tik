@@ -3222,6 +3222,7 @@ describe("the Data page", () => {
         merge: null,
         status: "pending",
         previous: null,
+        settles_kind: null,
         ...over,
       });
       const twin = {
@@ -3264,6 +3265,7 @@ describe("the Data page", () => {
           answer: "accept",
           stored: "ILS",
           merges_with: null,
+          settles_kind: null,
         });
         expect(await screen.findByText(s.questions.noneOpen)).toBeInTheDocument();
         fireEvent.click(within(card).getByRole("button", { name: s.questions.changeAnswer }));
@@ -3290,6 +3292,45 @@ describe("the Data page", () => {
         const done = await within(card).findByRole("status");
         expect(plain(done.textContent)).toBe("Global Fund and Twin Fund are now one security.");
         expect(writes("POST")[0]?.body).toMatchObject({ answer: "accept", merges_with: 41 });
+      });
+
+      it("names a kind in words, also in the earlier answers", async () => {
+        admin();
+        asked();
+        facts = [fact({ field: "kind", stored: "etf", reported: "bond" })];
+        state.writes[`POST ${url}`] = () => {
+          facts = [fact({ field: "kind", stored: "bond", reported: "bond", status: "accepted" })];
+          return [204, null];
+        };
+        renderPage();
+        const card = await screen.findByRole("article", { name: s.sharedSecurity.kind });
+        expect(plain(card.textContent)).toContain(
+          "A report gives the kind of Global Fund as Bond, but tik has ETF. Which is right?",
+        );
+        expect(within(card).getByRole("button", { name: /^Keep .*ETF/ })).toBeInTheDocument();
+        fireEvent.click(within(card).getByRole("button", { name: /^Use .*Bond/ }));
+        const done = await within(card).findByRole("status");
+        expect(plain(done.textContent)).toContain("The kind of Global Fund is now Bond");
+        cleanup();
+        renderPage();
+        fireEvent.click(await screen.findByRole("button", { name: "Your earlier answers (1)" }));
+        const list = screen.getByRole("list", { name: s.answered.title });
+        expect(plain(list.textContent)).toContain("The kind of Global Fund is now Bond");
+      });
+
+      it("says the kind that accepting a currency sets too", async () => {
+        admin();
+        asked();
+        facts = [fact({ settles_kind: "bond" })];
+        state.writes[`POST ${url}`] = () => [204, null];
+        renderPage();
+        const card = await screen.findByRole("article", { name: s.sharedSecurity.kind });
+        expect(plain(card.textContent)).toContain(
+          "The same report gives its kind as Bond. Using USD sets that too.",
+        );
+        fireEvent.click(within(card).getByRole("button", { name: /^Use .*USD/ }));
+        await within(card).findByRole("status");
+        expect(writes("POST")[0]?.body).toMatchObject({ answer: "accept", settles_kind: "bond" });
       });
 
       it("keeps two securities apart", async () => {
@@ -3325,7 +3366,7 @@ describe("the Data page", () => {
         admin();
         asked();
         facts = [
-          fact({ status: "accepted", stored: "USD", previous: "ILS" }),
+          fact({ status: "accepted", stored: "USD", previous: "ILS", settles_kind: "bond" }),
           fact({ id: 8, status: "kept" }),
           fact({ id: 9, status: "kept", field: "symbol", stored: null, reported: "FND" }),
         ];
@@ -3340,7 +3381,7 @@ describe("the Data page", () => {
           "listitem",
         );
         expect(rows.map((r) => plain(r.textContent))).toEqual([
-          expect.stringContaining("is now USD"),
+          expect.stringMatching(/is now USD.*also takes back its kind, Bond\./),
           expect.stringContaining("Reports that say USD won't ask again"),
           expect.stringContaining("FND isn't the symbol of Global Fund"),
         ]);

@@ -19,7 +19,11 @@ import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { type CurrencyQuestion, useCurrencyQuestions } from "../../portfolio/useCurrencyQuestions";
 import { useOpenQuestions } from "../../portfolio/useOpenQuestions";
 import { type SameFundQuestion, useSameFundQuestions } from "../../portfolio/useSameFundQuestions";
-import { type SecurityQuestion, useSecurityQuestions } from "../../portfolio/useSecurityQuestions";
+import {
+  type SecurityQuestion,
+  useFactValue,
+  useSecurityQuestions,
+} from "../../portfolio/useSecurityQuestions";
 import { PHONE_QUERY } from "../../shell/nav";
 import { token } from "../../theme/theme";
 import { CurrencyForm } from "./CurrencyForm";
@@ -1281,6 +1285,7 @@ function SecurityFactCard({ item, answer, onAnswer }: CardProps<"security">) {
   const { merge } = question;
   const field = t(`securityFields.${question.field}`);
   const name = isolate(question.name);
+  const factValue = useFactValue();
   const decide = (choice: "accept" | "keep") => () => {
     save.mutate(choice, {
       onSuccess: () => {
@@ -1293,8 +1298,8 @@ function SecurityFactCard({ item, answer, onAnswer }: CardProps<"security">) {
     security: name,
     other: isolate(merge?.name ?? ""),
     field,
-    reported: isolate(question.reported),
-    stored: question.stored === null ? "" : isolate(question.stored),
+    reported: isolate(factValue(question.field, question.reported)),
+    stored: question.stored === null ? "" : isolate(factValue(question.field, question.stored)),
   };
   let body: ReactNode;
   if (said !== undefined) {
@@ -1341,6 +1346,14 @@ function SecurityFactCard({ item, answer, onAnswer }: CardProps<"security">) {
               transactions: merge.transactions,
               holdings: merge.holdings,
               prices: merge.prices,
+            })}
+          </Text>
+        )}
+        {question.settles_kind !== null && (
+          <Text fz={14}>
+            {t("data.sharedSecurity.alsoKind", {
+              kind: isolate(factValue("kind", question.settles_kind)),
+              reported: values.reported,
             })}
           </Text>
         )}
@@ -1803,6 +1816,7 @@ function EarlierAnswers({
   const undoTrack = useUndoTrackLink();
   const undoClosed = useUndoClosed();
   const undoSecurity = useUndoSecurityAnswer();
+  const factValue = useFactValue();
   // The row whose answer is being changed: its button waits, and only its error shows.
   const [active, setActive] = useState<{
     key: string;
@@ -1835,19 +1849,28 @@ function EarlierAnswers({
     ...securities.map((q) => ({
       key: securityQuestionId(q.id),
       kind: "security" as const,
-      text: t(
-        q.status === "accepted"
-          ? "data.sharedSecurity.accepted"
-          : q.stored === null
-            ? "data.sharedSecurity.refused"
-            : "data.sharedSecurity.kept",
-        {
-          security: isolate(q.name),
-          field: t(`securityFields.${q.field}`),
-          reported: isolate(q.reported),
-          stored: isolate(q.stored ?? ""),
-        },
-      ),
+      text: [
+        t(
+          q.status === "accepted"
+            ? "data.sharedSecurity.accepted"
+            : q.stored === null
+              ? "data.sharedSecurity.refused"
+              : "data.sharedSecurity.kept",
+          {
+            security: isolate(q.name),
+            field: t(`securityFields.${q.field}`),
+            reported: isolate(factValue(q.field, q.reported)),
+            stored: isolate(factValue(q.field, q.stored ?? "")),
+          },
+        ),
+        ...(q.settles_kind === null
+          ? []
+          : [
+              t("data.sharedSecurity.alsoUndone", {
+                kind: isolate(factValue("kind", q.settles_kind)),
+              }),
+            ]),
+      ].join(" "),
       undo: () => {
         setActive({ key: securityQuestionId(q.id), kind: "security" });
         undoSecurity.mutate(q.id, {

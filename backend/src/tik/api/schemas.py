@@ -464,6 +464,10 @@ class SecurityQuestionOut(Out):
     merge: MergeOut | None
     status: ClaimStatus
     previous: str | None = Field(description="accepted: what it replaced (null: it was unknown)")
+    settles_kind: SecurityKind | None = Field(
+        description="a currency: the kind that the same report says, set with it if accepted "
+        "(open) or taken back with it if undone (accepted)"
+    )
 
 
 class SecurityAnswerIn(In):
@@ -473,6 +477,9 @@ class SecurityAnswerIn(In):
     answer: Literal["accept", "keep"]
     stored: str | None
     merges_with: int | None = Field(description="the id of `merge`, when the question had one")
+    settles_kind: SecurityKind | None = Field(
+        None, description="to accept a currency: the question's `settles_kind`"
+    )
 
 
 class PriceIn(In):

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 
 import { api, unwrap } from "../api/client";
 import { portfolioKey } from "../api/keys";
@@ -7,6 +8,13 @@ import { useMe } from "../auth/useMe";
 import { usePortfolio } from "./PortfolioProvider";
 
 export type SecurityQuestion = components["schemas"]["SecurityQuestionOut"];
+
+/** A fact's value as the user reads it: a kind is a code ("bond"), the rest are shown as they are. */
+export function useFactValue(): (field: SecurityQuestion["field"], value: string) => string {
+  const { t } = useTranslation();
+  return (field, value) =>
+    field === "kind" ? t(`security.kinds.${value}`, { defaultValue: value }) : value;
+}
 
 /**
  * What reports say about securities that others hold too, in every portfolio (old#335): only the

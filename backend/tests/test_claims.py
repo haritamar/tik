@@ -850,6 +850,201 @@ def test_a_bond_whose_currency_is_not_taken_changes_no_kind(desk: Desk) -> None:
     assert desk.number().kind is SecurityKind.ETF and desk.number().currency == "ILS"
 
 
+def calls_it_a_bond(desk: Desk, security: Security) -> None:
+    """The latest import's report says the security is a bond."""
+    latest = desk.session.scalars(select(Import.id).order_by(Import.id.desc())).first()
+    assert latest is not None
+    claims.record(desk.session, security.id, ClaimField.KIND, "bond", latest)
+    desk.session.commit()
+
+
+def test_a_kind_is_accepted_kept_and_changed_back(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BY_NUMBER)
+    fund = desk.number()
+    calls_it_a_bond(desk, fund)
+    assert desk.open() == desk.open(desk.second) == [(ClaimField.KIND, "bond")]
+    assert desk.open(desk.first) == []
+    claim_id = desk.claim().id
+    with pytest.raises(claims.ClaimChangedError):  # a refresh reclassified it meanwhile
+        claims.accept(desk.session, claim_id, "mutual_fund", None)
+    desk.answer()
+    assert fund.kind is SecurityKind.BOND and desk.open() == []
+    assert [c.replaced_value for c in claims.answered(desk.session)] == ["etf"]
+    claims.undo(desk.session, claim_id)
+    assert fund.kind is SecurityKind.ETF and desk.open() == [(ClaimField.KIND, "bond")]
+    desk.answer(accept=False)
+    assert fund.kind is SecurityKind.ETF and desk.open() == []
+    claims.undo(desk.session, claim_id)
+    fund.kind = SecurityKind.CRYPTO  # not a default kind: no report changes it
+    assert desk.open() == []
+
+
+def test_accepting_a_currency_settles_the_kind_its_report_says(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(BY_NUMBER, currency="USD"))
+    fund = desk.number()
+    calls_it_a_bond(desk, fund)
+    # One question: the row may be about another security with that number.
+    claim = desk.claim()
+    assert claim.field is ClaimField.CURRENCY and desk.open(desk.second) == desk.open()
+    also = claims.settles_kind(desk.session, claim)
+    assert also is not None and also.value == "bond"
+    with pytest.raises(claims.ClaimChangedError):  # the admin wasn't told
+        claims.accept(desk.session, claim.id, "ILS", None)
+    desk.session.rollback()
+    claims.accept(desk.session, claim.id, "ILS", None, kind="bond")
+    desk.session.commit()
+    assert (fund.currency, fund.kind) == ("USD", SecurityKind.BOND) and desk.open() == []
+    assert {c.field for c in claims.answered(desk.session)} == {
+        ClaimField.CURRENCY, ClaimField.KIND
+    }  # fmt: skip
+    claims.undo(desk.session, claim.id)  # both go back, and one question returns
+    assert (fund.currency, fund.kind) == ("ILS", SecurityKind.ETF)
+    assert desk.open() == [(ClaimField.CURRENCY, "USD")]
+    claims.keep(desk.session, claim.id, "ILS", None)
+    assert desk.open() == [] and fund.kind is SecurityKind.ETF
+
+
+def test_one_securitys_currency_hides_no_other_securitys_kind(desk: Desk) -> None:
+    """Both in one report; the admin keeps the first one's currency."""
+    other = replace(BY_NUMBER, key="2222222")
+    desk.load(desk.first, BY_NUMBER, other)
+    desk.load(desk.second, replace(BY_NUMBER, currency="USD"), other)
+    calls_it_a_bond(desk, desk.number())
+    calls_it_a_bond(desk, desk.number("2222222"))
+
+    def asked() -> set[tuple[int, ClaimField]]:
+        return {(c.security_id, c.field) for c in claims.open_claims(desk.session)}
+
+    first, second = desk.number().id, desk.number("2222222").id
+    assert asked() == {(first, ClaimField.CURRENCY), (second, ClaimField.KIND)}
+    [dollars] = [c for c in claims.open_claims(desk.session) if c.security_id == first]
+    claims.keep(desk.session, dollars.id, "ILS", None)
+    assert asked() == {(second, ClaimField.KIND)}
+
+
+def test_a_question_goes_with_its_own_securitys_rows(desk: Desk) -> None:
+    """The report still has rows of another security that it says something about."""
+    other = replace(BY_NUMBER, key="2222222")
+    desk.load(desk.first, BY_NUMBER, other)
+    desk.load(desk.second, replace(BY_NUMBER, currency="USD"), replace(other, symbol="FND"))
+    calls_it_a_bond(desk, desk.number())
+    dollars = claims.find(desk.session, desk.number().id, ClaimField.CURRENCY, "USD")
+    assert dollars is not None and claims.settles_kind(desk.session, dollars) is not None
+    latest = desk.session.scalars(select(Import.id).order_by(Import.id.desc())).first()
+    desk.session.execute(
+        delete(HoldingsSnapshot).where(
+            HoldingsSnapshot.security_id == desk.number().id, HoldingsSnapshot.import_id == latest
+        )
+    )
+    assert desk.open() == [(ClaimField.SYMBOL, "FND")]
+    assert claims.settles_kind(desk.session, dollars) is None
+
+
+def test_a_kind_the_admin_kept_stands_for_every_import(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BY_NUMBER)
+    calls_it_a_bond(desk, desk.number())
+    desk.answer(accept=False)
+    assert codes(desk.load(desk.second, BOND, admin=True, day=date(2025, 7, 31))) == []
+    assert desk.number().kind is SecurityKind.ETF
+    rebuild(desk.session, desk.settings)
+    assert desk.number().kind is SecurityKind.ETF
+
+
+def test_a_kind_settled_with_a_currency_can_be_changed_back_alone(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(BY_NUMBER, currency="USD"))
+    fund = desk.number()
+    calls_it_a_bond(desk, fund)
+    currency = desk.claim()
+    claims.accept(desk.session, currency.id, "ILS", None, kind="bond")
+    [kind] = [c for c in claims.answered(desk.session) if c.field is ClaimField.KIND]
+    claims.undo(desk.session, kind.id)
+    assert (fund.currency, fund.kind) == ("USD", SecurityKind.ETF)
+    assert desk.open() == [(ClaimField.KIND, "bond")]  # the currency is right now: a question
+    desk.answer()  # answered on its own, so the currency's undoing leaves it
+    claims.undo(desk.session, currency.id)
+    assert (fund.currency, fund.kind) == ("ILS", SecurityKind.BOND)
+
+
+def test_a_second_accepted_currency_leaves_the_kind(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(BY_NUMBER, currency="USD"))
+    fund = desk.number()
+    calls_it_a_bond(desk, fund)
+    claims.accept(desk.session, desk.claim().id, "ILS", None, kind="bond")
+    desk.session.commit()
+    desk.load(third(desk), replace(BY_NUMBER, currency="EUR"))
+    euros = desk.claim()
+    assert claims.settles_kind(desk.session, euros) is None
+    claims.accept(desk.session, euros.id, "USD", None)
+    claims.undo(desk.session, euros.id)
+    assert (fund.currency, fund.kind) == ("USD", SecurityKind.BOND)
+
+
+def test_a_currency_settles_no_kind_that_was_kept_or_another_report_says(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    fund = desk.number()
+    desk.load(desk.second, BY_NUMBER)
+    calls_it_a_bond(desk, fund)  # a report in the stored currency
+    desk.load(third(desk), replace(BY_NUMBER, currency="USD"))
+    assert {f for f, _ in desk.open()} == {ClaimField.KIND, ClaimField.CURRENCY}
+    asked = {c.field: c for c in claims.open_claims(desk.session)}
+    assert claims.settles_kind(desk.session, asked[ClaimField.CURRENCY]) is None
+    claims.keep(desk.session, asked[ClaimField.KIND].id, "etf", None)
+    calls_it_a_bond(desk, fund)  # now the dollar report says so too, but it was decided
+    assert claims.settles_kind(desk.session, asked[ClaimField.CURRENCY]) is None
+    claims.accept(desk.session, asked[ClaimField.CURRENCY].id, "ILS", None)
+    assert (fund.currency, fund.kind) == ("USD", SecurityKind.ETF)
+
+
+def test_a_kind_accepted_for_a_merged_duplicate_is_asked_again(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BY_ISIN)
+    duplicate = desk.session.scalars(select(Security).where(Security.isin == ISIN)).one()
+    calls_it_a_bond(desk, duplicate)
+    desk.answer()
+    merge_security(desk.session, duplicate, desk.number())
+    desk.session.commit()
+    assert desk.number().kind is SecurityKind.ETF and desk.open() == [(ClaimField.KIND, "bond")]
+
+
+def test_a_merge_keeps_which_currency_settled_a_kind(desk: Desk) -> None:
+    """Both securities have the currency's claim, so the duplicate's goes."""
+    session = desk.session
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BY_ISIN)
+    duplicate = session.scalars(select(Security).where(Security.isin == ISIN)).one()
+    survivor = desk.number()
+    source = session.scalars(select(Import.id).order_by(Import.id.desc())).first()
+    assert source is not None
+    for security in (survivor, duplicate):
+        claims.record(session, security.id, ClaimField.CURRENCY, "USD", source)
+    claims.record(session, duplicate.id, ClaimField.KIND, "bond", source)
+    mine = claims.find(session, survivor.id, ClaimField.CURRENCY, "USD")
+    theirs = claims.find(session, duplicate.id, ClaimField.CURRENCY, "USD")
+    kind = claims.find(session, duplicate.id, ClaimField.KIND, "bond")
+    assert mine is not None and theirs is not None and kind is not None
+    kind.status, kind.settled_by = ClaimStatus.ACCEPTED, theirs.id
+    kind.answered_at = datetime.now(UTC)
+    survivor.kind = duplicate.kind = SecurityKind.BOND
+    session.flush()
+    merge_security(session, duplicate, survivor)
+    session.expire_all()
+    assert (kind.security_id, kind.status, kind.settled_by) == (
+        survivor.id, ClaimStatus.ACCEPTED, mine.id
+    )  # fmt: skip
+    for status, taken_back in [
+        (ClaimStatus.PENDING, []),
+        (ClaimStatus.KEPT, []),
+        (ClaimStatus.ACCEPTED, [kind]),
+    ]:
+        mine.status = status
+        assert claims.settled_with(session, mine) == taken_back
+
+
 def test_an_admins_import_numbers_or_merges_with_a_warning(desk: Desk) -> None:
     desk.load(desk.first, BY_ISIN)
     preview = desk.load(desk.second, BOTH, admin=True)

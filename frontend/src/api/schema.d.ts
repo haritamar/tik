@@ -2673,10 +2673,10 @@ export interface components {
     /**
      * ClaimField
      * @description A shared fact of a security that a report may say (old#335). An ISIN another security has
-     *     means the two are one.
+     *     means the two are one; a kind is only ever a bond (#61).
      * @enum {string}
      */
-    ClaimField: "isin" | "symbol" | "currency";
+    ClaimField: "isin" | "symbol" | "currency" | "kind";
     /**
      * ClaimStatus
      * @enum {string}
@@ -5046,6 +5046,8 @@ export interface components {
        * @description the id of `merge`, when the question had one
        */
       merges_with: number | null;
+      /** @description to accept a currency: the question's `settles_kind` */
+      settles_kind?: components["schemas"]["SecurityKind"] | null;
     };
     /**
      * SecurityKind
@@ -5176,6 +5178,8 @@ export interface components {
        * @description accepted: what it replaced (null: it was unknown)
        */
       previous: string | null;
+      /** @description a currency: the kind that the same report says, set with it if accepted (open) or taken back with it if undone (accepted) */
+      settles_kind: components["schemas"]["SecurityKind"] | null;
     };
     /** SeriesOut */
     SeriesOut: {

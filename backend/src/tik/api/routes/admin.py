@@ -210,6 +210,9 @@ def _question(session: Session, claim: SecurityClaim) -> SecurityQuestionOut:
     other = None
     if claim.status is ClaimStatus.PENDING:
         other = claims.merges_with(session, security, claim)
+    also = claims.settles_kind(session, claim) or next(
+        iter(claims.settled_with(session, claim)), None
+    )
     merge = None
     if other is not None:
         moved = claims.moves(session, other)
@@ -221,6 +224,7 @@ def _question(session: Session, claim: SecurityClaim) -> SecurityQuestionOut:
         tase_number=security.tase_number, isin=security.isin, symbol=security.symbol,
         field=claim.field, stored=claims.stored_value(security, claim.field),
         reported=claim.value, merge=merge, status=claim.status, previous=claim.replaced_value,
+        settles_kind=SecurityKind(also.value) if also else None,
     )  # fmt: skip
 
 
@@ -246,11 +250,12 @@ def answer_security_question(
     keep what tik has, and a report that says the same doesn't ask again. A question that closed
     meanwhile answers `question_closed`, one that isn't what was shown `question_changed`, and two
     securities one account holds on the same day `merge_conflict`: nothing is written."""
-    answer = claims.accept if body.answer == "accept" else claims.keep
-    if body.answer == "accept":
-        backup_database(session, settings, "answer")
     try:
-        answer(session, claim_id, body.stored, body.merges_with)
+        if body.answer == "accept":
+            backup_database(session, settings, "answer")
+            claims.accept(session, claim_id, body.stored, body.merges_with, kind=body.settles_kind)
+        else:
+            claims.keep(session, claim_id, body.stored, body.merges_with)
     except claims.ClaimClosedError:
         raise ApiError(409, "question_closed", "this isn't asked any more") from None
     except claims.ClaimChangedError:

@@ -645,12 +645,14 @@ describe("what a report says otherwise", () => {
         checked: [
           { field: "currency", value: "USD" },
           { field: "symbol", value: "FND" },
+          { field: "kind", value: "bond" },
         ],
       }),
     ];
     renderEdits();
     expect(await screen.findByText(/gives its currency as USD.*uncertain/)).toBeInTheDocument();
     expect(screen.getByText(/gives its symbol as FND/)).not.toHaveTextContent("uncertain");
+    expect(screen.getByText(/gives its kind as Bond/)).toBeInTheDocument();
   });
 
   it.each([

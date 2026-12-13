@@ -19,7 +19,7 @@ from typing import Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from tik.db.enums import ClaimStatus, CurrencySource, FeeSource, PriceUnit, SplitSource
+from tik.db.enums import ClaimField, ClaimStatus, CurrencySource, FeeSource, PriceUnit, SplitSource
 from tik.db.models import (
     FundExposure,
     FundFee,
@@ -157,7 +157,9 @@ def _merge_fees(session: Session, old: int, new: int) -> None:
 
 def _merge_claims(session: Session, old: int, new: int) -> None:
     """What reports said of the duplicate (old#335) is said of the survivor. A claim both have is
-    one, with both's imports; an admin's answer to either stands."""
+    one, with both's imports; an admin's answer to either stands. Except a kind accepted for the
+    duplicate that the survivor doesn't have: that is asked again."""
+    kept_kind = session.get_one(Security, new).kind
     mine = {
         (c.field, c.value): c
         for c in session.scalars(select(SecurityClaim).where(SecurityClaim.security_id == new))
@@ -168,7 +170,19 @@ def _merge_claims(session: Session, old: int, new: int) -> None:
         same = mine.get((claim.field, claim.value))
         if same is None:
             claim.security_id = new
+            if (
+                claim.field is ClaimField.KIND
+                and claim.status is ClaimStatus.ACCEPTED
+                and claim.value != kept_kind.value
+            ):
+                claim.status, claim.answered_at = ClaimStatus.PENDING, None
+                claim.replaced_value = claim.settled_by = None
             continue
+        session.execute(
+            update(SecurityClaim)
+            .where(SecurityClaim.settled_by == claim.id)
+            .values(settled_by=same.id)
+        )
         have = select(SecurityClaimSource.import_id).where(SecurityClaimSource.claim_id == same.id)
         session.execute(
             update(SecurityClaimSource)

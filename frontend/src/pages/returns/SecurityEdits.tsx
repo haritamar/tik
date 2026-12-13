@@ -10,6 +10,7 @@ import { useNotAdmin } from "../../auth/useMe";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatNumber } from "../../lib/format";
 import { usePortfolio } from "../../portfolio/PortfolioProvider";
+import { useFactValue } from "../../portfolio/useSecurityQuestions";
 import { token } from "../../theme/theme";
 import { CardSkeleton, CardTitle, ErrorState } from "../common";
 import { CurrencyForm } from "../dataPage/CurrencyForm";
@@ -353,6 +354,7 @@ export function SecurityEdits({ securityId }: { securityId: number }) {
   const notAdmin = useNotAdmin(); // securities are shared: only the administrator edits them
   const canEdit = canManage && !notAdmin;
   const priceText = usePriceText();
+  const factValue = useFactValue();
   const securities = useSecurities();
   const [editingTicker, setEditingTicker] = useState(false);
   const [tickerSaved, setTickerSaved] = useState(false);
@@ -441,7 +443,7 @@ export function SecurityEdits({ securityId }: { securityId: number }) {
               c.field === "currency" && security.currency !== null
                 ? "security.checkedCurrency"
                 : "security.checked",
-              { field: t(`securityFields.${c.field}`), value: c.value },
+              { field: t(`securityFields.${c.field}`), value: factValue(c.field, c.value) },
             )}
           </Note>
         ))}
