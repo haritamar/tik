@@ -1639,6 +1639,22 @@ class ImportService:
             security.currency_source = CurrencySource.REPORT
         if bond:
             security.kind = SecurityKind.BOND
+        if import_id:
+            self._record_agreed(security, ref, import_id)
+
+    def _record_agreed(self, security: Security, ref: SecurityRef, import_id: int) -> None:
+        """What the report says and tik has by now, where it was a question once: the import says
+        it as much as one that waits, so taking the answer back asks again (#167)."""
+        said = {ClaimField.ISIN: ref.isin, ClaimField.SYMBOL: ref.symbol}
+        if ref.currency_stated:
+            said[ClaimField.CURRENCY] = ref.currency
+        if ref.kind is SecurityKind.BOND:  # the only kind a report is asked about
+            said[ClaimField.KIND] = ref.kind.value
+        agreed = {f: v for f, v in said.items() if v and v == claims.stored_value(security, f)}
+        for claim in claims.about(self.session, security.id, agreed):
+            claims.record(
+                self.session, security.id, claim.field, claim.value, import_id, ref.price_unit
+            )
 
     def _becomes_bond(self, security: Security, ref: SecurityRef) -> bool:
         """Whether the report says that a security stored with a default kind is a bond (old#586): a

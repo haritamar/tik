@@ -1909,7 +1909,7 @@ def test_a_report_saved_while_tik_agreed_stays_when_the_answer_is_taken_back(des
     desk.load(desk.first, BY_ISIN, day=JULY)
     settle(desk, "ILS")
     before = where(desk)
-    rebuild(desk.session, desk.settings)  # (which asks about the dollars again)
+    rebuild(desk.session, desk.settings)
     assert where(desk) == before
     desk.load(desk.second, ABROAD, day=JULY)
     assert len(desk.held(desk.second) | desk.held(desk.first)) == 1
@@ -2173,6 +2173,81 @@ def test_undoing_a_second_currency_returns_to_the_first_answer(desk: Desk) -> No
     assert [c.id for c in claims.answered(desk.session)] == [dollars]
     claims.undo(desk.session, dollars)
     assert desk.number().currency == "ILS"
+
+
+def rebuilt(desk: Desk, says: SecurityRef) -> None:
+    rebuild(desk.session, desk.settings)
+
+
+def imported_again(desk: Desk, says: SecurityRef) -> None:
+    desk.load(desk.second, says)
+
+
+def said_by_another(desk: Desk, says: SecurityRef) -> None:
+    """Another portfolio's report says it too, and the one that asked is gone."""
+    desk.load(third(desk), says)
+    desk.load(desk.second, BY_NUMBER)
+
+
+@pytest.mark.parametrize("since", [rebuilt, imported_again, said_by_another])
+@pytest.mark.parametrize(("says", "field", "value"), CHANGES)
+def test_an_answer_taken_back_asks_again_whatever_was_read_since(
+    desk: Desk,
+    says: SecurityRef,
+    field: ClaimField,
+    value: str,
+    since: Callable[[Desk, SecurityRef], None],
+) -> None:
+    """The reports read while the accepted fact was stored agreed with it (#167)."""
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, says)
+    before = desk.facts()
+    claim_id = desk.answer()
+    since(desk, says)
+    assert [c for c in desk.open() if c[0] is field and c[1] == value] == []
+    claims.undo(desk.session, claim_id)
+    desk.session.commit()
+    assert desk.facts() == before and (field, value) in desk.open()
+    rebuild(desk.session, desk.settings)
+    assert desk.facts() == before and (field, value) in desk.open()
+
+
+def test_a_kind_settled_with_a_currency_is_asked_again_after_a_rebuild(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(IN_DOLLARS, kind=SecurityKind.BOND))
+    fund = desk.number()
+    calls_it_a_bond(desk, fund)
+    currency = desk.claim()
+    claims.accept(desk.session, currency.id, "ILS", None, kind="bond")
+    desk.session.commit()
+    rebuild(desk.session, desk.settings)
+    assert (fund.currency, fund.kind) == ("USD", SecurityKind.BOND) and desk.open() == []
+    claims.undo(desk.session, currency.id)
+    desk.session.commit()
+    assert (fund.currency, fund.kind) == ("ILS", SecurityKind.ETF)
+    again = claims.settles_kind(desk.session, desk.claim())
+    assert desk.open() == [(ClaimField.CURRENCY, "USD")] and again is not None
+
+
+def test_a_report_that_only_assumes_the_accepted_currency_doesnt_ask(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, IN_DOLLARS)
+    dollars = desk.answer()
+    desk.load(desk.second, replace(IN_DOLLARS, currency_stated=False))
+    claims.undo(desk.session, dollars)
+    assert desk.number().currency == "ILS" and desk.open() == []
+
+
+def test_an_accepted_currency_replaced_after_a_rebuild_is_said_to_its_reporter(desk: Desk) -> None:
+    """Its report agreed with tik when it was last read, but was asked about once."""
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, IN_DOLLARS)
+    desk.answer()
+    rebuild(desk.session, desk.settings)
+    assert claims.overruled_currencies(desk.session, desk.second.id) == {}
+    desk.load(third(desk), replace(BY_NUMBER, currency="EUR"))
+    desk.answer()
+    assert claims.overruled_currencies(desk.session, desk.second.id) == {desk.number().id: ["USD"]}
 
 
 def test_an_admins_merge_that_cant_be_done_is_asked_instead(desk: Desk) -> None:

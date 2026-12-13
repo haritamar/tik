@@ -127,6 +127,18 @@ def find(session: Session, security_id: int, field: ClaimField, value: str) -> S
     )
 
 
+def about(session: Session, security_id: int, said: dict[ClaimField, str]) -> list[SecurityClaim]:
+    """The claims, open or answered, that the security has one of these values."""
+    if not said:
+        return []
+    values = (and_(SecurityClaim.field == f, SecurityClaim.value == v) for f, v in said.items())
+    return list(
+        session.scalars(
+            select(SecurityClaim).where(SecurityClaim.security_id == security_id, or_(*values))
+        )
+    )
+
+
 def replaced_currency(
     session: Session, security: Security, price_unit: PriceUnit, currency: str | None
 ) -> bool:
