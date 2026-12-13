@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { type ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useSecurityName } from "../../analytics/securityNames";
 import { ApiFailure } from "../../api/client";
 import { useNotAdmin } from "../../auth/useMe";
 import { formatDate } from "../../lib/format";
@@ -98,6 +99,7 @@ export function PriceFileCard({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const name = useSecurityName()(file.security_id, file.name);
   const commit = useCommitPriceFile(file.key);
   const notAdmin = useNotAdmin(); // shared data: only the operator's admin saves it
   const refused = file.mismatches > 0;
@@ -112,7 +114,7 @@ export function PriceFileCard({
         <span aria-hidden="true">✓ </span>
         {t("data.prices.saved", {
           count: saved.new_days,
-          name: saved.name,
+          name,
           number: saved.tase_number,
         })}{" "}
         {(saved.estimated_replaced ?? 0) > 0 &&
@@ -139,12 +141,12 @@ export function PriceFileCard({
   return (
     <Box
       component="article"
-      aria-label={t("data.prices.fileLabel", { name: file.name })}
+      aria-label={t("data.prices.fileLabel", { name })}
       style={{ border: `1px solid ${token("line")}`, borderRadius: 18, padding: 16 }}
     >
       <Stack gap={8}>
         <Text fw={600} fz={16}>
-          {t("data.prices.title", { name: file.name, number: file.tase_number })}
+          {t("data.prices.title", { name, number: file.tase_number })}
         </Text>
         <Fact>{t("data.prices.range", { range, count: file.rows })}</Fact>
         <Fact>

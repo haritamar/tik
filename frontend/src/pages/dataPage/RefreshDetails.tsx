@@ -2,6 +2,7 @@ import { Box, Stack, Text, UnstyledButton } from "@mantine/core";
 import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
+import { useSecurityName } from "../../analytics/securityNames";
 import { NameList } from "../../analytics/ValueNotice";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatNumber } from "../../lib/format";
@@ -37,6 +38,7 @@ function useNoteOf() {
 /** A warning or failure with its reason (and what to do) where it has one. */
 function Problem({ result }: { result: RefreshResult }) {
   const noteOf = useNoteOf();
+  const nameOf = useSecurityName();
   const reason = reasonOf(result);
   return (
     <Note tone={result.level === "failure" ? "loss" : "warn"} role="alert">
@@ -44,7 +46,9 @@ function Problem({ result }: { result: RefreshResult }) {
         <Text fz={14}>
           {result.security_id !== null && (
             <>
-              <SecurityLink id={result.security_id}>{result.security_name}</SecurityLink>
+              <SecurityLink id={result.security_id}>
+                {nameOf(result.security_id, result.security_name ?? "")}
+              </SecurityLink>
               {": "}
             </>
           )}
@@ -62,12 +66,16 @@ function GroupedProblem({ card }: { card: ProblemCard }) {
   const { t } = useTranslation();
   const providerName = useProviderName();
   const [open, setOpen] = useState(false);
+  const nameOf = useSecurityName();
   const listed = card.items ?? [];
-  const items = listed.map((s) => ({
-    key: `${String(s.id)}-${s.name}`,
-    name: s.name,
-    node: s.id === null ? undefined : <SecurityLink id={s.id}>{s.name}</SecurityLink>,
-  }));
+  const items = listed.map((s) => {
+    const name = nameOf(s.id, s.name);
+    return {
+      key: `${String(s.id)}-${s.name}`,
+      name,
+      node: s.id === null ? undefined : <SecurityLink id={s.id}>{name}</SecurityLink>,
+    };
+  });
   return (
     <Note tone={card.result.level === "failure" ? "loss" : "warn"} role="alert">
       <Stack gap={4}>
@@ -111,6 +119,7 @@ export function RefreshDetails({ results }: { results: readonly RefreshResult[] 
   const { language } = useLanguage();
   const providerName = useProviderName();
   const noteOf = useNoteOf();
+  const nameOf = useSecurityName();
   const found = summarize(results);
   if (results.length === 0) return null;
 
@@ -175,7 +184,7 @@ export function RefreshDetails({ results }: { results: readonly RefreshResult[] 
                   {found.changed.map((s) => (
                     <tr key={s.id} style={{ borderTop: `1px solid ${token("line")}` }}>
                       <td style={cell}>
-                        <SecurityLink id={s.id}>{s.name}</SecurityLink>
+                        <SecurityLink id={s.id}>{nameOf(s.id, s.name)}</SecurityLink>
                         {s.notes.map((n) => (
                           <Text key={n.code + n.text} fz={12} c={token("muted")}>
                             <NoteText note={noteOf(n)} />
@@ -217,7 +226,7 @@ export function RefreshDetails({ results }: { results: readonly RefreshResult[] 
           <Box component="ul" m={0} pl={20} fz={13} c={token("muted")}>
             {found.unchanged.map((s) => (
               <li key={s.id}>
-                <SecurityLink id={s.id}>{s.name}</SecurityLink>
+                <SecurityLink id={s.id}>{nameOf(s.id, s.name)}</SecurityLink>
               </li>
             ))}
           </Box>

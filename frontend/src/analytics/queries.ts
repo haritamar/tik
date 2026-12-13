@@ -9,6 +9,8 @@ import {
 import { api, unwrap } from "../api/client";
 import { forPortfolio, portfolioKey } from "../api/keys";
 import type { components } from "../api/schema";
+import type { Language } from "../i18n";
+import { useLanguage } from "../i18n/LanguageProvider";
 import { usePortfolio } from "../portfolio/PortfolioProvider";
 import type { SeriesFreq } from "./range";
 
@@ -19,7 +21,8 @@ export type TagReturn = components["schemas"]["TagReturnOut"];
 export type SeriesOut = components["schemas"]["SeriesOut"];
 export type AllocationOut = components["schemas"]["AllocationOut"];
 export type AccountOut = components["schemas"]["AccountOut"];
-export type SecurityOut = components["schemas"]["SecurityOut"];
+/** A security as the screens use it: `name` is the one to show (see `securityNames.ts`). */
+export type Security = components["schemas"]["SecurityOut"] & { report_name: string };
 export type AccountHealth = components["schemas"]["AccountHealthOut"];
 export type View = components["schemas"]["View"];
 export type Group = components["schemas"]["PortfolioGroup"];
@@ -218,12 +221,21 @@ export function useAccounts() {
   });
 }
 
+const named =
+  (language: Language) =>
+  (list: components["schemas"]["SecurityOut"][]): Security[] =>
+    list.map((s) => ({ ...s, name: s.display_names[language], report_name: s.name }));
+// One function per language, kept, so the list is worked out again only when it changes.
+const NAMED = { he: named("he"), en: named("en") };
+
 export function useSecurities() {
   const portfolioId = usePortfolioId();
+  const { language } = useLanguage();
   return useQuery({
     queryKey: portfolioKey(portfolioId, "securities"),
     enabled: portfolioId !== null,
     queryFn: async () => unwrap(await api.GET("/api/securities", forPortfolio(portfolioId))),
+    select: NAMED[language],
   });
 }
 

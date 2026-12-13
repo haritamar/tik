@@ -541,7 +541,7 @@ describe("Allocation", () => {
 
   const CUT = {
     code: "no_price",
-    params: { account: "Broker A", security_id: 12, security_name: "Fund Z" },
+    params: { account: "Broker A", security_id: 12, security_name: "A share" },
     text: "English",
   };
   const INCOMPLETE = {
@@ -563,7 +563,7 @@ describe("Allocation", () => {
     );
     renderWithProviders(<AllocationPage />);
     const empty = (await screen.findByText(/שני חשבונות לא נכללים/)).closest("[data-fb='empty']");
-    expect(empty).toHaveTextContent(/Broker A: .*Fund Z/);
+    expect(empty).toHaveTextContent(/Broker A: .*A share/);
     expect(empty).toHaveTextContent(/Pension B/);
   });
 
@@ -580,7 +580,7 @@ describe("Allocation", () => {
     );
     renderWithProviders(<AllocationPage />);
     const empty = (await screen.findByText(/נתון אחד לא חושב/)).closest("[data-fb='empty']");
-    expect(empty).toHaveTextContent(/Broker A: .*Fund Z/);
+    expect(empty).toHaveTextContent(/Broker A: .*A share/);
     expect(screen.queryByText(/עוד אין אחזקות/)).not.toBeInTheDocument();
   });
 
@@ -605,10 +605,10 @@ describe("Allocation", () => {
       "#/data",
     );
     const named = document.querySelector("[data-fb='problems']");
-    expect(named).toHaveTextContent(/Broker A: .*Fund Z/);
+    expect(named).toHaveTextContent(/Broker A: .*A share/);
     expect(named).toHaveTextContent(/Pension B/);
     expect(named).not.toHaveTextContent("English");
-    expect(screen.getAllByRole("button", { name: "Fund Z" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "A share" })).toHaveLength(1);
     again.unmount();
     fakeApi(portfolioRoutes({ "/api/analytics/allocation": () => failure() }));
     renderWithProviders(<AllocationPage />);

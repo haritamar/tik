@@ -27,7 +27,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal, localcontext
 from enum import Enum, StrEnum
@@ -756,6 +756,7 @@ class Slice:
     name: str | None
     value: Decimal
     share: Decimal | None
+    security_id: int | None = None  # by manager: the security held directly
 
 
 @dataclass(frozen=True)
@@ -839,7 +840,9 @@ def by_style(holdings: list[HoldingClass]) -> list[Slice]:
 
 def by_manager(holdings: list[HoldingClass]) -> list[Slice]:
     """Value per manager, the first raw name seen naming the group."""
-    return _slices(holdings, lambda h: (h.manager.key, h.manager.name))
+    direct = {h.manager.key: h.manager.security_id for h in holdings}
+    slices = _slices(holdings, lambda h: (h.manager.key, h.manager.name))
+    return [replace(s, security_id=direct[s.key]) for s in slices]
 
 
 def concentration(holdings: list[HoldingClass]) -> Concentration:

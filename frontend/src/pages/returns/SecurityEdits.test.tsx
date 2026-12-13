@@ -33,9 +33,11 @@ function json(body: unknown, status = 200): Response {
 }
 
 function fund(over: Partial<Security> = {}): Security {
+  const name = over.name ?? "Index fund";
   return {
     id: 5,
-    name: "Index fund",
+    name,
+    display_names: { he: name, en: name },
     tase_number: "1100000",
     isin: null,
     symbol: null,

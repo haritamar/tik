@@ -8972,12 +8972,16 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "display_names": {
+            "$ref": "#/components/schemas/DisplayNamesOut"
           }
         },
         "type": "object",
         "required": [
           "security_id",
-          "name"
+          "name",
+          "display_names"
         ],
         "title": "CurrencyQuestionOut",
         "description": "A security of unknown currency in some portfolio: what it is, never whose."
@@ -9200,6 +9204,18 @@
             "title": "Name",
             "description": "a manager's name as first seen"
           },
+          "security_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Security Id",
+            "description": "a share or bond held directly (its own slice): the security, to name it as the UI does"
+          },
           "value": {
             "type": "string",
             "title": "Value"
@@ -9221,11 +9237,31 @@
         "required": [
           "key",
           "name",
+          "security_id",
           "value",
           "share"
         ],
         "title": "DimSliceOut",
         "description": "Exposure in one region, style or manager, largest first."
+      },
+      "DisplayNamesOut": {
+        "properties": {
+          "he": {
+            "type": "string",
+            "title": "He"
+          },
+          "en": {
+            "type": "string",
+            "title": "En"
+          }
+        },
+        "type": "object",
+        "required": [
+          "he",
+          "en"
+        ],
+        "title": "DisplayNamesOut",
+        "description": "The name to show for a security in each of the UI's languages: its official name in TASE's\nlists where they have one in that language, else the report's (`tik/marketdata/names.py`)."
       },
       "ErrorItemOut": {
         "properties": {
@@ -11413,6 +11449,9 @@
             "type": "string",
             "title": "Name"
           },
+          "display_names": {
+            "$ref": "#/components/schemas/DisplayNamesOut"
+          },
           "tase_number": {
             "anyOf": [
               {
@@ -11453,6 +11492,7 @@
         "required": [
           "security_id",
           "name",
+          "display_names",
           "tase_number",
           "symbol",
           "transactions",
@@ -13510,7 +13550,11 @@
           },
           "name": {
             "type": "string",
-            "title": "Name"
+            "title": "Name",
+            "description": "as the broker's report names it"
+          },
+          "display_names": {
+            "$ref": "#/components/schemas/DisplayNamesOut"
           },
           "tase_number": {
             "anyOf": [
@@ -13691,6 +13735,7 @@
         "required": [
           "id",
           "name",
+          "display_names",
           "tase_number",
           "isin",
           "symbol",
@@ -13767,6 +13812,9 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "display_names": {
+            "$ref": "#/components/schemas/DisplayNamesOut"
           },
           "tase_number": {
             "anyOf": [
@@ -13862,6 +13910,7 @@
           "id",
           "security_id",
           "name",
+          "display_names",
           "tase_number",
           "isin",
           "symbol",

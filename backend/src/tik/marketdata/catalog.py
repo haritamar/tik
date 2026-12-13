@@ -7,12 +7,17 @@ ETFs and shares (`KSM.F247` -> `KSM-F247.TA`); the foreign funds (iShares, Inves
 symbol, so they are matched to a ticker in the issuer's Yahoo family (`IS-FF201.TA`) by price.
 Every entry is checked against Yahoo: its last close on or before the file's date equals the
 file's last price to the agora. A price match must be the only ticker in the family at that price,
-and the only fund matched to it. The catalog keeps the number and the ticker, and which TASE list
+and the only fund matched to it. A ticker that an earlier build checked is kept when this one can't
+check it (Yahoo lacks the day, or the security has left the lists: its history still needs prices),
+unless another security has it now. The catalog keeps the number and the ticker, and which TASE list
 the number came from (`share`, `etf` or `foreign_etf`, told by each file's header), which the
 security kinds use: a TASE share is a stock. The file's `lists` is `{list: [numbers]}`, sorted
-numerically, for the numbers that have a ticker.
+numerically, for the numbers that have a ticker. The shares list is also read from the Hebrew page,
+for the names tik shows (`names.py`): `share_names` has the Hebrew name of every share in it, with a
+ticker or not (funds' names are in `fund_catalog.json`).
 
-Rebuild after downloading fresh files (the same day, or Yahoo's closes may differ):
+Rebuild after downloading fresh files (the same day, or Yahoo's closes may differ): the shares in
+both languages, the ETFs and the foreign ETFs in English:
     uv run python -m tik.marketdata.catalog FILE.csv [FILE.csv ...]
 """
 
@@ -22,7 +27,7 @@ import csv
 import json
 import sys
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import cache
@@ -31,6 +36,7 @@ from pathlib import Path
 
 from tik.diagnostics import GridLocation, vocabulary
 from tik.importers.base import LocatedError, located
+from tik.text import hebrew_list_name
 
 CATALOG_FILE = "tickers.json"
 
@@ -59,6 +65,12 @@ VOCABULARY = vocabulary(
         "Last Price (0.01 ILS)",
         "Symbol",
         "Fund Mng.",
+        "נכון ל-",
+        "שם",
+        "סימול",
+        "מס' ני''ע",
+        "סוג ני''ע",
+        "מספר מנפיק",
     ]
 )
 
@@ -96,6 +108,18 @@ def listing_kind(number: str | None) -> str | None:
     """The TASE list (`share`, `etf`, `foreign_etf`) a security number was downloaded from, or
     None when the catalog doesn't have it."""
     return _lists().get(number) if number else None
+
+
+@cache
+def _share_names() -> dict[str, str]:
+    text = resources.files("tik.marketdata").joinpath(CATALOG_FILE).read_text("utf-8")
+    names: dict[str, str] = json.loads(text)["share_names"]
+    return names
+
+
+def share_name(number: str) -> str | None:
+    """A share's Hebrew name in TASE's shares list, by security number (leading zeros ignored)."""
+    return _share_names().get(number.strip().lstrip("0"))
 
 
 def yahoo_symbol(tase_symbol: str) -> str:
@@ -171,6 +195,38 @@ def read_listings(path: Path) -> tuple[date, list[Listing]]:
     return as_of, listings
 
 
+# The Hebrew shares list: its title, and the columns that tell it from the Hebrew fund lists.
+SHARES_TITLE_HE = "נתוני מסחר - מניות"
+SHARES_COLUMNS_HE = ("שם", "סימול", "מס' ני''ע", "סוג ני''ע", "מספר מנפיק")
+
+
+def read_share_names(path: Path) -> tuple[date, dict[str, str]] | None:
+    """(the file's date, Hebrew names by number) of TASE's Hebrew shares list; None for another
+    file. A Hebrew shares list with a changed header fails."""
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.reader(f))
+    if not rows or not rows[0] or rows[0][0].strip() != SHARES_TITLE_HE:
+        return None
+    header = [c.strip() for c in rows[2]] if len(rows) > 2 else []
+    if any(c not in header for c in SHARES_COLUMNS_HE):
+        raise CatalogError(f"{path.name}: unknown layout of the Hebrew shares list")
+    with located(GridLocation(1)):
+        try:
+            line = rows[1][0].strip() if rows[1] else ""
+            as_of = datetime.strptime(line, "נכון ל- %d/%m/%Y").date()
+        except ValueError as e:
+            raise CatalogError(f"{path.name}: unexpected date line {line!r}") from e
+    name_col, number_col = header.index("שם"), header.index("מס' ני''ע")
+    names: dict[str, str] = {}
+    for row in rows[3:]:
+        if len(row) <= max(name_col, number_col):
+            continue
+        number, name = row[number_col].strip().lstrip("0"), hebrew_list_name(row[name_col])
+        if number.isdigit() and name:
+            names[number] = name
+    return as_of, names
+
+
 def _family(issuer: str | None) -> tuple[str, ...]:
     for prefix, tickers in FAMILIES.items():
         if issuer and issuer.upper().startswith(prefix):
@@ -192,6 +248,7 @@ class Built:
     tickers: dict[str, str]
     skipped: list[tuple[Listing, str]]
     lists: dict[str, str] = field(default_factory=dict)  # matched number -> its TASE list
+    share_names: dict[str, str] = field(default_factory=dict)  # every share's Hebrew name
 
 
 def match(listings: Iterable[Listing], as_of: date, closes: Closes) -> Built:
@@ -268,26 +325,47 @@ def yahoo_closes(tickers: list[str], start: date, end: date) -> Closes:  # pragm
     return out
 
 
+def keep_earlier(built: Built, tickers: dict[str, str], lists: dict[str, str]) -> Built:
+    """`built` with the earlier catalog's tickers (and their lists) it couldn't check."""
+    taken = set(built.tickers.values())
+    kept = {n: t for n, t in tickers.items() if n not in built.tickers and t not in taken}
+    return replace(
+        built,
+        tickers=built.tickers | kept,
+        lists=built.lists | {n: lists[n] for n in kept if n in lists},
+    )
+
+
 def build(paths: list[Path], fetch: FetchCloses = yahoo_closes) -> tuple[date, Built]:
-    dated = [read_listings(p) for p in paths]
-    days = {as_of for as_of, _ in dated}
+    hebrew = [found for p in paths if (found := read_share_names(p)) is not None]
+    dated = [read_listings(p) for p in paths if read_share_names(p) is None]
+    days = {as_of for as_of, _ in dated} | {as_of for as_of, _ in hebrew}
     if len(days) != 1:
         raise CatalogError("the files are from different days; download them together")
     as_of = days.pop()
     listings = [listing for _, ls in dated for listing in ls]
+    share_names = {number: name for _, names in hebrew for number, name in names.items()}
+    unnamed = [x.number for x in listings if x.list_name == SHARE and x.number not in share_names]
+    if unnamed:
+        raise CatalogError(
+            f"{len(unnamed)} shares have no Hebrew name, such as {unnamed[0]}: the shares list is "
+            "needed in both languages, from the same day"
+        )
     closes = fetch(candidates(listings), as_of - timedelta(days=10), as_of)
-    return as_of, match(listings, as_of, closes)
+    return as_of, replace(match(listings, as_of, closes), share_names=share_names)
 
 
-def write(as_of: date, tickers: dict[str, str], lists: dict[str, str], out: Path) -> None:
+def write(as_of: date, built: Built, out: Path) -> None:
     body = {
         "as_of": as_of.isoformat(),
-        "tickers": dict(sorted(tickers.items(), key=lambda kv: int(kv[0]))),
+        "tickers": dict(sorted(built.tickers.items(), key=lambda kv: int(kv[0]))),
         "lists": {
-            name: sorted((n for n, li in lists.items() if li == name), key=int) for name in LISTS
+            name: sorted((n for n, li in built.lists.items() if li == name), key=int)
+            for name in LISTS
         },
+        "share_names": dict(sorted(built.share_names.items(), key=lambda kv: int(kv[0]))),
     }
-    out.write_text(json.dumps(body, indent=1) + "\n", encoding="utf-8")
+    out.write_text(json.dumps(body, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def main(argv: list[str]) -> int:  # pragma: no cover - maintainer tool
@@ -295,13 +373,17 @@ def main(argv: list[str]) -> int:  # pragma: no cover - maintainer tool
         print(__doc__)
         return 2
     as_of, built = build([Path(a) for a in argv])
+    checked = built.tickers
+    built = keep_earlier(built, catalog(), _lists())
     for listing, reason in built.skipped:
-        print(f"skipped {listing.number} {listing.name}: {reason}")
+        kept = " (the earlier ticker is kept)" if listing.number in built.tickers else ""
+        print(f"skipped {listing.number} {listing.name}: {reason}{kept}")
     out = Path(str(resources.files("tik.marketdata").joinpath(CATALOG_FILE)))
-    write(as_of, built.tickers, built.lists, out)
+    write(as_of, built, out)
     print(
-        f"{len(built.tickers)} tickers as of {as_of:%d/%m/%Y}, "
-        f"{len(built.skipped)} skipped -> {out}"
+        f"{len(built.tickers)} tickers and {len(built.share_names)} share names "
+        f"as of {as_of:%d/%m/%Y}, {len(built.skipped)} skipped, "
+        f"{len(built.tickers) - len(checked)} kept -> {out}"
     )
     return 0
 

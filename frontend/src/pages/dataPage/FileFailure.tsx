@@ -1,5 +1,6 @@
 import { Trans, useTranslation } from "react-i18next";
 
+import { useSecurityName } from "../../analytics/securityNames";
 import { useNotAdmin } from "../../auth/useMe";
 import { SecurityLink } from "./Notice";
 
@@ -12,12 +13,13 @@ const ASSUMED_CURRENCY = "maya_assumed_currency";
 export function AssumedCurrency({ details }: { details: FailureDetails }) {
   const { t } = useTranslation();
   const notAdmin = useNotAdmin();
+  const nameOf = useSecurityName();
   const { security_id: id, name, currency } = details;
   return (
     <Trans
       t={t}
       i18nKey={`data.upload.${ASSUMED_CURRENCY}`}
-      values={{ name, currency }}
+      values={{ name: nameOf(id, typeof name === "string" ? name : ""), currency }}
       components={{ security: <SecurityLink id={typeof id === "number" ? id : null} /> }}
       {...(notAdmin ? { context: "notAdmin" } : {})}
     />

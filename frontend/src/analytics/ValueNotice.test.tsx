@@ -16,8 +16,8 @@ import {
   RETURNS,
 } from "../testing/fakeApi";
 import type { ApproximateEntry } from "./Approximate";
-import { Approximate } from "./Approximate";
-import { plainName, ValueNotice } from "./ValueNotice";
+import { Approximate, plainName } from "./Approximate";
+import { ValueNotice } from "./ValueNotice";
 
 const price: ApproximateEntry = {
   what: "price",

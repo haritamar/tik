@@ -26,7 +26,6 @@ import type {
   Quiet,
   QuietPeriod,
   RebuildNote,
-  Security,
   SplitAnswer,
   SplitQuestion,
   TrackFile,
@@ -38,6 +37,7 @@ import { account, diff, health, staged } from "./testFixtures";
 
 // The Data page against a stubbed API (in English, so the strings read as the locale file).
 
+type SecurityOut = components["schemas"]["SecurityOut"];
 const s = en.data;
 
 interface State {
@@ -56,7 +56,7 @@ interface State {
   tracks: TrackLink[];
   closed: ClosedQuestion[];
   sameFunds: components["schemas"]["SameFundOut"][];
-  securities: Security[];
+  securities: SecurityOut[];
   priceGaps: PriceGap[];
   missing: MissingData[];
   rebuildNotes: RebuildNote[];
@@ -78,10 +78,11 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function security(id: number, name: string): Security {
+function security(id: number, name: string): SecurityOut {
   return {
     id,
     name,
+    display_names: { he: name, en: name },
     tase_number: null,
     isin: null,
     symbol: null,
@@ -3259,7 +3260,8 @@ describe("the Data page", () => {
     };
     /** The open questions of every portfolio, as the administrator gets them. */
     const asked = (...questions: { security_id: number; name: string }[]) => {
-      state.writes["GET /api/admin/currency-questions"] = () => [200, questions];
+      const listed = questions.map((q) => ({ ...q, display_names: { he: q.name, en: q.name } }));
+      state.writes["GET /api/admin/currency-questions"] = () => [200, listed];
       state.writes["GET /api/admin/security-questions"] = () => [200, facts];
     };
     let facts: components["schemas"]["SecurityQuestionOut"][] = [];
@@ -3328,6 +3330,7 @@ describe("the Data page", () => {
         id: 7,
         security_id: 40,
         name: "Global Fund",
+        display_names: { he: "Global Fund", en: "Global Fund" },
         tase_number: "1111111",
         isin: null,
         symbol: null,
@@ -3343,6 +3346,7 @@ describe("the Data page", () => {
       const twin = {
         security_id: 41,
         name: "Twin Fund",
+        display_names: { he: "Twin Fund", en: "Twin Fund" },
         tase_number: null,
         symbol: null,
         transactions: 12,

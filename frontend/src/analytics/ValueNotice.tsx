@@ -5,11 +5,9 @@ import { Trans, useTranslation } from "react-i18next";
 import { formatDate } from "../lib/format";
 import { NoteText, SecurityLink } from "../pages/dataPage/Notice";
 import { token } from "../theme/theme";
-import type { ApproximateEntry } from "./Approximate";
+import { type ApproximateEntry, plainName } from "./Approximate";
 import type { SummaryOut } from "./queries";
-
-/** The security's name without the number the server appends: "Fund (1234567)" is "Fund". */
-export const plainName = (name: string): string => name.replace(/ \([^()]*\)$/, "");
+import { useSecurityName } from "./securityNames";
 
 /** At most this many lines of old prices and rates show; the rest are behind a toggle. */
 const VISIBLE_LINES = 3;
@@ -76,6 +74,11 @@ const LINE_KEYS = {
   first_price: "analytics.heldFirstPrice",
 } as const;
 
+function useEntryName(): (e: ApproximateEntry) => string {
+  const nameOf = useSecurityName();
+  return (e) => nameOf(e.security_id, plainName(e.name));
+}
+
 type LineKind = keyof typeof LINE_KEYS;
 type Line = { kind: LineKind; asOf: string; entries: ApproximateEntry[] };
 
@@ -98,13 +101,14 @@ function linesOf(entries: readonly ApproximateEntry[]): Line[] {
 function LineText({ line, expanded }: { line: Line; expanded: boolean }) {
   const { t } = useTranslation();
   const date = formatDate(line.asOf);
+  const shown = useEntryName();
   const items: NameItem[] =
     line.kind === "last_rate"
       ? line.entries.map((e) => ({ key: e.name, name: e.name }))
       : line.entries.map((e) => ({
           key: `${String(e.security_id)}-${e.name}`,
-          name: plainName(e.name),
-          node: <SecurityLink id={e.security_id ?? null}>{plainName(e.name)}</SecurityLink>,
+          name: shown(e),
+          node: <SecurityLink id={e.security_id ?? null}>{shown(e)}</SecurityLink>,
         }));
   return (
     <Trans
@@ -147,6 +151,7 @@ export function ValueNotice({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const nameOf = useEntryName();
   const lines = linesOf(entries);
   const checked = entries.filter((e) => e.kind === "currency_checked" && e.in_value);
   if (lines.length === 0 && checked.length === 0 && without.length === 0 && outdated.length === 0)
@@ -191,10 +196,8 @@ export function ValueNotice({
                 <NameList
                   items={checked.map((e) => ({
                     key: `${String(e.security_id)}-${e.name}`,
-                    name: plainName(e.name),
-                    node: (
-                      <SecurityLink id={e.security_id ?? null}>{plainName(e.name)}</SecurityLink>
-                    ),
+                    name: nameOf(e),
+                    node: <SecurityLink id={e.security_id ?? null}>{nameOf(e)}</SecurityLink>,
                   }))}
                 />
               ),

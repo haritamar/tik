@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
+import { type Security, useSecurities } from "../../analytics/queries";
 import { api, ApiFailure, unwrap, unwrapEmpty } from "../../api/client";
 import { forPortfolio, importKey, MANY_FILES_KEY, pendingKey, portfolioKey } from "../../api/keys";
 import { type PendingImports, pendingImportsOptions, runActive } from "../../api/pendingImports";
@@ -16,6 +17,8 @@ import { usePortfolio } from "../../portfolio/PortfolioProvider";
 
 // The Data page's reads and writes. Every query is keyed under the portfolio (portfolioKey) and
 // asks about the portfolio in its key (forPortfolio), so nothing of one portfolio shows under another.
+
+export { type Security, useSecurities };
 
 type Schemas = components["schemas"];
 export type Account = Schemas["AccountOut"];
@@ -36,7 +39,6 @@ export type SplitQuestion = Schemas["SplitQuestionOut"];
 export type SplitAnswer = Schemas["SplitAnswerOut"];
 export type SplitAnswerIn = Schemas["SplitAnswerIn"];
 export type TransferOutcome = Schemas["TransferOutcome"];
-export type Security = Schemas["SecurityOut"];
 export type Import = Schemas["ImportOut"];
 export type StagedFile = Schemas["StagedFileOut"];
 export type PriceFile = Schemas["PriceFileOut"];
@@ -115,15 +117,6 @@ export function useTransferSuggestions() {
     queryKey: portfolioKey(portfolioId, "data", "transfers"),
     enabled: portfolioId !== null,
     queryFn: async () => unwrap(await api.GET("/api/health/transfers", forPortfolio(portfolioId))),
-  });
-}
-
-export function useSecurities() {
-  const { portfolioId } = usePortfolioScope();
-  return useQuery({
-    queryKey: portfolioKey(portfolioId, "data", "securities"),
-    enabled: portfolioId !== null,
-    queryFn: async () => unwrap(await api.GET("/api/securities", forPortfolio(portfolioId))),
   });
 }
 

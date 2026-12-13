@@ -40,8 +40,9 @@ from tik.api.schemas import (
 from tik.db.enums import CashModel, TransactionType
 from tik.db.models import Account, Import, Security, Transaction
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION
+from tik.marketdata.names import shown_as
 from tik.reconcile.unreported import ESTIMATE, TRACK_ESTIMATE
-from tik.text import DOUBLE_QUOTE_MARKS, SINGLE_QUOTE_MARKS, SPACE_MARKS, normalize_text
+from tik.text import DOUBLE_QUOTE_MARKS, SINGLE_QUOTE_MARKS, SPACE_MARKS, normalize_text, plain_name
 
 router = APIRouter(tags=["transactions"])
 
@@ -213,16 +214,20 @@ def _quotes_normalized(column: QueryableAttribute[Any]) -> ColumnElement[Any]:
     return out
 
 
-def _search(text: str, accounts: dict[int, Account]) -> ColumnElement[bool]:
-    """The row's action, description or notes, its security's name, symbol or number, or its
-    account's name contains `text`, ignoring case and how quote marks are spelled."""
+def _search(session: Session, text: str, accounts: dict[int, Account]) -> ColumnElement[bool]:
+    """The row's action, description or notes, its security's name (the report's, or the one the
+    UI shows), symbol or number, or its account's name contains `text`, ignoring case and how
+    quote marks are spelled."""
     needle = normalize_text(text).lower()
     fields = [Transaction.raw_action, Transaction.raw_description, Transaction.notes,
               Security.name, Security.symbol, Security.tase_number]  # fmt: skip
+    traded = select(Transaction.security_id).where(Transaction.account_id.in_(list(accounts)))
+    securities = session.scalars(select(Security).where(Security.id.in_(traded))).all()
     named = [a.id for a in accounts.values() if needle in normalize_text(a.display_name).lower()]
     return or_(
         *(func.lower(_quotes_normalized(f)).contains(needle, autoescape=True) for f in fields),
         Transaction.account_id.in_(named),
+        Transaction.security_id.in_(shown_as(securities, plain_name(text).lower())),
     )
 
 
@@ -323,7 +328,7 @@ def list_transactions(
         crosses = _external(accounts)
         where.append(crosses if external else ~crosses)
     if q and q.strip():
-        where.append(_search(q, accounts))
+        where.append(_search(session, q, accounts))
     newest = order == "desc"
     # The totals (and the count) depend on the filters and the data, never on the order or the
     # page. The data version (read above) moves on every committed write to the database (rows,

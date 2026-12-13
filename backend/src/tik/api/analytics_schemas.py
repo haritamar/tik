@@ -491,6 +491,10 @@ class DimSliceOut(BaseModel):
 
     key: str
     name: str | None = Field(description="a manager's name as first seen")
+    security_id: int | None = Field(
+        description="a share or bond held directly (its own slice): the security, to name it as "
+        "the UI does"
+    )
     value: Money
     share: float | None = Field(description="of the exposure")
 

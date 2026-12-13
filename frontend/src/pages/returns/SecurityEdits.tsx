@@ -385,6 +385,14 @@ export function SecurityEdits({ securityId }: { securityId: number }) {
     body = (
       <Stack gap={14}>
         <dl style={{ margin: 0, display: "flex", flexDirection: "column", gap: 8, fontSize: 14 }}>
+          {security.report_name !== security.name && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px" }}>
+              <dt style={{ color: token("muted") }}>{t("security.reportName")}</dt>
+              <dd style={{ margin: 0 }}>
+                <bdi>{security.report_name}</bdi>
+              </dd>
+            </div>
+          )}
           <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px" }}>
             <dt style={{ color: token("muted") }}>{t("security.kind")}</dt>
             <dd style={{ margin: 0 }}>{t(`security.kinds.${security.kind}`)}</dd>

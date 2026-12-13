@@ -155,7 +155,9 @@ def test_securities(client: TestClient, book: tuple[Book, Session]) -> None:
     session.commit()
     [listed] = client.get("/api/securities").json()
     assert listed == {
-        "id": listed["id"], "name": "S1111111", "tase_number": "1111111", "isin": None,
+        "id": listed["id"], "name": "S1111111",
+        "display_names": {"he": "S1111111", "en": "S1111111"},
+        "tase_number": "1111111", "isin": None,
         "symbol": None, "kind": "etf", "currency": "ILS", "currency_source": None,
         "price_unit": "major",
         "ticker": "FUNDER", "ticker_origin": "default", "no_ticker": False,

@@ -13,6 +13,7 @@ import {
   useSecurityYearsOf,
 } from "../../analytics/queries";
 import { formatRate, type PeriodOut } from "../../analytics/rates";
+import { useSecurityName } from "../../analytics/securityNames";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMonth } from "../../lib/format";
 import { Isolated } from "../../lib/Isolated";
@@ -94,26 +95,30 @@ function useSecurityLines(
   start: string | null,
 ): { lines: Line[]; pending: boolean; error: boolean; retry: () => void } {
   const found = useSecurityReturns(accountId, lens, start);
+  const nameOf = useSecurityName();
   const ids = (found.data?.rows ?? []).flatMap((r) =>
     r.security_id === null ? [] : [r.security_id],
   );
   const years = useSecurityYearsOf(ids, lens, { account_id: accountId });
-  const lines = (found.data?.rows ?? []).map((row, i) => ({
-    key: `security-${String(accountId)}-${String(row.security_id)}`,
-    name: (
-      <UnstyledButton
-        onClick={() => {
-          open(row.security_id ?? 0, row.name);
-        }}
-        style={{ color: token("link"), textAlign: "start", minHeight: 32, fontSize: 14 }}
-      >
-        <Isolated>{row.name}</Isolated>
-      </UnstyledButton>
-    ),
-    whole: row,
-    held: row.held_at_end,
-    years: byYear(years[i]?.data?.rows ?? []),
-  }));
+  const lines = (found.data?.rows ?? []).map((row, i) => {
+    const name = nameOf(row.security_id, row.name);
+    return {
+      key: `security-${String(accountId)}-${String(row.security_id)}`,
+      name: (
+        <UnstyledButton
+          onClick={() => {
+            open(row.security_id ?? 0, name);
+          }}
+          style={{ color: token("link"), textAlign: "start", minHeight: 32, fontSize: 14 }}
+        >
+          <Isolated>{name}</Isolated>
+        </UnstyledButton>
+      ),
+      whole: row,
+      held: row.held_at_end,
+      years: byYear(years[i]?.data?.rows ?? []),
+    };
+  });
   return {
     lines,
     pending: found.isPending,

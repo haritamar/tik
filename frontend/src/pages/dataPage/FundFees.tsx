@@ -2,6 +2,7 @@ import { Anchor, Box, Button, Stack, Text, Title } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
+import { useSecurityName } from "../../analytics/securityNames";
 import { api, unwrap } from "../../api/client";
 import { forPortfolio, portfolioKey } from "../../api/keys";
 import { useNotAdmin } from "../../auth/useMe";
@@ -63,10 +64,11 @@ function NoTickerButton({ securityId }: { securityId: number }) {
 
 function Question({ q, canAnswer }: { q: FundFeeQuestion; canAnswer: boolean }) {
   const { t } = useTranslation();
+  const name = useSecurityName()(q.security_id, q.name);
   return (
     <Box
       component="li"
-      aria-label={q.name}
+      aria-label={name}
       style={{
         minWidth: 0,
         listStyle: "none",
@@ -83,7 +85,7 @@ function Question({ q, canAnswer }: { q: FundFeeQuestion; canAnswer: boolean }) 
       </Text>
       <Box style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 16px" }}>
         <Text fz={15}>
-          <SecurityLink id={q.security_id} title={q.name}>
+          <SecurityLink id={q.security_id} title={name}>
             {q.ask_ticker ? t("data.funds.setTicker") : t("data.funds.enter")}
           </SecurityLink>
         </Text>

@@ -13,7 +13,9 @@ from tests.synthetic import make_synthetic as syn
 from tik.marketdata import fund_catalog as fc
 
 SYN = Path(__file__).parent.parent / "synthetic"
-FILES = [SYN / "tase_mutual_funds.csv", SYN / "tase_etfs.csv", SYN / "tase_foreign_etfs.csv"]
+ENGLISH = [SYN / "tase_mutual_funds.csv", SYN / "tase_etfs.csv", SYN / "tase_foreign_etfs.csv"]
+HEBREW = [SYN / f"{p.stem}_he.csv" for p in ENGLISH]
+FILES = [*ENGLISH, *HEBREW]
 
 
 def _write(tmp_path: Path, name: str, data: bytes) -> Path:
@@ -53,6 +55,7 @@ def test_mutual_fund_entry(body: dict) -> None:
     stocks = body["funds"]["9000001"]
     assert stocks == {
         "kind": "mutual_fund",
+        "name_he": 'קרן מניות חו"ל מומצאת 25',
         "class_major": "Foreign Shares",
         "class_main": "FX Geographical Stocks",
         "class_secondary": "Global",
@@ -100,6 +103,7 @@ def test_etf_entries(body: dict) -> None:
 def test_foreign_etf_entry(body: dict) -> None:
     assert body["funds"]["9200001"] == {
         "kind": "foreign_etf",
+        "name_he": "מומצא.חוץ עולם",
         "classification": "Foreign Shares-FX Geographical Stocks-Global",
         "underlying_asset": "Invented World Index",
         "manager": "INVENTED IRLND",
@@ -283,6 +287,57 @@ def test_duplicates(tmp_path: Path) -> None:
     foreign_rows[0][fc.FOREIGN_ETF_HEADER.index("Security No")] = "09100001"
     data = syn.tase_foreign_etfs_csv(foreign_rows)
     _fails(tmp_path, "tase_foreign_etfs.csv", data, "appears in two files")
+
+
+def test_names(body: dict) -> None:
+    """Hebrew names for every kind, with their direction marks; English ones only for ETFs."""
+    funds = body["funds"]
+    assert funds["9100001"]["name_he"] == 'תעודת סל מומצאת (4A) ת"א 125'
+    assert funds["9100001"]["name_en"] == "Invented ETF"
+    # One that starts with a Latin word is marked right-to-left, as it is typed to be shown.
+    assert funds["9100002"]["name_he"] == "\u200fABC סל (S&P 500 (60"
+    assert funds["9000003"]["name_he"] == "\u200fMTF\u200f מח קרן מומצאת"
+    assert [n for n, e in funds.items() if "name_en" in e] == ["9100001", "9100002"]
+
+
+def test_a_blank_hebrew_name_is_absent(tmp_path: Path) -> None:
+    he = _write(tmp_path, "he.csv", syn.tase_foreign_etfs_he_csv({"09200001": " "}))
+    assert "name_he" not in fc.build([*ENGLISH, *HEBREW[:2], he])["funds"]["9200001"]
+
+
+def test_names_need_both_languages_of_one_day(tmp_path: Path) -> None:
+    """A rebuild fails rather than drop the names."""
+    with pytest.raises(fc.FundCatalogError, match="the Hebrew etf file is missing"):
+        fc.build([p for p in FILES if p.name != "tase_etfs_he.csv"])
+    with pytest.raises(fc.FundCatalogError, match="the English etf file is missing"):
+        fc.build([p for p in FILES if p.name != "tase_etfs.csv"])
+    with pytest.raises(fc.FundCatalogError, match="a second Hebrew etf file"):
+        fc.build([*FILES, HEBREW[1]])
+    for name, old, new in (
+        ("tase_etfs_he.csv", "27/11/2026", "26/11/2026"),
+        ("tase_mutual_funds_he.csv", "26.11.2026", "25.11.2026"),
+    ):
+        text = (SYN / name).read_text("utf-8").replace(old, new)
+        _fails(tmp_path, name, text.encode(), "different days")
+
+
+def test_bad_hebrew_files(tmp_path: Path) -> None:
+    etfs, mutual = "tase_etfs_he.csv", "tase_mutual_funds_he.csv"
+    data = HEBREW[1].read_bytes()
+    _fails(tmp_path, etfs, syn.tase_etfs_he_csv({"09100001": "א"}), "different securities")
+    _fails(tmp_path, etfs, _replace(data, "נכס ייחוס", "נכס"), "unknown header")
+    _fails(tmp_path, etfs, _replace(data, "נכון ל- 27", "ביום 27"), "line 2 is not")
+    _fails(tmp_path, etfs, data + b"a,b\r\n", "columns, expected 33")
+    twice = syn.tase_etfs_he_csv({"09100001": "א", "9100001": "ב", "09100002": "ג"})
+    _fails(tmp_path, etfs, twice, "appears twice with different names")
+    undated = HEBREW[0].read_text("utf-8").replace("26.11.2026", "").encode()
+    _fails(tmp_path, mutual, undated, "no fund has a rates date")
+
+
+def test_committed_names() -> None:
+    funds = fc._body()["funds"].values()
+    assert all(e.get("name_he") for e in funds)
+    assert all(("name_en" in e) == (e["kind"] == "etf") for e in funds)
 
 
 def test_second_file_of_a_kind(tmp_path: Path) -> None:

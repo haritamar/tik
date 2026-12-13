@@ -95,6 +95,22 @@ def test_what_each_row_counts_as(client: TestClient, books: tuple[Book, Session]
     assert small["totals"]["into"] == "2000.5"
 
 
+def test_search_finds_a_security_by_either_name(
+    client: TestClient, books: tuple[Book, Session]
+) -> None:
+    """The report's abbreviation, and the names the UI shows (`tik.marketdata.names`)."""
+    b, session = books
+    sec, other = b.sec, b.security("2222222", {})  # type: ignore[attr-defined]
+    sec.tase_number, sec.name = "1146356", "קסמ.תא125"
+    row(b, b.account, T.BUY, "-100", sec=sec, quantity="2")
+    row(b, b.account, T.SELL, "50", sec=other, quantity="-1")
+    session.commit()
+    assert kinds(client, q="קסמ.תא") == ["BUY"]
+    assert kinds(client, q="ETF) ת״א 125") == ["BUY"]  # its Hebrew name, gershayim typed
+    assert kinds(client, q="ksm etf (4a) ta-125") == ["BUY"]  # its English name
+    assert kinds(client, q="S2222222") == ["SELL"]
+
+
 def test_search(client: TestClient, books: tuple[Book, Session]) -> None:
     b, session = books
     broker, sec = b.broker, b.sec  # type: ignore[attr-defined]

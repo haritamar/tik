@@ -122,7 +122,8 @@ export function unclassifiedShare(allocation: Allocation): number {
   return allocation.by_class.find((c) => c.key === "unclassified")?.share ?? 0;
 }
 
-/** A manager slice's name: the name as first seen, or what its kind says. */
+/** A manager slice's name: the name as first seen (for a direct holding, the caller gives the
+ * security's name to show), or what its kind says. */
 export function managerLabel(slice: Pick<DimSlice, "key" | "name">, t: TFunction): string {
   if (slice.name) return slice.name;
   if (slice.key.startsWith("institution:"))
@@ -138,10 +139,14 @@ export function dimSlices(
   source: readonly DimSlice[],
   dim: "region" | "style" | "manager",
   f: Format,
+  securityNames: ReadonlyMap<number, string> = new Map(),
 ): DonutSlice[] {
   return source.map((x, i) => ({
     key: x.key,
-    label: dim === "manager" ? managerLabel(x, f.t) : f.t(`classification.${dim}.${x.key}`),
+    label:
+      dim === "manager"
+        ? managerLabel({ key: x.key, name: securityNames.get(x.security_id ?? -1) ?? x.name }, f.t)
+        : f.t(`classification.${dim}.${x.key}`),
     weight: x.share ?? 0,
     display: shareText(x.share, f),
     amount: formatMoney(x.value, f.currency, f.language),

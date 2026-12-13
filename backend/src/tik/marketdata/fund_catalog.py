@@ -2,7 +2,8 @@
 
 See docs/plan/09-fund-metadata.md, "Fund metadata".
 
-Three downloads, each told apart by its exact header (a changed header fails loudly):
+Three downloads, each from the English pages and from the Hebrew ones (six files), told apart by
+their exact headers (a changed header fails loudly):
 - Mutual funds: maya.tase.co.il/en/funds/mutual-funds, "Download" (one header row; no "As of" line,
   so the file's date is its latest "Rates As Of").
 - ETFs & Hi-Tech Funds: market.tase.co.il, CSV (a title, an "As of" line, the header).
@@ -11,8 +12,11 @@ Three downloads, each told apart by its exact header (a changed header fails lou
 The catalog keeps, per security number (no leading zeros): kind, classification, TASE's exposure
 bands (the raw characters; what they mean is for the consumer, and a "Reverse exposure fund" or
 "Leveraged" feature changes it), features, underlying asset, fees (percent points, exact
-decimals), distribution commission, manager and ISIN. Not names, prices, yields or trading data.
-A blank fee is unknown (absent), never 0. Only `kinds.py` uses it so far.
+decimals), distribution commission, manager, ISIN and the names tik shows (`names.py`): the Hebrew
+one from the Hebrew list, and an ETF's English `Full Name` (the other English lists have only short
+Latin abbreviations). Not prices, yields or trading data. A blank fee is unknown (absent), never 0.
+The Hebrew lists give the names only; each must be of the same day and the same securities as its
+English one, so a rebuild can't drop the names.
 
 Rebuild after downloading fresh files (the same day):
     uv run python -m tik.marketdata.fund_catalog FILE.csv [FILE.csv ...]
@@ -36,6 +40,7 @@ from typing import Any
 from tik.diagnostics import GridLocation, vocabulary
 from tik.importers.base import LocatedError, located
 from tik.marketdata.fee_cells import FEE_NUMBER, is_unknown
+from tik.text import hebrew_list_name, plain_name
 
 CATALOG_FILE = "fund_catalog.json"
 
@@ -71,8 +76,38 @@ FOREIGN_ETF_HEADER = [
     "Corporate No.",
 ]  # fmt: skip
 
-# The labels of the three downloads, for masking an excerpt of one.
-VOCABULARY = vocabulary(["As of", "exempt", *MUTUAL_HEADER, *ETF_HEADER, *FOREIGN_ETF_HEADER])
+# The same lists from the Hebrew pages, read for the names only.
+MUTUAL_HEADER_HE = [
+    "שם הקרן", "מס' קרן", "פרופיל חשיפה מניות", 'פרופיל חשיפה מט"ח', "סיווג הקרן כותרת על",
+    "סיווג הקרן כותרת ראשית", "סיווג הקרן כותרת משנית", "מאפייני הקרן", "מנהל קרן", "נאמן",
+    "מעמד מס", "דמי ניהול", "דמי נאמנות", "שווי נכסי הקרן", "תאריך נכונות", "מחיר קניה",
+    "מחיר פדיון", "שינוי יומי %", "תשואות מתחילת החודש", "תשואות מתחילת השנה",
+    "תשואות 12 חודשים", "סטיית תקן", "נכס ייחוס", "סיווג עמלת הפצה",
+]  # fmt: skip
+ETF_HEADER_HE = [
+    "שם מלא", "מס' ני''ע", "נכס ייחוס", "פרופיל חשיפה", "סיווג הקרן", "שער אחרון (באגורות)",
+    "שינוי (%)", "מחזור (באלפי ש''ח) ", "זמן עסקה אחרונה", "שווי יחידה", "מחיר קניה",
+    "מחיר פדיון", "תאריך עדכון אחרון של שערי קרן", "מאפייני קרן", "מסלול מס",
+    "קוד הגבלת פעילות", "שינוי באגורות", "מחזור עסקאות בלוק", "זמן עסקת בלוק אחרונה",
+    "מדיניות תשלומים", "שיעור הוספה (%)", "סיווג עמלת הפצה", "מספר עסקאות", "מחזור ביחידות ",
+    " שווי שוק (אלפי ש''ח)", "כמות מזערית לשלב הרציף", "כמות מזערית עבור פקודות בלוק",
+    "סוג האקס", "הון רשום למסחר", "ISIN", "סימול ", "דמי ניהול (%)", "נאמן קרן",
+]  # fmt: skip
+FOREIGN_ETF_HEADER_HE = [
+    "שם", "סטטוס מצב ני''ע ליום מסחר", "מס' ני''ע", "שער אחרון (באגורות)", "שינוי (%)",
+    "מחזור (באלפי ש''ח) ", "זמן עסקה אחרונה", "סיווג הקרן", "נכס ייחוס", "שער בסיס",
+    "שער פתיחה", "גבוה", "נמוך", "שינוי באגורות", "מחזור עסקאות בלוק", "זמן עסקת בלוק אחרונה",
+    "מספר עסקאות", "מחזור ביחידות ",
+    'שווי החזקות בחשבון מסלקת הבורסה ביורוקליר (אלפי ש"ח) ', "כמות מזערית לשלב הרציף",
+    "כמות מזערית עבור פקודות בלוק", "סוג האקס", "יתרה בחשבון המסלקה ביורוקליר", "מנהל קרן",
+    "ISIN", " ענף", "מספר תאגיד",
+]  # fmt: skip
+
+# The labels of the downloads, for masking an excerpt of one.
+VOCABULARY = vocabulary([
+    "As of", "exempt", *MUTUAL_HEADER, *ETF_HEADER, *FOREIGN_ETF_HEADER,
+    "נכון ל-", *MUTUAL_HEADER_HE, *ETF_HEADER_HE, *FOREIGN_ETF_HEADER_HE,
+])  # fmt: skip
 
 SHARE_BANDS = frozenset("0123456")
 FX_BANDS = frozenset("0ABCDEF")
@@ -105,6 +140,8 @@ class FundEntry:
     manager: str | None = None
     isin: str | None = None
     rates_as_of: date | None = None  # mutual funds: the date of the fund's own rates
+    name_he: str | None = None  # full for an ETF; cut at 25 characters for the other two kinds
+    name_en: str | None = None  # ETFs only
 
 
 def _load() -> dict[str, Any]:
@@ -145,6 +182,8 @@ def _entry(number: str, raw: Entry) -> FundEntry:
         manager=raw.get("manager"),
         isin=raw.get("isin"),
         rates_as_of=date.fromisoformat(rates) if rates else None,
+        name_he=raw.get("name_he"),
+        name_en=raw.get("name_en"),
     )
 
 
@@ -223,9 +262,9 @@ def _bands(path: Path, line: int, share: str, fx: str) -> tuple[str, str]:
     return share, fx
 
 
-def _date(path: Path, line: int, cell: str) -> date:
+def _date(path: Path, line: int, cell: str, form: str = "%d/%m/%Y") -> date:
     try:
-        return datetime.strptime(cell.strip(), "%d/%m/%Y").date()
+        return datetime.strptime(cell.strip(), form).date()
     except ValueError:
         raise _fail(path, line, f"bad date {cell!r}") from None
 
@@ -286,15 +325,19 @@ def _read_mutual(path: Path, rows: list[list[str]]) -> tuple[date, dict[str, Ent
     return latest, out
 
 
+def _listing_day(path: Path, rows: list[list[str]], label: str) -> date:
+    first = rows[1][0] if len(rows) > 1 and rows[1] else ""
+    match = re.fullmatch(label + r" (\d{2}/\d{2}/\d{4})(?: \d{2}:\d{2})?", first.strip())
+    with located(GridLocation(1) if len(rows) > 1 else None):  # no second row: no location
+        if match is None:
+            raise FundCatalogError(f"{path.name}: line 2 is not an {label!r} date")
+        return _date(path, 2, match.group(1))
+
+
 def _read_listing(
     path: Path, rows: list[list[str]], header: list[str], kind: str
 ) -> tuple[date, dict[str, Entry]]:
-    first = rows[1][0] if len(rows) > 1 and rows[1] else ""
-    match = re.fullmatch(r"As of (\d{2}/\d{2}/\d{4})(?: \d{2}:\d{2})?", first.strip())
-    with located(GridLocation(1) if len(rows) > 1 else None):  # no second row: no location
-        if match is None:
-            raise FundCatalogError(f"{path.name}: line 2 is not an 'As of' date")
-        day = _date(path, 2, match.group(1))
+    day = _listing_day(path, rows, "As of")
     out: dict[str, Entry] = {}
     for i, row in enumerate(rows[3:], start=4):
         if not any(c.strip() for c in row):
@@ -309,6 +352,7 @@ def _read_listing(
                 share, fx = _bands(path, i, profile[:1], profile[1:])
                 entry = _clean({
                     "kind": ETF,
+                    "name_en": plain_name(c["Full Name"]),
                     "classification": c["Classification"].strip(),
                     "share_band": share,
                     "fx_band": fx,
@@ -350,20 +394,85 @@ def read_file(path: Path) -> tuple[str, date, dict[str, Entry]]:
     raise FundCatalogError(f"{path.name}: not a known TASE fund download (unknown header)")
 
 
+# Each Hebrew list: its header, the header's row, and its name and number columns.
+_HEBREW = {
+    MUTUAL_FUND: (MUTUAL_HEADER_HE, 0, "שם הקרן", "מס' קרן"),
+    ETF: (ETF_HEADER_HE, 2, "שם מלא", "מס' ני''ע"),
+    FOREIGN_ETF: (FOREIGN_ETF_HEADER_HE, 2, "שם", "מס' ני''ע"),
+}
+
+
+def read_hebrew_names(path: Path) -> tuple[str, date, dict[str, str]] | None:
+    """(kind, the file's date, Hebrew names by number) of a Hebrew download; None for any other
+    file. A blank name stays here as "" (the catalog leaves it out)."""
+    rows = _rows(path)
+    known = (k for k, (header, at, *_) in _HEBREW.items() if len(rows) > at and rows[at] == header)
+    if (kind := next(known, None)) is None:
+        return None
+    header, at, name_col, number_col = _HEBREW[kind]
+    day = None if kind == MUTUAL_FUND else _listing_day(path, rows, "נכון ל-")
+    names: dict[str, str] = {}
+    for i, row in enumerate(rows[at + 1 :], start=at + 2):
+        if not any(c.strip() for c in row):
+            continue
+        with located(GridLocation(i - 1)):
+            if len(row) != len(header):
+                raise _fail(path, i, f"{len(row)} columns, expected {len(header)}")
+            c = dict(zip(header, row, strict=True))
+            number, name = _number(path, i, c[number_col]), hebrew_list_name(c[name_col])
+            if names.setdefault(number, name) != name:
+                raise _fail(path, i, f"security {number} appears twice with different names")
+            if kind == MUTUAL_FUND and c["תאריך נכונות"].strip():
+                rates = _date(path, i, c["תאריך נכונות"], "%d.%m.%Y")
+                day = rates if day is None or rates > day else day
+    if day is None:
+        raise FundCatalogError(f"{path.name}: no fund has a rates date")
+    return kind, day, names
+
+
+def _add_names(entries: dict[str, Entry], names: dict[str, str], kind: str) -> None:
+    if entries.keys() != names.keys():
+        only = sorted(entries.keys() ^ names.keys(), key=int)
+        raise FundCatalogError(
+            f"the English and Hebrew {kind} files list different securities "
+            f"({len(only)} in one only, such as {only[0]}): download both again, the same day"
+        )
+    for number, entry in entries.items():
+        if names[number]:
+            entry["name_he"] = names[number]
+
+
 def build(paths: list[Path]) -> dict[str, Any]:
     dates: dict[str, str] = {}
     funds: dict[str, Entry] = {}
+    hebrew: dict[str, tuple[date, dict[str, str]]] = {}
+    english: dict[str, dict[str, Entry]] = {}
     for path in paths:
+        if (found := read_hebrew_names(path)) is not None:
+            kind, day, names = found
+            if kind in hebrew:
+                raise FundCatalogError(f"{path.name}: a second Hebrew {kind} file")
+            hebrew[kind] = day, names
+            continue
         kind, day, entries = read_file(path)
         if kind in dates:
             raise FundCatalogError(f"{path.name}: a second {kind} file")
         dates[kind] = day.isoformat()
+        english[kind] = entries
         for number, entry in entries.items():
             if number in funds and funds[number] != entry:
                 raise FundCatalogError(
                     f"security {number} appears in two files with different data"
                 )
             funds[number] = entry
+    for kind in english.keys() | hebrew.keys():
+        if kind not in english or kind not in hebrew:
+            missing = "English" if kind not in english else "Hebrew"
+            raise FundCatalogError(f"the {missing} {kind} file is missing: both are needed")
+        day, names = hebrew[kind]
+        if day.isoformat() != dates[kind]:
+            raise FundCatalogError(f"the English and Hebrew {kind} files are from different days")
+        _add_names(english[kind], names, kind)
     return {"as_of": dates, "funds": funds}
 
 

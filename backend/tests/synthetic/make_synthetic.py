@@ -1244,6 +1244,52 @@ def tase_foreign_etfs_csv(rows: list[list[str]] | None = None) -> bytes:
     )
 
 
+def _hebrew_list(
+    header: list[str], name_col: str, number_col: str, names: dict[str, str], title: str | None,
+    extra: dict[str, str],
+) -> bytes:  # fmt: skip
+    rows = []
+    for number, name in names.items():
+        row = [""] * len(header)
+        for col, value in {name_col: name, number_col: number, **extra}.items():
+            row[header.index(col)] = value
+        rows.append(row)
+    top = [] if title is None else [[title], [f"נכון ל- {FUND_AS_OF}"]]
+    return ("\ufeff" + _csv_text([*top, header, *rows])).encode()
+
+
+def tase_mutual_funds_he_csv(names: dict[str, str] | None = None) -> bytes:
+    """Maya's mutual-funds list from its Hebrew page: the same funds, dates with dots, names with
+    a direction mark."""
+    from tik.marketdata.fund_catalog import MUTUAL_HEADER_HE as H
+
+    default = {
+        "9000001": "קרן מניות חו''ל מומצאת 25",
+        "9000002": "כספית מומצאת",
+        "9000003": "MTF\u200f מח קרן מומצאת",
+    }
+    return _hebrew_list(H, "שם הקרן", "מס' קרן", default if names is None else names, None,
+                        {"תאריך נכונות": "26.11.2026"})  # fmt: skip
+
+
+def tase_etfs_he_csv(names: dict[str, str] | None = None) -> bytes:
+    """Market.tase.co.il's ETF list from its Hebrew page: gershayim as two apostrophes."""
+    from tik.marketdata.fund_catalog import ETF_HEADER_HE as H
+
+    default = {"09100001": "תעודת סל מומצאת (4A) ת''א 125", "09100002": "ABC סל (S&P 500 (60"}
+    return _hebrew_list(H, "שם מלא", "מס' ני''ע", default if names is None else names,
+                        "קרנות סל מומצאות", {})  # fmt: skip
+
+
+def tase_foreign_etfs_he_csv(names: dict[str, str] | None = None) -> bytes:
+    """Market.tase.co.il's foreign-ETF list from its Hebrew page."""
+    from tik.marketdata.fund_catalog import FOREIGN_ETF_HEADER_HE as H
+
+    default = {"09200001": "מומצא.חוץ עולם"}
+    return _hebrew_list(H, "שם", "מס' ני''ע", default if names is None else names,
+                        "קרנות חוץ מומצאות", {})  # fmt: skip
+
+
 # --- Pensia-net / Gemel-net track files (invented tracks, months and values) -----------------
 
 TRACK_HEADER_TAIL = (
@@ -1468,6 +1514,9 @@ FILES = {
     "tase_mutual_funds.csv": tase_mutual_funds_csv,
     "tase_etfs.csv": tase_etfs_csv,
     "tase_foreign_etfs.csv": tase_foreign_etfs_csv,
+    "tase_mutual_funds_he.csv": tase_mutual_funds_he_csv,
+    "tase_etfs_he.csv": tase_etfs_he_csv,
+    "tase_foreign_etfs_he.csv": tase_foreign_etfs_he_csv,
     "pensia_tracks_2023.csv": lambda: tracks_csv("pensia", PENSIA_2023),
     "pensia_tracks_2024.csv": lambda: tracks_csv("pensia", PENSIA_2024, "CURRENT_DATE", "cp1255"),
     "gemel_tracks_2023.csv": lambda: tracks_csv("gemel", GEMEL_2023),

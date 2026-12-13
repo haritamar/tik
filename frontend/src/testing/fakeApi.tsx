@@ -352,16 +352,22 @@ export const ALLOCATION: S["AllocationOut"] = {
     },
   ],
   by_region: [
-    { key: "none", name: null, value: "40000", share: 0.381 },
-    { key: "north_america", name: null, value: "65000", share: 0.619 },
+    { key: "none", name: null, security_id: null, value: "40000", share: 0.381 },
+    { key: "north_america", name: null, security_id: null, value: "65000", share: 0.619 },
   ],
   by_style: [
-    { key: "broad", name: null, value: "65000", share: 0.619 },
-    { key: "none", name: null, value: "40000", share: 0.381 },
+    { key: "broad", name: null, security_id: null, value: "65000", share: 0.619 },
+    { key: "none", name: null, security_id: null, value: "40000", share: 0.381 },
   ],
   by_manager: [
-    { key: "manager:acme funds", name: "Acme Funds", value: "65000", share: 0.619 },
-    { key: "none", name: null, value: "40000", share: 0.381 },
+    {
+      key: "manager:acme funds",
+      name: "Acme Funds",
+      security_id: null,
+      value: "65000",
+      share: 0.619,
+    },
+    { key: "none", name: null, security_id: null, value: "40000", share: 0.381 },
   ],
   concentration: {
     lines: [
@@ -463,6 +469,7 @@ function security(
   return {
     id,
     name,
+    display_names: { he: name, en: name },
     tase_number: null,
     isin: null,
     symbol: null,

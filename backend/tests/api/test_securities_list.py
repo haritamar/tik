@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterator
+from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 
@@ -39,6 +40,7 @@ from tik.db.models import (
 from tik.db.session import Database
 from tik.ingest.claims import open_claims
 from tik.marketdata.catalog import catalog
+from tik.marketdata.names import display_names
 from tik.marketdata.other_listings import other_listings
 from tik.marketdata.prices import ticker_for
 from tik.marketdata.refresh import first_needed_days
@@ -266,7 +268,8 @@ def _old_list(session: Session, portfolio_id: int, ids: list[int]) -> list[dict[
         listing = other_listings().get(ticker or "")
         last = latest.get(security.id)
         out.append({
-            "id": security.id, "name": security.name, "tase_number": security.tase_number,
+            "id": security.id, "name": security.name,
+            "display_names": asdict(display_names(security)), "tase_number": security.tase_number,
             "isin": security.isin, "symbol": security.symbol, "kind": security.kind.value,
             "currency": security.currency,
             "currency_source": None if security.currency is None or security.currency_source is None
@@ -334,6 +337,24 @@ def test_the_list_answers_as_before_in_a_fixed_number_of_queries(client: TestCli
     assert sum(1 for r in rows if r["checked"]) == 12
     # An early report needs no price: its security shows none of the prices from its day on.
     assert all(r["abroad_prices"] is None for r in rows if str(r["name"]).startswith("Early"))
+
+
+def test_a_security_is_named_as_the_lists_name_it(client: TestClient) -> None:
+    """An ETF in both languages, a share in Hebrew, and a security outside every list by its
+    report's name; the report's name is always there too."""
+    with database(client).sessions() as session:
+        b = Book(session)
+        for number, name in (("1146356", "KSM 125"), ("230011", "BEZEQ"), ("9000001", "OTHER")):
+            sec = b.security(number, {date(2025, 1, 10): D("10")})
+            sec.name = name
+            b.add(b.account, sec, date(2025, 1, 10), TransactionType.BUY, "1", "-10")
+        session.commit()
+        portfolio = b.portfolio.id
+    listed = client.get("/api/securities", headers={"X-Tik-Portfolio": str(portfolio)}).json()
+    names = {s["name"]: s["display_names"] for s in listed}
+    assert names["KSM 125"]["he"].endswith('ת"א 125') and names["KSM 125"]["en"].endswith("IL")
+    assert names["BEZEQ"] == {"he": "בזק", "en": "BEZEQ"}
+    assert names["OTHER"] == {"he": "OTHER", "en": "OTHER"}
 
 
 def test_first_needed_days_leaves_out_a_security_with_no_day(client: TestClient) -> None:

@@ -873,7 +873,8 @@ def _class_slice_out(s: cls.ClassSlice) -> ClassSliceOut:
 
 
 def _dim_out(s: cls.Slice) -> DimSliceOut:
-    return DimSliceOut(key=s.key, name=s.name, value=s.value, share=_fraction(s.share))
+    return DimSliceOut(key=s.key, name=s.name, security_id=s.security_id, value=s.value,
+                       share=_fraction(s.share))  # fmt: skip
 
 
 def _concentration_out(c: cls.Concentration) -> ConcentrationOut:

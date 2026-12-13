@@ -352,9 +352,18 @@ class CheckedFactOut(Out):
     value: str = Field(description="what the report says")
 
 
+class DisplayNamesOut(Out):
+    """The name to show for a security in each of the UI's languages: its official name in TASE's
+    lists where they have one in that language, else the report's (`tik/marketdata/names.py`)."""
+
+    he: str
+    en: str
+
+
 class SecurityOut(Out):
     id: int
-    name: str
+    name: str = Field(description="as the broker's report names it")
+    display_names: DisplayNamesOut
     tase_number: str | None
     isin: str | None
     symbol: str | None
@@ -427,6 +436,7 @@ class CurrencyQuestionOut(Out):
 
     security_id: int
     name: str
+    display_names: DisplayNamesOut
 
 
 class CurrencyAnswerIn(In):
@@ -441,6 +451,7 @@ class MergeOut(Out):
 
     security_id: int
     name: str
+    display_names: DisplayNamesOut
     tase_number: str | None
     symbol: str | None
     transactions: int = Field(description="rows that move, in every portfolio")
@@ -455,6 +466,7 @@ class SecurityQuestionOut(Out):
     id: int
     security_id: int
     name: str
+    display_names: DisplayNamesOut
     tase_number: str | None
     isin: str | None
     symbol: str | None

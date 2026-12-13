@@ -12,7 +12,11 @@ import { PORTFOLIO_KEY } from "./PortfolioProvider";
 // The demo portfolio (#47): apart from the user's own, with a banner on every page, read only.
 
 const DEMO = { id: 7, name: "Demo", locale: "he", role: "view", is_demo: true } as const;
-const QUESTION: components["schemas"]["CurrencyQuestionOut"] = { security_id: 1, name: "Fund" };
+const QUESTION: components["schemas"]["CurrencyQuestionOut"] = {
+  security_id: 1,
+  name: "Fund",
+  display_names: { he: "Fund", en: "Fund" },
+};
 
 let listed: components["schemas"]["PortfolioOut"][];
 let version: string;

@@ -468,7 +468,7 @@ describe("Costs", () => {
 
   const CUT = {
     code: "no_price",
-    params: { account: "Broker A", security_id: 12, security_name: "Fund Z" },
+    params: { account: "Broker A", security_id: 12, security_name: "A share" },
     text: "English",
   };
   const INCOMPLETE = {
@@ -488,9 +488,9 @@ describe("Costs", () => {
     );
     renderWithProviders(<CostsPage />);
     expect(await screen.findByText(/שני נתונים לא חושבו/)).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Fund Z" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "A share" })).toHaveLength(1);
     const page = document.querySelector("[data-fb='costs']");
-    expect(page).toHaveTextContent(/Broker A: .*Fund Z/);
+    expect(page).toHaveTextContent(/Broker A: .*A share/);
     expect(page).toHaveTextContent(/Pension B/);
     expect(page).not.toHaveTextContent("English");
     expect(screen.getByRole("link", { name: "לדף הנתונים" })).toHaveAttribute("href", "#/data");
