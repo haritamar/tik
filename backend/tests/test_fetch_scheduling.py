@@ -22,7 +22,7 @@ from tik.db.enums import JobKind, JobStatus, Role
 from tik.db.models import Job, Membership, Portfolio, User
 from tik.db.session import Database, open_database
 
-from .fake_gcs import FakeBucket
+from .fake_storage import FakeBucket
 
 KEYS = {"kraken": {"api_key": "k1", "private_key": base64.b64encode(b"fake-bytes-0123").decode()}}
 

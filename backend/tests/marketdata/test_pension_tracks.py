@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
+from tik import storage
 from tik.config import get_settings
 from tik.db.enums import TrackDataset
 from tik.db.models import PensionTrack, PensionTrackMix, PensionTrackMonth
@@ -505,11 +506,11 @@ def test_staging_keeps_a_file_until_committed_and_drops_old_ones(tmp_path: Path)
         pt.staged(settings, "../x")
     pt.unstage(settings, "../x")  # not a key: nothing happens
     old = pt.stage(settings, GEMEL_2023, now=1000.0)
-    path = settings.data_dir / pt.STAGING_DIR / f"{old}.tracks"
+    path = settings.data_dir / storage.STAGING_DIR / f"{old}.tracks"
     import os
 
     os.utime(path, (1000.0, 1000.0))
-    pt.stage(settings, GEMEL_2024, now=1000.0 + pt.STAGING_MAX_AGE + 1)
+    pt.stage(settings, GEMEL_2024, now=1000.0 + storage.STAGING_MAX_AGE + 1)
     assert not path.exists()
     assert pt.is_track_file(tmp_path / "missing.csv") is False
     f = tmp_path / "p.csv"
@@ -599,14 +600,14 @@ def test_a_stored_tracks_first_fund_is_counted(session: Session) -> None:
 
 def test_staging_leaves_no_temporary_file_and_drops_stale_ones() -> None:
     settings = get_settings()
-    root = settings.data_dir / pt.STAGING_DIR
+    root = settings.data_dir / storage.STAGING_DIR
     root.mkdir(parents=True)
     stale = root / ".abc.tmp"
     stale.write_bytes(b"x")
     import os
 
     os.utime(stale, (1000.0, 1000.0))
-    pt.stage(settings, PENSIA_2023, now=1000.0 + pt.STAGING_MAX_AGE + 1)
+    pt.stage(settings, PENSIA_2023, now=1000.0 + storage.STAGING_MAX_AGE + 1)
     assert not stale.exists()
     assert [p.name for p in root.iterdir()] == [pt.sha256_hex(PENSIA_2023) + ".tracks"]
 
@@ -620,4 +621,4 @@ def test_staging_failure_cleans_up(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("os.replace", boom)
     with pytest.raises(OSError):
         pt.stage(settings, PENSIA_2023)
-    assert list((settings.data_dir / pt.STAGING_DIR).iterdir()) == []
+    assert list((settings.data_dir / storage.STAGING_DIR).iterdir()) == []

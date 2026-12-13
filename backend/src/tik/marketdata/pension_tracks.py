@@ -62,7 +62,6 @@ MAIN_GROUP = 2
 EXPOSURE_GROUP = 1000  # exposures as % of the track's assets (not part of the 100%)
 FIRST_YEAR = 1990
 MAX_ID = 2_000_000_000
-STAGING_DIR = "track_uploads"
 
 _COMMON_TAIL = (
     "DEPOSITS,WITHDRAWLS,INTERNAL_TRANSFERS,NET_MONTHLY_DEPOSITS,TOTAL_ASSETS,"
@@ -935,42 +934,12 @@ def commit(
 # Staging an upload between its preview and its commit (the files are large; a preview that
 # was never committed is dropped after a day)
 
-STAGING_MAX_AGE = 24 * 3600
-
-
-def _staging(settings: Settings) -> Path:
-    return settings.data_dir / STAGING_DIR
-
 
 def stage(settings: Settings, data: bytes, now: float | None = None) -> str:
     """Keep an uploaded file until it is committed or dropped; return its key (the sha256).
     Files (and half-written temporary ones) older than a day are removed."""
-    import os
-    import tempfile
-    import time
-
-    if settings.raw_bucket:  # hosted: no lasting disk, so the bucket keeps it
-        key = sha256_hex(data)
-        storage.stage_blob(settings, f"{key}.tracks", data, now)
-        return key
-    root = _staging(settings)
-    root.mkdir(parents=True, exist_ok=True)
-    now = time.time() if now is None else now
-    for old in (*root.glob("*.tracks"), *root.glob(".*.tmp")):
-        try:  # another upload or a commit may remove it meanwhile
-            if now - old.stat().st_mtime > STAGING_MAX_AGE:
-                old.unlink(missing_ok=True)
-        except FileNotFoundError:
-            continue
     key = sha256_hex(data)
-    fd, tmp = tempfile.mkstemp(prefix=f".{key}.", suffix=".tmp", dir=root)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, root / f"{key}.tracks")
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    storage.stage_file(settings, f"{key}.tracks", data, now)
     return key
 
 
@@ -978,14 +947,9 @@ def staged(settings: Settings, key: str) -> bytes:
     """The staged file for `key` (a sha256); FileNotFoundError when it isn't there."""
     if not re.fullmatch(r"[0-9a-f]{64}", key):
         raise FileNotFoundError(key)
-    if settings.raw_bucket:
-        return storage.staged_blob(settings, f"{key}.tracks")
-    return (_staging(settings) / f"{key}.tracks").read_bytes()
+    return storage.staged_file(settings, f"{key}.tracks")
 
 
 def unstage(settings: Settings, key: str) -> None:
     if re.fullmatch(r"[0-9a-f]{64}", key):
-        if settings.raw_bucket:
-            storage.unstage_blob(settings, f"{key}.tracks")
-            return
-        (_staging(settings) / f"{key}.tracks").unlink(missing_ok=True)
+        storage.unstage_file(settings, f"{key}.tracks")

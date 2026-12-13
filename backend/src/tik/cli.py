@@ -26,6 +26,7 @@ from tik.config import (
     get_auth_config,
     get_settings,
     jobs_elsewhere,
+    storage_backend,
     task_runner,
     tasks_in_process,
 )
@@ -1330,6 +1331,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         return 1
     try:  # the app checks its settings too, but its log shows an error by type only
         task_runner()
+        storage_backend()
         if args.workers > 1 and tasks_in_process():
             print(
                 "more than one worker only hosted, where jobs run apart from the app (TIK_TASK_JOB)"

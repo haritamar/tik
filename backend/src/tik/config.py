@@ -3,8 +3,10 @@
 TIK_DATA_DIR    data directory (DB, raw files, backups). Default: the repo checkout's data/.
 TIK_DB_URL      SQLAlchemy URL. Default: SQLite at <data dir>/tik.db.
 TIK_RAW_STORE   raw file store. Default: <data dir>/raw.
-TIK_RAW_BUCKET  hosted: the Cloud Storage bucket for report files and other kept files. Unset:
-                the local directories above.
+TIK_STORAGE     where kept files go (report files, waiting uploads, fetched reports; `tik.objects`):
+                "local" (the directories above) or "gcs" (a Google Cloud Storage bucket; needs
+                TIK_RAW_BUCKET). Unset: "gcs" when TIK_RAW_BUCKET is set, else "local".
+TIK_RAW_BUCKET  hosted: that bucket.
 TIK_ENCRYPTION_KEY  hosted: Fernet key (32 random bytes, URL-safe base64) that encrypts users'
                 API keys in the database.
 TIK_PUSH_KEY    hosted: the private key (32 random bytes, URL-safe base64) that signs notifications
@@ -20,7 +22,8 @@ TIK_TASK_RUNNER what runs long tasks (refresh, rebuild, fetches, reading uploade
 TIK_TASK_JOB    hosted on Cloud Run: the Cloud Run Job that runs them, on the app's image.
 TIK_GCP_PROJECT, TIK_GCP_REGION   where that job is (the Cloud Run Admin API's address).
 TIK_BACKUP_DB_URL, TIK_BACKUP_BUCKET   the nightly dump job (`tik backup`): the libpq URL of the
-                database to dump (never shown) and the bucket the dumps go to.
+                database to dump (never shown) and the Cloud Storage bucket the dumps go to
+                (TIK_STORAGE is about the app's own files only).
 TIK_DB_READ_ONLY  "1" opens the database read-only (on Postgres, every transaction is read-only in
                 the server): `python -m tik.hosted_read` (old#581). Default: off.
 TIK_AUTO_REFRESH  "0" turns off the market data refresh at app start. Default: on.
@@ -294,6 +297,28 @@ class Settings:
         return self.data_dir / "backups"
 
 
+LOCAL = "local"
+GCS = "gcs"
+
+
+def storage_backend(env: Mapping[str, str] | None = None) -> str:
+    """Where kept files go: LOCAL or GCS (TIK_STORAGE, else whether TIK_RAW_BUCKET is set).
+    Settings that contradict each other are a ConfigError: the app refuses to start rather than
+    keep files somewhere nobody expects. So `Settings.raw_bucket` alone says which one it is."""
+    env = os.environ if env is None else env
+    backend = (env.get("TIK_STORAGE") or "").strip().lower()
+    bucket = (env.get("TIK_RAW_BUCKET") or "").strip()
+    if not backend:
+        return GCS if bucket else LOCAL
+    if backend not in {LOCAL, GCS}:
+        raise ConfigError(f"TIK_STORAGE must be '{LOCAL}' or '{GCS}', not {backend!r}")
+    if backend == LOCAL and bucket:
+        raise ConfigError("TIK_STORAGE=local and TIK_RAW_BUCKET are both set: keep one")
+    if backend == GCS and not bucket:
+        raise ConfigError("TIK_STORAGE=gcs needs TIK_RAW_BUCKET, the bucket's name")
+    return backend
+
+
 IN_PROCESS = "in_process"
 CLOUD_RUN_JOB = "cloud_run_job"
 
@@ -361,6 +386,7 @@ def get_settings() -> Settings:
             "tik is not running from a source checkout, so there is no default data directory. "
             "Set TIK_DATA_DIR."
         )
+    storage_backend()  # refuses settings that contradict each other
     db_url = os.environ.get("TIK_DB_URL") or sqlite_url(data_dir / "tik.db")
     raw_store = Path(os.environ.get("TIK_RAW_STORE", str(data_dir / "raw"))).resolve()
     auto = os.environ.get("TIK_AUTO_REFRESH", "1").strip().lower() not in _OFF

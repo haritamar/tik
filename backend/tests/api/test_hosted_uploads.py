@@ -1,5 +1,5 @@
 """Hosted uploads (old#147): a file over the direct cap goes to the bucket through a signed URL
-(Cloud Storage and Google's credentials are fakes: no network) and is read back by
+(the bucket is a fake: no network) and is read back by
 `/imports/from-staging`, handled exactly like a file sent in the request."""
 
 from __future__ import annotations
@@ -7,7 +7,6 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,7 +16,7 @@ from tik.api import main as api_main  # noqa: F401  (the app module, imported by
 from tik.api.main import create_app
 from tik.api.routes import imports
 
-from ..fake_gcs import FakeBucket
+from ..fake_storage import FakeBucket
 from .test_imports import error, staged
 from .test_track_files import PENSIA
 
@@ -26,15 +25,7 @@ OTSAR = (SYNTHETIC / "otsar_transactions.xls").read_bytes()
 
 
 @pytest.fixture
-def client(bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    import google.auth
-    import google.auth.transport.requests
-
-    fake = SimpleNamespace(
-        token="tok", service_account_email="tik-run@example.iam", refresh=lambda request: None
-    )
-    monkeypatch.setattr(google.auth, "default", lambda *a, **k: (fake, "proj"))
-    monkeypatch.setattr(google.auth.transport.requests, "Request", lambda: object())
+def client(bucket: FakeBucket) -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
         c.post("/api/portfolios", json={"name": "Dana"})
         yield c
@@ -46,7 +37,7 @@ def user_id(client: TestClient) -> int:
 
 
 def put(bucket: FakeBucket, name: str, data: bytes) -> None:
-    bucket.blob(name).upload_from_string(data)
+    bucket.put(name, data)
 
 
 def own_object(client: TestClient) -> str:
@@ -66,13 +57,9 @@ def test_the_signed_url_is_for_a_fresh_object_of_the_user(
     assert out["object"].startswith(f"staging/{user_id(client)}/")
     assert out["url"].startswith("https://storage.example/test-bucket/staging/")
     assert out["content_type"] == "application/octet-stream" and out["expires_in_seconds"] == 900
-    (call,) = bucket.signed
-    assert call["version"] == "v4" and call["method"] == "PUT"
-    assert call["content_type"] == "application/octet-stream"
-    assert call["service_account_email"] == "tik-run@example.iam" and call["access_token"] == "tok"
-    assert call["expiration"].total_seconds() == 900
-    limit = {"x-goog-content-length-range": f"0,{100 * 1024 * 1024}"}
-    assert call["headers"] == limit and out["headers"] == limit
+    limit = 100 * 1024 * 1024
+    assert bucket.signed == [(out["object"], limit, 15)]
+    assert out["headers"] == {"x-fake-limit": str(limit)}  # whatever the store signed
     again = client.post("/api/imports/upload-url", json={"file_name": "t.csv", "size": 1}).json()
     assert again["object"] != out["object"]
 
@@ -102,7 +89,7 @@ def test_from_staging_handles_the_file_like_an_upload_and_deletes_it(
     )
     assert resp.status_code == 201, resp.text
     assert staged(resp.json())["file_name"] == "otsar_transactions.xls"
-    assert not bucket.blob(name).exists()
+    assert name not in bucket.objects
     # A second time: it is gone.
     error(
         client.post("/api/imports/from-staging", json={"object": name, "file_name": "x.xls"}),
@@ -137,7 +124,7 @@ def test_another_users_object_or_a_made_up_name_is_not_found(
             404,
             "upload_not_found",
         )
-        assert bucket.blob(name).exists()  # untouched
+        assert name in bucket.objects  # untouched
     missing = own_object(client)
     error(
         client.post("/api/imports/from-staging", json={"object": missing, "file_name": "a.xls"}),
@@ -153,7 +140,7 @@ def test_an_empty_object_is_an_empty_file_not_a_crash(
     put(bucket, name, b"")
     resp = client.post("/api/imports/from-staging", json={"object": name, "file_name": "e.csv"})
     assert resp.status_code == 201 and resp.json()["error"] is None  # queued
-    assert not bucket.blob(name).exists()
+    assert name not in bucket.objects
     failed = client.get(f"/api/imports/{resp.json()['staged']['id']}").json()
     assert failed["status"] == "failed" and failed["error"]["code"] == "unrecognized_file"
 
@@ -168,7 +155,7 @@ def test_a_file_over_its_limit_is_that_files_error(
         "/api/imports/from-staging", json={"object": name, "file_name": "big.csv"}
     ).json()
     assert out["error"]["code"] == "file_too_large"
-    assert not bucket.blob(name).exists()
+    assert name not in bucket.objects
 
     monkeypatch.setattr(imports, "MAX_TRACK_FILE_BYTES", len(PENSIA) - 1)
     name = own_object(client)

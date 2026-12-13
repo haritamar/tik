@@ -3,10 +3,11 @@
 `pg_dump --format=custom` of the database at TIK_BACKUP_DB_URL (the owner's libpq URL, from a
 secret: never printed, logged or put in an error) into a temporary file, then uploaded to the
 backups bucket (TIK_BACKUP_BUCKET) as `tik-<UTC yyyymmdd-HHMMSS>.dump`. The writer may only create
-objects (no overwrite, no delete, no bucket metadata), so the upload goes through the client
-library with `if_generation_match=0`, and only after pg_dump succeeded: a failed dump never
-leaves a truncated object behind that can't be deleted. Every failure raises `BackupError`, whose
-message is safe to show; the job exits non-zero and the failed-execution alert fires.
+objects (no overwrite, no delete, no bucket metadata), so the upload is `ObjectStore.create`, which
+the service itself refuses when the name is taken, and starts only after pg_dump succeeded: a
+failed dump never leaves a truncated object behind that can't be deleted. Every failure raises
+`BackupError`, whose message is safe to show; the job exits non-zero and the failed-execution
+alert fires.
 """
 
 from __future__ import annotations
@@ -58,7 +59,7 @@ def run_backup(now: datetime | None = None) -> str:
     if not url or not bucket_name:
         raise BackupError(f"{DB_URL_VAR} and {BUCKET_VAR} must be set")
     name = dump_name(now or datetime.now(UTC))
-    from tik import storage
+    from tik.objects import open_bucket
 
     # On Cloud Run /tmp is memory: the dump counts against the job's memory limit (fine while
     # the database is small; raise the limit or stream once dumps near it).
@@ -66,9 +67,7 @@ def run_backup(now: datetime | None = None) -> str:
         target = Path(tmp) / name
         _pg_dump(url, target)
         try:
-            storage.bucket(bucket_name).blob(name).upload_from_filename(
-                str(target), content_type="application/octet-stream", if_generation_match=0
-            )
+            open_bucket(bucket_name).create(name, target)
         except Exception as e:  # the type only: a message may carry more than it should
             raise BackupError(f"upload failed ({type(e).__name__})") from None
     return name

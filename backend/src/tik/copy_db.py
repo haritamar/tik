@@ -66,7 +66,7 @@ from tik.demo.build import DemoBusyError, delete_demo, keep_builds_out
 from tik.demo.delete import rows_of_others
 from tik.ingest.fetch import was_fetched
 from tik.ingest.raw_store import (
-    GcsRawStore,
+    BucketRawStore,
     LocalRawStore,
     RawStore,
     raw_store,
@@ -74,6 +74,7 @@ from tik.ingest.raw_store import (
     unreadable_store,
 )
 from tik.ingest.staging import FETCHED_BY
+from tik.objects import StorageError, open_bucket
 
 BATCH = 2000
 SOURCE_DB_NAME = "tik.db"
@@ -733,23 +734,20 @@ def local_source(source: Path, raw_dir: Path) -> tuple[Path, RawStore]:
 
 def bucket_source(settings: Settings, prefix: str, scratch: Path) -> tuple[Path, RawStore]:
     """Download `<prefix>tik.db` to `scratch`; the raw files are read in place."""
-    from tik.storage import bucket
-
     if not settings.raw_bucket:
         raise CopyDbError("TIK_RAW_BUCKET must name the bucket that holds the upload")
     prefix = prefix if prefix.endswith("/") else prefix + "/"
-    blob = bucket(settings.raw_bucket).blob(prefix + SOURCE_DB_NAME)
     try:
-        found = blob.exists()
-        if found:
-            data = blob.download_as_bytes()
+        data = open_bucket(settings.raw_bucket, prefix).read(SOURCE_DB_NAME)
+    except FileNotFoundError:
+        raise CopyDbError(f"{prefix}{SOURCE_DB_NAME} is not in the bucket") from None
+    except StorageError as e:
+        raise CopyDbError(f"the bucket can't be read ({e.reason})") from None
     except Exception as e:
         raise CopyDbError(f"the bucket can't be read ({type(e).__name__})") from None
-    if not found:
-        raise CopyDbError(f"{prefix}{SOURCE_DB_NAME} is not in the bucket")
     path = scratch / SOURCE_DB_NAME
     path.write_bytes(data)
-    return path, GcsRawStore(settings.raw_bucket, prefix + SOURCE_RAW_DIR)
+    return path, BucketRawStore(settings.raw_bucket, prefix + SOURCE_RAW_DIR)
 
 
 def run_copy(
