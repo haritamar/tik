@@ -394,6 +394,21 @@ def test_two_currencies_that_are_both_not_the_one_another_report_states_still_bl
     assert (conflict.params["stored"], conflict.params["reported"]) == ("EUR", "ILS")
 
 
+@pytest.mark.parametrize("picked", [None, "EUR"])
+def test_a_second_currency_the_admin_decided_against_names_the_one_the_file_sets(
+    desk: Desk, picked: str | None
+) -> None:
+    desk.load(desk.first, BY_NUMBER, IN_DOLLARS, trades=True, account="1")
+    desk.answer(accept=False)
+    desk.number().currency = picked
+    desk.number().currency_source = CurrencySource.MANUAL if picked else None
+    desk.session.commit()
+    preview = desk.load(desk.first, BY_NUMBER, IN_DOLLARS, trades=True)
+    [kept] = [w for w in preview.warnings if w.code == "currency_kept"]
+    assert (kept.params["stored"], kept.params["reported"]) == ("ILS", "USD")
+    assert desk.number().currency == "ILS" and desk.open() == []
+
+
 def test_a_holdings_report_with_one_security_in_two_currencies_still_blocks(desk: Desk) -> None:
     """Two rows of one security on a day can't be saved, whatever an admin would answer."""
     desk.load(desk.first, BY_NUMBER, trades=True)

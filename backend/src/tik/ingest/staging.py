@@ -1701,6 +1701,10 @@ class ImportService:
         }
         if p.merged is not None and security.currency is None:
             params["stored"] = p.merged.currency  # the merge fills it in
+        if p.second and params["stored"] != self._settles[ref.key]:
+            first = replace(p, value=self._settles[ref.key], second=False)
+            if not self._waits(security, first):
+                params["stored"] = first.value  # the same file sets it
         if self._waits(security, p):
             if p.field is ClaimField.CURRENCY and not ref.currency_stated:
                 return None
