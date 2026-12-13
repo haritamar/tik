@@ -302,11 +302,153 @@ def test_a_currency_the_only_holders_trade_states_still_blocks(desk: Desk) -> No
     assert [c.code for c in service.preview(imp_id).conflicts] == ["currency_conflict"]
 
 
-def test_a_file_that_states_two_currencies_asks_nothing_the_preview_didnt_say(desk: Desk) -> None:
+def unknown_fund(desk: Desk) -> None:
+    desk.load(desk.first, replace(BY_NUMBER, currency=None, currency_stated=False), account="1")
+
+
+def picked_fund(desk: Desk, currency: str, source: CurrencySource | None) -> None:
+    unknown_fund(desk)
+    desk.number().currency, desk.number().currency_source = currency, source
+    desk.session.commit()
+
+
+STORED: dict[str, tuple[Callable[[Desk], None], str, list[str]]] = {
+    # what is stored before the file that states shekels, then dollars; the currency it settles;
+    # what else the preview says
+    "new": (lambda desk: None, "ILS", []),
+    "unknown": (unknown_fund, "ILS", []),
+    "assumed, one of the two": (lambda d: picked_fund(d, "USD", None), "USD", []),
+    "assumed, neither": (lambda d: picked_fund(d, "EUR", None), "ILS", []),
+    "picked, one of the two": (
+        lambda d: picked_fund(d, "USD", CurrencySource.MANUAL), "USD", []),
+    "picked, neither": (
+        lambda d: picked_fund(d, "EUR", CurrencySource.MANUAL), "ILS", ["currency_replaced"]),
+    "stated by another report": (
+        lambda d: void(d.load(d.first, IN_DOLLARS, account="1")), "USD", []),
+    "stored by its ISIN": (
+        lambda d: void(d.load(d.first, replace(BY_ISIN, currency="USD"), account="1")),
+        "USD", []),
+}  # fmt: skip
+
+
+def void(_: object) -> None:
+    return None
+
+
+@pytest.mark.parametrize("stored", STORED)
+def test_a_file_that_states_two_currencies_says_so_and_asks(desk: Desk, stored: str) -> None:
+    before, settled, also = STORED[stored]
+    before(desk)
+    isin = ISIN if "ISIN" in stored else None
+    both = [replace(r, isin=isin) for r in (BY_NUMBER, IN_DOLLARS)]
+    service, imp_id = desk.stage(desk.first, *both, trades=True)
+    preview = service.preview(imp_id)
+    assert sorted(codes(preview)) == sorted([*also, "two_currencies"]) and not preview.conflicts
+    other = "USD" if settled == "ILS" else "ILS"
+    [note] = [w for w in preview.warnings if w.code == "two_currencies"]
+    assert (note.params["first"], note.params["second"]) == (settled, other)
+    service.commit(imp_id)
+    desk.session.commit()
+    [fund] = desk.session.scalars(select(Security))
+    assert (fund.currency, fund.currency_source) == (settled, CurrencySource.REPORT)
+    assert desk.open(desk.first) == [(ClaimField.CURRENCY, other)]
+    # Reading it again changes nothing and works, before the answer and after either one.
+    saved = desk.facts()
+    rebuild(desk.session, desk.settings)
+    assert desk.facts() == saved and desk.open() == [(ClaimField.CURRENCY, other)]
+    claim_id = desk.answer(accept=False)
+    rebuild(desk.session, desk.settings)
+    assert desk.facts() == saved and desk.open() == []
+    claims.undo(desk.session, claim_id)
+    desk.session.commit()
+    desk.answer()
+    rebuild(desk.session, desk.settings)
+    assert desk.number().currency == other and desk.open() == []
+
+
+def test_a_file_with_two_currencies_saved_before_it_was_asked_about_doesnt_stop_a_rebuild(
+    desk: Desk,
+) -> None:
+    """Such a file was saved with the first currency and nothing said."""
+    desk.load(desk.first, BY_NUMBER, trades=True)
+    desk.said.append(IN_DOLLARS)
+    assert desk.open() == []
+    rebuild(desk.session, desk.settings)
+    assert desk.number().currency == "ILS" and desk.open() == [(ClaimField.CURRENCY, "USD")]
+
+
+def test_a_later_file_in_the_second_currency_is_asked_about_not_blocked(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER, IN_DOLLARS, trades=True)
+    preview = desk.load(desk.first, IN_DOLLARS, day=LAST)
+    assert codes(preview) == ["security_checked"] and not preview.conflicts
+    assert desk.open() == [(ClaimField.CURRENCY, "USD")]
+
+
+def test_two_currencies_that_are_both_not_the_one_another_report_states_still_block(
+    desk: Desk,
+) -> None:
+    desk.load(desk.first, replace(BY_NUMBER, currency="EUR"), account="1")
+    service, imp_id = desk.stage(desk.first, BY_NUMBER, IN_DOLLARS, trades=True)
+    [conflict] = service.preview(imp_id).conflicts
+    assert conflict.code == "currency_conflict"
+    assert (conflict.params["stored"], conflict.params["reported"]) == ("EUR", "ILS")
+
+
+@pytest.mark.parametrize("picked", [None, "EUR"])
+def test_a_second_currency_the_admin_decided_against_names_the_one_the_file_sets(
+    desk: Desk, picked: str | None
+) -> None:
+    desk.load(desk.first, BY_NUMBER, IN_DOLLARS, trades=True, account="1")
+    desk.answer(accept=False)
+    desk.number().currency = picked
+    desk.number().currency_source = CurrencySource.MANUAL if picked else None
+    desk.session.commit()
     preview = desk.load(desk.first, BY_NUMBER, IN_DOLLARS, trades=True)
-    assert codes(preview) == [] and desk.number().currency == "ILS" and desk.open() == []
-    service, imp_id = desk.stage(desk.first, IN_DOLLARS, day=LAST)
+    [kept] = [w for w in preview.warnings if w.code == "currency_kept"]
+    assert (kept.params["stored"], kept.params["reported"]) == ("ILS", "USD")
+    assert desk.number().currency == "ILS" and desk.open() == []
+
+
+def test_a_blocked_file_names_the_currency_the_admin_kept(desk: Desk) -> None:
+    in_euros = replace(BY_NUMBER, currency="EUR")
+    desk.load(desk.first, BY_NUMBER, in_euros, trades=True)
+    desk.answer(accept=False)
+    service, imp_id = desk.stage(desk.first, IN_DOLLARS, in_euros, trades=True, account="2")
+    preview = service.preview(imp_id)
+    [conflict], [kept] = preview.conflicts, preview.warnings
+    assert (conflict.params["stored"], conflict.params["reported"]) == ("ILS", "USD")
+    assert (kept.code, kept.params["stored"]) == ("currency_kept", "ILS")
+
+
+def test_a_holdings_report_with_one_security_in_two_currencies_still_blocks(desk: Desk) -> None:
+    """Two rows of one security on a day can't be saved, whatever an admin would answer."""
+    desk.load(desk.first, BY_NUMBER, trades=True)
+    service, imp_id = desk.stage(desk.first, BY_NUMBER, IN_DOLLARS, day=LAST)
     assert [c.code for c in service.preview(imp_id).conflicts] == ["currency_conflict"]
+
+
+def test_the_currency_a_file_settles_doesnt_depend_on_which_rows_it_already_had(
+    desk: Desk,
+) -> None:
+    """The rows a file shares with an earlier one are written first."""
+    in_dollars = replace(IN_DOLLARS, currency_stated=False)
+    desk.load(desk.first, in_dollars, trades=True)
+    desk.number().currency, desk.number().currency_source = None, None
+    desk.session.commit()
+    preview = desk.load(desk.first, BY_NUMBER, IN_DOLLARS, trades=True)
+    [note] = preview.warnings
+    assert (note.code, note.params["first"]) == ("two_currencies", "ILS")
+    assert desk.number().currency == "ILS" and desk.open() == [(ClaimField.CURRENCY, "USD")]
+
+
+def test_two_currencies_of_a_security_others_hold_are_both_asked_about(desk: Desk) -> None:
+    desk.load(desk.second, replace(BY_NUMBER, currency=None, currency_stated=False))
+    before = desk.facts()
+    preview = desk.load(desk.first, BY_NUMBER, IN_DOLLARS, trades=True)
+    assert codes(preview) == ["security_checked", "two_currencies"]
+    assert desk.facts() == before
+    assert sorted(desk.open()) == [(ClaimField.CURRENCY, "ILS"), (ClaimField.CURRENCY, "USD")]
+    assert desk.open(desk.second) == []
 
 
 def test_each_file_is_read_once_however_many_securities_conflict(

@@ -178,12 +178,14 @@ class Proposal:
     """What a report's reference says of a stored security that isn't stored: `other` is the
     security that already has the ISIN (the two are one), or for a currency, that same security
     when a report stated another currency for it. `merged`: for a currency, the security this
-    import merges into the one the report names, whatever is known of its currency."""
+    import merges into the one the report names, whatever is known of its currency. `second`: a
+    currency stated beside the one the same file settles (`_own_currencies`)."""
 
     field: ClaimField
     value: str
     other: Security | None = None
     merged: Security | None = None
+    second: bool = False
 
 
 @dataclass(frozen=True)
@@ -452,6 +454,8 @@ class ImportService:
         self._held: dict[int, bool] = {}  # whether others hold a security, per preview
         self._backed: dict[int, bool] = {}  # whether a report states its currency, per preview
         self._said: dict[int, list[SecurityRef] | None] = {}  # what live files say, per preview
+        # TASE numbers the file states in several currencies -> the one it settles, per preview
+        self._settles: dict[str, str] = {}
 
     # --- helpers -------------------------------------------------------------------------------
 
@@ -1128,6 +1132,7 @@ class ImportService:
         self._said.clear()
         imp = self._import(imp_id)
         result = self._parse(imp)
+        self._settles = self._own_currencies(result)
         assert imp.institution is not None and imp.report_kind is not None
         preview = Preview(
             import_id=imp.id,
@@ -1476,7 +1481,8 @@ class ImportService:
         if ref.symbol and security.symbol is None:
             out.append(Proposal(ClaimField.SYMBOL, ref.symbol))
         if ref.currency and (security.currency is None or self._states_currency(security, ref)):
-            out.append(Proposal(ClaimField.CURRENCY, ref.currency, contradicted, merged))
+            second = self._is_second(ref)
+            out.append(Proposal(ClaimField.CURRENCY, ref.currency, contradicted, merged, second))
         return out
 
     def _claim(self, security: Security, p: Proposal) -> SecurityClaim | None:
@@ -1500,7 +1506,10 @@ class ImportService:
         and whoever imports isn't one (a currency another report stated has two answers, and
         securities an account holds together can't be merged, so then even an admin is asked),
         or an admin was asked and something else is stored, or the currency stored is one that
-        only a report with no rows left stated: the only holder has no such file to check."""
+        only a report with no rows left stated: the only holder has no such file to check, or
+        the same file settles another currency: there is no other report to check either."""
+        if p.second:
+            return True
         claim = self._claim(security, p)
         if claim is not None and claim.status is not ClaimStatus.PENDING:
             return True
@@ -1525,6 +1534,44 @@ class ImportService:
         return p.field is ClaimField.CURRENCY and (
             p.other is not None or cls._report_stated(security)
         )
+
+    def _own_currencies(self, result: ParseResult) -> dict[str, str]:
+        """The securities the file itself states in two currencies (priced trades in both), by
+        TASE number, and the one currency it settles; the others wait for an admin (#122). That
+        is the stored one if the file states it, so reading the file again changes nothing, else
+        the first it states. Only a TASE number names one security whatever the currency: another
+        currency of an ISIN or a symbol is another listing (`_find_security`). Not one that a
+        holdings report has on two rows: a day holds one per security, so it can't be saved."""
+        self._settles = {}
+        stated: dict[str, dict[str, SecurityRef]] = {}
+        rows = Counter(h.security.key for h in result.holdings)
+        for ref in self._refs(result):
+            if ref.key.isdigit() and ref.currency and ref.currency_stated and rows[ref.key] < 2:
+                stated.setdefault(ref.key, {}).setdefault(ref.currency, ref)
+        out = {}
+        for key, refs in stated.items():
+            if len(refs) < 2:
+                continue
+            known: list[Security] = []
+            for ref in refs.values():
+                security = self._find_security(ref)
+                if security is not None:
+                    merged = [p.merged for p in self._proposals(security, ref) if p.merged]
+                    known += [security, *merged]
+            known.sort(key=lambda s: not self._report_stated(s))  # stable: a report's first
+            stored = (s.currency for s in known if s.currency in refs)
+            out[key] = next(stored, None) or next(iter(refs))
+        return out
+
+    def _is_second(self, ref: SecurityRef) -> bool:
+        return ref.currency_stated and self._settles.get(ref.key, ref.currency) != ref.currency
+
+    def _settle_currencies(self, result: ParseResult, import_id: int) -> None:
+        """Before the file's rows are written, in whatever order: the currency it settles for a
+        security it states in two goes first, so the others are the ones that wait."""
+        for ref in self._refs(result):
+            if ref.currency_stated and self._settles.get(ref.key) == ref.currency:
+                self._security_id(ref, import_id)
 
     def _take_facts(self, security: Security, ref: SecurityRef, import_id: int | None) -> None:
         """What a report says about a stored security: what nobody else is affected by is filled
@@ -1596,6 +1643,11 @@ class ImportService:
         for ref in self._refs(result):
             security = self._find_security(ref)
             if security is None:
+                if self._is_second(ref) and (ref.key, ref.currency) not in said:
+                    said.add((ref.key, ref.currency))
+                    preview.warnings.append(
+                        self._two_currencies_note(ref.name or ref.key, None, ref)
+                    )
                 other = self._shared_isin(ref)
                 if other is not None and (ref.key, ref.isin) not in said:
                     said.add((ref.key, ref.isin))
@@ -1649,11 +1701,17 @@ class ImportService:
         }
         if p.merged is not None and security.currency is None:
             params["stored"] = p.merged.currency  # the merge fills it in
+        if p.second and params["stored"] != self._settles[ref.key]:
+            first = replace(p, value=self._settles[ref.key], second=False)
+            if not self._waits(security, first) and not self._conflicts(security, first):
+                params["stored"] = first.value  # the same file sets it
         if self._waits(security, p):
             if p.field is ClaimField.CURRENCY and not ref.currency_stated:
                 return None
             claim = self._claim(security, p)
             if claim is None or claim.status is ClaimStatus.PENDING:
+                if p.second:
+                    return self._two_currencies_note(security.name, security.id, ref)
                 return claims.checked_note(security.name, security.id, p.field, p.value)
             if p.field is not ClaimField.CURRENCY or params["stored"] is None:
                 return None  # answered: nothing in this import depends on it
@@ -1699,6 +1757,18 @@ class ImportService:
                 **params,
             )
         return None
+
+    def _two_currencies_note(self, name: str, security_id: int | None, ref: SecurityRef) -> Note:
+        first = self._settles[ref.key]
+        return Note(
+            "two_currencies",
+            f"{name}: this report states it both in {first} and in {ref.currency}. tik keeps one "
+            "currency for a security; the administrator is asked which is right",
+            security_id=security_id,
+            security_name=name,
+            first=first,
+            second=ref.currency,
+        )
 
     @staticmethod
     def _for_all_note(security: Security, field: str, value: str) -> Note:
@@ -1942,6 +2012,7 @@ class ImportService:
                             other.transfer_ref = None
                 self.session.delete(old.item)
             self.session.flush()
+            self._settle_currencies(result, imp.id)
             for old, new in [*d.changed, *d.refreshed, *d.unchanged]:
                 stored = old.item
                 before = (stored.value_date, stored.type, stored.quantity, stored.security_id)
@@ -2049,6 +2120,7 @@ class ImportService:
                 CashSnapshot.currency.in_(reported),
             )
         )
+        self._settle_currencies(result, imp.id)
         for h in result.holdings:
             self.session.add(
                 HoldingsSnapshot(
