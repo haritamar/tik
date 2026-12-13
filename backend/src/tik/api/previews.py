@@ -48,6 +48,7 @@ from tik.ingest.staging import (
     ImportError_,
     ImportService,
     Preview,
+    RowsDontFitError,
 )
 from tik.notes import Note
 from tik.reconcile.followups import account_label
@@ -164,9 +165,9 @@ def not_ready(imp: Import, preview: Preview) -> tuple[str, str] | None:
 
 
 def previewed(service: ImportService, imp: Import) -> Preview:
-    """The service's preview; a file whose rows no longer fit its account or period (another
-    account has them since, say) still has one, with that as its conflict, so it can be seen
-    and discarded."""
+    """The service's preview; a file whose rows don't fit its account or period (another
+    account has them since, or the period set is too short) still has one, with that as its
+    conflict, so it can be seen, its period widened, or discarded."""
     try:
         return service.preview(imp.id)
     except ImportError_ as e:
@@ -179,9 +180,11 @@ def previewed(service: ImportService, imp: Import) -> Preview:
             account_id=imp.account_id,
             period=(period[0], period[1]) if period[0] and period[1] else None,
             as_of=imp.as_of,
-            unknown_actions=[],
+            unknown_actions=e.unknown if isinstance(e, RowsDontFitError) else [],
             warnings=[],
-            conflicts=[Note("rows_dont_fit", str(e))],
+            conflicts=[
+                e.note if isinstance(e, RowsDontFitError) else Note("rows_dont_fit", str(e))
+            ],
         )
 
 

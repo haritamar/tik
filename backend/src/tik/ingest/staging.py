@@ -136,6 +136,15 @@ class ReplacedError(ImportError_):
     """A refresh whose earlier import a newer one replaced while it was staged."""
 
 
+class RowsDontFitError(ImportError_):
+    """The file's rows don't fit the account or the period it was given. `note` says why, and
+    `unknown` is what the file has left to ask besides (its unknown actions)."""
+
+    def __init__(self, note: Note, unknown: list[tuple[str, str | None]]) -> None:
+        super().__init__(note)
+        self.note, self.unknown = note, unknown
+
+
 class SecurityTwiceError(ImportError_):
     """A holdings report has two rows of one security."""
 
@@ -2035,8 +2044,16 @@ class ImportService:
     ) -> Diff[Transaction, ParsedTransaction]:
         outside = [r for r in result.transactions if not in_window(r.value_date, start, end)]
         if outside:
-            raise ImportError_(
-                f"{len(outside)} row(s) fall outside the period {start}..{end}; widen the period"
+            days = [r.value_date for r in result.transactions]
+            raise RowsDontFitError(
+                Note(
+                    "rows_outside_period",
+                    f"{len(outside)} row(s) fall outside the period {start}..{end}; "
+                    "widen the period",
+                    first=min(days),
+                    last=max(days),
+                ),
+                unknown_actions(result),
             )
         txids = [r.external_id for r in result.transactions if r.external_id]
         elsewhere = self.session.scalar(
@@ -2051,9 +2068,13 @@ class ImportService:
         )
         # Within the portfolio only: another one may hold the same account, and is never hinted at.
         if elsewhere is not None:
-            raise ImportError_(
-                "this file's transaction ids already belong to another account of this portfolio; "
-                "is this the right account?"
+            raise RowsDontFitError(
+                Note(
+                    "rows_in_another_account",
+                    "this file's transaction ids already belong to another account of this "
+                    "portfolio; is this the right account?",
+                ),
+                unknown_actions(result),
             )
         conditions = [Transaction.value_date.between(start, end)]
         if txids:

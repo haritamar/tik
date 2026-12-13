@@ -94,8 +94,13 @@ test("a Spark file: create its account, confirm the period, answer, save", async
   await card.getByLabel(s.import.accountKind).selectOption("hishtalmut");
   await card.getByRole("button", { name: s.import.createAccount }).click();
 
-  // Its period is suggested from its first row to its last: confirm it.
+  // Its period is suggested from its first row to its last.
   await expect(card.getByText(s.import.periodSuggested_rows)).toBeVisible();
+  // One set too short is asked again, from dates that include every row: confirm those.
+  await card.getByLabel(s.import.to).fill("2025-02-28");
+  await card.getByRole("button", { name: s.import.confirmPeriod }).click();
+  await expect(card.getByText(s.import.periodWiden)).toBeVisible();
+  await expect(card.getByLabel(s.import.to)).toHaveValue("2025-04-01");
   await card.getByRole("button", { name: s.import.confirmPeriod }).click();
   await expect(card.getByText("02/01/2025–01/04/2025")).toBeVisible();
 
