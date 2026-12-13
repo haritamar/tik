@@ -1535,6 +1535,31 @@ def test_a_dollar_bonds_currency_brings_its_kind(desk: Desk, admin: bool) -> Non
     assert codes(desk.load(desk.second, replace(BOND, currency="USD"), day=JULY)) == []
 
 
+def test_a_kind_is_still_asked_after_the_merge_it_waited_with(desk: Desk) -> None:
+    desk.load(desk.first, BY_ISIN, account="1")
+    desk.load(desk.first, BY_NUMBER, account="2")
+    preview = desk.load(desk.second, replace(BOND, isin=ISIN))
+    assert codes(preview) == ["security_checked", "security_checked"]
+    asked = {c.field: c for c in claims.open_claims(desk.session)}
+    assert set(asked) == {ClaimField.ISIN, ClaimField.KIND}
+    other = claims.merges_with(desk.session, desk.number(), asked[ClaimField.ISIN])
+    assert other is not None
+    claims.accept(desk.session, asked[ClaimField.ISIN].id, None, other.id)
+    desk.session.commit()
+    assert desk.number().kind is SecurityKind.ETF and desk.open() == [(ClaimField.KIND, "bond")]
+
+
+def test_the_only_holders_waiting_currency_brings_the_kind(desk: Desk) -> None:
+    """No report's rows state the stored currency any more, so an admin is asked (#109)."""
+    fund = dollars_no_rows_state(desk, desk.second)
+    shekels = replace(BOND, currency="ILS")
+    assert codes(desk.load(desk.first, shekels, day=LAST)) == ["security_checked"]
+    claim = desk.claim()
+    assert claim.field is ClaimField.CURRENCY
+    claims.accept(desk.session, claim.id, fund.currency, None, kind="bond")
+    assert (fund.currency, fund.kind) == ("ILS", SecurityKind.BOND)
+
+
 def test_a_kept_kind_isnt_asked_or_said_again(desk: Desk) -> None:
     desk.load(desk.first, BY_NUMBER)
     desk.load(desk.second, BOND)
