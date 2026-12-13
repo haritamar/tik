@@ -478,8 +478,10 @@ class ImportService:
         self._settles: dict[str, str] = {}
         # (ISIN, currency) -> whether reports by that ISIN stay on its security, per preview
         self._staying: dict[tuple[str, str | None], bool] = {}
+        # A report's reference -> the listing of its own it stays on (`_listing_kept`), likewise
+        self._kept_on: dict[tuple[str | None, ...], Security | None] = {}
         self._importing: int | None = None  # the import of that preview
-        # The committed files `_is_on` read. Never cleared: files don't change.
+        # The committed files `_had_rows` read. Never cleared: files don't change.
         self._by_isin: dict[int, ParseResult | None] = {}
 
     # --- helpers -------------------------------------------------------------------------------
@@ -2226,6 +2228,7 @@ class ImportService:
             imp.summary_json = {**imp.summary_json, COMMITTED_SEQ: self._next_seq()}
         self.session.flush()
         self._staying.clear()
+        self._kept_on.clear()
         self._importing = None
         self._restate_next(imp)
         if nested:
@@ -2543,9 +2546,12 @@ class ImportService:
         for the security with the ISIN: they stay there, so an account's rows stay together.
         One stored after the answer takes none: such reports were on the one with the ISIN by
         then. So neither the order of imports nor who makes them changes where a report goes.
-        Nor do reports take it that were on the one with the ISIN before the answer (`_stays`)."""
+        Nor do reports take it that were on the one with the ISIN before the answer (`_stays`).
+        With no such answer, the one that the portfolio's own reports are on (`_listing_kept`)."""
         own = self._listing_before(found, ref)
-        return None if own is None or self._stays(found, ref) else own
+        if own is None:
+            return self._listing_kept(found, ref)
+        return None if self._stays(found, ref) else own
 
     def _listing_before(self, found: Security, ref: SecurityRef) -> Security | None:
         joined = claims.joined_by_currency(self.session, found, ref.price_unit, ref.currency)
@@ -2554,15 +2560,84 @@ class ImportService:
             return None
         return own
 
+    def _listing_kept(self, found: Security, ref: SecurityRef) -> Security | None:
+        """The listing of its own that the portfolio's reports by this ISIN, in this currency, are
+        on since the security with the ISIN had another currency. That one fits them again (an
+        admin took its currency back, so none is stored, or accepted this one, #182), but they
+        stay where they are, so an account's rows stay together."""
+        if ref.currency is None or not same_prices(found, ref.price_unit, ref.currency):
+            return None
+        key = (ref.isin, ref.symbol or ref.key, ref.currency, ref.price_unit)
+        if key not in self._kept_on:
+            own = self._by_symbol(ref, True)
+            kept = own is not None and self._is_on_own(own, found, ref)
+            self._kept_on[key] = own if kept else None
+        return self._kept_on[key]
+
+    def _is_on_own(self, own: Security, found: Security, ref: SecurityRef) -> bool:
+        """Whether the portfolio's reports that name the ISIN are on its own listing rather than
+        on the security with the ISIN. On both (an earlier version split them): where the oldest
+        one is, so a rebuild brings them together. During a rebuild, where they were before it."""
+        rows: dict[int, set[claims.RowOn]] = {}
+        for security in (own, found):
+            for imp in claims.imports_on(self.session, security.id, self.portfolio_id):
+                rows[imp.id] = claims.rows_on(self.session, imp.id)[imp.id]
+        rows |= self.were_on or {}
+        on = {i: {s for s, _ in r} & {own.id, found.id} for i, r in rows.items()}
+        if not any(own.id in ids for ids in on.values()):
+            return False  # (no file to read)
+        imports = self.session.scalars(
+            select(Import)
+            .where(Import.id.in_([i for i, ids in on.items() if ids]),
+                   Import.portfolio_id == self.portfolio_id)
+            .order_by(Import.id)
+        )  # fmt: skip
+        for imp in imports:
+            if self._named_own(imp, rows[imp.id], own, ref):
+                return True
+            if self._had_rows(imp, rows[imp.id], found, ref):
+                return False
+        return False
+
+    def _named_own(
+        self, imp: Import, rows: set[claims.RowOn], own: Security, ref: SecurityRef
+    ) -> bool:
+        """Whether some of these rows of an import are the listing's and its file names them by
+        the ISIN too: one that names the symbol alone says nothing about the ISIN's security. A
+        file that can't be read counts, so its portfolio's rows stay together."""
+        traded, held = (own.id, ref.currency) in rows, (own.id, None) in rows
+        if not (traded or held):
+            return False
+        result = self._read_before(imp)
+        if result is None:
+            return True
+        said = [t.security for t in result.transactions] if traded else []
+        said += [h.security for h in result.holdings] if held else []
+        return any(
+            r is not None and _same_name(r, ref) and self._by_symbol(r, True) is own for r in said
+        )
+
+    def _read_before(self, imp: Import) -> ParseResult | None:
+        """What a committed import's file says; None when it can't be read."""
+        if imp.id not in self._by_isin:
+            try:
+                self._by_isin[imp.id] = self._parse(imp)
+            except Exception:  # missing, or no parser reads it any more
+                self._by_isin[imp.id] = None
+        return self._by_isin[imp.id]
+
     def _decide_staying(self, imp: Import, result: ParseResult) -> None:
-        """Settle `_stays` for the whole import: its commit deletes what that is read from."""
+        """Settle `_stays` and `_listing_kept` for the whole import: its commit deletes what they
+        are read from."""
         self._staying.clear()
+        self._kept_on.clear()
         self._importing = imp.id
         for ref in self._refs(result):
             if ref.isin and not ref.key.isdigit():
                 found = self.session.scalar(select(Security).where(Security.isin == ref.isin))
                 if found is not None:
                     self._stays(found, ref)
+                    self._listing_kept(found, ref)
 
     def _stays(self, security: Security, ref: SecurityRef) -> bool:
         """Whether a report that names the security by its ISIN is about this one although
@@ -2621,26 +2696,20 @@ class ImportService:
         traded, held = (security.id, ref.currency) in rows, (security.id, None) in rows
         if not (traded or held):
             return False
-        if imp.id not in self._by_isin:
-            try:
-                self._by_isin[imp.id] = self._parse(imp)
-            except Exception:  # missing, or no parser reads it any more
-                self._by_isin[imp.id] = None
-        result = self._by_isin[imp.id]
+        result = self._read_before(imp)
         if result is None:
             claim = claims.find(self.session, security.id, ClaimField.CURRENCY, ref.currency or "")
             return claim is not None and claims.says(self.session, claim, imp.id)
 
-        def named(r: SecurityRef | None) -> bool:
-            return (
-                r is not None
-                and not r.key.isdigit()
-                and (r.isin, r.currency) == (ref.isin, ref.currency)
-            )
-
-        if traded and any(named(t.security) for t in result.transactions):
+        if traded and any(
+            t.security is not None and _same_name(t.security, ref) for t in result.transactions
+        ):
             return True
-        listings = [self._by_symbol(h.security, True) for h in result.holdings if named(h.security)]
+        listings = [
+            self._by_symbol(h.security, True)
+            for h in result.holdings
+            if _same_name(h.security, ref)
+        ]
         return held and any(own is None or (own.id, None) not in rows for own in listings)
 
     def _by_symbol(self, ref: SecurityRef, other_listing: bool) -> Security | None:
@@ -2776,6 +2845,12 @@ class ImportService:
 # Where the row sat in its file and its raw form differ between exports of the same history, so
 # they don't make a row "refreshed" (commit still stores the latest file's versions of them).
 _PROVENANCE = {"file_row_index", "raw_json"}
+
+
+def _same_name(one: SecurityRef, other: SecurityRef) -> bool:
+    """Whether a reference names its security by the other's ISIN, not by a TASE number, in the
+    same currency."""
+    return not one.key.isdigit() and (one.isin, one.currency) == (other.isin, other.currency)
 
 
 def _twice_note(name: str, security_id: int | None) -> Note:
