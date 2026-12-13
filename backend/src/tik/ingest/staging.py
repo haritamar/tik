@@ -177,8 +177,8 @@ REPLACING_NOTES = FOR_ALL_NOTES | {
 class Proposal:
     """What a report's reference says of a stored security that isn't stored: `other` is the
     security that already has the ISIN (the two are one), or for a currency, that same security
-    when a report stated another currency for it. `merged`: for a currency, the security this
-    import merges into the one the report names, whatever is known of its currency. `second`: a
+    when a report stated another currency for it. `merged`: for another fact than the ISIN, the
+    security this import merges into the one the report names, whatever is known of it. `second`: a
     currency stated beside the one the same file settles (`_own_currencies`)."""
 
     field: ClaimField
@@ -1463,35 +1463,50 @@ class ImportService:
 
     def _proposals(self, security: Security, ref: SecurityRef) -> list[Proposal]:
         """The facts of a stored security this reference would fill or replace. A currency that
-        contradicts the one a report stated for the security merged into it names that one."""
+        contradicts the one a report stated for the security merged into it names that one. One
+        the report only assumes doesn't replace the one the merge fills in."""
         out = []
-        merged = contradicted = None
         if ref.isin and security.isin is None:
             other = self.session.scalar(select(Security).where(Security.isin == ref.isin))
             # An ISIN another listing has (another currency, another number) stays where it is.
             if other is None or can_merge(other, security):
-                isin = Proposal(ClaimField.ISIN, ref.isin, other)
-                out.append(isin)
-                if other is not None and not self._waits(security, isin):
-                    merged = other
-                    if other.currency_source is CurrencySource.REPORT and self._states_currency(
-                        other, ref
-                    ):
-                        contradicted = other
+                out.append(Proposal(ClaimField.ISIN, ref.isin, other))
+        merged = self._merging(security, out)
         if ref.symbol and security.symbol is None:
-            out.append(Proposal(ClaimField.SYMBOL, ref.symbol))
-        if ref.currency and (security.currency is None or self._states_currency(security, ref)):
+            out.append(Proposal(ClaimField.SYMBOL, ref.symbol, merged=merged))
+        unknown = security.currency is None and (
+            ref.currency_stated or merged is None or merged.currency is None
+        )
+        if ref.currency and (unknown or self._states_currency(security, ref)):
+            contradicted = (
+                merged
+                if merged is not None
+                and merged.currency_source is CurrencySource.REPORT
+                and self._states_currency(merged, ref)
+                else None
+            )
             second = self._is_second(ref)
             out.append(Proposal(ClaimField.CURRENCY, ref.currency, contradicted, merged, second))
         return out
 
+    def _merging(self, security: Security, proposals: list[Proposal]) -> Security | None:
+        """The security this import merges into the one the report names: it has the ISIN, and
+        that isn't left to an admin."""
+        for p in proposals:
+            if p.field is ClaimField.ISIN and p.other and not self._waits(security, p):
+                return p.other
+        return None
+
     def _claim(self, security: Security, p: Proposal) -> SecurityClaim | None:
-        """What an admin was asked, or answered, about the fact. A question about the duplicate's
-        currency counts too: the merge this import does first moves it to the security that stays,
-        and of a question both have, "keep" for either one stands (`_merge_claims`)."""
+        """What an admin was asked, or answered, about the fact. A question about the duplicate
+        counts too: the merge this import does first moves it to the security that stays, and of
+        a question both have, "keep" for either one stands (`_merge_claims`). None about a
+        symbol or currency the duplicate has: the merge brings it, whatever was answered."""
         claim = claims.find(self.session, security.id, p.field, p.value)
         if p.merged is None:
             return claim
+        if claims.stored_value(p.merged, p.field) == p.value:
+            return claim if p.field is ClaimField.KIND else None  # (a kind isn't brought)
         moved = claims.find(self.session, p.merged.id, p.field, p.value)
         if claim is None or (
             moved is not None
@@ -1611,16 +1626,18 @@ class ImportService:
         file that doesn't say so (transactions, statements) may have stored it first. Not when
         the report's currency isn't taken: a broker's own number for a foreign bond may be some
         fund's TASE number, and then the row isn't about what is stored. Nor when an admin kept
-        the stored kind."""
+        the stored kind, also of a security this import merges into it."""
         if ref.kind is not SecurityKind.BOND or security.kind not in DERIVED_KINDS:
             return False
-        asked = claims.find(self.session, security.id, ClaimField.KIND, ref.kind.value)
+        proposals = self._proposals(security, ref)
+        merged = self._merging(security, proposals)
+        asked = self._claim(security, Proposal(ClaimField.KIND, ref.kind.value, merged=merged))
         if asked is not None and asked.status is ClaimStatus.KEPT:
             return False
         return not any(
             p.field is ClaimField.CURRENCY
             and (self._conflicts(security, p) or self._waits(security, p))
-            for p in self._proposals(security, ref)
+            for p in proposals
         )
 
     def _refs(self, result: ParseResult) -> list[SecurityRef]:
@@ -1662,7 +1679,8 @@ class ImportService:
                 # Only an admin's import gets here (`_find_security`): their number for it.
                 said.add((security.id, ref.key))
                 preview.warnings.append(self._for_all_note(security, "tase_number", ref.key))
-            for p in self._proposals(security, ref):
+            proposals = self._proposals(security, ref)
+            for p in proposals:
                 key = (security.id, p.field, p.value, ref.currency_stated)
                 if key in said:
                     continue
@@ -1670,20 +1688,13 @@ class ImportService:
                 note = self._fact_note(security, ref, p, preview)
                 if note is not None and note not in preview.warnings:
                     preview.warnings.append(note)
+            merged = self._merging(security, proposals)
             if (
                 self._becomes_bond(security, ref)
                 and (security.id, "kind") not in said
                 and self.admin
-                and (
-                    self._others_hold(security)
-                    # merged into it: its holders get the kind too
-                    or any(
-                        p.other is not None
-                        and self._others_hold(p.other)
-                        and not self._waits(security, p)
-                        for p in self._proposals(security, ref)
-                    )
-                )
+                # merged into it: its holders get the kind too
+                and any(self._others_hold(s) for s in (security, merged) if s is not None)
             ):
                 said.add((security.id, "kind"))
                 preview.warnings.append(
