@@ -27,6 +27,7 @@ from tik.db.enums import (
 from tik.db.models import Account, HoldingsSnapshot, Import, Portfolio, Price, Security
 from tik.ingest.raw_store import LocalRawStore, sha256_hex
 from tik.marketdata import maya
+from tik.marketdata.kinds import derived_kind, reclassify
 from tik.marketdata.maya import AssumedCurrency, MayaError, UnknownFund
 from tik.marketdata.prices import load_table
 from tik.reconcile.price_gaps import price_gaps
@@ -202,6 +203,21 @@ def test_commit_stores_the_days_and_keeps_the_file(session: Session, settings: S
     price = session.get(Price, (sec.id, FIRST, PriceSource.MAYA_FILE))
     assert price is not None and (price.currency, price.unit) == ("ILS", PriceUnit.AGOROT)
     assert LocalRawStore(settings.raw_store).get(found.sha256 + ".csv") == FILE  # kept
+
+
+def test_a_price_file_makes_an_unlisted_security_a_mutual_fund(
+    session: Session, settings: Settings
+) -> None:
+    """No catalog has its number, so it got the default kind: Maya prices only mutual funds, and
+    the rule of `tik migrate` agrees (#130)."""
+    sec = fund(session)
+    sec.kind = SecurityKind.ETF
+    assert derived_kind(session, sec) is SecurityKind.ETF
+    maya.preview(session, FILE, oid(session))
+    assert sec.kind is SecurityKind.ETF  # a preview writes nothing
+    maya.commit(session, settings, FILE, oid(session))
+    assert sec.kind is SecurityKind.MUTUAL_FUND
+    assert reclassify(session, sec) is None
 
 
 def test_reimport_is_idempotent_and_a_newer_file_adds_the_new_days(

@@ -3,10 +3,11 @@
 A security with a TASE number that no report or user classified gets ETF by default. This turns
 that default into the kind the catalogs (or Funder) say: the fund catalog's, else STOCK for a
 number the ticker catalog downloaded from TASE's shares list, else MUTUAL_FUND when it is priced
-from Funder. Never decided by the security's name, and never money market without the fund
-catalog. STOCK and MONEY_MARKET are never undone without a catalog saying otherwise: a share that
-drops out of the ticker catalog keeps STOCK (it doesn't fall back to ETF or MUTUAL_FUND), while a
-STOCK that the fund catalog lists, or that the ticker catalog lists as an ETF, takes that kind.
+from Funder or from a Maya price file (both only have mutual funds). Never decided by the
+security's name, and never money market without the fund catalog. STOCK and MONEY_MARKET are never
+undone without a catalog saying otherwise: a share that drops out of the ticker catalog keeps STOCK
+(it doesn't fall back to ETF or MUTUAL_FUND), while a STOCK that the fund catalog lists, or that
+the ticker catalog lists as an ETF, takes that kind.
 
 The rule can't tell a kind a report or the user chose from the default: there is no source field
 for the kind, and today no TASE importer sets a default kind but ETF. If one ever sets another
@@ -37,6 +38,7 @@ DERIVED_KINDS = (
     SecurityKind.MONEY_MARKET,
     SecurityKind.STOCK,
 )
+FUND_SOURCES = (PriceSource.FUNDER, PriceSource.MAYA_FILE)  # they price only mutual funds
 MONEY_MARKET_CLASS = "Money Market Fund"  # exact, as TASE writes the classification
 
 
@@ -52,15 +54,15 @@ def kind_from_catalog(tase_number: str | None) -> SecurityKind | None:
     return SecurityKind.ETF  # etf, foreign_etf
 
 
-def priced_from_funder(session: Session, security: Security) -> bool:
-    """Evidence that Funder prices it: its own stored ticker is FUNDER (set by the user or a
-    report), or it has stored Funder prices. Not `ticker_for`'s fallback, which gives Funder to
-    any ILS TASE number outside the ticker catalog (a delisted share; a bond not yet known as
-    one)."""
+def priced_as_a_fund(session: Session, security: Security) -> bool:
+    """Evidence that it is priced as a mutual fund: its own stored ticker is FUNDER (set by the user
+    or a report), or it has stored prices from Funder or from a Maya file. Not
+    `ticker_for`'s fallback, which gives Funder to any ILS TASE number outside the
+    ticker catalog (a delisted share; a bond not yet known as one)."""
     if security.ticker == FUNDER:
         return True
     stored = select(Price.security_id).where(
-        Price.security_id == security.id, Price.source == PriceSource.FUNDER
+        Price.security_id == security.id, Price.source.in_(FUND_SOURCES)
     )
     return session.scalar(stored.limit(1)) is not None
 
@@ -91,7 +93,7 @@ def derived_kind(session: Session, security: Security) -> SecurityKind:
             return SecurityKind.ETF  # the ticker catalog moved it to a fund list: undone
         return security.kind  # never decided without a catalog, so never undone without one
     # Only this rule sets MUTUAL_FUND on a TASE number, so it can also take it back.
-    if priced_from_funder(session, security):
+    if priced_as_a_fund(session, security):
         return SecurityKind.MUTUAL_FUND
     return SecurityKind.ETF
 

@@ -29,6 +29,7 @@ const SHOWS: Record<PageId, readonly string[]> = {
     "kpi",
     "annual-returns-chart [data-bar]",
     "accounts-table tbody tr",
+    "tags-table tbody tr",
     "wealth-chart g path",
   ],
   allocation: ["split li", "exposure", "stocks", "concentration li", "holdings-table tbody tr"],
@@ -40,7 +41,6 @@ const SHOWS: Record<PageId, readonly string[]> = {
 
 /** What is empty in the demo all the same, and why. One that isn't empty any more fails too. */
 const EMPTY: Partial<Record<PageId, (t: typeof en) => string>> = {
-  returns: (t) => t.tags.empty, // the demo has no tags yet (#130)
   settings: (t) => t.feedback.mine.empty, // the user's own notes, not the portfolio's
 };
 
@@ -76,7 +76,7 @@ const words = () => (language() === "en" ? en : he);
 /** What failed while the test ran: a request to the API, or the page's own code. */
 let failures: string[] = [];
 
-// The demo holds five years of nine accounts, and every project reads it at once.
+// The demo holds five years of eleven accounts, and every project reads it at once.
 test.describe.configure({ timeout: 120_000 });
 const slowly = { timeout: 60_000 };
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from tik.demo import catalog
-from tik.demo.brokers import bank, broker, coins, dollars_account, study_fund
+from tik.demo.brokers import bank, broker, coins, dollars_account, provident_funds, study_fund
 from tik.demo.ledger import CENT, Book, Clock, Demo
 from tik.demo.savings import both_policies, old_pension, pension
 from tik.demo.writers import feeds
@@ -27,10 +27,16 @@ def generate(today: date, book: Book) -> Demo:
     bank(demo, clock, book)
     broker(demo, clock, book)
     study_fund(demo, clock, book)
+    provident_funds(demo, clock, book)
     dollars_account(demo, clock, book)
     coins(demo, clock, book)
     pension(demo, clock, old_pension(demo, clock))
     both_policies(demo, clock)
+    demo.tags = {  # they overlap, as a person's do
+        "טווח ארוך": (catalog.SP500, catalog.WORLD, catalog.VT, catalog.TA125),
+        "ישראל": (catalog.TA125, catalog.SHARE, catalog.BONDS, catalog.BOND),
+        "סולידי": (catalog.TBILLS, catalog.BONDS, catalog.BOND, catalog.CASH_FUND),
+    }
     days = (clock.start + timedelta(days=n) for n in range((today - clock.start).days + 1))
     prices = {d: book.price(catalog.FUND, d).quantize(CENT) for d in days if d.weekday() < 4}
     demo.fund_prices = feeds.maya_prices_csv(catalog.FUND.key, prices)
