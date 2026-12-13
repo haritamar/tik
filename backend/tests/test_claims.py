@@ -2713,6 +2713,183 @@ def test_an_admin_is_asked_whether_a_listing_is_the_one_with_the_isin(desk: Desk
     assert {s for _, s in where(desk)} == {own}
 
 
+ALONE_FND = replace(SHEKELS, isin=None, key="FND")
+
+
+def merge_listings(desk: Desk, other: Portfolio) -> None:
+    """An admin says that the listing and the one with the ISIN are one."""
+    [claim] = [c for c in claims.open_claims(desk.session, other.id) if c.field is ClaimField.ISIN]
+    security = desk.session.get_one(Security, claim.security_id)
+    duplicate = claims.merges_with(desk.session, security, claim)
+    assert duplicate is not None
+    claims.accept(desk.session, claim.id, None, duplicate.id)
+    desk.session.commit()
+
+
+@pytest.mark.parametrize("left", [[SHEKELS], [replace(SHEKELS, symbol="FNDX")], []])
+def test_a_replaced_file_with_two_symbols_after_the_listings_are_merged(
+    desk: Desk, left: list[SecurityRef]
+) -> None:
+    """#209: both of its rows are on one security by now, and none is left."""
+    other, own, dollars = listing_beside_dollars(desk)
+    take_back(desk, dollars)
+    desk.load(other, SHEKELS, replace(SHEKELS, symbol="FNDX"), day=JULY)
+    assert len(desk.held(other)) == 2
+    desk.load(other, *left, day=JULY)
+    desk.load(other, SHEKELS, day=LAST)
+    merge_listings(desk, other)
+    assert {s for _, s in where(desk)} == {own}
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("trades", [True, False])
+def test_a_report_by_the_symbol_alone_stays_after_the_listings_are_merged(
+    desk: Desk, trades: bool
+) -> None:
+    """#209: the one that is left has an ISIN, which such a report doesn't give."""
+    other, own, dollars = listing_beside_dollars(desk)
+    desk.load(other, ALONE_FND, account="88", trades=trades)
+    assert desk.held(other) == {own}
+    take_back(desk, dollars)
+    desk.load(other, SHEKELS, day=JULY)
+    merge_listings(desk, other)
+    assert {s for _, s in where(desk)} == {own}
+    rebuild_changes_nothing(desk)
+    desk.load(other, ALONE_FND, account="88", day=JULY, trades=trades)
+    assert {s for _, s in where(desk)} == {own}
+    rebuild_changes_nothing(desk)
+
+
+def merged_with_a_report_by_symbol(desk: Desk) -> tuple[Portfolio, int]:
+    """The listing is merged with the one that has the ISIN; account 88 names its symbol alone."""
+    other, own, dollars = listing_beside_dollars(desk)
+    desk.load(other, ALONE_FND, account="88")
+    take_back(desk, dollars)
+    desk.load(other, SHEKELS, day=JULY)
+    merge_listings(desk, other)
+    return other, own
+
+
+def test_a_symbol_alone_is_the_merged_one_only_where_the_portfolios_reports_are_on_it(
+    desk: Desk,
+) -> None:
+    other, own = merged_with_a_report_by_symbol(desk)
+    # Somebody else's report by the symbol alone is a listing of its own, as ever.
+    fourth = Portfolio(name="Fourth")
+    desk.session.add(fourth)
+    desk.session.commit()
+    desk.load(fourth, ALONE_FND)
+    assert own not in desk.held(fourth)
+    # It takes none of this portfolio's, which go on with the merged one, in any account.
+    desk.load(other, ALONE_FND, day=LAST, account="88")
+    desk.load(other, ALONE_FND, day=LAST, account="99")
+    assert securities_of(desk, other) == {own}
+    # Another currency or a coin with that symbol is something else.
+    desk.load(other, replace(ALONE_FND, currency="USD"), day=LAST, account="66")
+    desk.load(other, replace(ALONE_FND, price_unit=PriceUnit.CRYPTO), day=LAST, account="55")
+    assert len(securities_of(desk, other)) == 3
+    rebuild_changes_nothing(desk)
+
+
+def test_a_report_by_the_symbol_alone_again_after_one_by_isin_stays(desk: Desk) -> None:
+    other, own = merged_with_a_report_by_symbol(desk)
+    desk.load(other, SHEKELS, day=JULY, account="88")
+    desk.load(other, ALONE_FND, day=LAST, account="88")
+    assert securities_of(desk, other) == {own}
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("trades", [True, False])
+def test_few_files_are_read_to_know_where_a_symbol_alone_is(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, trades: bool
+) -> None:
+    """The portfolio has a security with that symbol, which its many reports name by the ISIN."""
+    for month in range(1, 9):
+        desk.load(desk.first, SHEKELS, day=date(2025, month, 28))
+    service, imp_id = desk.stage(desk.first, ALONE_FND, day=LAST, account="88", trades=trades)
+    read, parsed = service._parse, set()
+
+    def parse(imp: Import) -> ParseResult:
+        parsed.add(imp.id)
+        return read(imp)
+
+    monkeypatch.setattr(service, "_parse", parse)
+    service.commit(imp_id)
+    assert len(parsed) <= 3
+    assert len(securities_of(desk, desk.first)) == 2
+
+
+@pytest.mark.parametrize("trades", [True, False])
+@pytest.mark.parametrize("says", [
+    {"key": ISIN, "symbol": None},  # the merge gives it the real symbol
+    {"price_unit": PriceUnit.AGOROT},
+    NO_CURRENCY,
+])  # fmt: skip
+def test_other_ways_to_name_the_symbol_alone_stay_too(
+    desk: Desk, says: dict[str, object], trades: bool
+) -> None:
+    other, own, dollars = listing_beside_dollars(desk)
+    if "key" in says:  # (manual history, with the ISIN for a symbol)
+        listing = desk.session.get_one(Security, own)
+        listing.symbol = ISIN
+        desk.session.commit()
+    alone = replace(ALONE_FND, **says)  # type: ignore[arg-type]
+    desk.load(other, alone, account="88", trades=trades)
+    assert desk.held(other) == {own}
+    claims.undo(desk.session, dollars)
+    desk.session.commit()
+    both = desk.session.get_one(Security, own)
+    [shared] = desk.held(desk.first)
+    merge_security(desk.session, desk.session.get_one(Security, shared), both)
+    both.isin, both.symbol = ISIN, "FND"
+    desk.session.commit()
+    rebuild_changes_nothing(desk)
+    desk.load(other, alone, account="88", trades=trades, day=JULY)
+    assert {s for _, s in where(desk)} == {own}
+    rebuild_changes_nothing(desk)
+
+
+def test_a_holdings_report_with_the_merged_one_and_its_symbol_alone_keeps_both(desk: Desk) -> None:
+    """A day holds one row of a security, so one of them has to be another."""
+    other, own = merged_with_a_report_by_symbol(desk)
+    assert desk.load(other, SHEKELS, ALONE_FND, day=LAST).conflicts == []
+    assert len(securities_of(desk, other)) == 2
+    rebuild_changes_nothing(desk)
+    desk.load(other, ALONE_FND, day=LAST, account="88")
+    assert [s for _, s in where(desk)].count(own) == len(where(desk)) - 1
+    rebuild_changes_nothing(desk)
+
+
+def test_trades_by_both_names_are_on_the_merged_one(desk: Desk) -> None:
+    """Also where no report names the symbol alone without the ISIN beside it."""
+    other, own, dollars = listing_beside_dollars(desk)
+    both = ALONE_FND, replace(SHEKELS, symbol="FNDX")
+    take_back(desk, dollars)
+    desk.load(other, *both, trades=True)
+    desk.load(other, SHEKELS, day=JULY)
+    merge_listings(desk, other)
+    assert securities_of(desk, other) == {own}
+    rebuild_changes_nothing(desk)
+    desk.load(other, ALONE_FND, trades=True, day=JULY, account="88")
+    assert securities_of(desk, other) == {own}
+    rebuild_changes_nothing(desk)
+
+
+def test_a_report_by_the_symbol_alone_stays_after_a_second_merge(desk: Desk) -> None:
+    """The merged one turns out to be a TASE number's too, in an admin's import that also names
+    the symbol alone."""
+    other, own = merged_with_a_report_by_symbol(desk)
+    desk.load(other, BY_NUMBER, account="66")
+    number = desk.number()
+    desk.load(other, ALONE_FND, BOTH, ALONE_FND, trades=True, day=LAST, account="55", admin=True)
+    assert {s for _, s in where(desk)} == {number.id} != {own}
+    before = where(desk)
+    rebuild(desk.session, desk.settings)
+    assert where(desk) == before
+    desk.load(other, ALONE_FND, day=LAST, account="88")
+    assert {s for _, s in where(desk)} == {number.id}
+
+
 def test_listings_of_one_currency_both_stay_when_it_is_unknown_again(desk: Desk) -> None:
     """Two listings in shekels, told apart by their symbols, aren't one security on two rows."""
     other, _, dollars = listing_beside_dollars(desk)
