@@ -25,6 +25,7 @@ from tik.db.enums import (
     CurrencySource,
     FxSource,
     Institution,
+    PriceSource,
     PriceUnit,
     ReportKind,
     SecurityKind,
@@ -37,6 +38,7 @@ from tik.db.models import (
     HoldingsSnapshot,
     Import,
     Portfolio,
+    Price,
     Security,
     SecurityClaim,
     SecurityClaimSource,
@@ -55,6 +57,7 @@ from tik.ingest.merge_securities import MergeConflictError, merge_security
 from tik.ingest.rebuild import rebuild
 from tik.ingest.staging import ImportError_, ImportService, Preview, PreviewChangedError
 from tik.marketdata.edit import set_manual_price
+from tik.marketdata.refresh import RefreshReport, drop_other_funds_rows
 from tik.reconcile.health import account_health
 
 ISIN, OTHER_ISIN = "IL0011111111", "IL0022222222"
@@ -349,6 +352,59 @@ def test_a_currency_picked_by_hand_yields_only_for_the_only_holder(desk: Desk) -
     # The same currency stated by a report confirms the pick only where nobody else holds it.
     desk.load(desk.second, replace(BY_NUMBER, currency="EUR"), day=date(2025, 7, 31))
     assert fund.currency_source is CurrencySource.MANUAL
+
+
+@pytest.mark.parametrize("by", [BY_NUMBER, BY_ISIN])
+def test_a_shared_assumed_currency_gets_its_source_from_any_report(
+    desk: Desk, by: SecurityRef
+) -> None:
+    in_dollars = replace(by, currency="USD")
+    desk.load(desk.first, replace(in_dollars, currency_stated=False))
+    [fund] = desk.session.scalars(select(Security))
+    assert (fund.currency, fund.currency_source) == ("USD", None)
+    # A report that only assumes the same currency, or states another, confirms nothing.
+    desk.load(desk.second, replace(in_dollars, currency_stated=False))
+    assert fund.currency_source is None
+    if by is BY_NUMBER:
+        desk.load(desk.second, by, day=date(2025, 7, 31))
+        assert fund.currency_source is None and desk.open() == [(ClaimField.CURRENCY, "ILS")]
+        desk.answer(accept=False)
+    before = desk.facts()
+    preview = desk.load(desk.second, in_dollars, day=date(2025, 8, 31))
+    assert codes(preview) == [] and not preview.conflicts and desk.open() == []
+    # Only the source changed.
+    [old], [new] = before, desk.facts()
+    assert new == (*old[:6], CurrencySource.REPORT, old[7])
+
+
+def test_a_refresh_drops_another_funds_prices_once_any_report_states_the_currency(
+    desk: Desk,
+) -> None:
+    in_dollars = replace(BY_NUMBER, currency="USD")
+    desk.load(desk.first, replace(in_dollars, currency_stated=False))
+    fund = desk.number()
+    desk.session.add(Price(security_id=fund.id, date=DAY, source=PriceSource.FUNDER,
+                           close=D("101.25"), currency="ILS", unit=PriceUnit.AGOROT))  # fmt: skip
+    desk.session.commit()
+    from_funder = select(Price.security_id).where(Price.source == PriceSource.FUNDER)
+    drop_other_funds_rows(desk.session, RefreshReport())
+    assert len(desk.session.scalars(from_funder).all()) == 1  # only assumed: they wait
+    desk.load(desk.second, in_dollars)
+    drop_other_funds_rows(desk.session, RefreshReport())
+    assert desk.session.scalars(from_funder).all() == []
+
+
+def test_a_shared_symbol_keeps_its_assumed_currency_unsourced(desk: Desk) -> None:
+    """The source would keep the other holder's own file, whose cash is in another currency, off
+    the security its earlier rows are on."""
+    ticker = SecurityRef(key="FND", symbol="FND", currency="USD", price_unit=PriceUnit.MAJOR)
+    in_shekels = replace(ticker, currency="ILS")
+    desk.load(desk.first, ticker)
+    desk.load(desk.second, replace(ticker, currency_stated=True))
+    [fund] = desk.session.scalars(select(Security))
+    assert (fund.currency, fund.currency_source) == ("USD", None)
+    desk.load(desk.first, in_shekels, day=date(2025, 7, 31))
+    assert desk.held(desk.first) == {fund.id}
 
 
 def rows_of(desk: Desk, security: Security) -> int:
