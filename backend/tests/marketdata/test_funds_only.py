@@ -124,6 +124,22 @@ def test_hosted_refresh_never_asks_funder_and_does_not_fail(
     assert session.scalars(select(FundExposure)).all() == []
 
 
+def test_a_server_that_runs_its_own_refresh_asks_funder(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TIK_MODE", "server")
+    monkeypatch.setenv("TIK_TASK_RUNNER", "in_process")
+    fund(session, "5100000")
+    asked: list[str] = []
+
+    def get(url: str, *_a: object, **_k: object) -> bytes:
+        asked.append(url)
+        raise OSError("no network in tests")
+
+    refresh_prices(session, History({}), TODAY, RefreshReport(), get)  # type: ignore[arg-type]
+    assert asked and all("5100000" in url for url in asked)
+
+
 def test_the_date_is_the_newest_shared_price_never_a_portfolios_own(
     session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:

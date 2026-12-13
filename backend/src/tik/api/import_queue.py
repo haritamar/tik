@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from tik.access import lock_portfolio, still_manages
 from tik.api.errors import ApiError, ErrorOut
-from tik.api.launch import launch
+from tik.api.launch import launch, mark_launch_failed
 from tik.api.previews import (
     PREVIEW_BY,
     auto_steps,
@@ -159,7 +159,7 @@ def run_queue(
                 stop.wait(IDLE_WAIT)
             else:
                 time.sleep(IDLE_WAIT)
-    except Exception:  # the job row couldn't be updated: the next start treats it as interrupted
+    except Exception:  # the job row couldn't be updated: it ends as interrupted (`is_live`)
         log.exception("couldn't record the import queue's outcome")
     finally:
         _running.discard(job_id)
@@ -593,8 +593,13 @@ def _start_thread(db: Database, settings: Settings, job_id: int) -> threading.Th
 
 def _start_after_response(db: Database, settings: Settings, job_id: int) -> None:
     """A request's background task: only starts the worker's thread, so it ends at once and the
-    server never waits for the queue before the app's shutdown (which stops the thread)."""
-    _start_thread(db, settings, job_id)
+    server never waits for the queue before the app's shutdown (which stops the thread).
+    The response is sent, so a thread that can't start is this function's to put on the row."""
+    try:
+        _start_thread(db, settings, job_id)
+    except Exception as e:  # type only
+        log.error("couldn't start the import queue's thread (%s)", type(e).__name__)
+        mark_launch_failed(db, job_id)
 
 
 def resume_local(db: Database, settings: Settings) -> threading.Thread | None:

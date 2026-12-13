@@ -184,8 +184,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     for thread in threads:
         thread.join(timeout=THREAD_GRACE)
     # A refresh or the queue's worker still running keeps its database (the process is ending; the
-    # job is marked interrupted at the next start, and the file it held goes back to the queue)
-    # rather than having it closed underneath.
+    # job ends as interrupted and the file it held goes back to the queue: locally at the next
+    # start, on a server once the clock says so) rather than having it closed underneath.
     if warmer is not None and warmer.thread is not None and warmer.thread.is_alive():
         threads.append(warmer.thread)
     if app.state.warm_lock is not None:

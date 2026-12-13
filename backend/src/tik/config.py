@@ -14,8 +14,9 @@ TIK_TASK_RUNNER what runs long tasks (refresh, rebuild, fetches, reading uploade
                 TIK_TASK_JOB). Unset: "cloud_run_job" when TIK_TASK_JOB is set, else "in_process".
                 On a server, "in_process" is only for a host that doesn't throttle the CPU or stop
                 the app once a response is sent, with one process serving (`tik serve --workers 1`);
-                a long task then shares that process with the pages, and one cut off by a crash
-                shows as running for up to 70 minutes.
+                a long task then shares that process with the pages, and one cut off by a
+                restart or a crash counts as running for up to 70 minutes, when uploads wait or
+                changes are refused (docs/plan/13, "What runs long tasks").
 TIK_TASK_JOB    hosted on Cloud Run: the Cloud Run Job that runs them, on the app's image.
 TIK_GCP_PROJECT, TIK_GCP_REGION   where that job is (the Cloud Run Admin API's address).
 TIK_BACKUP_DB_URL, TIK_BACKUP_BUCKET   the nightly dump job (`tik backup`): the libpq URL of the

@@ -303,8 +303,10 @@ def run_refresh(db: Database, job_id: int, retry_failed: bool = False) -> None:
                     job.error = PARTIAL_REFRESH_ERROR
             job.finished_at = datetime.now(UTC)
             session.commit()
-    except Exception:  # the job row couldn't be updated (a locked database): the next start
-        log.exception("couldn't record the refresh job's outcome")  # treats it as interrupted
+    except Exception:  # the job row couldn't be updated (a locked database): it
+        log.exception(
+            "couldn't record the refresh job's outcome"
+        )  # ends as interrupted (`is_live`)
     finally:
         _running.discard(job_id)
     warm(db)  # the job row is final; new prices and rates moved the data version
@@ -370,8 +372,8 @@ def claim_job(
 
 
 def mark_interrupted(db: Database) -> int:
-    """At app start: no job of an earlier process is still running, so every pending or running
-    one is marked failed ("interrupted"). (A second API process on this machine would be
+    """At the local app's start: no job of an earlier process is still running, so every pending or
+    running one is marked failed ("interrupted"). (A second API process on this machine would be
     mistaken for an earlier one, as everywhere else here.)"""
     if db.read_only or jobs_elsewhere():
         return 0  # on a server other processes run jobs too: the clock judges them (`is_live`)

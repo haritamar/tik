@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
 from tik import backup, storage
-from tik.api import cloud_run
+from tik.api import cloud_run, import_queue
 from tik.api import launch as launcher
 from tik.api.errors import ApiError
 from tik.api.main import create_app
@@ -29,6 +29,8 @@ from tik.marketdata.refresh import RefreshReport
 
 from .api.test_routes import database, error
 from .fake_gcs import FakeClient
+
+START_AFTER_RESPONSE = import_queue._start_after_response  # conftest replaces it in each test
 
 
 def utcnow() -> datetime:
@@ -274,6 +276,31 @@ def test_with_no_request_the_in_process_runner_starts_it_at_once(db: Database) -
     ran: list[int] = []
     launcher.launch(None, db, 7, lambda: ran.append(7))
     assert ran == [7]
+
+
+def test_the_queue_starts_through_the_run_api_with_no_request(
+    db: Database, cloud: FakeSession
+) -> None:
+    import_queue.kick(None, db, get_settings())  # a rebuild that ended, in a job container
+    [(_, body, _)] = cloud.calls
+    with db.sessions() as s:
+        job = s.query(Job).one()
+        assert (job.kind, job.status) == (JobKind.IMPORT_QUEUE, JobStatus.PENDING)
+        args = ["job", "run", str(job.id)]
+    assert body == {"overrides": {"containerOverrides": [{"args": args}]}}
+
+
+def test_a_queue_thread_that_cant_start_after_the_response_fails_its_row(
+    db: Database, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_a: Any) -> None:
+        raise RuntimeError("secret-looking message")
+
+    monkeypatch.setattr(import_queue, "_start_thread", broken)
+    jid = add_job(db, JobKind.IMPORT_QUEUE)
+    START_AFTER_RESPONSE(db, get_settings(), jid)
+    assert row(db, jid).error == "launch_failed"
+    assert "secret-looking" not in caplog.text
 
 
 def test_only_the_cloud_run_runner_knows_its_api() -> None:
