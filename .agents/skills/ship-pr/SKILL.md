@@ -255,7 +255,8 @@ blocking is left, mark the PR ready (step 4) and wait for green CI (its backgrou
 **At most three review rounds, the first review included.** If something still blocks after the
 third, the lead stops patching and reassesses: merge a smaller part that is clean (it gets its own
 review), change the approach, or ask the maintainer (`needs-maintainer`) with what was found. It
-never merges with a blocking finding. Re-reviewing a rebase's conflicts (step 6) isn't a round.
+never merges with a blocking finding. There is no fourth round: a smaller part or a new approach
+starts again at round 1. Re-reviewing a rebase's conflicts (step 6) isn't a round.
 
 **Anything the PR causes or makes worse that corrupts data, gives wrong numbers, or breaks access
 or privacy blocks in any round.**
@@ -268,9 +269,11 @@ Findings left for later, which the PR body lists:
   `file:line` and the scenario, not one issue each. A serious one (it loses data, gives wrong
   numbers, or stops imports or rebuilds in ordinary use) still gets its own.
 
-The shared issue is titled "Rare problems: <area>" (imports, returns, market data, Data page...).
-Find it with `gh issue list --search '"Rare problems" in:title'` and add the line as a comment
-(editing the body could undo another session's line). If the area has none, open it with the
+Any other problem already on `main` that is worth keeping is a line there too. The shared issue is
+titled "Rare problems: <area>", the area being the part of the app where the fix would go (imports,
+returns, market data, Data page...). List them with
+`gh issue list --search '"Rare problems:" in:title'`, take the closest area, and add the line as a
+comment (editing the body could undo another session's line). If none fits, open one with the
 labels `follow-up`, `on-hold` and `priority:low`, a body that says what it collects and that it
 comes off hold when someone works on that area, and the line. A PR that fixes some of them says
 `Part of #N`, and a comment there says which.
