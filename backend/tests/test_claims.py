@@ -458,6 +458,101 @@ def test_two_stored_securities_merge_only_when_accepted(desk: Desk) -> None:
     assert desk.facts() == before and desk.open() == []
 
 
+REPORT, MANUAL = CurrencySource.REPORT, CurrencySource.MANUAL
+
+
+@pytest.mark.parametrize(
+    ("survivors", "duplicates", "merged"),
+    [
+        (None, REPORT, REPORT),
+        (None, MANUAL, MANUAL),
+        (MANUAL, REPORT, REPORT),
+        (MANUAL, None, MANUAL),
+        (REPORT, MANUAL, REPORT),
+        (REPORT, None, REPORT),
+        (None, None, None),
+    ],
+)
+def test_a_merge_keeps_the_better_source_of_a_shared_currency(
+    desk: Desk,
+    survivors: CurrencySource | None,
+    duplicates: CurrencySource | None,
+    merged: CurrencySource | None,
+) -> None:
+    def assumed(ref: SecurityRef) -> SecurityRef:
+        return replace(ref, currency="USD", currency_stated=False)
+
+    desk.load(desk.first, assumed(BY_ISIN))
+    desk.load(desk.second, assumed(BY_NUMBER))
+    desk.load(desk.second, assumed(BOTH), day=date(2025, 7, 31))
+    survivor = desk.number()
+    [duplicate] = desk.session.scalars(select(Security).where(Security.isin == ISIN))
+    survivor.currency_source, duplicate.currency_source = survivors, duplicates
+    desk.session.commit()
+    desk.answer()
+    [fund] = desk.session.scalars(select(Security))
+    assert (fund.tase_number, fund.isin) == ("1111111", ISIN)
+    assert (fund.currency, fund.currency_source) == ("USD", merged)
+
+
+@pytest.mark.parametrize("picked", [None, "assumed", "manual"])
+def test_a_merge_never_hides_that_two_reports_state_two_currencies(
+    desk: Desk, picked: str | None
+) -> None:
+    """The stored currency was stated of the security the import merges into the other one."""
+    desk.load(desk.first, BY_ISIN, account="88")
+    desk.load(desk.first, replace(BY_NUMBER, currency_stated=False))
+    number = desk.number()
+    number.currency = None if picked is None else "ILS"
+    number.currency_source = MANUAL if picked == "manual" else None
+    desk.session.commit()
+    says = replace(BOTH, currency="USD")
+    before = desk.facts()
+    service, imp_id = desk.stage(desk.first, says, day=date(2025, 7, 31))
+    preview = service.preview(imp_id)
+    [conflict] = preview.conflicts
+    assert conflict.code == "currency_conflict" and codes(preview) == []
+    assert (conflict.params["stored"], conflict.params["reported"]) == ("ILS", "USD")
+    with pytest.raises(ImportError_, match="can't commit"):
+        service.commit(imp_id)
+    desk.session.rollback()
+    assert desk.facts() == before and number.isin is None
+
+
+@pytest.mark.parametrize("source", [None, MANUAL])
+def test_an_admins_merge_asks_about_two_stated_currencies(
+    desk: Desk, source: CurrencySource | None
+) -> None:
+    desk.load(desk.second, BY_ISIN)
+    desk.load(desk.first, replace(BY_NUMBER, currency_stated=False))
+    desk.number().currency_source = source
+    desk.session.commit()
+    says = replace(BOTH, currency="USD")
+    preview = desk.load(desk.first, says, day=date(2025, 7, 31), admin=True)
+    assert codes(preview) == ["securities_merge_for_all", "security_checked"]
+    assert not preview.conflicts and desk.open() == [(ClaimField.CURRENCY, "USD")]
+    [fund] = desk.session.scalars(select(Security))
+    assert (fund.isin, fund.currency, fund.currency_source) == (ISIN, "ILS", REPORT)
+
+
+def test_a_merge_lets_a_refresh_drop_another_funds_prices(desk: Desk) -> None:
+    """Through the only holder's own import, which says no currency itself."""
+    desk.load(desk.first, replace(BY_ISIN, currency="USD"), account="88")
+    in_dollars = replace(BOTH, currency="USD", currency_stated=False)
+    desk.load(desk.first, replace(in_dollars, isin=None))
+    desk.session.add(Price(security_id=desk.number().id, date=DAY, source=PriceSource.FUNDER,
+                           close=D("101.25"), currency="ILS", unit=PriceUnit.AGOROT))  # fmt: skip
+    desk.session.commit()
+    from_funder = select(Price.security_id).where(Price.source == PriceSource.FUNDER)
+    drop_other_funds_rows(desk.session, RefreshReport())
+    assert len(desk.session.scalars(from_funder).all()) == 1
+    desk.load(desk.first, in_dollars, day=date(2025, 7, 31))
+    [fund] = desk.session.scalars(select(Security))
+    assert (fund.currency, fund.currency_source) == ("USD", REPORT)
+    drop_other_funds_rows(desk.session, RefreshReport())
+    assert desk.session.scalars(from_funder).all() == []
+
+
 def test_a_merge_an_account_contradicts_is_refused(desk: Desk) -> None:
     desk.load(desk.first, BY_ISIN, BY_NUMBER)  # one account holds both on one day
     desk.load(desk.second, BOTH)

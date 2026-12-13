@@ -175,7 +175,8 @@ REPLACING_NOTES = FOR_ALL_NOTES | {
 @dataclass(frozen=True)
 class Proposal:
     """What a report's reference says of a stored security that isn't stored: `other` is the
-    security that already has the ISIN (the two are one)."""
+    security that already has the ISIN (the two are one), or for a currency, that same security
+    when a report stated another currency for it."""
 
     field: ClaimField
     value: str
@@ -1406,17 +1407,27 @@ class ImportService:
         )
 
     def _proposals(self, security: Security, ref: SecurityRef) -> list[Proposal]:
-        """The facts of a stored security this reference would fill or replace."""
+        """The facts of a stored security this reference would fill or replace. A currency that
+        contradicts the one a report stated for the security merged into it names that one."""
         out = []
+        contradicted = None
         if ref.isin and security.isin is None:
             other = self.session.scalar(select(Security).where(Security.isin == ref.isin))
             # An ISIN another listing has (another currency, another number) stays where it is.
             if other is None or can_merge(other, security):
-                out.append(Proposal(ClaimField.ISIN, ref.isin, other))
+                isin = Proposal(ClaimField.ISIN, ref.isin, other)
+                out.append(isin)
+                if (
+                    other is not None
+                    and other.currency_source is CurrencySource.REPORT
+                    and self._states_currency(other, ref)
+                    and not self._waits(security, isin)
+                ):
+                    contradicted = other
         if ref.symbol and security.symbol is None:
             out.append(Proposal(ClaimField.SYMBOL, ref.symbol))
         if ref.currency and (security.currency is None or self._states_currency(security, ref)):
-            out.append(Proposal(ClaimField.CURRENCY, ref.currency))
+            out.append(Proposal(ClaimField.CURRENCY, ref.currency, contradicted))
         return out
 
     def _waits(self, security: Security, p: Proposal) -> bool:
@@ -1436,11 +1447,11 @@ class ImportService:
 
     @staticmethod
     def _conflicts(security: Security, p: Proposal) -> bool:
-        """Two reports state two currencies: never settled by importing one of them."""
-        return (
-            p.field is ClaimField.CURRENCY
-            and security.currency is not None
-            and security.currency_source is CurrencySource.REPORT
+        """Two reports state two currencies: never settled by importing one of them. The earlier
+        one may be about the security this import merges into this one (`p.other`)."""
+        return p.field is ClaimField.CURRENCY and (
+            p.other is not None
+            or (security.currency is not None and security.currency_source is CurrencySource.REPORT)
         )
 
     def _take_facts(self, security: Security, ref: SecurityRef, import_id: int | None) -> None:
@@ -1575,13 +1586,14 @@ class ImportService:
                 **params,
             )
         if self._conflicts(security, p):
+            stored = p.other.currency if p.other is not None else security.currency
             preview.conflicts.append(
                 Note(
                     "currency_conflict",
                     f"{security.name}: this report states {p.value}, an earlier one "
-                    f"{security.currency}. That can happen when it trades on two exchanges: "
+                    f"{stored}. That can happen when it trades on two exchanges: "
                     "check which listing this report is for",
-                    **params,
+                    **{**params, "stored": stored},
                 )
             )
             return None
