@@ -14267,7 +14267,7 @@
           "units_after"
         ],
         "title": "SplitQuestionOut",
-        "description": "A security whose units changed a lot between two statements from before the transactions\nwhile its value hardly did: a split or bonus, or a trade?"
+        "description": "A security whose units changed a lot between two statements from before the transactions\nwhile its price moved the other way: a split or bonus, or a trade?"
       },
       "SplitSource": {
         "type": "string",

@@ -5359,7 +5359,7 @@ export interface components {
     /**
      * SplitQuestionOut
      * @description A security whose units changed a lot between two statements from before the transactions
-     *     while its value hardly did: a split or bonus, or a trade?
+     *     while its price moved the other way: a split or bonus, or a trade?
      */
     SplitQuestionOut: {
       /** Account Id */

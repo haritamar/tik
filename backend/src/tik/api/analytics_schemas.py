@@ -802,7 +802,7 @@ class QuietIn(In):
 
 class SplitQuestionOut(BaseModel):
     """A security whose units changed a lot between two statements from before the transactions
-    while its value hardly did: a split or bonus, or a trade?"""
+    while its price moved the other way: a split or bonus, or a trade?"""
 
     account_id: int
     security_id: int

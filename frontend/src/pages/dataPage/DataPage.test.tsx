@@ -1973,7 +1973,7 @@ describe("the Data page", () => {
       renderPage();
       const card = await screen.findByRole("article", { name: s.splits.kind });
       expect(card).toHaveTextContent(
-        "Between 31/03/2020 and 30/04/2020, the units of Bond fund in Bank went from 100 to 200, while their value hardly changed. Was it a split or bonus shares?",
+        "Between 31/03/2020 and 30/04/2020, the units of Bond fund in Bank went from 100 to 200, while the price of one unit moved the other way. Was it a split or bonus shares?",
       );
       expect(card).toHaveTextContent("history of Bank before 30/04/2020 isn't counted");
       // The security opens its details.
