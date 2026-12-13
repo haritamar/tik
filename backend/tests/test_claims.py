@@ -2229,6 +2229,51 @@ def test_a_kind_settled_with_a_currency_is_asked_again_after_a_rebuild(desk: Des
     assert desk.open() == [(ClaimField.CURRENCY, "USD")] and again is not None
 
 
+@pytest.mark.parametrize("again", [False, True])
+def test_the_second_currency_of_a_file_is_asked_about_again(desk: Desk, again: bool) -> None:
+    desk.load(desk.first, BY_NUMBER, IN_DOLLARS, trades=True)
+    dollars = desk.answer()
+    if again:
+        desk.load(desk.first, BY_NUMBER, IN_DOLLARS, trades=True)
+    else:
+        rebuild(desk.session, desk.settings)
+    assert desk.number().currency == "USD" and desk.open() == []
+    claims.undo(desk.session, dollars)
+    desk.session.commit()
+    assert desk.number().currency == "ILS" and desk.open() == [(ClaimField.CURRENCY, "USD")]
+    rebuild_changes_nothing(desk)
+
+
+def test_a_currency_of_a_report_by_isin_is_asked_about_again(desk: Desk) -> None:
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, ABROAD, trades=True)
+    dollars, before = settle(desk, "USD"), where(desk)
+    rebuild(desk.session, desk.settings)
+    claims.undo(desk.session, dollars)
+    desk.session.commit()
+    assert (ClaimField.CURRENCY, "USD") in desk.open() and where(desk) == before
+    rebuild_changes_nothing(desk)
+
+
+def test_an_agreed_fact_is_looked_up_once_however_many_rows_say_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, IN_DOLLARS)
+    desk.answer()
+    looked, about = [], claims.about
+
+    def counted(
+        session: Session, security_id: int, said: dict[ClaimField, str]
+    ) -> list[SecurityClaim]:
+        looked.append(said)
+        return about(session, security_id, said)
+
+    monkeypatch.setattr(claims, "about", counted)
+    desk.load(desk.second, IN_DOLLARS, IN_DOLLARS, IN_DOLLARS, trades=True)
+    assert looked == [{ClaimField.CURRENCY: "USD"}]
+
+
 def test_a_report_that_only_assumes_the_accepted_currency_doesnt_ask(desk: Desk) -> None:
     desk.load(desk.first, BY_NUMBER)
     desk.load(desk.second, IN_DOLLARS)

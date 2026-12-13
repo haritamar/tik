@@ -465,6 +465,8 @@ class ImportService:
         self.were_on = were_on
         self._held: dict[int, bool] = {}  # whether others hold a security, per preview
         self._backed: dict[int, bool] = {}  # whether a report states its currency, per preview
+        # What `_record_agreed` has looked at in this import: a file repeats it on every row.
+        self._agreed: set[tuple[int, int, frozenset[tuple[ClaimField, str]]]] = set()
         self._said: dict[int, list[SecurityRef] | None] = {}  # what live files say, per preview
         # TASE numbers the file states in several currencies -> the one it settles, per preview
         self._settles: dict[str, str] = {}
@@ -1651,6 +1653,10 @@ class ImportService:
         if ref.kind is SecurityKind.BOND:  # the only kind a report is asked about
             said[ClaimField.KIND] = ref.kind.value
         agreed = {f: v for f, v in said.items() if v and v == claims.stored_value(security, f)}
+        key = (import_id, security.id, frozenset(agreed.items()))
+        if key in self._agreed:
+            return
+        self._agreed.add(key)
         for claim in claims.about(self.session, security.id, agreed):
             claims.record(
                 self.session, security.id, claim.field, claim.value, import_id, ref.price_unit
@@ -1761,6 +1767,7 @@ class ImportService:
         try:  # as `_commit` does
             self._lock_changed(imp)  # in its order, so two imports never wait for each other
             claims.forget_import(self.session, imp.id)
+            self._agreed.clear()
             self._settle_currencies(result, imp.id)
             for new in [*(n for _, n in written), *(d.added if d else [])]:
                 self._security_id(new.item.security, imp.id)
@@ -2112,6 +2119,7 @@ class ImportService:
                 account.opened_at = result.opened
         dated_before = dated_rows(self.session, self.portfolio_id)
         claims.forget_import(self.session, imp.id)
+        self._agreed.clear()
         if result.report_kind is ReportKind.TRANSACTIONS:
             assert preview.diff is not None
             # Window replacement: removed rows go and added rows come in. Every matched row
@@ -2658,6 +2666,7 @@ class ImportService:
             except MergeConflictError as e:
                 raise ImportError_(str(e)) from e
             self._held.clear()
+            self._agreed.clear()  # the duplicate's claims are this one's now
             if old in self._backed:  # what the preview decided holds for the one that stays
                 self._backed[security.id] = self._backed.pop(old)
             if self.holders is not None:
