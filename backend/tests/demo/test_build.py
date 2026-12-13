@@ -236,6 +236,11 @@ def test_every_page_of_the_demo_has_data(
             assert get("analytics/value-series", end=end, security_id=security["id"])
 
 
+def test_a_build_before_the_years_first_row(db: Database, settings: Settings) -> None:
+    """Two accounts of one broker would have the same empty file for the new year."""
+    assert build_demo(db.sessions, settings, date(2026, 1, 1)).files
+
+
 def test_the_command_builds_and_says_what_was_invented(
     small: None, capsys: pytest.CaptureFixture[str]
 ) -> None:

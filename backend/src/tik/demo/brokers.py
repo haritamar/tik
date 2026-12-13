@@ -367,7 +367,12 @@ def _provident(
         rows.append(sheets.SparkTx(b.day, "הטבה", b.holding.name, D(0), b.quantity, D(0), D(0),
                                    b.holding.key))  # fmt: skip
     rows.sort(key=lambda t: t.day)
-    for first, end in calendar_years(add_months(clock.start, since), clock.today):
+    # Before a year's first row its file would say nothing, not even whose it is: the last one
+    # with rows then runs to today.
+    years = [(a, b) for a, b in calendar_years(add_months(clock.start, since), clock.today)
+             if any(a <= t.day <= b for t in rows)]  # fmt: skip
+    years[-1] = (years[-1][0], clock.today)
+    for first, end in years:
         data = sheets.spark_transactions_xlsx(
             [t for t in rows if first <= t.day <= end],
             fund=holdings[0].key,

@@ -18,6 +18,7 @@ DAYS = [
     date(2024, 2, 29),
     date(2024, 12, 31),
     date(2025, 1, 1),
+    date(2026, 1, 4),  # a Sunday: the year has no row yet
     date(2025, 3, 1),
     date(2025, 3, 19),
     date(2025, 3, 20),
@@ -45,6 +46,7 @@ def test_every_file_is_one_tik_reads(today: date) -> None:
         Institution.CLAL,
     }
     assert {f.account for f in demo.files} == {a.key for a in demo.accounts}
+    assert len({f.data for f in demo.files}) == len(demo.files)  # tik takes a file only once
     # Yearly pension reports start with the calendar year the five years start in.
     days = [t.value_date for r in results.values() for t in r.transactions]
     assert max(days) <= today
