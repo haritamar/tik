@@ -149,7 +149,7 @@ def delete_portfolio(
 
     `stored`: the raw files the caller may have stored for it, deleted when the portfolio is gone:
     another build can delete it, with its notes, before the file is stored. While the portfolio is
-    there, its rows name every file.
+    there, its rows name every file, but the one there can be another that was copied over its id.
 
     `only_hidden`: the caller knows the portfolio as a hidden one, so one that isn't hidden has
     only its id (`tik copy-db` copied it after another deletion finished the hidden one): the
@@ -194,4 +194,4 @@ def delete_portfolio(
         session.execute(delete(Portfolio).where(Portfolio.id == portfolio_id))
     session.commit()
     session.expire_all()
-    _delete_unnamed(session, store, keys)
+    _delete_unnamed(session, store, sorted({*keys, *stored}))

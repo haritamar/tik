@@ -1163,11 +1163,12 @@ def test_a_replaced_demo_whose_id_was_copied_since_the_swap_is_left_alone(
 
 
 @pytest.mark.postgres
+@pytest.mark.parametrize("kind", COPIED)
 def test_a_failing_build_whose_id_was_copied_leaves_that_portfolio_alone(
-    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    """The portfolio is the user's own now: the build's files go, but for the one that it names
-    too, and the build says that it lost its lock."""
+    """The build's files go, but for the one that the copied portfolio names too, and the build
+    says that it lost its lock. A copied hidden one is what a build left, so it goes as well."""
     store = raw_store(settings)
     keys: list[str] = []
 
@@ -1182,16 +1183,61 @@ def test_a_failing_build_whose_id_was_copied_leaves_that_portfolio_alone(
         for key, data in stored.items():  # as if stored after that
             assert store.put(data, key[64:]) == key
         keys.append(min(stored))
-        copied_over(db, building, keys)
+        copied_over(db, building, keys, **COPIED[kind])
         raise DemoError("broken")
 
     monkeypatch.setattr(build, "_check", failing)
     with pytest.raises(DemoLockLostError):
         build_demo(db.sessions, settings, TODAY)
-    assert store.list() == keys
+    kept = [] if kind == "hidden" else keys
+    assert store.list() == kept
+    with db.sessions() as session:
+        names = session.scalars(select(Portfolio.name)).all()
+        assert names == ([] if kind == "hidden" else ["copied"])
+        assert session.scalars(select(Import.raw_path)).all() == kept
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("deleting", ["build", "delete_demo"])
+@pytest.mark.parametrize("kind", ["own", "demo"])
+def test_a_portfolio_copied_over_an_id_still_to_be_deleted_is_left_alone(
+    db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch, kind: str, deleting: str
+) -> None:
+    """Two to delete, and the deletion stalls over the first."""
+    real = build.delete_portfolio
+    key = raw_store(settings).put(b"copied", ".xls")
+    with db.sessions() as session:
+        now = datetime.now(UTC)
+        first = Portfolio(name="left", hidden_since=now)
+        session.add(first)
+        session.flush()
+        # `delete_demo` finds the demo, a build what another one left.
+        fields: dict[str, Any] = (
+            {"is_demo": True} if deleting == "delete_demo" else {"hidden_since": now}
+        )
+        last = Portfolio(name="last", **fields)
+        session.add(last)
+        session.commit()
+        last_id = last.id
+    calls: list[int] = []
+
+    def stalled(session: Session, settings: Settings, portfolio_id: int, **only: Any) -> None:
+        real(session, settings, portfolio_id, **only)
+        if not calls:
+            copied_over(db, last_id, [key], **COPIED[kind])
+        calls.append(portfolio_id)
+
+    monkeypatch.setattr(build, "delete_portfolio", stalled)
+    if deleting == "delete_demo":
+        assert build.delete_demo(db.sessions, settings) == 2
+    else:
+        with db.sessions() as session:
+            build._delete_leftovers(session, settings)
+    assert calls == [first.id, last_id]
+    assert raw_store(settings).list() == [key]
     with db.sessions() as session:
         assert session.scalars(select(Portfolio.name)).all() == ["copied"]
-        assert session.scalars(select(Import.raw_path)).all() == keys
+        assert session.scalars(select(Import.raw_path)).all() == [key]
 
 
 @pytest.mark.postgres
