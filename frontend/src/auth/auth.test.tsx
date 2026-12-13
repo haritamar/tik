@@ -49,7 +49,7 @@ describe("auth", () => {
   });
 
   describe("the sign-in page", () => {
-    it("has one button to Google, that comes back to the page the user was on", () => {
+    it("has one button to the provider, that comes back to the page the user was on", () => {
       at("/?range=1y#/returns");
       renderWithProviders(<SignInPage />);
       const button = screen.getByRole("link", { name: en.signin.button });
@@ -63,6 +63,34 @@ describe("auth", () => {
       );
       expect(screen.getByText(en.signin.title)).toBeInTheDocument();
       expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it.each([
+      ["en", en],
+      ["he", he],
+    ] as const)("names the provider once it is known, in %s", async (language, words) => {
+      window.localStorage.setItem("tik-language", language);
+      fakeApi({ "/api/auth/provider": { name: "Home id" } });
+      at("/?error=not_invited#/signin");
+      renderWithProviders(<SignInPage />);
+      const named = (text: string) => text.replaceAll("{{provider}}", "Home id");
+      expect(
+        await screen.findByRole("link", { name: named(words.signin.button_named) }),
+      ).toBeInTheDocument();
+      expect(screen.getByText(named(words.signin.intro_named))).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        named(words.signin.errors.not_invited_named),
+      );
+    });
+
+    it("names no provider when the operator gave none", async () => {
+      fakeApi({ "/api/auth/provider": { name: null } });
+      renderWithProviders(<SignInPage />);
+      await waitFor(() => {
+        expect(requests.map((u) => u.pathname)).toContain("/api/auth/provider");
+      });
+      expect(screen.getByRole("link", { name: en.signin.button })).toHaveTextContent("Sign in");
+      expect(document.body).not.toHaveTextContent(/Google|\{\{/);
     });
 
     it("never comes back to the sign-in page itself", () => {
@@ -183,6 +211,13 @@ describe("auth", () => {
         expect(screen.getByText(words.privacy.sections[id].body)).toBeInTheDocument();
       }
       expect(screen.getByText(words.privacy.sections.data.stored)).toBeInTheDocument();
+    });
+
+    it("names the provider people sign in with", async () => {
+      fakeApi({ "/api/auth/provider": { name: "Home id" } });
+      renderWithProviders(<PrivacyPage />);
+      const text = en.privacy.sections.signin.body_named.replaceAll("{{provider}}", "Home id");
+      expect(await screen.findByText(text)).toBeInTheDocument();
     });
 
     it.each([

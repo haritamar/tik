@@ -16,7 +16,7 @@ from tik.api.schemas import MAX_ID, AccessRequestOut, AskedByOut, PeopleOut, Per
 
 
 def _hosted_only(settings: SettingsDep) -> None:
-    if not settings.auth.google:
+    if not settings.auth.sign_in:
         raise ApiError(404, "not_found", "there is no sign-in on a local install")
 
 

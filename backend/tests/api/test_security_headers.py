@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from tik.api import security_headers
 from tik.api.main import create_app
 
-from .test_auth import CSRF, FakeGoogle, fake, hosted, sign_in  # noqa: F401
+from .test_auth import CSRF, FakeProvider, fake, hosted, sign_in  # noqa: F401
 from .test_routes import error
 
 ROOT = Path(__file__).parents[3]
@@ -47,7 +47,7 @@ def local() -> Iterator[TestClient]:
 
 
 @pytest.fixture
-def hosted_client(hosted: None, fake: FakeGoogle) -> Iterator[TestClient]:
+def hosted_client(hosted: None, fake: FakeProvider) -> Iterator[TestClient]:
     with TestClient(create_app(), headers=CSRF) as c:
         yield c
 
@@ -225,7 +225,7 @@ SIGNED_OUT_BODY = {"code": "signed_out", "message": "sign in first", "details": 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
 @pytest.mark.parametrize("cookie", [None, "__session=garbage", "__session=a.b.c"])
 async def test_a_change_without_a_valid_session_never_reads_the_body(
-    hosted: None, fake: FakeGoogle, method: str, cookie: str | None
+    hosted: None, fake: FakeProvider, method: str, cookie: str | None
 ) -> None:
     with TestClient(create_app()) as c:
         headers = {"host": "testserver", "x-tik-csrf": "1", "content-length": "1000000"}
@@ -236,14 +236,14 @@ async def test_a_change_without_a_valid_session_never_reads_the_body(
 
 
 @pytest.mark.anyio
-async def test_the_csrf_check_still_comes_first(hosted: None, fake: FakeGoogle) -> None:
+async def test_the_csrf_check_still_comes_first(hosted: None, fake: FakeProvider) -> None:
     with TestClient(create_app()) as c:
         status, body = await call(c.app, "POST", "/api/portfolios", {"host": "testserver"})
     assert status == 403 and json.loads(body)["code"] == "csrf"
 
 
 @pytest.mark.anyio
-async def test_logout_still_works_signed_out(hosted: None, fake: FakeGoogle) -> None:
+async def test_logout_still_works_signed_out(hosted: None, fake: FakeProvider) -> None:
     with TestClient(create_app()) as c:
         status, _ = await call(
             c.app, "POST", "/api/auth/logout", {"host": "testserver", "x-tik-csrf": "1"}
@@ -251,13 +251,13 @@ async def test_logout_still_works_signed_out(hosted: None, fake: FakeGoogle) -> 
     assert status == 204
 
 
-def test_a_signed_in_change_goes_through(hosted_client: TestClient, fake: FakeGoogle) -> None:
+def test_a_signed_in_change_goes_through(hosted_client: TestClient, fake: FakeProvider) -> None:
     sign_in(hosted_client, fake)
     assert hosted_client.post("/api/portfolios", json={"name": "X"}).status_code == 201
 
 
 def test_an_expired_session_is_refused_before_the_body(
-    hosted_client: TestClient, fake: FakeGoogle, monkeypatch: pytest.MonkeyPatch
+    hosted_client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sign_in(hosted_client, fake)
     monkeypatch.setattr("tik.api.session.MAX_AGE", -1)

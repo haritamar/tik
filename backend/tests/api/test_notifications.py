@@ -30,7 +30,7 @@ from .test_auth import (  # noqa: F401 (fixtures)
     CSRF,
     EMAIL,
     URL,
-    FakeGoogle,
+    FakeProvider,
     db,
     fake,
     hosted,
@@ -105,7 +105,7 @@ def services(monkeypatch: pytest.MonkeyPatch) -> Services:
 @pytest.fixture
 def b(
     hosted: None,  # noqa: F811
-    fake: FakeGoogle,  # noqa: F811
+    fake: FakeProvider,  # noqa: F811
     services: Services,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[Browser]:

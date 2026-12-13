@@ -196,7 +196,7 @@ export function QuestionsBadge({ count }: { count: number | null }) {
   );
 }
 
-/** Whether someone is signed in with Google (hosted): the local user has nothing to sign out of. */
+/** Whether someone is signed in (hosted): the local user has nothing to sign out of. */
 export function useHostedUser(): { email: string } | null {
   const me = useMe().data;
   return me && !me.is_local ? { email: me.email } : null;

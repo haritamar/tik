@@ -1,6 +1,6 @@
-"""Sign in with Google (hosted), sign out, and who is signed in.
+"""Sign in with the OpenID Connect provider (hosted), sign out, and who is signed in.
 
-`/auth/login` sends the browser to Google; `/auth/callback` is where Google sends it back (the
+`/auth/login` sends the browser to the provider; `/auth/callback` is where it sends it back (the
 redirect URI registered with the OAuth client). Locally there is no sign-in: the built-in user
 is always signed in, and these two routes and `/auth/logout-all` answer 404."""
 
@@ -15,11 +15,11 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import RedirectResponse
 
 from tik import access, people, push
-from tik.api import google, session
+from tik.api import oidc, session
 from tik.api.deps import SettingsDep, UserDep, WritableSessionDep, WritableUserDep
 from tik.api.errors import ApiError
 from tik.api.routes.me import user_out
-from tik.api.schemas import UserOut
+from tik.api.schemas import SignInProviderOut, UserOut
 from tik.config import AuthConfig
 from tik.db.models import User
 
@@ -44,8 +44,8 @@ def safe_next(target: str | None) -> str:
     return target
 
 
-def _google_config(settings: SettingsDep) -> AuthConfig:
-    if not settings.auth.google:
+def _sign_in_config(settings: SettingsDep) -> AuthConfig:
+    if not settings.auth.sign_in:
         raise ApiError(404, "not_found", "there is no sign-in on a local install")
     return settings.auth
 
@@ -65,19 +65,26 @@ def _failed(config: AuthConfig, request: Request, code: str) -> RedirectResponse
 
 @router.get("/login", include_in_schema=False)
 def login(request: Request, settings: SettingsDep, next: str | None = None) -> RedirectResponse:
-    config = _google_config(settings)
+    config = _sign_in_config(settings)
     state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
-    verifier, challenge = google.new_pkce()
+    verifier, challenge = oidc.new_pkce()
     payload = session.read(config, request)
     payload["p"] = {
         "s": state, "n": nonce, "v": verifier, "x": safe_next(next), "t": int(time.time()),
     }  # fmt: skip
-    response = RedirectResponse(
-        google.authorization_url(config, state=state, nonce=nonce, challenge=challenge),
-        status_code=303,
-    )
+    try:
+        target = oidc.authorization_url(config, state=state, nonce=nonce, challenge=challenge)
+    except oidc.SignInError as e:  # the provider's discovery document can't be read
+        return _failed(config, request, e.code)
+    response = RedirectResponse(target, status_code=303)
     session.write(response, config, payload)
     return response
+
+
+@router.get("/provider", operation_id="getSignInProvider")
+def provider(settings: SettingsDep) -> SignInProviderOut:
+    """Public: the sign-in and privacy pages name the provider. Null on a local install."""
+    return SignInProviderOut(name=settings.auth.provider_name)
 
 
 @router.get("/callback", include_in_schema=False)
@@ -89,37 +96,39 @@ def callback(
     state: Annotated[str | None, Query()] = None,
     error: Annotated[str | None, Query()] = None,
 ) -> RedirectResponse:
-    config = _google_config(settings)
+    config = _sign_in_config(settings)
     pending: Any = session.read(config, request).get("p")
     if error or not code or not state or not isinstance(pending, dict):
         return _failed(config, request, "sign_in_failed")
     stored = str(pending.get("s", ""))
     fresh = time.time() - int(pending.get("t", 0)) <= session.PENDING_AGE
-    if not fresh or not secrets.compare_digest(stored, state):
+    if not fresh or not oidc.same(stored, state):
         return _failed(config, request, "sign_in_failed")
     try:
-        token = google.exchange_code(config, code=code, verifier=str(pending.get("v", "")))
-        who = google.verify_id_token(config, token, nonce=str(pending.get("n", "")))
+        at = oidc.discover(config)
+        token = oidc.exchange_code(config, at, code=code, verifier=str(pending.get("v", "")))
+        who = oidc.verify_id_token(config, at, token, nonce=str(pending.get("n", "")))
         if not people.is_allowed(db, config, who.email):
-            # Nothing is created, and no session is given. Google has verified the email, so this
-            # tells people only about their own address.
+            # Nothing is created, and no session is given. The provider has verified the email, so
+            # this tells people only about their own address.
             waiting = people.is_waiting(db, config, who.email)
             return _failed(config, request, "waiting_approval" if waiting else "not_invited")
         user = access.sign_in_user(
             db,
+            issuer=who.issuer,
             sub=who.sub,
             email=who.email,
             name=who.name,
             stored_allowed=lambda email: people.is_allowed(db, config, email),
             is_admin=config.is_admin,
         )
-    except google.SignInError as e:
+    except oidc.SignInError as e:
         return _failed(config, request, e.code)
     except access.EmailNotAllowedError:
         db.rollback()
         return _failed(config, request, "not_invited")
     except access.AccountMismatchError:
-        log.warning("sign-in refused: the email belongs to another Google account")
+        log.warning("sign-in refused: the email belongs to another account")
         db.rollback()
         return _failed(config, request, "account_mismatch")
     db.commit()
@@ -132,7 +141,7 @@ def callback(
 def logout(settings: SettingsDep) -> Response:
     """Ends this browser's session only."""
     response = Response(status_code=204)
-    if settings.auth.google:
+    if settings.auth.sign_in:
         session.clear(response, settings.auth)
     return response
 
@@ -141,7 +150,7 @@ def logout(settings: SettingsDep) -> Response:
 def logout_all(settings: SettingsDep, user: WritableUserDep, db: WritableSessionDep) -> Response:
     """Ends every session of the signed-in user, this one included, and the notifications on their
     devices. 404 on a local install."""
-    config = _google_config(settings)
+    config = _sign_in_config(settings)
     user.session_version = User.session_version + 1  # in SQL, so two at once both count
     push.remove_devices_of(db, user.id)
     db.commit()

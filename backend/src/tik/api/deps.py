@@ -44,7 +44,7 @@ def open_app_database(app: FastAPI) -> Database:
     with _open_lock:
         if state.database is None:
             configured = app_settings(app)
-            if configured.auth.google:
+            if configured.auth.sign_in:
                 # Hosted, the app's database role can't change the schema: the deploy runs
                 # `tik migrate` first, and an app that finds it behind refuses to serve.
                 state.database = open_database(configured)
@@ -118,12 +118,12 @@ def signed_out() -> ApiError:
 
 def identify(session: Session, request: Request) -> User:
     """Who is asking. Locally that is always the built-in user, a manager of every portfolio and
-    the admin. With Google sign-in it is the user in the session cookie, found again and checked
+    the admin. With sign-in it is the user in the session cookie, found again and checked
     against who may sign in on every request (so removing a person ends their access at once), and
     the cookie's session version must be the user's (so "sign out on all devices" ends every earlier
     cookie); it is never the local user, whatever the cookie says."""
     auth = app_settings(request.app).auth
-    if not auth.google:
+    if not auth.sign_in:
         return _local(session)
     cookie = session_cookie.signed_in(auth, request)
     if cookie is None:

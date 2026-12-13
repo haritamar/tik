@@ -147,7 +147,7 @@ def _warm_at_start(app: FastAPI) -> None:
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.refresh_thread = None
-    if app.state.auth.google:
+    if app.state.auth.sign_in:
         # Hosted: the schema must already be at head (the deploy migrates); refuse to serve if not.
         deps.open_app_database(app)
     if is_server() and tasks_in_process() and not os.environ.get("TIK_TASK_RUNNER", "").strip():
@@ -245,9 +245,9 @@ _warmer_lock = threading.Lock()
 
 def create_app(static_dir: Path | None = None, settings: Settings | None = None) -> FastAPI:
     """The app. The database opens on the first request that needs it (`tik.api.deps`), with
-    `settings` or the environment's. A hosted app with no Google sign-in set up (or Google
-    sign-in missing a setting), or whose settings contradict each other on what runs long tasks
-    or where files go, raises ConfigError here: it refuses to start."""
+    `settings` or the environment's. A hosted app with no sign-in set up (or one
+    missing a setting), or whose settings contradict each other on what runs long tasks or where
+    files go, raises ConfigError here: it refuses to start."""
     task_runner()
     storage_backend()
     auth = settings.auth if settings is not None else get_auth_config()
@@ -256,9 +256,9 @@ def create_app(static_dir: Path | None = None, settings: Settings | None = None)
         title="tik",
         version=__version__,
         lifespan=_lifespan,
-        docs_url=None if auth.google else "/docs",
-        redoc_url=None if auth.google else "/redoc",
-        openapi_url=None if auth.google else "/openapi.json",
+        docs_url=None if auth.sign_in else "/docs",
+        redoc_url=None if auth.sign_in else "/redoc",
+        openapi_url=None if auth.sign_in else "/openapi.json",
     )
     app.state.settings, app.state.database, app.state.auth = settings, None, auth
     app.state.hosting_note = get_hosting_note(auth)
@@ -288,7 +288,7 @@ def create_app(static_dir: Path | None = None, settings: Settings | None = None)
                 log.warning("couldn't ask for the figures to be warmed (%s)", type(e).__name__)
         return response
 
-    if auth.google:
+    if auth.sign_in:
 
         @app.middleware("http")
         async def csrf(request: Request, call_next: Callable[[Request], Awaitable[Response]]):  # type: ignore[no-untyped-def]
@@ -318,14 +318,14 @@ def create_app(static_dir: Path | None = None, settings: Settings | None = None)
 
     @app.get("/privacy", include_in_schema=False)
     def privacy() -> RedirectResponse:
-        """The address the Google consent screen links to; the page is the app's own."""
+        """The address the sign-in provider's consent screen links to; the page is the app's own."""
         return RedirectResponse("/#/privacy", status_code=302)
 
     if static_dir is not None and static_dir.is_dir():
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="frontend")
-    if not auth.google:
+    if not auth.sign_in:
         # Last added is outermost: the Host and change checks run before anything else answers.
         app.add_middleware(LocalGuard, allowed_hosts=get_allowed_hosts())
     # Outermost of all: every answer, a refusal from the guard included, carries the headers.
-    app.add_middleware(SecurityHeaders, docs_loose=not auth.google)
+    app.add_middleware(SecurityHeaders, docs_loose=not auth.sign_in)
     return app

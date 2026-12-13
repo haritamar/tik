@@ -38,7 +38,7 @@ from tik.db.models import (
 from tik.ingest import claims
 
 from ..analytics.helpers import Book
-from .test_auth import EMAIL, FakeGoogle, as_admin, client, db, fake, hosted  # noqa: F401
+from .test_auth import EMAIL, FakeProvider, as_admin, client, db, fake, hosted  # noqa: F401
 from .test_routes import error
 
 BOSS = "boss@example.com"
@@ -67,7 +67,7 @@ EDITS: list[tuple[str, str, dict[str, Any]]] = [
 
 def test_shared_security_edits_are_for_admins_only(
     client: TestClient,
-    fake: FakeGoogle,
+    fake: FakeProvider,
 ) -> None:
     pid, sid = _security(client)
     as_admin(client, fake, EMAIL)  # a manager of the portfolio, not an admin
@@ -104,7 +104,7 @@ def test_the_local_user_still_edits_securities() -> None:
 
 
 def test_currency_questions_of_every_portfolio_go_to_the_admin(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     """A security of unknown currency is asked about by name, never whose it is (old#340)."""
     as_admin(client, fake, BOSS)  # their own portfolio, "Mine", holds none of these
@@ -196,7 +196,7 @@ def _asked(session: Session, b: Book, theirs: Portfolio, sec: Security, field: C
 
 
 def test_what_a_report_says_of_a_shared_security_is_the_admins_question(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     with db(client).sessions() as session:
         b = Book(session)
@@ -276,7 +276,7 @@ def test_what_a_report_says_of_a_shared_security_is_the_admins_question(
 
 
 def test_a_currency_the_admin_kept_shows_only_where_the_report_stated_another(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     with db(client).sessions() as session:
         b = Book(session)
@@ -308,7 +308,7 @@ def test_a_currency_the_admin_kept_shows_only_where_the_report_stated_another(
 
 
 def test_a_merge_an_account_contradicts_answers_merge_conflict(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     with db(client).sessions() as session:
         b = Book(session)
@@ -340,7 +340,7 @@ def _new_account(client: TestClient, pid: int, number: str) -> Any:
 
 
 def test_an_account_number_held_elsewhere_answers_as_if_free(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     as_admin(client, fake, EMAIL)
     first = client.post("/api/portfolios", json={"name": "A"}).json()["id"]
@@ -354,7 +354,7 @@ def test_an_account_number_held_elsewhere_answers_as_if_free(
 
 
 def test_the_database_keeps_a_number_unique_within_a_portfolio_only(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     as_admin(client, fake, EMAIL)
     with db(client).sessions() as s:

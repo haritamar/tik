@@ -5,12 +5,14 @@ import { useTranslation } from "react-i18next";
 import { api, unwrap } from "../api/client";
 import { LanguageToggle } from "../shell/controls";
 import { token } from "../theme/theme";
+import { useProviderWording } from "./provider";
 
 const SECTIONS = ["signin", "data", "sharing", "operator", "delete"] as const;
 
-/** The privacy page: public (no sign-in) and short. The Google consent screen links to /privacy. */
+/** The privacy page: public (no sign-in) and short. The provider's consent screen links to /privacy. */
 export function PrivacyPage() {
   const { t, i18n } = useTranslation();
+  const provider = useProviderWording();
   const { data: note } = useQuery({
     queryKey: ["hosting-note"],
     queryFn: async () => unwrap(await api.GET("/api/hosting-note")),
@@ -45,7 +47,7 @@ export function PrivacyPage() {
                 {hosting && <Text dir="auto">{hosting}</Text>}
               </>
             )}
-            <Text>{t(`privacy.sections.${id}.body`)}</Text>
+            <Text>{t(`privacy.sections.${id}.body`, provider)}</Text>
           </Stack>
         ))}
       </Stack>

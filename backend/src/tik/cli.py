@@ -392,7 +392,7 @@ def cmd_members(args: argparse.Namespace) -> int:
                 return 1
             if args.action == "list":
                 for user, role in access.members(session, portfolio):
-                    signed_in = "signed in" if user.google_sub else "not signed in yet"
+                    signed_in = "signed in" if user.has_signed_in else "not signed in yet"
                     print(f"{user.email}: {role.value} ({signed_in})")
                 return 0
             access.lock_portfolio(session, portfolio)  # one member change at a time
@@ -552,7 +552,7 @@ def _writable_database(action: str) -> Database | None:
     if settings.db_read_only:  # `tik.hosted_read` (old#581): the commands that write are refused
         print(f"the database is open read-only (TIK_DB_READ_ONLY); can't {action}")
         return None
-    if settings.auth.google:
+    if settings.auth.sign_in:
         # Hosted: the deploy migrates, and this database role can't change the schema.
         db = open_database(settings)
         try:
@@ -1311,7 +1311,7 @@ def _serve_address(host: str) -> tuple[str | None, str | None]:
         return "[::1]", None
     if name in {"127.0.0.1", "localhost"}:
         return name, None
-    if get_auth_config().google or name in get_allowed_hosts():
+    if get_auth_config().sign_in or name in get_allowed_hosts():
         return (f"[{name}]" if ":" in name else name), None
     if ":" in name:  # TIK_ALLOWED_HOSTS takes host names and IPv4 addresses only
         return None, (

@@ -64,7 +64,7 @@ from tik.text import track_label
 ZERO = Decimal(0)
 
 
-# The local built-in user's reserved address: `.invalid` can never be a real Google account.
+# The local built-in user's reserved address: `.invalid` can never be a real account's.
 LOCAL_USER_EMAIL = "local@tik.invalid"
 
 
@@ -97,7 +97,12 @@ class Portfolio(Base):
 
 class User(Base):
     """Who signs in. The local built-in user (`is_local`) is a manager of every portfolio
-    without membership rows; it has the reserved email and never a Google account."""
+    without membership rows; it has the reserved email and never signs in.
+
+    Someone who signed in is known by (`oidc_issuer`, `oidc_sub`): a subject is unique only within
+    its provider. `google_sub` is the same subject for Google's accounts, which the previous
+    release reads: written in step, and read only for a row that release added (both others are
+    null then). A later release drops it."""
 
     __tablename__ = "users"
     __table_args__ = (
@@ -105,10 +110,18 @@ class User(Base):
             f"NOT is_local OR (google_sub IS NULL AND email = '{LOCAL_USER_EMAIL}')",
             name="local_user",
         ),
+        # Both or neither, and never the local user's.
+        CheckConstraint(
+            "(oidc_issuer IS NULL) = (oidc_sub IS NULL) AND (NOT is_local OR oidc_sub IS NULL)",
+            name="oidc_identity",
+        ),
+        Index("uq_users_oidc_identity", "oidc_issuer", "oidc_sub", unique=True),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     google_sub: Mapped[str | None] = mapped_column(String(255), unique=True)
+    oidc_issuer: Mapped[str | None] = mapped_column(String(255))
+    oidc_sub: Mapped[str | None] = mapped_column(String(255))
     email: Mapped[str] = mapped_column(String(320), unique=True)  # lower case
     name: Mapped[str] = mapped_column(String(200))
     locale: Mapped[Locale] = mapped_column(str_enum(Locale, "locale"), default=Locale.HE)
@@ -116,6 +129,11 @@ class User(Base):
     # Which session cookies count: "sign out on all devices" adds one, and a cookie with another
     # version is refused (`tik.api.deps.identify`). A cookie without one is version 0.
     session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+    @property
+    def has_signed_in(self) -> bool:
+        """Whether an account is linked to the row: it is, from the first sign-in."""
+        return self.oidc_sub is not None or self.google_sub is not None
 
     @property
     def is_admin(self) -> bool:

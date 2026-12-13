@@ -12,7 +12,7 @@ body is read and no database opens for a refused request):
   sent one, that is the app's own: http or https plus exactly the (already checked) Host.
 
 A pure ASGI middleware, installed outermost, so no other middleware answers first (OPTIONS
-included). Hosted (Google sign-in) mode has its own check in `tik.api.main`.
+included). Hosted (sign-in) mode has its own check in `tik.api.main`.
 """
 
 from __future__ import annotations

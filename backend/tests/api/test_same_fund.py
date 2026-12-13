@@ -18,7 +18,7 @@ from tik.db.enums import Institution, PriceSource, PriceUnit, Role
 from tik.db.models import Membership, Portfolio, Price, Security, SecurityPairAnswer, User
 
 from ..test_same_fund import ISIN, Fund, account, build, buy
-from .test_auth import EMAIL, FakeGoogle, as_admin, client, db, fake, hosted, sign_in  # noqa: F401
+from .test_auth import EMAIL, FakeProvider, as_admin, client, db, fake, hosted, sign_in  # noqa: F401
 from .test_routes import database, error
 
 pytestmark = pytest.mark.stored_figures  # checked against fresh figures on Postgres (old#541)
@@ -138,7 +138,7 @@ def shared(client: TestClient) -> tuple[Fund, int]:
 
 
 def test_a_manager_is_not_asked_about_a_shared_pair_and_cannot_answer_it(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     fund, _ = shared(client)
     as_admin(client, fake, EMAIL)  # a manager of the first portfolio, not an admin
@@ -152,7 +152,7 @@ def test_a_manager_is_not_asked_about_a_shared_pair_and_cannot_answer_it(
 
 
 def test_an_admin_is_asked_and_yes_changes_it_for_everyone(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     fund, _ = shared(client)
     as_admin(client, fake, "boss@example.com")
@@ -166,7 +166,7 @@ def test_an_admin_is_asked_and_yes_changes_it_for_everyone(
 
 
 def test_another_portfolios_user_cannot_see_or_answer_it(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     fund, theirs = shared(client)
     fake.claims = {"sub": "sub-other", "email": EMAIL}
@@ -186,7 +186,7 @@ def test_another_portfolios_user_cannot_see_or_answer_it(
         assert s.get(Security, fund.d.id) is not None
 
 
-def test_a_viewer_cannot_answer(client: TestClient, fake: FakeGoogle) -> None:
+def test_a_viewer_cannot_answer(client: TestClient, fake: FakeProvider) -> None:
     with db(client).sessions() as session:
         fund = build(session)
         session.expunge_all()
@@ -203,7 +203,7 @@ def test_a_viewer_cannot_answer(client: TestClient, fake: FakeGoogle) -> None:
 
 
 def test_an_admin_who_only_views_the_portfolio_still_answers_a_shared_pair(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     fund, _ = shared(client)
     fake.claims = {"sub": "sub-boss", "email": "boss@example.com"}
@@ -219,7 +219,7 @@ def test_an_admin_who_only_views_the_portfolio_still_answers_a_shared_pair(
 
 
 def test_an_admin_in_a_portfolio_without_the_pair_sees_no_brokers_and_no_links(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     shared(client)
     with db(client).sessions() as s:
@@ -241,7 +241,7 @@ def test_an_admin_in_a_portfolio_without_the_pair_sees_no_brokers_and_no_links(
 
 
 def test_an_admin_viewing_the_portfolio_cannot_answer_its_own_unshared_pair(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     with db(client).sessions() as session:
         fund = build(session)

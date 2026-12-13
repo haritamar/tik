@@ -5,7 +5,7 @@ The tables below, plus `staged_transactions` for imports awaiting approval (see 
 | Table | Key fields | Purpose |
 | --- | --- | --- |
 | portfolios | id, name, locale, is\_demo, hidden\_since (nullable) | A portfolio: one person's accounts and data ("portfolio" in the code; shown as "portfolio" in the UI). At most one is the demo; a hidden one opens for nobody (see Demo portfolio) |
-| users | id, google\_sub (nullable), email, name, locale, is\_local, session\_version | Who signs in (Phase 9; see Users and portfolios) |
+| users | id, oidc\_issuer and oidc\_sub (nullable, unique together), google\_sub (nullable, until a later release drops it), email, name, locale, is\_local, session\_version | Who signs in (Phase 9; see Users and portfolios) |
 | memberships | user\_id, portfolio\_id, role (manage or view) | Which portfolios a user can open, and what they may do there |
 | invitations | portfolio\_id, email, role, invited\_by (nullable), created\_at | Someone invited to a portfolio who hasn't answered; gives no access (old#336; see Users and portfolios) |
 | allowed\_people | email (unique), created\_at | Who admins let sign in from the app, besides the operator's settings; gives no portfolio (old#356; see Users and portfolios, People) |

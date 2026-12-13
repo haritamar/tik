@@ -150,6 +150,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/auth/provider": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Provider
+     * @description Public: the sign-in and privacy pages name the provider. Null on a local install.
+     */
+    get: operations["getSignInProvider"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/auth/logout": {
     parameters: {
       query?: never;
@@ -4011,7 +4031,7 @@ export interface components {
       role: components["schemas"]["Role"];
       /**
        * Signed In
-       * @description has signed in with Google at least once
+       * @description has signed in at least once
        */
       signed_in: boolean;
       /** Is Me */
@@ -4337,14 +4357,14 @@ export interface components {
       email: string;
       /**
        * Name
-       * @description their Google name, once they have signed in
+       * @description the name of their account, once they have signed in
        */
       name: string | null;
       /** @description an admin or another email in the operator's settings, or added in the app */
       allowed_by: components["schemas"]["AllowedBy"];
       /**
        * Signed In
-       * @description has signed in with Google at least once
+       * @description has signed in at least once
        */
       signed_in: boolean;
     };
@@ -5215,6 +5235,17 @@ export interface components {
        * @description "known" index (the one published by each day)
        */
       cpi_convention: string;
+    };
+    /**
+     * SignInProviderOut
+     * @description Public: what the sign-in page calls the service people sign in with.
+     */
+    SignInProviderOut: {
+      /**
+       * Name
+       * @description such as "Google"; null when the operator named none
+       */
+      name: string | null;
     };
     /**
      * SliceOut
@@ -6351,6 +6382,35 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  getSignInProvider: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SignInProviderOut"];
+        };
       };
       /** @description Client Error */
       "4XX": {

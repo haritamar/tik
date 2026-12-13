@@ -17,7 +17,7 @@ A FastAPI backend in Python and a React + TypeScript frontend with Mantine. All 
 | XIRR | pyxirr |  |
 | Prices | yfinance (ETFs, stocks, crypto), Funder (Israeli mutual funds) | Per-security ticker, checked against the reports' own prices |
 | HTTP | the standard library | CBS, Bank of Israel and the broker APIs |
-| Sign-in, keys | google-auth, PyJWT, itsdangerous, cryptography | Hosted mode |
+| Sign-in, keys | PyJWT (OpenID Connect), google-auth (Google Cloud), itsdangerous, cryptography | Hosted mode |
 | Tests | pytest, FastAPI TestClient |  |
 
 **Frontend**

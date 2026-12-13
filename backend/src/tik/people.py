@@ -165,7 +165,9 @@ def people(session: Session, auth: AuthConfig) -> list[Person]:
     users = {
         u.email: u
         for u in session.scalars(
-            select(User).where(User.email.in_(emails), User.google_sub.is_not(None))
+            select(User).where(
+                User.email.in_(emails), User.oidc_sub.is_not(None) | User.google_sub.is_not(None)
+            )
         )
     }
     found = []

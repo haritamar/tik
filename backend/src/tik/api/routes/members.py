@@ -55,7 +55,7 @@ def _member_out(user: User, role: Role, me: User) -> MemberOut:
         email=user.email,
         name=user.name,
         role=role,
-        signed_in=user.google_sub is not None,
+        signed_in=user.has_signed_in,
         is_me=user.id == me.id,
     )
 
@@ -161,14 +161,14 @@ def invite_member(
     started = time.monotonic()
     if body.email == LOCAL_USER_EMAIL:
         raise ApiError(422, "invalid_email", "that is not an email address")
-    asks_admin = settings.auth.google and not user.is_admin
+    asks_admin = settings.auth.sign_in and not user.is_admin
     with _locked(session, user, portfolio):
         waited = asks_admin and people.is_waiting(session, settings.auth, body.email)
         try:
             access.invite(session, email=body.email, portfolio=portfolio, role=body.role, by=user)
         except access.AlreadyMemberError:
             raise ApiError(409, "already_member", "that email is already a member") from None
-        if settings.auth.google and user.is_admin:
+        if settings.auth.sign_in and user.is_admin:
             people.allow(session, settings.auth, body.email)
         waits = asks_admin and people.is_waiting(session, settings.auth, body.email)
         session.commit()

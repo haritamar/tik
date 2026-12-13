@@ -226,7 +226,7 @@ def test_a_server_without_sign_in_never_listens_and_says_why(
         assert main(["serve", "--dist", str(tmp_path), "--no-open", "--host", "0.0.0.0"]) == 1
     run.assert_not_called()
     assert not hosted_workers.made
-    assert "TIK_AUTH=google" in capsys.readouterr().out
+    assert "TIK_AUTH=oidc or google" in capsys.readouterr().out
 
 
 def test_serve_fails_with_uvicorns_own_supervisor(tmp_path: Path) -> None:

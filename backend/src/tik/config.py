@@ -28,17 +28,26 @@ TIK_DB_READ_ONLY  "1" opens the database read-only (on Postgres, every transacti
                 the server): `python -m tik.hosted_read` (old#581). Default: off.
 TIK_AUTO_REFRESH  "0" turns off the market data refresh at app start. Default: on.
 TIK_MODE        "local" (default: the app on one's own computer) or "server" (an app other people
-                can reach; the image sets it). Server mode refuses to start unless TIK_AUTH is
-                "google" and TIK_PUBLIC_URL is https. In local mode `tik serve` refuses to listen
+                can reach; the image sets it). Server mode refuses to start unless TIK_AUTH asks
+                for sign-in and TIK_PUBLIC_URL is https. In local mode `tik serve` refuses to listen
                 on an address other computers can reach (TIK_ALLOW_NETWORK). Unset on Cloud Run
                 (K_SERVICE set), it is "server", so an older deployment keeps these checks.
-TIK_AUTH        "local" (default: the built-in user, no sign-in) or "google" (sign-in required).
-Google sign-in (TIK_AUTH=google; all of these are required):
-TIK_OAUTH_CLIENT_ID, TIK_OAUTH_CLIENT_SECRET   the Google OAuth web client.
+TIK_AUTH        "local" (default: the built-in user, no sign-in), "oidc" (sign-in required, with the
+                OpenID Connect provider TIK_OIDC_ISSUER names) or "google" (the same, with Google).
+Sign-in (TIK_AUTH=oidc or google; all of these are required):
+TIK_OIDC_ISSUER    the provider's issuer address, e.g. https://id.example.com/realms/home: its
+                   endpoints and keys are read from <issuer>/.well-known/openid-configuration.
+                   https, except for a provider on this computer. TIK_AUTH=google implies Google's
+                   (https://accounts.google.com).
+TIK_OAUTH_CLIENT_ID, TIK_OAUTH_CLIENT_SECRET   the web client registered with the provider, with
+                   the redirect address <TIK_PUBLIC_URL>/api/auth/callback.
 TIK_SESSION_KEY    32+ random bytes, base64url: signs the session cookie.
 TIK_PUBLIC_URL     the app's public address (https://...): builds the redirect URI, checks Origin.
 TIK_ALLOWED_EMAILS, TIK_ADMIN_EMAILS   comma-separated; admins are allowed implicitly.
-Optional, with TIK_AUTH=google only:
+Optional, with sign-in only:
+TIK_OIDC_NAME      what the sign-in page calls the provider ("Sign in with ..."), at most 40
+                   characters. Default: "Google" for Google; none for another, and the page then
+                   names none.
 TIK_HOSTING_NOTE_EN, TIK_HOSTING_NOTE_HE   a sentence or two for the public privacy page, in
                    English and in Hebrew: who holds the database and the files, and where. Plain
                    text, at most 300 characters each; a page in the other language shows the one
@@ -65,6 +74,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from sqlalchemy.engine import URL
 
@@ -80,9 +90,11 @@ class ConfigError(RuntimeError):
 
 @dataclass(frozen=True)
 class AuthConfig:
-    """How the app identifies people (see `tik.api.auth`). The default is the local mode."""
+    """How the app identifies people (see `tik.api.oidc`). The default is the local mode."""
 
-    mode: str = "local"
+    mode: str = "local"  # or "oidc"; TIK_AUTH=google is "oidc" with Google's issuer
+    issuer: str = ""
+    provider_name: str | None = None
     client_id: str = ""
     client_secret: str = ""
     session_key: str = ""
@@ -91,8 +103,9 @@ class AuthConfig:
     admin_emails: frozenset[str] = frozenset()
 
     @property
-    def google(self) -> bool:
-        return self.mode == "google"
+    def sign_in(self) -> bool:
+        """Whether people sign in (with the OpenID Connect provider); else the local user."""
+        return self.mode == "oidc"
 
     @property
     def secure_cookies(self) -> bool:
@@ -117,6 +130,40 @@ def _emails(raw: str | None) -> frozenset[str]:
 
 
 MIN_KEY_BYTES = 32
+
+# Google's issuer, as its discovery document has it. Rows of `users` hold it too.
+GOOGLE_ISSUER = "https://accounts.google.com"
+ISSUER_MAX = 255  # what `users.oidc_issuer` holds
+PROVIDER_NAME_MAX = 40
+
+
+def is_google(issuer: str) -> bool:
+    return issuer.rstrip("/") == GOOGLE_ISSUER
+
+
+def provider_url_ok(url: str, *, like: str = "https://") -> bool:
+    """Whether the address may be one of the sign-in provider's: https, or http on this computer
+    where the issuer (`like`) is http itself."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return False
+    if not host or parts.fragment:
+        return False
+    return parts.scheme == "https" or (
+        parts.scheme == "http" and like.startswith("http://") and is_loopback(host)
+    )
+
+
+def _check_issuer(issuer: str, *, server: bool) -> None:
+    if not provider_url_ok(issuer, like=issuer) or "?" in issuer or len(issuer) > ISSUER_MAX:
+        raise ConfigError(
+            "TIK_OIDC_ISSUER must be the provider's https address (http only for a provider on "
+            f"this computer), with no query, of at most {ISSUER_MAX} characters"
+        )
+    if server and not issuer.startswith("https://"):
+        raise ConfigError("TIK_OIDC_ISSUER must be https on a server (TIK_MODE=server)")
 
 
 def get_allowed_hosts(env: Mapping[str, str] | None = None) -> frozenset[str]:
@@ -149,7 +196,7 @@ class HostingNote:
 def get_hosting_note(auth: AuthConfig, env: Mapping[str, str] | None = None) -> HostingNote:
     """The operator's note (TIK_HOSTING_NOTE_EN, TIK_HOSTING_NOTE_HE), each on one line; none on a
     local install. A note that is too long is a ConfigError, never cut short."""
-    if not auth.google:
+    if not auth.sign_in:
         return HostingNote()
     env = os.environ if env is None else env
 
@@ -201,8 +248,8 @@ def check_listen_address(host: str, env: Mapping[str, str] | None = None) -> Non
     raise ConfigError(
         f"refusing to listen on {host or 'every address'}: other computers could reach the app, "
         "and the local mode has no sign-in. On a server set TIK_MODE=server (it needs "
-        "TIK_AUTH=google); on a network where everyone may read and change the data, set "
-        "TIK_ALLOW_NETWORK=1"
+        "sign-in: TIK_AUTH=oidc or google); on a network where everyone may read and change the "
+        "data, set TIK_ALLOW_NETWORK=1"
     )
 
 
@@ -218,23 +265,31 @@ def _key_length(key: str) -> int:
 
 def get_auth_config(env: Mapping[str, str] | None = None, *, strict: bool = True) -> AuthConfig:
     """The auth settings from the environment, or a ConfigError that stops the app starting: the
-    local user can never be on in server mode, and Google mode needs all of its settings. The app
+    local user can never be on in server mode, and sign-in needs all of its settings. The app
     checks strictly at start; the CLI (a one-off job needs no OAuth settings) reads them as they
     are."""
     env = os.environ if env is None else env
     server = is_server(env)
     mode = (env.get("TIK_AUTH") or "local").strip().lower()
-    if mode not in {"local", "google"}:
-        raise ConfigError(f"TIK_AUTH must be 'local' or 'google', not {mode!r}")
+    if mode not in {"local", "oidc", "google"}:
+        raise ConfigError(f"TIK_AUTH must be 'local', 'oidc' or 'google', not {mode!r}")
     if mode == "local":
         if strict and server:
             raise ConfigError(
-                "running on a server (TIK_MODE=server, or Cloud Run) needs TIK_AUTH=google: the "
-                "local user has no sign-in and can't be enabled there"
+                "running on a server (TIK_MODE=server, or Cloud Run) needs sign-in "
+                "(TIK_AUTH=oidc or google): the local user has none and can't be enabled there"
             )
         return AuthConfig()
+    issuer = (env.get("TIK_OIDC_ISSUER") or "").strip()
+    if mode == "google":
+        if strict and issuer and not is_google(issuer):
+            raise ConfigError("TIK_AUTH=google and another TIK_OIDC_ISSUER: use TIK_AUTH=oidc")
+        issuer = GOOGLE_ISSUER
+    name = " ".join((env.get("TIK_OIDC_NAME") or "").split())
     config = AuthConfig(
-        mode="google",
+        mode="oidc",
+        issuer=issuer,
+        provider_name=name or ("Google" if is_google(issuer) else None),
         client_id=env.get("TIK_OAUTH_CLIENT_ID", "").strip(),
         client_secret=env.get("TIK_OAUTH_CLIENT_SECRET", "").strip(),
         session_key=env.get("TIK_SESSION_KEY", "").strip(),
@@ -243,6 +298,7 @@ def get_auth_config(env: Mapping[str, str] | None = None, *, strict: bool = True
         admin_emails=_emails(env.get("TIK_ADMIN_EMAILS")),
     )
     names = {
+        "TIK_OIDC_ISSUER": config.issuer,
         "TIK_OAUTH_CLIENT_ID": config.client_id,
         "TIK_OAUTH_CLIENT_SECRET": config.client_secret,
         "TIK_SESSION_KEY": config.session_key,
@@ -251,7 +307,10 @@ def get_auth_config(env: Mapping[str, str] | None = None, *, strict: bool = True
     missing = [n for n, v in names.items() if not v]
     if strict:
         if missing:
-            raise ConfigError(f"TIK_AUTH=google needs {', '.join(missing)}")
+            raise ConfigError(f"TIK_AUTH={mode} needs {', '.join(missing)}")
+        _check_issuer(config.issuer, server=server)
+        if len(name) > PROVIDER_NAME_MAX:
+            raise ConfigError(f"TIK_OIDC_NAME must be at most {PROVIDER_NAME_MAX} characters")
         if _key_length(config.session_key) < MIN_KEY_BYTES:
             raise ConfigError(f"TIK_SESSION_KEY must be at least {MIN_KEY_BYTES} bytes")
         if server and not config.public_url.startswith("https://"):
