@@ -58,6 +58,7 @@ FIXES: dict[str, Fix | None] = {
     "no_rate_before": Fix.RATE,
     "no_rate_at_all": Fix.RATE,
     "statement_no_rate": Fix.RATE,
+    "statement_no_rate_at_all": Fix.RATE,
     "statements_gap": Fix.STATEMENT,
     "statement_unpriced": Fix.STATEMENT,
 }

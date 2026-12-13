@@ -3644,12 +3644,26 @@ describe("what is missing from the figures", () => {
           text: "x",
         },
       },
+      {
+        account_id: 1,
+        fix: "rate",
+        restores_from: null,
+        note: {
+          code: "statement_no_rate_at_all",
+          params: { account: "Bank A", date: "2023-11-30", currency: "GBP" },
+          text: "x",
+        },
+      },
     ];
     renderPage();
     const region = await screen.findByRole("region", { name: s.missing.title });
     const rows = within(region).getAllByRole("listitem");
-    expect(rows[1]).toHaveTextContent("Bank A: There is also no EUR exchange rate at all.");
+    expect(rows[1]).toHaveTextContent("Bank A: There is no EUR exchange rate at all.");
     expect(rows[1]).toHaveTextContent(s.missing.fix.rate);
+    expect(rows[2]).toHaveTextContent(
+      "Bank A: Its monthly statements up to 30/11/2023 don't count: there is no GBP exchange rate at all.",
+    );
+    expect(rows[2]).toHaveTextContent(s.missing.fix.rate);
   });
 
   it("names each cause with what would bring the days back", async () => {

@@ -330,6 +330,9 @@ class Market:
         except FxError as e:
             if self.demo:
                 return self._standin_rate(currency, day)
+            if self.first_rate_day(currency) is None:  # no day to name: none would have one
+                said = f"there is no {currency} exchange rate at all"
+                raise MarketError(said, "no_rate_at_all", currency=currency) from e
             raise MarketError(str(e), "no_rate", currency=currency) from e
         if quote.approximate and self._recording:
             group: ApproximateKey

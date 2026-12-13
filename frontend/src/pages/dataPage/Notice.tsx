@@ -32,6 +32,7 @@ const ACCOUNT_PREFIXED: ReadonlySet<string> = new Set([
   "statements_gap",
   "statement_unpriced",
   "statement_no_rate",
+  "statement_no_rate_at_all",
   "statements_wait_for_answer",
 ]);
 const QUANTITIES = new Set(["units", "ratio"]);
