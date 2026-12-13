@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from email.message import Message
 from io import BytesIO
 from typing import Any
@@ -25,8 +26,10 @@ from sqlalchemy.exc import IntegrityError
 
 from tik.api import oidc
 from tik.api.main import create_app
+from tik.cli import main
 from tik.config import GOOGLE_ISSUER, AuthConfig, ConfigError, get_auth_config, provider_url_ok
-from tik.db.models import User
+from tik.db.enums import Role
+from tik.db.models import Membership, Portfolio, PushDevice, User
 
 from .test_auth import (
     CLIENT_ID,
@@ -39,11 +42,14 @@ from .test_auth import (
     SUB,
     FakeProvider,
     begin,
+    cookie_of,
     db,
+    error,
     failed_with,
     finish,
     hosted,  # noqa: F401
     jwk,
+    put_cookie,
     sign_in,
     users,
 )
@@ -279,6 +285,50 @@ def test_an_email_linked_to_another_account_is_refused(
     failed_with(sign_in(client, fake), "account_mismatch")
     [user] = users(client)
     assert {k: getattr(user, k) for k in account} == account
+
+
+def test_an_unlinked_person_moves_to_the_new_provider(
+    client: TestClient, fake: FakeProvider
+) -> None:
+    """The operator changed the provider: refused until `tik members unlink`, then the same row with
+    its memberships. The cookies from before it are refused, also once they have signed in again,
+    and their devices are told nothing more."""
+    with db(client).sessions() as s:
+        user = User(
+            email=EMAIL, name="theirs", oidc_issuer=GOOGLE_ISSUER, oidc_sub="g", google_sub="g"
+        )
+        portfolio = Portfolio(name="Family")
+        s.add_all([user, portfolio])
+        s.flush()
+        s.add(Membership(user_id=user.id, portfolio_id=portfolio.id, role=Role.MANAGE))
+        s.add(
+            PushDevice(
+                user_id=user.id,
+                address="https://fcm.googleapis.com/fcm/send/invented",
+                p256dh="p",
+                auth="a",
+                created_at=datetime.now(UTC),
+            )
+        )
+        s.commit()
+        uid = user.id
+    old = cookie_of({"u": uid, "v": 0})
+    put_cookie(client, old)
+    assert client.get("/api/me").status_code == 200
+    failed_with(sign_in(client, fake), "account_mismatch")
+
+    assert main(["members", "unlink", EMAIL, "--yes"]) == 0
+    put_cookie(client, old)
+    error(client.get("/api/me"), 401, "signed_out")
+    client.cookies.clear()
+    assert sign_in(client, fake).headers["location"] == "/"
+    assert [p["name"] for p in client.get("/api/portfolios").json()] == ["Family"]
+    [user] = users(client)
+    assert (user.id, user.oidc_issuer, user.oidc_sub, user.google_sub) == (uid, ISSUER, SUB, None)
+    put_cookie(client, old)
+    error(client.get("/api/me"), 401, "signed_out")
+    with db(client).sessions() as s:
+        assert s.scalars(select(PushDevice)).all() == []
 
 
 def test_an_added_email_is_claimed(client: TestClient, fake: FakeProvider) -> None:

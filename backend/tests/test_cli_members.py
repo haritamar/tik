@@ -7,8 +7,9 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import select
 
+from tik import access
 from tik.cli import main
-from tik.config import get_settings
+from tik.config import GOOGLE_ISSUER, get_settings
 from tik.db.enums import Role
 from tik.db.models import LOCAL_USER_EMAIL, AllowedPerson, Membership, Portfolio, User
 from tik.db.session import open_database
@@ -140,3 +141,136 @@ def test_the_last_manager_cannot_be_made_a_viewer(capsys: pytest.CaptureFixture[
         "noa@example.com is the only manager of Family; add another first\n"
     )
     assert rows() == [("noa@example.com", None, Role.MANAGE)]
+
+
+# --- unlink --------------------------------------------------------------------------------------
+
+
+ISSUER = "https://id.example/realms/home"
+
+
+def person(email: str, **account: str) -> None:
+    db = open_database(get_settings())
+    with db.sessions.begin() as session:
+        session.add(User(email=email, name=email, **account))
+    db.close()
+
+
+def accounts() -> dict[str, tuple[str | None, str | None, str | None, int]]:
+    db = open_database(get_settings())
+    with db.sessions() as session:
+        found = {
+            u.email: (u.oidc_issuer, u.oidc_sub, u.google_sub, u.session_version)
+            for u in session.scalars(select(User).where(User.is_local.is_(False)))
+        }
+    db.close()
+    return found
+
+
+def answer(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    monkeypatch.setattr("builtins.input", lambda _prompt: text)
+
+
+@pytest.mark.usefixtures("portfolio")
+def test_unlink_asks_then_clears_only_that_persons_account(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    google = {"oidc_issuer": GOOGLE_ISSUER, "oidc_sub": "s1", "google_sub": "s1"}
+    person("noa@example.com", **google)
+    person("dan@example.com", oidc_issuer=ISSUER, oidc_sub="s2")
+    assert run("add", "noa@example.com", "--portfolio", "Family", "--role", "manage") == 0
+    before = accounts()
+    capsys.readouterr()
+
+    answer(monkeypatch, "")
+    assert run("unlink", "noa@example.com") == 1
+    out = capsys.readouterr().out
+    assert f"  noa@example.com ({GOOGLE_ISSUER})\n" in out and "dan@example.com" not in out
+    assert out.endswith("nothing changed\n")
+    assert accounts() == before
+
+    answer(monkeypatch, "y")
+    assert run("unlink", " Noa@Example.com ") == 0
+    assert capsys.readouterr().out.endswith("unlinked: 1\n")
+    assert accounts() == {
+        "noa@example.com": (None, None, None, 1),
+        "dan@example.com": (ISSUER, "s2", None, 0),
+    }
+    assert rows() == [("noa@example.com", None, Role.MANAGE)]
+    assert run("unlink", "noa@example.com") == 1  # no account now
+    assert "nothing to unlink" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("portfolio")
+def test_unlink_clears_an_account_completed_while_it_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A row of the previous release gets the new columns when its person signs in."""
+    person("noa@example.com", google_sub="s1")
+
+    def sign_in_then_yes(_prompt: str) -> str:
+        db = open_database(get_settings())
+        with db.sessions.begin() as session:
+            access.sign_in_user(
+                session, issuer=GOOGLE_ISSUER, sub="s1", email="noa@example.com", name="Noa"
+            )
+        db.close()
+        assert accounts() == {"noa@example.com": (GOOGLE_ISSUER, "s1", "s1", 0)}
+        return "y"
+
+    monkeypatch.setattr("builtins.input", sign_in_then_yes)
+    assert run("unlink", "noa@example.com") == 0
+    assert accounts() == {"noa@example.com": (None, None, None, 1)}
+
+
+@pytest.mark.usefixtures("portfolio")
+def test_unlink_all_is_everyone_who_signed_in(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run("unlink", "--all", "--yes") == 0
+    assert "nothing to unlink" in capsys.readouterr().out
+    person("noa@example.com", google_sub="s1")  # added by the previous release
+    person("dan@example.com", oidc_issuer=ISSUER, oidc_sub="s2")
+    person("eli@example.com")  # added ahead: no account
+    assert run("unlink", "--all", "--yes") == 0
+    out = capsys.readouterr().out
+    assert f"noa@example.com ({GOOGLE_ISSUER})" in out and f"dan@example.com ({ISSUER})" in out
+    assert "eli@example.com" not in out and "unlinked: 2" in out
+    assert accounts() == {
+        "noa@example.com": (None, None, None, 1),
+        "dan@example.com": (None, None, None, 1),
+        "eli@example.com": (None, None, None, 0),
+    }
+
+
+@pytest.mark.usefixtures("portfolio")
+def test_unlink_refuses_the_local_user(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run("unlink", LOCAL_USER_EMAIL, "--yes") == 1
+    assert capsys.readouterr().out == (
+        f"{LOCAL_USER_EMAIL} is the built-in local user, which never signs in\n"
+    )
+    db = open_database(get_settings())
+    with db.sessions() as session, pytest.raises(access.LocalUserError):
+        access.unlink(session, access.local_user(session))
+    db.close()
+
+
+@pytest.mark.parametrize(
+    ("args", "says"),
+    [
+        (("unlink",), "say whom to unlink"),
+        (("unlink", "noa@example.com", "--all"), "say whom to unlink"),
+        (("unlink", "noa@example.com", "--portfolio", "Family"), "leave out"),
+        (("unlink", "--all", "--role", "view"), "leave out"),
+        (("remove", "noa@example.com", "--portfolio", "Family", "--all"), "only for"),
+        (("remove", "noa@example.com", "--portfolio", "Family", "--yes"), "only for"),
+        (("list",), "name the portfolio"),
+    ],
+)
+@pytest.mark.usefixtures("portfolio")
+def test_arguments_that_do_not_fit_change_nothing(
+    capsys: pytest.CaptureFixture[str], args: tuple[str, ...], says: str
+) -> None:
+    person("noa@example.com", oidc_issuer=ISSUER, oidc_sub="s1")
+    before = accounts()
+    assert run(*args) == 1
+    assert says in capsys.readouterr().out
+    assert accounts() == before

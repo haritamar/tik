@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from sqlalchemy import ColumnElement, delete, or_, select, update
 from sqlalchemy.orm import Session
 
+from tik import push
 from tik.config import GOOGLE_ISSUER
 from tik.db.enums import Role, SecurityKind
 from tik.db.models import (
@@ -213,7 +214,8 @@ def sign_in_user(
 
     Otherwise a row with that email and no account (added ahead by `tik members add`) is claimed:
     it gets this one. An account is never overwritten: an email row under another one, the same
-    person's at another provider included, is refused. Otherwise the user is created.
+    person's at another provider included, is refused until the operator unlinks it (`unlink`).
+    Otherwise the user is created.
     """
     email = email.strip().lower()
     user = _find_by_account(session, issuer=issuer, sub=sub)
@@ -240,7 +242,41 @@ def sign_in_user(
 
 
 class LocalUserError(Exception):
-    """The built-in local user is a manager of everything already: it is never a member."""
+    """The built-in local user is a manager of everything already: it is never a member, and
+    never has an account at a provider."""
+
+
+def linked_users(session: Session, email: str | None = None) -> list[User]:
+    """Those with an account at a sign-in provider, by email: everyone, or the one with this
+    stored email. Never the local user."""
+    query = select(User).where(
+        User.is_local.is_(False), User.oidc_sub.is_not(None) | User.google_sub.is_not(None)
+    )
+    if email is not None:
+        query = query.where(User.email == email.strip().lower())
+    return list(session.scalars(query.order_by(User.email)))
+
+
+def unlink(session: Session, user: User) -> None:
+    """Forget the user's account at the sign-in provider and end their sessions (and the
+    notifications on their devices), keeping the row, its memberships and everything else of
+    theirs. The next verified sign-in with the stored email claims the row (`sign_in_user`),
+    whoever that is, so only the operator does this (`tik members unlink`): never the app, nor a
+    sign-in by itself."""
+    if user.is_local:
+        raise LocalUserError
+    # Every column, whatever this session loaded: a sign-in may have filled one in meanwhile.
+    session.execute(
+        update(User)
+        .where(User.id == user.id)
+        .values(
+            oidc_issuer=None,
+            oidc_sub=None,
+            google_sub=None,
+            session_version=User.session_version + 1,
+        )
+    )
+    push.remove_devices_of(session, user.id)
 
 
 def add_member(session: Session, *, email: str, portfolio: Portfolio, role: Role) -> User:
