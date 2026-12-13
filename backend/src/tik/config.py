@@ -19,9 +19,9 @@ TIK_DB_READ_ONLY  "1" opens the database read-only (on Postgres, every transacti
 TIK_AUTO_REFRESH  "0" turns off the market data refresh at app start. Default: on.
 TIK_MODE        "local" (default: the app on one's own computer) or "server" (an app other people
                 can reach; the image sets it). Server mode refuses to start unless TIK_AUTH is
-                "google" and TIK_PUBLIC_URL is https. Local mode refuses to listen on an address
-                other computers can reach (TIK_ALLOW_NETWORK). Unset on Cloud Run (K_SERVICE set),
-                it is "server", so an older deployment keeps these checks.
+                "google" and TIK_PUBLIC_URL is https. In local mode `tik serve` refuses to listen
+                on an address other computers can reach (TIK_ALLOW_NETWORK). Unset on Cloud Run
+                (K_SERVICE set), it is "server", so an older deployment keeps these checks.
 TIK_AUTH        "local" (default: the built-in user, no sign-in) or "google" (sign-in required).
 Google sign-in (TIK_AUTH=google; all of these are required):
 TIK_OAUTH_CLIENT_ID, TIK_OAUTH_CLIENT_SECRET   the Google OAuth web client.
