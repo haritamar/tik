@@ -141,6 +141,13 @@ The classes of defect earlier reviews found here, roughly most common first:
   details belong in unit tests. Backend-only changes rely on the API tests
   (`backend/tests/api/`), which should drive the whole flow over HTTP, as a user would.
 
+**Demo data**
+- A new table, page or value pages branch on comes with demo data (`backend/src/tik/demo/`). A new
+  entry in the exemptions (`NO_DEMO_ROWS`, `NO_DEMO_VALUE` and `NOT_COVERED` in
+  `backend/tests/demo/test_coverage.py`) needs a reason that holds: "not yet" names an open issue.
+- The demo's browser test (`frontend/e2e/demo.spec.ts`) says what a new page or section shows in
+  the demo.
+
 **Tests**
 - Each fix has a test that fails without it.
 - No timing assumptions (sleeps racing threads): make concurrency tests deterministic.
