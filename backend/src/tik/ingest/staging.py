@@ -51,6 +51,7 @@ from tik.db.models import (
     Import,
     Portfolio,
     Security,
+    SecurityClaim,
     StagedTransaction,
     Transaction,
 )
@@ -1477,13 +1478,29 @@ class ImportService:
             out.append(Proposal(ClaimField.CURRENCY, ref.currency, contradicted))
         return out
 
+    def _claim(self, security: Security, p: Proposal) -> SecurityClaim | None:
+        """What an admin was asked, or answered, about the fact. A question about the duplicate's
+        currency counts too: the merge this import does first moves it to the security that stays,
+        and of a question both have, "keep" for either one stands (`_merge_claims`)."""
+        claim = claims.find(self.session, security.id, p.field, p.value)
+        if p.field is not ClaimField.CURRENCY or p.other is None:
+            return claim
+        moved = claims.find(self.session, p.other.id, p.field, p.value)
+        if claim is None or (
+            moved is not None
+            and claim.status is ClaimStatus.PENDING
+            and moved.status is ClaimStatus.KEPT
+        ):
+            return moved
+        return claim
+
     def _waits(self, security: Security, p: Proposal) -> bool:
         """Whether the fact is left to an admin: another portfolio holds a security it changes
         and whoever imports isn't one (a currency another report stated has two answers, and
         securities an account holds together can't be merged, so then even an admin is asked),
         or an admin was asked and something else is stored, or the currency stored is one that
         only a report with no rows left stated: the only holder has no such file to check."""
-        claim = claims.find(self.session, security.id, p.field, p.value)
+        claim = self._claim(security, p)
         if claim is not None and claim.status is not ClaimStatus.PENDING:
             return True
         conflict = self._conflicts(security, p)
@@ -1629,29 +1646,30 @@ class ImportService:
             "stored": security.currency,
             "reported": p.value,
         }
+        if p.field is ClaimField.CURRENCY and p.other is not None:
+            params["stored"] = p.other.currency  # a report stated it: the merge keeps it
         if self._waits(security, p):
             if p.field is ClaimField.CURRENCY and not ref.currency_stated:
                 return None
-            claim = claims.find(self.session, security.id, p.field, p.value)
+            claim = self._claim(security, p)
             if claim is None or claim.status is ClaimStatus.PENDING:
                 return claims.checked_note(security.name, security.id, p.field, p.value)
-            if p.field is not ClaimField.CURRENCY or security.currency is None:
+            if p.field is not ClaimField.CURRENCY or params["stored"] is None:
                 return None  # answered: nothing in this import depends on it
             return Note(
                 "currency_kept",
-                f"{security.name}: the report says {p.value}; keeping {security.currency}, as "
+                f"{security.name}: the report says {p.value}; keeping {params['stored']}, as "
                 "the administrator decided",
                 **params,
             )
         if self._conflicts(security, p):
-            stored = p.other.currency if p.other is not None else security.currency
             preview.conflicts.append(
                 Note(
                     "currency_conflict",
                     f"{security.name}: this report states {p.value}, an earlier one "
-                    f"{stored}. That can happen when it trades on two exchanges: "
+                    f"{params['stored']}. That can happen when it trades on two exchanges: "
                     "check which listing this report is for",
-                    **{**params, "stored": stored},
+                    **params,
                 )
             )
             return None
