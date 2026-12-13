@@ -484,6 +484,7 @@ class ImportService:
         self._importing: int | None = None  # the import of that preview
         # ISIN -> the currencies that preview's file names it in, without a TASE number
         self._named_in: dict[str, set[str | None]] = {}
+        self._holding: list[SecurityRef] = []  # what its holdings name
         # The committed files `_had_rows` read. Never cleared: files don't change.
         self._by_isin: dict[int, ParseResult | None] = {}
 
@@ -2536,7 +2537,7 @@ class ImportService:
                 if ref.key.isdigit()
                 else same_prices(found, ref.price_unit, ref.currency)
                 or claims.replaced_currency(self.session, found, ref.price_unit, ref.currency)
-                or self._stays(found, ref)
+                or (self._stays(found, ref) and not self._held_beside(found, ref))
             ):
                 found, other_listing = None, True
             elif found is not None and not ref.key.isdigit():
@@ -2546,6 +2547,20 @@ class ImportService:
         if found is None and not ref.key.isdigit() and (other_listing or not ref.isin):
             found = self._by_symbol(ref, other_listing)
         return found
+
+    def _held_beside(self, found: Security, ref: SecurityRef) -> bool:
+        """Whether the file being imported holds this and, in the stored currency, the security
+        itself: two listings on one day, of which a security has one row."""
+        if ref not in self._holding:
+            return False
+        return any(
+            r.isin == ref.isin
+            and not r.key.isdigit()
+            and r.currency != ref.currency
+            and same_prices(found, r.price_unit, r.currency)
+            and self._own_listing(found, r) is None
+            for r in self._holding
+        )
 
     def _own_listing(self, found: Security, ref: SecurityRef) -> Security | None:
         """The listing of its own that these reports were on before an admin accepted its currency
@@ -2660,6 +2675,7 @@ class ImportService:
         self._kept_on.clear()
         self._importing = imp.id
         self._named_in = {}
+        self._holding = [h.security for h in result.holdings]
         for ref in self._refs(result):
             if ref.isin and not ref.key.isdigit():
                 self._named_in.setdefault(ref.isin, set()).add(ref.currency)
@@ -2693,7 +2709,11 @@ class ImportService:
         before = were_on.get(current.id, set()) if current else set()
         if current and self._had_rows(current, before, security, ref, held_too=asked):
             return True
-        if not asked and security.currency in self._named_in.get(ref.isin or "", set()):
+        if (
+            not asked
+            and self.were_on is None  # (a rebuild knows where the rows were)
+            and security.currency in self._named_in.get(ref.isin or "", set())
+        ):
             return False  # the file has both listings
         own = self._listing_before(security, ref)
         if own is not None and claims.imports_on(self.session, own.id, self.portfolio_id):

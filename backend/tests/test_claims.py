@@ -2352,8 +2352,62 @@ def test_a_file_with_both_listings_keeps_them_apart_beside_a_dividend(
     rebuild_changes_nothing(desk)
 
 
+@pytest.mark.parametrize("answer", [None, False])
+def test_a_holdings_report_with_both_listings_is_saved_once_dollars_were_asked_about(
+    desk: Desk, answer: bool | None
+) -> None:
+    """One row a day each: the dollars beside shekels can't be on the same security."""
+    shared = shekels_beside_a_dividend(desk)
+    desk.load(desk.second, ABROAD, day=JULY)
+    assert desk.held(desk.second) == {shared}
+    if answer is not None:
+        settle(desk, "USD", accept=answer)
+    assert desk.load(desk.second, SHEKELS, ABROAD, day=LAST).conflicts == []
+    last = select(HoldingsSnapshot.security_id).where(HoldingsSnapshot.as_of == LAST)
+    assert len(set(desk.session.scalars(last))) == 2
+    rebuild_changes_nothing(desk)
+
+
+def test_a_question_by_another_portfolio_doesnt_stop_a_rebuild_of_both_listings(
+    desk: Desk,
+) -> None:
+    desk.load(desk.first, replace(BOTH, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True)
+    desk.load(desk.first, BOTH, admin=True)
+    desk.load(desk.second, SHEKELS, ABROAD, day=JULY)
+    both = desk.held(desk.second)
+    desk.load(third(desk), IN_DOLLARS)
+    assert len(both) == 2
+    rebuild_changes_nothing(desk)
+    assert desk.held(desk.second) == both
+
+
+def test_both_listings_stay_when_the_other_ones_currency_is_accepted(desk: Desk) -> None:
+    """The dollars are on their own listing already, so the shekels needn't leave."""
+    desk.load(desk.first, BOTH)
+    desk.load(desk.second, SHEKELS, ABROAD)
+    both = desk.held(desk.second)
+    desk.load(third(desk), IN_DOLLARS)
+    settle(desk, "USD")
+    rebuild_changes_nothing(desk)
+    desk.load(desk.second, SHEKELS, ABROAD, day=JULY)
+    assert len(both) == 2 and desk.held(desk.second) == both
+    rebuild_changes_nothing(desk)
+
+
+def test_a_rebuild_keeps_dividends_of_a_file_that_also_has_shekels(desk: Desk) -> None:
+    """A later file took over its dividend: the first one read again makes no listing for it."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True, account="88")
+    trades_of(desk, desk.second, (replace(SHEKELS, currency_stated=False), 2), (DIVIDEND, 5))
+    trades_of(desk, desk.second, (DIVIDEND, 5), (DIVIDEND, 9))
+    desk.load(desk.first, BY_ISIN, day=JULY, admin=True)
+    assert len({s for _, s in where(desk)}) == 1
+    rebuild_changes_nothing(desk)
+
+
 def test_another_holder_doesnt_move_the_reports_on_a_listing(desk: Desk) -> None:
-    """Where the portfolio's dollars go doesn't depend on who else holds the security."""
+    """Dollars on a listing of their own stay there whoever else holds the security."""
     desk.load(desk.second, replace(BOTH, **NO_CURRENCY))
     desk.load(desk.second, DIVIDEND, trades=True, account="88")
     desk.load(desk.second, BOTH, day=JULY)
