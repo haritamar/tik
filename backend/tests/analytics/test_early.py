@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
+from tik.access import securities_without_currency
 from tik.analytics.allocation import allocation
 from tik.analytics.early import (
     answer_split,
@@ -744,3 +745,16 @@ def test_an_opening_first_priced_after_t_keeps_the_statements_before_it(w: World
     assert history_notes(found) == []
     opening = w.market().quote(fund.id, START - timedelta(days=1))
     assert (opening.held, opening.day, opening.price) == ("first_price", d(20, 4), D(50))
+
+
+def test_a_currency_only_the_early_statements_lack_is_not_asked_about(w: World) -> None:
+    account, a, b = worked(w)
+    a.currency = b.currency = None  # `b` is only in a statement from before the transactions
+    w.session.flush()
+    assert securities_without_currency(w.session) == [a]
+    before = data(w, account)
+    assert flows(w, before)[0] == (d(1, 2), "opening", D(-1000))  # at its shekel value
+    # The report the positions rest on, or an account with no transactions: the answer is needed.
+    w.session.execute(delete(HoldingsSnapshot).where(HoldingsSnapshot.as_of == END))
+    w.session.flush()
+    assert securities_without_currency(w.session) == [a, b]

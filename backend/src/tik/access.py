@@ -36,6 +36,7 @@ from tik.db.models import (
     Transaction,
     User,
 )
+from tik.reconcile.early_reports import early_cuts, not_early
 
 
 class AmbiguousPortfolioError(LookupError):
@@ -145,18 +146,26 @@ def portfolio_security_ids(session: Session, portfolio_id: int) -> set[int]:
 def securities_without_currency(session: Session) -> list[Security]:
     """Securities of unknown currency in any portfolio's transactions or holdings reports. For
     admins only: a list that crosses portfolios (as `ingest.claims.open_claims` does), so a caller
-    shows what the security is and never whose (old#340). The demo's are never asked about."""
+    shows what the security is and never whose (old#340). The demo's are never asked about, nor one
+    that only statements from before an account's transactions have: they count at their own
+    values, so nothing needs the answer (as `health._currency_warnings` leaves it unsaid)."""
+    unknown = select(Security.id).where(
+        Security.currency.is_(None), Security.kind != SecurityKind.CASH
+    )
+    if session.scalar(unknown.limit(1)) is None:
+        return []  # nothing to look the accounts' early reports up for
     real = select(Account.id).where(Account.portfolio_id.not_in(demo_ids(session)))
     traded = select(Transaction.security_id).where(
         Transaction.security_id.is_not(None), Transaction.account_id.in_(real)
     )
-    held = select(HoldingsSnapshot.security_id).where(HoldingsSnapshot.account_id.in_(real))
+    held = select(HoldingsSnapshot.security_id).where(
+        HoldingsSnapshot.account_id.in_(real), not_early(early_cuts(session))
+    )
     return list(
         session.scalars(
             select(Security)
             .where(
-                Security.currency.is_(None),
-                Security.kind != SecurityKind.CASH,
+                Security.id.in_(unknown),
                 Security.id.in_(traded) | Security.id.in_(held),
             )
             .order_by(Security.id)
