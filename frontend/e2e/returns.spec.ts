@@ -148,3 +148,56 @@ for (const { path, chart } of [
       await expect(bars.first()).not.toBeInViewport();
     });
   });
+
+test.describe("The by-year chart's range on a desktop", () => {
+  test.describe.configure({ timeout: 120_000 });
+
+  test("dragging across the bars zooms to their years, and a preset survives a reload", async ({
+    page,
+  }) => {
+    const english = test.info().project.use.locale === "en-US";
+    await ownUser(page, english ? "en" : "he");
+    await page.addInitScript(() => {
+      window.localStorage.setItem("tik-portfolio", "demo");
+    });
+    (await withYears(page))(40);
+    const card = page.locator("[data-fb='annual-returns-chart']");
+    const bars = card.locator("button:has([data-bar])");
+    const reset = card.getByRole("button", { name: english ? "Reset zoom" : "איפוס הגדלה" });
+    await page.goto(`${origin(PORTS.demo)}/#/returns`);
+    await expect(bars).toHaveCount(40, { timeout: 60_000 });
+
+    const drag = async (from: number, to: number) => {
+      await bars.nth(to).scrollIntoViewIfNeeded();
+      const a = await bars.nth(from).boundingBox();
+      const b = await bars.nth(to).boundingBox();
+      if (!a || !b) throw new Error("a bar has no box");
+      const y = a.y + a.height / 2;
+      await page.mouse.move(a.x + a.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2, y, { steps: 8 });
+    };
+    await drag(30, 35);
+    await expect(card.getByTestId("zoom-shade")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(card.getByTestId("zoom-shade")).toBeHidden();
+    await page.mouse.up();
+    await expect(bars).toHaveCount(40);
+
+    await drag(30, 35);
+    await page.mouse.up();
+    await expect(bars).toHaveCount(6);
+    await expect(page).toHaveURL(/yearsFrom=\d{4}&yearsTo=\d{4}/);
+    await expect(reset).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(bars).toHaveCount(40);
+    await expect(reset).toBeHidden();
+
+    await card.getByRole("button", { name: english ? "5Y" : "5 שנים" }).click();
+    await expect(bars).toHaveCount(5);
+    await expect(card.locator("[data-axis=label]")).toHaveCount(5);
+    await page.reload();
+    await expect(bars).toHaveCount(5, { timeout: 60_000 });
+    await expect(page).toHaveURL(/years=5y/);
+  });
+});

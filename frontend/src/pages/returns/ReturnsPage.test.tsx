@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { yearsBefore } from "../../analytics/dates";
 import { setCurrentPortfolio } from "../../api/client";
@@ -251,6 +251,111 @@ describe("Returns", () => {
     fireEvent.click(within(growth).getByRole("button", { name: "מותאם" }));
     expect(await within(growth).findByLabelText("מתאריך")).toBeInTheDocument();
     expect(within(growth).getByRole("button", { name: "איפוס הגדלה" })).toBeInTheDocument();
+  });
+
+  describe("the years of the by-year chart", () => {
+    const longReturns = (years: number) => ({
+      ...RETURNS,
+      rows: Array.from({ length: years }, (_, i) => {
+        const year = String(2027 - years + i);
+        return year === "2026"
+          ? period({ start: "2026-01-01", end: "2026-11-15", partial: true })
+          : period({ start: `${year}-01-01`, end: `${year}-12-31` });
+      }),
+    });
+
+    async function chart(years: number, language = "he") {
+      window.localStorage.setItem("tik-language", language);
+      fakeApi(portfolioRoutes({ "/api/analytics/returns": longReturns(years) }));
+      renderWithProviders(<ReturnsPage />);
+      return screen.findByRole("region", {
+        name: language === "he" ? "תשואה לפי שנה" : "Return by year",
+      });
+    }
+    const shown = (card: HTMLElement) =>
+      [...card.querySelectorAll("button:has([data-bar])")].map((b) =>
+        (b.getAttribute("aria-label") ?? "").slice(0, 4),
+      );
+    const params = () => Object.fromEntries(new URLSearchParams(window.location.search));
+    const drag = (card: HTMLElement, from: number, to: number) => {
+      const row = card.querySelector("button:has([data-bar])")?.parentElement as HTMLElement;
+      const mouse = { pointerType: "mouse", button: 0, buttons: 1 };
+      fireEvent.pointerDown(row, { ...mouse, clientX: from });
+      fireEvent.pointerMove(row, { ...mouse, clientX: to });
+      fireEvent.pointerUp(row, { ...mouse, clientX: to });
+    };
+
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 318, 280),
+      );
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      window.localStorage.clear();
+    });
+
+    it("shows the last years a preset names, in its own URL param", async () => {
+      visit("?period=3y");
+      const card = await chart(17);
+      const range = within(card).getByRole("group", { name: "שנים מוצגות" });
+      expect(within(range).getByRole("button", { name: "הכול" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(within(range).queryByRole("button", { name: "מותאם" })).not.toBeInTheDocument();
+      expect(shown(card)).toHaveLength(17);
+      fireEvent.click(within(range).getByRole("button", { name: "5 שנים" }));
+      expect(shown(card)).toEqual(["2022", "2023", "2024", "2025", "2026"]);
+      expect(params()).toEqual({ period: "3y", years: "5y" });
+      // Whole labels again, and the control stays to go back.
+      expect(card.querySelectorAll("[data-axis=label]")).toHaveLength(5);
+      expect(within(card).getByText("2026 עד היום")).toBeInTheDocument();
+      fireEvent.click(within(range).getByRole("button", { name: "שנה" }));
+      expect(shown(card)).toEqual(["2026"]);
+      fireEvent.click(within(range).getByRole("button", { name: "הכול" }));
+      expect(shown(card)).toHaveLength(17);
+    });
+
+    it("zooms to dragged years, and resets to the preset by the button and by Escape", async () => {
+      visit("?years=all");
+      const card = await chart(17, "en");
+      expect(within(card).getByText(/^Drag across the chart/)).toBeInTheDocument();
+      drag(card, 5, 60);
+      expect(shown(card)).toEqual(["2010", "2011", "2012", "2013"]);
+      expect(params()).toEqual({ years: "all", yearsFrom: "2010", yearsTo: "2013" });
+      const range = within(card).getByRole("group", { name: "Years shown" });
+      expect(range.querySelector("[aria-pressed=true]")).toBeNull();
+      fireEvent.click(within(card).getByRole("button", { name: "Reset zoom" }));
+      expect(shown(card)).toHaveLength(17);
+      expect(params()).toEqual({ years: "all" });
+
+      drag(card, 5, 60);
+      expect(card).toHaveFocus();
+      fireEvent.keyDown(card, { key: "Escape" });
+      expect(params()).toEqual({ years: "all" });
+      expect(within(card).queryByRole("button", { name: "Reset zoom" })).not.toBeInTheDocument();
+    });
+
+    it("takes the years from the link, and a preset replaces them", async () => {
+      visit("?years=5y&yearsFrom=2012&yearsTo=2014");
+      const card = await chart(17);
+      expect(shown(card)).toEqual(["2012", "2013", "2014"]);
+      fireEvent.click(within(card).getByRole("button", { name: "3 שנים" }));
+      expect(shown(card)).toEqual(["2024", "2025", "2026"]);
+      expect(params()).toEqual({ years: "3y" });
+    });
+
+    it("has no range with few years, and shows them all whatever the link says", async () => {
+      visit("?years=1y&yearsFrom=2025&yearsTo=2025");
+      const card = await chart(3);
+      expect(shown(card)).toEqual(["2024", "2025", "2026"]);
+      expect(within(card).queryByRole("group")).not.toBeInTheDocument();
+      expect(within(card).queryByRole("button", { name: "איפוס הגדלה" })).not.toBeInTheDocument();
+      drag(card, 5, 300);
+      expect(shown(card)).toHaveLength(3);
+    });
   });
 
   it("picks the period the whole-period figures run from, in the query, the URL and the label", async () => {

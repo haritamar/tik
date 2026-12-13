@@ -1100,6 +1100,8 @@
     "heldCaveat": "† Includes an account computed to an earlier date",
     "byYear": "Return by year",
     "byYearReal": "Real return by year",
+    "years": "Years shown",
+    "yearsDragHint": "Drag across the chart to zoom in; on a touch screen use the buttons above it.",
     "inflation": "Inflation",
     "inflationDeducted": "Inflation (deducted)",
     "inflationNote": "Inflation {{rate}}",

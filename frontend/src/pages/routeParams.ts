@@ -10,7 +10,10 @@ export const GROWTH_KEYS = { range: "growth", from: "growthFrom", to: "growthTo"
 /** The period the Returns figures run from (`period=3y`, or `period=3y&periodFrom=…`). */
 export const PERIOD_KEYS = { range: "period", from: "periodFrom", to: "periodTo" };
 
-/** What Returns keeps: its scope, the security whose details are open, the growth range. */
+/** The years the by-year chart shows (`years=5y`, and `yearsFrom=2015&yearsTo=2019` once zoomed). */
+export const YEARS_KEYS = { range: "years", from: "yearsFrom", to: "yearsTo" };
+
+/** What Returns keeps: its scope, the security whose details are open, the charts' ranges. */
 export const RETURNS_PARAMS = [
   "scope",
   "account",
@@ -22,6 +25,9 @@ export const RETURNS_PARAMS = [
   GROWTH_KEYS.range,
   GROWTH_KEYS.from,
   GROWTH_KEYS.to,
+  YEARS_KEYS.range,
+  YEARS_KEYS.from,
+  YEARS_KEYS.to,
 ];
 
 /** What Costs keeps: whether past holdings are listed. */

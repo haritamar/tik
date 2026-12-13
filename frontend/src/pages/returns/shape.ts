@@ -31,6 +31,31 @@ export function yearsIn(rows: readonly PeriodOut[]): number[] {
   return [...new Set(rows.map(yearOf))].sort((a, b) => a - b);
 }
 
+/** A range of calendar years, both ends in it. */
+export interface YearSpan {
+  from: number;
+  to: number;
+}
+
+/** The years two URL values name; null unless both are years, in order, and cover one of `years`. */
+export function spanFromParams(
+  from: string | null,
+  to: string | null,
+  years: readonly number[],
+): YearSpan | null {
+  if (!/^\d{4}$/.test(from ?? "") || !/^\d{4}$/.test(to ?? "")) return null;
+  const span = { from: Number(from), to: Number(to) };
+  return years.some((y) => y >= span.from && y <= span.to) ? span : null;
+}
+
+/** The last `count` calendar years up to the latest of `years` (a year to date counts as one);
+ * null for all of them. */
+export function lastYears(years: readonly number[], count: number | null): YearSpan | null {
+  if (count === null || years.length === 0) return null;
+  const to = Math.max(...years);
+  return { from: to - count + 1, to };
+}
+
 export interface AccountReturns {
   accountId: number;
   whole: PeriodOut | undefined;

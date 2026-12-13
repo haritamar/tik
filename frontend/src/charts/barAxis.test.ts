@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type AxisYear, barAxis, everyNth } from "./barAxis";
+import { type AxisYear, type BarAxis, barAxis, everyNth, groupAt, groupPitch } from "./barAxis";
 
 // Half the font size a character: "2019" is 28px, "'19" 21px, "Inflation" (the note) 54px.
 const textWidth = (text: string, size: number) => text.length * size * 0.5;
@@ -115,5 +115,31 @@ describe("barAxis", () => {
           widest + 4,
         );
       }
+  });
+});
+
+describe("groupAt", () => {
+  const axis: BarAxis = { dense: true, labels: [], notes: false, gap: 10, scroll: null };
+
+  it("finds the group under a position, with half of each gap", () => {
+    // Four groups of 40px, 50px apart, in 190px.
+    expect(groupPitch(190, 4, axis)).toBe(50);
+    expect([0, 44, 46, 94, 96, 189].map((x) => groupAt(x, 190, 4, axis))).toEqual([
+      0, 0, 1, 1, 2, 3,
+    ]);
+    expect(groupAt(-20, 190, 4, axis)).toBe(0);
+    expect(groupAt(400, 190, 4, axis)).toBe(3);
+  });
+
+  it("counts a scrolling row from its edge", () => {
+    const scrolling = { ...axis, gap: 2, scroll: { slot: 15, edge: 12 } };
+    expect(groupPitch(318, 40, scrolling)).toBe(17);
+    expect(groupAt(0, 318, 40, scrolling)).toBe(0);
+    expect(groupAt(12 + 17 * 30 + 7, 318, 40, scrolling)).toBe(30);
+  });
+
+  it("finds nothing with no groups or no width", () => {
+    expect(groupAt(5, 100, 0, axis)).toBeNull();
+    expect(groupAt(5, 0, 3, axis)).toBeNull();
   });
 });

@@ -1,12 +1,11 @@
-import { type KeyboardEvent, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useId, useState } from "react";
 
 import { token } from "../theme/theme";
 import { ChartTooltip, type SwatchKind, type TooltipRow } from "./ChartTooltip";
 import { linear, niceDomain } from "./scale";
+import { useDragRange } from "./useDragRange";
 
 const WIDTH = 800;
-/** Pixels a pointer must travel before a press becomes a drag. */
-const DRAG_SLOP = 5;
 
 export interface TimeSeriesDef {
   key: string;
@@ -99,9 +98,15 @@ export function TimeChart({
   onResetZoom?: (() => void) | undefined;
 }) {
   const [active, setActive] = useState<number | null>(null);
-  // A drag in progress: where it began (as an index and a screen position) and where it is.
-  const drag = useRef<{ from: number; x: number; moved: boolean } | null>(null);
-  const [shade, setShade] = useState<{ from: number; to: number } | null>(null);
+  const drag = useDragRange(
+    onZoom &&
+      ((from, to) => {
+        const a = points[from];
+        const b = points[to];
+        if (a && b) onZoom(a.key, b.key);
+      }),
+  );
+  const { shade } = drag;
   const tooltipId = useId();
   const n = points.length;
   const areas = stackAreas(series, points, stacked);
@@ -179,28 +184,10 @@ export function TimeChart({
     if (next === undefined) return;
     if (e.key === "Escape") {
       setActive(null);
-      // Cancelling a drag is this Escape's whole job; otherwise it goes on (to reset a zoom).
-      if (drag.current) {
-        drag.current = null;
-        setShade(null);
-        e.preventDefault();
-      }
       return;
     }
     e.preventDefault();
     setActive(next);
-  };
-
-  const endDrag = (e: { currentTarget: Element; clientX: number }, commit: boolean) => {
-    const d = drag.current;
-    drag.current = null;
-    setShade(null);
-    const at = indexAt(e.currentTarget, e.clientX, n);
-    if (!commit || !d?.moved || at === null || at === d.from) return;
-    const [lo, hi] = d.from < at ? [d.from, at] : [at, d.from];
-    const a = points[lo];
-    const b = points[hi];
-    if (a && b) onZoom?.(a.key, b.key);
   };
 
   const mid = Math.floor((n - 1) / 2);
@@ -352,40 +339,19 @@ export function TimeChart({
           onPointerMove={(e) => {
             const at = indexAt(e.currentTarget, e.clientX, n);
             setActive(at);
-            const d = drag.current;
-            if (!d || at === null) return;
-            // The button was let go somewhere we didn't hear (alt-tab, a lost capture).
-            if (e.buttons === 0) {
-              drag.current = null;
-              setShade(null);
-              return;
-            }
-            // A few pixels of wobble is still a click.
-            if (!d.moved && Math.abs(e.clientX - d.x) < DRAG_SLOP) return;
-            d.moved = true;
-            setShade({ from: d.from, to: at });
+            drag.move(e, at);
           }}
           onPointerDown={(e) => {
             const at = indexAt(e.currentTarget, e.clientX, n);
             setActive(at);
             // Touch keeps scrolling and the tooltip: touch users pick a range with Custom.
-            if (!onZoom || e.pointerType === "touch" || e.button !== 0 || at === null) return;
-            drag.current = { from: at, x: e.clientX, moved: false };
-            try {
-              e.currentTarget.setPointerCapture(e.pointerId);
-            } catch {
-              // Not every environment can capture; the drag still ends on pointer up.
-            }
+            drag.press(e, at);
           }}
           onPointerUp={(e) => {
-            endDrag(e, true);
+            drag.release(indexAt(e.currentTarget, e.clientX, n));
           }}
-          onPointerCancel={(e) => {
-            endDrag(e, false);
-          }}
-          onLostPointerCapture={(e) => {
-            endDrag(e, false);
-          }}
+          onPointerCancel={drag.cancel}
+          onLostPointerCapture={drag.cancel}
           onDoubleClick={() => {
             onResetZoom?.();
           }}
