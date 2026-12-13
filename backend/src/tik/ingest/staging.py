@@ -23,6 +23,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from tik.access import demo_ids, lock_portfolio
@@ -133,11 +134,11 @@ class ReplacedError(ImportError_):
 
 
 class SecurityTwiceError(ImportError_):
-    """A holdings report has two rows of one security: `note` says which."""
+    """A holdings report has two rows of one security."""
 
-    def __init__(self, note: Note) -> None:
-        super().__init__(note)
-        self.note = note
+    def __init__(self, name: str, security_id: int) -> None:
+        super().__init__(_twice_note(name, security_id))
+        self.name, self.security_id = name, security_id
 
 
 class PreviewChangedError(ImportError_):
@@ -1728,23 +1729,34 @@ class ImportService:
         d = preview.diff
         written = [*d.changed, *d.refreshed, *d.unchanged] if d else []
         held, backed = dict(self._held), dict(self._backed)
-        holders = self.holders and {k: set(v) for k, v in self.holders.items()}
+        holders = {k: set(v) for k, v in (self.holders or {}).items()}
+        twice = None
         trial = self.session.begin_nested()
         try:  # as `_commit` does
+            self._lock_changed(imp)  # in its order, so two imports never wait for each other
             claims.forget_import(self.session, imp.id)
             self._settle_currencies(result, imp.id)
             for new in [*(n for _, n in written), *(d.added if d else [])]:
                 self._security_id(new.item.security, imp.id)
             self._write_snapshot(imp, result)
         except SecurityTwiceError as e:
-            return [e.note]
-        except ImportError_:  # something else stops it, which saving says as before
-            return []
+            twice = e
+        except (ImportError_, DBAPIError):
+            # Something else stops it, or another import is adding the same security right now:
+            # not known here, and saving checks again.
+            pass
         finally:
             trial.rollback()
             self.session.expire_all()  # also what the trial's bulk updates changed
-            self._held, self._backed, self.holders = held, backed, holders
-        return []
+            self._held, self._backed = held, backed
+            if self.holders is not None:  # a rebuild's portfolios share it
+                self.holders.clear()
+                self.holders.update(holders)
+        if twice is None:
+            return []
+        # A security only the trial stored is gone: its id is nobody's, or soon another's.
+        stored = self.session.get(Security, twice.security_id)
+        return [_twice_note(twice.name, stored.id if stored else None)]
 
     def _share_a_name(self, refs: list[SecurityRef]) -> bool:
         """Whether two of them, not both by TASE number, could name one security: by the same
@@ -2208,7 +2220,7 @@ class ImportService:
                 )
             ):
                 security = self.session.get_one(Security, security_id)
-                raise SecurityTwiceError(_twice_note(security.name, security_id))
+                raise SecurityTwiceError(security.name, security_id)
             self.session.add(
                 HoldingsSnapshot(
                     account_id=imp.account_id,
