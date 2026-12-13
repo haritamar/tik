@@ -1,4 +1,4 @@
-import { Anchor, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Box, Group, Stack, Text, TextInput } from "@mantine/core";
 import type { TFunction } from "i18next";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,8 +13,8 @@ import { useSettled } from "../../lib/useSettled";
 import { token } from "../../theme/theme";
 import { Card, CardSkeleton, CardTitle, EmptyState, ErrorState } from "../common";
 import { usePortfolioScope } from "../dataPage/dataApi";
-import { NoteText } from "../dataPage/Notice";
 import { ActionButton, Note } from "../dataPage/ui";
+import { Problems } from "../Problems";
 import { measure } from "./shape";
 import { type Tag, useTagEdits, useTags } from "./tagsApi";
 import { tagError } from "./TagsSection";
@@ -153,21 +153,9 @@ export function TagTable({
     const rows = returns.data.tags ?? [];
     const problems = returns.data.problems;
     const notes = (
-      <Stack gap={6} px={20}>
-        {problems.length > 0 && (
-          <Text fz={14} c={token("warn")}>
-            {t("analytics.problems", { count: problems.length })}{" "}
-            <Anchor href="#/data" c={token("link")} fz={14} fw={600}>
-              {t("analytics.toData")}
-            </Anchor>
-          </Text>
-        )}
-        {problems.map((p) => (
-          <Text key={`${p.code}:${JSON.stringify(p.params)}`} fz={13} c={token("muted")}>
-            <NoteText note={p} />
-          </Text>
-        ))}
-      </Stack>
+      <Box px={20}>
+        <Problems problems={problems} />
+      </Box>
     );
     body =
       rows.length > 0 ? (

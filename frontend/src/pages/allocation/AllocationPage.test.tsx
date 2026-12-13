@@ -494,6 +494,51 @@ describe("Allocation", () => {
     expect(within(table).getAllByRole("listitem")).toHaveLength(3);
   });
 
+  const CUT = {
+    code: "no_price",
+    params: { account: "Broker A", security_id: 12, security_name: "Fund Z" },
+    text: "English",
+  };
+  const INCOMPLETE = {
+    code: "account_incomplete",
+    params: { account: "Pension B" },
+    text: "English",
+  };
+
+  it("names why every account is left out when nothing can be shown", async () => {
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/allocation": {
+          ...ALLOCATION,
+          holdings: [],
+          left_out: [1, 2],
+          problems: [CUT, INCOMPLETE],
+        },
+      }),
+    );
+    renderWithProviders(<AllocationPage />);
+    const empty = (await screen.findByText(/שני חשבונות לא נכללים/)).closest("[data-fb='empty']");
+    expect(empty).toHaveTextContent(/Broker A: .*Fund Z/);
+    expect(empty).toHaveTextContent(/Pension B/);
+  });
+
+  it("counts the missing figures when nothing is held and no account is left out", async () => {
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/allocation": {
+          ...ALLOCATION,
+          holdings: [],
+          left_out: [],
+          problems: [CUT, CUT],
+        },
+      }),
+    );
+    renderWithProviders(<AllocationPage />);
+    const empty = (await screen.findByText(/נתון אחד לא חושב/)).closest("[data-fb='empty']");
+    expect(empty).toHaveTextContent(/Broker A: .*Fund Z/);
+    expect(screen.queryByText(/עוד אין אחזקות/)).not.toBeInTheDocument();
+  });
+
   it("says what to do with no holdings, names problems, and retries", async () => {
     fakeApi(
       portfolioRoutes({
@@ -503,9 +548,22 @@ describe("Allocation", () => {
     const view = renderWithProviders(<AllocationPage />);
     expect(await screen.findByText(/עוד אין אחזקות/)).toBeInTheDocument();
     view.unmount();
-    fakeApi(portfolioRoutes({ "/api/analytics/allocation": { ...ALLOCATION, problems: ["x"] } }));
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/allocation": { ...ALLOCATION, problems: [CUT, CUT, INCOMPLETE] },
+      }),
+    );
     const again = renderWithProviders(<AllocationPage />);
-    expect(await screen.findByText(/נתון אחד לא חושב/)).toBeInTheDocument();
+    const count = await screen.findByText(/שני נתונים לא חושבו/);
+    expect(within(count).getByRole("link", { name: "לדף הנתונים" })).toHaveAttribute(
+      "href",
+      "#/data",
+    );
+    const named = document.querySelector("[data-fb='problems']");
+    expect(named).toHaveTextContent(/Broker A: .*Fund Z/);
+    expect(named).toHaveTextContent(/Pension B/);
+    expect(named).not.toHaveTextContent("English");
+    expect(screen.getAllByRole("button", { name: "Fund Z" })).toHaveLength(1);
     again.unmount();
     fakeApi(portfolioRoutes({ "/api/analytics/allocation": () => failure() }));
     renderWithProviders(<AllocationPage />);

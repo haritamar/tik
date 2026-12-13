@@ -1,4 +1,4 @@
-import { Anchor, Group, NativeSelect, Stack, Text } from "@mantine/core";
+import { Group, NativeSelect, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,11 +31,12 @@ import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { PHONE_QUERY } from "../../shell/nav";
 import { token } from "../../theme/theme";
 import { Card, CardSkeleton, CardTitle, EmptyState, ErrorState, Segmented } from "../common";
-import { distinctNotes, NoteText } from "../dataPage/Notice";
+import { NoteText } from "../dataPage/Notice";
 import { GroupHelp } from "../GroupHelp";
 import { WealthCard } from "../home/WealthCard";
 import { InfoButton } from "../InfoButton";
 import { PageTitle, PortfolioGate } from "../Page";
+import { Problems } from "../Problems";
 import {
   asChoice,
   effectiveChoice,
@@ -301,7 +302,7 @@ function Caveats({
   // An account valued only to a day before the period's start: a caveat on the period's figures,
   // not data missing.
   const periodNotes = returns.problems.filter((p) => p.code === "valued_before_period");
-  const problems = distinctNotes(returns.problems.filter((p) => p.code !== "valued_before_period"));
+  const problems = returns.problems.filter((p) => p.code !== "valued_before_period");
   if (
     returns.problems.length === 0 &&
     returns.approximate.length === 0 &&
@@ -327,19 +328,7 @@ function Caveats({
           <NoteText note={p} />
         </Text>
       ))}
-      {problems.length > 0 && (
-        <Text fz={14} c={token("warn")}>
-          {t("analytics.problems", { count: problems.length })}{" "}
-          <Anchor href="#/data" c={token("link")} fz={14} fw={600}>
-            {t("analytics.toData")}
-          </Anchor>
-        </Text>
-      )}
-      {problems.map((p) => (
-        <Text key={`${p.code}:${JSON.stringify(p.params)}`} fz={13} c={token("muted")}>
-          <NoteText note={p} />
-        </Text>
-      ))}
+      <Problems problems={problems} />
       <ValueNotice entries={returns.approximate} outdated={returns.outdated} accounts={accounts} />
       {returns.approximate.length > 0 && <Approximate entries={returns.approximate} />}
     </Stack>
