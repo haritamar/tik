@@ -195,10 +195,6 @@ def record(
         session.flush()
     if claim.status is ClaimStatus.PENDING and field is ClaimField.CURRENCY:
         claim.price_unit = price_unit
-    _add_source(session, claim, import_id)
-
-
-def _add_source(session: Session, claim: SecurityClaim, import_id: int) -> None:
     if not says(session, claim, import_id):
         session.add(SecurityClaimSource(claim_id=claim.id, import_id=import_id))
         session.flush()
@@ -206,15 +202,6 @@ def _add_source(session: Session, claim: SecurityClaim, import_id: int) -> None:
 
 def says(session: Session, claim: SecurityClaim, import_id: int) -> bool:
     return session.get(SecurityClaimSource, (claim.id, import_id)) is not None
-
-
-def say_again(
-    session: Session, security_id: int, field: ClaimField, value: str, import_id: int
-) -> None:
-    """An import's report says what another one was asked about, if any was: asks nothing new."""
-    claim = find(session, security_id, field, value)
-    if claim is not None:
-        _add_source(session, claim, import_id)
 
 
 def imports_on(session: Session, security_id: int, portfolio_id: int) -> list[Import]:
@@ -230,6 +217,18 @@ def imports_on(session: Session, security_id: int, portfolio_id: int) -> list[Im
             .order_by(Import.id.desc())
         )
     )
+
+
+def securities_of(session: Session, import_id: int) -> set[int]:
+    """The securities an import has rows of."""
+    return {
+        security_id
+        for model in (Transaction, HoldingsSnapshot)
+        for security_id in session.scalars(
+            select(model.security_id).where(model.import_id == import_id).distinct()
+        )
+        if security_id is not None
+    }
 
 
 def forget_import(session: Session, import_id: int) -> None:

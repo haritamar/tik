@@ -448,11 +448,13 @@ class ImportService:
         *,
         admin: bool = False,
         holders: dict[int, set[int]] | None = None,
+        were_on: dict[int, set[int]] | None = None,
     ):
         """`today`: the upload day of the files it suggests a period for, instead of each one's
         own (tests). `admin`: whoever imports may change shared facts of a security for
         everyone, and the preview says what committing changes. `holders` (a rebuild's, which
-        deletes every row first): the portfolios that held each security before."""
+        deletes every row first): the portfolios that held each security before; `were_on`: the
+        securities each import had rows of."""
         self.session = session
         self.settings = settings
         self.portfolio_id = portfolio_id
@@ -460,6 +462,7 @@ class ImportService:
         self.today = today
         self.admin = admin
         self.holders = holders
+        self.were_on = were_on
         self._held: dict[int, bool] = {}  # whether others hold a security, per preview
         self._backed: dict[int, bool] = {}  # whether a report states its currency, per preview
         self._said: dict[int, list[SecurityRef] | None] = {}  # what live files say, per preview
@@ -469,7 +472,7 @@ class ImportService:
         self._staying: dict[tuple[str, str | None], bool] = {}
         self._importing: int | None = None  # the import of that preview
         # What committed files name by ISIN alone. Never cleared: files don't change.
-        self._by_isin: dict[int, set[tuple[str | None, str | None]] | None] = {}
+        self._by_isin: dict[int, list[SecurityRef] | None] = {}
 
     # --- helpers -------------------------------------------------------------------------------
 
@@ -2487,47 +2490,63 @@ class ImportService:
 
     def _stays(self, security: Security, ref: SecurityRef) -> bool:
         """Whether a report that names the security by its ISIN is about this one although
-        another currency is stored: an admin was asked about the report's, or kept it out, and
-        this import (read again by a rebuild) or an earlier one of the portfolio is on the
-        security in that currency (#161). Not one that names it by its TASE number: a bank's
-        rows say nothing about where a broker's shares abroad are."""
+        another currency is stored (an admin accepted another report's, and this one's waits or
+        was kept out, #161): this import was on it before a rebuild, or an earlier report of the
+        portfolio that names it so, in that currency, is. Not one that names it by its TASE
+        number: a bank's rows say nothing about where a broker's shares abroad are."""
         key = (ref.isin or "", ref.currency)
         if key not in self._staying:
             self._staying[key] = self._is_on(security, ref)
         return self._staying[key]
 
     def _is_on(self, security: Security, ref: SecurityRef) -> bool:
-        claim = (
-            claims.find(self.session, security.id, ClaimField.CURRENCY, ref.currency)
-            if ref.currency
-            else None
-        )
-        if claim is None:
+        if not ref.currency:
             return False
-        if self._importing is not None and claims.says(self.session, claim, self._importing):
+        before = (self.were_on or {}).get(self._importing or 0, set())
+        if security.id in before and not self._on_its_own(ref, before):
             return True
         own = self._listing_before(security, ref)
         if own is not None and claims.imports_on(self.session, own.id, self.portfolio_id):
             return False  # the portfolio has both: as it was
-        return any(
-            claims.says(self.session, claim, imp.id) and self._names_by_isin(imp, ref)
-            for imp in claims.imports_on(self.session, security.id, self.portfolio_id)
-        )
+        earlier = claims.imports_on(self.session, security.id, self.portfolio_id)
+        if self.were_on and not before:
+            # A rebuild reads a replaced report again: it goes where those that replaced it were.
+            on = [i for i, securities in self.were_on.items() if security.id in securities]
+            earlier += self.session.scalars(
+                select(Import).where(Import.id.in_(on), Import.portfolio_id == self.portfolio_id)
+            )
+        # (its own rows, as they are written, aren't an earlier report's)
+        earlier = [imp for imp in earlier if imp.id != self._importing]
+        return any(self._names_by_isin(imp, security, ref) for imp in earlier)
 
-    def _names_by_isin(self, imp: Import, ref: SecurityRef) -> bool:
-        """Whether a committed file has this ISIN and currency without a TASE number. One that
-        can't be read counts: its rows are on the security, in that currency."""
+    def _names_by_isin(self, imp: Import, security: Security, ref: SecurityRef) -> bool:
+        """Whether another file of the same broker has this ISIN and currency without a TASE
+        number. One that can't be read: whether it was recorded as stating the currency."""
+        current = self.session.get(Import, self._importing) if self._importing else None
+        if current is not None and imp.institution is not current.institution:
+            return False  # (a broker names its securities one way: no need to read it)
         if imp.id not in self._by_isin:
             try:
                 refs = self._refs(self._parse(imp))
             except Exception:  # missing, or no parser reads it any more
                 self._by_isin[imp.id] = None
             else:
-                self._by_isin[imp.id] = {
-                    (r.isin, r.currency) for r in refs if r.isin and not r.key.isdigit()
-                }
+                self._by_isin[imp.id] = [r for r in refs if r.isin and not r.key.isdigit()]
         named = self._by_isin[imp.id]
-        return named is None or (ref.isin, ref.currency) in named
+        if named is None:
+            claim = claims.find(self.session, security.id, ClaimField.CURRENCY, ref.currency or "")
+            return claim is not None and claims.says(self.session, claim, imp.id)
+        on = claims.securities_of(self.session, imp.id) or (self.were_on or {}).get(imp.id, set())
+        return any(
+            (r.isin, r.currency) == (ref.isin, ref.currency) and not self._on_its_own(r, on)
+            for r in named
+        )
+
+    def _on_its_own(self, ref: SecurityRef, securities: set[int]) -> bool:
+        """Whether a file with rows on these securities has this reference's on a listing without
+        the ISIN: one file may have two listings of it."""
+        own = self._by_symbol(ref, True)
+        return own is not None and own.id in securities
 
     def _by_symbol(self, ref: SecurityRef, other_listing: bool) -> Security | None:
         """Among securities with neither a TASE number nor an ISIN: the same symbol and a
@@ -2605,6 +2624,10 @@ class ImportService:
                 self._backed[security.id] = self._backed.pop(old)
             if self.holders is not None:
                 self.holders.setdefault(security.id, set()).update(self.holders.pop(old, set()))
+            for on in (self.were_on or {}).values():
+                if old in on:
+                    on.remove(old)
+                    on.add(security.id)
         security.isin = p.value
 
     def _security_id(self, ref: SecurityRef | None, import_id: int | None = None) -> int | None:
@@ -2643,11 +2666,6 @@ class ImportService:
                 self.session, security, ref.isin, ref.price_unit, ref.currency
             ):
                 claim.final = True
-            if import_id and ref.currency_stated and ref.currency:
-                # Said also where tik agrees now: should the currency change, `_stays` knows it.
-                claims.say_again(
-                    self.session, security.id, ClaimField.CURRENCY, ref.currency, import_id
-                )
         self._take_facts(security, ref, import_id)  # fill what earlier reports didn't say
         if ref.currency_stated and ref.currency == security.currency:
             # unless the preview decided: another row of this file may state another currency

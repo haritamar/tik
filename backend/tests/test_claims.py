@@ -1908,7 +1908,9 @@ def test_a_report_saved_while_tik_agreed_stays_when_the_answer_is_taken_back(des
     desk.session.commit()
     desk.load(desk.first, BY_ISIN, day=JULY)
     settle(desk, "ILS")
-    rebuild_changes_nothing(desk)
+    before = where(desk)
+    rebuild(desk.session, desk.settings)  # (which asks about the dollars again)
+    assert where(desk) == before
     desk.load(desk.second, ABROAD, day=JULY)
     assert len(desk.held(desk.second) | desk.held(desk.first)) == 1
 
@@ -1916,7 +1918,7 @@ def test_a_report_saved_while_tik_agreed_stays_when_the_answer_is_taken_back(des
 @pytest.mark.parametrize("kept", [False, True])
 def test_a_banks_dollars_by_number_dont_move_the_listing_abroad(desk: Desk, kept: bool) -> None:
     """The portfolio's bank states dollars for the number in shekels, and its broker's dollar
-    shares by ISIN are another listing, before and after."""
+    shares by ISIN are another listing, before and after, also when a file of the bank is gone."""
     desk.load(desk.first, BOTH)
     desk.load(desk.second, IN_DOLLARS)
     if kept:
@@ -1926,6 +1928,59 @@ def test_a_banks_dollars_by_number_dont_move_the_listing_abroad(desk: Desk, kept
     assert len(desk.held(desk.second)) == 2
     assert rows_of(desk, desk.number()) == 2
     rebuild_changes_nothing(desk)
+    for imp in desk.session.scalars(select(Import).where(Import.portfolio_id == desk.second.id)):
+        if imp.id in {h.import_id for h in desk.session.scalars(select(HoldingsSnapshot).where(
+                HoldingsSnapshot.security_id == desk.number().id))}:  # fmt: skip
+            imp.institution = Institution.SPARK  # its own broker
+            del desk.reports[desk.service(desk.second).raw.get(imp.raw_path)]
+    desk.session.commit()
+    desk.load(desk.second, ABROAD, account="88", day=JULY)
+    assert rows_of(desk, desk.number()) == 2
+
+
+@pytest.mark.parametrize("kept", [None, False, True])
+@pytest.mark.parametrize("later", ["holdings", "trades of another account"])
+def test_a_report_with_only_dividends_stays_with_the_rest(
+    desk: Desk, kept: bool | None, later: str
+) -> None:
+    """Rows other than priced trades assume the currency, so nothing says that their report
+    states it. `kept` None: no report of the portfolio has stated it yet."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, replace(ABROAD, currency_stated=False), trades=True)
+    more = {"trades": True, "account": "88"} if later != "holdings" else {}
+    if kept is not None:
+        desk.load(desk.second, ABROAD, **more)
+        if kept:
+            settle(desk, "USD", accept=False)
+    desk.load(desk.first, BY_ISIN, day=JULY)
+    settle(desk, "ILS")
+    rebuild_changes_nothing(desk)
+    desk.load(desk.second, ABROAD, **{**more, "day": JULY})
+    assert len({s for _, s in where(desk)}) == 1
+    rebuild_changes_nothing(desk)
+
+
+def test_a_file_with_both_listings_keeps_them_apart_in_a_rebuild(desk: Desk) -> None:
+    """One broker's file has the shares in two currencies: the euros are another listing."""
+    euros = replace(ABROAD, currency="EUR", symbol="FNDE")
+    desk.load(desk.first, replace(ABROAD, symbol=None))
+    desk.load(desk.second, ABROAD, euros)
+    assert len(desk.held(desk.second)) == 2
+    rebuild_changes_nothing(desk)
+    desk.load(desk.second, ABROAD, euros, day=JULY)
+    assert len(desk.held(desk.second)) == 2
+
+
+def test_a_rebuild_brings_an_account_split_before_together(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    security = dollars_beside_shekels(desk, BY_ISIN, kept=True)
+    with monkeypatch.context() as before:
+        before.setattr(ImportService, "_is_on", lambda *_: False)
+        desk.load(desk.second, ABROAD)
+    assert desk.held(desk.second).isdisjoint({security.id})
+    rebuild(desk.session, desk.settings)
+    assert {s for _, s in where(desk)} == {security.id}
 
 
 def test_a_file_that_is_gone_still_keeps_its_portfolios_rows_together(

@@ -246,6 +246,19 @@ def _capture(session: Session) -> _Answers:
     return found
 
 
+def _were_on(session: Session) -> dict[int, set[int]]:
+    """The securities each import has rows of: a report that names one by its ISIN stays there,
+    whatever currency was accepted since (#161)."""
+    found: dict[int, set[int]] = {}
+    for model in (Transaction, HoldingsSnapshot):
+        for import_id, security_id in session.execute(
+            select(model.import_id, model.security_id).distinct()
+        ):
+            if security_id is not None:
+                found.setdefault(import_id, set()).add(security_id)
+    return found
+
+
 def _delete_imported(session: Session) -> None:
     """Everything the imports produced, in foreign-key order. Manual cash balances stay."""
     committed = select(Import.id).where(Import.status == ImportStatus.COMMITTED)
@@ -506,6 +519,7 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
     # Who holds what can't be read from the rows while they are replayed: a file read differently
     # now still changes no shared fact of a security another portfolio holds (old#335).
     held_before = holders(session)
+    were_on = _were_on(session)
     _delete_imported(session)
     held_ids = _hold_ids(session, floor)
     # Each import sees only what was committed before it, as when it was first imported: the
@@ -520,7 +534,7 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
     def service(imp: Import) -> ImportService:
         if imp.portfolio_id not in services:
             services[imp.portfolio_id] = ImportService(
-                session, settings, imp.portfolio_id, holders=held_before
+                session, settings, imp.portfolio_id, holders=held_before, were_on=were_on
             )
         return services[imp.portfolio_id]
 
