@@ -17,7 +17,7 @@ from tik.db.enums import Role
 from tik.db.models import ErrorLog
 from tik.ingest.raw_store import sha256_hex
 
-from ..fake_gcs import FakeBucket
+from ..fake_storage import FakeBucket
 from .test_access import as_user
 from .test_routes import database, error
 from .uploads import settle_one
@@ -125,7 +125,7 @@ def test_hosted_file_command_finds_the_kept_file(
 ) -> None:
     send(client)
     assert main(["feedback", "file", "E1"]) == 0
-    assert capsys.readouterr().out.strip() == f"gs://test-bucket/unreadable/{sha256_hex(BAD)}.csv"
+    assert capsys.readouterr().out.strip() == f"fake://test-bucket/unreadable/{sha256_hex(BAD)}.csv"
 
 
 def test_hosted_file_command_says_the_user_declined(

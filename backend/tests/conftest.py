@@ -20,7 +20,7 @@ from tik.config import sqlite_url
 from tik.db.models import Base
 from tik.db.session import make_engine, sqlite_path
 
-from .fake_gcs import FakeBucket, FakeClient
+from .fake_storage import FakeBucket, FakeBuckets
 
 
 @event.listens_for(Engine, "connect")
@@ -207,7 +207,7 @@ def isolated_env(
     monkeypatch.delenv("TIK_DB_URL", raising=False)
     monkeypatch.delenv("TIK_RAW_STORE", raising=False)
     local = ("TIK_MODE", "TIK_AUTH", "TIK_ALLOW_NETWORK", "K_SERVICE")  # the local mode
-    for name in (*local, "TIK_TASK_RUNNER", "TIK_TASK_JOB"):
+    for name in (*local, "TIK_TASK_RUNNER", "TIK_TASK_JOB", "TIK_STORAGE", "TIK_RAW_BUCKET"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TIK_AUTO_REFRESH", "0")  # no refresh at app start (the network)
     # This machine's lock ID: not ~/.config, and outside tmp_path (tests list its files).
@@ -318,11 +318,11 @@ def session(tmp_path: Path) -> Iterator[Session]:
 
 @pytest.fixture
 def bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeBucket]:
-    """Hosted storage: `TIK_RAW_BUCKET` is set and Cloud Storage is an in-memory fake."""
-    from tik import storage
+    """Hosted storage: `TIK_RAW_BUCKET` is set and buckets are in-memory fakes."""
+    from tik import objects
 
-    client = FakeClient()
+    buckets = FakeBuckets()
     monkeypatch.setenv("TIK_RAW_BUCKET", "test-bucket")
-    storage.set_client_factory(lambda: client)
-    yield client.bucket("test-bucket")
-    storage.set_client_factory(None)
+    objects.set_bucket_opener(buckets.open)
+    yield buckets.bucket("test-bucket")
+    objects.set_bucket_opener(None)

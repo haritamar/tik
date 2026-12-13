@@ -26,7 +26,7 @@ from tik.reconcile.rebuild_notes import (
     securities_with_rows,
 )
 
-from .fake_gcs import FakeBucket
+from .fake_storage import FakeBucket
 from .synthetic import make_synthetic as ms
 from .test_rebuild import build, run, settings  # noqa: F401  (the fixture)
 
@@ -303,8 +303,8 @@ def test_hosted_data_health_checks_presence_per_key_not_the_whole_bucket(
     hosted = dataclasses.replace(built, raw_bucket="test-bucket")
     local_files = sorted(p for p in built.raw_store.iterdir() if p.is_file())
     for path in local_files:  # another portfolio's files sit there too
-        bucket.blob("raw/" + path.name).upload_from_string(path.read_bytes())
-    bucket.blob("raw/" + "0" * 64 + ".csv").upload_from_string(b"someone else's")
+        bucket.put("raw/" + path.name, path.read_bytes())
+    bucket.put("raw/" + "0" * 64 + ".csv", b"someone else's")
     db = open_database(built)
     with db.sessions() as s:
         pid = s.scalars(select(Portfolio.id)).one()
@@ -338,7 +338,7 @@ def test_hosted_notes_for_another_portfolios_only_missing_file(
     key = f"{sha256_hex(ms.maya_prices_csv())}.csv"
     for path in built.raw_store.iterdir():
         if path.is_file() and path.name != key:
-            bucket.blob("raw/" + path.name).upload_from_string(path.read_bytes())
+            bucket.put("raw/" + path.name, path.read_bytes())
     (built.raw_store / key).unlink()  # gone locally and (never uploaded) from the bucket
     db = open_database(built)
     with db.sessions() as s:
@@ -372,7 +372,7 @@ def test_hosted_data_health_remembers_the_import_files_it_found(
     hosted = dataclasses.replace(built, raw_bucket="test-bucket")
     for path in built.raw_store.iterdir():
         if path.is_file():
-            bucket.blob("raw/" + path.name).upload_from_string(path.read_bytes())
+            bucket.put("raw/" + path.name, path.read_bytes())
     db = open_database(built)
     with db.sessions() as s:
         pid = s.scalars(select(Portfolio.id)).one()
@@ -393,7 +393,7 @@ def test_hosted_data_health_remembers_the_import_files_it_found(
         lost = sorted(keys)[0]
         bucket.objects.pop("raw/" + lost)  # gone without tik deleting it: still remembered
         assert raw_audit(s, hosted, pid) == []
-        from tik.ingest.raw_store import GcsRawStore, forget_found
+        from tik.ingest.raw_store import BucketRawStore, forget_found
 
         forget_found()  # a new instance: it asks again, and keeps asking about the missing one
         for view in range(2):
@@ -403,9 +403,9 @@ def test_hosted_data_health_remembers_the_import_files_it_found(
             assert bucket.calls == ["exists"] * (len(keys) if view == 0 else 1)
 
         restored = built.raw_store.joinpath(lost)
-        assert GcsRawStore("test-bucket").put(restored.read_bytes(), restored.suffix) == lost
+        assert BucketRawStore("test-bucket").put(restored.read_bytes(), restored.suffix) == lost
         kept = sorted(keys)[1]
-        GcsRawStore("test-bucket").delete(kept)  # tik's own delete forgets it at once
+        BucketRawStore("test-bucket").delete(kept)  # tik's own delete forgets it at once
         bucket.calls.clear()
         missing = raw_audit(s, hosted, pid)
         assert missing and {s.get_one(Import, m.import_id).raw_path for m in missing} == {kept}

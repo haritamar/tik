@@ -19,7 +19,7 @@ from tik.ingest.raw_store import sha256_hex
 from tik.ingest.rebuild import rebuild
 from tik.marketdata import pension_tracks as pt
 
-from ..fake_gcs import FakeBucket
+from ..fake_storage import FakeBucket
 from ..synthetic import make_synthetic as ms
 from .test_price_files import FILE as PRICES
 from .test_price_files import add_fund
@@ -98,7 +98,7 @@ def test_a_track_file_waits_in_the_bucket_between_preview_and_commit(
     done = client.post(f"/api/imports/tracks/{key}/commit")
     assert done.status_code == 200, done.text
     assert bucket.names("staging/") == []  # dropped once committed
-    assert not (fresh / pt.STAGING_DIR).exists()
+    assert not (fresh / storage.STAGING_DIR).exists()
     with database(client).sessions() as session:
         assert session.scalar(select(func.count()).select_from(PensionTrackMonth))
 
@@ -107,7 +107,7 @@ def test_old_staged_files_are_dropped_after_a_day(bucket: FakeBucket) -> None:
     settings = get_settings()
     first = pt.stage(settings, b"first", now=1_000.0)
     bucket.clock = lambda: 1_000.0
-    bucket.blob(f"staging/{first}.tracks").upload_from_string(b"first")
+    bucket.put(f"staging/{first}.tracks", b"first")
     second = pt.stage(settings, b"second", now=1_000.0 + storage.STAGING_MAX_AGE + 5)
     assert bucket.names("staging/") == [f"staging/{second}.tracks"]
     with pytest.raises(FileNotFoundError):
@@ -159,9 +159,9 @@ def test_local_mode_writes_where_it_always_did(isolated_env: Path) -> None:
     path = storage.save_fetched(settings, "x.csv", b"1")
     assert path == isolated_env / "fetched" / "x.csv" and path.read_bytes() == b"1"
     key = pt.stage(settings, b"tracks")
-    assert (isolated_env / pt.STAGING_DIR / f"{key}.tracks").read_bytes() == b"tracks"
+    assert (isolated_env / storage.STAGING_DIR / f"{key}.tracks").read_bytes() == b"tracks"
     pt.unstage(settings, key)
-    assert not (isolated_env / pt.STAGING_DIR / f"{key}.tracks").exists()
+    assert not (isolated_env / storage.STAGING_DIR / f"{key}.tracks").exists()
 
 
 def test_hosted_cli_fetch_removes_its_scratch_copy(

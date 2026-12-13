@@ -526,10 +526,14 @@ def create_upload_url(
     _hosted_bucket(settings)
     if body.size > MAX_TRACK_FILE_BYTES:
         raise ApiError(413, FileCode.TRACK_FILE_TOO_LARGE, f"{body.file_name}: larger than 100 MB")
-    name, url = storage.signed_upload_url(settings, user.id, MAX_TRACK_FILE_BYTES)
-    return UploadUrlOut(object=name, url=url, content_type=storage.UPLOAD_CONTENT_TYPE,
-        headers={storage.LENGTH_RANGE_HEADER: f"0,{MAX_TRACK_FILE_BYTES}"},
-                        expires_in_seconds=storage.SIGNED_URL_MINUTES * 60)  # fmt: skip
+    name, upload = storage.signed_upload_url(settings, user.id, MAX_TRACK_FILE_BYTES)
+    return UploadUrlOut(
+        object=name,
+        url=upload.url,
+        content_type=upload.content_type,
+        headers=upload.headers,
+        expires_in_seconds=storage.SIGNED_URL_MINUTES * 60,
+    )
 
 
 @router.post(

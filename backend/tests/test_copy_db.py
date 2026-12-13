@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import Connection, Table, delete, func, select, update
 
 from tests.demo.test_build import bank_only
-from tests.fake_gcs import FakeBlob, FakeBucket
+from tests.fake_storage import FakeBucket, FakeObjects
 from tests.synthetic import make_synthetic as ms
 from tik import copy_db
 from tik.cli import main
@@ -58,8 +58,9 @@ from tik.demo import build
 from tik.demo.build import build_demo
 from tik.demo.delete import _rows_of, rows_of_others
 from tik.importers.base import ReportFile
-from tik.ingest.raw_store import UNREADABLE_PREFIX, GcsRawStore, LocalRawStore, sha256_hex
+from tik.ingest.raw_store import UNREADABLE_PREFIX, BucketRawStore, LocalRawStore, sha256_hex
 from tik.ingest.staging import ImportService
+from tik.objects import StorageError
 
 NAME = "Zebra Family Trust"  # an invented portfolio name that must never be printed
 PRICE = D("123456.123456789012")  # 12 decimal places: money stays exact
@@ -401,7 +402,7 @@ def test_a_mismatch_fails_and_rolls_everything_back(
 @postgres
 def test_an_existing_raw_file_is_skipped(source: Source, raw_bucket: FakeBucket) -> None:
     first = sorted(source.raw.iterdir())[0]
-    raw_bucket.blob(f"raw/{first.name}").upload_from_string(first.read_bytes())
+    raw_bucket.put(f"raw/{first.name}", first.read_bytes())
     settings = get_settings()
     report = run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
     assert report.raw.skipped == 1
@@ -424,7 +425,7 @@ def test_a_differing_file_already_in_the_bucket_is_an_error(
     source: Source, raw_bucket: FakeBucket
 ) -> None:
     first = sorted(source.raw.iterdir())[0]
-    raw_bucket.blob(f"raw/{first.name}").upload_from_string(b"something else")
+    raw_bucket.put(f"raw/{first.name}", b"something else")
     with pytest.raises(CopyDbError, match="differs from the source file"):
         run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
 
@@ -433,14 +434,14 @@ def test_a_differing_file_already_in_the_bucket_is_an_error(
 def test_the_job_reads_the_upload_from_the_bucket(
     source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    raw_bucket.blob("copy-db/tik.db").upload_from_string(source.db.read_bytes())
+    raw_bucket.put("copy-db/tik.db", source.db.read_bytes())
     for path in source.raw.iterdir():
-        raw_bucket.blob(f"copy-db/raw/{path.name}").upload_from_string(path.read_bytes())
+        raw_bucket.put(f"copy-db/raw/{path.name}", path.read_bytes())
     assert main(["copy-db", "--from-bucket-prefix", "copy-db"]) == 0
     assert target_counts() == source_counts(source)
     store = LocalRawStore(source.raw)
     for name in store.list():
-        assert raw_bucket.blob(f"raw/{name}").download_as_bytes() == store.get(name)
+        assert raw_bucket.objects[f"raw/{name}"].data == store.get(name)
         assert sha256_hex(store.get(name)) == name.partition(".")[0]
     assert NAME not in capsys.readouterr().out
 
@@ -448,6 +449,19 @@ def test_the_job_reads_the_upload_from_the_bucket(
 def test_the_bucket_upload_must_exist(raw_bucket: FakeBucket) -> None:
     with pytest.raises(CopyDbError, match=r"copy-db/tik\.db is not in the bucket"):
         run_copy(get_settings(), source=None, raw_dir=None, from_bucket_prefix="copy-db/")
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [(StorageError("SECRET", "Forbidden"), "Forbidden"), (RuntimeError("SECRET"), "RuntimeError")],
+)
+def test_a_bucket_that_cannot_be_read_is_named_by_its_error_only(
+    raw_bucket: FakeBucket, failure: Exception, reason: str
+) -> None:
+    raw_bucket.fail_reads = failure
+    with pytest.raises(CopyDbError) as e:
+        run_copy(get_settings(), source=None, raw_dir=None, from_bucket_prefix="copy-db")
+    assert str(e.value) == f"the bucket can't be read ({reason})"
 
 
 def test_every_table_has_a_primary_key_to_compare_rows_by() -> None:
@@ -537,7 +551,7 @@ def kept_for_an_error(bucket: FakeBucket, data: bytes, *folders: str, **fields: 
     """A file the target kept for an error, in each of the bucket's folders."""
     sha = sha256_hex(data)
     for folder in folders:
-        bucket.blob(f"{folder}/{sha}.xlsx").upload_from_string(data)
+        bucket.put(f"{folder}/{sha}.xlsx", data)
     error_naming(get_settings(), sha, **fields)
     return sha
 
@@ -549,7 +563,7 @@ def test_the_files_of_replaced_errors_are_deleted(
     kept_for_an_error(raw_bucket, b"an unreadable report", "unreadable")
     kept_for_an_error(raw_bucket, b"a demo's file", "raw")
     kept_for_an_error(raw_bucket, b"a demo's file, its error settled", "raw", **SETTLED)
-    raw_bucket.blob("unreadable/" + "a" * 64 + ".xlsx").upload_from_string(b"of no error")
+    raw_bucket.put("unreadable/" + "a" * 64 + ".xlsx", b"of no error")
     assert main(copy_args(source)) == 0
     assert "files of the target's replaced errors deleted: 3" in capsys.readouterr().out
     assert raw_bucket.names("raw/") == sorted(f"raw/{p.name}" for p in source.raw.iterdir())
@@ -632,14 +646,14 @@ def test_an_error_file_that_cannot_be_deleted_is_counted(
 ) -> None:
     kept_for_an_error(raw_bucket, b"an unreadable report", "raw", "unreadable")
 
-    real = getattr(GcsRawStore, failing)
+    real = getattr(FakeObjects, failing)
 
-    def refused(store: GcsRawStore, *args: str) -> Any:
+    def refused(store: FakeObjects, *args: str) -> Any:
         if store.prefix == UNREADABLE_PREFIX:
             raise OSError("invented")
         return real(store, *args)
 
-    monkeypatch.setattr(GcsRawStore, failing, refused)
+    monkeypatch.setattr(FakeObjects, failing, refused)
     assert main(copy_args(source)) == 0
     out = capsys.readouterr().out
     assert "replaced errors deleted: 1" in out  # the raw store's still goes
@@ -652,13 +666,13 @@ def test_an_error_file_uploaded_again_meanwhile_is_put_back(
     source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sha = kept_for_an_error(raw_bucket, b"an unreadable report", "unreadable")
-    delete_file = GcsRawStore.delete
+    delete_file = BucketRawStore.delete
 
-    def deleting(store: GcsRawStore, key: str) -> None:
+    def deleting(store: BucketRawStore, key: str) -> None:
         delete_file(store, key)
         error_naming(get_settings(), sha)
 
-    monkeypatch.setattr(GcsRawStore, "delete", deleting)
+    monkeypatch.setattr(BucketRawStore, "delete", deleting)
     report = run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
     assert report.error_files == 0
     assert raw_bucket.names("unreadable/") == [f"unreadable/{sha}.xlsx"]
@@ -669,14 +683,14 @@ def test_an_error_file_gone_meanwhile_is_not_counted_as_left(
     source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     kept_for_an_error(raw_bucket, b"an unreadable report", "unreadable")
-    read = GcsRawStore.get
+    read = BucketRawStore.get
 
-    def getting(store: GcsRawStore, key: str) -> bytes:
-        if store.prefix == UNREADABLE_PREFIX:
+    def getting(store: BucketRawStore, key: str) -> bytes:
+        if f"/{UNREADABLE_PREFIX}" in store.where(key):
             store.delete(key)
         return read(store, key)
 
-    monkeypatch.setattr(GcsRawStore, "get", getting)
+    monkeypatch.setattr(BucketRawStore, "get", getting)
     report = run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
     assert (report.error_files, report.error_files_left) == (0, 0)
     assert raw_bucket.names("unreadable/") == []
@@ -1041,7 +1055,7 @@ def test_a_demo_that_cannot_be_deleted_stops_the_copy(
         raise RuntimeError("BUCKETSECRET")
 
     with monkeypatch.context() as broken:
-        broken.setattr(FakeBlob, "delete", refused)
+        broken.setattr(FakeObjects, "delete", refused)
         assert main(copy_args(source)) == 1
     out = capsys.readouterr().out
     assert "couldn't be deleted" in out and "nothing was copied" in out

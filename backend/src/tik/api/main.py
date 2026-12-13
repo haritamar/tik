@@ -51,6 +51,7 @@ from tik.config import (
     get_auth_config,
     get_hosting_note,
     is_server,
+    storage_backend,
     task_runner,
     tasks_in_process,
 )
@@ -245,9 +246,10 @@ _warmer_lock = threading.Lock()
 def create_app(static_dir: Path | None = None, settings: Settings | None = None) -> FastAPI:
     """The app. The database opens on the first request that needs it (`tik.api.deps`), with
     `settings` or the environment's. A hosted app with no Google sign-in set up (or Google
-    sign-in missing a setting), or whose settings contradict each other on what runs long tasks,
-    raises ConfigError here: it refuses to start."""
+    sign-in missing a setting), or whose settings contradict each other on what runs long tasks
+    or where files go, raises ConfigError here: it refuses to start."""
     task_runner()
+    storage_backend()
     auth = settings.auth if settings is not None else get_auth_config()
     # Hosted, no public API documentation (`tik openapi` still works through `.openapi()`).
     app = FastAPI(

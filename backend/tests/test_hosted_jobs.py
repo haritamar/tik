@@ -14,7 +14,7 @@ from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
-from tik import backup, storage
+from tik import backup, objects
 from tik.api import cloud_run, import_queue
 from tik.api import launch as launcher
 from tik.api.errors import ApiError
@@ -28,7 +28,7 @@ from tik.db.session import Database, open_database
 from tik.marketdata.refresh import RefreshReport
 
 from .api.test_routes import database, error
-from .fake_gcs import FakeClient
+from .fake_storage import FakeBuckets
 
 START_AFTER_RESPONSE = import_queue._start_after_response  # conftest replaces it in each test
 
@@ -626,11 +626,11 @@ def test_scheduled_refresh_skips_when_busy(
 
 
 @pytest.fixture
-def gcs() -> Iterator[FakeClient]:
-    client = FakeClient()
-    storage.set_client_factory(lambda: client)
-    yield client
-    storage.set_client_factory(None)
+def buckets() -> Iterator[FakeBuckets]:
+    fake = FakeBuckets()
+    objects.set_bucket_opener(fake.open)
+    yield fake
+    objects.set_bucket_opener(None)
 
 
 SECRET_URL = "postgresql://owner:hunter2@db.example/tik"
@@ -652,7 +652,7 @@ def fake_pg_dump(content: bytes = b"PGDMP", code: int = 0) -> Any:
 
 
 def test_backup_uploads_a_dated_dump(
-    gcs: FakeClient, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    buckets: FakeBuckets, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("TIK_BACKUP_DB_URL", SECRET_URL)
     monkeypatch.setenv("TIK_BACKUP_BUCKET", "backups")
@@ -661,19 +661,19 @@ def test_backup_uploads_a_dated_dump(
     when = datetime(2026, 12, 6, 1, 2, 3, tzinfo=UTC)
     assert backup.run_backup(when) == "tik-20261206-010203.dump"
     assert run.seen["cmd"][:2] == ["pg_dump", "--format=custom"]
-    assert gcs.bucket("backups").objects["tik-20261206-010203.dump"]["data"] == b"PGDMP"
+    assert buckets.bucket("backups").objects["tik-20261206-010203.dump"].data == b"PGDMP"
     assert main(["backup"]) == 0
     out = capsys.readouterr().out
     assert "hunter2" not in out and "saved tik-" in out
 
 
-def test_backup_does_not_overwrite(gcs: FakeClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_backup_does_not_overwrite(buckets: FakeBuckets, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TIK_BACKUP_DB_URL", SECRET_URL)
     monkeypatch.setenv("TIK_BACKUP_BUCKET", "backups")
     monkeypatch.setattr(subprocess, "run", fake_pg_dump())
     when = datetime(2026, 12, 6, tzinfo=UTC)
     backup.run_backup(when)
-    with pytest.raises(backup.BackupError, match="PreconditionFailed"):
+    with pytest.raises(backup.BackupError, match="AlreadyExistsError"):
         backup.run_backup(when)
 
 
@@ -685,7 +685,7 @@ def test_backup_does_not_overwrite(gcs: FakeClient, monkeypatch: pytest.MonkeyPa
     ],
 )
 def test_backup_failures_are_loud_and_leave_nothing(
-    gcs: FakeClient,
+    buckets: FakeBuckets,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     runner: Any,
@@ -697,11 +697,11 @@ def test_backup_failures_are_loud_and_leave_nothing(
     assert main(["backup"]) == 1
     out = capsys.readouterr().out
     assert message in out and "hunter2" not in out
-    assert gcs.bucket("backups").objects == {}
+    assert buckets.bucket("backups").objects == {}
 
 
 def test_backup_missing_tool_timeout_and_config(
-    gcs: FakeClient, monkeypatch: pytest.MonkeyPatch
+    buckets: FakeBuckets, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with pytest.raises(backup.BackupError, match="must be set"):
         backup.run_backup()
@@ -724,7 +724,7 @@ def test_backup_missing_tool_timeout_and_config(
 
 @pytest.mark.postgres_only
 def test_backup_restores_on_postgres(
-    gcs: FakeClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    buckets: FakeBuckets, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import shutil
     import uuid
@@ -745,7 +745,7 @@ def test_backup_restores_on_postgres(
     except backup.BackupError as e:  # e.g. a client older than the server
         pytest.skip(f"pg_dump unusable here: {e}")
     dump = tmp_path / name
-    dump.write_bytes(gcs.bucket("backups").objects[name]["data"])
+    dump.write_bytes(buckets.bucket("backups").objects[name].data)
     url = make_url(source)
     target = f"tik_restore_{uuid.uuid4().hex[:8]}"
     admin = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
