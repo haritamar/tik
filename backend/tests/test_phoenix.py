@@ -1254,6 +1254,8 @@ def test_a_restated_year_opens_at_the_updated_balance() -> None:
     # The updated opening, 100,000 + 1,500; the adjustment is no row of its own, so the movements
     # are the same and the closing moves by the adjustment alone.
     assert (result.statement.opening, result.statement.closing) == (D("101500.00"), D("186332.00"))
+    assert result.statement.printed_opening == D("100000.00")
+    assert plain.statement.printed_opening is None
     assert [(t.raw_action, t.amount_ccy) for t in result.transactions] == [
         (t.raw_action, t.amount_ccy) for t in plain.transactions
     ]

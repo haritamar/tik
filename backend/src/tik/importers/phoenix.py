@@ -510,8 +510,13 @@ class PhoenixYearly(_PhoenixPension):
             raise ParseError("expected an opening and a closing balance")
         # With a restated year the statement opens at the updated balance: staging books the
         # difference from the previous report's closing (`_restate`), so the adjustment is
-        # checked here and never a row.
-        result.statement = Statement(balances[-2][3], balances[-1][3])
+        # checked here and never a row. The opening as printed is kept for a year whose previous
+        # report is missing (reconcile/unreported.py).
+        result.statement = Statement(
+            balances[-2][3],
+            balances[-1][3],
+            printed_opening=balances[0][3] if restated_ok else None,
+        )
         deposits = self._deposits(file, period, deposits_parts or [ZERO] * 4)
         listed = sum((d.amount_ccy for d in deposits), ZERO)
         deposits_total = (deposits_parts or [ZERO] * 4)[3]

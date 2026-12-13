@@ -88,7 +88,7 @@ from tik.reconcile.chains import Step
 from tik.reconcile.quiet import MAX_DAYS
 from tik.reconcile.track_estimate import TRACK_ACTIONS, derive_track_estimates
 from tik.reconcile.transfers import DERIVED_ARRIVAL, clear_outcome, remove_derived
-from tik.reconcile.unreported import UNREPORTED_ACTIONS, _live_reports, derive_unreported
+from tik.reconcile.unreported import UNREPORTED_PARSER, _live_reports, derive_unreported
 from tik.text import normalize_text, plain_name
 
 USER_PRIORITY = 10  # a user's mapping wins over seed rows (priority 0)
@@ -410,7 +410,9 @@ def _has_snapshot(result: ParseResult) -> bool:
 
 def _statement_json(result: ParseResult) -> Any:
     """The balances a report states, for account matching and health; with a restated opening,
-    the previous report's closing (the row books the difference) and the opening as stated."""
+    the previous report's closing (the row books the difference) and the opening as stated. A
+    report that restates its opening with no report right before it also keeps the opening it
+    prints before the adjustment, for the unreported period (reconcile/unreported.py)."""
     statement = result.statement
     if statement is None:
         return None
@@ -429,6 +431,8 @@ def _statement_json(result: ParseResult) -> Any:
     }
     if stated_opening is not None:
         out["stated_opening"] = format(stated_opening, "f")
+    if statement.printed_opening is not None:
+        out["printed_opening"] = format(statement.printed_opening, "f")
     return out
 
 
@@ -1893,7 +1897,13 @@ class ImportService(Matching):
         else:
             own = and_(
                 Transaction.raw_action != DERIVED_ARRIVAL,
-                Transaction.raw_action.not_in(UNREPORTED_ACTIONS),
+                # By import, not by action: one of its rows can be a restated opening.
+                Transaction.import_id.not_in(
+                    select(Import.id).where(
+                        Import.account_id == account_id,
+                        Import.parser_version == UNREPORTED_PARSER,
+                    )
+                ),
                 Transaction.raw_action.not_in(TRACK_ACTIONS),
             )
             if result.statement is None:

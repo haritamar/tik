@@ -107,11 +107,12 @@ class _Line:
 @dataclass
 class _Table:
     """The movements table, checked: the opening (adjusted, when the report adjusts it), the
-    closing and the movements between them."""
+    closing and the movements between them; `printed_opening` is the total before an adjustment."""
 
     opening: _Line
     closing: _Line
     movements: list[_Line] = field(default_factory=list)
+    printed_opening: Decimal | None = None
 
 
 def _following(section: list[tuple[int, str]], at: int) -> list[str]:
@@ -208,7 +209,9 @@ class PhoenixPolicyYearly(PensionReport):
             period_from=period[0],
             period_to=period[1],
             account_name=ACCOUNT_NAME,
-            statement=Statement(table.opening.total, table.closing.total),
+            statement=Statement(
+                table.opening.total, table.closing.total, printed_opening=table.printed_opening
+            ),
         )
         result.transactions = self._deposits(file, period, table)
         for move in table.movements:
@@ -274,7 +277,9 @@ class PhoenixPolicyYearly(PensionReport):
                     first.parts[j] + moved - adjusted.parts[j],
                     "the adjustments don't lead to the adjusted opening balance",
                 )
-        table = _Table(balances[-2], balances[-1], movements)
+        table = _Table(
+            balances[-2], balances[-1], movements, balances[0].total if adjustments else None
+        )
         cls._verify(table)
         return table
 
