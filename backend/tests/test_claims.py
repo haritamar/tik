@@ -14,7 +14,7 @@ from itertools import count
 from threading import Barrier
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -53,6 +53,7 @@ from tik.importers.base import (
     ReportFile,
     SecurityRef,
 )
+from tik.importers.manual import MANUAL_PREFIX
 from tik.ingest import claims
 from tik.ingest.account_match import match_holdings
 from tik.ingest.merge_securities import MergeConflictError, merge_security
@@ -2722,6 +2723,304 @@ def test_listings_of_one_currency_both_stay_when_it_is_unknown_again(desk: Desk)
     assert desk.load(other, *both, day=JULY).conflicts == []
     assert len(listings) == 2 and securities_of(desk, other) == listings
     rebuild_changes_nothing(desk)
+
+
+RENAMED = replace(SHEKELS, symbol="FNDX")
+AUGUST, SEPTEMBER = date(2025, 8, 31), date(2025, 9, 30)
+
+
+@pytest.mark.parametrize("stated", [True, False])
+@pytest.mark.parametrize("day", [DAY, JULY])  # on the same day it replaces the only rows there
+@pytest.mark.parametrize("trades", [True, False])
+def test_a_renamed_symbol_stays_on_the_only_listing(
+    desk: Desk, stated: bool, day: date, trades: bool
+) -> None:
+    """#198: the symbol alone finds a listing of its own, so a new one has to be followed."""
+    says = replace(RENAMED, currency_stated=stated)
+    other, own, dollars = listing_beside_dollars(desk)
+    take_back(desk, dollars)
+    desk.load(other, says, day=day, trades=trades)
+    if trades:
+        desk.load(other, says, day=day)
+    assert securities_of(desk, other) == {own}
+    rebuild_changes_nothing(desk)
+    # So do the next ones: again, another account's, the old symbol, a third one.
+    desk.load(other, says, day=AUGUST)
+    desk.load(other, says, account="88")
+    desk.load(other, SHEKELS, day=SEPTEMBER)
+    desk.load(other, replace(says, symbol="FNDY"), day=LAST)
+    assert securities_of(desk, other) == {own}
+    rebuild_changes_nothing(desk)
+    # Somebody who has no rows there is on the one with the ISIN.
+    desk.load(desk.second, RENAMED, day=JULY)
+    assert own not in desk.held(desk.second)
+
+
+@pytest.mark.parametrize("currency", ["USD", "ILS"])
+@pytest.mark.parametrize("theirs", [True, False])
+def test_a_renamed_symbol_stays_when_a_currency_is_accepted_again(
+    desk: Desk, currency: str, theirs: bool
+) -> None:
+    """Also when another portfolio has a listing of its own with the new symbol (`theirs`)."""
+    other, own, dollars = listing_beside_dollars(desk)
+    if theirs:
+        fourth = Portfolio(name="Fourth")
+        desk.session.add(fourth)
+        desk.session.commit()
+        desk.load(fourth, RENAMED)
+        assert own not in desk.held(fourth)
+    take_back(desk, dollars)
+    desk.load(other, RENAMED, day=JULY)
+    desk.load(desk.second, replace(BY_ISIN, currency=currency), day=JULY)
+    settle(desk, currency)
+    before = where(desk)
+    rebuild(desk.session, desk.settings)
+    assert where(desk) == before
+    desk.load(other, RENAMED, day=AUGUST)
+    desk.load(other, RENAMED, day=AUGUST, trades=True)
+    assert securities_of(desk, other) == {own}
+    rebuild_changes_nothing(desk)
+
+
+def test_a_renamed_symbol_beside_the_dollars_of_one_file_stays(desk: Desk) -> None:
+    """The portfolio also holds the dollar shares, which are on the one with the ISIN."""
+    other, own, dollars = listing_beside_dollars(desk)
+    desk.load(other, ABROAD, SHEKELS)
+    both = desk.held(other)
+    take_back(desk, dollars)
+    for day in (JULY, AUGUST):
+        desk.load(other, ABROAD, RENAMED, day=day)
+    assert len(both) == 2 and securities_of(desk, other) == both
+    desk.load(desk.second, DOLLARS_BY_ISIN, day=JULY)
+    rebuild_changes_nothing(desk)
+    on_own = [i for i, s in where(desk) if s == own]
+    assert len(on_own) == 3
+
+
+def test_a_new_symbol_beside_two_listings_is_on_neither(desk: Desk) -> None:
+    other, _, dollars = listing_beside_dollars(desk)
+    desk.load(other, SHEKELS, RENAMED)
+    listings = desk.held(other)
+    take_back(desk, dollars)
+    desk.load(other, replace(SHEKELS, symbol="FNDY"), day=JULY)
+    assert len(listings) == 2
+    assert securities_of(desk, other) == listings | desk.held(desk.first)
+    before = where(desk)
+    rebuild(desk.session, desk.settings)
+    assert where(desk) == before
+
+
+@pytest.mark.parametrize("trades", [True, False])
+@pytest.mark.parametrize("old", [SHEKELS, replace(SHEKELS, isin=None, key="FND")])
+def test_a_file_with_the_old_symbol_too_has_two_listings(
+    desk: Desk, trades: bool, old: SecurityRef
+) -> None:
+    other, own, dollars = listing_beside_dollars(desk)
+    take_back(desk, dollars)
+    assert desk.load(other, old, RENAMED, day=JULY, trades=trades).conflicts == []
+    both = {own} | desk.held(desk.first)
+    assert securities_of(desk, other) == both
+    # The new symbol is the other one's from now on.
+    desk.load(other, RENAMED, day=AUGUST)
+    desk.load(other, SHEKELS, day=SEPTEMBER)
+    assert desk.load(other, SHEKELS, RENAMED, day=LAST).conflicts == []
+    assert securities_of(desk, other) == both
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("dollars_too", [True, False])
+@pytest.mark.parametrize("account", ["77", "88"])
+def test_a_rebuild_leaves_rows_taken_for_renamed_where_they_were(
+    desk: Desk, dollars_too: bool, account: str
+) -> None:
+    """A later file names both symbols: they were two listings after all. Moving the earlier rows
+    could put a file's dollars and shekels on one security, which can't be saved."""
+    other, own, dollars = listing_beside_dollars(desk)
+    more = [ABROAD] if dollars_too else []
+    desk.load(other, *more, SHEKELS)
+    take_back(desk, dollars)
+    desk.load(other, *more, RENAMED, day=JULY)
+    desk.load(other, *more, RENAMED, day=JULY)  # (the first one's rows are all replaced)
+    [shared] = desk.held(desk.first)
+    assert securities_of(desk, other) == ({own, shared} if dollars_too else {own})
+    assert desk.load(other, SHEKELS, RENAMED, day=AUGUST, account=account).conflicts == []
+    desk.load(other, RENAMED, day=SEPTEMBER)
+    assert (max(i for i, _ in where(desk)), shared) in where(desk)
+    rebuild_changes_nothing(desk)
+
+
+ALONE = replace(SHEKELS, isin=None, key="FNDX", symbol="FNDX")
+
+
+@pytest.mark.parametrize("trades", [True, False])
+def test_a_file_with_the_new_symbol_also_alone_keeps_both(desk: Desk, trades: bool) -> None:
+    other, own, dollars = listing_beside_dollars(desk)
+    take_back(desk, dollars)
+    for day in (JULY, AUGUST):
+        loaded = desk.load(other, RENAMED, ALONE, day=day, trades=trades)
+        assert loaded.conflicts == []
+        rebuild_changes_nothing(desk)
+    assert len(securities_of(desk, other)) == 2 and own in securities_of(desk, other)
+
+
+def test_a_followed_symbol_stays_when_another_file_names_it_alone(desk: Desk) -> None:
+    other, own, dollars = listing_beside_dollars(desk)
+    take_back(desk, dollars)
+    desk.load(other, RENAMED, day=JULY)
+    desk.load(other, ALONE, day=JULY, account="88")
+    desk.load(other, RENAMED, day=AUGUST)
+    assert [s for _, s in where(desk)].count(own) == 3
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("followed", [True, False])
+def test_manual_history_doesnt_hide_whose_a_listing_is(desk: Desk, followed: bool) -> None:
+    """It names securities by their symbols alone, in the account that the reports are for."""
+    other, own, dollars = listing_beside_dollars(desk)
+    take_back(desk, dollars)
+    if followed:
+        desk.load(other, RENAMED, day=JULY)
+    desk.load(other, replace(ALONE, key="FND", symbol=None), day=date(2025, 1, 31))
+    manual = desk.session.scalars(select(Import).order_by(Import.id.desc())).first()
+    assert manual is not None
+    manual.parser_version = MANUAL_PREFIX + "test"
+    desk.session.commit()
+    desk.load(other, RENAMED, day=AUGUST)
+    assert securities_of(desk, other) == {own}
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("beside", [BY_NUMBER, ABROAD])
+@pytest.mark.parametrize("dollars_too", [True, False])
+def test_a_followed_symbol_stays_when_the_old_ones_file_is_partly_replaced(
+    desk: Desk, beside: SecurityRef, dollars_too: bool
+) -> None:
+    """Files of overlapping periods: the one that named the old symbol has only other rows left."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DOLLARS_BY_ISIN)
+    dollars = settle(desk, "USD")
+    other = third(desk)
+    trades_of(desk, other, (beside, 1), (SHEKELS, 3))
+    [own] = [s.id for s in desk.session.scalars(select(Security)) if s.symbol == "FND"
+             and s.isin is None]  # fmt: skip
+    take_back(desk, dollars)
+    if dollars_too:
+        desk.load(other, ABROAD, RENAMED, day=JULY)
+    for months in ((2, 5), (6, 8)):
+        trades_of(desk, other, *((RENAMED, month) for month in months))
+    assert [s for _, s in where(desk)].count(own) == 4 + dollars_too
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("trades", [True, False])
+@pytest.mark.parametrize("replaced", [True, False])  # no rows left of the one with the symbol
+@pytest.mark.parametrize("dollars_too", [True, False])  # the other fund's, a listing of its own
+@pytest.mark.parametrize("symbols", [("ZED", "FNDX"), (None, None)])
+def test_a_rebuild_keeps_two_funds_with_one_symbol_apart(
+    desk: Desk,
+    trades: bool,
+    replaced: bool,
+    dollars_too: bool,
+    symbols: tuple[str | None, str | None],
+) -> None:
+    other, own, dollars = listing_beside_dollars(desk)
+    take_back(desk, dollars)
+    fund = replace(SHEKELS, isin=OTHER_ISIN, key=OTHER_ISIN)  # with the same symbol
+    desk.load(other, fund, day=JULY)
+    [second] = desk.held(other) - {own}
+    both = [replace(x, symbol=s) for x, s in zip((fund, SHEKELS), symbols, strict=True)]
+    more = [replace(both[0], currency="USD")] if dollars_too else []
+    desk.load(other, *both, *more, day=AUGUST, trades=trades)
+    if replaced:
+        desk.load(other, both[0], day=JULY)
+    assert securities_of(desk, other) >= {own, second}
+    assert len(securities_of(desk, other)) == 2 + dollars_too
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize(
+    "case", ["held", "new to the portfolio", "known by number", "on a listing of its own"]
+)
+def test_few_files_are_read_when_nothing_is_renamed(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """A portfolio with securities it names by their symbols alone. Neither the files read nor the
+    queries grow with its earlier imports, nor the queries with each pair of securities."""
+    alone = [replace(ALONE, key=f"ALONE{i}", symbol=f"ALONE{i}") for i in range(6)]
+    own = case == "on a listing of its own"  # the dollar shares beside the shekels
+    desk.load(desk.second, BOTH if case == "known by number" else BY_ISIN)
+    said = {"held": [BY_ISIN], "known by number": [BOTH]}.get(case, [ABROAD] if own else [])
+    for month in range(1, 9):
+        desk.load(desk.first, *alone, *said, day=date(2025, month, 28))
+    service, imp_id = desk.stage(desk.first, *alone, ABROAD if own else SHEKELS, day=LAST)
+    read, parsed = service._parse, set()
+
+    def parse(imp: Import) -> ParseResult:
+        parsed.add(imp.id)
+        return read(imp)
+
+    monkeypatch.setattr(service, "_parse", parse)
+    queries = count()
+    event.listen(desk.session.get_bind(), "before_cursor_execute", lambda *_: next(queries))
+    assert service.preview(imp_id).conflicts == []
+    assert len(parsed) <= 2
+    assert next(queries) < 150
+
+
+def test_a_listing_of_something_else_takes_no_renamed_symbol(desk: Desk) -> None:
+    """Two securities, each with a listing of its own, both renamed in one file; and one that the
+    portfolio names by its symbol alone."""
+    other, own, dollars = listing_beside_dollars(desk)
+    second = {"isin": OTHER_ISIN, "key": OTHER_ISIN}
+    desk.load(desk.first, replace(BY_ISIN, **second, **NO_CURRENCY), account="99")
+    desk.load(desk.second, replace(DOLLARS_BY_ISIN, **second), account="99")
+    more = settle(desk, "USD")
+    two = replace(SHEKELS, **second, symbol="TWO")
+    desk.load(other, SHEKELS, two, replace(SHEKELS, isin=None, key="ALONE", symbol="ALONE"))
+    listings = desk.held(other)
+    take_back(desk, dollars)
+    take_back(desk, more)
+    two = replace(two, symbol="TWOX")
+    for day in (DAY, JULY):
+        assert desk.load(other, RENAMED, two, day=day).conflicts == []
+    assert len(listings) == 3 and len(desk.held(other)) == 2 and own in desk.held(other)
+    assert desk.held(other) < listings
+    rebuild_changes_nothing(desk)
+    third_isin = replace(SHEKELS, isin="IL0033333333", key="IL0033333333", symbol="NEW")
+    desk.load(desk.first, replace(third_isin, **NO_CURRENCY), account="55")
+    desk.load(other, third_isin, day=AUGUST)
+    assert len(securities_of(desk, other)) == 3
+
+
+def test_a_renamed_symbol_isnt_followed_when_a_file_is_gone(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing says whose rows the listing has."""
+    other, own, dollars = listing_beside_dollars(desk)
+    take_back(desk, dollars)
+    service, imp_id = desk.stage(other, RENAMED, day=JULY)
+    read = service._parse
+
+    def parse(imp: Import) -> ParseResult:
+        if imp.id != imp_id:
+            raise FileNotFoundError
+        return read(imp)
+
+    monkeypatch.setattr(service, "_parse", parse)
+    service.commit(imp_id)
+    assert securities_of(desk, other) == {own} | desk.held(desk.first)
+
+
+def test_an_import_that_merges_a_renamed_listing_goes_on_with_it(desk: Desk) -> None:
+    other, own, dollars = listing_beside_dollars(desk)
+    leave(desk, desk.first, desk.second)
+    take_back(desk, dollars)
+    desk.load(other, RENAMED, RENAMED, trades=True, day=LAST)
+    assert securities_of(desk, other) == {own}
+    assert desk.session.get_one(Security, own).isin == ISIN
+    before = where(desk)
+    rebuild(desk.session, desk.settings)
+    assert where(desk) == before
 
 
 def leave(desk: Desk, *portfolios: Portfolio) -> None:
