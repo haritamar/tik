@@ -45,6 +45,7 @@ from tik.db.models import (
     Account,
     Cpi,
     ErrorLog,
+    Feedback,
     FxRate,
     Import,
     Job,
@@ -1108,7 +1109,8 @@ def test_a_portfolio_copied_with_the_id_of_the_one_being_deleted_stays(
     db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch, kind: str, files: bool
 ) -> None:
     """It is copied between the first look at the first file and that file's deletion, so the first
-    is put back, and the second, looked at only after the copy, is never deleted."""
+    is put back, and the second, looked at only after the copy, is never deleted. Feedback about
+    the copied one keeps its link."""
     store, remove = raw_store(settings), LocalRawStore.delete
     keys = sorted(store.put(data, ".xls") for data in (b"first", b"second"))
     removed: list[str] = []
@@ -1124,6 +1126,11 @@ def test_a_portfolio_copied_with_the_id_of_the_one_being_deleted_stays(
         def deleting(self: LocalRawStore, key: str) -> None:
             if not removed:
                 copied_over(db, portfolio_id, keys if files else [], **COPIED[kind])
+                with db.sessions() as other:
+                    user_id, now = access.local_user(other).id, datetime.now(UTC)
+                    about = {"user_id": user_id, "portfolio_id": portfolio_id}
+                    other.add(Feedback(created_at=now, note="about the copied one", **about))
+                    other.commit()
             removed.append(key)
             remove(self, key)
 
@@ -1134,6 +1141,7 @@ def test_a_portfolio_copied_with_the_id_of_the_one_being_deleted_stays(
     with db.sessions() as session:
         assert session.scalars(select(Portfolio.name)).all() == ["copied"]
         assert sorted(session.scalars(select(Import.raw_path))) == (keys if files else [])
+        assert session.scalars(select(Feedback.portfolio_id)).all() == [portfolio_id]
 
 
 @pytest.mark.postgres
@@ -1350,6 +1358,50 @@ def test_a_stalled_build_commits_no_row_while_its_portfolio_is_deleted(
     with db.sessions() as session:
         assert session.scalar(select(func.count()).select_from(Portfolio)) == 0
         assert session.scalar(select(func.count()).select_from(PortfolioTag)) == 0
+
+
+@pytest.mark.postgres
+def test_feedback_and_errors_sent_while_the_demo_is_deleted_stay_without_their_link(
+    db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The requests found the demo visible, and commit while its files are being deleted."""
+    remove = LocalRawStore.delete
+    key = raw_store(settings).put(b"a report", ".xls")
+    now = datetime.now(UTC)
+    with db.sessions() as session:
+        user_id = access.local_user(session).id
+        portfolio = Portfolio(name="Demo", is_demo=True)
+        session.add(portfolio)
+        session.flush()
+        demo = portfolio.id
+        session.add(note_raw_file(demo, key))
+        session.commit()
+    linked: list[tuple[int | None, int | None]] = []
+
+    def deleting(self: LocalRawStore, key: str) -> None:
+        with db.sessions() as other:
+            feedback = Feedback(created_at=now, user_id=user_id, portfolio_id=demo, note="late")
+            error = ErrorLog(
+                first_seen_at=now,
+                last_seen_at=now,
+                fingerprint="late",
+                kind=ErrorKind.CLIENT_CRASH,
+                portfolio_id=demo,
+            )
+            other.add_all([feedback, error])
+            other.commit()
+            linked.append((feedback.portfolio_id, error.portfolio_id))
+        remove(self, key)
+
+    monkeypatch.setattr(LocalRawStore, "delete", deleting)
+    assert build.delete_demo(db.sessions, settings) == 1
+    assert linked == [(demo, demo)]
+    assert raw_store(settings).list() == []
+    with db.sessions() as session:
+        assert session.scalar(select(func.count()).select_from(Portfolio)) == 0
+        sent = session.execute(select(Feedback.note, Feedback.portfolio_id)).all()
+        logged = session.execute(select(ErrorLog.fingerprint, ErrorLog.portfolio_id)).all()
+        assert sent == [("late", None)] and logged == [("late", None)]
 
 
 @pytest.mark.postgres_only

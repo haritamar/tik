@@ -131,6 +131,13 @@ def note_raw_file(portfolio_id: int, key: str) -> Import:
     )
 
 
+def _unlink_kept(session: Session, portfolio_id: int) -> None:
+    for table in Base.metadata.sorted_tables:
+        if table.name in KEPT:
+            rows = table.c.portfolio_id == portfolio_id
+            session.execute(update(table).where(rows).values(portfolio_id=None))
+
+
 def delete_portfolio(
     session: Session,
     settings: Settings,
@@ -157,7 +164,9 @@ def delete_portfolio(
     so the last step looks again, and deletes nothing when the id is another portfolio's.
 
     The portfolio's row is locked while its notes are written and while it is deleted, so of two
-    builds deleting one portfolio neither leaves the other a note that points at nothing."""
+    builds deleting one portfolio neither leaves the other a note that points at nothing. A request
+    that still saw the demo can commit feedback or an error about it between the two: the last step
+    takes the link off those too, under the lock, which keeps out any later one."""
     portfolio = session.get(Portfolio, portfolio_id, populate_existing=True, with_for_update=True)
     if portfolio is None or (only_hidden and portfolio.hidden_since is None):
         session.rollback()  # the other portfolio's lock isn't kept over the store's calls
@@ -174,14 +183,12 @@ def delete_portfolio(
         {key for key in session.scalars(paths) if key}
         | {raw_key(sha) for sha in session.scalars(files)}
     )
+    _unlink_kept(session, portfolio_id)
     for table in reversed(Base.metadata.sorted_tables):
         theirs = _rows_of(table, portfolio_id)
-        if theirs is None or table.name == Portfolio.__tablename__:
+        if theirs is None or table.name in KEPT or table.name == Portfolio.__tablename__:
             continue
-        if table.name in KEPT:
-            session.execute(update(table).where(theirs).values(portfolio_id=None))
-        else:
-            session.execute(delete(table).where(theirs))
+        session.execute(delete(table).where(theirs))
     session.expire_all()
     session.add_all([note_raw_file(portfolio_id, key) for key in keys])
     session.commit()
@@ -190,6 +197,7 @@ def delete_portfolio(
         _delete_raw(session, store, ours, key)
     still_ours = select(Portfolio.id).where(ours.is_it()).with_for_update()
     if session.scalar(still_ours) is not None:
+        _unlink_kept(session, portfolio_id)
         session.execute(delete(Import).where(Import.portfolio_id == portfolio_id))
         session.execute(delete(Portfolio).where(Portfolio.id == portfolio_id))
     session.commit()
