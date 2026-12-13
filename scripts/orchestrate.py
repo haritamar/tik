@@ -1782,8 +1782,8 @@ def questions(gh: Gh = gh_api, prompt: Callable[[str], str] = input) -> int:
         path = f"repos/{{owner}}/{{repo}}/issues/{issue.number}"
         comments = trusted_comments(gh, path)
         question = latest_question(comments)
-        answered = any(marked(c.get("body") or "", ANSWER_MARK) for c in comments)
-        if RETRO in issue.labels and question is None and answered:
+        settled = any(marked(c.get("body") or "", ANSWER_MARK) for c in comments)
+        if RETRO in issue.labels and question is None and settled:
             print(f"\n#{issue.number} {issue.title}: answered already. {ANSWERED_RETRO}")
             continue
         try:
