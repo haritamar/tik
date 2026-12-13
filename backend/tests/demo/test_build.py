@@ -45,6 +45,7 @@ from tik.db.models import (
     Account,
     Cpi,
     ErrorLog,
+    Feedback,
     FxRate,
     Import,
     Job,
@@ -1350,6 +1351,50 @@ def test_a_stalled_build_commits_no_row_while_its_portfolio_is_deleted(
     with db.sessions() as session:
         assert session.scalar(select(func.count()).select_from(Portfolio)) == 0
         assert session.scalar(select(func.count()).select_from(PortfolioTag)) == 0
+
+
+@pytest.mark.postgres
+def test_feedback_and_errors_sent_while_the_demo_is_deleted_stay_without_their_link(
+    db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The requests found the demo visible, and commit while its files are being deleted."""
+    remove = LocalRawStore.delete
+    key = raw_store(settings).put(b"a report", ".xls")
+    now = datetime.now(UTC)
+    with db.sessions() as session:
+        user_id = access.local_user(session).id
+        portfolio = Portfolio(name="Demo", is_demo=True)
+        session.add(portfolio)
+        session.flush()
+        demo = portfolio.id
+        session.add(note_raw_file(demo, key))
+        session.commit()
+    linked: list[tuple[int | None, int | None]] = []
+
+    def deleting(self: LocalRawStore, key: str) -> None:
+        with db.sessions() as other:
+            feedback = Feedback(created_at=now, user_id=user_id, portfolio_id=demo, note="late")
+            error = ErrorLog(
+                first_seen_at=now,
+                last_seen_at=now,
+                fingerprint="late",
+                kind=ErrorKind.CLIENT_CRASH,
+                portfolio_id=demo,
+            )
+            other.add_all([feedback, error])
+            other.commit()
+            linked.append((feedback.portfolio_id, error.portfolio_id))
+        remove(self, key)
+
+    monkeypatch.setattr(LocalRawStore, "delete", deleting)
+    assert build.delete_demo(db.sessions, settings) == 1
+    assert linked == [(demo, demo)]
+    assert raw_store(settings).list() == []
+    with db.sessions() as session:
+        assert session.scalar(select(func.count()).select_from(Portfolio)) == 0
+        sent = session.execute(select(Feedback.note, Feedback.portfolio_id)).all()
+        logged = session.execute(select(ErrorLog.fingerprint, ErrorLog.portfolio_id)).all()
+        assert sent == [("late", None)] and logged == [("late", None)]
 
 
 @pytest.mark.postgres_only
