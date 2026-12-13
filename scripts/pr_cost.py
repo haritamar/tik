@@ -13,9 +13,10 @@ Usage:
   pr_cost.py ../tik-name --pr 84 --title "Home chart zoom" --append   # add a line to the ledger
   pr_cost.py ../tik-name --comment             # a comment for the PR (ship-pr, step 6)
 
---comment prints only a PR comment (nothing, and exit 1, when no agent was found): a `<!-- tik-cost -->` marker, a line of machine-readable totals
-(`<!-- tik-cost-data {...} -->`, which scripts/dashboard.py reads) and the summary. The session that
-merges posts it on its PR, so the cost outlives the machine (or cloud container) that did the work.
+--comment prints only a PR comment (nothing, and exit 1, when no agent was found): a
+`<!-- tik-cost -->` marker, a line of machine-readable totals (`<!-- tik-cost-data {...} -->`, which
+scripts/dashboard.py reads) and the summary. The session that merges posts it on its PR, so the
+cost outlives the machine (or cloud container) that did the work.
 
 The ledger is an optional Markdown file with a line per PR: docs/COSTS.md where a checkout has one,
 or any file named with --ledger (created when missing).
