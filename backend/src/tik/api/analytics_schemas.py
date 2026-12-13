@@ -179,7 +179,10 @@ class SummaryOut(BaseModel):
     lines: list[SummaryLineOut]
     total: SummaryLineOut | None
     group_totals: list[SummaryLineOut] = Field(description="when the accounts span both groups")
-    problems: Notes = Field(description="accounts left out, and why")
+    problems: Notes = Field(
+        description="what isn't in the figures, and why: accounts left out (`left_out`), accounts "
+        "that only start after `end`, and moves of a counted account that can't be valued"
+    )
     left_out: list[int] = Field(
         description="the accounts that can't be counted in the total (an account that only "
         "starts after `end` isn't one): they never had a value"

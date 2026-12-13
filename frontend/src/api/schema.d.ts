@@ -5516,7 +5516,7 @@ export interface components {
       group_totals: components["schemas"]["SummaryLineOut"][];
       /**
        * Problems
-       * @description accounts left out, and why
+       * @description what isn't in the figures, and why: accounts left out (`left_out`), accounts that only start after `end`, and moves of a counted account that can't be valued
        */
       problems: components["schemas"]["NoteOut"][];
       /**

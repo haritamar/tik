@@ -10,13 +10,14 @@ answer, in this order (decided with the maintainer, 07/12/2026 and 08/12/2026):
    the rest: the one imported last is left out (the file just added is the likely culprit, even
    when it is dated before the others), and so on while another remains.
 2. `stated`: the total its newest report states, when no earlier state passes (an account with
-   only a holdings report, say).
+   only a holdings report, say); an older one's when that can't be valued.
 
 Nothing is stored: fixing the data (or importing the missing report) changes the answer by
 itself."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -25,11 +26,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.db.enums import CashModel, CashSource, Institution
-from tik.db.models import Account, CashSnapshot, HoldingsSnapshot, Import
+from tik.db.models import Account, CashSnapshot, HoldingsSnapshot, Import, Transaction
 from tik.reconcile.health import (
     AccountHealth,
     account_health,
-    ledger_balances,
+    ledger_days,
     reported_or_assumed_cash,
     spark_balance,
     statements,
@@ -122,30 +123,36 @@ class Stated:
     values: dict[int, Decimal] = field(default_factory=dict)
 
 
-def stated(session: Session, health: AccountHealth, end: date) -> Stated | None:
-    """The newest statement of the account's holdings on or before `end`; None without any."""
+def stated(session: Session, health: AccountHealth, end: date) -> Iterator[Stated]:
+    """The statements of the account's holdings on or before `end`, the newest first."""
     account = health.account
     rows = [t for t in health.transactions if t.value_date <= end]
-    out = AccountHealth(account, health.coverage, transactions=health.transactions)
-    values: dict[int, Decimal] = {}
+
+    def blank() -> AccountHealth:
+        return AccountHealth(account, health.coverage, transactions=health.transactions)
+
     if account.institution.is_pension:
         ended = [(to, s) for _, to, s in statements(session, account.id) if to <= end]
-        if not ended:
-            return None
-        day, statement = max(ended, key=lambda s: s[0])
-        closing = Decimal(statement["closing"])
-        out.opening = Opening(day + DAY, {}, {"ILS": closing} if closing else {})
-        return Stated(out, day)
+        for day, statement in sorted(ended, key=lambda s: s[0], reverse=True):
+            closing = Decimal(statement["closing"])
+            out = blank()
+            out.opening = Opening(day + DAY, {}, {"ILS": closing} if closing else {})
+            yield Stated(out, day)
+        return
     if account.institution is Institution.KRAKEN:
-        if not rows:
-            return None
-        day = max(t.value_date for t in rows)
-        out.opening = Opening(day + DAY, *ledger_balances(session, rows))
-        return Stated(out, day)
-    newest = _newest_report(session, account, end)
-    if newest is None:
-        return None
-    day = newest
+        for day, coins, usd in reversed(ledger_days(session, rows)):
+            out = blank()
+            out.opening = Opening(day + DAY, coins, usd)
+            yield Stated(out, day)
+        return
+    for day in sorted(_report_days(session, account, end), reverse=True):
+        yield _reported(session, blank(), rows, day)
+
+
+def _reported(session: Session, out: AccountHealth, rows: list[Transaction], day: date) -> Stated:
+    """What the holdings report of `day` states."""
+    account = out.account
+    values: dict[int, Decimal] = {}
     quantities: dict[int, Decimal] = {}
     for h in session.scalars(
         select(HoldingsSnapshot).where(
@@ -170,8 +177,8 @@ def stated(session: Session, health: AccountHealth, end: date) -> Stated | None:
     return Stated(out, day, values)
 
 
-def _newest_report(session: Session, account: Account, end: date) -> date | None:
-    """The day of the newest holdings report. One that lists only cash counts where the cash is
+def _report_days(session: Session, account: Account, end: date) -> set[date]:
+    """The days of its holdings reports. One that lists only cash counts where the cash is
     inside the account: everything else it held is gone."""
     held = select(HoldingsSnapshot.as_of).where(
         HoldingsSnapshot.account_id == account.id, HoldingsSnapshot.as_of <= end
@@ -184,4 +191,4 @@ def _newest_report(session: Session, account: Account, end: date) -> date | None
     days = set(session.scalars(held))
     if account.cash_model is CashModel.INSIDE or not days:
         days |= set(session.scalars(cash))
-    return max(days, default=None)
+    return days

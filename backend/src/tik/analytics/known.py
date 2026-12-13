@@ -6,8 +6,8 @@ can't be valued today".
 
 `settle` is the one way every page gets an account: complete, or narrowed to what is known of it.
 
-- Its data fails a check: the latest state that passes, else what its newest report states
-  (reconcile/last_state.py).
+- Its data fails a check: the latest state that passes, else what its newest report that can be
+  valued states (reconcile/last_state.py).
 - Something can't be priced: the last day everything can be (V, `known_to`), and the first day from
   which everything up to V can (J, `known_from`).
 
@@ -18,7 +18,7 @@ a loss, and money moved to another account isn't counted twice or lost."""
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -154,20 +154,53 @@ def settle(
                 return found
             fitted = _fit(found, market, end, currency, view, daily)
             if isinstance(fitted, AccountData):
+                if _counts_at_nothing(fitted, found.last_day(end), market, end, currency):
+                    # A newer report that says what came in since is worth beats 0.
+                    newer = _stated(session, account, market, end, currency, fitted.reason,
+                                    fitted.last_day(end))  # fmt: skip
+                    if newer is not None:
+                        return newer
                 return _with_estimated(fitted, market, end, currency)
             problem = fitted
-        strict = AccountData.load(session, account)
-        problem = problem or incomplete(account)
-        statement = stated(session, strict.health, end)
-        if statement is None:
-            return _named(problem, account)
+        return _stated(session, account, market, end, currency, problem) or _named(
+            problem or incomplete(account), account
+        )
+
+
+def _counts_at_nothing(
+    d: AccountData, last: date, market: Market, end: date, currency: str
+) -> bool:
+    """Whether the account was empty on its last valued day, before `last`, and nothing that came
+    in since has a value."""
+    known_to = d.last_day(end)
+    if known_to >= last:
+        return False
+    held = d.position(known_to)
+    return not held.quantities and not held.cash and not since(d, market, end, currency).steps
+
+
+def _stated(
+    session: Session, account: Account, market: Market, end: date, currency: str,
+    problem: Note | None, after: date = date.min,
+) -> AccountData | None:  # fmt: skip
+    """The account at what its newest statement that can be valued says (one of a day after
+    `after`); None without any. The reason is the price a newer one lacks, or the rest of its data
+    (`problem`), else the check that fails."""
+    strict = AccountData.load(session, account)
+    unpriced: Note | None = None
+    for statement in stated(session, strict.health, end):
+        if statement.day <= after:
+            break
         d = replace(strict, health=statement.health, known_to=statement.day, history=False,
-                    reason=_failure(strict) or problem, stated_values=statement.values)  # fmt: skip
+                    reason=unpriced or problem or _failure(strict) or incomplete(account),
+                    stated_values=statement.values)  # fmt: skip
         try:
             holdings_at(d, market, statement.day, currency)
-        except MarketError:
-            return _named(problem, account)
+        except MarketError as e:
+            unpriced = unpriced or note_of(e)
+            continue
         return d
+    return None
 
 
 @dataclass(frozen=True)
@@ -263,7 +296,7 @@ def _fit(
         i -= 1
     if i < 0:
         return first_failure or error
-    known_to, held = stretches[i].last, stretches[i].position
+    known_to, emptied = stretches[i].last, i
     outside = d.account.cash_model is CashModel.OUTSIDE
 
     def flow_failure(s: _Stretch) -> Note | None:
@@ -301,13 +334,16 @@ def _fit(
         cut_by=cut_by if known_from > d.start else None,
         cut_rate_from=first_rate_of(market, cut_by) if known_from > d.start else None,
         known_to=known_to if known_to < last else None if later else d.known_to,
-        reason=d.reason or first_failure,
+        # What can't be priced, when that is what sets the day: a check that failed says less then.
+        reason=first_failure if known_to < last else d.reason,
         history=known_from <= known_to,
     )
-    # An account that was empty on that day: it says nothing of what came in since, unless some of
-    # that has a value.
-    empty = known_to < last and not held.quantities and not held.cash
-    if empty and not since(narrowed, market, end, currency).steps:
+    # An account that was empty on that day, with nothing of a value since: it counts at 0 when it
+    # once had a value, else it never had one.
+    if _counts_at_nothing(narrowed, last, market, end, currency) and not any(
+        (s.position.quantities or s.position.cash) and failure(s, s.last) is None
+        for s in stretches[:emptied]
+    ):
         return first_failure or error
     return narrowed
 
@@ -476,6 +512,42 @@ class Since:
         return self.base + self.moved(day)
 
 
+def _rows_after(d: AccountData, last: date, end: date) -> dict[date, list[Transaction]]:
+    """The rows after its last known day, up to `end`, by day; not what tik estimated itself."""
+    rows: dict[date, list[Transaction]] = defaultdict(list)
+    for t in d.transactions:
+        if last < t.value_date <= end and not is_estimate(t):
+            rows[t.value_date].append(t)
+    return rows
+
+
+def _emptied(
+    d: AccountData, last: date, rows: dict[date, list[Transaction]]
+) -> Iterator[tuple[date, bool]]:
+    """Each day of these rows, in order, with whether everything the account held on its last
+    known day or since has left by the end of it."""
+    position = d.position(last)
+    quantities, cash = dict(position.quantities), dict(position.cash)
+
+    def empty() -> bool:
+        return not any(quantities.values()) and all(abs(a) < EMPTY for a in cash.values())
+
+    held = not empty()
+    for day in sorted(rows):
+        for t in rows[day]:
+            _apply(t, quantities, cash, d.account.cash_model)
+        yield day, held and empty()
+        held = held or not empty()
+
+
+def ended_on(d: AccountData, end: date) -> date | None:
+    """The day of the last row of an account that everything left after its last known day; None
+    while it still holds something at `end` (or says nothing of how it was emptied)."""
+    last = d.last_day(end)
+    days = list(_emptied(d, last, _rows_after(d, last, end)))
+    return days[-1][0] if days and days[-1][1] else None
+
+
 def since(d: AccountData, market: Market, end: date, currency: str) -> Since:
     """The account's value on its last day by `end`, and the money known to have moved in or out
     from then to `end`, each at its own day's rate: deposits, withdrawals and insurance where the
@@ -485,10 +557,7 @@ def since(d: AccountData, market: Market, end: date, currency: str) -> Since:
     accounts nets out whether it was confirmed or not."""
     last = d.last_day(end)
     base = sum((h.value for h in holdings_at(d, market, last, currency)), ZERO)
-    rows: dict[date, list[Transaction]] = defaultdict(list)
-    for t in d.transactions:
-        if last < t.value_date <= end and not is_estimate(t):
-            rows[t.value_date].append(t)
+    rows = _rows_after(d, last, end)
     if not rows:
         return Since(last, base, (), False, ())
     inside = d.account.cash_model is CashModel.INSIDE
@@ -518,20 +587,10 @@ def since(d: AccountData, market: Market, end: date, currency: str) -> Since:
     for day, key, amount in amounts:
         if key not in unpriced:
             by_day[day] += amount
-    position = d.position(last)
-    quantities, cash = dict(position.quantities), dict(position.cash)
-
-    def empty() -> bool:
-        return not any(quantities.values()) and all(abs(a) < EMPTY for a in cash.values())
-
     steps: list[tuple[date, Decimal]] = []
-    value, held, emptied = base, not empty(), False
-    for day in sorted(rows):
-        for t in rows[day]:
-            _apply(t, quantities, cash, d.account.cash_model)
+    value, emptied = base, False
+    for day, emptied in _emptied(d, last, rows):
         step = by_day.get(day, ZERO)
-        emptied = held and empty()
-        held = held or not empty()
         if emptied or (value >= 0 and value + step < 0):
             step = -value  # it left for more (or, emptied, for less) than it was last worth
         if step:

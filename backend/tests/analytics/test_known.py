@@ -4,6 +4,7 @@ value, plus the money moved since, and every page agrees and says so. All figure
 from __future__ import annotations
 
 import json
+import random
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
@@ -13,6 +14,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from tik.analytics.allocation import allocation
+from tik.analytics.costs import left_out_by, unknown_after
 from tik.analytics.flows import AccountData, View
 from tik.analytics.known import (
     checked,
@@ -22,6 +24,7 @@ from tik.analytics.known import (
     settle,
     since,
     values_rest_on,
+    without_history,
 )
 from tik.analytics.market import Market
 from tik.analytics.periods import by_tag, by_year, change
@@ -55,6 +58,7 @@ from tik.db.models import (
 from tik.marketdata.prices import PriceQuote, PriceTable
 from tik.notes import Note
 from tik.reconcile.health import SPARK_BALANCE, account_health
+from tik.reconcile.last_state import stated
 
 T = TransactionType
 JAN_1 = date(2025, 1, 1)
@@ -1121,3 +1125,260 @@ def test_the_estimated_share_is_of_everything_held_counted_gross(
                       cash={"ILS": D(cash)})  # fmt: skip
     data = replace(data, health=replace(data.health, opening=opening))
     assert (estimated_prices(data, w.market(), end, "ILS") is not None) is said
+
+
+# ---- What an outdated account's later days and older reports say (#18)
+
+
+def emptied_then_unpriced(session: Session) -> tuple[World, Account, Security]:
+    """10 X bought at 100 on 01/02/2024 and sold at 120 on 01/10/2024; 5 Y, with no price, arrive
+    on 10/03/2025."""
+    w = World(session)
+    x = w.security("1100001", {d(1, 1, 2024): "100", d(30, 9, 2024): "100", d(1, 10, 2024): "120"})
+    y = w.security("1100002", {})
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 2, 2024), T.BUY, "-1000", x, "10")
+    w.row(rows, d(1, 10, 2024), T.SELL, "1200", x, "-10")
+    w.row(rows, d(10, 3), T.SECURITY_TRANSFER_IN, "0", y, "5")
+    return w, bank, y
+
+
+def test_an_emptied_account_keeps_its_years_when_something_unpriced_arrives(
+    session: Session,
+) -> None:
+    w, _, y = emptied_then_unpriced(session)
+    assert agree(w, d(9, 3), "0").lines[0].outdated is None
+    report = agree(w, d(30, 6), "0")
+    assert report.left_out == [] and report.problems == []
+    stale = report.lines[0].outdated
+    assert stale is not None and (stale.as_of, stale.value) == (d(9, 3), 0)
+    assert (stale.reason.code, stale.reason.params["security_id"]) == ("no_price", y.id)
+    chart = w.chart(d(30, 6))
+    assert (chart[d(31, 10, 2024)].value, chart[d(31, 10, 2024)].contributions) == (0, -200)
+    assert chart[d(30, 9, 2024)].value == 1000
+    assert chart[d(30, 6)].value - chart[d(30, 6)].contributions == 200  # the gain of 2024 stays
+    years = by_year(report.settled, w.market(), d(30, 6))
+    assert years[0].start == d(1, 2, 2024) and years[0].twr.rate == pytest.approx(0.2)
+
+
+def test_a_newer_report_that_states_its_worth_beats_nothing(session: Session) -> None:
+    w, bank, y = emptied_then_unpriced(session)
+    w.holdings(bank, d(31, 5), {y: "5"}, values={y: "700"})
+    agree(w, d(30, 5), "0")
+    stale = agree(w, d(30, 6), "700").lines[0].outdated
+    assert stale is not None and (stale.as_of, stale.reason.code) == (d(31, 5), "no_price")
+
+
+def test_an_emptied_account_that_only_held_unpriced_things_never_had_a_value(
+    session: Session,
+) -> None:
+    w = World(session)
+    y, z = w.security("1100002", {}), w.security("1100003", {})
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(JAN_1, d(31, 12)))
+    w.row(rows, d(1, 2), T.SECURITY_TRANSFER_IN, "0", y, "5")
+    w.row(rows, d(1, 3), T.SECURITY_TRANSFER_OUT, "0", y, "-5")
+    w.row(rows, d(1, 4), T.SECURITY_TRANSFER_IN, "0", z, "5")
+    assert w.report(d(30, 6)).left_out == [bank.id]
+
+
+def test_a_move_that_isnt_counted_isnt_a_skipped_account(session: Session) -> None:
+    w = moved_money(session, None)
+    z = w.security("1100007", {})
+    imp = session.query(Import).order_by(Import.id).first()
+    assert imp is not None
+    w.row(imp, d(15, 11), T.SECURITY_TRANSFER_IN, "0", z, "3")
+    new = w.account("New", Institution.OTSAR, CashModel.OUTSIDE)
+    w.row(w.file(new, period=(JAN_1, d(31, 12))), d(1, 2), T.SECURITY_TRANSFER_IN, "0", z, "1")
+    text = format_report(w.report(d(20, 11)))
+    assert [x.split(":")[0] for x in text if x.startswith(("skipped", "a move"))] == [
+        "a move that is not counted", "skipped New",
+    ]  # fmt: skip
+    assert any(x.startswith("a move that is not counted: A: ") for x in text)
+
+
+@pytest.mark.parametrize("fee", [None, d(5, 2, 2026)])
+def test_costs_dont_miss_an_account_that_ended_before_the_period(
+    session: Session, fee: date | None
+) -> None:
+    """A report of 31/07 doesn't fit, and everything is sold on 01/09: the account is missing from
+    2025, and from a later year only when it still has a row there."""
+    w = World(session)
+    x = w.security("1100001", {d(31, 12, 2024): "100"})
+    a = w.account("A", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(a, period=(JAN_1, d(31, 12, 2027)))
+    w.holdings(a, d(30, 6), {x: "10"})
+    w.holdings(a, d(31, 7), {x: "12"})
+    sale = w.row(rows, d(1, 9), T.SELL, "1000", x, "-10")
+    if fee is not None:
+        w.row(rows, fee, T.FEE_OTHER, "-3")
+    found = checked(session, a)
+    assert found is not None and found.known_to == d(30, 7)
+
+    def missing(year: int) -> bool:
+        entry = unknown_after(found, d(31, 12, 2027))
+        assert entry is not None
+        return bool(left_out_by([entry], date(year, 1, 1), date(year, 12, 31)))
+
+    assert [missing(y) for y in (2025, 2026, 2027)] == [True, fee is not None, False]
+    assert unknown_after(found, d(31, 8)) == (a.id, d(31, 7), None)  # not sold yet
+    session.delete(sale)
+    session.flush()
+    found = checked(session, a)
+    assert found is not None and [missing(y) for y in (2025, 2026, 2027)] == [True] * 3
+
+
+def test_a_securitys_chart_has_no_gain_from_an_account_known_only_before_it(
+    session: Session,
+) -> None:
+    w = World(session)
+    x = w.security("1100001", {d(31, 12, 2024): "100", d(28, 2): "100", d(1, 3): "110"})
+    a = w.account("A", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(a, period=(JAN_1, d(30, 6)))
+    w.row(rows, JAN_1, T.BUY, "-2000", x, "20")
+    w.holdings(a, d(31, 12, 2024), {x: "10"})
+    w.holdings(a, JAN_1, {x: "12"})
+    found = checked(session, a)
+    assert found is not None and not found.history and found.known_to == d(31, 12, 2024)
+
+    def points(start: date, end: date) -> list[Point]:
+        return value_series([found], w.market(), start, end, Freq.MONTH, security_id=x.id)
+
+    shown = {p.day: (p.value, p.contributions) for p in points(date.min, d(31, 3))}
+    assert shown == {d(31, 1): (1000, 1000), d(28, 2): (1000, 1000), d(31, 3): (1100, 1000)}
+    assert points(date.min, d(31, 12, 2024)) == []  # it joins only after its last known day
+
+
+def test_a_securitys_chart_from_after_an_accounts_last_valued_day(session: Session) -> None:
+    w = moved_money(session, None)
+    x = session.query(Security).filter(Security.tase_number == "1100001").one()
+    a = checked(session, session.query(Account).filter(Account.display_name == "A").one())
+    assert a is not None and a.history and a.known_to == d(9, 11)
+    w.price(x, d(19, 11), "110")
+    w.price(x, d(10, 11), "110")
+    market = w.market()
+    points = value_series([a], market, d(15, 11), d(20, 11), Freq.DAY, security_id=x.id)
+    assert [(p.value, p.contributions) for p in points] == [(1100, 1100)] * 5 + [(1200, 1100)]
+    within = value_series([a], market, d(5, 11), d(20, 11), Freq.DAY, security_id=x.id)
+    assert (within[-1].value, within[-1].contributions) == (1200, 1100)
+
+
+def test_an_older_report_stands_in_for_one_that_cant_be_valued(session: Session) -> None:
+    w = World(session)
+    x, y = w.security("1100001", {JAN_1: "100"}), w.security("1100002", {})
+    a = w.account("A")
+    w.holdings(a, d(31, 3), {x: "5"}, "50")
+    w.holdings(a, d(30, 4), {x: "6", y: "1"}, "50", {y: "70"})
+    w.holdings(a, d(31, 5), {x: "6", y: "2"}, "50")
+    w.holdings(a, d(30, 6), {x: "6", y: "3"}, "50")
+    assert agree(w, d(30, 4), "720").lines[0].outdated is not None
+    stale = agree(w, d(31, 7), "720").lines[0].outdated  # 6 x 100 + the 70 stated + 50
+    assert stale is not None and stale.as_of == d(30, 4)
+    assert (stale.reason.code, stale.reason.params["security_id"]) == ("no_price", y.id)
+
+
+def test_a_ledgers_earlier_day_stands_in_for_one_that_cant_be_valued(session: Session) -> None:
+    w = World(session)
+    a = ledger(w, [(d(1, 2), "XXBT", "spot", "10", "10"), (d(1, 2), "XBT", "spot", "2", "12")])
+    new = Security(symbol="NEW", name="NEW", currency="USD", price_unit=PriceUnit.CRYPTO,
+                   kind=SecurityKind.CRYPTO)  # fmt: skip
+    session.add(new)
+    session.flush()
+    raw = {"asset": "NEW", "wallet": "spot", "amount": "3", "fee": "0", "txid": "N", "balance": "3",
+           "time": "2025-05-01 10:00:00"}  # fmt: skip
+    w.row(w.file(a), d(1, 5), T.SECURITY_TRANSFER_IN, "0", new, "3", "USD", raw=raw)
+    assert checked(session, a) is None
+    stale = agree(w, d(30, 6), "1200").lines[0].outdated
+    assert stale is not None and (stale.as_of, stale.reason.code) == (d(1, 2), "no_price")
+
+
+def test_the_reason_is_the_missing_price_that_sets_the_day(session: Session) -> None:
+    """The report that doesn't match is of after the missing price, and even after the end."""
+    w, bank, x, y = unpriced_arrival(session)
+    w.holdings(bank, d(30, 6), {x: "10"})
+    w.holdings(bank, d(31, 8), {x: "99", y: "5"})
+    found = checked(session, bank)
+    assert found is not None and found.reason is not None
+    assert (found.known_to, found.reason.code) == (d(30, 8), "holdings_differ")
+    for end in (d(12, 7), d(30, 9)):
+        stale = w.report(end).lines[0].outdated
+        assert stale is not None and (stale.as_of, stale.reason.code) == (d(9, 7), "no_price")
+        assert stale.reason.params["security_id"] == y.id
+
+
+def test_a_move_without_a_price_cuts_the_history_at_its_day(session: Session) -> None:
+    """Y arrives and leaves on one day: every day can be valued, the two moves can't."""
+    w = World(session)
+    x, y = w.security("1100001", {JAN_1: "100"}), w.security("1100002", {})
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(JAN_1, d(31, 12)))
+    w.row(rows, d(1, 2), T.BUY, "-1000", x, "10")
+    w.row(rows, d(1, 3), T.SECURITY_TRANSFER_IN, "0", y, "5")
+    w.row(rows, d(1, 3), T.SECURITY_TRANSFER_OUT, "0", y, "-5")
+    report = agree(w, d(30, 6), "1000")
+    [found] = report.settled
+    assert report.lines[0].outdated is None and found.known_from == d(2, 3)
+    assert found.cut_by is not None and found.cut_by.params["security_id"] == y.id
+    assert [getattr(n, "code", "") for n in report.lines[0].notes] == ["history_from_price"]
+
+
+def test_why_an_account_that_counts_has_no_returns(session: Session) -> None:
+    w = World(session)
+    a = w.account("A")
+    w.row(w.file(a, period=(JAN_1, d(31, 12))), d(1, 2), T.CASH_DEPOSIT, "100", currency="EUR")
+    w.rate("EUR", d(30, 6), "4")
+    [found] = agree(w, d(30, 6), "400").settled  # valued on one day: nothing to compare it with
+    assert not found.history and found.reason is None
+    assert without_history(found).code == "history_from_rate"
+    assert without_history(replace(found, known_from=None)).code == "account_incomplete"
+    said = without_history(replace(found, reason=Note("no_price", "no price", security_id=1)))
+    assert (said.code, said.params["account"]) == ("no_price", "A")
+
+
+def test_nothing_stated_by_the_end(session: Session) -> None:
+    """A pension and a Kraken account whose first report, or row, is after the end."""
+    w = World(session)
+    start, end, opening, _, deposits = BROKEN
+    pension(w, (start, end, opening, "12000", deposits))
+    ledger_breaks_at_once(w)
+    for account in session.query(Account):
+        health = account_health(session, account)
+        assert list(stated(session, health, d(31, 1))) == []
+        assert len(list(stated(session, health, d(31, 12)))) == 1
+        assert isinstance(settle(session, account, w.market(), d(31, 1)), Note)
+
+
+def test_an_account_with_a_value_never_leaves_the_total(session: Session) -> None:
+    """Invented accounts at random (a fixed seed): one that has a value at some end date is in the
+    total at every later one."""
+    chance = random.Random(18)
+    w = World(session)
+    priced = w.security("1100001", {d(1, 1, 2024): "100"})
+    later = w.security("1100002", {d(1, 6): "40"})
+    never = w.security("1100003", {})
+    for n in range(40):
+        kind = chance.choice([Institution.OTSAR, Institution.EXCELLENCE])
+        model = CashModel.OUTSIDE if kind is Institution.OTSAR else CashModel.INSIDE
+        a = w.account(f"A{n}", kind, model)
+        held: dict[Security, int] = {priced: 0, later: 0, never: 0}
+        rows = w.file(a, period=(JAN_1, d(31, 12))) if chance.random() < 0.8 else None
+        for month in range(1, 12):
+            x = chance.choice([priced, priced, later, never])
+            move = -held[x] if held[x] and chance.random() < 0.6 else chance.randint(1, 9)
+            if rows is not None and chance.random() < 0.5:
+                held[x] += move
+                w.row(rows, d(5, month), T.SECURITY_TRANSFER_IN if move > 0 else
+                      T.SECURITY_TRANSFER_OUT, "0", x, str(move))  # fmt: skip
+            if chance.random() < 0.2:
+                wrong = chance.choice([0, 0, 1])
+                shown = {s: str(q + wrong) for s, q in held.items() if q + wrong}
+                cash = "10" if model is CashModel.INSIDE else None
+                if shown or cash:
+                    w.holdings(a, d(20, month), shown, cash)
+    valued: set[int] = set()
+    for month in range(1, 13):
+        report = w.report(d(28, month))
+        assert not valued & set(report.left_out), month
+        valued |= {x.account_id for x in report.lines if x.value and x.account_id is not None}
+    assert len(valued) > 20
