@@ -657,6 +657,28 @@ def test_a_merge_asks_about_a_currency_no_rows_state_any_more(
         rebuild(desk.session, desk.settings)
 
 
+@pytest.mark.parametrize("picked", [False, True])
+def test_a_merge_midway_keeps_what_the_preview_decided(desk: Desk, picked: bool) -> None:
+    """The merge gives the security that stays a stated currency, which a live report of it states
+    too (it waits for an admin, or agrees with a pick): the question is still recorded."""
+    desk.load(desk.second, replace(BY_NUMBER, currency=None, currency_stated=False))
+    if picked:
+        desk.number().currency, desk.number().currency_source = "ILS", MANUAL
+        desk.session.commit()
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(BY_NUMBER, key="3333333"))  # the second's rows go
+    desk.load(desk.first, BY_ISIN, account="88")
+    desk.load(desk.first, replace(BY_NUMBER, key="2222222"), account="88")
+    assert desk.number().currency_source is (MANUAL if picked else None)
+    preview = desk.load(desk.first, replace(BOTH, currency="USD"), day=NEXT)
+    assert codes(preview) == ["security_checked"] and not preview.conflicts
+    for _ in range(2):  # a rebuild changes nothing
+        fund = desk.number()
+        assert (fund.isin, fund.currency, fund.currency_source) == (ISIN, "ILS", REPORT)
+        assert desk.open() == [(ClaimField.CURRENCY, "USD")]
+        rebuild(desk.session, desk.settings)
+
+
 @pytest.mark.parametrize("source", [None, MANUAL])
 def test_an_admins_merge_asks_about_two_stated_currencies(
     desk: Desk, source: CurrencySource | None

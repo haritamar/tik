@@ -2338,6 +2338,8 @@ class ImportService:
             except MergeConflictError as e:
                 raise ImportError_(str(e)) from e
             self._held.clear()
+            if old in self._backed:  # what the preview decided holds for the one that stays
+                self._backed[security.id] = self._backed.pop(old)
             if self.holders is not None:
                 self.holders.setdefault(security.id, set()).update(self.holders.pop(old, set()))
         security.isin = p.value
