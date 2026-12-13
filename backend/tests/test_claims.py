@@ -694,7 +694,7 @@ def duplicate_asked_about_dollars(desk: Desk, kept: bool = True) -> None:
         desk.answer(accept=False)
 
 
-@pytest.mark.parametrize("picked", [None, "ILS"])
+@pytest.mark.parametrize("picked", [None, "assumed", "stated"])
 @pytest.mark.parametrize("kept", [True, False])
 @pytest.mark.parametrize("shared", [True, False])
 def test_a_merge_knows_what_was_asked_about_the_duplicate(
@@ -704,7 +704,8 @@ def test_a_merge_knows_what_was_asked_about_the_duplicate(
     duplicate_asked_about_dollars(desk, kept)
     if not shared:
         desk.load(desk.second, replace(BY_NUMBER, key="2222222"), account="99")
-    desk.load(desk.first, replace(BY_NUMBER, currency=picked, currency_stated=False))
+    currency = "ILS" if picked else None
+    desk.load(desk.first, replace(BY_NUMBER, currency=currency, currency_stated=picked == "stated"))
     preview = desk.load(desk.first, replace(BOTH, currency="USD"), day=NEXT, admin=shared)
     said = "currency_kept" if kept else "security_checked"
     assert codes(preview) == [*(["securities_merge_for_all"] if shared else []), said]
@@ -714,11 +715,42 @@ def test_a_merge_knows_what_was_asked_about_the_duplicate(
             "ILS",
             "Fund: the report says USD; keeping ILS, as the administrator decided",
         )
-    for _ in range(2):  # a rebuild changes nothing
+    for _ in range(2):  # a rebuild keeps the security and its question as they are
         fund = desk.number()
         assert (fund.isin, fund.currency, fund.currency_source) == (ISIN, "ILS", REPORT)
         assert desk.open() == ([] if kept else [(ClaimField.CURRENCY, "USD")])
         rebuild(desk.session, desk.settings)
+
+
+@pytest.mark.parametrize("shared", [True, False])
+@pytest.mark.parametrize("duplicates", [None, MANUAL])
+@pytest.mark.parametrize("survivors", [None, "assumed", MANUAL, REPORT])
+def test_an_answer_counts_also_where_no_report_stated_the_duplicates_currency(
+    desk: Desk, survivors: str | None, duplicates: CurrencySource | None, shared: bool
+) -> None:
+    """Dollars were kept out of a duplicate whose currency is unknown, or was picked by hand."""
+    desk.load(desk.first, replace(BY_ISIN, currency=None, currency_stated=False), account="88")
+    desk.load(desk.second, replace(BY_ISIN, currency="USD"), account="99")
+    desk.answer(accept=False)
+    if duplicates:
+        [duplicate] = desk.session.scalars(select(Security))
+        duplicate.currency, duplicate.currency_source = "ILS", duplicates
+    if not shared:
+        desk.load(desk.second, replace(BY_NUMBER, key="2222222"), account="99")
+    desk.load(desk.first, replace(BY_NUMBER, currency="ILS" if survivors else None,
+                                  currency_stated=survivors == REPORT))  # fmt: skip
+    if survivors == MANUAL:
+        desk.number().currency_source = MANUAL
+    desk.session.commit()
+    preview = desk.load(desk.first, replace(BOTH, currency="USD"), day=NEXT, admin=shared)
+    known = bool(survivors or duplicates)  # nothing is kept where neither has a currency
+    merges = ["securities_merge_for_all"] if shared else []
+    assert codes(preview) == [*merges, *(["currency_kept"] if known else [])]
+    assert not preview.conflicts and desk.open() == []
+    fund = desk.number()
+    assert (fund.isin, fund.currency) == (ISIN, "ILS" if known else None)
+    if known:
+        assert preview.warnings[-1].params["stored"] == "ILS"
 
 
 def test_an_answer_about_the_duplicate_settles_the_same_question_about_the_other(
