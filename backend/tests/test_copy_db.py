@@ -24,6 +24,7 @@ from tik.copy_db import CopyDbError, run_copy
 from tik.db.base import Base
 from tik.db.enums import (
     ErrorKind,
+    FeedbackStatus,
     FetchStatus,
     FxSource,
     JobKind,
@@ -46,6 +47,7 @@ from tik.db.models import (
     MarketdataFetch,
     Portfolio,
     Price,
+    PriceFile,
     Security,
     Transaction,
     User,
@@ -56,7 +58,7 @@ from tik.demo import build
 from tik.demo.build import build_demo
 from tik.demo.delete import _rows_of, rows_of_others
 from tik.importers.base import ReportFile
-from tik.ingest.raw_store import LocalRawStore, sha256_hex
+from tik.ingest.raw_store import UNREADABLE_PREFIX, GcsRawStore, LocalRawStore, sha256_hex
 from tik.ingest.staging import ImportService
 
 NAME = "Zebra Family Trust"  # an invented portfolio name that must never be printed
@@ -507,6 +509,157 @@ def test_a_refresh_in_progress_refuses(
     with pytest.raises(CopyDbError, match=r"jobs \(pending or running\)"):
         run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
     assert target_counts()["jobs"] == 1 and target_counts()["portfolios"] == 0
+
+
+def error_naming(settings: Settings, sha: str, **fields: Any) -> None:
+    """An error with no portfolio whose kept file is `sha`."""
+    migrate(settings)
+    now = datetime(2026, 12, 6, 7, 0, tzinfo=UTC)
+    db = open_database(settings)
+    with db.sessions.begin() as session:
+        session.add(
+            ErrorLog(
+                first_seen_at=now, last_seen_at=now, fingerprint=sha256_hex(sha.encode()),
+                kind=ErrorKind.IMPORT_READ, file_sha256=sha, **fields,
+            )
+        )  # fmt: skip
+    db.close()
+
+
+def kept_for_an_error(bucket: FakeBucket, data: bytes, *folders: str, **fields: Any) -> str:
+    """A file the target kept for an error, in each of the bucket's folders."""
+    sha = sha256_hex(data)
+    for folder in folders:
+        bucket.blob(f"{folder}/{sha}.xlsx").upload_from_string(data)
+    error_naming(get_settings(), sha, **fields)
+    return sha
+
+
+@postgres
+def test_the_files_of_replaced_errors_are_deleted(
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kept_for_an_error(raw_bucket, b"an unreadable report", "unreadable")
+    kept_for_an_error(raw_bucket, b"a demo's file", "raw")
+    settled = {
+        "status": FeedbackStatus.DONE,
+        "pr": 1,
+        "closed_at": datetime(2026, 12, 7, tzinfo=UTC),
+    }
+    kept_for_an_error(raw_bucket, b"a demo's file, its error settled", "raw", **settled)
+    raw_bucket.blob("unreadable/" + "a" * 64 + ".xlsx").upload_from_string(b"of no error")
+    assert main(copy_args(source)) == 0
+    assert "files of the target's replaced errors deleted: 3" in capsys.readouterr().out
+    assert raw_bucket.names("raw/") == sorted(f"raw/{p.name}" for p in source.raw.iterdir())
+    assert raw_bucket.names("unreadable/") == ["unreadable/" + "a" * 64 + ".xlsx"]
+
+
+@postgres
+def test_an_error_file_the_source_has_stays_in_the_raw_store_only(
+    source: Source, raw_bucket: FakeBucket
+) -> None:
+    """The source read the report that the target couldn't: its raw copy stays, whether or not a
+    row names it, and the one kept for the error goes."""
+    (source.raw / f"{sha256_hex(b'in no row')}.xlsx").write_bytes(b"in no row")
+    files = sorted(source.raw.iterdir())
+    assert len(files) == 2
+    for path in files:
+        kept_for_an_error(raw_bucket, path.read_bytes(), "raw", "unreadable")
+    report = run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert (report.error_files, report.error_files_left) == (2, 0)
+    assert raw_bucket.names() == [f"raw/{p.name}" for p in files]
+
+
+@postgres
+def test_an_error_file_that_only_the_copied_rows_need_stays(
+    source: Source, raw_bucket: FakeBucket
+) -> None:
+    """The source's own raw folder lacks them, and the target's copies are the only ones."""
+    (imported,) = source.raw.iterdir()
+    kept_for_an_error(raw_bucket, imported.read_bytes(), "raw")
+    imported.unlink()
+    maya = kept_for_an_error(raw_bucket, b"an invented price file", "raw")
+    both = kept_for_an_error(raw_bucket, b"unreadable on both sides", "raw", "unreadable")
+    error_naming(source.settings, both)
+    db = open_database(source.settings)
+    with db.sessions.begin() as session:
+        session.add(
+            PriceFile(
+                sha256=maya,
+                portfolio_id=session.scalar(select(func.min(Portfolio.id))),
+                security_id=session.scalar(select(func.min(Security.id))),
+                committed_at=datetime(2026, 12, 1, tzinfo=UTC),
+            )
+        )
+    db.close()
+    before = raw_bucket.names()
+    assert len(before) == 4
+    report = run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert (report.error_files, report.error_files_left) == (0, 0)
+    assert raw_bucket.names() == before
+
+
+@postgres
+@pytest.mark.parametrize("failing", ["raw files", "database"])
+def test_a_failed_copy_deletes_no_error_file(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    sha = kept_for_an_error(raw_bucket, b"an unreadable report", "raw", "unreadable")
+    names = {f"raw/{sha}.xlsx", f"unreadable/{sha}.xlsx"}
+    bad = source.raw / ("0" * 64 + ".xlsx")
+    with monkeypatch.context() as broken:
+        if failing == "raw files":
+            bad.write_bytes(b"not its hash")
+        else:
+            broken.setattr(copy_db, "verify", lambda *_: 1 / 0)
+        assert main(copy_args(source)) == 1
+    assert names <= set(raw_bucket.names())
+    bad.unlink(missing_ok=True)
+    assert main(copy_args(source)) == 0  # the error is still there to name them
+    assert not names & set(raw_bucket.names())
+
+
+@postgres
+@pytest.mark.parametrize("failing", ["list", "delete"])
+def test_an_error_file_that_cannot_be_deleted_is_counted(
+    source: Source,
+    raw_bucket: FakeBucket,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failing: str,
+) -> None:
+    kept_for_an_error(raw_bucket, b"an unreadable report", "raw", "unreadable")
+
+    real = getattr(GcsRawStore, failing)
+
+    def refused(store: GcsRawStore, *args: str) -> Any:
+        if store.prefix == UNREADABLE_PREFIX:
+            raise OSError("invented")
+        return real(store, *args)
+
+    monkeypatch.setattr(GcsRawStore, failing, refused)
+    assert main(copy_args(source)) == 0
+    out = capsys.readouterr().out
+    assert "replaced errors deleted: 1" in out  # the raw store's still goes
+    assert "that couldn't be deleted: 1." in out
+    assert target_counts() == source_counts(source)
+
+
+@postgres
+def test_an_error_file_uploaded_again_meanwhile_is_put_back(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha = kept_for_an_error(raw_bucket, b"an unreadable report", "unreadable")
+    delete_file = GcsRawStore.delete
+
+    def deleting(store: GcsRawStore, key: str) -> None:
+        delete_file(store, key)
+        error_naming(get_settings(), sha)
+
+    monkeypatch.setattr(GcsRawStore, "delete", deleting)
+    report = run_copy(get_settings(), source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert report.error_files == 0
+    assert raw_bucket.names("unreadable/") == [f"unreadable/{sha}.xlsx"]
 
 
 @postgres

@@ -839,6 +839,13 @@ def cmd_copy_db(args: argparse.Namespace) -> int:
     else:
         print(f"fetched imports left without an owner (no --fetched-by): {report.unowned}")
     print(f"raw files: {report.raw.copied} copied, {report.raw.skipped} already there")
+    if report.error_files:
+        print(f"files of the target's replaced errors deleted: {report.error_files}")
+    if report.error_files_left:
+        print(
+            f"files of the target's replaced errors that couldn't be deleted: "
+            f"{report.error_files_left}. They stay in the bucket, under unreadable/ or raw/"
+        )
     return 0
 
 
