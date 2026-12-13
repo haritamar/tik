@@ -56,7 +56,7 @@ from tik.db.models import (
 from tik.db.session import make_engine, open_database
 from tik.demo import build
 from tik.demo.build import build_demo
-from tik.demo.delete import _rows_of, rows_of_others
+from tik.demo.delete import _rows_of, delete_portfolio, rows_of_others
 from tik.importers.base import ReportFile
 from tik.ingest.raw_store import UNREADABLE_PREFIX, BucketRawStore, LocalRawStore, sha256_hex
 from tik.ingest.staging import ImportService
@@ -1080,6 +1080,119 @@ def test_a_build_at_work_refuses(
         run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
     db.close()
     assert target_counts() == before
+
+
+def deleted_during_the_copy(monkeypatch: pytest.MonkeyPatch, names: list[str]) -> None:
+    """A demo build that lost its lock deletes these files of its portfolio, which another build
+    deleted, once the rows that name them are copied but not committed."""
+
+    def failing_build(_conn: Connection, _table: Table) -> None:
+        db = open_database(get_settings())
+        with db.sessions() as session:
+            delete_portfolio(session, get_settings(), 12345, names)
+        db.close()
+
+    monkeypatch.setattr(copy_db, "_copy_table", break_a_table("price_files", failing_build))
+
+
+@postgres
+def test_a_file_that_a_failing_build_deletes_before_the_commit_is_copied_again(
+    source: Source,
+    raw_bucket: FakeBucket,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#168: the source's demo has the failing build's files, so the copy had skipped them."""
+    with monkeypatch.context() as local:
+        local.delenv("TIK_RAW_BUCKET")
+        with_demo(source.settings, monkeypatch)
+        db = open_database(source.settings)
+        with db.sessions() as session:
+            demos = select(Portfolio.id).where(Portfolio.is_demo.is_(True))
+            paths = select(Import.raw_path).where(Import.portfolio_id.in_(demos))
+            keys = sorted({key for key in session.scalars(paths) if key})
+        db.close()
+    assert keys
+    for key in keys:
+        raw_bucket.put(f"raw/{key}", (source.raw / key).read_bytes())
+    deleted_during_the_copy(monkeypatch, keys)
+    restore = copy_db.restore_raw
+
+    def restoring(*args: Any) -> tuple[int, int]:
+        assert not {f"raw/{key}" for key in keys} & set(raw_bucket.names())  # they did go
+        assert target_counts() == source_counts(source)  # and the rows are committed
+        return restore(*args)
+
+    monkeypatch.setattr(copy_db, "restore_raw", restoring)
+    assert main(copy_args(source)) == 0
+    out = capsys.readouterr().out
+    assert f", {len(keys)} already there" in out
+    assert f"raw files deleted during the copy and copied again: {len(keys)}" in out
+    files = {name: found.data for name, found in raw_bucket.objects.items()}
+    assert files == {f"raw/{p.name}": p.read_bytes() for p in source.raw.iterdir()}
+
+
+@postgres
+def test_a_file_that_a_failing_build_deletes_after_the_copy_is_put_back(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The build looked for rows that need the file before the copy, and deletes it after."""
+    settings = get_settings()
+    migrate(settings)
+    path = sorted(source.raw.iterdir())[0]
+    raw_bucket.put(f"raw/{path.name}", path.read_bytes())
+    delete_file = BucketRawStore.delete
+    reports: list[copy_db.CopyReport] = []
+
+    def deleting(store: BucketRawStore, key: str) -> None:
+        monkeypatch.setattr(BucketRawStore, "delete", delete_file)
+        reports.append(
+            run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+        )
+        delete_file(store, key)
+        assert f"raw/{key}" not in raw_bucket.objects
+
+    monkeypatch.setattr(BucketRawStore, "delete", deleting)
+    db = open_database(settings)
+    with db.sessions() as session:
+        delete_portfolio(session, settings, 12345, [path.name])
+    db.close()
+    assert [(r.raw.skipped, r.raw_restored, r.raw_lost) for r in reports] == [(1, 0, 0)]
+    assert raw_bucket.objects[f"raw/{path.name}"].data == path.read_bytes()
+
+
+@postgres
+@pytest.mark.parametrize("failing", ["has", "source", "changed", "put"])
+def test_a_file_that_cannot_be_copied_again_is_counted_and_fails_the_command(
+    source: Source,
+    raw_bucket: FakeBucket,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failing: str,
+) -> None:
+    names = sorted(p.name for p in source.raw.iterdir())
+    deleted_during_the_copy(monkeypatch, names[:1])
+    restore = copy_db.restore_raw
+
+    def refused(*_: Any) -> Any:
+        raise OSError("invented")
+
+    def restoring(*args: Any) -> tuple[int, int]:
+        if failing == "source":
+            (source.raw / names[0]).unlink()
+        elif failing == "changed":
+            (source.raw / names[0]).write_bytes(b"other bytes")
+        else:
+            monkeypatch.setattr(BucketRawStore, failing, refused)
+        return restore(*args)
+
+    monkeypatch.setattr(copy_db, "restore_raw", restoring)
+    assert main(copy_args(source)) == 1
+    out = capsys.readouterr().out
+    lost = len(names) if failing == "has" else 1
+    assert f"raw files that couldn't be checked or copied again: {lost}." in out
+    assert "database copied" in out and "invented" not in out and names[0] not in out
+    assert target_counts() == source_counts(source)  # the copy stands
 
 
 @postgres
