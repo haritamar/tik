@@ -79,7 +79,11 @@ export function DataPage() {
         <TrackFilesSection />
         <PriceSuggestionsSection />
         {canManage && <RebuildNotesSection />}
-        {canManage ? <AddReports /> : <Note tone="soft">{t("data.viewerNote")}</Note>}
+        {canManage ? (
+          <AddReports />
+        ) : (
+          <Note tone="soft">{t(current.is_demo ? "demo.readOnly" : "data.viewerNote")}</Note>
+        )}
         <FreshnessSection />
         <MarketDataSection />
       </Fragment>

@@ -285,7 +285,8 @@ export interface paths {
     };
     /**
      * List Portfolios
-     * @description The portfolios the user can open, with their role (the switcher reads this).
+     * @description The portfolios the user can open, with their role (the switcher reads this): their own and
+     *     those shared with them, then the demo, if there is one, which everyone may view.
      */
     get: operations["listPortfolios"];
     put?: never;
@@ -4394,6 +4395,11 @@ export interface components {
       locale: components["schemas"]["Locale"];
       /** @description the user's role: manage (change) or view (read only) */
       role: components["schemas"]["Role"];
+      /**
+       * Is Demo
+       * @description the demo: invented data that every user may view and nobody may change
+       */
+      is_demo: boolean;
     };
     /** PortfolioPatch */
     PortfolioPatch: {
@@ -6227,7 +6233,10 @@ export interface operations {
   answerCurrencyQuestion: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
       path: {
         security_id: number;
       };
@@ -6289,7 +6298,10 @@ export interface operations {
   answerSecurityQuestion: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
       path: {
         claim_id: number;
       };
@@ -6322,7 +6334,10 @@ export interface operations {
   undoSecurityAnswer: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
       path: {
         claim_id: number;
       };

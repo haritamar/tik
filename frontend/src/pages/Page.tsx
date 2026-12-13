@@ -16,7 +16,7 @@ export function PageTitle({ children }: { children: ReactNode }) {
 /** Loading, error and "no portfolio yet" states every page shares. */
 export function PortfolioGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const { current, isLoading, isError, retry } = usePortfolio();
+  const { current, demo, choose, isLoading, isError, retry } = usePortfolio();
   if (isLoading) return <Loader aria-label={t("app.loading")} />;
   if (isError)
     return (
@@ -33,6 +33,19 @@ export function PortfolioGate({ children }: { children: ReactNode }) {
         <Anchor href="#/data" c={token("link")}>
           {t("home.toData")}
         </Anchor>
+        {demo && (
+          <Anchor
+            component="button"
+            type="button"
+            c={token("link")}
+            ta="start"
+            onClick={() => {
+              choose(demo.id);
+            }}
+          >
+            {t("demo.open")}
+          </Anchor>
+        )}
       </Stack>
     );
   return <>{children}</>;

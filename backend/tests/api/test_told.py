@@ -33,6 +33,7 @@ from tik.db.models import (
     Job,
     Membership,
     Notification,
+    Portfolio,
     PushDevice,
     StagedTransaction,
     User,
@@ -397,6 +398,31 @@ def test_a_due_report_is_told_to_the_managers_once(
     clock.at(8, day=date(2026, 12, 11))
     morning()
     assert codes(services, manager, second) == expected
+
+
+def test_the_demo_is_never_told_about(
+    b: Browser,  # noqa: F811
+    services: Services,  # noqa: F811
+    clock: Clock,
+) -> None:
+    """Nobody is a member of the demo, so its overdue report tells nobody, an admin included."""
+    boss, other = Phone(FCM), Phone(APPLE)
+    turn_on(b, boss, kinds=["report_due"])
+    turn_on(b, other, as_=OTHER, kinds=["report_due"])
+    always_on(b)
+    with db_of(b.client).sessions() as s:
+        demo = Portfolio(name="Demo", is_demo=True)
+        s.add(demo)
+        s.commit()
+        demo_id = demo.id
+    account(b, demo_id, "1")
+    own = b.portfolio()  # of the person who turned it on last: told about, once
+    clock.at(8, day=LATE)
+    morning()
+    assert services.sent == []
+    account(b, own, "2")
+    morning()
+    assert codes(services, other) == [(APPLE, "report_due")]
 
 
 def test_what_isnt_told_as_due(b: Browser, services: Services, clock: Clock) -> None:  # noqa: F811

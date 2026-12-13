@@ -43,6 +43,7 @@ from tik.db.models import (
     ErrorLog,
     FxRate,
     Import,
+    Job,
     Portfolio,
     Price,
     PriceFile,
@@ -173,8 +174,10 @@ def own_portfolio(session: Session, settings: Settings, name: str, data: bytes) 
 
 
 def visible(session: Session) -> list[tuple[int, bool]]:
-    user = access.local_user(session)
-    return [(p.id, p.is_demo) for p, _ in access.portfolios(session, user)]
+    """What the local user can open: their own portfolios, then the demo."""
+    own = access.portfolios(session, access.local_user(session))
+    demo = access.demo_portfolio(session)
+    return [(p.id, p.is_demo) for p in [*(p for p, _ in own), *([demo] if demo else [])]]
 
 
 def test_every_page_of_the_demo_has_data(
@@ -238,11 +241,35 @@ def test_the_command_builds_and_says_what_was_invented(
     assert "invented report(s) imported" in out and "tik refresh-market-data" in out
 
 
+def test_the_job_replaces_the_demo(
+    db: Database,
+    small: None,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids, warmed = [], []
+
+    def warm(db: Database, settings: Settings) -> None:  # every portfolio, with the new demo
+        with db.sessions() as session:
+            warmed.append(visible(session)[0][0])
+
+    monkeypatch.setattr("tik.api.warming.warm", warm)
+    for _ in range(2):
+        assert main(["job", "demo-build"]) == 0
+        assert "invented report(s) imported" in capsys.readouterr().out
+        with db.sessions() as session:
+            ((portfolio_id, is_demo),) = visible(session)
+            assert is_demo
+            ids.append(portfolio_id)
+            assert session.scalars(select(Job)).all() == []  # no row: the app shows nothing of it
+    assert ids[0] != ids[1] and warmed == ids
+
+
 def test_the_command_needs_a_writable_database(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr("tik.cli._writable_database", lambda action: print(action))
-    assert main(["demo", "build"]) == 1
+    assert main(["demo", "build"]) == main(["job", "demo-build"]) == 1
     assert "build the demo" in capsys.readouterr().out
 
 
@@ -416,16 +443,19 @@ def test_one_build_at_a_time(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """A person is told (exit 1); for the scheduled job it is nothing to do, not a failure."""
     with build._only_build(db.sessions, settings):
         with pytest.raises(DemoBusyError):
             build_demo(db.sessions, settings, TODAY)
         with db.sessions() as session:
             assert session.scalar(select(func.count()).select_from(Portfolio)) == 0
-        assert main(["demo", "build"]) == 1
-        assert "another build" in capsys.readouterr().out
+        for command, code in ((["demo", "build"], 1), (["job", "demo-build"], 0)):
+            assert main(command) == code
+            assert "another build" in capsys.readouterr().out
         monkeypatch.setattr("tik.cli._rebuild_running", lambda db: True)
-        assert main(["demo", "build"]) == 1
-        assert "rebuilding" in capsys.readouterr().out
+        for command, code in ((["demo", "build"], 1), (["job", "demo-build"], 0)):
+            assert main(command) == code
+            assert "rebuilding" in capsys.readouterr().out
     build_demo(db.sessions, settings, TODAY)
 
 

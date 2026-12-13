@@ -34,7 +34,7 @@ A user points at part of a screen and writes what is wrong; tik itself records t
 **Giving feedback (`frontend/src/feedback/`, `tik/feedback.py`).**
 
 - A Feedback button turns on a picking mode: hover outlines, a click or tap chooses a card, chart, row, message or page part (the nearest pickable ancestor, "Bigger" for the next one up), and the keyboard works too. The page's own elements are never touched and the click does nothing else.
-- **Sent with the note:** the portfolio, the route and an allow-list of its parameters (never the search text), language, theme, viewport, pointer, app version, and the element's role, label, text, translation key and `data-fb` path. Label and text are masked in the browser, with the app's own wording as the vocabulary, and again on the server. The dialog shows exactly what will be sent.
+- **Sent with the note:** the portfolio, the route and an allow-list of its parameters (never the search text), language, theme, viewport, pointer, app version, and the element's role, label, text, translation key and `data-fb` path. Label and text are masked in the browser, with the app's own wording as the vocabulary, and again on the server. The dialog shows exactly what will be sent. Feedback and errors from the demo portfolio are marked as such by the server (docs/plan/20-demo-portfolio.md, "Who sees it").
 - `data-fb` names are fixed words in the code, never built from data. The server keeps a translation key only if it is a real one and refuses a path with a run of four digits.
 - Viewers may send feedback too.
 

@@ -6,8 +6,12 @@ user is a manager of every portfolio in the database without membership rows, so
 the CLI creates is reachable in the UI at once. Every caller (API, CLI) goes through here.
 
 A hidden portfolio (`hidden_since`: a demo being built, or a replaced one until it is deleted)
-doesn't exist for anyone, the local user included. The demo is found by its flag, never by its
-name, so its name is never taken or looked up (docs/plan/20-demo-portfolio.md).
+doesn't exist for anyone, the local user included.
+
+The demo is the one portfolio everyone who is signed in may open without a membership, and that
+nobody may change: an admin and the local user view it like the rest. It is found by its flag,
+never by its name, and is nobody's own: `portfolios()` leaves it out, so it never stands in for a
+user's portfolio and its name is never taken or looked up (docs/plan/20-demo-portfolio.md).
 """
 
 from __future__ import annotations
@@ -45,30 +49,41 @@ def local_user(session: Session) -> User:
 
 
 def portfolios(session: Session, user: User) -> list[tuple[Portfolio, Role]]:
-    """The portfolios the user can open, by id, with their role."""
+    """The user's own portfolios and those shared with them, by id, with their role. Never the
+    demo (`demo_portfolio`)."""
     if user.is_local:
         return [
             (o, Role.MANAGE)
-            for o in session.scalars(
-                select(Portfolio).where(Portfolio.hidden_since.is_(None)).order_by(Portfolio.id)
-            )
+            for o in session.scalars(select(Portfolio).where(~is_invented()).order_by(Portfolio.id))
         ]
     rows = session.execute(
         select(Portfolio, Membership.role)
         .join(Membership, Membership.portfolio_id == Portfolio.id)
-        .where(Membership.user_id == user.id, Portfolio.hidden_since.is_(None))
+        .where(Membership.user_id == user.id, ~is_invented())
         .order_by(Portfolio.id)
     )
     return [(portfolio, role) for portfolio, role in rows]
 
 
-def role_in(session: Session, user: User, portfolio_id: int) -> Role | None:
-    """The user's role in a portfolio, or None when they can't open it (or it doesn't exist)."""
-    shown = session.scalar(
-        select(Portfolio.id).where(Portfolio.id == portfolio_id, Portfolio.hidden_since.is_(None))
+def demo_portfolio(session: Session) -> Portfolio | None:
+    """The demo, which every signed-in user may view; None when there is none."""
+    return session.scalar(
+        select(Portfolio).where(Portfolio.is_demo.is_(True), Portfolio.hidden_since.is_(None))
     )
-    if shown is None:
+
+
+def role_in(session: Session, user: User, portfolio_id: int) -> Role | None:
+    """The user's role in a portfolio, or None when they can't open it (or it doesn't exist). In
+    the demo everyone is a viewer, whoever they are and whatever rows there are."""
+    is_demo = session.scalar(
+        select(Portfolio.is_demo).where(
+            Portfolio.id == portfolio_id, Portfolio.hidden_since.is_(None)
+        )
+    )
+    if is_demo is None:
         return None
+    if is_demo:
+        return Role.VIEW
     if user.is_local:
         return Role.MANAGE
     return session.scalar(
@@ -92,15 +107,13 @@ def demo_ids(session: Session) -> set[int]:
 def name_taken(session: Session, user: User, name: str, *, besides: int | None = None) -> bool:
     """Whether another of the user's portfolios has this name. Only theirs count: a name taken
     elsewhere would reveal another user's portfolio. The demo's name is nobody's."""
-    return any(
-        o.name == name and o.id != besides and not o.is_demo for o, _ in portfolios(session, user)
-    )
+    return any(o.name == name and o.id != besides for o, _ in portfolios(session, user))
 
 
 def find_portfolio(session: Session, user: User, name: str) -> Portfolio | None:
     """One of the user's portfolios by name (how the CLI names them), never the demo: a file
     imported into a portfolio of the same name must not land in it."""
-    found = [o for o, _ in portfolios(session, user) if o.name == name and not o.is_demo]
+    found = [o for o, _ in portfolios(session, user) if o.name == name]
     if len(found) > 1:
         raise AmbiguousPortfolioError(f"several portfolios are named {name!r}")
     return found[0] if found else None

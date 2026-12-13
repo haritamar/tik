@@ -54,7 +54,7 @@ export function renderWithProviders(node: ReactNode) {
 }
 
 export const PORTFOLIOS: S["PortfolioOut"][] = [
-  { id: 1, name: "Mine", locale: "he", role: "manage" },
+  { id: 1, name: "Mine", locale: "he", role: "manage", is_demo: false },
 ];
 
 export function ret(

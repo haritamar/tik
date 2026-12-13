@@ -101,6 +101,9 @@ class PortfolioOut(Out):
     name: str
     locale: Locale
     role: Role = Field(description="the user's role: manage (change) or view (read only)")
+    is_demo: bool = Field(
+        description="the demo: invented data that every user may view and nobody may change"
+    )
 
 
 class HostingNoteOut(BaseModel):

@@ -70,19 +70,23 @@ export function ThemeToggle() {
   );
 }
 
-/** Which portfolio is shown, the others to switch to, and a new one (once there is a first). */
+/**
+ * Which portfolio is shown, the others to switch to, the demo (apart from them) and a new one. With
+ * no portfolio of one's own yet it is there only to open the demo.
+ */
 export function PortfolioSwitcher({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation();
-  const { portfolios, current, choose } = usePortfolio();
+  const { portfolios, demo, current, choose } = usePortfolio();
   const [, navigate] = useLocation();
   const [creating, setCreating] = useState(false);
-  if (!current) return null;
+  if (!current && !demo) return null;
+  const name = current?.is_demo ? t("demo.name") : current?.name;
   return (
     <>
       <Menu position="bottom-start" withinPortal>
         <Menu.Target>
           <UnstyledButton
-            aria-label={t("header.portfolioShown", { name: current.name })}
+            aria-label={name ? t("header.portfolioShown", { name }) : t("header.choosePortfolio")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -98,25 +102,40 @@ export function PortfolioSwitcher({ compact = false }: { compact?: boolean }) {
             }}
           >
             <Text inherit truncate>
-              {current.name}
+              {name ?? t("header.choosePortfolio")}
             </Text>
             <Icon name="chevron" size={14} />
           </UnstyledButton>
         </Menu.Target>
         <Menu.Dropdown>
-          <Menu.Label>{t("header.portfolio")}</Menu.Label>
+          {portfolios.length > 0 && <Menu.Label>{t("header.portfolio")}</Menu.Label>}
           {portfolios.map((p) => (
             <Menu.Item
               key={p.id}
               onClick={() => {
                 choose(p.id);
               }}
-              aria-current={p.id === current.id ? "true" : undefined}
-              fw={p.id === current.id ? 600 : 400}
+              aria-current={p.id === current?.id ? "true" : undefined}
+              fw={p.id === current?.id ? 600 : 400}
             >
               {p.name}
             </Menu.Item>
           ))}
+          {demo && (
+            <>
+              {portfolios.length > 0 && <Menu.Divider />}
+              <Menu.Label>{t("demo.banner")}</Menu.Label>
+              <Menu.Item
+                onClick={() => {
+                  choose(demo.id);
+                }}
+                aria-current={current?.is_demo ? "true" : undefined}
+                fw={current?.is_demo ? 600 : 400}
+              >
+                {t("demo.name")}
+              </Menu.Item>
+            </>
+          )}
           <Menu.Divider />
           <Menu.Item
             onClick={() => {

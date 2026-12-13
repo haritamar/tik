@@ -320,7 +320,9 @@ def same_fund_questions(
 
 def same_funds_check(session: Session, portfolio: Portfolio, is_admin: bool) -> list[SameFundOut]:
     """Stored per portfolio and whether the user is an admin (the only thing about the user the
-    answer depends on)."""
+    answer depends on). In the demo an admin isn't asked about other portfolios' pairs: nothing
+    can be answered there."""
+    is_admin = is_admin and not portfolio.is_demo
 
     def compute() -> list[SameFundOut]:
         return [

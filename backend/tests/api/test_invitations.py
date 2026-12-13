@@ -70,7 +70,8 @@ def test_invite_then_accept(client: TestClient, pid: int, monkeypatch: pytest.Mo
     ]
     joined = client.post(f"{MINE}/{pending['id']}/accept")
     assert joined.status_code == 200
-    assert joined.json() == {"id": pid, "name": "Dana", "locale": "he", "role": "view"}
+    assert joined.json() == {"id": pid, "name": "Dana", "locale": "he", "role": "view",
+                             "is_demo": False}  # fmt: skip
     assert client.get("/api/portfolios").json() == [joined.json()]
     assert client.get(MINE).json() == [] and client.get(url(pid)).json() == []
     # A viewer: reads, changes nothing. And the invitation is used up.

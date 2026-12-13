@@ -21,7 +21,9 @@ export function useSecurityQuestions(): {
 } {
   const { current } = usePortfolio();
   const portfolioId = current?.id ?? null;
-  const asked = useMe().data?.is_admin === true && portfolioId !== null;
+  // Not in the demo: they are about real portfolios, and nothing is answered there.
+  const isDemo = current?.is_demo === true;
+  const asked = useMe().data?.is_admin === true && portfolioId !== null && !isDemo;
   const query = useQuery({
     queryKey: portfolioKey(portfolioId, "security-questions"),
     enabled: asked,

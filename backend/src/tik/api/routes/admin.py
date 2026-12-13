@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from tik.access import securities_without_currency
 from tik.api.deps import (
     AdminOnly,
+    NotInDemo,
     SessionDep,
     SettingsDep,
     WritablePortfolioDep,
@@ -168,7 +169,7 @@ def list_currency_questions(session: SessionDep) -> list[CurrencyQuestionOut]:
 
 @router.post(
     "/currency-questions/{security_id}",
-    dependencies=[AdminOnly, NoRebuild],
+    dependencies=[AdminOnly, NotInDemo, NoRebuild],
     operation_id="answerCurrencyQuestion",
     status_code=204,
 )
@@ -234,7 +235,7 @@ def list_security_questions(session: SessionDep) -> list[SecurityQuestionOut]:
 
 @router.post(
     "/security-questions/{claim_id}",
-    dependencies=[AdminOnly, NoRebuild],
+    dependencies=[AdminOnly, NotInDemo, NoRebuild],
     operation_id="answerSecurityQuestion",
     status_code=204,
 )
@@ -264,7 +265,7 @@ def answer_security_question(
 
 @router.delete(
     "/security-questions/{claim_id}/answer",
-    dependencies=[AdminOnly, NoRebuild],
+    dependencies=[AdminOnly, NotInDemo, NoRebuild],
     operation_id="undoSecurityAnswer",
     status_code=204,
 )

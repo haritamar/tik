@@ -624,7 +624,22 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
         db.close()
 
 
-def cmd_demo_build(args: argparse.Namespace) -> int:
+def cmd_demo_build(_args: argparse.Namespace) -> int:
+    return _build_demo(busy=1)
+
+
+def cmd_job_demo_build(_args: argparse.Namespace) -> int:
+    """The demo rebuilt to end today (a deployment's scheduler, say weekly and after a deploy).
+    Another build or a rebuild at work is nothing to do then, not a failure. It has no job row:
+    nobody waits for it in the app, and the old demo stays until the new one is ready. The build
+    moves the data version, so everyone's stored figures are made again at the end, as after a
+    refresh."""
+    return _build_demo(busy=0, warm_after=True)
+
+
+def _build_demo(busy: int, warm_after: bool = False) -> int:
+    """Build the demo; `busy` is the exit code when something else is at work."""
+    from tik.api.warming import warm
     from tik.demo.build import DemoBusyError, DemoLockLostError, build_demo
     from tik.reconcile.freshness import local_today
 
@@ -634,12 +649,14 @@ def cmd_demo_build(args: argparse.Namespace) -> int:
     try:
         if _rebuild_running(db):
             print("tik is rebuilding from its files; build the demo when that is done")
-            return 1
+            return busy
         print("building the demo portfolio (about a minute); the one there is stays until then")
         built = build_demo(db.sessions, get_settings(), local_today())
+        if warm_after:
+            warm(db, settings=get_settings())
     except DemoBusyError:
         print("another build of the demo is at work; nothing to do")
-        return 1
+        return busy
     except DemoLockLostError as e:
         print(f"{e}. Run the command again")
         return 1
@@ -1547,6 +1564,11 @@ def build_parser() -> argparse.ArgumentParser:
         "scheduled-notifications", help="the morning's notifications to people's devices"
     )
     p_job_notify.set_defaults(func=cmd_job_scheduled_notifications)
+
+    p_job_demo = job_sub.add_parser(
+        "demo-build", help="the demo portfolio, rebuilt to end today (weekly, or after a deploy)"
+    )
+    p_job_demo.set_defaults(func=cmd_job_demo_build)
 
     from tik.cli_feedback import register as register_feedback
 

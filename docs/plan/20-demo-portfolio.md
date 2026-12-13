@@ -37,6 +37,17 @@ A portfolio of invented data that can be shown to anyone, with meaningful number
 - **Deleting** (`demo/delete.py`) covers every table that points at a portfolio, directly or through an account or an import, found from the schema, so a new table needs no change there. Feedback and logged errors stay, without their link to the portfolio. The rows go first, leaving a note of each raw file (a discarded import, which nothing reads); then the files, unless another portfolio's import or price file, or an open error, needs the same bytes; then the notes and the portfolio. So a deletion that stops half way, say because the bucket doesn't answer, never stands in the way of `tik rebuild`, and the next build finishes it. Only the demo or a hidden portfolio can be deleted; there is no such action for a user's own.
 - **No backup is taken**: a build replaces only invented rows.
 
+- **A deployment rebuilds it with `tik job demo-build`**, on its own schedule (weekly, say, and after each deploy), so its latest reports are never old. It is the same build; another build or a rebuild at work is then nothing to do (exit 0), where `tik demo build` exits 1. It has no row in `jobs`: nobody waits for it in the app. It ends by storing everyone's figures again, as a refresh does, since any write makes them stale. `tik copy-db` needs a server with no portfolio at all, so on a new server it comes before the first demo (#127).
+
+### Who sees it
+
+- **Every signed-in user may open it, read only, and nobody may change it** (decided with the maintainer, 11/12/2026; #47), an admin and the local user included (`access.role_in`, docs/plan/13-storage-backup-and-hosting-readiness.md, "Users and portfolios"). Every route that changes a portfolio answers 403 `forbidden` for it. So do the two kinds an admin may otherwise use as a viewer or with no portfolio: joining two entries of one fund, and the answers about shared securities while the demo is the portfolio shown (`NotInDemo`, `api/deps.py`). What is the user's own (their language, keys, devices, invitations, feedback, a new portfolio) works while the demo is shown.
+- **It is nobody's own portfolio.** `GET /portfolios` lists it last, with `is_demo`. The switcher shows it apart from the user's portfolios, and it is shown only once it is chosen: someone with no portfolio yet sees the usual first step, with a link to the demo under it. The browser remembers the choice as "the demo" and not by its id, which every build changes.
+- **A banner above every page says "Demo: invented data"**, in both languages, and can't be put away. The notes that tell a viewer to ask a manager say instead that the demo can't be changed. Settings has no Members section for it.
+- **An admin's questions stay out of it.** They are about real portfolios, so in the demo neither Data nor its badge shows them.
+- **Nobody is notified about it**, since notifications go to a portfolio's managers and it has none.
+- **Feedback and errors sent from it say so.** Their link to the portfolio goes with the next build, so the server marks the row itself (`demo` in the feedback's `params` or the error's `context`), and `tik feedback list` prints `demo` on its line.
+
 ### It decides nothing for real portfolios
 
 Securities and prices are shared, so the demo's reports could otherwise change what others see:

@@ -166,6 +166,11 @@ _PARAMS: dict[str, Callable[[str], str | int | None]] = {
 }
 
 
+# Set by tik, never by the sender (`clean_params` drops it), on what comes from the demo: its data
+# is invented, and the link to the portfolio goes with the next build (`tik.demo.delete`).
+FROM_DEMO = "demo"
+
+
 def clean_params(raw: Mapping[str, str]) -> dict[str, str | int]:
     """The known params with valid values; anything else is dropped. The search text `q` is
     kept as its length only (it can name anything)."""
