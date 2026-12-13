@@ -46,8 +46,11 @@ a deployed server's data is asked and tracked there, never in this repository's 
   recommendation), `needs-sample` (waits for a real report that shows it), `on-hold` (put off, or
   waiting for something outside the repo: the issue says what would take it off), `ready` (a
   headless worker may take it: `just orchestrate`), `in-progress` (claimed by a session: its
-  comment names the branch), plus `bug`, `enhancement` and `documentation`. An open issue always
-  has a status label: `ready`, `in-progress`, `needs-maintainer`, `needs-sample` or `on-hold`.
+  comment names the branch), `priority:high` (take before the rest) and `priority:low` (take
+  after the rest; neither means normal), plus `bug`, `enhancement` and `documentation`. An open
+  issue always has a status label: `ready`, `in-progress`, `needs-maintainer`, `needs-sample` or
+  `on-hold`. Sessions and the orchestrator take `priority:high` issues first, then unlabelled,
+  then `priority:low`, oldest first within each.
   A design decision reached in an issue is still recorded in the plan, in the PR that acts on it.
 - An issue reads on its own: it is the task's brief, so a session can pick it up without the
   plan open. The `ship-pr` skill has the template (what and why; scope; decided; done when;

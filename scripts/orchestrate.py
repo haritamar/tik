@@ -71,6 +71,7 @@ UTC = timezone.utc  # noqa: UP017 - `datetime.UTC` needs 3.11, and `python3` may
 REPO = Path(__file__).resolve().parents[1]
 LOCAL_RULES = "AGENTS.local.md"
 READY, CLAIMED, ASK, HOLD = "ready", "in-progress", "needs-maintainer", "on-hold"
+HIGH, LOW = "priority:high", "priority:low"  # neither: normal
 QUESTION_MARK, ANSWER_MARK = "<!-- tik-question -->", "<!-- tik-answer -->"
 FIX_MARK = "<!-- tik-fixer -->"  # the first line of a fixer's comment: an attempt was made
 FIX_TIMEOUT = 15 * 60  # seconds a fixer may take
@@ -187,6 +188,13 @@ class Issue:
     @property
     def touches(self) -> frozenset[str] | None:
         return parse_touches(section(self.body, "Touches"))
+
+    @property
+    def rank(self) -> tuple[int, int]:
+        """Sort key: `priority:high` first, then unlabelled, then `priority:low`; oldest first
+        within each (high wins if both are set)."""
+        level = 0 if HIGH in self.labels else 2 if LOW in self.labels else 1
+        return (level, self.number)
 
     @property
     def depends_on(self) -> list[int]:
@@ -341,7 +349,7 @@ def choose(
     now: datetime | None = None,
     running: Iterable[int] = (),
 ) -> Plan:
-    """Which ready issues to start now, oldest first, and why the others wait.
+    """Which ready issues to start now, by priority then oldest first, and why the others wait.
 
     `claimed` are the issues already being worked on (ours or another session's). A claim on an
     issue with no activity for two days no longer blocks others (ship-pr, step 0), unless one of
@@ -359,7 +367,7 @@ def choose(
     ]
     plan.stale = [issue for issue in claimed if issue not in live]
     busy = [(issue.number, issue.touches) for issue in live]
-    for issue in sorted(ready, key=lambda i: i.number):
+    for issue in sorted(ready, key=lambda i: i.rank):
         if not issue.trusted:
             plan.skipped.append((issue, OUTSIDER))
             continue
@@ -681,7 +689,7 @@ class Runner:
         self.fixes = []
         self.unfixed = 0
         changed = fixed = False
-        for issue in sorted(ready, key=lambda i: i.number):
+        for issue in sorted(ready, key=lambda i: i.rank):
             if not issue.trusted or issue.labels & {CLAIMED, ASK, HOLD}:
                 continue
             if not (reasons := check(issue)):
