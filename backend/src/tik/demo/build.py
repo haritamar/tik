@@ -16,7 +16,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from sqlalchemy import Connection, delete, select, text, update
+from sqlalchemy import Connection, delete, event, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -348,6 +348,35 @@ def _only_build(
         yield lambda: None  # held as long as the file is open
 
 
+@contextmanager
+def _only_into(
+    session: Session, portfolio_id: int, hidden_since: datetime
+) -> Iterator[Callable[[], None]]:
+    """While this lasts, the session commits nothing once the portfolio isn't the hidden one the
+    build made: with the lock lost, another build can delete that one, and `tik copy-db` then
+    commits one of its own with the same id. Every commit checks, whatever code makes it. Yields
+    the check: it raises DemoLockLostError, or keeps the portfolio from being deleted until the
+    transaction ends."""
+    ours = (
+        select(Portfolio.id)
+        .where(Portfolio.id == portfolio_id, Portfolio.hidden_since == hidden_since)
+        # What a foreign key to it takes: only a deletion is kept out. One already at work holds
+        # the row, and waiting for it could be a deadlock, as it waits for rows written here.
+        .with_for_update(read=True, key_share=True, skip_locked=True)
+    )
+
+    def check_ours(_session: Session | None = None) -> None:
+        with session.no_autoflush:  # what isn't written yet needn't be
+            if session.scalar(ours) is None:
+                raise DemoLockLostError
+
+    event.listen(session, "before_commit", check_ours)
+    try:
+        yield check_ours
+    finally:
+        event.remove(session, "before_commit", check_ours)
+
+
 def _delete_leftovers(session: Session, settings: Settings) -> int:
     """What a build that died left: with this build alone at work, every hidden portfolio. Returns
     how many there were."""
@@ -409,13 +438,15 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
         session.commit()
         portfolio_id = portfolio.id
         try:
-            service = ImportService(session, settings, portfolio_id, today)
-            ids = _import_files(session, service, demo, check_lock)
-            _answer(session, settings, demo, portfolio_id, ids, today)
-            _check(session, ids)
-            _tag(session, demo, portfolio)
-            _import_fund_prices(session, settings, demo, portfolio_id)
-            check_lock()
+            with _only_into(session, portfolio_id, since) as check_ours:
+                service = ImportService(session, settings, portfolio_id, today)
+                ids = _import_files(session, service, demo, check_lock)
+                _answer(session, settings, demo, portfolio_id, ids, today)
+                _check(session, ids)
+                _tag(session, demo, portfolio)
+                _import_fund_prices(session, settings, demo, portfolio_id)
+                check_lock()
+                check_ours()  # and it stays so until the swap commits
             swapping = True
             old = _swap(session, portfolio_id)
         except BaseException as error:  # Ctrl-C too: nothing half-built stays

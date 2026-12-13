@@ -1197,6 +1197,141 @@ def test_a_failing_build_whose_id_was_copied_leaves_that_portfolio_alone(
         assert session.scalars(select(Import.raw_path)).all() == kept
 
 
+def contents(session: Session, portfolio_id: int) -> dict[str, list[Any]]:
+    """Every row of a portfolio, by table."""
+    found = {}
+    for table in Base.metadata.sorted_tables:
+        theirs = _rows_of(table, portfolio_id)
+        if theirs is not None:
+            query = select(table).where(theirs).order_by(*table.primary_key)
+            found[table.name] = [tuple(row) for row in session.execute(query)]
+    return found
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("kind", ["own", "demo"])
+@pytest.mark.parametrize("step", ["second file", "_answer", "_tag", "_import_fund_prices"])
+def test_a_stalled_build_writes_nothing_into_a_portfolio_copied_over_its_id(
+    db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch, kind: str, step: str
+) -> None:
+    """It lost its lock and stalls as the step starts, and then goes on."""
+
+    def tagged(today: date, book: Book) -> Demo:
+        return replace(bank_only(today, book), tags={"Broad": [SP500]})
+
+    monkeypatch.setattr(build, "generate", tagged)
+    store = raw_store(settings)
+    copies: list[tuple[int, str, dict[str, list[Any]]]] = []
+
+    def copy(session: Session) -> None:
+        session.commit()  # it holds no row meanwhile (SQLite: nor the file)
+        with db.sessions() as other:
+            [building] = access.demo_ids(other)
+            delete_portfolio(other, settings, building)
+        key = store.put(b"copied", ".xls")
+        copied_over(db, building, [key], **COPIED[kind])
+        with db.sessions() as other:
+            copies.append((building, key, contents(other, building)))
+
+    if step == "second file":
+        stage, staged = ImportService.stage, list[str]()
+
+        def staging(self: ImportService, file: ReportFile) -> Import:
+            staged.append(file.name)
+            if len(staged) == 2:
+                copy(self.session)
+            return stage(self, file)
+
+        monkeypatch.setattr(ImportService, "stage", staging)
+    else:
+        real = getattr(build, step)
+
+        def stalled(session: Session, *args: Any) -> None:
+            copy(session)
+            real(session, *args)
+
+        monkeypatch.setattr(build, step, stalled)
+    with pytest.raises(DemoLockLostError):
+        build_demo(db.sessions, settings, TODAY)
+    [(copied, key, before)] = copies
+    with db.sessions() as session:
+        assert session.scalars(select(Portfolio.id)).all() == [copied]
+        assert contents(session, copied) == before
+        assert fund_prices(session) == []
+    assert store.list() == [key]
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("kind", COPIED)
+def test_a_portfolio_copied_over_the_id_just_before_the_swap_never_becomes_the_demo(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Also a hidden one, which the swap alone would take for the build's own."""
+    old = build_demo(db.sessions, settings, TODAY).portfolio_id
+
+    def copied(session: Session, _settings: Settings, _demo: Demo, portfolio_id: int) -> None:
+        session.commit()
+        with db.sessions() as other:
+            if kind == "demo":  # at most one, so the old one went first, as `tik copy-db` does it
+                delete_portfolio(other, settings, old)
+            delete_portfolio(other, settings, portfolio_id)
+        copied_over(db, portfolio_id, [], **COPIED[kind])
+
+    monkeypatch.setattr(build, "_import_fund_prices", copied)
+    with pytest.raises(DemoLockLostError):
+        build_demo(db.sessions, settings, TODAY)
+    with db.sessions() as session:
+        names = set(session.scalars(select(Portfolio.name)))
+        # What is hidden is a build's leftover, so it goes.
+        assert names == {"own": {"Demo", "copied"}, "demo": {"copied"}, "hidden": {"Demo"}}[kind]
+        assert [d for _, d in visible(session)].count(True) == 1
+        assert kind == "demo" or (old, True) in visible(session)
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("kind", COPIED)
+def test_a_build_commits_only_while_its_own_portfolio_is_there(db: Database, kind: str) -> None:
+    """Another hidden portfolio with its id isn't the one it made either."""
+    since = datetime.now(UTC)
+    with db.sessions() as session:
+        portfolio = Portfolio(name="Demo", hidden_since=since)
+        session.add(portfolio)
+        session.commit()
+        building = portfolio.id
+        with build._only_into(session, building, since):
+            session.add(note_raw_file(building, "a" * 64))
+            session.commit()
+            copied_over(db, building, [], **COPIED[kind])
+            session.add(note_raw_file(building, "b" * 64))
+            with pytest.raises(DemoLockLostError):
+                session.commit()
+            session.rollback()
+        assert session.scalar(select(func.count()).select_from(Import)) == 0
+        session.add(note_raw_file(building, "c" * 64))
+        session.commit()  # the check ends with the build
+
+
+@pytest.mark.postgres_only
+def test_a_build_does_not_wait_for_a_deletion_of_its_portfolio(db: Database) -> None:
+    """The deletion waits for rows the build wrote, so waiting for it would be a deadlock."""
+    since = datetime.now(UTC)
+    with db.sessions() as session, db.sessions() as other:
+        portfolio = Portfolio(name="Demo", hidden_since=since)
+        session.add(portfolio)
+        session.commit()
+        with build._only_into(session, portfolio.id, since) as check_ours:
+            other.get_one(Portfolio, portfolio.id, with_for_update=True)
+            session.execute(text("SET LOCAL lock_timeout = '5s'"))
+            with pytest.raises(DemoLockLostError):
+                check_ours()
+            session.rollback()
+            other.rollback()
+            check_ours()
+            other.execute(text("SET LOCAL lock_timeout = '100ms'"))
+            with pytest.raises(OperationalError):  # kept out until the transaction ends
+                other.get_one(Portfolio, portfolio.id, with_for_update=True)
+
+
 @pytest.mark.postgres
 @pytest.mark.parametrize("deleting", ["build", "delete_demo"])
 @pytest.mark.parametrize("kind", ["own", "demo"])
