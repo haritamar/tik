@@ -1275,6 +1275,36 @@ def test_a_currency_accepted_for_the_duplicate_comes_with_the_merge(desk: Desk) 
     assert desk.open() == []
 
 
+@pytest.mark.parametrize("shared", [True, False])
+def test_a_currency_the_merge_brings_isnt_said_to_be_kept_out(desk: Desk, shared: bool) -> None:
+    """The admin kept shekels out of the security that stays, but the duplicate has them."""
+    desk.load(desk.first, replace(BY_NUMBER, currency=None, currency_stated=False))
+    desk.load(desk.second, BY_NUMBER, account="99")
+    desk.answer(accept=False)
+    if not shared:
+        desk.load(desk.second, replace(BY_NUMBER, key="2222222"), account="99")
+    desk.load(desk.first, BY_ISIN, account="88")
+    preview = desk.load(desk.first, replace(BOND, isin=ISIN), day=NEXT, admin=shared)
+    said = [(w.code, w.params.get("field")) for w in preview.warnings]
+    for_all = "security_changes_for_all"
+    assert said == (
+        [("securities_merge_for_all", None), (for_all, "currency"), (for_all, "kind")]
+        if shared
+        else []
+    )
+    assert (desk.number().currency, desk.number().kind) == ("ILS", SecurityKind.BOND)
+    assert desk.open() == []
+
+
+def test_a_kind_kept_on_the_one_that_stays_stands_when_the_duplicate_is_a_bond(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    calls_it_a_bond(desk, desk.number())
+    desk.answer(accept=False)
+    desk.load(desk.first, replace(BY_ISIN, kind=SecurityKind.BOND), account="88")
+    assert codes(desk.load(desk.first, replace(BOND, isin=ISIN), day=NEXT)) == []
+    assert (desk.number().isin, desk.number().kind) == (ISIN, SecurityKind.ETF)
+
+
 def test_a_kind_settled_with_a_currency_can_be_changed_back_alone(desk: Desk) -> None:
     desk.load(desk.first, BY_NUMBER)
     desk.load(desk.second, replace(BY_NUMBER, currency="USD"))

@@ -1500,11 +1500,13 @@ class ImportService:
     def _claim(self, security: Security, p: Proposal) -> SecurityClaim | None:
         """What an admin was asked, or answered, about the fact. A question about the duplicate
         counts too: the merge this import does first moves it to the security that stays, and of
-        a question both have, "keep" for either one stands (`_merge_claims`). Not one about what
-        the duplicate has (an accepted fact): the merge brings the fact with it."""
+        a question both have, "keep" for either one stands (`_merge_claims`). None about a
+        symbol or currency the duplicate has: the merge brings it, whatever was answered."""
         claim = claims.find(self.session, security.id, p.field, p.value)
-        if p.merged is None or claims.stored_value(p.merged, p.field) == p.value:
+        if p.merged is None:
             return claim
+        if claims.stored_value(p.merged, p.field) == p.value:
+            return claim if p.field is ClaimField.KIND else None  # (a kind isn't brought)
         moved = claims.find(self.session, p.merged.id, p.field, p.value)
         if claim is None or (
             moved is not None
