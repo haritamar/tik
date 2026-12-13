@@ -1849,19 +1849,28 @@ function EarlierAnswers({
     ...securities.map((q) => ({
       key: securityQuestionId(q.id),
       kind: "security" as const,
-      text: t(
-        q.status === "accepted"
-          ? "data.sharedSecurity.accepted"
-          : q.stored === null
-            ? "data.sharedSecurity.refused"
-            : "data.sharedSecurity.kept",
-        {
-          security: isolate(q.name),
-          field: t(`securityFields.${q.field}`),
-          reported: isolate(factValue(q.field, q.reported)),
-          stored: isolate(factValue(q.field, q.stored ?? "")),
-        },
-      ),
+      text: [
+        t(
+          q.status === "accepted"
+            ? "data.sharedSecurity.accepted"
+            : q.stored === null
+              ? "data.sharedSecurity.refused"
+              : "data.sharedSecurity.kept",
+          {
+            security: isolate(q.name),
+            field: t(`securityFields.${q.field}`),
+            reported: isolate(factValue(q.field, q.reported)),
+            stored: isolate(factValue(q.field, q.stored ?? "")),
+          },
+        ),
+        ...(q.settles_kind === null
+          ? []
+          : [
+              t("data.sharedSecurity.alsoUndone", {
+                kind: isolate(factValue("kind", q.settles_kind)),
+              }),
+            ]),
+      ].join(" "),
       undo: () => {
         setActive({ key: securityQuestionId(q.id), kind: "security" });
         undoSecurity.mutate(q.id, {

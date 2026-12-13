@@ -5178,7 +5178,7 @@ export interface components {
        * @description accepted: what it replaced (null: it was unknown)
        */
       previous: string | null;
-      /** @description an open currency: the kind that the same report says, set with it if accepted */
+      /** @description a currency: the kind that the same report says, set with it if accepted (open) or taken back with it if undone (accepted) */
       settles_kind: components["schemas"]["SecurityKind"] | null;
     };
     /** SeriesOut */

@@ -220,20 +220,24 @@ def _asks(session: Session, claim: SecurityClaim) -> bool:
 
 
 def _has_rows() -> ColumnElement[bool]:
-    """That the import which says the claim still has rows of its security."""
+    """That the import which says the claim still has rows of its security. Correlated by name:
+    the claim is two queries up, where SQLAlchemy would read any claim instead of this one."""
     return or_(
         *(
-            exists().where(
+            exists()
+            .where(
                 model.import_id == SecurityClaimSource.import_id,
                 model.security_id == SecurityClaim.security_id,
             )
+            .correlate(SecurityClaim, SecurityClaimSource)
             for model in (Transaction, HoldingsSnapshot)
         )
     )
 
 
 def _another_currency() -> Exists:
-    """That the import which says the claim states another currency than the security has."""
+    """That the import which says the claim states another currency than its security has
+    (correlated by name, as `_has_rows`)."""
     claim, source = aliased(SecurityClaim), aliased(SecurityClaimSource)
     return (
         select(claim.id)
@@ -245,6 +249,7 @@ def _another_currency() -> Exists:
             claim.field == ClaimField.CURRENCY,
             Security.currency.is_distinct_from(claim.value),
         )
+        .correlate(SecurityClaim, SecurityClaimSource)
         .exists()
     )
 
@@ -339,6 +344,17 @@ def settles_kind(session: Session, claim: SecurityClaim) -> SecurityClaim | None
         .order_by(SecurityClaim.id)
     )
     return next((c for c in found if _asks(session, c)), None)
+
+
+def settled_with(session: Session, claim: SecurityClaim) -> list[SecurityClaim]:
+    """The kind accepted together with a currency, which undoing the currency takes back."""
+    found = session.scalars(
+        select(SecurityClaim).where(
+            SecurityClaim.security_id == claim.security_id,
+            SecurityClaim.settled_by == claim.id,
+        )
+    )
+    return [c for c in found if can_undo(session, c)]
 
 
 FIELD_NAMES = {
@@ -527,14 +543,8 @@ def undo(session: Session, claim_id: int) -> None:
                 old = find(session, security.id, ClaimField.CURRENCY, claim.replaced_value)
                 if old is not None and old.status is not ClaimStatus.ACCEPTED:
                     session.delete(old)
-            for kind in session.scalars(
-                select(SecurityClaim).where(
-                    SecurityClaim.security_id == security.id,
-                    SecurityClaim.settled_by == claim.id,
-                )
-            ).all():  # taken with the currency, so it goes with it
-                if can_undo(session, kind):
-                    _take_kind_back(security, kind)
+            for kind in settled_with(session, claim):
+                _take_kind_back(security, kind)
         claim.replaced_value = claim.replaced_source = claim.replaced_unit = None
     claim.status, claim.answered_at = ClaimStatus.PENDING, None
     session.flush()

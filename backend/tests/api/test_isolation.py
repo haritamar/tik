@@ -301,7 +301,8 @@ def test_a_currency_question_says_the_kind_it_settles(
     assert client.post(f"{url}/{claim}", json=body).status_code == 204
     answered = {q["field"]: q for q in client.get(url).json()}
     assert (answered["kind"]["stored"], answered["kind"]["previous"]) == ("bond", kind)
-    assert answered["currency"]["settles_kind"] is None
+    assert answered["currency"]["settles_kind"] == "bond"  # undoing takes it back
+    assert answered["kind"]["settles_kind"] is None
     assert client.delete(f"{url}/{claim}/answer").status_code == 204
     with db(client).sessions() as s:
         assert s.get_one(Security, fund_id).kind.value == kind

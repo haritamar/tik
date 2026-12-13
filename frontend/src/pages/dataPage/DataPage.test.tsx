@@ -3366,7 +3366,7 @@ describe("the Data page", () => {
         admin();
         asked();
         facts = [
-          fact({ status: "accepted", stored: "USD", previous: "ILS" }),
+          fact({ status: "accepted", stored: "USD", previous: "ILS", settles_kind: "bond" }),
           fact({ id: 8, status: "kept" }),
           fact({ id: 9, status: "kept", field: "symbol", stored: null, reported: "FND" }),
         ];
@@ -3381,7 +3381,7 @@ describe("the Data page", () => {
           "listitem",
         );
         expect(rows.map((r) => plain(r.textContent))).toEqual([
-          expect.stringContaining("is now USD"),
+          expect.stringMatching(/is now USD.*also takes back its kind, Bond\./),
           expect.stringContaining("Reports that say USD won't ask again"),
           expect.stringContaining("FND isn't the symbol of Global Fund"),
         ]);

@@ -1545,8 +1545,12 @@ class ImportService:
         """Whether the report says that a security stored with a default kind is a bond (old#586): a
         file that doesn't say so (transactions, statements) may have stored it first. Not when
         the report's currency isn't taken: a broker's own number for a foreign bond may be some
-        fund's TASE number, and then the row isn't about what is stored."""
+        fund's TASE number, and then the row isn't about what is stored. Nor when an admin kept
+        the stored kind."""
         if ref.kind is not SecurityKind.BOND or security.kind not in DERIVED_KINDS:
+            return False
+        asked = claims.find(self.session, security.id, ClaimField.KIND, ref.kind.value)
+        if asked is not None and asked.status is ClaimStatus.KEPT:
             return False
         return not any(
             p.field is ClaimField.CURRENCY

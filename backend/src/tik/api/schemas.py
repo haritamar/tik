@@ -465,7 +465,8 @@ class SecurityQuestionOut(Out):
     status: ClaimStatus
     previous: str | None = Field(description="accepted: what it replaced (null: it was unknown)")
     settles_kind: SecurityKind | None = Field(
-        description="an open currency: the kind that the same report says, set with it if accepted"
+        description="a currency: the kind that the same report says, set with it if accepted "
+        "(open) or taken back with it if undone (accepted)"
     )
 
 

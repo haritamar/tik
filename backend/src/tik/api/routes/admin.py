@@ -210,7 +210,9 @@ def _question(session: Session, claim: SecurityClaim) -> SecurityQuestionOut:
     other = None
     if claim.status is ClaimStatus.PENDING:
         other = claims.merges_with(session, security, claim)
-    also = claims.settles_kind(session, claim)
+    also = claims.settles_kind(session, claim) or next(
+        iter(claims.settled_with(session, claim)), None
+    )
     merge = None
     if other is not None:
         moved = claims.moves(session, other)

@@ -906,6 +906,53 @@ def test_accepting_a_currency_settles_the_kind_its_report_says(desk: Desk) -> No
     assert desk.open() == [] and fund.kind is SecurityKind.ETF
 
 
+def test_one_securitys_currency_hides_no_other_securitys_kind(desk: Desk) -> None:
+    """Both in one report; the admin keeps the first one's currency."""
+    other = replace(BY_NUMBER, key="2222222")
+    desk.load(desk.first, BY_NUMBER, other)
+    desk.load(desk.second, replace(BY_NUMBER, currency="USD"), other)
+    calls_it_a_bond(desk, desk.number())
+    calls_it_a_bond(desk, desk.number("2222222"))
+
+    def asked() -> set[tuple[int, ClaimField]]:
+        return {(c.security_id, c.field) for c in claims.open_claims(desk.session)}
+
+    first, second = desk.number().id, desk.number("2222222").id
+    assert asked() == {(first, ClaimField.CURRENCY), (second, ClaimField.KIND)}
+    [dollars] = [c for c in claims.open_claims(desk.session) if c.security_id == first]
+    claims.keep(desk.session, dollars.id, "ILS", None)
+    assert asked() == {(second, ClaimField.KIND)}
+
+
+def test_a_question_goes_with_its_own_securitys_rows(desk: Desk) -> None:
+    """The report still has rows of another security that it says something about."""
+    other = replace(BY_NUMBER, key="2222222")
+    desk.load(desk.first, BY_NUMBER, other)
+    desk.load(desk.second, replace(BY_NUMBER, currency="USD"), replace(other, symbol="FND"))
+    calls_it_a_bond(desk, desk.number())
+    dollars = claims.find(desk.session, desk.number().id, ClaimField.CURRENCY, "USD")
+    assert dollars is not None and claims.settles_kind(desk.session, dollars) is not None
+    latest = desk.session.scalars(select(Import.id).order_by(Import.id.desc())).first()
+    desk.session.execute(
+        delete(HoldingsSnapshot).where(
+            HoldingsSnapshot.security_id == desk.number().id, HoldingsSnapshot.import_id == latest
+        )
+    )
+    assert desk.open() == [(ClaimField.SYMBOL, "FND")]
+    assert claims.settles_kind(desk.session, dollars) is None
+
+
+def test_a_kind_the_admin_kept_stands_for_every_import(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BY_NUMBER)
+    calls_it_a_bond(desk, desk.number())
+    desk.answer(accept=False)
+    assert codes(desk.load(desk.second, BOND, admin=True, day=date(2025, 7, 31))) == []
+    assert desk.number().kind is SecurityKind.ETF
+    rebuild(desk.session, desk.settings)
+    assert desk.number().kind is SecurityKind.ETF
+
+
 def test_a_kind_settled_with_a_currency_can_be_changed_back_alone(desk: Desk) -> None:
     desk.load(desk.first, BY_NUMBER)
     desk.load(desk.second, replace(BY_NUMBER, currency="USD"))
