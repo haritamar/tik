@@ -1906,6 +1906,7 @@ def test_a_kept_currency_doesnt_join_another_listing(desk: Desk) -> None:
 
 NO_CURRENCY = {"currency": None, "currency_stated": False}
 ABROAD = replace(DOLLARS_BY_ISIN, symbol="FND")
+SHEKELS = replace(ABROAD, currency="ILS")
 
 
 def settle(desk: Desk, value: str, accept: bool = True) -> int:
@@ -2153,9 +2154,6 @@ def listing_beside_dollars(desk: Desk) -> tuple[Portfolio, int, int]:
     return other, own, dollars
 
 
-SHEKELS = replace(ABROAD, currency="ILS")
-
-
 def take_back(desk: Desk, claim_id: int) -> None:
     claims.undo(desk.session, claim_id)
     desk.session.commit()
@@ -2228,6 +2226,83 @@ def test_listings_of_one_currency_both_stay_when_it_is_unknown_again(desk: Desk)
     take_back(desk, dollars)
     assert desk.load(other, *both, day=JULY).conflicts == []
     assert len(listings) == 2 and securities_of(desk, other) == listings
+    rebuild_changes_nothing(desk)
+
+
+def leave(desk: Desk, *portfolios: Portfolio) -> None:
+    """Their reports of the day don't have the security any more."""
+    for portfolio in portfolios:
+        desk.load(portfolio, replace(BY_NUMBER, key="2222222"))
+
+
+@pytest.mark.parametrize("admin", [True, False])
+@pytest.mark.parametrize("trades", [True, False])
+def test_an_import_that_merges_the_listings_goes_on_with_the_one_left(
+    desk: Desk, admin: bool, trades: bool
+) -> None:
+    """An admin's import, or the only holder's, merges the one with the ISIN into the first
+    listing it names and that one into the next: the rows after them go there too."""
+    other, _, dollars = listing_beside_dollars(desk)
+    renamed = replace(SHEKELS, symbol="FNDX")
+    desk.load(other, renamed, day=JULY)
+    assert len(securities_of(desk, other)) == 2
+    if not admin:
+        leave(desk, desk.first, desk.second)
+    take_back(desk, dollars)
+    if trades:
+        desk.load(other, SHEKELS, renamed, SHEKELS, trades=True, day=LAST, admin=admin)
+    else:
+        desk.load(other, SHEKELS, day=LAST, admin=admin)
+        desk.load(other, renamed, day=date(2025, 9, 30), admin=admin)
+    assert len(securities_of(desk, other)) == 1
+    before = where(desk)
+    rebuild(desk.session, desk.settings)
+    assert where(desk) == before
+    desk.load(other, SHEKELS, day=date(2025, 10, 31), admin=admin)
+    assert len(securities_of(desk, other)) == 1
+
+
+@pytest.mark.parametrize("admin", [True, False])
+def test_a_holdings_report_after_the_listings_merge_is_one_twice(desk: Desk, admin: bool) -> None:
+    """The preview tries the merges and takes them back; what it remembers of them goes too."""
+    other, _, dollars = listing_beside_dollars(desk)
+    renamed = replace(SHEKELS, symbol="FNDX")
+    desk.load(other, renamed, day=JULY)
+    if not admin:
+        leave(desk, desk.first, desk.second)
+    take_back(desk, dollars)
+    before = desk.facts(), where(desk)
+    service, imp_id = desk.stage(other, SHEKELS, renamed, day=LAST, admin=admin)
+    for _ in range(2):
+        assert [c.code for c in service.preview(imp_id).conflicts] == ["security_twice"]
+    assert (desk.facts(), where(desk)) == before
+
+
+@pytest.mark.parametrize("rows", [(SHEKELS,), (SHEKELS, ABROAD), (ABROAD, SHEKELS)])
+def test_listings_held_on_one_day_are_not_merged_by_their_only_holder(
+    desk: Desk, rows: tuple[SecurityRef, ...]
+) -> None:
+    """The dollars and the shekels are on one day, so they can't be one: the import is saved."""
+    other, own, dollars = listing_beside_dollars(desk)
+    desk.load(other, ABROAD, SHEKELS)
+    both = desk.held(other)
+    leave(desk, desk.first, desk.second)
+    take_back(desk, dollars)
+    service, imp_id = desk.stage(other, *rows, day=JULY)
+    assert service.preview(imp_id).conflicts == []
+    service.commit(imp_id)
+    desk.session.commit()
+    assert own in both and desk.held(other) == both
+    rebuild(desk.session, desk.settings)
+    july = desk.session.scalars(select(HoldingsSnapshot).where(HoldingsSnapshot.as_of == JULY))
+    assert len({h.security_id for h in july}) == len(rows)
+    assert len(securities_of(desk, other)) == 2
+
+
+def test_a_file_that_names_the_symbol_alone_too_keeps_both(desk: Desk) -> None:
+    alone = replace(SHEKELS, isin=None, key="FND")
+    desk.load(desk.second, SHEKELS, alone, SHEKELS, trades=True)
+    assert len(securities_of(desk, desk.second)) == 2
     rebuild_changes_nothing(desk)
 
 
