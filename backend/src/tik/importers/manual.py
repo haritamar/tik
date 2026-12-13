@@ -44,7 +44,14 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import ClassVar
 
-from tik.db.enums import Institution, PriceUnit, ReportKind, SecurityKind, TransactionType
+from tik.db.enums import (
+    NOT_OFFERED,
+    Institution,
+    PriceUnit,
+    ReportKind,
+    SecurityKind,
+    TransactionType,
+)
 from tik.diagnostics import GridLocation, vocabulary
 from tik.importers.base import (
     ZERO,
@@ -168,7 +175,7 @@ class ManualHistory:
             with located(at(meta_at.get("kind"))):
                 raise ParseError("the 'kind' row must be 'history' or 'correction'")
         correction = kind == KINDS[1]
-        allowed = [i for i in Institution if i is not Institution.KRAKEN]
+        allowed = [i for i in Institution if i not in NOT_OFFERED and i is not Institution.KRAKEN]
         try:
             institution = Institution((meta.get("institution") or [""])[0].lower())
         except ValueError:

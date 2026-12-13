@@ -22,12 +22,12 @@ from sqlalchemy.orm import Session
 from tik.cli import main
 from tik.config import Settings, get_settings
 from tik.db.enums import (
+    OFFERED_GROUPS,
     AccountKind,
     CurrencySource,
     ImportStatus,
     JobKind,
     JobStatus,
-    PortfolioGroup,
     PriceSource,
     PriceUnit,
     TransactionType,
@@ -322,7 +322,7 @@ def reports(capsys: pytest.CaptureFixture[str]) -> str:
     """The output of `tik report` for every scope and section (a fixed end date)."""
     out = []
     capsys.readouterr()
-    for group in [None, *(g.value for g in PortfolioGroup)]:
+    for group in [None, *(g.value for g in OFFERED_GROUPS)]:
         for extra in (["--by", "year"], ["--by", "security"], ["--costs", "--allocation"]):
             argv = ["report", "--portfolio", "Portfolio", "--end", "31/12/2025", *extra]
             if group:

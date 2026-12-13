@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from enum import StrEnum
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -23,6 +24,7 @@ from tik.analytics.classification import ManagerKind, Source
 from tik.analytics.fund_metadata import Basis
 from tik.api.errors import ErrorOut
 from tik.db.enums import (
+    NOT_OFFERED,
     AccountKind,
     AssetClass,
     CashModel,
@@ -88,6 +90,18 @@ Money = Annotated[Decimal, PlainSerializer(_decimal_text, return_type=str)]
 # In: a decimal number written as a string; JSON numbers are refused (they may be floats).
 MoneyText = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^-?\d+(\.\d+)?$")]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+def _offered[E: StrEnum](value: E) -> E:
+    if value in NOT_OFFERED:
+        raise ValueError(f"{value} can't be used yet")
+    return value
+
+
+# In: the values a request may name, without those that only a later release writes (#236).
+OfferedInstitution = Annotated[Institution, AfterValidator(_offered)]
+OfferedKind = Annotated[AccountKind, AfterValidator(_offered)]
+OfferedGroup = Annotated[PortfolioGroup, AfterValidator(_offered)]
 
 
 class Out(BaseModel):
@@ -319,9 +333,9 @@ class AccountOut(Out):
 
 
 class AccountIn(In):
-    institution: Institution
+    institution: OfferedInstitution
     display_name: Name
-    account_kind: AccountKind | None = Field(
+    account_kind: OfferedKind | None = Field(
         None, description="needed for Spark; other institutions have one kind"
     )
     external_account_no: (
@@ -331,7 +345,7 @@ class AccountIn(In):
 
 class AccountPatch(In):
     display_name: Name | None = None
-    portfolio_group: PortfolioGroup | None = Field(
+    portfolio_group: OfferedGroup | None = Field(
         None, description="null returns the account to its kind's default group"
     )
     report_cadence: ReportCadence | None = Field(
@@ -1074,7 +1088,7 @@ class FromStagingIn(In):
 
 class NewAccountIn(In):
     display_name: Name | None = Field(None, description="defaults to the institution's name")
-    account_kind: AccountKind | None = Field(None, description="needed for Spark")
+    account_kind: OfferedKind | None = Field(None, description="needed for Spark")
     account_number: (
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] | None
     ) = Field(None, description="for display, when the file has none")

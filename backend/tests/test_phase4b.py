@@ -385,6 +385,6 @@ def test_default_portfolio_group_follows_the_kind() -> None:
 
     retirement = {AccountKind.GEMEL, AccountKind.PENSION}
     assert {k.default_group for k in retirement} == {PortfolioGroup.RETIREMENT}
-    assert {k.default_group for k in AccountKind if k not in retirement} == {
-        PortfolioGroup.INVESTMENTS
-    }
+    assert AccountKind.PROPERTY.default_group is PortfolioGroup.REAL_ESTATE
+    others = set(AccountKind) - retirement - {AccountKind.PROPERTY}
+    assert {k.default_group for k in others} == {PortfolioGroup.INVESTMENTS}

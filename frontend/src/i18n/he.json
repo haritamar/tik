@@ -511,7 +511,8 @@
       "kraken": "Kraken",
       "phoenix": "הפניקס",
       "ibkr": "Interactive Brokers",
-      "clal": "כלל"
+      "clal": "כלל",
+      "manual": "הוזן ידנית"
     },
     "kinds": {
       "bank_securities": "תיק ניירות ערך בבנק",
@@ -520,7 +521,8 @@
       "gemel_lehashkaa": "קופת גמל להשקעה",
       "hishtalmut": "קרן השתלמות",
       "crypto": "קריפטו",
-      "pension": "קרן פנסיה"
+      "pension": "קרן פנסיה",
+      "property": "נכס"
     },
     "freshness": {
       "title": "עדכניות לפי חשבון",
@@ -1030,7 +1032,8 @@
     },
     "groups": {
       "investments": "השקעות נזילות",
-      "retirement": "חיסכון פנסיוני"
+      "retirement": "חיסכון פנסיוני",
+      "real_estate": "נדל\"ן"
     },
     "kinds": {
       "bank_securities": "ניירות ערך",
@@ -1039,7 +1042,8 @@
       "gemel_lehashkaa": "קופת גמל להשקעה",
       "hishtalmut": "קרן השתלמות",
       "crypto": "קריפטו",
-      "pension": "קרן פנסיה"
+      "pension": "קרן פנסיה",
+      "property": "נכס"
     },
     "ira": "ניהול אישי (IRA)",
     "xirr": "תשואה על הכסף שלך (XIRR)",
@@ -1109,7 +1113,8 @@
       "button": "מה ההבדל בין הקבוצות?",
       "title": "קבוצות התיק",
       "investments": "כסף שאפשר למשוך לפני הפרישה, כולל קרן השתלמות אחרי שש שנים.",
-      "retirement": "פנסיה וקופות גמל לפנסיה, שזמינות בגיל הפרישה."
+      "retirement": "פנסיה וקופות גמל לפנסיה, שזמינות בגיל הפרישה.",
+      "real_estate": "דירות ונכסים אחרים, לפי שווי משוער."
     },
     "estimatedTo": "מוערך עד {{month}}",
     "estimatedFoot": "† מוערך: אחרי הדוח האחרון, שווי חשבון הפנסיה נגזר מהתשואות החודשיות של מסלול ההשקעה שלו, ויוחלף כשהדוח הבא יגיע.",
@@ -1366,7 +1371,8 @@
     "group": "קבוצה",
     "groups": {
       "investments": "השקעות נזילות",
-      "retirement": "חיסכון פנסיוני"
+      "retirement": "חיסכון פנסיוני",
+      "real_estate": "נדל\"ן"
     },
     "groupLabel": "קבוצה של {{name}}",
     "groupDefault": "ברירת המחדל לסוג החשבון",

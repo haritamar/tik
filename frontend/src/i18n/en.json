@@ -492,7 +492,8 @@
       "kraken": "Kraken",
       "phoenix": "Phoenix",
       "ibkr": "Interactive Brokers",
-      "clal": "Clal"
+      "clal": "Clal",
+      "manual": "Entered by hand"
     },
     "kinds": {
       "bank_securities": "Bank securities account",
@@ -501,7 +502,8 @@
       "gemel_lehashkaa": "Investment provident fund",
       "hishtalmut": "Study fund",
       "crypto": "Crypto",
-      "pension": "Pension fund"
+      "pension": "Pension fund",
+      "property": "Property"
     },
     "freshness": {
       "title": "Freshness by account",
@@ -979,7 +981,8 @@
     },
     "groups": {
       "investments": "Liquid investments",
-      "retirement": "Retirement savings"
+      "retirement": "Retirement savings",
+      "real_estate": "Real estate"
     },
     "kinds": {
       "bank_securities": "Securities account",
@@ -988,7 +991,8 @@
       "gemel_lehashkaa": "Investment provident fund",
       "hishtalmut": "Study fund",
       "crypto": "Crypto",
-      "pension": "Pension fund"
+      "pension": "Pension fund",
+      "property": "Property"
     },
     "ira": "IRA",
     "xirr": "Return on your money (XIRR)",
@@ -1049,7 +1053,8 @@
       "button": "What do these groups mean?",
       "title": "The portfolio's groups",
       "investments": "Money you can withdraw before retirement, including a keren hishtalmut after its 6 years.",
-      "retirement": "Pension and pension-type gemel funds, available when you retire."
+      "retirement": "Pension and pension-type gemel funds, available when you retire.",
+      "real_estate": "Homes and other properties, at estimated values."
     },
     "estimatedTo": "estimated to {{month}}",
     "estimatedFoot": "† Estimated: after its latest report, the value of a pension account is carried by its investment track's monthly returns, and replaced when the next report arrives.",
@@ -1299,7 +1304,8 @@
     "group": "Group",
     "groups": {
       "investments": "Liquid investments",
-      "retirement": "Retirement savings"
+      "retirement": "Retirement savings",
+      "real_estate": "Real estate"
     },
     "groupLabel": "Group for {{name}}",
     "groupDefault": "the default for its kind",

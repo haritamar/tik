@@ -108,7 +108,7 @@ from tik.api.analytics_schemas import (
 from tik.api.deps import PortfolioDep, SessionDep
 from tik.api.errors import ApiError, not_found
 from tik.api.figures_cache import cached
-from tik.api.schemas import Id, ManagerOut
+from tik.api.schemas import Id, ManagerOut, OfferedGroup
 from tik.db.enums import PortfolioGroup
 from tik.db.models import Account, Portfolio, Security
 from tik.notes import Note, note_of
@@ -118,7 +118,7 @@ router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 Currency = Annotated[str, Query(pattern=r"^[A-Z]{3}$", description="ISO code, e.g. ILS or USD")]
 End = Annotated[date | None, Query(description="defaults to today")]
-Group = Annotated[PortfolioGroup | None, Query(description="one portfolio group only")]
+Group = Annotated[OfferedGroup | None, Query(description="one portfolio group only")]
 AccountFilter = Annotated[Id | None, Query(description="one account only")]
 MAX_DAILY_DAYS = 5 * 366
 

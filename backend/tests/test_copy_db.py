@@ -24,14 +24,19 @@ from tik.config import Settings, get_settings, sqlite_url
 from tik.copy_db import CopyDbError, run_copy
 from tik.db.base import Base
 from tik.db.enums import (
+    AccountKind,
+    CashModel,
     ErrorKind,
     FeedbackStatus,
     FetchStatus,
     FxSource,
+    Institution,
     JobKind,
     JobStatus,
+    Occupancy,
     PriceSource,
     PriceUnit,
+    PropertyValueKind,
     SecurityKind,
 )
 from tik.db.migrate import migrate
@@ -49,6 +54,8 @@ from tik.db.models import (
     Portfolio,
     Price,
     PriceFile,
+    Property,
+    PropertyValue,
     Security,
     Transaction,
     User,
@@ -120,6 +127,23 @@ def source(tmp_path: Path) -> Source:
             FxRate(currency="USD", date=date(2026, 10, 30), source=FxSource.BOI, rate_to_ils=FX)
         )
         session.add(Portfolio(name="Second invented portfolio"))
+        home = Account(
+            portfolio_id=portfolio.id, institution=Institution.MANUAL, display_name="Home",
+            account_kind=AccountKind.PROPERTY, cash_model=CashModel.INSIDE, base_currency="ILS",
+        )  # fmt: skip
+        session.add(home)
+        session.flush()
+        session.add(Property(account_id=home.id, country="IL", occupancy=Occupancy.LIVED_IN))
+        session.flush()
+        session.add(
+            PropertyValue(
+                account_id=home.id,
+                date=date(2020, 5, 1),
+                month_only=True,
+                amount=PRICE,
+                kind=PropertyValueKind.PURCHASE,
+            )
+        )
     db.close()
     assert any(settings.raw_store.iterdir())
     return Source(data / "tik.db", settings.raw_store, settings)
@@ -176,6 +200,7 @@ def test_copies_every_table_exactly(
     db = open_database(get_settings())
     with db.sessions() as session:
         assert session.scalar(select(Price.close)) == PRICE
+        assert session.scalar(select(PropertyValue.amount)) == PRICE
         assert session.scalar(select(FxRate.rate_to_ils)) == FX
         assert session.scalar(select(User.is_local)) is True
         imported = session.scalars(select(Transaction.amount_ccy)).all()
