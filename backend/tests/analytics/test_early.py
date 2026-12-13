@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from tik.access import securities_without_currency
@@ -754,7 +754,19 @@ def test_a_currency_only_the_early_statements_lack_is_not_asked_about(w: World) 
     assert securities_without_currency(w.session) == [a]
     before = data(w, account)
     assert flows(w, before)[0] == (d(1, 2), "opening", D(-1000))  # at its shekel value
-    # The report the positions rest on, or an account with no transactions: the answer is needed.
+    # A line without a shekel value counts only once its currency is known.
+    [line] = w.session.scalars(
+        select(HoldingsSnapshot).where(HoldingsSnapshot.security_id == b.id)
+    ).all()
+    line.value_ils = None
+    assert securities_without_currency(w.session) == [a, b]
+    line.value_ils = D(1000)
+    assert securities_without_currency(w.session) == [a]
+    # The positions may roll forward from a report of the day before the transactions.
+    line.as_of = d(31, 3)
+    assert securities_without_currency(w.session) == [a, b]
+    line.as_of = d(28, 2)
+    # With no later report, this one is what the positions are worked out from.
     w.session.execute(delete(HoldingsSnapshot).where(HoldingsSnapshot.as_of == END))
     w.session.flush()
     assert securities_without_currency(w.session) == [a, b]

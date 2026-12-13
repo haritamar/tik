@@ -8,7 +8,7 @@ price lookup that has another price, and out of what the market data refresh fet
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date
 
@@ -31,14 +31,21 @@ class Cut:
         return as_of < self.start and as_of != self.anchor
 
 
-def early_cuts(session: Session, portfolio_id: int | None = None) -> dict[int, Cut]:
-    """Per account that has early reports, where they end. All portfolios' without an id."""
+def early_cuts(
+    session: Session,
+    portfolio_id: int | None = None,
+    account_ids: Collection[int] | None = None,
+) -> dict[int, Cut]:
+    """Per account that has early reports, where they end. All portfolios' without an id, and only
+    `account_ids` when given."""
     from tik.reconcile.coverage import coverage
     from tik.reconcile.health import _windows  # health imports marketdata.prices
 
     accounts = select(Account).where(Account.cash_model == CashModel.OUTSIDE)
     if portfolio_id is not None:
         accounts = accounts.where(Account.portfolio_id == portfolio_id)
+    if account_ids is not None:
+        accounts = accounts.where(Account.id.in_(account_ids))
     out: dict[int, Cut] = {}
     for account in session.scalars(accounts.order_by(Account.id)):
         first, anchor = session.execute(

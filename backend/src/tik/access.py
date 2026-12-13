@@ -17,7 +17,7 @@ user's portfolio and its name is never taken or looked up (docs/plan/20-demo-por
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import ColumnElement, delete, or_, select, update
 from sqlalchemy.orm import Session
@@ -36,7 +36,7 @@ from tik.db.models import (
     Transaction,
     User,
 )
-from tik.reconcile.early_reports import early_cuts, not_early
+from tik.reconcile.early_reports import early_cuts
 
 
 class AmbiguousPortfolioError(LookupError):
@@ -148,28 +148,41 @@ def securities_without_currency(session: Session) -> list[Security]:
     admins only: a list that crosses portfolios (as `ingest.claims.open_claims` does), so a caller
     shows what the security is and never whose (old#340). The demo's are never asked about, nor one
     that only statements from before an account's transactions have: they count at their own
-    values, so nothing needs the answer (as `health._currency_warnings` leaves it unsaid)."""
+    shekel values, so nothing needs the answer."""
+    real = select(Account.id).where(Account.portfolio_id.not_in(demo_ids(session)))
     unknown = select(Security.id).where(
         Security.currency.is_(None), Security.kind != SecurityKind.CASH
     )
-    if session.scalar(unknown.limit(1)) is None:
-        return []  # nothing to look the accounts' early reports up for
-    real = select(Account.id).where(Account.portfolio_id.not_in(demo_ids(session)))
-    traded = select(Transaction.security_id).where(
-        Transaction.security_id.is_not(None), Transaction.account_id.in_(real)
-    )
-    held = select(HoldingsSnapshot.security_id).where(
-        HoldingsSnapshot.account_id.in_(real), not_early(early_cuts(session))
-    )
-    return list(
+    asked = set(
         session.scalars(
-            select(Security)
-            .where(
-                Security.id.in_(unknown),
-                Security.id.in_(traded) | Security.id.in_(held),
-            )
-            .order_by(Security.id)
+            select(Transaction.security_id)
+            .where(Transaction.security_id.in_(unknown), Transaction.account_id.in_(real))
+            .distinct()
         )
+    )
+    held = session.execute(
+        select(
+            HoldingsSnapshot.security_id,
+            HoldingsSnapshot.account_id,
+            HoldingsSnapshot.as_of,
+            HoldingsSnapshot.value_ils,
+        ).where(HoldingsSnapshot.security_id.in_(unknown), HoldingsSnapshot.account_id.in_(real))
+    ).all()
+    cuts = early_cuts(session, account_ids={h.account_id for h in held}) if held else {}
+    for h in held:
+        cut = cuts.get(h.account_id)
+        # One of the day before the transactions may yet be what the positions roll forward from
+        # (`last_state`), and a line without a shekel value counts only once its currency is known.
+        own_value = (
+            cut is not None
+            and cut.covers(h.as_of)
+            and h.as_of < cut.start - timedelta(days=1)
+            and h.value_ils is not None
+        )
+        if not own_value:
+            asked.add(h.security_id)
+    return list(
+        session.scalars(select(Security).where(Security.id.in_(asked)).order_by(Security.id))
     )
 
 

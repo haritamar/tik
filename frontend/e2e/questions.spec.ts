@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 
 import { origin, PORTS } from "../ports";
 import he from "../src/i18n/he.json" with { type: "json" };
+import { CSRF } from "./api";
 import { expect, test } from "./base";
 import { ownUser } from "./user";
 
@@ -49,6 +50,7 @@ async function oldStatements(page: Page) {
   await page.addInitScript((value) => {
     window.localStorage.setItem("tik-portfolio", value);
   }, String(id));
+  return id;
 }
 
 // The fund's units grew tenfold between its two statements (31/01 and 29/02/2024): until that is
@@ -59,7 +61,12 @@ test("the split question: answer, change the answer, and the history it holds ba
   test.skip(info.project.name !== "he-light", "edits shared data once per run");
   const s = he.data.splits;
   const change = he.data.questions.changeAnswer;
-  await oldStatements(page);
+  const portfolio = { "X-Tik-Portfolio": String(await oldStatements(page)) };
+  // A failed attempt may have left its answer: a retry runs on the same server.
+  const splits = `${origin(PORTS.seeded)}/api/health/splits`;
+  const left = await page.request.get(splits, { headers: portfolio });
+  for (const { id } of ((await left.json()) as { answered: { id: number }[] }).answered)
+    await page.request.delete(`${splits}/${String(id)}`, { headers: { ...portfolio, ...CSRF } });
   const home = `${origin(PORTS.seeded)}/#/`;
   const returns = page.getByRole("region", { name: he.home.returnTitle });
 
@@ -81,19 +88,30 @@ test("the split question: answer, change the answer, and the history it holds ba
   await expect(returns).toContainText("01/02/2024");
 
   // After a reload the answer is under the earlier ones, where it can be changed back.
-  await page.goto(`${home}data`);
-  await page.reload();
-  await page.getByRole("button", { name: /\(1\)$/ }).click();
-  await expect(card).toBeHidden();
-  await page
-    .getByRole("list", { name: he.data.answered.title })
-    .getByRole("listitem")
-    .filter({ hasText: "קרן מתפצלת סינתטית" })
-    .getByRole("button")
-    .click();
-  await expect(card.getByRole("button", { name: s.yes })).toBeVisible();
+  const takeBack = async () => {
+    await page.goto(`${home}data`);
+    await page.reload();
+    await page.getByRole("button", { name: /\(\d+\)$/ }).click();
+    await expect(card).toBeHidden();
+    await page
+      .getByRole("list", { name: he.data.answered.title })
+      .getByRole("listitem")
+      .filter({ hasText: "קרן מתפצלת סינתטית" })
+      .getByRole("button")
+      .click();
+    await expect(card.getByRole("button", { name: s.yes })).toBeVisible();
+  };
+  await takeBack();
   await page.goto(home);
   await expect(returns).toContainText("01/03/2024");
+
+  // A purchase brings the first statement back too.
+  await page.goto(`${home}data`);
+  await card.getByRole("button", { name: s.bought }).click();
+  await expect(card.getByRole("status")).toContainText("קניתם");
+  await page.goto(home);
+  await expect(returns).toContainText("01/02/2024");
+  await takeBack();
 });
 
 // Whatever the question's answer is meanwhile, the data is exact from the transactions' first day.
