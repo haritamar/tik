@@ -347,7 +347,10 @@ def settles_kind(session: Session, claim: SecurityClaim) -> SecurityClaim | None
 
 
 def settled_with(session: Session, claim: SecurityClaim) -> list[SecurityClaim]:
-    """The kind accepted together with a currency, which undoing the currency takes back."""
+    """The kind accepted together with a currency, which undoing the currency takes back. None
+    while the currency isn't accepted (a merge may link the kind to the survivor's own claim)."""
+    if claim.status is not ClaimStatus.ACCEPTED:
+        return []
     found = session.scalars(
         select(SecurityClaim).where(
             SecurityClaim.security_id == claim.security_id,

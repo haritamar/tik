@@ -1028,6 +1028,7 @@ def test_a_merge_keeps_which_currency_settled_a_kind(desk: Desk) -> None:
     kind = claims.find(session, duplicate.id, ClaimField.KIND, "bond")
     assert mine is not None and theirs is not None and kind is not None
     kind.status, kind.settled_by = ClaimStatus.ACCEPTED, theirs.id
+    kind.answered_at = datetime.now(UTC)
     survivor.kind = duplicate.kind = SecurityKind.BOND
     session.flush()
     merge_security(session, duplicate, survivor)
@@ -1035,6 +1036,13 @@ def test_a_merge_keeps_which_currency_settled_a_kind(desk: Desk) -> None:
     assert (kind.security_id, kind.status, kind.settled_by) == (
         survivor.id, ClaimStatus.ACCEPTED, mine.id
     )  # fmt: skip
+    for status, taken_back in [
+        (ClaimStatus.PENDING, []),
+        (ClaimStatus.KEPT, []),
+        (ClaimStatus.ACCEPTED, [kind]),
+    ]:
+        mine.status = status
+        assert claims.settled_with(session, mine) == taken_back
 
 
 def test_an_admins_import_numbers_or_merges_with_a_warning(desk: Desk) -> None:
