@@ -336,18 +336,22 @@ def _delete_leftovers(session: Session, settings: Settings) -> None:
 
 def _swap(session: Session, portfolio_id: int) -> list[int]:
     """Put the new demo in the old one's place, in one transaction; returns the replaced one, now
-    hidden. The unique index allows one demo, so the old one is cleared first."""
+    hidden. The unique index allows one demo, so the old one is cleared first. When the new one is
+    gone (the lock was lost just now, and another build deleted it), nothing is committed."""
     old = list(session.scalars(select(Portfolio.id).where(Portfolio.is_demo.is_(True))))
     session.execute(
         update(Portfolio)
         .where(Portfolio.id.in_(old))
         .values(is_demo=False, hidden_since=datetime.now(UTC))
     )
-    session.execute(
+    placed = session.scalar(
         update(Portfolio)
         .where(Portfolio.id == portfolio_id)
         .values(is_demo=True, hidden_since=None)
+        .returning(Portfolio.id)
     )
+    if placed is None:
+        raise DemoLockLostError
     session.commit()
     return old
 
@@ -379,6 +383,8 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
                 raise DemoLockLostError from error
             if ours is not None and not ours.is_demo:  # else it is in place: this is the demo
                 delete_portfolio(session, settings, portfolio_id)
+                if isinstance(error, DBAPIError):
+                    check_lock()  # every connection was closed, the lock's too: say that instead
             raise
         for replaced in old:
             delete_portfolio(session, settings, replaced)

@@ -511,6 +511,43 @@ def test_a_build_that_lost_its_lock_stops_before_the_swap(
     assert set(raw_store(settings).list()) == files
 
 
+def test_a_swap_without_the_new_demo_keeps_the_old_one(
+    db: Database, settings: Settings, small: None
+) -> None:
+    """The lock was lost after the last check, and another build deleted the new portfolio."""
+    old = build_demo(db.sessions, settings, TODAY).portfolio_id
+    with db.sessions() as session:
+        with pytest.raises(DemoLockLostError):
+            build._swap(session, old + 1000)
+        session.rollback()
+        assert visible(session) == [(old, True)]
+
+
+@pytest.mark.postgres_only
+def test_a_build_whose_connections_are_all_closed_says_so(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As when the database restarts."""
+    old = build_demo(db.sessions, settings, TODAY).portfolio_id
+    files = set(raw_store(settings).list())
+    real = build._check
+
+    def losing(session: Session, ids: dict[str, int]) -> None:
+        end_lock_connection(db)
+        pid = session.scalar(text("SELECT pg_backend_pid()"))
+        with db.sessions() as other:
+            assert other.scalar(text("SELECT pg_terminate_backend(:pid, 5000)"), {"pid": pid})
+        real(session, ids)
+
+    monkeypatch.setattr(build, "_check", losing)
+    with pytest.raises(DemoLockLostError):
+        build_demo(db.sessions, settings, TODAY - timedelta(days=1))
+    with db.sessions() as session:
+        assert list(session.scalars(select(Portfolio.id))) == [old]
+        assert visible(session) == [(old, True)]
+    assert set(raw_store(settings).list()) == files
+
+
 @pytest.mark.postgres_only
 def test_a_build_that_lost_its_lock_stops_at_the_next_file(
     db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch
