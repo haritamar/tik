@@ -526,6 +526,26 @@ def test_statements_in_shekels_of_a_currency_with_no_rate_say_it_once(
     assert sum("EUR" in line for line in report if line.startswith("note:")) == 1
 
 
+def test_a_rate_that_stops_the_account_is_said_before_its_statements(session: Session) -> None:
+    """Statements need a euro rate, and so does what was bought in May and is still held: Data's
+    one line about the euro isn't only about the statements."""
+    w = World(session)
+    bank = moved_through(w, share(w, "1200001"))
+    [x] = session.query(Security).filter_by(tase_number="1100000")
+    old, new = (w.security(f"120000{n}", {d(31, 12, 2023): "10"}, "EUR") for n in (8, 9))
+    rows = w.file(bank, period=(d(1, 1, 2024), END))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", old, "-2")
+    w.row(rows, d(1, 5), T.BUY, "-10", new, "1", currency="EUR")
+    w.holdings(bank, d(30, 11, 2023), {old: "2"}, values={old: "80"})
+    w.holdings(bank, END, {x: "10", new: "1"})
+    settled = settle(session, bank, w.market(), END, daily=True)
+    assert isinstance(settled, AccountData) and settled.reason is not None
+    assert settled.reason.code == "no_rate_at_all"
+    assert settled.early_note is not None
+    assert settled.early_note.code == "statement_no_rate_at_all"
+    assert codes(w) == [("history_from_price", Fix.PRICE), ("no_rate_at_all", Fix.RATE)]
+
+
 def test_a_history_cut_by_a_rate_that_never_was_says_there_is_none(session: Session) -> None:
     """Nothing else is missing: the euro security came and left, with no euro rate stored."""
     w = World(session)

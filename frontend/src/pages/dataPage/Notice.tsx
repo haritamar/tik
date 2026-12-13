@@ -180,7 +180,9 @@ export function NoteText({ note }: { note: NoteData }) {
 export function distinctNotes<T extends NoteData>(notes: readonly T[]): T[] {
   const seen = new Set<string>();
   return notes.filter((n) => {
-    const key = `${n.code}:${JSON.stringify(n.params)}`;
+    // By name: the same parameters may come in another order.
+    const params = Object.entries(n.params).sort(([a], [b]) => (a < b ? -1 : 1));
+    const key = `${n.code}:${JSON.stringify(params)}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

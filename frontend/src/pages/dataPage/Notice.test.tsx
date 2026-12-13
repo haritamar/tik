@@ -151,5 +151,8 @@ describe("helpers", () => {
   it("keeps each message once", () => {
     const a = { code: "x", params: { n: 1 }, text: "a" };
     expect(distinctNotes([a, { ...a }, { ...a, params: { n: 2 } }])).toHaveLength(2);
+    const rate = { code: "no_rate_at_all", params: { account: "A", currency: "EUR" }, text: "a" };
+    const again = { ...rate, params: { currency: "EUR", account: "A" } };
+    expect(distinctNotes([rate, again])).toEqual([rate]);
   });
 });

@@ -85,7 +85,12 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
     out: list[Missing] = []
     said: set[object] = set()  # each security and each currency once
     behind: list[Note] = []
-    for note in _figure_notes(session, account, market, today):
+    notes = _figure_notes(session, account, market, today)
+    # A rate that never was and stops the figures says more than that older statements need it.
+    never = {n.params["currency"] for n in notes if n.code == "no_rate_at_all"}
+    for note in notes:
+        if note.code == "statement_no_rate_at_all" and note.params["currency"] in never:
+            continue
         if note.code in ("no_rate_before", "no_rate_at_all") and unpriced:
             behind.append(note)  # said below, with what is found as if there were a price
             continue
