@@ -608,6 +608,27 @@ def test_a_local_worker_has_no_time_budget(client: TestClient, held: None) -> No
     assert snapshot(client, out["a.csv"]["staged"]["id"]).status is ImportStatus.FAILED
 
 
+def test_on_a_server_the_apps_own_worker_keeps_the_budget_and_leaves_anothers_file(
+    client: TestClient, held: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the tasks in the app's process, the scheduled sweep is another process: past the time
+    limit it would take the worker for dead, and at the app's start it may be reading a file."""
+    out = send(client, **{"a.csv": JUNK, "b.csv": b"x,y\n"})
+    a, b = (out[n]["staged"]["id"] for n in ("a.csv", "b.csv"))
+    db = database(client)
+    with db.sessions() as session:
+        assert queue.claim_next(session) == a  # the sweep's worker holds it
+    monkeypatch.setenv("TIK_MODE", "server")
+    monkeypatch.setenv("TIK_TASK_RUNNER", "in_process")
+    work(client, budget=timedelta(seconds=-1))
+    assert snapshot(client, b).status is ImportStatus.QUEUED
+    thread = resume_local(db, get_settings())
+    assert thread is not None
+    thread.join(timeout=60)
+    assert snapshot(client, b).status is ImportStatus.FAILED
+    assert snapshot(client, a).status is ImportStatus.PROCESSING
+
+
 def test_a_worker_that_keeps_breaking_ends_failed(
     client: TestClient, held: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

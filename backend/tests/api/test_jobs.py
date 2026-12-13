@@ -420,10 +420,15 @@ def finished(session: Session, ago: timedelta, status: JobStatus = JobStatus.SUC
     session.commit()
 
 
+@pytest.mark.parametrize("server", [False, True])  # a server that runs its own tasks: the same
 def test_refresh_at_start_runs_only_when_due(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, server: bool
 ) -> None:
     from tik.api.routes.marketdata import start_refresh_if_due
+
+    if server:
+        monkeypatch.setenv("TIK_MODE", "server")
+        monkeypatch.setenv("TIK_TASK_RUNNER", "in_process")
 
     db = database(client)
     ran: list[date] = []

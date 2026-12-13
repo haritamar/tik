@@ -15,12 +15,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
 from tik import backup, storage
+from tik.api import cloud_run, import_queue
 from tik.api import launch as launcher
 from tik.api.errors import ApiError
 from tik.api.main import create_app
 from tik.api.routes import marketdata
 from tik.cli import main
-from tik.config import get_settings
+from tik.config import ConfigError, get_settings, jobs_elsewhere, task_runner, tasks_in_process
 from tik.db.enums import JobKind, JobStatus
 from tik.db.models import Job
 from tik.db.session import Database, open_database
@@ -28,6 +29,8 @@ from tik.marketdata.refresh import RefreshReport
 
 from .api.test_routes import database, error
 from .fake_gcs import FakeClient
+
+START_AFTER_RESPONSE = import_queue._start_after_response  # conftest replaces it in each test
 
 
 def utcnow() -> datetime:
@@ -63,9 +66,9 @@ class FakeSession:
 @pytest.fixture
 def cloud(hosted: None) -> Iterator[FakeSession]:
     fake = FakeSession()
-    launcher.set_session_factory(lambda: fake)
+    cloud_run.set_session_factory(lambda: fake)
     yield fake
-    launcher.set_session_factory(None)
+    cloud_run.set_session_factory(None)
 
 
 @pytest.fixture
@@ -126,7 +129,7 @@ def test_hosted_launch_calls_the_run_api(db: Database, cloud: FakeSession) -> No
         "https://run.googleapis.com/v2/projects/proj/locations/region-1/jobs/tik-task:run"
     )
     assert body == {"overrides": {"containerOverrides": [{"args": ["job", "run", str(jid)]}]}}
-    assert timeout == launcher.TIMEOUT_SECONDS
+    assert timeout == cloud_run.TIMEOUT_SECONDS
     assert row(db, jid).status is JobStatus.PENDING
 
 
@@ -165,7 +168,7 @@ def test_the_real_session_uses_default_credentials(monkeypatch: pytest.MonkeyPat
     made: list[Any] = []
     monkeypatch.setattr(google.auth, "default", lambda scopes: ("creds", "p"))
     monkeypatch.setattr(transport, "AuthorizedSession", lambda c: made.append(c) or "session")
-    assert launcher._session() == "session"
+    assert cloud_run._session() == "session"
     assert made == ["creds"]
 
 
@@ -193,6 +196,189 @@ def test_api_hosted_start_refresh_launches_and_failure_shows(
         # nothing is left pending: the next press starts a new one
         cloud.status = 200
         assert client.post("/api/marketdata/refresh").status_code == 202
+
+
+# ---- choosing the runner ----
+
+
+@pytest.mark.parametrize(
+    ("env", "runner", "elsewhere"),
+    [
+        ({}, "in_process", False),
+        ({"TIK_TASK_JOB": "tik-task"}, "cloud_run_job", True),
+        ({"TIK_TASK_JOB": " "}, "in_process", False),
+        ({"TIK_TASK_JOB": "tik-task", "TIK_TASK_RUNNER": ""}, "cloud_run_job", True),
+        ({"TIK_TASK_JOB": "t", "TIK_TASK_RUNNER": "cloud_run_job"}, "cloud_run_job", True),
+        ({"TIK_TASK_RUNNER": " In_Process "}, "in_process", False),
+        # On a server the scheduled commands run jobs too, whatever runs the app's own.
+        ({"TIK_TASK_RUNNER": "in_process", "TIK_MODE": "server"}, "in_process", True),
+        ({"TIK_MODE": "server"}, "in_process", True),
+        ({"TIK_MODE": "server", "TIK_TASK_JOB": "tik-task"}, "cloud_run_job", True),
+    ],
+)
+def test_the_settings_choose_the_runner(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], runner: str, elsewhere: bool
+) -> None:
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    assert (task_runner(), jobs_elsewhere()) == (runner, elsewhere)
+    assert tasks_in_process() is (runner == "in_process")
+    kind = {
+        "in_process": launcher.InProcessRunner,
+        "cloud_run_job": cloud_run.CloudRunJobRunner,
+    }
+    assert type(launcher.get_runner()) is kind[runner]
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"TIK_TASK_RUNNER": "celery"},
+        {"TIK_TASK_RUNNER": "cloud_run_job"},
+        {"TIK_TASK_RUNNER": "in_process", "TIK_TASK_JOB": "tik-task"},
+    ],
+)
+def test_contradicting_runner_settings_refuse_to_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    env: dict[str, str],
+) -> None:
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(ConfigError, match="TIK_TASK_RUNNER"):
+        create_app()
+    assert main(["serve", "--dist", str(tmp_path), "--no-open"]) == 1
+    assert "TIK_TASK_RUNNER" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("request_tasks", [True, False])
+def test_any_runner_that_cant_start_a_job_fails_its_row(
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    request_tasks: bool,
+) -> None:
+    class Broken:
+        def start(self, job_id: int, local: Any, tasks: Any) -> None:
+            raise OSError("secret-looking message")
+
+    monkeypatch.setitem(launcher.RUNNERS, "in_process", Broken)
+    jid = add_job(db, result_json={"portfolio_id": 1})
+    launcher.launch(BackgroundTasks() if request_tasks else None, db, jid, lambda: None)
+    job = row(db, jid)
+    assert (job.status, job.error) == (JobStatus.FAILED, "launch_failed")
+    assert job.result_json == {"portfolio_id": 1, "code": "launch_failed"}
+    assert "secret-looking" not in caplog.text and "OSError" in caplog.text
+
+
+def test_with_no_request_the_in_process_runner_starts_it_at_once(db: Database) -> None:
+    ran: list[int] = []
+    launcher.launch(None, db, 7, lambda: ran.append(7))
+    assert ran == [7]
+
+
+def test_the_queue_starts_through_the_run_api_with_no_request(
+    db: Database, cloud: FakeSession
+) -> None:
+    import_queue.kick(None, db, get_settings())  # a rebuild that ended, in a job container
+    [(_, body, _)] = cloud.calls
+    with db.sessions() as s:
+        job = s.query(Job).one()
+        assert (job.kind, job.status) == (JobKind.IMPORT_QUEUE, JobStatus.PENDING)
+        args = ["job", "run", str(job.id)]
+    assert body == {"overrides": {"containerOverrides": [{"args": args}]}}
+
+
+def test_a_queue_thread_that_cant_start_after_the_response_fails_its_row(
+    db: Database, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_a: Any) -> None:
+        raise RuntimeError("secret-looking message")
+
+    monkeypatch.setattr(import_queue, "_start_thread", broken)
+    jid = add_job(db, JobKind.IMPORT_QUEUE)
+    START_AFTER_RESPONSE(db, get_settings(), jid)
+    assert row(db, jid).error == "launch_failed"
+    assert "secret-looking" not in caplog.text
+
+
+def test_only_the_cloud_run_runner_knows_its_api() -> None:
+    source = Path(launcher.__file__).parents[1]
+    found = {p.name for p in source.rglob("*.py") if "run.googleapis" in p.read_text("utf-8")}
+    assert found == {"cloud_run.py"}
+
+
+# ---- in process, on a server ----
+
+
+@pytest.fixture
+def server(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A server that runs long tasks in the app's process. (The app itself starts there only with
+    sign-in set up; the `tik job ...` commands and the rules on jobs don't look at that.)"""
+    monkeypatch.setenv("TIK_MODE", "server")
+    monkeypatch.setenv("TIK_TASK_RUNNER", "in_process")
+
+
+def test_on_a_server_another_processs_job_is_left_alone(db: Database, server: None) -> None:
+    """A scheduled command's refresh is live to the app, and the app's start doesn't end it."""
+    other = add_job(db, status=JobStatus.RUNNING, started_at=utcnow() - timedelta(minutes=5))
+    assert marketdata.mark_interrupted(db) == 0
+    with db.sessions() as s:
+        job, created = marketdata.claim_job(s, JobKind.MARKETDATA_REFRESH)
+        assert (job.id, created) == (other, False)
+        with pytest.raises(ApiError, match="already running"):
+            marketdata.claim_job(s, JobKind.REBUILD)
+        s.rollback()
+        s.get_one(Job, other).started_at = utcnow() - timedelta(minutes=71)
+        s.commit()
+        job, created = marketdata.claim_job(s, JobKind.MARKETDATA_REFRESH)
+    assert created and job.id in marketdata._running  # this process's own
+    assert row(db, other).error == "interrupted"
+
+
+def test_on_a_server_a_job_this_process_runs_is_alive_however_long(server: None) -> None:
+    now = utcnow()
+    job = Job(id=987002, kind=JobKind.REBUILD, created_at=now - timedelta(hours=3))
+    marketdata._running.add(job.id)
+    try:
+        assert not marketdata.is_live(job, now)  # accepted, and never started
+        job.started_at = now - timedelta(hours=3)
+        assert marketdata.is_live(job, now)
+        assert not marketdata.is_live(job, now, by_clock=True)
+    finally:
+        marketdata._running.discard(job.id)
+    assert not marketdata.is_live(job, now)
+
+
+def test_an_in_process_server_warns_unless_the_runner_is_said(
+    db: Database, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    for name, value in {
+        "TIK_MODE": "server",
+        "TIK_AUTH": "google",
+        "TIK_OAUTH_CLIENT_ID": "id",
+        "TIK_OAUTH_CLIENT_SECRET": "secret",
+        "TIK_SESSION_KEY": "k" * 43,
+        "TIK_PUBLIC_URL": "https://tik.example",
+    }.items():
+        monkeypatch.setenv(name, value)
+    with TestClient(create_app()):
+        pass
+    assert "TIK_TASK_RUNNER=in_process" in caplog.text
+    caplog.clear()
+    monkeypatch.setenv("TIK_TASK_RUNNER", "in_process")
+    with TestClient(create_app()):
+        pass
+    assert "TIK_TASK_RUNNER" not in caplog.text
+
+
+def test_an_in_process_server_serves_from_one_process_and_runs_scheduled_fetches(
+    db: Database, server: None, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["serve", "--dist", str(tmp_path), "--no-open", "--workers", "2"]) == 1
+    assert "more than one worker" in capsys.readouterr().out
+    assert main(["job", "scheduled-fetches"]) == 0  # nobody has keys: nothing to fetch
 
 
 # ---- liveness, hosted ----

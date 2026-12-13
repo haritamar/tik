@@ -9,9 +9,16 @@ TIK_ENCRYPTION_KEY  hosted: Fernet key (32 random bytes, URL-safe base64) that e
                 API keys in the database.
 TIK_PUSH_KEY    hosted: the private key (32 random bytes, URL-safe base64) that signs notifications
                 to devices (`tik.push`). Unset: there are none, and Settings doesn't offer them.
-TIK_TASK_JOB    hosted: the Cloud Run Job that runs long tasks (refresh, rebuild, fetches) on the
-                app's image (`tik.api.launch`). Unset (local): they run in the API process.
-TIK_GCP_PROJECT, TIK_GCP_REGION   hosted: where that job is (the Cloud Run Admin API's address).
+TIK_TASK_RUNNER what runs long tasks (refresh, rebuild, fetches, reading uploaded files;
+                `tik.api.launch`): "in_process" (the API's own process) or "cloud_run_job" (needs
+                TIK_TASK_JOB). Unset: "cloud_run_job" when TIK_TASK_JOB is set, else "in_process".
+                On a server, "in_process" is only for a host that doesn't throttle the CPU or stop
+                the app once a response is sent, with one process serving (`tik serve --workers 1`);
+                a long task then shares that process with the pages, and one cut off by a
+                restart or a crash counts as running for up to 70 minutes, when uploads wait or
+                changes are refused (docs/plan/13, "What runs long tasks").
+TIK_TASK_JOB    hosted on Cloud Run: the Cloud Run Job that runs them, on the app's image.
+TIK_GCP_PROJECT, TIK_GCP_REGION   where that job is (the Cloud Run Admin API's address).
 TIK_BACKUP_DB_URL, TIK_BACKUP_BUCKET   the nightly dump job (`tik backup`): the libpq URL of the
                 database to dump (never shown) and the bucket the dumps go to.
 TIK_DB_READ_ONLY  "1" opens the database read-only (on Postgres, every transaction is read-only in
@@ -287,10 +294,48 @@ class Settings:
         return self.data_dir / "backups"
 
 
-def task_job() -> str | None:
-    """Hosted: the Cloud Run Job that runs long tasks (TIK_TASK_JOB); None locally, where the
-    API process runs them itself."""
-    return os.environ.get("TIK_TASK_JOB", "").strip() or None
+IN_PROCESS = "in_process"
+CLOUD_RUN_JOB = "cloud_run_job"
+
+
+def task_job(env: Mapping[str, str] | None = None) -> str | None:
+    """The name of the Cloud Run Job that runs long tasks (TIK_TASK_JOB), if one is set. What runs
+    them is `task_runner`'s answer."""
+    env = os.environ if env is None else env
+    return (env.get("TIK_TASK_JOB") or "").strip() or None
+
+
+def task_runner(env: Mapping[str, str] | None = None) -> str:
+    """What runs long tasks: IN_PROCESS or CLOUD_RUN_JOB (TIK_TASK_RUNNER, else whether
+    TIK_TASK_JOB is set). Settings that contradict each other are a ConfigError: the app refuses
+    to start rather than pick one."""
+    env = os.environ if env is None else env
+    runner = (env.get("TIK_TASK_RUNNER") or "").strip().lower()
+    job = task_job(env)
+    if not runner:
+        return CLOUD_RUN_JOB if job else IN_PROCESS
+    if runner not in {IN_PROCESS, CLOUD_RUN_JOB}:
+        raise ConfigError(
+            f"TIK_TASK_RUNNER must be '{IN_PROCESS}' or '{CLOUD_RUN_JOB}', not {runner!r}"
+        )
+    if runner == IN_PROCESS and job:
+        raise ConfigError("TIK_TASK_RUNNER=in_process and TIK_TASK_JOB are both set: keep one")
+    if runner == CLOUD_RUN_JOB and not job:
+        raise ConfigError("TIK_TASK_RUNNER=cloud_run_job needs TIK_TASK_JOB, the job's name")
+    return runner
+
+
+def tasks_in_process(env: Mapping[str, str] | None = None) -> bool:
+    """Whether the API's process runs the long tasks it starts."""
+    return task_runner(env) == IN_PROCESS
+
+
+def jobs_elsewhere(env: Mapping[str, str] | None = None) -> bool:
+    """Whether a process other than this one may be running a job in this database: always on a
+    server, whatever the runner (the scheduled `tik job ...` commands, another instance during a
+    deploy). Then a job this process doesn't run isn't taken for dead: the clock judges it. On
+    one's own computer the app's process runs them all."""
+    return not tasks_in_process(env) or is_server(env)
 
 
 def sqlite_url(path: Path) -> str:

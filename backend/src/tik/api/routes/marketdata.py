@@ -30,7 +30,7 @@ from tik.api.launch import launch
 from tik.api.routes.securities import portfolio_security_ids
 from tik.api.schemas import Id, JobOut, RefreshResultOut
 from tik.api.warming import warm
-from tik.config import task_job
+from tik.config import jobs_elsewhere, tasks_in_process
 from tik.db.enums import JobKind, JobStatus
 from tik.db.models import Job, Portfolio, Security, User
 from tik.db.session import Database
@@ -54,9 +54,9 @@ _running: set[int] = set()
 _start_lock = threading.Lock()  # "is one running? if not, start one" as one step
 # A job its process accepted but never started (its response failed before the task ran).
 NEVER_STARTED = timedelta(minutes=5)
-# Hosted (TIK_TASK_JOB set) the jobs run in other processes, so `_running` says nothing: a pending
-# or running job is judged dead by time. A pending one the task job never started after this long;
-# a running one past the task job's timeout (60 minutes, set where it is deployed) plus a margin.
+# On a server (`jobs_elsewhere`) other processes run jobs too, so a job missing from `_running` may
+# still be alive: it is judged dead by time. A pending one that nothing started after this long; a
+# running one past the task job's timeout (60 minutes, set where it is deployed) plus a margin.
 HOSTED_NEVER_STARTED = timedelta(minutes=10)
 HOSTED_MAX_RUN = timedelta(minutes=60 + 10)
 ADVISORY_KEY = 0x74696B6A  # "tikj": Postgres advisory lock that makes claim_job one at a time
@@ -66,11 +66,15 @@ RETRY_AFTER = timedelta(hours=1)
 
 def is_live(job: Job, now: datetime | None = None, by_clock: bool = False) -> bool:
     """Whether something is running a job that is pending or running. Locally: this process
-    (`_running`). Hosted: a job container or the API's launch, so only the clock can tell.
+    (`_running`). On a server other processes run jobs too (`jobs_elsewhere`), so the clock tells,
+    except that one this process is running is alive however long it takes.
     `by_clock`: judge by the clock whatever this process is (a command on someone's computer
     looking at a database whose jobs run elsewhere)."""
-    if task_job() is None and not by_clock:
-        return job.id in _running
+    if not by_clock:
+        if not jobs_elsewhere():
+            return job.id in _running
+        if job.id in _running and job.started_at is not None:
+            return True
     now = now or datetime.now(UTC)
     if job.started_at is None:
         return job.created_at >= now - HOSTED_NEVER_STARTED
@@ -299,8 +303,10 @@ def run_refresh(db: Database, job_id: int, retry_failed: bool = False) -> None:
                     job.error = PARTIAL_REFRESH_ERROR
             job.finished_at = datetime.now(UTC)
             session.commit()
-    except Exception:  # the job row couldn't be updated (a locked database): the next start
-        log.exception("couldn't record the refresh job's outcome")  # treats it as interrupted
+    except Exception:  # the job row couldn't be updated (a locked database): it
+        log.exception(
+            "couldn't record the refresh job's outcome"
+        )  # ends as interrupted (`is_live`)
     finally:
         _running.discard(job_id)
     warm(db)  # the job row is final; new prices and rates moved the data version
@@ -319,7 +325,7 @@ def claim_job(
     (filtered in Python over the few active jobs: JSON queries differ between the databases)."""
     with _start_lock:
         now = datetime.now(UTC)
-        hosted = task_job() is not None
+        hosted = jobs_elsewhere()
         if session.get_bind().dialect.name == "postgresql":
             # The API and the job containers are different processes: one at a time across them.
             # Held until the commit below.
@@ -359,18 +365,18 @@ def claim_job(
             current = Job(kind=kind, status=JobStatus.PENDING, created_at=now, result_json=result)
             session.add(current)
             session.flush()
-            if not hosted:
+            if tasks_in_process():
                 _running.add(current.id)
         session.commit()
     return current, created
 
 
 def mark_interrupted(db: Database) -> int:
-    """At app start: no job of an earlier process is still running, so every pending or running
-    one is marked failed ("interrupted"). (A second API process on this machine would be
+    """At the local app's start: no job of an earlier process is still running, so every pending or
+    running one is marked failed ("interrupted"). (A second API process on this machine would be
     mistaken for an earlier one, as everywhere else here.)"""
-    if db.read_only or task_job() is not None:
-        return 0  # hosted, the jobs run in other processes: the clock judges them (`is_live`)
+    if db.read_only or jobs_elsewhere():
+        return 0  # on a server other processes run jobs too: the clock judges them (`is_live`)
     with _start_lock, db.sessions() as session:
         now = datetime.now(UTC)
         active = select(Job).where(
@@ -395,8 +401,8 @@ def start_refresh_if_due(db: Database, now: datetime | None = None) -> bool:
     """The refresh at app start: run one (here, in the calling thread) unless the last that
     succeeded is under a day old, one is running, or one was started in the last hour (a
     refresh that failed for a missing ticker would otherwise rerun at every start)."""
-    if db.read_only or task_job() is not None:
-        return False  # hosted, the Scheduler starts the daily refresh (`tik job scheduled-refresh`)
+    if db.read_only or not tasks_in_process():
+        return False  # a scheduled job starts the daily refresh (`tik job scheduled-refresh`)
     now = now or datetime.now(UTC)
     with db.sessions() as session:
         done, latest = last_refresh(session, True), last_refresh(session)

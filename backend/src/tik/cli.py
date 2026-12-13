@@ -25,7 +25,9 @@ from tik.config import (
     check_listen_address,
     get_auth_config,
     get_settings,
-    task_job,
+    jobs_elsewhere,
+    task_runner,
+    tasks_in_process,
 )
 from tik.db.enums import PortfolioGroup, ReportCadence, Role, TransferOutcome
 from tik.db.migrate import migrate
@@ -750,10 +752,9 @@ def cmd_refresh_funds() -> int:
 
     from sqlalchemy.exc import SQLAlchemyError
 
-    from tik.config import task_job
     from tik.marketdata.refresh import fund_outcomes, refresh_funds
 
-    if task_job() is not None:
+    if not tasks_in_process():
         print("the hosted app doesn't ask Funder (it refuses the server); run this on your "
               "computer")  # fmt: skip
         return 1
@@ -988,10 +989,9 @@ def cmd_job_scheduled_fetches(_args: argparse.Namespace) -> int:
     itself failed (not for keys or a broker's outage: those are on the job rows)."""
     from tik.api.errors import ApiError
     from tik.api.routes.fetches import claim_fetch, run_fetch, scheduled_targets
-    from tik.config import task_job
     from tik.db.models import User
 
-    if task_job() is None:
+    if not jobs_elsewhere():
         print("scheduled fetches run only hosted; locally use `tik fetch`")
         return 1
     db = _writable_database("fetch")
@@ -1328,10 +1328,13 @@ def cmd_serve(args: argparse.Namespace) -> int:
     if not dist.is_dir():
         print(f"frontend build not found at {dist}; run `just build` first")
         return 1
-    if args.workers > 1 and task_job() is None:
-        print("more than one worker only hosted, where jobs run apart from the app (TIK_TASK_JOB)")
-        return 1
     try:  # the app checks its settings too, but its log shows an error by type only
+        task_runner()
+        if args.workers > 1 and tasks_in_process():
+            print(
+                "more than one worker only hosted, where jobs run apart from the app (TIK_TASK_JOB)"
+            )
+            return 1
         get_auth_config()
         check_listen_address(args.host)
     except ConfigError as e:
@@ -1612,8 +1615,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=_workers,
         default=os.environ.get("TIK_WORKERS", "1"),
         help="processes serving requests (default: TIK_WORKERS, else 1); more than one only "
-        "hosted (TIK_TASK_JOB set): the local app's import queue, refresh and jobs run in its "
-        "one process",
+        "where long tasks run apart from the app (TIK_TASK_JOB set): otherwise the import queue, "
+        "the refresh and the jobs run in its one process",
     )
     p_serve.set_defaults(func=cmd_serve)
     return parser

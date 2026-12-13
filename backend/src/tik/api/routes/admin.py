@@ -122,7 +122,7 @@ def run_rebuild(db: Database, settings: Settings, job_id: int) -> None:
             job.error, job.result_json = error, result
             job.finished_at = datetime.now(UTC)
             session.commit()
-    except Exception:  # the job row couldn't be updated: the next start treats it as interrupted
+    except Exception:  # the job row couldn't be updated: it ends as interrupted (`is_live`)
         log.exception("couldn't record the rebuild job's outcome")
     finally:
         _running.discard(job_id)
