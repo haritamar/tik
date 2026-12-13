@@ -59,6 +59,7 @@ All computations run on one function: `external_flows(scope, start, end, currenc
 - **Allocation** shows the holdings of V. When money moved since, they are scaled to the value the account counts at, without units and price. An account with a loan (or a short position) isn't scaled, since that would show stocks and a loan it never had: the money goes to its cash, the largest loan first.
 - **Costs** are computed row by row from the checked data, so one unpriced security doesn't cut them. The days after an outdated account's data ends have unknown costs: the account is in `accounts_left_out` of the periods that reach them.
 - **By security and by tag** use the checked data too, so one security without a price doesn't cut the others' returns.
+- **Naming it on those pages:** costs, and figures by security or by tag, don't need an account's whole value, but their `outdated` names the same accounts as the other pages. Only an account whose holdings can't all be valued at the end is settled for it (`_valued_earlier`, #129).
 
 **Real XIRR:**
 

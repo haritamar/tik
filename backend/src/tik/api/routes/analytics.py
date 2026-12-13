@@ -47,6 +47,7 @@ from tik.analytics.flows import (
     begins,
     cash_in_transit,
     incomplete,
+    position_value,
 )
 from tik.analytics.fund_metadata import FundFacts
 from tik.analytics.known import (
@@ -269,16 +270,27 @@ def _checked(
     return loaded, problems, dropped
 
 
+def _can_be_valued(d: AccountData, market: Market, day: date, currency: str) -> bool:
+    """Whether everything the account holds at the end of `day` has a price and a rate by then."""
+    try:
+        position_value(market, d.position(day), day, currency)
+    except MarketError:
+        return False
+    return True
+
+
 def _valued_earlier(
     loaded: list[AccountData], market: Market, end: date, currency: str, settled: bool = False
 ) -> tuple[list[Outdated], set[ApproximateKey]]:
     """The accounts counted at an outdated value, and what the values of all those valued before
     `end` rest on. `settled`: the accounts come from `_settled`, so one known in full isn't
-    settled again."""
+    settled again. Those from `_checked` were never priced: one is settled only when what it holds
+    at `end` can't be valued that day, which is when `settle` would cut it to an earlier one."""
     kept: list[AccountData] = []
     with market.unrecorded():
         for d in loaded:
-            if d.reason is None and d.last_day(end) >= end:
+            whole = d.reason is None and d.last_day(end) >= end
+            if whole and (settled or _can_be_valued(d, market, end, currency)):
                 continue
             found: AccountData | Note = d
             if d.reason is not None or not settled:
