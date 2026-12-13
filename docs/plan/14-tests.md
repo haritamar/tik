@@ -19,6 +19,8 @@ Backend tests in pytest, frontend tests in Vitest, and a Playwright smoke test e
 - access control: sign-in, members, invitations, people, the demo, portfolio scoping;
 - one pass through each main flow: upload and approve, a rebuild, a fetch, a refresh, the main pages (Home, Returns, costs, allocation, transactions, securities).
 
+**The backup's test (#173)** dumps a migrated database with `tik backup` and restores it into an empty one. It needs `pg_dump` and `pg_restore` of the server's major version: without them it is skipped on a developer's machine and fails in CI (where `CI` is set), so it can't stop running unnoticed.
+
 A whole file is marked with `pytestmark`, or single tests where the rest of the file is slow or says nothing about the database. **Code that uses locks, raw SQL or a new column type gets a marked test, and so does a bug that only Postgres shows.** A slow test is worth marking only when it covers something no faster marked one does, or the job grows back.
 
 **`expected.yaml` schema, per file:**
