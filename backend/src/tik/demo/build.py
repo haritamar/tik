@@ -353,10 +353,10 @@ def _only_into(
     session: Session, portfolio_id: int, hidden_since: datetime
 ) -> Iterator[Callable[[], None]]:
     """While this lasts, the session commits nothing once the portfolio isn't the hidden one the
-    build made: with the lock lost, another build can delete that one, and `tik copy-db` then
-    commits one of its own with the same id. Every commit checks, whatever code makes it. Yields
-    the check: it raises DemoLockLostError, or keeps the portfolio from being deleted until the
-    transaction ends."""
+    build made: with the lock lost, another build can delete that one, which it first hides anew,
+    and `tik copy-db` then commits one of its own with the same id. Every commit checks, whatever
+    code makes it. Yields the check: it raises DemoLockLostError, or keeps the portfolio from being
+    deleted until the transaction ends."""
     ours = (
         select(Portfolio.id)
         .where(Portfolio.id == portfolio_id, Portfolio.hidden_since == hidden_since)
@@ -383,6 +383,14 @@ def _delete_leftovers(session: Session, settings: Settings) -> int:
     hidden = select(Portfolio.id).where(Portfolio.hidden_since.is_not(None)).order_by(Portfolio.id)
     found = session.scalars(hidden).all()
     for portfolio_id in found:
+        # Hidden anew, so that a build that lost its lock no longer finds the portfolio it made
+        # (`_only_into`): it commits no row for it between the steps of the deletion.
+        session.execute(
+            update(Portfolio)
+            .where(Portfolio.id == portfolio_id, Portfolio.hidden_since.is_not(None))
+            .values(hidden_since=datetime.now(UTC))
+        )
+        session.commit()
         delete_portfolio(session, settings, portfolio_id, only_hidden=True)
     return len(found)
 
@@ -454,7 +462,8 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
             ours = session.get(Portfolio, portfolio_id, populate_existing=True)
             if swapping and ours is not None and ours.is_demo:
                 raise  # it is in place: this is the demo
-            # Gone also when another portfolio has its id since (`delete_portfolio`).
+            # Gone also when another build is deleting it (`_delete_leftovers`), or when another
+            # portfolio has its id since (`delete_portfolio`).
             gone = ours is None or ours.hidden_since != since
             # Every file by name, as the notes went with a portfolio that another build deleted.
             stored = [*map(_file_key, demo.files), raw_key(sha256_hex(demo.fund_prices))]
