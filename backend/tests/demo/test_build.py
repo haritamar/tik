@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from threading import Thread
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, func, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, event, func, select, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from tik import access
@@ -631,6 +633,129 @@ def test_a_build_whose_portfolio_another_one_deleted_says_so(
     with pytest.raises(DemoLockLostError):
         build_demo(db.sessions, settings, TODAY)
     assert raw_store(settings).list() == []
+
+
+@pytest.mark.postgres_only
+@pytest.mark.parametrize("error", [None, KeyboardInterrupt()], ids=["fails", "ctrl-c"])
+@pytest.mark.parametrize("wanted", [False, True], ids=["unwanted", "wanted"])
+def test_a_file_stored_after_another_build_deleted_the_portfolio_goes_too(
+    db: Database,
+    settings: Settings,
+    small: None,
+    monkeypatch: pytest.MonkeyPatch,
+    wanted: bool,
+    error: BaseException | None,
+) -> None:
+    """The other build deletes the portfolio, with the note of the file, after that note is
+    committed and before the file is stored: nothing in the database names the file then. It
+    stays only when someone else's import names it."""
+    store, stage, late = raw_store(settings), ImportService.stage, list[str]()
+    put = LocalRawStore.put
+
+    def storing(self: LocalRawStore, data: bytes, suffix: str) -> str:
+        key = put(self, data, suffix)
+        late.append(key)
+        if error is not None:
+            raise error
+        return key
+
+    def deleted(self: ImportService, file: ReportFile) -> Import:
+        if not file.name.endswith(".xls"):
+            return stage(self, file)
+        with db.sessions() as other:
+            noted = select(Import.raw_path).where(Import.status == ImportStatus.DISCARDED)
+            [key] = other.scalars(noted)
+            assert key not in store.list()  # noted and not stored yet
+            build._delete_leftovers(other, settings)
+            assert store.list() == []
+            if wanted:
+                own_portfolio(other, settings, "mine", file.data)
+        with monkeypatch.context() as m:
+            m.setattr(LocalRawStore, "put", storing)
+            return stage(self, file)
+
+    monkeypatch.setattr(ImportService, "stage", deleted)
+    with pytest.raises(DemoLockLostError if error is None else KeyboardInterrupt):
+        build_demo(db.sessions, settings, TODAY)
+    assert len(late) == 1
+    assert store.list() == (late if wanted else [])
+
+
+@pytest.mark.postgres_only
+def test_two_builds_deleting_one_portfolio_leave_no_raw_file(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other build is at its last step, deleting the rows, as this one starts to delete: this
+    one waits for it, then deletes the file it stored since."""
+    store, stage = raw_store(settings), ImportService.stage
+    deletion = build.delete_portfolio
+    threads: list[Thread] = []
+
+    def stopped(self: ImportService, file: ReportFile) -> Import:
+        stage(self, file)
+        raise DemoError("broken")
+
+    def both(session: Session, settings: Settings, portfolio_id: int, *stored: Any) -> None:
+        other = db.sessions()
+        locked = select(Portfolio.id).where(Portfolio.id == portfolio_id).with_for_update()
+        assert other.scalar(locked) == portfolio_id
+        waiting = text(  # in this test's database only
+            "SELECT count(*) FROM pg_locks JOIN pg_stat_activity USING (pid)"
+            " WHERE NOT granted AND datname = current_database()"
+        )
+
+        def finish() -> None:
+            with other, db.sessions() as watch:
+                for _ in range(500):
+                    if watch.scalar(waiting):
+                        break
+                    time.sleep(0.01)
+                other.execute(delete(Import).where(Import.portfolio_id == portfolio_id))
+                other.execute(delete(Portfolio).where(Portfolio.id == portfolio_id))
+                other.commit()
+
+        threads.append(Thread(target=finish))
+        threads[0].start()
+        deletion(session, settings, portfolio_id, *stored)
+
+    monkeypatch.setattr(ImportService, "stage", stopped)
+    monkeypatch.setattr(build, "delete_portfolio", both)
+    with pytest.raises(DemoError, match="broken"):
+        build_demo(db.sessions, settings, TODAY)
+    threads[0].join()
+    assert store.list() == []
+    with db.sessions() as session:
+        assert session.scalar(select(func.count()).select_from(Portfolio)) == 0
+
+
+@pytest.mark.postgres_only
+def test_no_note_can_be_added_while_the_portfolio_is_deleted(
+    db: Database, settings: Settings, small: None
+) -> None:
+    """Another build's note, added between the deletion of the notes and the portfolio's, would
+    stop the deletion with an error."""
+    built = build_demo(db.sessions, settings, TODAY)
+    refused: list[bool] = []
+
+    def noting(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        if not statement.startswith("DELETE FROM portfolios"):
+            return
+        # The lock that inserting a row of the portfolio takes.
+        note = select(Portfolio.id).where(Portfolio.id == built.portfolio_id)
+        with db.sessions() as other:
+            try:
+                other.scalar(note.with_for_update(read=True, key_share=True, nowait=True))
+                refused.append(False)
+            except OperationalError:
+                refused.append(True)
+
+    with db.sessions() as session:
+        event.listen(db.engine, "before_cursor_execute", noting)
+        try:
+            delete_portfolio(session, settings, built.portfolio_id)
+        finally:
+            event.remove(db.engine, "before_cursor_execute", noting)
+    assert refused == [True]
 
 
 @pytest.mark.parametrize("failing", ["get", "delete"])
