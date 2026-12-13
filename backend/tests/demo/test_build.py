@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from threading import Thread
+from threading import Event, Thread, current_thread
 from typing import Any
 
 import pytest
@@ -57,14 +57,21 @@ from tik.db.session import Database, open_database
 from tik.demo import build
 from tik.demo.build import DemoBusyError, DemoError, DemoLockLostError, StoredBook, build_demo
 from tik.demo.catalog import BTC, ETH, FUND, HOLDINGS, SP500, VT, WORLD
-from tik.demo.delete import KEPT, NotADemoError, _rows_of, delete_portfolio
+from tik.demo.delete import (
+    KEPT,
+    NotADemoError,
+    _delete_raw,
+    _rows_of,
+    delete_portfolio,
+    note_raw_file,
+)
 from tik.demo.generate import generate
 from tik.demo.ledger import Book, Demo, Standins
 from tik.importers.base import ReportFile
 from tik.ingest.raw_store import LocalRawStore, raw_store
 from tik.ingest.rebuild import preflight
 from tik.ingest.staging import ImportService
-from tik.marketdata.price_files import backfill_price_files, price_file_issues
+from tik.marketdata.price_files import backfill_price_files, price_file_issues, raw_key
 from tik.reconcile.health import account_health
 
 TODAY = date(2026, 11, 18)
@@ -735,6 +742,83 @@ def test_two_builds_deleting_one_portfolio_leave_no_raw_file(
 
 
 @pytest.mark.postgres_only
+@pytest.mark.parametrize("wanted", [False, True], ids=["unwanted", "wanted"])
+@pytest.mark.parametrize("last", ["delete_demo", "build"])
+def test_deleting_the_demo_while_a_build_fails_leaves_no_raw_file(
+    db: Database,
+    settings: Settings,
+    small: None,
+    monkeypatch: pytest.MonkeyPatch,
+    last: str,
+    wanted: bool,
+) -> None:
+    """The build lost its lock and made the same files as the demo in place, so each deletion keeps
+    them for the other's portfolio. `last` stops when its own are still named and its first look at
+    them is over, until the other has had its look (and is done, or waits for a lock of `last`)."""
+    old = build_demo(db.sessions, settings, TODAY).portfolio_id
+    store = raw_store(settings)
+    with db.sessions() as session:
+        [price_file] = [raw_key(sha) for sha in session.scalars(select(PriceFile.sha256))]
+    made = store.list()
+    kept = []
+    if wanted:
+        data = next(f.data for f in bank_only(TODAY, Standins()).files if f.name.endswith(".xls"))
+        with db.sessions() as session:
+            mine = own_portfolio(session, settings, "mine", data)
+            kept = list(session.scalars(select(Import.raw_path).where(Import.portfolio_id == mine)))
+    paused, go_on = Event(), Event()
+    deleted: list[int] = []
+    seen: list[list[str]] = []
+    other = Thread(target=lambda: deleted.append(build.delete_demo(db.sessions, settings)))
+    waiting = text(  # in this test's database only
+        "SELECT count(*) FROM pg_locks JOIN pg_stat_activity USING (pid)"
+        " WHERE NOT granted AND datname = current_database()"
+    )
+
+    def pausing(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        mine = (current_thread() is other) == (last == "delete_demo")
+        if paused.is_set() or not mine or not statement.startswith("DELETE FROM portfolios"):
+            return
+        paused.set()
+        if last == "delete_demo":
+            assert go_on.wait(30)  # until the build has failed
+        else:
+            other.start()  # it deletes the demo, then waits to delete the build's portfolio
+            with db.sessions() as watch:
+                for _ in range(3000):
+                    if watch.scalar(waiting):
+                        break
+                    time.sleep(0.01)
+                assert watch.get(Portfolio, old) is None
+        seen.append(store.list())
+
+    def failing(session: Session, ids: dict[str, int]) -> None:
+        end_lock_connection(db)
+        if last == "delete_demo":
+            other.start()
+            assert paused.wait(30)
+        raise DemoError("broken")
+
+    monkeypatch.setattr(build, "_check", failing)
+    event.listen(db.engine, "before_cursor_execute", pausing)
+    try:
+        with pytest.raises(DemoError, match="broken"):
+            build_demo(db.sessions, settings, TODAY)
+    finally:
+        go_on.set()
+        if other.ident is not None:
+            other.join()
+        event.remove(db.engine, "before_cursor_execute", pausing)
+    [both_looked] = seen
+    assert len(deleted) == 1
+    # The fund's price file isn't made yet when the build fails, so only the demo named that one.
+    assert set(made) - set(both_looked) == {price_file}
+    assert store.list() == kept
+    with db.sessions() as session:
+        assert session.scalar(select(func.count()).select_from(Portfolio)) == len(kept)
+
+
+@pytest.mark.postgres_only
 def test_no_note_can_be_added_while_the_portfolio_is_deleted(
     db: Database, settings: Settings, small: None
 ) -> None:
@@ -841,6 +925,55 @@ def test_a_file_imported_elsewhere_while_it_is_deleted_is_put_back(
         delete_portfolio(session, settings, demo)
         key = session.scalars(select(Import.raw_path)).one()
         assert raw_store(settings).get(key) == b"same bytes"
+
+
+def test_a_file_put_back_for_a_portfolio_that_is_gone_since_goes_too(
+    db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What needed the file went between the look that found it and the file being put back."""
+    remove, put = LocalRawStore.delete, LocalRawStore.put
+    with db.sessions() as session:
+        demo = own_portfolio(session, settings, "Demo", b"same bytes")
+        session.get_one(Portfolio, demo).is_demo = True
+        session.commit()
+        noted: list[int] = []
+
+        def deleting(self: LocalRawStore, key: str) -> None:
+            remove(self, key)
+            if not noted:
+                with db.sessions() as other:
+                    portfolio = Portfolio(name="failing", hidden_since=datetime.now(UTC))
+                    other.add(portfolio)
+                    other.flush()
+                    noted.append(portfolio.id)
+                    other.add(note_raw_file(portfolio.id, key))
+                    other.commit()
+
+        def putting(self: LocalRawStore, data: bytes, suffix: str) -> str:
+            with db.sessions() as other:
+                other.execute(delete(Import).where(Import.portfolio_id == noted[0]))
+                other.execute(delete(Portfolio).where(Portfolio.id == noted[0]))
+                other.commit()
+            return put(self, data, suffix)
+
+        monkeypatch.setattr(LocalRawStore, "delete", deleting)
+        monkeypatch.setattr(LocalRawStore, "put", putting)
+        delete_portfolio(session, settings, demo)
+        assert noted and raw_store(settings).list() == []
+
+
+def test_the_last_look_spares_a_new_portfolio_with_the_same_id(
+    db: Database, settings: Settings
+) -> None:
+    """SQLite gives the id of a deleted portfolio to the next one."""
+    with db.sessions() as session:
+        mine = own_portfolio(session, settings, "mine", b"same bytes")
+        key = session.scalars(select(Import.raw_path)).one()
+        assert key is not None
+        _delete_raw(session, raw_store(settings), None, key)
+        assert raw_store(settings).has(key)
+        _delete_raw(session, raw_store(settings), mine, key)
+        assert not raw_store(settings).has(key)
 
 
 SPLIT_DAYS = [date(2022, 2, 16), date(2024, 10, 16), TODAY - timedelta(days=5), TODAY]

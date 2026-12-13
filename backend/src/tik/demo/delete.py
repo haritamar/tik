@@ -51,16 +51,19 @@ def rows_of_others(table: Table, portfolio_ids: Iterable[int]) -> ColumnElement[
     return and_(true(), *(rows.is_not(true()) for rows in theirs if rows is not None))
 
 
-def _wanted(session: Session, portfolio_id: int, key: str) -> bool:
+def _wanted(session: Session, portfolio_id: int | None, key: str) -> bool:
     """Whether anything outside the portfolio needs the raw file: another portfolio's import or
-    price file of the same bytes, or an open error that kept it."""
+    price file of the same bytes, or an open error that kept it. None for a portfolio that is gone:
+    then any import or price file counts (SQLite can give its id to a new portfolio)."""
     sha = key[:SHA_LENGTH]
+    imports = select(Import.id).where(Import.raw_path == key)
+    price_files = select(PriceFile.id).where(PriceFile.sha256 == sha)
+    if portfolio_id is not None:
+        imports = imports.where(Import.portfolio_id != portfolio_id)
+        price_files = price_files.where(PriceFile.portfolio_id.is_distinct_from(portfolio_id))
     others = (
-        select(Import.id).where(Import.raw_path == key, Import.portfolio_id != portfolio_id),
-        select(PriceFile.id).where(
-            PriceFile.sha256 == sha,
-            PriceFile.portfolio_id.is_distinct_from(portfolio_id),
-        ),
+        imports,
+        price_files,
         select(ErrorLog.id).where(
             ErrorLog.file_sha256 == sha, ErrorLog.status == FeedbackStatus.OPEN
         ),
@@ -68,16 +71,18 @@ def _wanted(session: Session, portfolio_id: int, key: str) -> bool:
     return any(session.scalar(query.limit(1)) is not None for query in others)
 
 
-def _delete_raw(session: Session, store: RawStore, portfolio_id: int, key: str) -> None:
-    if _wanted(session, portfolio_id, key):
-        return
-    try:
-        data = store.get(key)
-    except FileNotFoundError:  # already gone; any other error stops here, for the next build
-        return
-    session.rollback()  # no transaction stays open over the store's calls
-    store.delete(key)
-    if _wanted(session, portfolio_id, key):  # imported elsewhere meanwhile: put it back
+def _delete_raw(session: Session, store: RawStore, portfolio_id: int | None, key: str) -> None:
+    while not _wanted(session, portfolio_id, key):
+        try:
+            data = store.get(key)
+        except FileNotFoundError:  # already gone; any other error stops here, for the next build
+            return
+        session.rollback()  # no transaction stays open over the store's calls
+        store.delete(key)
+        if not _wanted(session, portfolio_id, key):
+            return
+        session.rollback()
+        # Imported elsewhere meanwhile: put it back, and look again, as what needed it may be gone.
         store.put(data, key[SHA_LENGTH:])
 
 
@@ -98,8 +103,12 @@ def delete_portfolio(
     session: Session, settings: Settings, portfolio_id: int, stored: Iterable[str] = ()
 ) -> None:
     """Delete a demo or hidden portfolio and commit. First its rows, leaving only a note of each
-    raw file; then the files; then the notes and the portfolio. Stopped anywhere, what is left is
-    hidden, holds nothing a rebuild would read, and is finished by the next build.
+    raw file; then the files; then the notes and the portfolio. Stopped before that last step, what
+    is left is hidden, holds nothing a rebuild would read, and is finished by the next build.
+
+    Then each file once more: of two deletions at work at once (one of a build that lost its lock),
+    each keeps a file that the other's portfolio names. So each looks again once its own names are
+    gone, and the later of the two finds none.
 
     `stored`: the raw files the caller may have stored for it, deleted when the portfolio is gone:
     another build can delete it, with its notes, before the file is stored. While the portfolio is
@@ -110,7 +119,7 @@ def delete_portfolio(
     portfolio = session.get(Portfolio, portfolio_id, populate_existing=True, with_for_update=True)
     if portfolio is None:
         for key in stored:
-            _delete_raw(session, raw_store(settings), portfolio_id, key)
+            _delete_raw(session, raw_store(settings), None, key)
         return
     if not portfolio.is_demo and portfolio.hidden_since is None:
         raise NotADemoError(f"portfolio {portfolio_id} isn't the demo")
@@ -141,3 +150,5 @@ def delete_portfolio(
     session.execute(delete(Portfolio).where(Portfolio.id == portfolio_id))
     session.commit()
     session.expire_all()
+    for key in keys:
+        _delete_raw(session, store, None, key)
