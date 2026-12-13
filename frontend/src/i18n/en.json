@@ -573,7 +573,7 @@
         "holdings": "The fund → Holdings: export to Excel."
       },
       "phoenix": {
-        "transactions": "In the Phoenix personal area: download the reports (PDF) covering {{range}}: the latest quarterly report, and the detailed yearly report once a year has ended.",
+        "transactions": "In the Phoenix personal area: download the reports (PDF) covering {{range}}: the latest quarterly report, and the detailed yearly report once a year has ended. For a managers' insurance policy, download only the detailed yearly report: tik doesn't read its quarterly report yet.",
         "yearly": "In the Phoenix personal area: download the detailed yearly report (PDF) covering {{range}}. A year's report comes out by the end of March of the next year."
       },
       "clal": {

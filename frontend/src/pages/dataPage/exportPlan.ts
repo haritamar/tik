@@ -18,7 +18,7 @@ export interface ExportPlan {
   files: Range[];
   /** A fresh holdings report too (Kraken's ledger needs none; IBKR's report holds both). */
   holdings: boolean;
-  /** Only yearly reports, one file per whole year (a Clal managers' insurance policy). */
+  /** Only yearly reports, one file per whole year (a Clal or Phoenix managers' insurance policy). */
   yearly: boolean;
   /**
    * The site won't export days with no transactions: say to add the holdings report alone, and

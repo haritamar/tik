@@ -2388,6 +2388,20 @@ describe("the Data page", () => {
     expect(within(region).queryByText(/latest quarterly report/)).toBeNull();
   });
 
+  it("says that a Phoenix policy needs only its yearly report, before one is added", async () => {
+    // With no policy report yet, the account counts as a pension fund's: quarterly.
+    state.accounts = [account(1, { display_name: "Policy", institution: "phoenix" })];
+    state.health = [health(1, { cadence: "quarterly", data_as_of: null })];
+    renderPage();
+    const region = await screen.findByRole("region", { name: s.freshness.title });
+    fireEvent.click(await within(region).findByRole("button", { name: s.freshness.whatToExport }));
+    expect(
+      within(region).getByText(
+        /latest quarterly report.*managers' insurance policy, download only the detailed yearly report/,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("shows the expected report when the API gives a cadence", async () => {
     state.accounts = [account(1, { display_name: "Spark" }), account(2, { display_name: "Two" })];
     state.health = [
