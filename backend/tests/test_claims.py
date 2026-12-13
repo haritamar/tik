@@ -1811,6 +1811,140 @@ def test_a_kept_currency_doesnt_join_another_listing(desk: Desk) -> None:
     assert desk.held(other).isdisjoint({desk.number().id})
 
 
+NO_CURRENCY = {"currency": None, "currency_stated": False}
+ABROAD = replace(DOLLARS_BY_ISIN, symbol="FND")
+
+
+def settle(desk: Desk, value: str, accept: bool = True) -> int:
+    """The admin's answer to the open question about this currency."""
+    [claim] = [c for c in claims.open_claims(desk.session) if c.value == value]
+    security = desk.session.get_one(Security, claim.security_id)
+    (claims.accept if accept else claims.keep)(desk.session, claim.id, security.currency, None)
+    desk.session.commit()
+    return claim.id
+
+
+def where(desk: Desk) -> list[tuple[int, int | None]]:
+    """Which security each import's rows are on."""
+    return sorted(
+        (row.import_id, row.security_id or 0)
+        for model in (Transaction, HoldingsSnapshot)
+        for row in desk.session.scalars(select(model))
+    )
+
+
+def rebuild_changes_nothing(desk: Desk) -> None:
+    before = desk.facts(), where(desk), desk.open()
+    for _ in range(2):  # what the first one stored again serves the second
+        rebuild(desk.session, desk.settings)
+        assert (desk.facts(), where(desk), desk.open()) == before
+
+
+def dollars_beside_shekels(desk: Desk, stored: SecurityRef, kept: bool) -> Security:
+    """The second portfolio's dollar report is on a security whose currency nobody knew, and an
+    admin then accepts the shekels of the first one. The dollars wait, or were kept out."""
+    desk.load(desk.first, replace(stored, **NO_CURRENCY))
+    desk.load(desk.second, ABROAD, trades=True)
+    if kept:
+        settle(desk, "USD", accept=False)
+    desk.load(desk.first, replace(stored, currency="ILS"), day=JULY)
+    settle(desk, "ILS")
+    security = desk.session.scalars(select(Security)).one()
+    assert security.currency == "ILS"
+    return security
+
+
+@pytest.mark.parametrize("stored", [BY_ISIN, BOTH])
+@pytest.mark.parametrize("kept", [False, True])
+def test_reports_by_isin_stay_where_a_waiting_or_kept_currency_left_them(
+    desk: Desk, stored: SecurityRef, kept: bool
+) -> None:
+    security = dollars_beside_shekels(desk, stored, kept)
+    waiting = [] if kept else [(ClaimField.CURRENCY, "USD")]
+    asked = [c for c in desk.open() if c[0] is ClaimField.CURRENCY]
+    assert asked == waiting
+    rebuild_changes_nothing(desk)
+    # Nor does the portfolio's next report go elsewhere, also of another account, or when it
+    # replaces the only rows that were there.
+    preview = desk.load(desk.second, ABROAD)
+    assert ("currency_kept" in codes(preview)) == kept and not preview.conflicts
+    desk.load(desk.second, ABROAD)
+    desk.load(desk.second, ABROAD, trades=True)
+    desk.load(desk.second, ABROAD, account="88")
+    assert {s for _, s in where(desk)} == {security.id}
+    assert desk.value(desk.second, security) == 1000  # in the stored currency
+    assert [c for c in desk.open() if c[0] is ClaimField.CURRENCY] == waiting
+    # Someone who had no rows there holds another listing.
+    other = third(desk)
+    desk.load(other, ABROAD)
+    assert desk.held(other).isdisjoint({security.id})
+    rebuild_changes_nothing(desk)
+    desk.load(desk.second, ABROAD, day=date(2025, 8, 31))
+    assert desk.held(desk.second) == {security.id}
+
+
+def test_dollars_accepted_after_all_leave_every_report_where_it_was(desk: Desk) -> None:
+    """Someone else's listing of the same symbol, stored while the dollars waited, doesn't take
+    the reports that were on the one with the ISIN."""
+    security = dollars_beside_shekels(desk, BOTH, kept=False)
+    other = third(desk)
+    desk.load(other, ABROAD)
+    [theirs] = desk.held(other)
+    settle(desk, "USD")
+    rebuild_changes_nothing(desk)
+    for day in (JULY, date(2025, 8, 31)):
+        desk.load(desk.second, ABROAD, day=day)
+        desk.load(other, ABROAD, day=day)
+        assert desk.held(desk.second) == {security.id} and desk.held(other) == {theirs}
+    rebuild_changes_nothing(desk)
+
+
+def test_a_report_saved_while_tik_agreed_stays_when_the_answer_is_taken_back(desk: Desk) -> None:
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, ABROAD)
+    dollars = settle(desk, "USD")
+    desk.load(desk.second, ABROAD)  # the only report with rows, and it asked nothing
+    claims.undo(desk.session, dollars)
+    desk.session.commit()
+    desk.load(desk.first, BY_ISIN, day=JULY)
+    settle(desk, "ILS")
+    rebuild_changes_nothing(desk)
+    desk.load(desk.second, ABROAD, day=JULY)
+    assert len(desk.held(desk.second) | desk.held(desk.first)) == 1
+
+
+@pytest.mark.parametrize("kept", [False, True])
+def test_a_banks_dollars_by_number_dont_move_the_listing_abroad(desk: Desk, kept: bool) -> None:
+    """The portfolio's bank states dollars for the number in shekels, and its broker's dollar
+    shares by ISIN are another listing, before and after."""
+    desk.load(desk.first, BOTH)
+    desk.load(desk.second, IN_DOLLARS)
+    if kept:
+        desk.answer(accept=False)
+    desk.load(desk.second, ABROAD, account="88", trades=True)
+    desk.load(desk.second, ABROAD, account="88")
+    assert len(desk.held(desk.second)) == 2
+    assert rows_of(desk, desk.number()) == 2
+    rebuild_changes_nothing(desk)
+
+
+def test_a_file_that_is_gone_still_keeps_its_portfolios_rows_together(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    security = dollars_beside_shekels(desk, BY_ISIN, kept=False)
+    service, imp_id = desk.stage(desk.second, ABROAD)
+    read = service._parse
+
+    def parse(imp: Import) -> ParseResult:
+        if imp.id != imp_id:
+            raise FileNotFoundError
+        return read(imp)
+
+    monkeypatch.setattr(service, "_parse", parse)
+    service.commit(imp_id)
+    assert desk.held(desk.second) == {security.id}
+
+
 def test_an_accepted_isin_a_report_relied_on_cant_be_undone(desk: Desk) -> None:
     desk.load(desk.first, BY_NUMBER)
     desk.load(desk.second, BOTH)
