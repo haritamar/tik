@@ -2323,6 +2323,63 @@ def test_dividends_stay_once_nobody_elses_report_has_the_security(desk: Desk) ->
     rebuild_changes_nothing(desk)
 
 
+def shekels_beside_a_dividend(desk: Desk) -> int:
+    """The security, in shekels nobody was asked about, with the second portfolio's dollar
+    dividend on it."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True)
+    desk.load(desk.first, BY_ISIN, admin=True)
+    [security] = desk.session.scalars(select(Security))
+    assert security.currency == "ILS"
+    return security.id
+
+
+@pytest.mark.parametrize("trades", [True, False])
+@pytest.mark.parametrize("rows", [(SHEKELS, ABROAD), (ABROAD, SHEKELS)])
+def test_a_file_with_both_listings_keeps_them_apart_beside_a_dividend(
+    desk: Desk, trades: bool, rows: tuple[SecurityRef, ...]
+) -> None:
+    shared = shekels_beside_a_dividend(desk)
+    both = desk.load(desk.second, *rows, day=JULY, trades=trades, account="88")
+    assert both.conflicts == []
+    [own] = securities_of(desk, desk.second) - {shared}
+    for _ in range(2):  # the dividend joins the dollars
+        rebuild(desk.session, desk.settings)
+        assert [s for _, s in where(desk)].count(own) == 2
+    desk.load(desk.second, *rows, day=LAST, account="88")
+    desk.load(desk.second, ABROAD, day=date(2025, 9, 30), account="88")
+    assert [s for _, s in where(desk)].count(own) == 4
+    rebuild_changes_nothing(desk)
+
+
+def test_another_holder_doesnt_move_the_reports_on_a_listing(desk: Desk) -> None:
+    """Where the portfolio's dollars go doesn't depend on who else holds the security."""
+    desk.load(desk.second, replace(BOTH, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True, account="88")
+    desk.load(desk.second, BOTH, day=JULY)
+    desk.load(desk.second, ABROAD, account="88")
+    [own] = securities_of(desk, desk.second) - {desk.number().id}
+    desk.load(desk.first, BY_ISIN)
+    desk.load(desk.second, ABROAD, day=JULY, account="88")
+    assert rows_of(desk, desk.session.get_one(Security, own)) == 2 and desk.open() == []
+    rebuild(desk.session, desk.settings)
+    assert [s for _, s in where(desk)].count(own) == 3  # the dividend too
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("source", [None, CurrencySource.MANUAL])
+@pytest.mark.parametrize("admin", [True, False])
+def test_dividends_dont_change_a_currency_no_report_states(
+    desk: Desk, source: CurrencySource | None, admin: bool
+) -> None:
+    shared = shekels_beside_a_dividend(desk)
+    desk.session.get_one(Security, shared).currency_source = source
+    desk.session.commit()
+    desk.load(desk.second, ABROAD, day=JULY, admin=admin)
+    assert desk.session.get_one(Security, shared).currency == "ILS"
+    assert desk.held(desk.second).isdisjoint({shared})
+
+
 def test_another_price_unit_is_another_listing_where_nobody_was_asked(desk: Desk) -> None:
     agorot = replace(SHEKELS, price_unit=PriceUnit.AGOROT)
     desk.load(desk.first, agorot)
