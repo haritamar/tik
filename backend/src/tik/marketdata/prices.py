@@ -342,9 +342,8 @@ class PriceTable:
             if current - previous > timedelta(days=SHORT_GAP_DAYS):
                 return False
             previous = current
-        return (
-            last - previous <= timedelta(days=MAX_STALE_DAYS)
-            or _first_after(self.trades, previous) is None
+        return last - previous <= timedelta(days=MAX_STALE_DAYS) or (
+            self.best[previous].price >= 0 and _first_after(self.trades, previous) is None
         )
 
     def maybe_rough(self, day: date) -> bool:
@@ -357,6 +356,8 @@ class PriceTable:
         before = self.days[i - 1]
         if day - before <= timedelta(days=MAX_STALE_DAYS):
             return False
+        if self.best[before].price < 0:  # never carried: an early report's may stand in
+            return True
         if i < len(self.days):
             return self.days[i] - before > timedelta(days=SHORT_GAP_DAYS)
         return _first_after(self.trades, day) is not None  # else the last price is carried

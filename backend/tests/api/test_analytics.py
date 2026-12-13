@@ -710,8 +710,8 @@ def test_estimated_prices_are_grouped_by_security(
     out = client.get("/api/analytics/returns", params=END).json()
     found = out["approximate"]
     assert found and out["problems"] == []
-    # How much of each account rests on them is said apart from the problems, the same note as on
-    # its summary line; only by year, the figures it is about.
+    # How much of each account rests on them is said apart from the problems, here the same note as
+    # on its summary line; only by year, the figures it is about.
     warned = out["estimated_prices"]
     assert warned and {n["code"] for n in warned} == {"estimated_prices_large"}
     assert [(a["name"], a["kind"]) for a in found] == sorted((a["name"], a["kind"]) for a in found)
