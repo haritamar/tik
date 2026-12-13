@@ -122,8 +122,8 @@ function LineText({ line, expanded }: { line: Line; expanded: boolean }) {
  * the date always shown: the last known price of each security (named, linking to its details,
  * the securities that share a day on one line), what was paid for it or its first price when
  * nothing priced it before, and the last known exchange rate of each currency, used on the
- * page's end day (or by the value an outdated account is counted at: the server says which,
- * `in_value`); and the accounts the total can't count ("Without
+ * page's end day (or by the value of an account valued only to an earlier day: the server says
+ * which, `in_value`); and the accounts the total can't count ("Without
  * NAME") or counts at their last known value (each with its date and why), and the securities
  * whose currency is being checked: those always show.
  * At most three lines of old prices show, the oldest day first (so the

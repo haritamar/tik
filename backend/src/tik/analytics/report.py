@@ -48,6 +48,7 @@ from tik.analytics.market import (
     HELD_SAID,
     LAST_KNOWN_KINDS,
     LAST_KNOWN_MARK,
+    ApproximateKey,
     ApproximateValue,
     Market,
     MarketError,
@@ -95,6 +96,8 @@ class PortfolioReport:
     left_out: list[int] = field(default_factory=list)
     # The accounts in the total, as far as each is known (analytics/known.py).
     settled: list[AccountData] = field(default_factory=list, repr=False)
+    # The approximate prices and rates those accounts' values rest on (`known.values_rest_on`).
+    rests_on: set[ApproximateKey] = field(default_factory=set, repr=False)
     approximate: set[str] = field(default_factory=set)
     # Each last known price or rate used, and each cost, first price held back or currency being
     # checked that the values rest on (never cut from the report, unlike `approximate`).
@@ -363,6 +366,7 @@ def portfolio_report(
         report.total = total(name, complete, None)
         report.total.group = group
     report.approximate = set(market.approximate)
+    report.rests_on = values_rest_on(complete, market, end, currency)
     report.last_known = last_known_values(market, report)
     return report
 
@@ -374,12 +378,11 @@ def last_known_values(market: Market, report: PortfolioReport) -> list[Approxima
     """The last known prices and rates the numbers rest on, one per security or currency and
     day they are from; and the costs and first prices held back (old#444) and the securities whose
     currency is being checked (old#335) that the values rest on: those used on the report's end,
-    or by the value an outdated account is counted at. One used only elsewhere in the history
-    stays with the other approximate values."""
-    stale = [line.outdated for line in report.lines if line.outdated]
+    or by the value of an account valued only to an earlier day. One used only elsewhere in the
+    history stays with the other approximate values."""
     return [
         v
-        for v in market.approximate_values(report.end, values_rest_on(stale))
+        for v in market.approximate_values(report.end, report.rests_on)
         if v.kind in LAST_KNOWN_KINDS
         or ((v.kind in HELD_SAID or v.kind == "currency_checked") and v.in_value)
     ]

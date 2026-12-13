@@ -2441,7 +2441,7 @@ export interface components {
       as_of: string | null;
       /**
        * In Value
-       * @description whether the value at the response's end rests on it: used that day, or by the value an outdated account is counted at (`outdated`)
+       * @description whether the value at the response's end rests on it: used that day, or by the value of an account valued only to an earlier day (in `outdated`, or a pension at its latest report)
        */
       in_value: boolean;
     };

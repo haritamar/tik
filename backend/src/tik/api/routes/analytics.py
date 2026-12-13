@@ -62,7 +62,7 @@ from tik.analytics.known import (
     values_rest_on,
     without_history,
 )
-from tik.analytics.market import Market, MarketError
+from tik.analytics.market import ApproximateKey, Market, MarketError
 from tik.analytics.periods import (
     Change,
     PeriodReturn,
@@ -269,26 +269,29 @@ def _checked(
     return loaded, problems, dropped
 
 
-def _outdated(
-    loaded: list[AccountData], market: Market, end: date, currency: str
-) -> list[Outdated]:
-    """The accounts counted at an outdated value (the same for every page)."""
-    out = []
+def _valued_earlier(
+    loaded: list[AccountData], market: Market, end: date, currency: str, settled: bool = False
+) -> tuple[list[Outdated], set[ApproximateKey]]:
+    """The accounts counted at an outdated value, and what the values of all those valued before
+    `end` rest on. `settled`: the accounts come from `_settled`, so one known in full isn't
+    settled again."""
+    kept: list[AccountData] = []
     with market.unrecorded():
         for d in loaded:
-            if d.reason is None:
+            if d.reason is None and d.last_day(end) >= end:
                 continue
-            found = settle(market.session, d.account, market, end, currency)
-            if isinstance(found, AccountData) and (o := outdated(found, market, end, currency)):
-                out.append(o)
-    return out
+            found: AccountData | Note = d
+            if d.reason is not None or not settled:
+                found = settle(market.session, d.account, market, end, currency)
+            if isinstance(found, AccountData):
+                kept.append(found)
+        stale = [o for d in kept if (o := outdated(d, market, end, currency))]
+        return stale, values_rest_on(kept, market, end, currency)
 
 
-def _approximate(market: Market, end: date, stale: list[Outdated]) -> list[ApproximateOut]:
+def _approximate(market: Market, end: date, rests_on: set[ApproximateKey]) -> list[ApproximateOut]:
     """What the response estimated; read last, once everything in it is computed."""
-    return [
-        ApproximateOut(**asdict(v)) for v in market.approximate_values(end, values_rest_on(stale))
-    ]
+    return [ApproximateOut(**asdict(v)) for v in market.approximate_values(end, rests_on)]
 
 
 def _not_future(day: date | None) -> date:
@@ -438,7 +441,7 @@ def _compute_summary(
                       outdated=[OutdatedOut.of(o) for o in stale],
                       estimated_history=_early(report.settled, date.min, end),
                       approximate=sorted(report.approximate | market.approximate),
-                      approximate_values=_approximate(market, report.end, stale))  # fmt: skip
+                      approximate_values=_approximate(market, end, report.rests_on))  # fmt: skip
 
 
 def _year_end_transfers(
@@ -672,13 +675,13 @@ def _compute_returns(
                 all_time.append(_period(whole, name, account_id, security_id, None, is_held))
             else:
                 rows.append(_period(whole, name, account_id, security_id, None, is_held))
-    stale_accounts = _outdated(loaded, market, end, currency)
+    stale_accounts, rests_on = _valued_earlier(loaded, market, end, currency, by == "year")
     return ReturnsOut(by=by, end=end, rows=rows, all_time=all_time, problems=problems,
                       year_end_transfers=year_end, left_out=sorted(left_out),
                       outdated=[OutdatedOut.of(o) for o in stale_accounts],
                       estimated_history=_early(loaded, date.min, end),
                       estimated_prices=rough,
-                      approximate=_approximate(market, end, stale_accounts),
+                      approximate=_approximate(market, end, rests_on),
                       tags=tag_rows, overlap=overlap)  # fmt: skip
 
 
@@ -769,7 +772,7 @@ def _compute_costs(
     totals = [_year_costs(y) for y in scope_years(kept, market, end, currency, facts, left)]
     kept_ids = {d.account.id for d in kept}
     missing = sorted(set(dropped) | {d.account.id for d in loaded if d.account.id not in kept_ids})
-    stale = _outdated(kept, market, end, currency)
+    stale, rests_on = _valued_earlier(kept, market, end, currency)
     return CostsOut(currency=currency, end=end, rows=rows, totals=totals, left_out=missing,
                     outdated=[OutdatedOut.of(o) for o in stale],
                     to_date=period(this_year, end, pace=True),
@@ -778,7 +781,7 @@ def _compute_costs(
                     ),
                     all_time=period(windows(kept, date.min, end), end),
                     estimates=_estimates(kept, end), problems=problems,
-                    approximate=_approximate(market, end, stale))  # fmt: skip
+                    approximate=_approximate(market, end, rests_on))  # fmt: skip
 
 
 def _fund_fee_fields(c: Costs, average: Decimal | None) -> dict[str, Any]:
@@ -954,7 +957,7 @@ def _compute_allocation(
     total_stocks = stock_share(pairs)
     held = [c for c in classified if c is not None]
 
-    stale = _outdated(loaded, market, day, currency)
+    stale, rests_on = _valued_earlier(loaded, market, day, currency, settled=True)
     return AllocationOut(day=day, currency=currency, total=found.total, exposure=exposure,
                          margin=found.margin,
                          stocks=_stocks_out(total_stocks),
@@ -969,7 +972,7 @@ def _compute_allocation(
                          estimated_history=_early(loaded, day, day),
                          estimates=_estimates(loaded, day), problems=problems,
                          left_out=left_out, outdated=[OutdatedOut.of(o) for o in stale],
-                         approximate=_approximate(market, day, stale))  # fmt: skip
+                         approximate=_approximate(market, day, rests_on))  # fmt: skip
 
 
 @router.get("/value-series", operation_id="getValueSeries")
@@ -1060,7 +1063,10 @@ def _compute_value_series(
         )  # fmt: skip
         kept_ids = {d.account.id for d in kept}
         left_out += [d.account.id for d in loaded if d.account.id not in kept_ids]
-    stale = _outdated(loaded, market, end, currency)
+    stale, rests_on = _valued_earlier(loaded, market, end, currency, settled=security_id is None)
+    if security_id is not None:
+        # Its points are all valued on their own day, and what else the accounts hold isn't in them.
+        rests_on = set()
     out = [PointOut(day=p.day, value=p.value, contributions=p.contributions,
                     gain=p.value - p.contributions) for p in found or []]  # fmt: skip
     begun = [d.start for d in loaded if d.history and d.start <= end]
@@ -1069,4 +1075,4 @@ def _compute_value_series(
                      outdated=[OutdatedOut.of(o) for o in stale],
                      estimated_history=_early(loaded, start, end, security_id),
                      estimates=_estimates(loaded, end), problems=problems,
-                     approximate=_approximate(market, end, stale))  # fmt: skip
+                     approximate=_approximate(market, end, rests_on))  # fmt: skip

@@ -167,7 +167,8 @@ class ApproximateOut(BaseModel):
     )
     in_value: bool = Field(
         description="whether the value at the response's end rests on it: used that day, or by the "
-        "value an outdated account is counted at (`outdated`)"
+        "value of an account valued only to an earlier day (in `outdated`, or a pension at its "
+        "latest report)"
     )
 
 

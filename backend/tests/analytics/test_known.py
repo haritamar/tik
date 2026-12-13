@@ -14,7 +14,15 @@ from sqlalchemy.orm import Session
 
 from tik.analytics.allocation import allocation
 from tik.analytics.flows import AccountData, View
-from tik.analytics.known import checked, estimated_prices, holdings_by, outdated, settle, since
+from tik.analytics.known import (
+    checked,
+    estimated_prices,
+    holdings_by,
+    outdated,
+    settle,
+    since,
+    values_rest_on,
+)
 from tik.analytics.market import Market
 from tik.analytics.periods import by_tag, by_year, change
 from tik.analytics.report import PortfolioReport, allocation_lines, format_report, portfolio_report
@@ -622,6 +630,45 @@ def test_a_pensions_rows_after_its_latest_report_count_everywhere(session: Sessi
     w.row(w.file(account), d(1, 12), T.CASH_DEPOSIT, "250")  # a correction: no period
     report = agree(w, d(31, 12), "10250")
     assert report.lines[0].outdated is None and report.lines[0].valued_to == d(30, 9)
+
+
+def old_rate_pension(session: Session) -> World:
+    """A pension whose latest report is of 30/06, worth 10,000, and the newest dollar rate, 4, is
+    of 01/06 (#104)."""
+    w = World(session)
+    pension(w, (JAN_1, d(30, 6), "9000", "10000", [(d(1, 5), "1000")]))
+    for day in (d(31, 12, 2024), d(1, 5), d(1, 6)):
+        w.rate("USD", day, "4")
+    return w
+
+
+def test_an_old_rate_a_pensions_latest_report_rests_on_is_in_the_value(session: Session) -> None:
+    """Shown in dollars at 31/10: its value uses that rate on 30/06, and nothing does at the end."""
+    w = old_rate_pension(session)
+    report = agree(w, d(31, 10), "2500", "USD")
+    assert report.lines[0].outdated is None and report.lines[0].valued_to == d(30, 6)
+    found = [(v.kind, v.name, v.as_of, v.last, v.in_value) for v in report.last_known]
+    assert found == [("last_rate", "USD", d(1, 6), d(30, 6), True)]
+    assert "last known USD exchange rate: from 01/06/2025" in format_report(report)
+    assert w.report(d(31, 10)).last_known == []  # in shekels nothing rests on it
+
+
+def test_an_account_that_starts_after_the_end_rests_on_no_rate(session: Session) -> None:
+    w = old_rate_pension(session)
+    found = checked(session, session.query(Account).one())
+    assert found is not None
+    assert values_rest_on([found], w.market(), d(1, 12, 2024), "USD") == set()
+    assert values_rest_on([found], w.market(), d(31, 10), "USD") != set()
+
+
+def test_an_emptied_pension_rests_on_no_rate(session: Session) -> None:
+    """All of it left after its latest report: the total has nothing of it left."""
+    w = old_rate_pension(session)
+    account = session.query(Account).one()
+    w.row(w.file(account), d(1, 8), T.CASH_WITHDRAWAL, "-10000")  # a correction: no period
+    report = agree(w, d(31, 10), "0", "USD")
+    assert report.rests_on == set()
+    assert [(v.kind, v.in_value) for v in report.last_known] == [("last_rate", False)]
 
 
 def test_two_outdated_accounts(session: Session) -> None:
