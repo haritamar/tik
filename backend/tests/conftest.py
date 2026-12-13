@@ -161,8 +161,10 @@ def no_leftover_jobs() -> Iterator[None]:
     from tik.api.routes import marketdata
 
     marketdata._running.clear()
+    marketdata._claimed.clear()
     yield
     marketdata._running.clear()
+    marketdata._claimed.clear()
 
 
 @pytest.fixture(autouse=True)

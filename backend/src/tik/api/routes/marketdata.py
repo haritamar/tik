@@ -11,7 +11,7 @@ from itertools import islice
 from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy import text as sql
 from sqlalchemy.orm import Session
 
@@ -34,6 +34,7 @@ from tik.config import jobs_elsewhere, tasks_in_process
 from tik.db.enums import JobKind, JobStatus
 from tik.db.models import Job, Portfolio, Security, User
 from tik.db.session import Database
+from tik.ingest import queue
 from tik.marketdata.failure import MISMATCH, reason_of_text
 from tik.marketdata.refresh import (
     SEPARATE,
@@ -51,6 +52,7 @@ router = APIRouter(prefix="/marketdata", tags=["market data"])
 # earlier process (a restart); a second API process on this machine would be mistaken for one
 # (see docs/plan/11-api.md, "Decided (Phase 8d, market data job and settings)").
 _running: set[int] = set()
+_claimed: set[int] = set()  # every job this process has claimed to run itself
 _start_lock = threading.Lock()  # "is one running? if not, start one" as one step
 # A job its process accepted but never started (its response failed before the task ran).
 NEVER_STARTED = timedelta(minutes=5)
@@ -59,26 +61,40 @@ NEVER_STARTED = timedelta(minutes=5)
 # running one past the task job's timeout (60 minutes, set where it is deployed) plus a margin.
 HOSTED_NEVER_STARTED = timedelta(minutes=10)
 HOSTED_MAX_RUN = timedelta(minutes=60 + 10)
+# A server's app that runs its tasks itself says so on their rows (`tik.api.heartbeat`); one that
+# hasn't for this long is dead, whatever the times above say. Several beats (30 seconds apart).
+LOST_AFTER = timedelta(minutes=3)
+QUEUE_FAILED = "queue_failed"  # the error of an import queue worker that kept breaking
 ADVISORY_KEY = 0x74696B6A  # "tikj": Postgres advisory lock that makes claim_job one at a time
 DUE_AFTER = timedelta(days=1)  # the refresh at app start runs if the last success is older
 RETRY_AFTER = timedelta(hours=1)
 
 
+_beating = False  # whether this process writes heartbeats, so a job it claims starts with one
+
+
+def set_beating(on: bool) -> None:
+    global _beating
+    _beating = on
+
+
 def is_live(job: Job, now: datetime | None = None, by_clock: bool = False) -> bool:
     """Whether something is running a job that is pending or running. Locally: this process
-    (`_running`). On a server other processes run jobs too (`jobs_elsewhere`), so the clock tells,
-    except that one this process is running is alive however long it takes.
-    `by_clock`: judge by the clock whatever this process is (a command on someone's computer
+    (`_running`). On a server other processes run jobs too (`jobs_elsewhere`): one that this
+    process is running is alive however long it takes, one with a heartbeat while that is recent,
+    and for any other the clock tells.
+    `by_clock`: judge by the row's times whatever this process is (a command on someone's computer
     looking at a database whose jobs run elsewhere)."""
-    if not by_clock:
-        if not jobs_elsewhere():
-            return job.id in _running
-        if job.id in _running and job.started_at is not None:
-            return True
+    if not by_clock and not jobs_elsewhere():
+        return job.id in _running
     now = now or datetime.now(UTC)
-    if job.started_at is None:
-        return job.created_at >= now - HOSTED_NEVER_STARTED
-    return job.started_at >= now - HOSTED_MAX_RUN
+    if job.started_at is None and job.created_at < now - HOSTED_NEVER_STARTED:
+        return False  # accepted and never started, though its process may live on
+    if not by_clock and job.id in _running:
+        return True
+    if job.heartbeat_at is not None:
+        return job.heartbeat_at >= now - LOST_AFTER
+    return job.started_at is None or job.started_at >= now - HOSTED_MAX_RUN
 
 
 # What a refresh that finished with some failures stores as its error: the English fallback (the CLI
@@ -312,6 +328,23 @@ def run_refresh(db: Database, job_id: int, retry_failed: bool = False) -> None:
     warm(db)  # the job row is final; new prices and rates moved the data version
 
 
+def _lock_jobs(session: Session) -> None:
+    """The API and the job containers are different processes: on Postgres, one at a time across
+    them, until the transaction ends. (In this process: `_start_lock`.)"""
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(sql("SELECT pg_advisory_xact_lock(:key)"), {"key": ADVISORY_KEY})
+
+
+def _interrupt(session: Session, job: Job, now: datetime) -> None:
+    """End a job nothing runs any more. If it is an import queue's worker that had a heartbeat, the
+    files it held go back to the queue with it: only one worker runs at a time, so every file being
+    read was its. (Another's are put back by their own timeout, `queue.PROCESSING_TIMEOUT`.)"""
+    _running.discard(job.id)
+    job.status, job.error, job.finished_at = JobStatus.FAILED, "interrupted", now
+    if job.kind is JobKind.IMPORT_QUEUE and job.heartbeat_at is not None:
+        queue.requeue_held(session)
+
+
 def claim_job(
     session: Session,
     kind: JobKind,
@@ -326,10 +359,7 @@ def claim_job(
     with _start_lock:
         now = datetime.now(UTC)
         hosted = jobs_elsewhere()
-        if session.get_bind().dialect.name == "postgresql":
-            # The API and the job containers are different processes: one at a time across them.
-            # Held until the commit below.
-            session.execute(sql("SELECT pg_advisory_xact_lock(:key)"), {"key": ADVISORY_KEY})
+        _lock_jobs(session)  # held until the commit below
         # A rebuild runs alone: it waits for every other job, and they wait for it.
         others = select(Job).where(
             Job.kind != kind, Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING])
@@ -340,8 +370,8 @@ def claim_job(
                     raise ApiError(
                         409, "job_running", "a refresh, fetch or rebuild is already running"
                     )
-            elif hosted:  # dead (never started, or past its timeout): it would block a rebuild
-                other.status, other.error, other.finished_at = JobStatus.FAILED, "interrupted", now
+            elif hosted:  # dead (never started, lost or past its timeout): would block a rebuild
+                _interrupt(session, other, now)
         active = select(Job).where(
             Job.kind == kind, Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING])
         )
@@ -358,15 +388,16 @@ def claim_job(
             if is_live(job, now) and (hosted or not never_started):
                 current = job
             else:
-                _running.discard(job.id)
-                job.status, job.error, job.finished_at = JobStatus.FAILED, "interrupted", now
+                _interrupt(session, job, now)
         created = current is None
         if current is None:
             current = Job(kind=kind, status=JobStatus.PENDING, created_at=now, result_json=result)
+            current.heartbeat_at = now if _beating else None
             session.add(current)
             session.flush()
             if tasks_in_process():
                 _running.add(current.id)
+                _claimed.add(current.id)
         session.commit()
     return current, created
 
@@ -376,7 +407,7 @@ def mark_interrupted(db: Database) -> int:
     running one is marked failed ("interrupted"). (A second API process on this machine would be
     mistaken for an earlier one, as everywhere else here.)"""
     if db.read_only or jobs_elsewhere():
-        return 0  # on a server other processes run jobs too: the clock judges them (`is_live`)
+        return 0  # on a server other processes run jobs too: see `is_live` and `end_lost`
     with _start_lock, db.sessions() as session:
         now = datetime.now(UTC)
         active = select(Job).where(
@@ -387,6 +418,65 @@ def mark_interrupted(db: Database) -> int:
             job.status, job.error, job.finished_at = JobStatus.FAILED, "interrupted", now
         session.commit()
     return len(jobs)
+
+
+# The pending and running jobs an app process said it runs, whichever it is.
+_BEATING = select(Job).where(
+    Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]), Job.heartbeat_at.is_not(None)
+)
+
+
+def runs_jobs() -> bool:
+    return bool(_running)
+
+
+def beat(db: Database) -> None:
+    """Say on their rows that this process still runs its jobs."""
+    mine = list(_running)
+    if not mine:
+        return
+    with db.sessions() as session:
+        session.execute(
+            update(Job)
+            .where(Job.id.in_(mine), Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]))
+            .values(heartbeat_at=datetime.now(UTC))
+            .execution_options(synchronize_session=False)
+        )
+        session.commit()
+
+
+def end_lost(db: Database) -> int:
+    """End the jobs whose app process stopped saying it runs them. How many."""
+    with db.sessions() as session:
+        if all(is_live(job) for job in session.scalars(_BEATING)):
+            return 0
+    with _start_lock, db.sessions() as session:
+        _lock_jobs(session)
+        # Locked: a last beat or the job's own end may come in just now, and then it stands.
+        found = session.scalars(_BEATING.with_for_update()).all()
+        now = datetime.now(UTC)
+        lost = [job for job in found if not is_live(job, now)]
+        for job in lost:
+            _interrupt(session, job, now)
+        session.commit()
+    return len(lost)
+
+
+def beating_jobs(db: Database, since: datetime) -> tuple[bool, bool]:
+    """Whether an app process is running a job, and whether one is over since then that may have
+    left files waiting: one cut off, or another instance's. Not one this process ended itself
+    (starting another each time could go on for ever; what its worker left after its time budget
+    waits for the sweep or the next upload), nor a queue
+    worker that gave up (`queue_failed`): another would only do the same."""
+    ended = Job.heartbeat_at.is_not(None), Job.finished_at >= since
+    with db.sessions() as session:
+        active = session.scalars(_BEATING.limit(1)).first() is not None
+        found = session.execute(select(Job.id, Job.error).where(*ended)).all()
+    over = any(
+        error == "interrupted" or (job_id not in _claimed and error != QUEUE_FAILED)
+        for job_id, error in found
+    )
+    return active, over
 
 
 def last_refresh(session: Session, succeeded: bool = False) -> Job | None:

@@ -19,6 +19,7 @@ from tik import __version__, version
 from tik.api import deps, errors, figures_cache, import_queue, warming
 from tik.api import session as session_cookie
 from tik.api.errors import ErrorOut
+from tik.api.heartbeat import Heartbeat, needed
 from tik.api.local_guard import LocalGuard
 from tik.api.routes import (
     admin,
@@ -99,6 +100,21 @@ def _mark_interrupted(app: FastAPI) -> None:
         log.warning("couldn't mark interrupted jobs at start", exc_info=True)
 
 
+def _start_heartbeat(app: FastAPI) -> Heartbeat | None:
+    """On a server that runs its own tasks: say which jobs are this process's, and end those of one
+    that died. Never fails the app."""
+    try:
+        db = deps.open_app_database(app)
+        if not needed(db):
+            return None
+        heartbeat = Heartbeat(db, deps.app_settings(app))
+        heartbeat.start()
+        return heartbeat
+    except Exception as e:  # type only; without one, the clock judges this process's jobs
+        log.warning("couldn't start the job heartbeat (%s)", type(e).__name__)
+        return None
+
+
 def _resume_import_queue(app: FastAPI) -> threading.Thread | None:
     """Files an earlier process was reading go back to the queue, and a worker starts if any wait
     (in this process: hosted jobs leave it to the sweep). Never fails the app."""
@@ -153,6 +169,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     if is_server() and tasks_in_process() and not os.environ.get("TIK_TASK_RUNNER", "").strip():
         log.warning("long tasks run in the app's process; TIK_TASK_RUNNER=in_process confirms it")
     _mark_interrupted(app)
+    heartbeat = app.state.heartbeat = _start_heartbeat(app)  # before anything claims a job
     app.state.queue_thread = _resume_import_queue(app)
     try:
         auto = deps.app_settings(app).auto_refresh
@@ -176,17 +193,23 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     warmer: Warmer | None = app.state.warmer
     if warmer is not None:  # first: it reads the database that is closed below
         warmer.stop(THREAD_GRACE)
+    if heartbeat is not None:  # before the workers are stopped: it may start one
+        heartbeat.stop(THREAD_GRACE)
     threads = [
         t
         for t in (app.state.refresh_thread, app.state.queue_thread, app.state.warm_thread)
         if t is not None
     ]
     threads += [t for t in import_queue.stop_threads() if t not in threads]
+    if heartbeat is not None:
+        threads.append(heartbeat.thread)
     for thread in threads:
         thread.join(timeout=THREAD_GRACE)
+    marketdata.set_beating(False)
     # A refresh or the queue's worker still running keeps its database (the process is ending; the
     # job ends as interrupted and the file it held goes back to the queue: locally at the next
-    # start, on a server once the clock says so) rather than having it closed underneath.
+    # start, on a server once its heartbeat is `marketdata.LOST_AFTER` old) rather than having it
+    # closed underneath.
     if warmer is not None and warmer.thread is not None and warmer.thread.is_alive():
         threads.append(warmer.thread)
     if app.state.warm_lock is not None:

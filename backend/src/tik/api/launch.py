@@ -64,6 +64,9 @@ def get_runner() -> TaskRunner:
 
 
 def mark_launch_failed(db: Database, job_id: int) -> None:
+    from tik.api.routes.marketdata import _running  # it imports this module
+
+    _running.discard(job_id)
     with db.sessions() as session:
         job = session.get_one(Job, job_id)
         if job.status is not JobStatus.PENDING:

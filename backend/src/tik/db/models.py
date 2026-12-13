@@ -966,6 +966,9 @@ class Job(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # When the server's app that runs this job last said so (`tik.api.heartbeat`). NULL: a job no
+    # app process runs itself (a scheduled command's, a Cloud Run Job's, any local one).
+    heartbeat_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     error: Mapped[str | None] = mapped_column(Text)
 

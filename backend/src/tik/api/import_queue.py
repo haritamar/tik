@@ -43,7 +43,13 @@ from tik.api.previews import (
     store_preview_on,
     unchecked_preview,
 )
-from tik.api.routes.marketdata import ADVISORY_KEY, _running, _start_lock, claim_job
+from tik.api.routes.marketdata import (
+    ADVISORY_KEY,
+    QUEUE_FAILED,
+    _running,
+    _start_lock,
+    claim_job,
+)
 from tik.api.warming import warm
 from tik.config import Settings, jobs_elsewhere, tasks_in_process
 from tik.db.enums import ErrorKind, ImportStatus, JobKind, JobStatus
@@ -147,7 +153,7 @@ def run_queue(
                 errors += 1
                 log.error("import queue step failed (%s)", type(e).__name__)
                 if errors >= MAX_ERRORS_IN_A_ROW:
-                    _finish(db, job_id, idle=False, error="queue_failed")
+                    _finish(db, job_id, idle=False, error=QUEUE_FAILED)
                     return
                 continue
             if worked:
@@ -606,7 +612,9 @@ def resume_local(db: Database, settings: Settings) -> threading.Thread | None:
     """At the start of an app that reads the files itself: the files a worker of an earlier process
     held go back to the queue, and a worker (a thread) starts if there is anything to do. Locally
     none survives, so all of them; on a server another process may hold some (the sweep's), so
-    only those held too long. None when there is nothing to do (or the database is read-only)."""
+    only those held too long (and those of a worker known to be lost, `tik.api.heartbeat`, which
+    also starts a worker once another instance's is over). None when there is nothing to do (or
+    the database is read-only)."""
     if db.read_only or not tasks_in_process():
         return None
     with db.sessions() as session:
