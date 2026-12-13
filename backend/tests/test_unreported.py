@@ -530,30 +530,40 @@ def emptied_then_adjusted(missing: int = 1) -> list[ReportFile]:
     ]  # fmt: skip
 
 
+ADJUSTED_2025 = (date(2024, 12, 31), T.CASH_DEPOSIT, D("200.70"))
+
+
 @pytest.mark.parametrize("last", ["corrections", "report"])
 @pytest.mark.parametrize(
     ("typed", "booked", "gain"),
     [
-        ("200.70", [], "0.00"),  # the adjustment, typed by hand: not booked again
-        ("100", [(date(2024, 12, 31), T.CASH_DEPOSIT, D("200.70"))], "-100.00"),
+        (["200.70"], [], None),  # the adjustment, typed by hand: not booked again
+        (["100"], [ADJUSTED_2025], "-100.00"),
+        (["200.70", "100"], [], "-100.00"),
+        # Regular deposits that happen to equal it: none is the adjustment.
+        (["200.70", "200.70"], [ADJUSTED_2025], "-401.40"),
     ],
 )
 def test_deposits_typed_in_a_gap_that_ends_with_an_adjustment(
     session: Session, settings: Settings, portfolio: Portfolio,
-    typed: str, booked: list[tuple[date, T, D]], gain: str, last: str,
+    typed: list[str], booked: list[tuple[date, T, D]], gain: str | None, last: str,
 ) -> None:  # fmt: skip
     first, second = emptied_then_adjusted()
-    mine = correction(f"30/12/2024,deposit,,,,,ILS,{typed},,,")
+    mine = correction(
+        *(f"{30 - n}/12/2024,deposit,,,,,ILS,{amount},,," for n, amount in enumerate(typed))
+    )
     svc = service(session, settings, portfolio)
     account = commit_all(
         svc, [first, second, mine] if last == "corrections" else [first, mine, second]
     )
     assert restated(session) == booked
-    assert [(t.raw_action, t.amount_ccy) for t in estimated(session)] == [
-        (UNREPORTED_RETURN, D(gain))
-    ]
+    assert [(t.raw_action, t.amount_ccy) for t in estimated(session)] == (
+        [(UNREPORTED_RETURN, D(gain))] if gain else []
+    )
     health = account_health(session, account)
-    assert [m.code for m in health.messages] == ["unreported_period_gain_estimated"]
+    assert [m.code for m in health.messages] == [
+        "unreported_period_gain_estimated" if gain else "account_empty_between"
+    ]
 
 
 def test_a_typed_adjustment_in_a_fund_with_money_is_booked_once(
@@ -571,19 +581,54 @@ def test_a_typed_adjustment_in_a_fund_with_money_is_booked_once(
     assert account_health(session, account).status == "warning"
 
 
-@pytest.mark.parametrize("missing", [1, 3])
-def test_an_adjustment_back_to_zero_leaves_the_gap_empty(
-    session: Session, settings: Settings, portfolio: Portfolio, missing: int
-) -> None:
+def adjusted_back_to_zero(missing: int = 1) -> list[ReportFile]:
+    """A policy that closes at zero, then (2025) prints an opening of 200 and takes it back."""
     printed = ms._policy_parts(100, 0, 50, 50, 0, 0, 0)
     back = ms._policy_parts(-100, 0, -50, -50, 0, 0, 0)
-    files = [
+    return [
         emptied_then_adjusted(missing)[0],
         ReportFile("b.pdf", ms.policy_yearly_pdf(
             year=2025, opening=printed, adjustment=back, deposits=[],
             moves=[ms.PolicyMove(ms.POLICY_GAINS, ms._policy_parts(3, 0, 2, 1, 0, 0, 0))])),
     ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("typed", "booked", "gain"),
+    [
+        ("deposit,,,,,ILS,200", [(date(2024, 12, 31), T.CASH_WITHDRAWAL, D(-200))], "0.00"),
+        ("deposit,,,,,ILS,50", [(date(2024, 12, 31), T.CASH_WITHDRAWAL, D(-200))], "150.00"),
+        ("withdrawal,,,,,ILS,200", [], "200.00"),
+    ],
+)
+def test_rows_typed_before_an_adjustment_back_to_zero(
+    session: Session, settings: Settings, portfolio: Portfolio,
+    typed: str, booked: list[tuple[date, T, D]], gain: str,
+) -> None:  # fmt: skip
+    files = [*adjusted_back_to_zero(), correction(f"30/12/2024,{typed},,,")]
     account = commit_all(service(session, settings, portfolio), files)
+    assert restated(session) == booked
+    assert [t.amount_ccy for t in estimated(session)] == [D(gain)]
+    codes = [m.code for m in account_health(session, account).messages]
+    assert codes == ["unreported_period_gain_estimated"]
+
+
+def test_the_adjustment_typed_after_a_long_empty_gap_keeps_the_history(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    files = [*emptied_then_adjusted(3), correction("30/12/2024,deposit,,,,,ILS,200.70,,,")]
+    account = commit_all(service(session, settings, portfolio), files)
+    assert restated(session) == []
+    health = account_health(session, account)
+    assert [m.code for m in health.messages] == ["account_empty_between"]
+    assert len(health.coverage.segments) == 1
+
+
+@pytest.mark.parametrize("missing", [1, 3])
+def test_an_adjustment_back_to_zero_leaves_the_gap_empty(
+    session: Session, settings: Settings, portfolio: Portfolio, missing: int
+) -> None:
+    account = commit_all(service(session, settings, portfolio), adjusted_back_to_zero(missing))
     assert estimated(session) == [] and restated(session) == []
     health = account_health(session, account)
     assert [m.code for m in health.messages] == ["account_empty_between"]
