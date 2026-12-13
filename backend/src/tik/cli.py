@@ -827,6 +827,8 @@ def cmd_copy_db(args: argparse.Namespace) -> int:
     except CopyDbError as e:
         print(f"copy-db failed: {e}")
         return 1
+    if report.demos:
+        print("the target's demo portfolio was deleted")
     for name, count in report.removed.items():
         print(f"{name}: {count} rows of the target replaced")
     for name, count in report.counts.items():

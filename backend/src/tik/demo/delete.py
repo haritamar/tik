@@ -6,9 +6,10 @@ deleted this way: `delete_portfolio` refuses any other, whatever its name.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from sqlalchemy import ColumnElement, Table, delete, false, or_, select, update
+from sqlalchemy import ColumnElement, Table, and_, delete, false, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from tik.config import Settings
@@ -41,6 +42,13 @@ def _rows_of(table: Table, portfolio_id: int) -> ColumnElement[bool] | None:
         if theirs is not None:
             found.append(key.parent.in_(select(key.column).where(theirs)))
     return or_(false(), *found) if found else None
+
+
+def rows_of_others(table: Table, portfolio_ids: Iterable[int]) -> ColumnElement[bool]:
+    """Which rows of the table are none of the portfolios': another's, or tied to no portfolio."""
+    theirs = [_rows_of(table, portfolio_id) for portfolio_id in portfolio_ids]
+    # IS NOT, as a row whose link is NULL matches neither a condition nor its opposite.
+    return and_(true(), *(rows.is_not(true()) for rows in theirs if rows is not None))
 
 
 def _wanted(session: Session, portfolio_id: int, key: str) -> bool:

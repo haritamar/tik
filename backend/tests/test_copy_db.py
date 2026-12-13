@@ -14,12 +14,14 @@ from typing import Any
 import pytest
 from sqlalchemy import Connection, Table, delete, func, select, update
 
-from tests.fake_gcs import FakeBucket
+from tests.demo.test_build import bank_only
+from tests.fake_gcs import FakeBlob, FakeBucket
 from tests.synthetic import make_synthetic as ms
 from tik import copy_db
 from tik.cli import main
 from tik.config import Settings, get_settings, sqlite_url
 from tik.copy_db import CopyDbError, run_copy
+from tik.db.base import Base
 from tik.db.enums import (
     ErrorKind,
     FetchStatus,
@@ -32,10 +34,12 @@ from tik.db.enums import (
 )
 from tik.db.migrate import migrate
 from tik.db.models import (
+    Account,
     ActionMapping,
     AllowedPerson,
     Cpi,
     ErrorLog,
+    FundMetadata,
     FxRate,
     Import,
     Job,
@@ -48,6 +52,9 @@ from tik.db.models import (
     UserSecret,
 )
 from tik.db.session import make_engine, open_database
+from tik.demo import build
+from tik.demo.build import build_demo
+from tik.demo.delete import _rows_of, rows_of_others
 from tik.importers.base import ReportFile
 from tik.ingest.raw_store import LocalRawStore, sha256_hex
 from tik.ingest.staging import ImportService
@@ -643,3 +650,285 @@ def test_a_fetched_import_without_the_flag_is_counted_unowned(
     mark_fetched_by_name(source, summary)
     assert main(copy_args(source)) == 0
     assert "left without an owner (no --fetched-by): 1" in capsys.readouterr().out
+
+
+# --- a target that holds the demo (#127) ----------------------------------------------------------
+
+DEMO_DAY = date(2026, 11, 18)
+
+
+def with_demo(settings: Settings, monkeypatch: pytest.MonkeyPatch, day: date = DEMO_DAY) -> int:
+    """Build a small demo (the bank's files and the fund's prices); returns its portfolio."""
+    monkeypatch.setattr(build, "generate", bank_only)
+    return demo_in(settings, day)
+
+
+def demo_in(settings: Settings, day: date = DEMO_DAY) -> int:
+    migrate(settings)
+    db = open_database(settings)
+    built = build_demo(db.sessions, settings, day)
+    db.close()
+    return built.portfolio_id
+
+
+def target_portfolios() -> list[tuple[str, bool]]:
+    db = open_database(get_settings())
+    with db.sessions() as session:
+        found = [(p.name, p.is_demo) for p in session.scalars(select(Portfolio))]
+    db.close()
+    return found
+
+
+@postgres
+def test_a_target_with_only_the_demo_is_copied_into(
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The whole demo: whatever its files write must go, or be replaced."""
+    settings = get_settings()
+    demo_in(settings)
+    db = open_database(settings)
+    with db.sessions.begin() as session:  # what an admin entered about one of its securities
+        session.add(FundMetadata(security_id=session.scalars(select(Security.id)).first()))
+    db.close()
+    assert len(raw_bucket.names("raw/")) > 1
+    assert main(copy_args(source)) == 0
+    out = capsys.readouterr().out
+    assert "the target's demo portfolio was deleted" in out
+    assert "securities: " in out and "fund_metadata: 1 rows of the target replaced" in out
+    assert target_counts() == source_counts(source)
+    assert all(not demo for _, demo in target_portfolios())
+    # None of the demo's raw files stays.
+    assert raw_bucket.names("raw/") == sorted(f"raw/{p.name}" for p in source.raw.iterdir())
+
+
+@postgres
+def test_the_sources_own_demo_comes_with_the_copy(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both demos are of one day, so their raw files are the same ones."""
+    with monkeypatch.context() as local:
+        local.delenv("TIK_RAW_BUCKET")
+        with_demo(source.settings, monkeypatch)
+    with_demo(get_settings(), monkeypatch)
+    names = sorted(f"raw/{p.name}" for p in source.raw.iterdir())
+    assert set(raw_bucket.names("raw/")) < set(names)
+    assert main(copy_args(source)) == 0
+    assert target_counts() == source_counts(source)
+    assert [demo for _, demo in target_portfolios()].count(True) == 1
+    assert raw_bucket.names("raw/") == names
+
+
+@postgres
+def test_what_a_build_left_hidden_is_deleted_too(
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = get_settings()
+    migrate(settings)
+    db = open_database(settings)
+    with db.sessions.begin() as session:
+        session.add(Portfolio(name="Demo", hidden_since=datetime(2026, 12, 1, tzinfo=UTC)))
+    db.close()
+    assert main(copy_args(source)) == 0
+    assert "the target's demo portfolio was deleted" in capsys.readouterr().out
+    assert target_counts() == source_counts(source)
+
+
+@postgres
+@pytest.mark.parametrize("name", ["Already here", "Demo"])
+def test_another_portfolio_beside_the_demo_refuses_and_both_stay(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    settings = get_settings()
+    with_demo(settings, monkeypatch)
+    db = open_database(settings)
+    with db.sessions.begin() as session:  # an ordinary one, whatever its name
+        session.add(Portfolio(name=name))
+    db.close()
+    before, files = target_counts(), raw_bucket.names()
+    with pytest.raises(CopyDbError, match=r"already holds data \(portfolios\)"):
+        run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert target_counts() == before and raw_bucket.names() == files
+
+
+@postgres
+def test_a_copy_refused_for_a_user_leaves_the_demo(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src_db = open_database(source.settings)
+    with src_db.sessions.begin() as session:
+        session.add(User(email="owner@example.invalid", name="Same email"))
+    src_db.close()
+    settings = get_settings()
+    with_demo(settings, monkeypatch)
+    before = target_counts()
+    with pytest.raises(CopyDbError, match="no user with the --fetched-by email"):
+        run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None,
+                 fetched_by="nobody@example.invalid")  # fmt: skip
+    assert target_counts() == before
+    hosted_user(settings, secret=False)
+    with pytest.raises(CopyDbError, match="collide with users"):
+        run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    assert target_counts() == {**before, "users": 2}
+
+
+@postgres
+def test_a_copy_that_fails_after_the_demo_is_gone_says_so_and_can_be_retried(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = get_settings()
+    with_demo(settings, monkeypatch)
+    bad = source.raw / ("0" * 64 + ".xlsx")
+    bad.write_bytes(b"not its hash")
+    with pytest.raises(CopyDbError, match=r"raw files failed.*demo portfolio was deleted"):
+        run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    left = target_counts()
+    assert left["portfolios"] == 0 and left["securities"] > 0  # the demo leaves its securities
+    bad.unlink()
+    assert main(copy_args(source)) == 0
+    assert target_counts() == source_counts(source)
+
+
+@postgres
+@pytest.mark.parametrize("failing", ["raw files", "database"])
+def test_a_retry_works_when_both_sides_had_a_demo(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """The failed copy left the source's Maya file beside the target demo's stored prices, so the
+    retry's `tik migrate` records it with no portfolio."""
+    with monkeypatch.context() as local:
+        local.delenv("TIK_RAW_BUCKET")
+        with_demo(source.settings, monkeypatch)
+    settings = get_settings()
+    with_demo(settings, monkeypatch)
+    bad = source.raw / ("f" * 64 + ".xlsx")
+    with monkeypatch.context() as broken:
+        if failing == "raw files":
+            bad.write_bytes(b"not its hash")
+        else:
+            broken.setattr(copy_db, "_reset_sequences", lambda *_: 1 / 0)
+        assert main(copy_args(source)) == 1
+    bad.unlink(missing_ok=True)
+    migrate(settings)
+    assert target_counts()["price_files"] == 1
+    assert main(copy_args(source)) == 0
+    assert target_counts() == source_counts(source)
+
+
+@postgres
+def test_a_demo_that_cannot_be_deleted_stops_the_copy(
+    source: Source,
+    raw_bucket: FakeBucket,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    settings = get_settings()
+    with_demo(settings, monkeypatch)
+
+    def refused(*_: object) -> None:
+        raise RuntimeError("BUCKETSECRET")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(FakeBlob, "delete", refused)
+        assert main(copy_args(source)) == 1
+    out = capsys.readouterr().out
+    assert "couldn't be deleted" in out and "nothing was copied" in out
+    assert "BUCKETSECRET" not in out
+    assert main(copy_args(source)) == 0  # the retry finishes the deletion
+    assert target_counts() == source_counts(source)
+    assert raw_bucket.names("raw/") == sorted(f"raw/{p.name}" for p in source.raw.iterdir())
+
+
+@postgres
+def test_a_build_at_work_refuses(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = get_settings()
+    with_demo(settings, monkeypatch)
+    before = target_counts()
+    db = open_database(settings)
+    with (
+        build._only_build(db.sessions, settings),
+        pytest.raises(CopyDbError, match="a build of the demo portfolio is at work"),
+    ):
+        run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    db.close()
+    assert target_counts() == before
+
+
+@postgres
+@pytest.mark.parametrize("finished", [True, False])
+def test_a_build_that_starts_during_the_copy_refuses(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch, finished: bool
+) -> None:
+    """While the raw files are copied: at work still, or done with a new demo in place."""
+    settings = get_settings()
+    migrate(settings)
+    db = open_database(settings)
+    real = copy_db.copy_raw
+    held = db.sessions()
+
+    def copying(*args: Any) -> copy_db.RawReport:
+        report = real(*args)
+        if finished:
+            with db.sessions.begin() as session:
+                session.add(Portfolio(name="Demo", is_demo=True))
+        else:
+            build.keep_builds_out(held)
+        return report
+
+    monkeypatch.setattr(copy_db, "copy_raw", copying)
+    message = (
+        "a demo portfolio was built in the target meanwhile"
+        if finished
+        else "build of the demo .* at work"
+    )
+    with pytest.raises(CopyDbError, match=message):
+        run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+    held.close()
+    db.close()
+    counts = target_counts()
+    assert counts["transactions"] == 0 and counts["portfolios"] == int(finished)
+
+
+def test_everything_about_a_security_is_replaced() -> None:
+    """A new table about a security is added to SECURITY_TABLES, or the demo's rows of it would
+    refuse the copy."""
+    tied = {
+        t.name
+        for t in Base.metadata.sorted_tables
+        if any(key.column.table.name == "securities" for key in t.foreign_keys)
+        and _rows_of(t, 1) is None
+    }
+    replaced = set(copy_db.REPLACED_TABLES)
+    assert tied <= replaced
+    own = replaced - tied - {"securities", "security_pair_answers"}
+    assert own == set(copy_db.REFRESH_TABLES) - {"prices"}
+
+
+def test_rows_of_others_counts_a_row_without_a_portfolio(source: Source) -> None:
+    db = open_database(source.settings)
+    with db.sessions() as session:
+        ids = list(session.scalars(select(Portfolio.id)))
+        mine = session.scalars(select(Account.portfolio_id)).one()
+        other = next(i for i in ids if i != mine)
+        session.add(ErrorLog(first_seen_at=datetime(2026, 12, 1, tzinfo=UTC),
+                             last_seen_at=datetime(2026, 12, 1, tzinfo=UTC),
+                             fingerprint="f", kind=ErrorKind.IMPORT_READ))  # fmt: skip
+        session.flush()
+
+        def left(table: str, *portfolios: int) -> int:
+            rows = rows_of_others(Base.metadata.tables[table], portfolios)
+            return (
+                session.scalar(
+                    select(func.count()).select_from(Base.metadata.tables[table]).where(rows)
+                )
+                or 0
+            )
+
+        assert left("portfolios") == 2 and left("portfolios", mine) == 1
+        assert left("portfolios", *ids) == 0
+        assert left("transactions", other) == left("transactions") > 0
+        assert left("transactions", mine) == 0
+        assert left("error_log", *ids) == 1  # its NULL link is nobody's
+        assert left("securities", *ids) == left("securities") > 0
+    db.close()

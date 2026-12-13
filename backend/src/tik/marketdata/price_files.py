@@ -9,9 +9,10 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tik import access
 from tik.config import Settings
 from tik.db.enums import PriceSource, PriceUnit
-from tik.db.models import Price, PriceFile, Security
+from tik.db.models import Import, Portfolio, Price, PriceFile, Security
 from tik.ingest.raw_store import RawStore, raw_store, sha256_hex
 from tik.marketdata import maya
 from tik.marketdata.maya import record_price_file
@@ -23,13 +24,19 @@ def backfill_price_files(session: Session, settings: Settings) -> int:
     security's number is matched only when tik assumed its currency (`maya.assumed_foreign`): a
     refresh keeps its Maya prices until the currency is stated, so a rebuild must be able to store
     them again. With a stated foreign currency the number is never matched (`maya.is_fund`).
+    A file that a demo being built or deleted names (`demo.delete.note_raw_file`) is left out too:
+    it goes with that demo.
     Idempotent; returns the rows added."""
     store = raw_store(settings)
     known = set(session.scalars(select(PriceFile.sha256)))
+    demos = select(Portfolio.id).where(access.is_invented())
+    noted = set(session.scalars(select(Import.raw_path).where(Import.portfolio_id.in_(demos))))
     added = 0
     for key in store.list():
         if not key.endswith(maya.RAW_SUFFIX) or key.removesuffix(maya.RAW_SUFFIX) in known:
             continue  # not a Maya file, or already recorded (checked before reading it)
+        if key in noted:
+            continue
         try:
             data = store.get(key)
         except OSError:
