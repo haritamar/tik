@@ -1263,6 +1263,33 @@ def test_a_stalled_build_writes_nothing_into_a_portfolio_copied_over_its_id(
 
 @pytest.mark.postgres
 @pytest.mark.parametrize("kind", COPIED)
+def test_a_portfolio_copied_over_the_id_just_before_the_swap_never_becomes_the_demo(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Also a hidden one, which the swap alone would take for the build's own."""
+    old = build_demo(db.sessions, settings, TODAY).portfolio_id
+
+    def copied(session: Session, _settings: Settings, _demo: Demo, portfolio_id: int) -> None:
+        session.commit()
+        with db.sessions() as other:
+            if kind == "demo":  # at most one, so the old one went first, as `tik copy-db` does it
+                delete_portfolio(other, settings, old)
+            delete_portfolio(other, settings, portfolio_id)
+        copied_over(db, portfolio_id, [], **COPIED[kind])
+
+    monkeypatch.setattr(build, "_import_fund_prices", copied)
+    with pytest.raises(DemoLockLostError):
+        build_demo(db.sessions, settings, TODAY)
+    with db.sessions() as session:
+        names = set(session.scalars(select(Portfolio.name)))
+        # What is hidden is a build's leftover, so it goes.
+        assert names == {"own": {"Demo", "copied"}, "demo": {"copied"}, "hidden": {"Demo"}}[kind]
+        assert [d for _, d in visible(session)].count(True) == 1
+        assert kind == "demo" or (old, True) in visible(session)
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("kind", COPIED)
 def test_a_build_commits_only_while_its_own_portfolio_is_there(db: Database, kind: str) -> None:
     """Another hidden portfolio with its id isn't the one it made either."""
     since = datetime.now(UTC)
