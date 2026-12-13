@@ -458,6 +458,43 @@ def test_two_stored_securities_merge_only_when_accepted(desk: Desk) -> None:
     assert desk.facts() == before and desk.open() == []
 
 
+REPORT, MANUAL = CurrencySource.REPORT, CurrencySource.MANUAL
+
+
+@pytest.mark.parametrize(
+    ("survivors", "duplicates", "merged"),
+    [
+        (None, REPORT, REPORT),
+        (None, MANUAL, MANUAL),
+        (MANUAL, REPORT, REPORT),
+        (MANUAL, None, MANUAL),
+        (REPORT, MANUAL, REPORT),
+        (REPORT, None, REPORT),
+        (None, None, None),
+    ],
+)
+def test_a_merge_keeps_the_better_source_of_a_shared_currency(
+    desk: Desk,
+    survivors: CurrencySource | None,
+    duplicates: CurrencySource | None,
+    merged: CurrencySource | None,
+) -> None:
+    def assumed(ref: SecurityRef) -> SecurityRef:
+        return replace(ref, currency="USD", currency_stated=False)
+
+    desk.load(desk.first, assumed(BY_ISIN))
+    desk.load(desk.second, assumed(BY_NUMBER))
+    desk.load(desk.second, assumed(BOTH), day=date(2025, 7, 31))
+    survivor = desk.number()
+    [duplicate] = desk.session.scalars(select(Security).where(Security.isin == ISIN))
+    survivor.currency_source, duplicate.currency_source = survivors, duplicates
+    desk.session.commit()
+    desk.answer()
+    [fund] = desk.session.scalars(select(Security))
+    assert (fund.tase_number, fund.isin) == ("1111111", ISIN)
+    assert (fund.currency, fund.currency_source) == ("USD", merged)
+
+
 def test_a_merge_an_account_contradicts_is_refused(desk: Desk) -> None:
     desk.load(desk.first, BY_ISIN, BY_NUMBER)  # one account holds both on one day
     desk.load(desk.second, BOTH)

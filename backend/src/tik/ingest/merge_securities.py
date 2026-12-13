@@ -9,8 +9,8 @@ source: the survivor's own, else the duplicate's, with the log row saying which 
 came from), Maya price files, classification (the survivor's wins), tags (each portfolio's links
 move), what reports say that an admin decides (`SecurityClaim`) and refresh jobs' lines (the
 survivor's wins where both have the same kind). The survivor
-keeps its own fields and fills what it lacks (symbol, ticker). Securities are shared by portfolios,
-so the move covers every portfolio's rows."""
+keeps its own fields and fills what it lacks (symbol, ticker, currency, and where the same currency
+came from). Securities are shared by portfolios, so the move covers every portfolio's rows."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from typing import Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from tik.db.enums import ClaimStatus, FeeSource, PriceUnit, SplitSource
+from tik.db.enums import ClaimStatus, CurrencySource, FeeSource, PriceUnit, SplitSource
 from tik.db.models import (
     FundExposure,
     FundFee,
@@ -349,6 +349,12 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
     survivor.no_ticker = (survivor.no_ticker or duplicate.no_ticker) and survivor.ticker is None
     if survivor.currency is None:
         survivor.currency = duplicate.currency
+        survivor.currency_source = duplicate.currency_source
+    elif (
+        survivor.currency == duplicate.currency
+        and survivor.currency_source is not CurrencySource.REPORT
+        and duplicate.currency_source is not None
+    ):  # the same currency, better known: stated by a report, or picked where it was assumed
         survivor.currency_source = duplicate.currency_source
     session.delete(duplicate)
     session.flush()
