@@ -33,6 +33,8 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["src/setupTests.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
+    // Room for a few slow waits (`asyncUtilTimeout` in setupTests.ts); the default is 5 seconds.
+    testTimeout: 20_000,
     coverage: {
       provider: "v8",
       include: ["src/**/*.{ts,tsx}"],
