@@ -399,7 +399,7 @@
     },
     "splits": {
       "kind": "Units changed, value didn't",
-      "question": "Between {{start}} and {{end}}, the units of <security>{{security_name}}</security> in {{account}} went from {{before}} to {{after}}, while their value hardly changed. Was it a split or bonus shares?",
+      "question": "Between {{start}} and {{end}}, the units of <security>{{security_name}}</security> in {{account}} went from {{before}} to {{after}}, while the price of one unit moved the other way. Was it a split or bonus shares?",
       "why": "Until you answer, the history of {{account}} before {{end}} isn't counted.",
       "yes": "Yes, a split or bonus shares (no money moved)",
       "bought": "No, I bought",

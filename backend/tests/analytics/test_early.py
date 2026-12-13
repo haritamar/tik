@@ -449,13 +449,38 @@ def test_a_change_that_looks_like_a_split_is_asked_about(w: World) -> None:
 @pytest.mark.parametrize(
     ("units", "price", "asked"),
     [("12", "84", False), ("12.5", "80", True), ("8", "125", True), ("8.1", "125", False),
-     ("20", "55", True), ("20", "56", False), ("20", "45", False)],
+     # A split in a month the price also moved (#19): down or up, units up or down.
+     ("20", "44", True), ("20", "56", True), ("20", "65", True), ("5", "240", True),
+     ("5", "160", True), ("100", "7", True), ("100", "14", True),
+     # The line between them is the square root of the units' change.
+     ("20", "70", True), ("20", "71", False), ("5", "142", True), ("5", "141", False),
+     ("40", "50", False),  # as far from one as from the other
+     # Ordinary purchases and sales, also in a month the price moved with or against them.
+     ("20", "100", False), ("20", "130", False), ("20", "85", False), ("15", "85", False),
+     ("5", "100", False), ("5", "70", False), ("5", "125", False), ("100", "60", False)],
 )  # fmt: skip
 def test_what_looks_like_a_split(w: World, units: str, price: str, asked: bool) -> None:
+    """10 units at 100 become `units` at `price`."""
     a = w.security("1", {d(31, 3): price})
     account = otsar(w, {a: units})
     statement(w, account, d(28, 2), {a: ("10", "100", "1000")})  # against the opening
     assert bool(split_questions(w.session, w.portfolio.id)) is asked
+
+
+def test_a_split_in_a_month_the_price_fell(w: World) -> None:
+    """100 units at 10 become 200 at 4.4 (#19): down 12% as a split, about 55% as a trade."""
+    a = w.security("1", {d(31, 3): "4.4"})
+    account = otsar(w, {a: "200"})
+    statement(w, account, d(31, 1), {a: ("100", "10", "1000")})
+    statement(w, account, d(28, 2), {a: ("200", "4.4", "880")})
+    [q] = split_questions(w.session, w.portfolio.id)
+    assert (q.units_before, q.units_after) == (D(100), D(200))
+    answer_split(w.session, w.portfolio.id, account.id, a.id, q.start, q.end, True)
+    found = data(w, account)
+    assert found.start == d(1, 2)
+    assert flows(w, found)[:2] == [(d(1, 2), "opening", D(-1000)), (d(14, 2), "BUY", D(0))]
+    one = period_return([found], w.market(), date.min, d(31, 3), security_id=a.id)
+    assert one is not None and one.twr.rate == pytest.approx(-0.12)  # 1000 to 880
 
 
 def test_a_security_without_a_price_or_a_currency(w: World) -> None:

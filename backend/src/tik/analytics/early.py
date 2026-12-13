@@ -52,9 +52,9 @@ DAY = timedelta(days=1)
 # missing). Over a longer gap the history starts after it.
 MAX_GAP_DAYS = 100
 # What looks like a split or a bonus: the units change by at least a quarter (a quarter more, or a
-# fifth fewer, the same the other way round) while the value changes by at most a tenth.
+# fifth fewer, the same the other way round) and the change is nearer to a split, which keeps the
+# value, than to a trade, which keeps the price (`_looks_split`, #19).
 SPLIT_UNITS = Decimal("1.25")
-SPLIT_VALUE = Decimal("1.1")
 ESTIMATED_TRADE = "tik: estimated trade between two statements"
 
 
@@ -293,11 +293,15 @@ def _in_one_currency(a: Statement, b: Statement, market: Market) -> tuple[int, M
 
 
 def _looks_split(a: Held, b: Held) -> bool:
+    """Whether the value changed by a smaller factor than the price (half is as far as double), so
+    the price moved against the units by more than the square root of their change: doubled units
+    are asked about once the price is down by about 30%."""
     before, after = a.quantity * a.price, b.quantity * b.price
     if before <= 0 or after <= 0 or a.quantity <= 0 or b.quantity <= 0:
         return False
-    value = after / before
-    return _units_like_a_split(a, b) and max(value, 1 / value) <= SPLIT_VALUE
+    value, price = after / before, b.price / a.price
+    nearer_to_a_split = max(value, 1 / value) < max(price, 1 / price)
+    return _units_like_a_split(a, b) and nearer_to_a_split
 
 
 def _units_like_a_split(a: Held, b: Held) -> bool:
