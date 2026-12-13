@@ -92,6 +92,19 @@ def test_choose_takes_oldest_free_issues_up_to_the_slots() -> None:
     assert [(i.number, why) for i, why in plan.skipped] == [(9, "no free worker")]
 
 
+def test_choose_takes_high_priority_first_and_low_priority_last() -> None:
+    ready = [
+        issue(2, "`a`", "Nothing", "priority:low"),
+        issue(4, "`b`"),
+        issue(6, "`c`", "Nothing", "priority:high"),
+        issue(8, "`d`", "Nothing", "priority:high", "priority:low"),
+        issue(3, "`e`"),
+    ]
+    plan = orc.choose(ready, [], never_closed, slots=3)
+    assert [i.number for i in plan.start] == [6, 8, 3]
+    assert [i.number for i, _ in plan.skipped] == [4, 2]
+
+
 def test_choose_skips_claimed_and_asking_issues() -> None:
     ready = [
         issue(1, "`a`", "Nothing", "in-progress"),
