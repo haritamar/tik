@@ -2424,6 +2424,28 @@ def test_a_replaced_file_with_both_listings_after_the_currency_is_taken_back(des
     rebuild_changes_nothing(desk)
 
 
+@pytest.mark.parametrize("whose", ["the dollars'", "the shekels'"])
+def test_a_replaced_file_with_both_listings_after_they_are_merged(desk: Desk, whose: str) -> None:
+    """Its rows are gone when an admin says that the two are one."""
+    dollars_beside_shekels(desk, BY_ISIN, kept=False)
+    holder = desk.second if whose == "the dollars'" else desk.first
+    desk.load(holder, SHEKELS, ABROAD, day=LAST)
+    if holder is desk.first:
+        desk.load(holder, ABROAD, day=date(2025, 9, 30))
+    settle(desk, "USD")
+    desk.load(holder, ABROAD, day=LAST)
+    [claim] = [c for c in claims.open_claims(desk.session) if c.field is ClaimField.ISIN]
+    security = desk.session.get_one(Security, claim.security_id)
+    other = claims.merges_with(desk.session, security, claim)
+    assert other is not None
+    claims.accept(desk.session, claim.id, None, other.id)
+    desk.session.commit()
+    before = where(desk)
+    rebuild(desk.session, desk.settings)
+    assert where(desk) == before
+    rebuild_changes_nothing(desk)
+
+
 def test_a_files_trades_go_with_its_holding_of_the_same_listing(desk: Desk) -> None:
     """A row's name and kind may differ from the holding's."""
     shared = shekels_beside_a_dividend(desk)

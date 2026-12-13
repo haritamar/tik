@@ -1793,6 +1793,8 @@ class ImportService:
         saved. A TASE number on two rows is one security whatever else they say. Rows that share
         another name may be one or several listings, and what saving makes of them depends on
         what is stored and on the rows before them: so they are written, and taken back."""
+        if self._taken_over(imp):
+            return []
         rows = Counter(h.security.key for h in result.holdings if h.security.key.isdigit())
         out = []
         for ref in {h.security.key: h.security for h in result.holdings}.values():
@@ -2316,6 +2318,8 @@ class ImportService:
                     HoldingsSnapshot.security_id == security_id,
                 )
             ):
+                if self._taken_over(imp):
+                    continue
                 security = self.session.get_one(Security, security_id)
                 raise SecurityTwiceError(security.name, security_id)
             self.session.add(
@@ -2344,6 +2348,26 @@ class ImportService:
                         source=CashSource.REPORTED,
                     )
                 )
+
+    def _taken_over(self, imp: Import) -> bool:
+        """Whether this is a rebuild and a report still to be read again replaces all of this
+        one's holdings, as it did before. Nothing then says where its rows were, and an answer or
+        a merge since may have made two of its listings one (#184): it was saved and leaves no
+        rows, so that stops nothing."""
+        were_on = self.were_on or {}
+
+        def had_holdings(import_id: int) -> bool:
+            return any(currency is None for _, currency in were_on.get(import_id, ()))
+
+        if self.were_on is None or had_holdings(imp.id):
+            return False
+        later = select(Import.id).where(
+            Import.id != imp.id,
+            Import.account_id == imp.account_id,
+            Import.as_of == imp.as_of,
+            Import.status == ImportStatus.STAGED,
+        )
+        return any(had_holdings(i) for i in self.session.scalars(later))
 
     def _next_report(self, imp: Import) -> Import | None:
         """The account's report starting the day after this one ends, holding its rows."""
@@ -2589,32 +2613,13 @@ class ImportService:
         that one first for a file that holds another currency of the ISIN too, or the two would
         be on one security once the answer to either changes."""
         if self._others_held(found, ref):
-            kept = self._listing_kept(found, ref) or self._listing_replaced(found, ref)
+            kept = self._listing_kept(found, ref)
             if kept is not None:
                 return kept
         own = self._listing_before(found, ref)
         if own is None:
             return self._listing_kept(found, ref)
         return None if self._stays(found, ref) else own
-
-    def _listing_replaced(self, found: Security, ref: SecurityRef) -> Security | None:
-        """The listing for a holding that a rebuild reads again after a later report took over
-        the file's rows, so nothing says where they were, when another of the file's holdings
-        would be on the security too: it was saved, so they were apart."""
-        current = self.session.get(Import, self._importing) if self._importing else None
-        if self.were_on is None or current is None:
-            return None
-        left = self.were_on.get(current.id, set())
-        if {(found.id, ref.currency), (found.id, None)} & left:
-            return None
-        beside = any(
-            r.key.isdigit()
-            or same_prices(found, r.price_unit, r.currency)
-            or claims.replaced_currency(self.session, found, r.price_unit, r.currency)
-            or self._stays(found, r)
-            for r in self._others_held(found, ref)
-        )
-        return self._by_symbol(ref, True) if beside else None
 
     def _listing_before(self, found: Security, ref: SecurityRef) -> Security | None:
         joined = claims.joined_by_currency(self.session, found, ref.price_unit, ref.currency)
