@@ -464,8 +464,9 @@ def end_lost(db: Database) -> int:
 
 def beating_jobs(db: Database, since: datetime) -> tuple[bool, bool]:
     """Whether an app process is running a job, and whether one is over since then that may have
-    left files waiting: one cut off, or another instance's. Not one this process ended itself (it
-    has done what it could, and starting another each time could go on for ever), nor a queue
+    left files waiting: one cut off, or another instance's. Not one this process ended itself
+    (starting another each time could go on for ever; what its worker left after its time budget
+    waits for the sweep or the next upload), nor a queue
     worker that gave up (`queue_failed`): another would only do the same."""
     ended = Job.heartbeat_at.is_not(None), Job.finished_at >= since
     with db.sessions() as session:
