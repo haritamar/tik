@@ -3237,6 +3237,16 @@ describe("the Data page", () => {
       const plain = (text: string | null) => (text ?? "").replace(/[\u2068\u2069]/g, "");
       const url = "/api/admin/security-questions/7";
 
+      it("names the ISIN once when it stands in a missing symbol's place", async () => {
+        admin();
+        const isin = "IL0011111111";
+        facts = [fact({ field: "symbol", stored: null, reported: "FND", isin, symbol: isin })];
+        asked();
+        renderPage();
+        const card = await screen.findByRole("article", { name: s.sharedSecurity.kind });
+        expect(within(card).getByText(`1111111 · ${isin}`)).toBeInTheDocument();
+      });
+
       it("is the administrator's to accept, whatever their role, and to change back", async () => {
         admin();
         asked();

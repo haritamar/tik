@@ -67,11 +67,17 @@ def can_merge(duplicate: Security, survivor: Security) -> bool:
     return same_listing(duplicate, survivor.price_unit, survivor.currency)
 
 
+def real_symbol(security: Security) -> str | None:
+    """The symbol, unless it is the ISIN: a security stored by its ISIN without a symbol has that
+    in its place, which yields to a report's real one as a missing symbol does."""
+    return security.symbol if security.symbol != security.isin else None
+
+
 def merged_symbol(duplicate: Security, survivor: Security) -> str | None:
-    """The symbol after a merge. One stored without a symbol has its ISIN in its place: that one
-    isn't passed on, so a report's real symbol can still fill it in."""
-    real = duplicate.symbol if duplicate.symbol != duplicate.isin else None
-    return survivor.symbol or real
+    """The real symbol after a merge: the survivor's, else the duplicate's. A listing of its own
+    (no ISIN yet) may have the duplicate's ISIN in its symbol's place."""
+    own = real_symbol(survivor) if survivor.symbol != duplicate.isin else None
+    return own or real_symbol(duplicate)
 
 
 def merged_currency(duplicate: Security, survivor: Security) -> str | None:
@@ -367,7 +373,7 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
         moved = _merge_job_result(job.result_json or {}, old, new)
         if moved is not None:
             job.result_json = moved
-    survivor.symbol = merged_symbol(duplicate, survivor)
+    survivor.symbol = merged_symbol(duplicate, survivor) or survivor.symbol
     survivor.ticker = survivor.ticker or duplicate.ticker
     survivor.gsheet_ticker = survivor.gsheet_ticker or duplicate.gsheet_ticker
     survivor.found_ticker = survivor.found_ticker or duplicate.found_ticker

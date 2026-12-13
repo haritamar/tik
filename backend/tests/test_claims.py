@@ -54,6 +54,7 @@ from tik.importers.base import (
     SecurityRef,
 )
 from tik.ingest import claims
+from tik.ingest.account_match import match_holdings
 from tik.ingest.merge_securities import MergeConflictError, merge_security
 from tik.ingest.rebuild import RebuildFailed, rebuild
 from tik.ingest.staging import ImportError_, ImportService, Preview, PreviewChangedError
@@ -1353,6 +1354,126 @@ def test_a_symbol_after_a_merge_without_one_is_filled_in(desk: Desk) -> None:
     assert merged_facts(desk, BOTH)[1].symbol is None  # not the ISIN
     desk.load(desk.first, replace(BOTH, symbol="FND"), day=LAST, account="66")
     assert desk.number().symbol == "FND"
+
+
+REAL = replace(BOTH, symbol="FND")
+BY_ISIN_REAL = replace(BY_ISIN, symbol="FND")
+
+
+def isin_for_a_symbol(desk: Desk, *others: Portfolio, numbered: bool = True) -> Security:
+    """The first portfolio's security, stored by its ISIN without a symbol, so with the ISIN in
+    the symbol's place, and with its TASE number since (`numbered`); then the others' too."""
+    desk.load(desk.first, BY_ISIN)
+    if numbered:
+        desk.load(desk.first, BOTH, day=JULY)
+    for other in others:
+        desk.load(other, BY_ISIN)
+    [fund] = desk.session.scalars(select(Security))
+    assert (fund.isin, fund.symbol) == (ISIN, ISIN) and (fund.tase_number is not None) == numbered
+    return fund
+
+
+def found_by_its_isin(desk: Desk, fund: Security) -> None:
+    """A new report that names the security by its ISIN alone is on it, and asks nothing."""
+    other = third(desk)
+    assert codes(desk.load(other, BY_ISIN, trades=True)) == []
+    assert codes(desk.load(other, BY_ISIN)) == []
+    assert desk.held(other) == {fund.id} and len(desk.facts()) == 1
+
+
+@pytest.mark.parametrize("numbered", [True, False])
+@pytest.mark.parametrize("says", [REAL, BY_ISIN_REAL])
+def test_the_only_holders_symbol_replaces_an_isin_in_its_place(
+    desk: Desk, says: SecurityRef, numbered: bool
+) -> None:
+    fund = isin_for_a_symbol(desk, numbered=numbered)
+    assert codes(desk.load(desk.first, says, day=LAST)) == [] and desk.open() == []
+    assert (fund.isin, fund.symbol) == (ISIN, "FND")
+    # The next report's symbol doesn't replace a real one.
+    desk.load(desk.first, replace(says, symbol="FNDX"), day=LAST)
+    assert fund.symbol == "FND" and desk.open() == []
+    found_by_its_isin(desk, fund)
+    rebuild(desk.session, desk.settings)
+    assert fund.symbol == "FND" and len(desk.facts()) == 1
+
+
+def test_a_symbol_for_an_isin_in_its_place_waits_while_others_hold_the_security(
+    desk: Desk,
+) -> None:
+    fund = isin_for_a_symbol(desk, desk.second)
+    before = desk.facts()
+    preview = desk.load(desk.first, REAL, day=LAST)
+    assert codes(preview) == ["security_checked"] and desk.facts() == before
+    assert desk.open() == desk.open(desk.first) == [(ClaimField.SYMBOL, "FND")]
+    # The question says that no symbol is stored, not that the ISIN is one.
+    assert claims.stored_value(fund, ClaimField.SYMBOL) is None
+    claim_id = desk.answer()
+    assert fund.symbol == "FND" and desk.open() == []
+    claims.undo(desk.session, claim_id)
+    desk.session.commit()
+    assert desk.facts() == before and desk.open() == [(ClaimField.SYMBOL, "FND")]
+    desk.answer(accept=False)
+    desk.load(desk.first, REAL, day=date(2025, 9, 30))
+    assert desk.facts() == before and desk.open() == []
+    claims.undo(desk.session, claim_id)
+    desk.answer()
+    found_by_its_isin(desk, fund)
+
+
+def test_an_admins_symbol_for_an_isin_in_its_place_is_said_to_change_for_everyone(
+    desk: Desk,
+) -> None:
+    fund = isin_for_a_symbol(desk, desk.second)
+    preview = desk.load(desk.first, REAL, day=LAST, admin=True)
+    [note] = preview.warnings
+    assert note.code == "security_changes_for_all" and preview.replaces_rows
+    assert (note.params["field"], note.params["value"]) == ("symbol", "FND")
+    assert fund.symbol == "FND" and desk.open() == []
+    found_by_its_isin(desk, fund)
+
+
+@pytest.mark.parametrize("admin", [True, False])
+def test_an_isin_that_a_report_gives_as_the_symbol_isnt_one(desk: Desk, admin: bool) -> None:
+    isin_for_a_symbol(desk, desk.second)
+    before = desk.facts()
+    for day, says in ((LAST, BOTH), (date(2025, 9, 30), BY_NUMBER)):
+        preview = desk.load(desk.first, replace(says, symbol=ISIN), day=day, admin=admin)
+        assert codes(preview) == []
+    assert desk.facts() == before and desk.open() == []
+
+
+def test_an_isin_asked_about_as_the_symbol_is_settled_once_it_is_known(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(BY_NUMBER, symbol=ISIN))
+    assert desk.open() == [(ClaimField.SYMBOL, ISIN)]  # (nothing says it is an ISIN)
+    desk.load(desk.first, BOTH, day=JULY, admin=True)
+    assert desk.number().isin == ISIN and desk.open() == []
+
+
+@pytest.mark.parametrize("real", ["FND", None])
+def test_a_merge_into_a_listing_with_the_isin_for_a_symbol_takes_the_real_one(
+    desk: Desk, real: str | None
+) -> None:
+    """The listing of its own (no ISIN, so stored with it as the symbol) is the one that stays."""
+    desk.load(desk.first, replace(BY_ISIN, currency="USD", symbol=real))
+    desk.load(desk.second, BY_ISIN)
+    own = desk.session.scalars(select(Security).where(Security.isin.is_(None))).one()
+    assert own.symbol == ISIN
+    [duplicate] = desk.session.scalars(select(Security).where(Security.isin == ISIN))
+    merge_security(desk.session, duplicate, own)
+    own.isin = ISIN
+    desk.session.commit()
+    assert own.symbol == (real or ISIN) and claims.stored_value(own, ClaimField.SYMBOL) == real
+
+
+def test_an_account_is_still_matched_by_the_isin_once_the_symbol_is_known(desk: Desk) -> None:
+    isin_for_a_symbol(desk, numbered=False)
+    desk.load(desk.first, BY_ISIN_REAL, day=LAST)
+    [account] = desk.session.scalars(select(Account))
+    for quantities in (None, {ISIN: D(10)}):
+        [match] = match_holdings(desk.session, desk.first.id, Institution.OTSAR, {ISIN}, quantities)
+        assert match.account_id == account.id and match.confident
+        assert match.method == ("quantities" if quantities else "securities")
 
 
 def test_a_bonds_new_holder_is_checked_at_the_commit(desk: Desk) -> None:

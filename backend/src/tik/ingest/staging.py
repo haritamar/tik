@@ -81,6 +81,7 @@ from tik.ingest.merge_securities import (
     merge_security,
     merged_currency,
     merged_symbol,
+    real_symbol,
     same_listing,
     same_prices,
 )
@@ -1494,7 +1495,7 @@ class ImportService:
         """The facts of a stored security this reference would fill or replace. A currency that
         contradicts the one a report stated for the security merged into it names that one. One
         the report only assumes doesn't replace the one the merge fills in, nor does any symbol
-        (an ISIN in its place isn't one)."""
+        (an ISIN in its place isn't one, stored or in the report)."""
         out = []
         if ref.isin and security.isin is None:
             other = self.session.scalar(select(Security).where(Security.isin == ref.isin))
@@ -1502,8 +1503,8 @@ class ImportService:
             if other is None or can_merge(other, security):
                 out.append(Proposal(ClaimField.ISIN, ref.isin, other))
         merged = self._merging(security, out)
-        symbol = security.symbol if merged is None else merged_symbol(merged, security)
-        if ref.symbol and symbol is None:
+        symbol = real_symbol(security) if merged is None else merged_symbol(merged, security)
+        if ref.symbol and symbol is None and ref.symbol not in (ref.isin, security.isin):
             out.append(Proposal(ClaimField.SYMBOL, ref.symbol, merged=merged))
         unknown = security.currency is None and (
             ref.currency_stated or merged is None or merged.currency is None
