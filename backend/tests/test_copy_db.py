@@ -1133,6 +1133,35 @@ def test_a_file_that_a_failing_build_deletes_before_the_commit_is_copied_again(
 
 
 @postgres
+def test_a_file_that_a_failing_build_deletes_after_the_copy_is_put_back(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The build looked for rows that need the file before the copy, and deletes it after."""
+    settings = get_settings()
+    migrate(settings)
+    path = sorted(source.raw.iterdir())[0]
+    raw_bucket.put(f"raw/{path.name}", path.read_bytes())
+    delete_file = BucketRawStore.delete
+    reports: list[copy_db.CopyReport] = []
+
+    def deleting(store: BucketRawStore, key: str) -> None:
+        monkeypatch.setattr(BucketRawStore, "delete", delete_file)
+        reports.append(
+            run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+        )
+        delete_file(store, key)
+        assert f"raw/{key}" not in raw_bucket.objects
+
+    monkeypatch.setattr(BucketRawStore, "delete", deleting)
+    db = open_database(settings)
+    with db.sessions() as session:
+        delete_portfolio(session, settings, 12345, [path.name])
+    db.close()
+    assert [(r.raw.skipped, r.raw_restored, r.raw_lost) for r in reports] == [(1, 0, 0)]
+    assert raw_bucket.objects[f"raw/{path.name}"].data == path.read_bytes()
+
+
+@postgres
 @pytest.mark.parametrize("failing", ["has", "source", "changed", "put"])
 def test_a_file_that_cannot_be_copied_again_is_counted_and_fails_the_command(
     source: Source,
