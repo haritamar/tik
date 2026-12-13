@@ -23,6 +23,7 @@ import {
   useStagedPreviews,
   useUpload,
 } from "./dataApi";
+import { type FailureDetails, FileFailure } from "./FileFailure";
 import { ImportCard } from "./ImportCard";
 import { failureDetail, PriceFileCard, priceFilesOf } from "./PriceFile";
 import { TrackFileCard, trackFilesOf } from "./TrackFile";
@@ -40,6 +41,7 @@ interface Failure {
   file: string;
   code: string;
   detail?: string | undefined;
+  details?: FailureDetails | undefined;
   // Hosted, a file tik couldn't read is held for a limited time and the user may decline.
   keep?: { errorId: number; days: number } | undefined;
 }
@@ -91,10 +93,11 @@ function FailedFile({ imp }: { imp: Import }) {
         {imp.file_name}
       </bdi>
       {": "}
-      {t(`data.upload.${error?.code ?? "internal_error"}`, {
-        defaultValue: t("data.upload.internal_error"),
-      })}
-      {detail ? <bdi dir="ltr"> ({detail})</bdi> : null}
+      <FileFailure
+        code={error?.code ?? "internal_error"}
+        detail={detail}
+        details={error?.details}
+      />
       {keep ? <KeepFile errorId={keep.errorId} days={keep.days} /> : null}
       <Box mt={6}>
         <ActionButton
@@ -191,6 +194,7 @@ export function AddReports() {
                     file: r.file_name,
                     code: r.error.code,
                     detail: failureDetail(r, t),
+                    details: r.error.details,
                     keep: keepOf(r.error.details),
                   },
                 ]
@@ -293,8 +297,7 @@ export function AddReports() {
               {f.file}
             </bdi>
             {": "}
-            {t(`data.upload.${f.code}`, { defaultValue: t("data.upload.internal_error") })}
-            {f.detail ? <bdi dir="ltr"> ({f.detail})</bdi> : null}
+            <FileFailure code={f.code} detail={f.detail} details={f.details} />
             {f.keep ? <KeepFile errorId={f.keep.errorId} days={f.keep.days} /> : null}
           </Note>
         ))}

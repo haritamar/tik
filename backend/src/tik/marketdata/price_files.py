@@ -19,8 +19,10 @@ from tik.marketdata.maya import record_price_file
 
 def backfill_price_files(session: Session, settings: Settings) -> int:
     """For each raw Maya file whose every day is stored as a MAYA_FILE price with an equal close,
-    record it with an unknown portfolio. Partly matching files are skipped, never guessed, and a
-    foreign security's number is never matched (`maya.is_fund`).
+    record it with an unknown portfolio. Partly matching files are skipped, never guessed. A foreign
+    security's number is matched only when tik assumed its currency (`maya.assumed_foreign`): a
+    refresh keeps its Maya prices until the currency is stated, so a rebuild must be able to store
+    them again. With a stated foreign currency the number is never matched (`maya.is_fund`).
     Idempotent; returns the rows added."""
     store = raw_store(settings)
     known = set(session.scalars(select(PriceFile.sha256)))
@@ -38,32 +40,37 @@ def backfill_price_files(session: Session, settings: Settings) -> int:
             parsed = maya.parse(data)
         except maya.MayaError:
             continue
-        candidates = [
-            s
-            for s in session.scalars(select(Security).where(Security.tase_number.is_not(None)))
-            if maya.is_fund(s, parsed.fund_number)
+        numbered = session.scalars(select(Security).where(Security.tase_number.is_not(None)))
+        matching = [
+            s.id
+            for s in numbered.all()
+            if (maya.is_fund(s, parsed.fund_number) or maya.assumed_foreign(s, parsed.fund_number))
+            and _all_stored(session, s.id, parsed)
         ]
-        if len(candidates) != 1:
-            continue
-        stored = {
-            p.date: p.close
-            for p in session.scalars(
-                select(Price).where(
-                    Price.security_id == candidates[0].id, Price.source == PriceSource.MAYA_FILE
-                )
-            )
-        }
-        if any(stored.get(day) != close for day, close in parsed.prices.items()):
-            continue
-        added += record_price_file(session, sha256_hex(data), None, candidates[0].id)
+        if len(matching) == 1:
+            added += record_price_file(session, sha256_hex(data), None, matching[0])
     return added
+
+
+def _all_stored(session: Session, security_id: int, parsed: maya.MayaFile) -> bool:
+    """Whether every day of the file is stored as the security's MAYA_FILE price, the same."""
+    stored = {
+        p.date: p.close
+        for p in session.scalars(
+            select(Price).where(
+                Price.security_id == security_id, Price.source == PriceSource.MAYA_FILE
+            )
+        )
+    }
+    return all(stored.get(day) == close for day, close in parsed.prices.items())
 
 
 def backfill_fund_fees(session: Session, settings: Settings) -> int:
     """Store the fee history of every Maya file recorded in `price_files` (oldest record first).
     A file that can't be read, whose security is gone or isn't its fund (`maya.is_fund`), or whose
-    fees disagree with the stored history is skipped, not fatal. Idempotent; returns the rows
-    changed."""
+    fees disagree with the stored history is skipped, not fatal. So is one whose security only may
+    be the fund, its currency assumed: only a rebuild, which reads the whole file again, adds
+    those fees. Idempotent; returns the rows changed."""
     from tik.marketdata.fund_fees import store_fee_history
 
     store = raw_store(settings)

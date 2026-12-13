@@ -11,6 +11,7 @@ import {
   usePortfolioScope,
   usePriceGaps,
 } from "./dataApi";
+import { type FailureDetails, FileFailure } from "./FileFailure";
 import { failureDetail, PriceFileCard, priceFilesOf, PriceUploadButton } from "./PriceFile";
 import { Note } from "./ui";
 
@@ -30,6 +31,7 @@ interface Failure {
   file: string;
   code: string;
   detail?: string | undefined;
+  details?: FailureDetails | undefined;
 }
 
 /** What an upload from one suggestion brought back. `seq` changes with each upload. */
@@ -157,8 +159,7 @@ function Results({
               {f.file}
             </bdi>
             {": "}
-            {t(`data.upload.${f.code}`, { defaultValue: t("data.upload.internal_error") })}
-            {f.detail ? <bdi dir="ltr"> ({f.detail})</bdi> : null}
+            <FileFailure code={f.code} detail={f.detail} details={f.details} />
           </Note>
         ))}
         {group.files.map((file) => (
@@ -189,7 +190,16 @@ export function PriceSuggestionsSection() {
 
   const onResults = (id: number, name: string, results: StagedFile[]) => {
     const failures = results.flatMap((r) =>
-      r.error ? [{ file: r.file_name, code: r.error.code, detail: failureDetail(r, t) }] : [],
+      r.error
+        ? [
+            {
+              file: r.file_name,
+              code: r.error.code,
+              detail: failureDetail(r, t),
+              details: r.error.details,
+            },
+          ]
+        : [],
     );
     const next = seq + 1;
     setSeq(next);

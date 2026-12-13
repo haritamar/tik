@@ -28,6 +28,7 @@ class FileCode(StrEnum):
     UPLOAD_NOT_FOUND = "upload_not_found"
     UPLOADS_DIRECT = "uploads_direct"
     MAYA_UNKNOWN_FUND = "maya_unknown_fund"
+    MAYA_ASSUMED_CURRENCY = "maya_assumed_currency"
     MAYA_INVALID = "maya_invalid"
     TRACK_INVALID = "track_invalid"
     POLICY_QUARTERLY_NOT_READ = "policy_quarterly_not_read"

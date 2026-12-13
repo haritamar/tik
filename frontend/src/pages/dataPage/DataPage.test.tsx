@@ -3922,7 +3922,57 @@ describe("a fund's price history from Maya", () => {
     expect(await screen.findByText(s.errors.price_file_refused)).toBeInTheDocument();
   });
 
+  const ASSUMED = {
+    reason: "assumed_currency",
+    security_id: 4,
+    name: "Money fund",
+    currency: "USD",
+  };
+  const assumedUpload = (): [number, unknown] => [
+    201,
+    [
+      {
+        file_name: "prices.csv",
+        kind: "prices",
+        staged: null,
+        prices: null,
+        error: { code: "maya_assumed_currency", message: "x", details: ASSUMED },
+      },
+    ],
+  ];
+
+  it.each(["reports", "suggestion"])(
+    "links the security whose currency tik only assumed (%s upload)",
+    async (where) => {
+      state.priceGaps = [gap()];
+      state.writes["POST /api/imports"] = assumedUpload;
+      renderPage();
+      const input = await screen.findByLabelText(
+        where === "reports" ? s.add.pick : "Add the price history of Money fund",
+      );
+      fireEvent.change(input, { target: { files: [new File(["x"], "prices.csv")] } });
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(
+        "prices.csv: Money fund has this fund's number, but tik assumed it is traded in USD, which may be wrong. If it is this fund, open its details, change its currency to ILS (shekels) and add the file again.",
+      );
+      fireEvent.click(within(alert).getByRole("button", { name: "Money fund" }));
+      expect(await screen.findByRole("dialog", { name: "Money fund" })).toBeInTheDocument();
+    },
+  );
+
+  it("sends someone who isn't an admin to the administrator for an assumed currency", async () => {
+    state.writes["GET /api/me"] = () => [200, NOT_ADMIN];
+    state.writes["POST /api/imports"] = assumedUpload;
+    renderPage();
+    const input = await screen.findByLabelText(s.add.pick);
+    fireEvent.change(input, { target: { files: [new File(["x"], "prices.csv")] } });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "ask the administrator to change its currency to ILS (shekels), and then add the file again.",
+    );
+  });
+
   it.each([
+    [ASSUMED, "Money fund has this fund's number, but tik assumed it is traded in USD"],
     [
       {
         reason: "mismatch",

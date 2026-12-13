@@ -19,6 +19,7 @@ from tik.config import get_settings
 from tik.db.enums import (
     AccountKind,
     CashModel,
+    CurrencySource,
     ImportStatus,
     Institution,
     PriceSource,
@@ -26,7 +27,7 @@ from tik.db.enums import (
     SecurityKind,
     TransactionType,
 )
-from tik.db.models import Account, HoldingsSnapshot, Import, Price, PriceFile, Security
+from tik.db.models import Account, ErrorLog, HoldingsSnapshot, Import, Price, PriceFile, Security
 from tik.db.session import sqlite_path
 from tik.ingest.raw_store import sha256_hex
 from tik.marketdata import maya
@@ -270,6 +271,40 @@ def test_a_fund_only_another_portfolio_holds_is_unknown_and_private(client: Test
         session.commit()
     seen = upload(client, ok, portfolio=1)["prices"]  # Noa's file, now stored: nothing disagrees
     assert (seen["mismatches"], seen["already_stored"]) == (0, 9)
+
+
+def test_an_assumed_currency_is_named_and_correcting_it_lets_the_file_in(
+    client: TestClient,
+) -> None:
+    sec_id = add_fund(client)
+    key = upload(client)["prices"]["key"]
+
+    def in_dollars(source: CurrencySource | None) -> None:
+        with database(client).sessions() as session:
+            sec = session.get_one(Security, sec_id)
+            sec.currency, sec.currency_source = "USD", source
+            session.commit()
+
+    in_dollars(CurrencySource.REPORT)
+    assert upload(client)["error"]["code"] == "maya_unknown_fund"
+    in_dollars(None)
+    details = {"reason": "assumed_currency", "security_id": sec_id, "name": "Maya fund",
+               "currency": "USD"}  # fmt: skip
+    found = upload(client)["error"]
+    assert (found["code"], found["details"]) == ("maya_assumed_currency", details)
+    refused = client.post(f"/api/imports/prices/{key}/commit")  # assumed since the preview
+    error(refused, 409, "price_file_refused")
+    assert refused.json()["details"] == details
+    with database(client).sessions() as session:  # something to correct, not a failure
+        assert session.scalars(select(ErrorLog)).all() == []
+    # Another portfolio isn't told of it.
+    client.post("/api/portfolios", json={"name": "Noa"})
+    assert upload(client, portfolio=2)["error"]["code"] == "maya_unknown_fund"
+    fixed = client.patch(
+        f"/api/securities/{sec_id}", json={"currency": "ILS"}, headers={"X-Tik-Portfolio": "1"}
+    )
+    assert fixed.status_code == 200, fixed.text
+    assert upload(client, portfolio=1)["prices"]["security_id"] == sec_id
 
 
 def test_the_preview_is_the_same_whatever_an_earlier_holder_stored(client: TestClient) -> None:

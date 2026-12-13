@@ -16,6 +16,7 @@ from tik.config import Settings
 from tik.db.enums import (
     AccountKind,
     CashModel,
+    CurrencySource,
     ImportStatus,
     Institution,
     PriceSource,
@@ -26,7 +27,7 @@ from tik.db.enums import (
 from tik.db.models import Account, HoldingsSnapshot, Import, Portfolio, Price, Security
 from tik.ingest.raw_store import LocalRawStore, sha256_hex
 from tik.marketdata import maya
-from tik.marketdata.maya import MayaError, UnknownFund
+from tik.marketdata.maya import AssumedCurrency, MayaError, UnknownFund
 from tik.marketdata.prices import load_table
 from tik.reconcile.price_gaps import price_gaps
 
@@ -146,20 +147,47 @@ def test_an_unknown_fund_and_a_foreign_security_with_its_number(
     with pytest.raises(UnknownFund, match="no security with number 7654321") as unknown:
         maya.preview(session, FILE, oid(session))
     # A dollar security's number is its broker's own: equal to the fund's, it isn't the fund.
-    dollars = security(tase_number="0" + ms.MAYA_FUND, currency="USD", name="Dollar fund")
+    dollars = security(tase_number="0" + ms.MAYA_FUND, currency="USD", name="Dollar fund",
+                       currency_source=CurrencySource.REPORT)  # fmt: skip
     session.add(dollars)
     session.flush()
     holding(session, dollars, date(2024, 1, 1), None)
-    with pytest.raises(UnknownFund) as foreign:
-        maya.preview(session, FILE, oid(session))
-    assert str(foreign.value) == str(unknown.value)
-    assert (foreign.value.reason, foreign.value.params) == ("unknown_fund", {})
+    for source in (CurrencySource.REPORT, CurrencySource.MANUAL):
+        dollars.currency_source = source
+        with pytest.raises(UnknownFund) as foreign:
+            maya.preview(session, FILE, oid(session))
+        assert str(foreign.value) == str(unknown.value)
+        assert (foreign.value.reason, foreign.value.params) == ("unknown_fund", {})
     with pytest.raises(UnknownFund):
         maya.commit(session, settings, FILE, oid(session))
     assert maya_rows(session, dollars) == {}
     for currency in ("ILS", None):  # a leading zero in the DB still matches the number
         dollars.currency = currency
         assert maya.preview(session, FILE, oid(session)).security_id == dollars.id
+
+
+def test_a_held_security_whose_foreign_currency_was_assumed_is_named(
+    session: Session, settings: Settings
+) -> None:
+    sec = security(tase_number="0" + ms.MAYA_FUND, currency="USD", name="Assumed fund")
+    session.add(sec)
+    session.flush()
+    with pytest.raises(UnknownFund):  # not the portfolio's: not named
+        maya.preview(session, FILE, oid(session))
+    holding(session, sec, date(2024, 1, 1), None)
+    with pytest.raises(AssumedCurrency, match=r"Assumed fund has number 7654321.* in USD") as e:
+        maya.preview(session, FILE, oid(session))
+    assert (e.value.reason, e.value.params) == (
+        "assumed_currency",
+        {"security_id": sec.id, "name": "Assumed fund", "currency": "USD"},
+    )
+    with pytest.raises(AssumedCurrency):
+        maya.commit(session, settings, FILE, oid(session))
+    assert maya_rows(session, sec) == {}
+    with pytest.raises(UnknownFund):  # another number
+        maya.find_security(session, "1234567", oid(session))
+    shekels = fund(session)  # the same number without the zero: the fund itself comes first
+    assert maya.preview(session, FILE, oid(session)).security_id == shekels.id
 
 
 def test_commit_stores_the_days_and_keeps_the_file(session: Session, settings: Settings) -> None:
@@ -498,10 +526,19 @@ def test_cli_asks_then_stores_without_an_portfolio(
 def test_cli_refuses_what_it_cant_use(
     tmp_path: Path, settings: Settings, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    from tik.db.session import open_database
+
     sec_id = with_fund(settings)
     broken = FILE.replace(b"14.03.2024", b"99.03.2024")
     assert main(["import", str(write(tmp_path, broken)), "--portfolio", "Portfolio", "--yes"]) == 1
     assert "skipped: line" in capsys.readouterr().out
+    db = open_database(settings)
+    with db.sessions() as session:
+        session.get_one(Security, sec_id).currency = "USD"  # assumed: no source
+        session.commit()
+    db.close()
+    assert main(["import", str(write(tmp_path)), "--portfolio", "Portfolio", "--yes"]) == 1
+    assert "tik assumed it is traded in USD" in capsys.readouterr().out
     assert count(settings, sec_id) == 0
 
 
