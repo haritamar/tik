@@ -2849,6 +2849,24 @@ def test_a_rebuild_leaves_rows_taken_for_renamed_where_they_were(
     rebuild_changes_nothing(desk)
 
 
+def test_a_followed_row_stays_in_a_rebuild_after_the_dollars_are_accepted_again(desk: Desk) -> None:
+    """Rows with the new symbol on the one with the ISIN don't mean that they replaced it."""
+    other, own, dollars = listing_beside_dollars(desk)
+    take_back(desk, dollars)
+    desk.load(other, RENAMED, day=JULY)
+    desk.load(other, SHEKELS, RENAMED, day=JULY, trades=True)
+    desk.load(desk.second, DOLLARS_BY_ISIN, day=JULY)
+    settle(desk, "USD")
+    for _ in range(2):
+        rebuild(desk.session, desk.settings)
+        [row] = desk.session.scalars(
+            select(HoldingsSnapshot)
+            .join(Account)
+            .where(Account.portfolio_id == other.id, HoldingsSnapshot.as_of == JULY)
+        )
+        assert row.security_id == own
+
+
 ALONE = replace(SHEKELS, isin=None, key="FNDX", symbol="FNDX")
 
 

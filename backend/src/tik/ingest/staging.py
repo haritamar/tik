@@ -3012,7 +3012,7 @@ class ImportService:
             for imp in claims.imports_on(self.session, security.id, self.portfolio_id)
             if imp.id != self._importing
         ]
-        listing = self._by_symbol(ref, True)
+        listing = self._was_renamed(ref) or self._by_symbol(ref, True)
         if current and (listing is None or all(s != listing.id for s, _ in before)):
             # A rebuild reads a report again whose rows of this were replaced (it may have others
             # left): they go where those that replaced them were.
