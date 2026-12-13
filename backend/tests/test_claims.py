@@ -15,6 +15,7 @@ from threading import Barrier
 
 import pytest
 from sqlalchemy import delete, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from tik.analytics.market import Market
@@ -424,7 +425,224 @@ def test_a_holdings_report_with_one_security_in_two_currencies_still_blocks(desk
     """Two rows of one security on a day can't be saved, whatever an admin would answer."""
     desk.load(desk.first, BY_NUMBER, trades=True)
     service, imp_id = desk.stage(desk.first, BY_NUMBER, IN_DOLLARS, day=LAST)
-    assert [c.code for c in service.preview(imp_id).conflicts] == ["currency_conflict"]
+    conflicts = service.preview(imp_id).conflicts
+    assert [c.code for c in conflicts] == ["currency_conflict", "security_twice"]
+
+
+def nothing_stored(desk: Desk) -> None:
+    pass
+
+
+def number_stored(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+
+
+def isin_stored(desk: Desk) -> None:
+    desk.load(desk.first, BY_ISIN)
+
+
+def both_stored(desk: Desk) -> None:
+    desk.load(desk.first, BOTH)
+
+
+def two_stored(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER, account="1")
+    desk.load(desk.first, BY_ISIN, account="2")
+
+
+COIN = SecurityRef(key="BTC", symbol="BTC", currency="USD", price_unit=PriceUnit.CRYPTO)
+BEFORE = [nothing_stored, number_stored, isin_stored, both_stored, two_stored]
+
+
+@pytest.mark.parametrize("before", BEFORE)
+@pytest.mark.parametrize(
+    "rows",
+    [
+        (BY_NUMBER, BY_NUMBER),
+        (BY_NUMBER, replace(BY_NUMBER, currency=None, currency_stated=False)),
+        (BY_ISIN, BY_ISIN),
+        (BOTH, BY_ISIN),
+        (BY_ISIN, BOTH),
+        (COIN, COIN),
+    ],
+)
+def test_a_holdings_report_with_a_security_twice_is_refused_in_plain_words(
+    desk: Desk,
+    monkeypatch: pytest.MonkeyPatch,
+    before: Callable[[Desk], None],
+    rows: tuple[SecurityRef, ...],
+) -> None:
+    before(desk)
+    facts, held = desk.facts(), desk.held(desk.first)
+    other = replace(BY_NUMBER, key="2222222", name="Other fund")
+    service, imp_id = desk.stage(desk.first, rows[0], other, rows[1], day=LAST)
+    desk.session.commit()
+    [conflict] = service.preview(imp_id).conflicts
+    assert conflict.code == "security_twice"
+    assert conflict.params["security_name"] in ("Fund", "Fund abroad", "BTC")
+    with pytest.raises(ImportError_, match=r"can't commit yet: .* more than one row"):
+        service.commit(imp_id)
+    desk.session.rollback()
+    # What the preview doesn't foresee, saving refuses itself, never with a database error.
+    monkeypatch.setattr(service, "_twice_notes", lambda *args: [])
+    with pytest.raises(ImportError_, match=r"^(Fund|Fund abroad|BTC): .* more than one row"):
+        service.commit(imp_id)
+    desk.session.rollback()
+    assert (desk.facts(), desk.held(desk.first)) == (facts, held)
+
+
+def test_a_security_on_three_rows_is_named_once(desk: Desk) -> None:
+    service, imp_id = desk.stage(desk.first, BY_NUMBER, BY_NUMBER, BY_NUMBER)
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["security_twice"]
+
+
+ABROAD = replace(BY_ISIN, currency="USD", symbol="FND")
+
+
+@pytest.mark.parametrize("before", BEFORE)
+@pytest.mark.parametrize(
+    "rows",
+    [
+        (BY_ISIN, ABROAD),  # another listing
+        (ABROAD, BY_ISIN),
+        (BOTH, ABROAD),
+        (BOTH, replace(BOTH, key="2222222")),  # two TASE numbers, whatever ISIN they say
+    ],
+)
+def test_two_securities_of_one_isin_are_not_one_twice(
+    desk: Desk, before: Callable[[Desk], None], rows: tuple[SecurityRef, ...]
+) -> None:
+    before(desk)
+    assert desk.load(desk.first, *rows, day=LAST).conflicts == []
+    stored = desk.session.scalars(select(HoldingsSnapshot).where(HoldingsSnapshot.as_of == LAST))
+    assert len({h.security_id for h in stored}) == 2
+
+
+SWDA, EUNL, IWDA = (
+    replace(BY_ISIN, currency=currency, symbol=symbol, name=symbol)
+    for currency, symbol in (("USD", "SWDA"), ("EUR", "EUNL"), ("EUR", "IWDA"))
+)
+
+
+@pytest.mark.parametrize("dollars", ["same file", "stored", "others hold"])
+def test_listings_of_one_isin_in_one_currency_are_told_apart_by_their_symbols(
+    desk: Desk, dollars: str
+) -> None:
+    """Another listing has the ISIN, so each of these is its own security."""
+    if dollars != "same file":
+        desk.load(desk.first if dollars == "stored" else desk.second, SWDA)
+    rows = [SWDA, EUNL, IWDA] if dollars == "same file" else [EUNL, IWDA]
+    facts = desk.facts()
+    service, imp_id = desk.stage(desk.first, *rows, day=LAST)
+    assert service.preview(imp_id).conflicts == [] and desk.facts() == facts
+    service.commit(imp_id)
+    stored = desk.session.scalars(select(HoldingsSnapshot).where(HoldingsSnapshot.as_of == LAST))
+    assert len({h.security_id for h in stored}) == len(rows)
+    desk.session.commit()
+    rebuild(desk.session, desk.settings)
+
+
+@pytest.mark.parametrize("rows", [(EUNL, IWDA), (EUNL, IWDA, SWDA)])
+def test_listings_that_all_get_the_isin_are_one_twice(
+    desk: Desk, rows: tuple[SecurityRef, ...]
+) -> None:
+    """Nothing tells tik that the second one isn't the security that has the ISIN."""
+    service, imp_id = desk.stage(desk.first, *rows)
+    facts = desk.facts()
+    [conflict] = service.preview(imp_id).conflicts
+    # It isn't stored, so there is nothing to link to.
+    assert conflict.params == {"security_name": "EUNL"}
+    assert conflict.code == "security_twice" and desk.facts() == facts
+
+
+def test_a_replaced_currency_beside_the_accepted_one_is_one_twice(desk: Desk) -> None:
+    """A report in the currency an admin replaced still means the same security."""
+    desk.load(desk.first, BOTH)
+    desk.load(desk.second, replace(BOTH, currency="USD"))
+    desk.answer()
+    facts, asked = desk.facts(), desk.open()
+    service, imp_id = desk.stage(desk.first, SWDA, BY_ISIN, day=LAST)
+    [conflict] = service.preview(imp_id).conflicts
+    assert conflict.code == "security_twice"
+    assert conflict.params["security_id"] == desk.number().id
+    assert (desk.facts(), desk.open()) == (facts, asked)
+
+
+def with_trades(
+    desk: Desk, trades: list[SecurityRef], held: list[SecurityRef]
+) -> tuple[ImportService, int]:
+    """A report with both, as Interactive Brokers' is."""
+    service, imp_id = desk.stage(desk.first, *trades, trades=True)
+    data = f"report {next(desk.numbers) - 1}".encode()
+    read = desk.reports[data]
+
+    def both() -> ParseResult:
+        result = read()
+        result.as_of = DAY
+        result.holdings = [ParsedHolding(i, r, D(10), {}, price=D(100)) for i, r in enumerate(held)]
+        return result
+
+    desk.reports[data] = both
+    desk.session.get_one(Import, imp_id).as_of = DAY
+    desk.session.commit()
+    return service, imp_id
+
+
+def test_a_files_trades_are_tried_before_its_holdings(desk: Desk) -> None:
+    """The dollar trade takes the ISIN, so the two positions in euros are two listings."""
+    service, imp_id = with_trades(desk, [SWDA], [EUNL, IWDA])
+    assert service.preview(imp_id).conflicts == []
+    service.commit(imp_id)
+    assert len(desk.held(desk.first)) == 2
+
+
+def test_a_files_trades_dont_hide_a_security_twice(desk: Desk) -> None:
+    service, imp_id = with_trades(desk, [EUNL], [EUNL, IWDA])
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["security_twice"]
+
+
+@pytest.mark.parametrize(
+    "error", [ImportError_("no"), OperationalError("update", {}, Exception("deadlock"))]
+)
+def test_a_try_that_fails_for_another_reason_says_nothing(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    service, imp_id = desk.stage(desk.first, EUNL, IWDA)
+    facts = desk.facts()
+    holders = service.holders = {7: {1}}
+
+    def fail(*args: object) -> None:
+        service._held[7] = True
+        holders[7].add(2)
+        raise error
+
+    monkeypatch.setattr(service, "_write_snapshot", fail)
+    assert service.preview(imp_id).conflicts == [] and desk.facts() == facts
+    assert service.holders is holders and holders == {7: {1}} and 7 not in service._held
+
+
+def test_the_preview_leaves_nothing_of_what_it_tries(desk: Desk) -> None:
+    """Also where the rows would merge two stored securities."""
+    two_stored(desk)
+    service, imp_id = desk.stage(desk.first, BY_ISIN, BOTH, day=LAST)
+    desk.session.commit()
+    before = desk.facts()
+    held = desk.held(desk.first)
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["security_twice"]
+    assert (desk.facts(), desk.held(desk.first)) == (before, held)
+    desk.session.rollback()
+    assert (desk.facts(), desk.held(desk.first)) == (before, held)
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_a_number_and_an_isin_that_wait_for_an_admin_are_not_one_twice(
+    desk: Desk, flip: bool
+) -> None:
+    """Others hold the one with the ISIN: the number is its own security meanwhile."""
+    desk.load(desk.second, BY_ISIN)
+    rows = (BY_ISIN, BOTH) if flip else (BOTH, BY_ISIN)
+    assert desk.load(desk.first, *rows).conflicts == []
+    assert len(desk.held(desk.first)) == 2
 
 
 def test_the_currency_a_file_settles_doesnt_depend_on_which_rows_it_already_had(
@@ -1836,3 +2054,27 @@ def test_a_new_listing_waits_for_a_currency_that_is_being_accepted(desk: Desk) -
     assert desk.session.scalars(select(Transaction.security_id)).all() == [desk.number().id]
     desk.load(other, abroad)
     assert desk.held(other) == {desk.number().id} and troubles(desk, other) == []
+
+
+@pytest.mark.postgres_only
+def test_a_preview_beside_an_import_that_is_adding_its_security_doesnt_fail(desk: Desk) -> None:
+    """Postgres: the preview tries to store the ISIN another portfolio's import is storing."""
+    service, imp_id = desk.stage(desk.first, EUNL, IWDA)
+    _, theirs = desk.stage(desk.second, SWDA)
+    second = desk.second.id
+    desk.session.commit()
+    database = open_database(desk.settings)
+    try:
+        with database.sessions() as session, ThreadPoolExecutor(1) as pool:
+            ImportService(session, desk.settings, second).commit(theirs)  # written, not committed
+            waiting = pool.submit(service.preview, imp_id)
+            try:
+                with pytest.raises(FutureTimeout):
+                    waiting.result(timeout=1)
+            finally:
+                session.commit()
+            assert waiting.result(timeout=30).conflicts == []
+    finally:
+        database.close()
+    service.commit(imp_id)  # the other one has the ISIN, so they are two listings
+    assert len(desk.held(desk.first)) == 2

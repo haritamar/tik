@@ -23,6 +23,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from tik.access import demo_ids, lock_portfolio
@@ -130,6 +131,14 @@ class AlreadyWaitingError(ImportError_):
 
 class ReplacedError(ImportError_):
     """A refresh whose earlier import a newer one replaced while it was staged."""
+
+
+class SecurityTwiceError(ImportError_):
+    """A holdings report has two rows of one security."""
+
+    def __init__(self, name: str, security_id: int) -> None:
+        super().__init__(_twice_note(name, security_id))
+        self.name, self.security_id = name, security_id
 
 
 class PreviewChangedError(ImportError_):
@@ -1345,6 +1354,7 @@ class ImportService:
     def _snapshot_preview(self, preview: Preview, imp: Import, result: ParseResult) -> None:
         """What committing the report's holdings and cash on its date replaces. Holdings or cash
         equal to what is stored for that day replace nothing (the same report saved again)."""
+        preview.conflicts += self._twice_notes(imp, result, preview)
         held = self.session.scalars(
             select(HoldingsSnapshot).where(
                 HoldingsSnapshot.account_id == imp.account_id,
@@ -1700,6 +1710,72 @@ class ImportService:
                 preview.warnings.append(
                     self._for_all_note(security, "kind", SecurityKind.BOND.value)
                 )
+
+    def _twice_notes(self, imp: Import, result: ParseResult, preview: Preview) -> list[Note]:
+        """The securities the report's holdings have on more than one row (#163). A day holds one
+        row per security, and no layout is known to mean rows to add up, so the file can't be
+        saved. A TASE number on two rows is one security whatever else they say. Rows that share
+        another name may be one or several listings, and what saving makes of them depends on
+        what is stored and on the rows before them: so they are written, and taken back."""
+        rows = Counter(h.security.key for h in result.holdings if h.security.key.isdigit())
+        out = []
+        for ref in {h.security.key: h.security for h in result.holdings}.values():
+            if rows[ref.key] > 1:
+                security = self._find_security(ref)
+                name = security.name if security else ref.name or ref.key
+                out.append(_twice_note(name, security.id if security else None))
+        if out or not self._share_a_name([h.security for h in result.holdings]):
+            return out
+        d = preview.diff
+        written = [*d.changed, *d.refreshed, *d.unchanged] if d else []
+        held, backed = dict(self._held), dict(self._backed)
+        holders = {k: set(v) for k, v in (self.holders or {}).items()}
+        twice = None
+        trial = self.session.begin_nested()
+        try:  # as `_commit` does
+            self._lock_changed(imp)  # in its order, so two imports never wait for each other
+            claims.forget_import(self.session, imp.id)
+            self._settle_currencies(result, imp.id)
+            for new in [*(n for _, n in written), *(d.added if d else [])]:
+                self._security_id(new.item.security, imp.id)
+            self._write_snapshot(imp, result)
+        except SecurityTwiceError as e:
+            twice = e
+        except (ImportError_, DBAPIError):
+            # Something else stops it, or another import is adding the same security right now:
+            # not known here, and saving checks again.
+            pass
+        finally:
+            trial.rollback()
+            self.session.expire_all()  # also what the trial's bulk updates changed
+            self._held, self._backed = held, backed
+            if self.holders is not None:  # a rebuild's portfolios share it
+                self.holders.clear()
+                self.holders.update(holders)
+        if twice is None:
+            return []
+        # A security only the trial stored is gone: its id is nobody's, or soon another's.
+        stored = self.session.get(Security, twice.security_id)
+        return [_twice_note(twice.name, stored.id if stored else None)]
+
+    def _share_a_name(self, refs: list[SecurityRef]) -> bool:
+        """Whether two of them, not both by TASE number, could name one security: by the same
+        symbol or ISIN, or because the same one is stored."""
+        if all(ref.key.isdigit() for ref in refs):
+            return False
+        seen: set[tuple[str, object]] = set()
+        for ref in refs:
+            names: set[tuple[str, object]] = {
+                ("symbol", ref.symbol or ref.key),
+                ("isin", ref.isin or ref.key),
+            }
+            security = self._find_security(ref)
+            if security is not None:
+                names |= {("id", security.id), ("isin", security.isin or ref.key)}
+            if names & seen:
+                return True
+            seen |= names
+        return False
 
     def _fact_note(
         self, security: Security, ref: SecurityRef, p: Proposal, preview: Preview
@@ -2133,12 +2209,24 @@ class ImportService:
         )
         self._settle_currencies(result, imp.id)
         for h in result.holdings:
+            security_id = self._security_id(h.security, imp.id)
+            assert security_id is not None
+            # Asked of the database: a row written before may have moved here in a merge.
+            if self.session.scalar(
+                select(HoldingsSnapshot.id).where(
+                    HoldingsSnapshot.account_id == imp.account_id,
+                    HoldingsSnapshot.as_of == imp.as_of,
+                    HoldingsSnapshot.security_id == security_id,
+                )
+            ):
+                security = self.session.get_one(Security, security_id)
+                raise SecurityTwiceError(security.name, security_id)
             self.session.add(
                 HoldingsSnapshot(
                     account_id=imp.account_id,
                     import_id=imp.id,
                     as_of=imp.as_of,
-                    security_id=self._security_id(h.security, imp.id),
+                    security_id=security_id,
                     quantity=h.quantity,
                     price=h.price,
                     price_unit=h.security.price_unit,
@@ -2500,6 +2588,16 @@ class ImportService:
 # Where the row sat in its file and its raw form differ between exports of the same history, so
 # they don't make a row "refreshed" (commit still stores the latest file's versions of them).
 _PROVENANCE = {"file_row_index", "raw_json"}
+
+
+def _twice_note(name: str, security_id: int | None) -> Note:
+    return Note(
+        "security_twice",
+        f"{name}: this report has it on more than one row. tik keeps one row of a security for "
+        "a day and can't tell whether these add up, so the file can't be saved",
+        security_id=security_id,
+        security_name=name,
+    )
 
 
 def _running_balance(result: ParseResult) -> list[Step] | None:
