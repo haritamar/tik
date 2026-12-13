@@ -1,4 +1,4 @@
-import { Anchor, Group, Stack, Text, VisuallyHidden } from "@mantine/core";
+import { Anchor, Box, Group, Stack, Text, VisuallyHidden } from "@mantine/core";
 import { Trans, useTranslation } from "react-i18next";
 
 import { Approximate } from "../../analytics/Approximate";
@@ -26,19 +26,12 @@ import { Card, CardSkeleton, EmptyState, ErrorState } from "../common";
 import { PortfolioGate } from "../Page";
 import { scopeRows } from "../returns/shape";
 import { Breakdown, ClassDonut } from "./Breakdown";
+import { Dagger, HeldNotice } from "./HeldNotice";
 import { heldAccounts, marginLoans } from "./rows";
 import { StagedNotice } from "./StagedNotice";
 import { WealthCard } from "./WealthCard";
 
 const LINK_STYLE = { minHeight: 32, display: "inline-flex", alignItems: "center" } as const;
-
-function Dagger() {
-  return (
-    <sup aria-hidden="true" style={{ fontSize: 16, color: token("warn") }}>
-      †
-    </sup>
-  );
-}
 
 function NetWorthCard({
   summary,
@@ -57,10 +50,6 @@ function NetWorthCard({
     formatMoney(v, summary.currency, language, { signed });
   const year = total.this_year;
   const held = heldAccounts(summary);
-  // Known only before 1 January: the account has no gain or loss in this year's change.
-  const before = held.filter(
-    (l) => l.valued_to !== null && l.valued_to < `${summary.end.slice(0, 4)}-01-01`,
-  );
   const names = new Map(accounts.map((a) => [a.id, a.display_name]));
   return (
     <Card fb="net-worth" style={{ flex: "2 1 320px", gap: 6 }} aria-label={t("home.netWorth")}>
@@ -77,25 +66,47 @@ function NetWorthCard({
         accounts={accounts}
       />
       {year && (
-        <Text fz={15}>
-          {t("home.thisYear")}{" "}
-          <Isolated>
-            <b>{money(year.change, true)}</b>
-          </Isolated>{" "}
-          = {t("home.deposits")} <Isolated>{money(year.deposits)}</Isolated> + {t("home.gain")}{" "}
-          <Isolated>
-            <b style={{ color: year.gain.startsWith("-") ? token("loss") : token("gain") }}>
-              {money(year.gain, true)}
-            </b>
-          </Isolated>
-          {held.length > 0 && <Dagger />} <EstimatedMark exactFrom={year.exact_from} />
-        </Text>
-      )}
-      {year && held.length > 0 && (
-        <Text fz={13} c={token("warn")}>
-          {t("home.heldNote", { count: held.length })}
-          {before.length > 0 && ` · ${t("home.heldBeforeYear", { count: before.length })}`}
-        </Text>
+        <Box component="dl" m={0} mt={4} fz={15} data-fb="this-year">
+          <Group component="div" justify="space-between" gap={12} py={4} wrap="nowrap">
+            <Text component="dt" fz={15} c={token("muted")}>
+              {year.deposits.startsWith("-") ? t("home.yearWithdrew") : t("home.yearDeposited")}
+            </Text>
+            <Text component="dd" m={0} fz={15}>
+              <Isolated>{money(year.deposits)}</Isolated>
+            </Text>
+          </Group>
+          <Group
+            component="div"
+            justify="space-between"
+            gap={12}
+            pt={4}
+            pb={8}
+            wrap="nowrap"
+            style={{ borderBottom: `1px solid ${token("line")}` }}
+          >
+            <Text component="dt" fz={15} c={token("muted")}>
+              {year.gain.startsWith("-") ? t("home.yearLost") : t("home.yearGained")}
+            </Text>
+            <Text component="dd" m={0} fz={15} ta="end">
+              <Isolated>
+                <span style={{ color: year.gain.startsWith("-") ? token("loss") : token("gain") }}>
+                  {money(year.gain, true)}
+                </span>
+              </Isolated>
+              {held.length > 0 && <Dagger />} <EstimatedMark exactFrom={year.exact_from} />
+            </Text>
+          </Group>
+          <Group component="div" justify="space-between" gap={12} pt={8} wrap="nowrap">
+            <Text component="dt" fz={15} fw={700}>
+              {year.start.endsWith("-01-01")
+                ? t("home.yearChange")
+                : t("home.yearChangeSince", { date: formatDate(year.start) })}
+            </Text>
+            <Text component="dd" m={0} fz={15} fw={700}>
+              <Isolated>{money(year.change, true)}</Isolated>
+            </Text>
+          </Group>
+        </Box>
       )}
       {marginLoans(allocation).map((loan) => (
         <Anchor
@@ -202,11 +213,6 @@ function ReturnCard({
       <Anchor href="#/returns" fz={14} c={token("link")} fw={600} style={LINK_STYLE}>
         {t("home.moreReturns")}
       </Anchor>
-      {held > 0 && (
-        <Text fz={13} c={token("warn")}>
-          {t("home.heldNote", { count: held })}
-        </Text>
-      )}
     </Card>
   );
 }
@@ -320,6 +326,7 @@ function HomeContent() {
   }
   return (
     <Stack gap={20}>
+      <HeldNotice summary={data} accounts={accountList} />
       <Group gap={20} align="stretch" wrap="wrap">
         <NetWorthCard summary={data} allocation={allocation.data} accounts={accountList} />
         <ReturnCard summary={data} returns={returns.data} accounts={accountList} />
