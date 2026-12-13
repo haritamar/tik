@@ -1181,6 +1181,100 @@ def test_a_kind_the_admin_kept_stands_for_every_import(desk: Desk) -> None:
     assert desk.number().kind is SecurityKind.ETF
 
 
+def kept_out_of_the_duplicate(desk: Desk, field: ClaimField, value: str, shared: bool) -> None:
+    """The security known by its ISIN, about which the admin was asked and kept what is stored,
+    and the one with the number (no symbol, unknown currency); both the first portfolio's, the
+    duplicate also the second's if `shared`."""
+    desk.load(desk.first, BY_ISIN, account="88")
+    if shared:
+        desk.load(desk.second, BY_ISIN, account="99")
+    [duplicate] = desk.session.scalars(select(Security))
+    duplicate.symbol = None
+    latest = desk.session.scalars(select(Import.id).order_by(Import.id.desc())).first()
+    assert latest is not None
+    claims.record(desk.session, duplicate.id, field, value, latest, PriceUnit.MAJOR)
+    desk.session.commit()
+    desk.answer(accept=False)
+    desk.load(desk.first, replace(BY_NUMBER, currency=None, currency_stated=False))
+
+
+@pytest.mark.parametrize("asked", [False, True])
+@pytest.mark.parametrize("shared", [True, False])
+def test_a_kind_kept_out_of_the_duplicate_stands_in_the_import_that_merges_it(
+    desk: Desk, shared: bool, asked: bool
+) -> None:
+    """By an admin while another portfolio holds it, or by the only holder; also when the same
+    question about the other security is still open."""
+    kept_out_of_the_duplicate(desk, ClaimField.KIND, "bond", shared)
+    if asked:
+        calls_it_a_bond(desk, desk.number())
+        assert desk.open() == [(ClaimField.KIND, "bond")]
+    preview = desk.load(desk.first, replace(BOND, isin=ISIN), day=NEXT, admin=shared)
+    assert codes(preview) == (["securities_merge_for_all"] if shared else [])
+    for _ in range(2):
+        fund = desk.number()
+        assert (fund.isin, fund.kind) == (ISIN, SecurityKind.ETF) and desk.open() == []
+        rebuild(desk.session, desk.settings)
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_a_symbol_kept_out_of_the_duplicate_isnt_announced_by_the_import_that_merges_it(
+    desk: Desk, shared: bool
+) -> None:
+    kept_out_of_the_duplicate(desk, ClaimField.SYMBOL, "FND", shared)
+    if shared:  # so that a symbol taken would be a change for everyone
+        desk.load(desk.second, replace(BY_NUMBER, currency=None, currency_stated=False))
+    preview = desk.load(desk.first, replace(BOTH, symbol="FND"), day=NEXT, admin=shared)
+    said = [(w.code, w.params.get("field")) for w in preview.warnings]
+    # (the currency the report states is the one the duplicate has)
+    assert said == (
+        [("securities_merge_for_all", None), ("security_changes_for_all", "currency")]
+        if shared
+        else []
+    )
+    for _ in range(2):
+        fund = desk.number()
+        assert (fund.isin, fund.symbol) == (ISIN, None) and desk.open() == []
+        rebuild(desk.session, desk.settings)
+
+
+@pytest.mark.parametrize("source", [REPORT, MANUAL, None])
+@pytest.mark.parametrize("shared", [True, False])
+def test_a_bond_in_an_assumed_currency_is_one_at_the_import_as_after_a_rebuild(
+    desk: Desk, shared: bool, source: CurrencySource | None
+) -> None:
+    """The admin kept that currency out of the duplicate, whose own the merge fills in: the
+    assumed one says nothing against it, so the report is about this security."""
+    kept_out_of_the_duplicate(desk, ClaimField.CURRENCY, "USD", shared)
+    duplicate = desk.session.scalars(select(Security).where(Security.isin == ISIN)).one()
+    duplicate.currency_source = source
+    desk.session.commit()
+    says = replace(BOND, isin=ISIN, currency="USD", currency_stated=False)
+    preview = desk.load(desk.first, says, day=NEXT, admin=shared)
+    merges = ["securities_merge_for_all", "security_changes_for_all"]
+    assert codes(preview) == (merges if shared else [])
+    fund = desk.number()
+    assert (fund.kind, fund.currency, fund.currency_source) == (SecurityKind.BOND, "ILS", source)
+    fund.kind = SecurityKind.ETF  # as if not taken: what the rebuild makes of the same files
+    desk.session.commit()
+    if not shared:  # (a rebuild isn't an admin's import)
+        rebuild(desk.session, desk.settings)
+        assert desk.number().kind is SecurityKind.BOND
+
+
+def test_a_currency_accepted_for_the_duplicate_comes_with_the_merge(desk: Desk) -> None:
+    """Nothing is kept against the report that says the same, so its kind counts too."""
+    desk.load(desk.first, replace(BY_ISIN, currency=None, currency_stated=False), account="88")
+    desk.load(desk.second, BY_ISIN, account="99")
+    desk.answer()
+    desk.load(desk.first, replace(BY_NUMBER, currency=None, currency_stated=False))
+    preview = desk.load(desk.first, replace(BOND, isin=ISIN), day=NEXT, admin=True)
+    assert codes(preview) == ["securities_merge_for_all", "security_changes_for_all"]
+    assert preview.warnings[-1].params["field"] == "kind"
+    assert (desk.number().currency, desk.number().kind) == ("ILS", SecurityKind.BOND)
+    assert desk.open() == []
+
+
 def test_a_kind_settled_with_a_currency_can_be_changed_back_alone(desk: Desk) -> None:
     desk.load(desk.first, BY_NUMBER)
     desk.load(desk.second, replace(BY_NUMBER, currency="USD"))
