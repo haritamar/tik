@@ -19,6 +19,8 @@ from tik.db.models import LOCAL_USER_EMAIL, Membership, Portfolio, User
 
 from .test_routes import database, error
 
+pytestmark = pytest.mark.postgres  # access control
+
 CHANGES = {"POST", "PATCH", "PUT", "DELETE"}
 
 

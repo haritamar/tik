@@ -97,6 +97,7 @@ def stored_days(client: TestClient, sec_id: int) -> int:
             Price.security_id == sec_id, Price.source == PriceSource.MAYA_FILE)).all())  # fmt: skip
 
 
+@pytest.mark.postgres
 def test_upload_previews_and_commit_stores(client: TestClient) -> None:
     sec_id = add_fund(client)
     result = upload(client)
@@ -339,6 +340,7 @@ def test_an_unreadable_upload_is_an_error_not_a_crash(client: TestClient) -> Non
     assert result["error"]["details"] == {"reason": "unreadable"}
 
 
+@pytest.mark.postgres
 def test_saving_twice_at_once_stores_once(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

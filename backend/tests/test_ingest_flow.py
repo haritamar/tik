@@ -116,6 +116,7 @@ def count(session: Session, account_id: int) -> int:
 YEAR_2025 = (date(2025, 1, 1), date(2025, 12, 31))
 
 
+@pytest.mark.postgres
 def test_otsar_auto_creates_and_commits(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:
@@ -140,6 +141,7 @@ def rezip_xls_title() -> bytes:
     return ms.otsar_transactions_xls(ms.OTSAR_TXS[:3])
 
 
+@pytest.mark.postgres
 def test_idempotency(session: Session, settings: Settings, portfolio: Portfolio) -> None:
     svc = service(session, settings, portfolio)
     data = ms.excellence_transactions_xlsx(ms.EXC_TXS[:3])
@@ -157,6 +159,7 @@ def test_idempotency(session: Session, settings: Settings, portfolio: Portfolio)
     assert count(session, account.id) == 3
 
 
+@pytest.mark.postgres
 def test_overlap_no_duplicates(session: Session, settings: Settings, portfolio: Portfolio) -> None:
     svc = service(session, settings, portfolio)
     first = ms.SPARK_TXS[:4]  # Jan 2 .. Feb 28
@@ -172,6 +175,7 @@ def test_overlap_no_duplicates(session: Session, settings: Settings, portfolio: 
     assert count(session, account_id) == len(ms.SPARK_TXS)
 
 
+@pytest.mark.postgres
 def test_identical_rows_stay_two(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:
@@ -186,6 +190,7 @@ def test_identical_rows_stay_two(
     assert len(fps) == 2 and len(set(fps)) == 2
 
 
+@pytest.mark.postgres
 def test_removal_and_change_and_warning(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:
@@ -239,6 +244,7 @@ def test_account_matching(session: Session, settings: Settings, portfolio: Portf
     assert all(not m.confident for m in matches if m.account_id == a)
 
 
+@pytest.mark.postgres
 def test_holdings_replace_and_match(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:
@@ -453,6 +459,7 @@ def test_remapping_updates_instead_of_duplicating(
     ]
 
 
+@pytest.mark.postgres
 def test_two_confirmations_at_once_do_not_fail(
     session: Session, settings: Settings, portfolio: Portfolio, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -582,6 +589,7 @@ def test_unknown_actions_mapping_and_blockers(
     assert TransactionType.UNKNOWN not in set(staged)
 
 
+@pytest.mark.postgres
 def test_kraken_upsert(session: Session, settings: Settings, portfolio: Portfolio) -> None:
     svc = service(session, settings, portfolio)
     imp = svc.stage(ReportFile("k.zip", ms.kraken_zip()))
@@ -604,6 +612,7 @@ def test_kraken_upsert(session: Session, settings: Settings, portfolio: Portfoli
     assert list(amounts) == [D("149.5")]
 
 
+@pytest.mark.postgres
 def test_wrong_institution_portfolio_scope_and_discard(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:
@@ -881,6 +890,7 @@ def test_kraken_txids_in_another_account(
         svc.preview(imp2.id)
 
 
+@pytest.mark.postgres
 def test_overlapping_commits_of_one_kraken_ledger(
     session: Session, settings: Settings, portfolio: Portfolio, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -930,6 +940,7 @@ def test_overlapping_commits_of_one_kraken_ledger(
     assert txids and len(txids) == len(set(txids))
 
 
+@pytest.mark.postgres
 def test_an_import_committed_elsewhere_since_it_was_read_is_refused(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:
@@ -950,6 +961,7 @@ def test_an_import_committed_elsewhere_since_it_was_read_is_refused(
         svc.commit(imp.id)
 
 
+@pytest.mark.postgres
 def test_same_kraken_ledger_in_two_portfolios(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:
@@ -986,6 +998,7 @@ def test_same_kraken_ledger_in_two_portfolios(
     assert rows(mine.id) == before
 
 
+@pytest.mark.postgres
 def test_unchanged_rows_keep_their_ids(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:
@@ -1193,6 +1206,7 @@ def test_an_old_file_doesnt_undo_the_newer_one_that_replaced_it(
     assert count(session, account.id) == rows
 
 
+@pytest.mark.postgres
 def test_a_refresh_is_refused_if_a_newer_file_replaced_it_meanwhile(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:

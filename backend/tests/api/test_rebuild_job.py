@@ -69,6 +69,7 @@ def running_rebuild(client: TestClient) -> Iterator[int]:
     _running.discard(job_id)
 
 
+@pytest.mark.postgres
 def test_the_rebuild_runs_as_a_job_and_counts_what_it_did(
     client: TestClient,
     settings: Settings,  # noqa: F811
@@ -90,6 +91,7 @@ def test_the_rebuild_runs_as_a_job_and_counts_what_it_did(
     assert [j["id"] for j in listed.json()] == [job["id"]]
 
 
+@pytest.mark.postgres
 def test_a_second_start_while_one_runs_is_refused(client: TestClient, running_rebuild: int) -> None:
     error(client.post("/api/admin/rebuild", headers=HEADERS), 409, "job_running")
 
@@ -111,6 +113,7 @@ def test_a_running_refresh_also_blocks_it(client: TestClient) -> None:
         _running.discard(job_id)
 
 
+@pytest.mark.postgres
 def test_writes_that_would_race_it_are_refused(client: TestClient, running_rebuild: int) -> None:
     refused = [
         client.post("/api/imports", files=[("files", ("a.csv", b"x"))], headers=HEADERS),
@@ -305,6 +308,7 @@ def test_another_portfolios_missing_files_are_not_listed(
     assert theirs.json() == []
 
 
+@pytest.mark.postgres
 def test_a_commit_that_fails_is_the_rebuilds_normal_failure(
     client: TestClient,
     settings: Settings,  # noqa: F811

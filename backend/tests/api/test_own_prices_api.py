@@ -67,6 +67,7 @@ def test_one_user_owning_both_portfolios_still_sees_each_on_its_own_prices(
     assert last_value(client, b) == D(5000)
 
 
+@pytest.mark.postgres
 def test_another_users_trade_never_changes_this_users_valuation(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

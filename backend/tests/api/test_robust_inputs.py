@@ -21,7 +21,10 @@ from .test_fund_details import book_of
 from .test_routes import database, error
 from .uploads import settle_one
 
-pytestmark = pytest.mark.stored_figures  # checked against fresh figures on Postgres (old#541)
+pytestmark = [
+    pytest.mark.postgres,  # ids out of range, NUL characters, text limits
+    pytest.mark.stored_figures,  # checked against fresh figures on Postgres (old#541)
+]
 
 BIG = 3_000_000_000
 SYNTHETIC = Path(__file__).parents[1] / "synthetic"

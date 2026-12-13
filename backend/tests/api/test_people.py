@@ -30,6 +30,8 @@ from .test_auth import (  # noqa: F401 (fixtures)
 )
 from .test_routes import error
 
+pytestmark = pytest.mark.postgres  # access control
+
 ADMIN, MANAGER, NEW = "boss@example.com", EMAIL, "new@example.com"
 PEOPLE = "/api/people"
 APPROVE, REFUSE = f"{PEOPLE}/requests/approve", f"{PEOPLE}/requests/refuse"

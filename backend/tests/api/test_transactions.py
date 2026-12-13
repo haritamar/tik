@@ -18,6 +18,8 @@ from tik.db.models import FxRate, Portfolio, Transaction
 from ..analytics.helpers import Book
 from .test_routes import client, database, error
 
+pytestmark = pytest.mark.postgres  # the page's search and order
+
 __all__ = ["client"]  # the fixture, imported for pytest
 
 T = TransactionType

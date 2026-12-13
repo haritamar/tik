@@ -18,6 +18,8 @@ from tik.db.models import LOCAL_USER_EMAIL, Invitation, Membership, Portfolio, U
 from .test_access import as_user
 from .test_routes import database, error
 
+pytestmark = pytest.mark.postgres  # access control
+
 MINE = "/api/me/invitations"
 
 

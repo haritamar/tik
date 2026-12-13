@@ -30,6 +30,8 @@ from tik.marketdata.refresh import RefreshReport
 from .api.test_routes import database, error
 from .fake_storage import FakeBuckets
 
+pytestmark = pytest.mark.postgres  # a server's jobs
+
 START_AFTER_RESPONSE = import_queue._start_after_response  # conftest replaces it in each test
 
 

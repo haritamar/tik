@@ -173,6 +173,7 @@ def test_a_request_is_told_to_the_admins_devices(b: Browser, services: Services)
         assert claims["sub"] == URL  # the site, nobody's email
 
 
+@pytest.mark.postgres
 def test_one_person_waiting_is_told_once(b: Browser, services: Services) -> None:
     turn_on(b, Phone(FCM))
     b.enter(MANAGER)
@@ -344,6 +345,7 @@ def test_keys_of_the_wrong_shape_are_refused(b: Browser, bad: dict[str, str]) ->
     assert devices(b) == []
 
 
+@pytest.mark.postgres
 def test_turning_it_on_again_and_off(b: Browser) -> None:
     status = lambda: b.client.post(f"{DEVICE}/status", json={"address": FCM}).json()  # noqa: E731
     on, off = {"on": True, "kinds": ["approvals"]}, {"on": False, "kinds": []}
@@ -360,6 +362,7 @@ def test_turning_it_on_again_and_off(b: Browser) -> None:
     assert devices(b) == [] and status() == off
 
 
+@pytest.mark.postgres
 def test_a_browser_is_the_last_ones_who_turned_it_on(b: Browser) -> None:
     b.enter(MANAGER)
     with db(b.client).sessions() as s:

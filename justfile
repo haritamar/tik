@@ -32,7 +32,7 @@ test:
     python3 scripts/check_coverage.py backend/coverage.json
     cd frontend && npm run lint && npm run format:check && npm run typecheck && npm run test:coverage
 
-# Backend tests on a throwaway Postgres 18 in Docker (the worktree's own container, a free port): each test gets its own database
+# All backend tests on a throwaway Postgres 18 in Docker (the worktree's own container, a free port, data in memory): each test gets its own database. `-m postgres` runs only what CI does
 test-pg *args:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -40,7 +40,7 @@ test-pg *args:
     # Everything else goes by the container's id, so a run only ever ends its own. -v: its data volume too.
     name="tik-test-pg-$(pwd -P | cksum | cut -d' ' -f1)"
     docker rm -fv "$name" >/dev/null 2>&1 || true
-    id=$(docker create --name "$name" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=pg postgres:18 -c fsync=off -c max_connections=200)
+    id=$(docker create --name "$name" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql -e POSTGRES_PASSWORD=pg postgres:18 -c fsync=off -c max_connections=200)
     # A second signal (just forwards the one the terminal already sent) must not cut the removal short.
     trap 'trap "" HUP INT TERM; docker rm -fv "$id" >/dev/null' EXIT
     docker start "$id" >/dev/null

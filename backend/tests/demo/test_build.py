@@ -194,6 +194,7 @@ def visible(session: Session) -> list[tuple[int, bool]]:
     return [(p.id, p.is_demo) for p in [*(p for p, _ in own), *([demo] if demo else [])]]
 
 
+@pytest.mark.postgres
 def test_every_page_of_the_demo_has_data(
     db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -520,6 +521,7 @@ def test_a_first_build_that_stops_leaves_no_shared_prices(
     assert raw_store(settings).list() == []
 
 
+@pytest.mark.postgres
 def test_one_build_at_a_time(
     db: Database,
     settings: Settings,

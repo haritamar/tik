@@ -96,6 +96,7 @@ def run(client: TestClient, source: str = "ibkr", **headers: str) -> dict[str, A
     return out
 
 
+@pytest.mark.postgres
 def test_a_fetch_stages_the_report_and_commits_nothing(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -179,6 +180,7 @@ def test_a_fetch_that_cannot_run_says_why(
     assert client.post("/api/imports/fetch/other").status_code == 422
 
 
+@pytest.mark.postgres
 def test_one_fetch_per_source_at_a_time(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

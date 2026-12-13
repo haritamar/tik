@@ -71,6 +71,7 @@ def test_the_question_names_the_suggestion_and_the_candidates(
     assert client.get("/api/health/accounts").json()[0]["estimate"] is None
 
 
+@pytest.mark.postgres
 def test_answering_links_and_estimates_and_undoing_takes_it_back(
     client: TestClient, account_id: int
 ) -> None:

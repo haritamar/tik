@@ -88,6 +88,7 @@ def accounts(client: TestClient) -> tuple[Account, Account]:
     return build(client, "30/06/2025")
 
 
+@pytest.mark.postgres
 def test_summary(client: TestClient, accounts: tuple[Account, Account]) -> None:
     otsar, exc = accounts
     out = client.get("/api/analytics/summary", params=END).json()
@@ -120,6 +121,7 @@ def test_summary(client: TestClient, accounts: tuple[Account, Account]) -> None:
           "invalid_request")  # fmt: skip
 
 
+@pytest.mark.postgres
 def test_returns_costs_and_allocation(
     client: TestClient, accounts: tuple[Account, Account]
 ) -> None:
@@ -217,6 +219,7 @@ def test_stock_share_and_fund_fees(client: TestClient, accounts: tuple[Account, 
     assert after["to_date"]["pace"] is not None
 
 
+@pytest.mark.postgres
 def test_allocation_classes_regions_styles_managers_and_concentration(
     client: TestClient, accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -281,6 +284,7 @@ def held_security(client: TestClient) -> int:
     return next(h["security_id"] for h in held["holdings"] if h["security_id"] is not None)
 
 
+@pytest.mark.postgres
 def test_value_series(client: TestClient, accounts: tuple[Account, Account]) -> None:
     otsar, _ = accounts
     monthly = client.get("/api/analytics/value-series", params=END).json()
@@ -806,6 +810,7 @@ def test_scopes_views_and_dates(client: TestClient, accounts: tuple[Account, Acc
     assert one.json()["points"] and one.json()["points"] != whole.json()["points"]
 
 
+@pytest.mark.postgres
 def test_confirming_a_suggested_pair(
     client: TestClient, accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
 ) -> None:

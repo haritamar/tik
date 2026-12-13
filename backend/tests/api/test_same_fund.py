@@ -53,6 +53,7 @@ def answer(
     return client.post(URL, json=body, headers=headers)
 
 
+@pytest.mark.postgres
 def test_the_question_names_both_with_their_brokers_and_yes_joins_them(local: TestClient) -> None:
     fund = make(local)
     (q,) = local.get(URL).json()

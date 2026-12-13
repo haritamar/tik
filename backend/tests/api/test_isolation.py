@@ -42,6 +42,8 @@ from ..analytics.helpers import Book
 from .test_auth import EMAIL, FakeProvider, as_admin, client, db, fake, hosted  # noqa: F401
 from .test_routes import error
 
+pytestmark = pytest.mark.postgres  # access control
+
 BOSS = "boss@example.com"
 
 

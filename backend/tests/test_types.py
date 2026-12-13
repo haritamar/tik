@@ -10,6 +10,8 @@ from tik.db.enums import Locale
 from tik.db.models import Account, Portfolio
 from tik.db.types import Money, MoneyComparisonError, UTCDateTime
 
+pytestmark = pytest.mark.postgres  # money on NUMERIC
+
 SQLITE = sqlite.dialect()
 POSTGRES = postgresql.dialect()
 

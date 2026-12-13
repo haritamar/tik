@@ -94,6 +94,7 @@ def fetches(session: Session) -> list[tuple[str, str, FetchStatus, int]]:
     return [(f.source, f.key, f.status, f.rows_received) for f in rows]
 
 
+@pytest.mark.postgres
 def test_cpi_first_fetch_then_incremental(session: Session) -> None:
     src = Sources()
     report = refresh(session, date(2026, 10, 1), src.get, src.history)
@@ -130,6 +131,7 @@ def test_cpi_failure_stores_nothing(session: Session) -> None:
     assert fetches(session)[0][2] is FetchStatus.ERROR
 
 
+@pytest.mark.postgres
 def test_fx_from_the_bank_of_israel(session: Session) -> None:
     add_usd_transaction(session)
     src = Sources(boi(("2025-01-02", "3.65"), ("2025-01-03", "3.656")))
@@ -252,6 +254,7 @@ def test_fx_backfills_an_older_import(session: Session) -> None:
     assert rates == {date(2024, 6, 3): D("3.7"), date(2025, 1, 2): D("3.65")}
 
 
+@pytest.mark.postgres
 def test_a_concurrent_refresh_keeps_its_values(session: Session) -> None:
     from tik.marketdata.refresh import RefreshReport, _commit
 
@@ -270,6 +273,7 @@ def test_a_concurrent_refresh_keeps_its_values(session: Session) -> None:
     assert fetches(session) == [("boi", "USD", FetchStatus.ERROR, 0)]
 
 
+@pytest.mark.postgres
 def test_a_rate_collision_before_the_fallback_is_handled(
     settings: Settings, session: Session
 ) -> None:

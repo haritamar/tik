@@ -140,6 +140,7 @@ def test_returns_by_tag_through_the_api(client: TestClient) -> None:
         assert (row["period"] is None) == (row["kind"] == "cash") or out["problems"]
 
 
+@pytest.mark.postgres
 def test_a_concurrent_change_answers_conflict_and_other_portfolios_links_stay(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

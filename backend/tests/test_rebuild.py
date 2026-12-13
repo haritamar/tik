@@ -356,6 +356,7 @@ def built(settings: Settings) -> Settings:
     return settings
 
 
+@pytest.mark.postgres
 def test_rebuild_equals_the_original(built: Settings, capsys: pytest.CaptureFixture[str]) -> None:
     before, text = dump(built), reports(capsys)
     assert "derived" in " ".join(before["imports"]) and before["price_files"]
@@ -396,6 +397,7 @@ def test_a_second_rebuild_changes_nothing(built: Settings) -> None:
     assert dump(built) == first
 
 
+@pytest.mark.postgres
 def test_two_portfolios_with_the_same_transaction_ids(settings: Settings) -> None:
     """The same Kraken ledger in two portfolios replays into each one's own account (old#339)."""
 
@@ -592,6 +594,7 @@ def test_the_cli_refuses_when_another_machine_holds_the_lock(
     assert main(["rebuild", "--yes"]) == 1
 
 
+@pytest.mark.postgres
 def test_other_tables_keep_their_ids(built: Settings) -> None:
     """Accounts, securities and the imports' own ids don't change (imports keep their rows)."""
     db = open_database(built)
@@ -733,6 +736,7 @@ def test_overlapping_exports_committed_in_reverse_order_come_back_the_same(
     assert dump(settings) == before
 
 
+@pytest.mark.postgres
 def test_new_transaction_ids_never_reuse_an_old_one(built: Settings) -> None:
     db = open_database(built)
     with db.sessions() as s:
@@ -770,6 +774,7 @@ def test_a_maya_file_that_cannot_be_read_refuses(built: Settings) -> None:
         run(built)
 
 
+@pytest.mark.postgres
 def test_any_error_in_the_run_is_a_failed_rebuild_and_rolls_back(
     built: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -786,6 +791,7 @@ def test_any_error_in_the_run_is_a_failed_rebuild_and_rolls_back(
     assert dump(built) == before
 
 
+@pytest.mark.postgres
 def test_a_failing_final_commit_is_a_failed_rebuild_and_changes_nothing(
     built: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -125,13 +125,15 @@ jobs:
       - run: uv run alembic upgrade head
       - run: uv run alembic check
 
-  # A server runs tik on Postgres (old#140): the migrations and every backend test run there too, on a
-  # throwaway Postgres 18. Coverage is gated on the SQLite run in `backend`.
+  # A server runs tik on Postgres (old#140): the migrations run there too, and the backend tests
+  # marked `postgres`, those the database can matter to (#73), on a throwaway Postgres 18 that keeps
+  # its data in memory. `just test-pg` runs the whole suite there. Coverage is gated on the SQLite
+  # run in `backend`.
   postgres:
     needs: changes
     if: needs.changes.outputs.postgres == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     defaults: { run: { working-directory: backend } }
     env:
       PG_SERVER_URL: postgresql+psycopg://postgres:pg@127.0.0.1:5432/postgres
@@ -141,7 +143,8 @@ jobs:
       - run: uv sync --locked
       - name: Start Postgres 18
         run: |
-          docker run -d --name tik-pg -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=pg postgres:18 \
+          docker run -d --name tik-pg -p 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql \
+            -e POSTGRES_PASSWORD=pg postgres:18 \
             -c fsync=off -c max_connections=200
           for _ in $(seq 60); do docker exec tik-pg pg_isready -h 127.0.0.1 -U postgres && exit 0; sleep 1; done
           echo "Postgres did not start"; exit 1
@@ -154,10 +157,10 @@ jobs:
           uv run alembic check
           # The seed sync, in a scratch data directory (never the real one).
           TIK_DATA_DIR="$RUNNER_TEMP/tik-data" uv run tik migrate
-      - name: Backend tests on Postgres
+      - name: Backend tests marked `postgres`
         env:
           TIK_TEST_PG_URL: ${{ env.PG_SERVER_URL }}
-        run: uv run pytest -n auto --durations=30
+        run: uv run pytest -n auto -m postgres --durations=30
 
   frontend:
     needs: changes

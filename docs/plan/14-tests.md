@@ -7,6 +7,18 @@ Backend tests in pytest, frontend tests in Vitest, and a Playwright smoke test e
 
 **Per-test timeout (old#622).** `pytest-timeout` fails any backend test that runs over 300 seconds (`timeout` in `backend/pyproject.toml`), by name, instead of letting it hold a CI runner for hours. A test that must take longer marks itself `@pytest.mark.timeout(N)`: so far only `test_many_files_are_approved_together` (900 s; about a minute on Postgres, two on a loaded machine).
 
+**Tests on Postgres (#73).** Most tests check parsing, calculations and app logic, which don't depend on the database, and running all of them on Postgres takes several times as long as on SQLite. So the whole suite runs on SQLite, and CI's `postgres` job runs only the tests marked `@pytest.mark.postgres`, the same on pull requests and on `main`, in about two to three minutes (decided 13/12/2026: no separate full run on `main`). `just test-pg` still runs everything on Postgres, and `just test-pg -m postgres` what CI does. The marked tests cover:
+
+- migrations (`real_migrations` implies the mark) and everything that needs Postgres (`postgres_only` implies it too: among them the copy to a server, the app's database role, the data version's triggers, and the locks of demo builds and of imports that share a security);
+- money and the other column types, constraints and the seed sync;
+- locks and what happens side by side: imports, the import queue's worker, fetches, refreshes, notices, a name or a price file saved twice at once;
+- input limits: ids out of range, NUL characters, too-long text;
+- stored figures: one write of each kind, checked against a fresh computation;
+- access control: sign-in, members, invitations, people, the demo, portfolio scoping;
+- one pass through each main flow: upload and approve, a rebuild, a fetch, a refresh, the main pages (on the demo portfolio).
+
+A whole file is marked with `pytestmark`, or single tests where the rest of the file is slow or says nothing about the database. **Code that uses locks, raw SQL or a new column type gets a marked test, and so does a bug that only Postgres shows.** A slow test is worth marking only when it covers something no faster marked one does, or the job grows back.
+
 **`expected.yaml` schema, per file:**
 
 ```yaml

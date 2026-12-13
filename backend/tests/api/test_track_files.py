@@ -53,6 +53,7 @@ def months(client: TestClient) -> int:
         return session.scalar(select(func.count()).select_from(PensionTrackMonth)) or 0
 
 
+@pytest.mark.postgres
 def test_upload_preview_then_commit(client: TestClient) -> None:
     result = upload(client)
     assert result["kind"] == "tracks" and result["staged"] is None and result["error"] is None
@@ -241,6 +242,7 @@ def test_commit_checks_again_and_needs_a_known_key(client: TestClient) -> None:
     error(client.post(f"/api/imports/tracks/{'0' * 64}/commit"), 404, "track_file_not_found")
 
 
+@pytest.mark.postgres
 def test_a_concurrent_commit_is_retried_then_reported(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -333,6 +335,7 @@ def _mix_lines(session: Any, track: int) -> dict[tuple[int, int], tuple[Any, Any
     }
 
 
+@pytest.mark.postgres
 def test_a_restated_asset_mix_is_swapped_whole(client: TestClient) -> None:
     first = upload(client, ms.pensia_mix_xml(), "m.xml")["tracks"]["key"]
     client.post(f"/api/imports/tracks/{first}/commit")

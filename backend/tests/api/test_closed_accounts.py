@@ -243,6 +243,7 @@ def test_kraken_is_never_asked_about(client: TestClient) -> None:
 # --- answering -------------------------------------------------------------------------------
 
 
+@pytest.mark.postgres
 def test_yes_closes_the_account_and_undo_reopens_it(client: TestClient) -> None:
     account = make(client)
     assert answer(client, account, True).status_code == 204

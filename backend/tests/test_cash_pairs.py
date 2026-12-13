@@ -379,6 +379,7 @@ def api(client: TestClient) -> Iterator[tuple[TestClient, int, int, int, int]]:
         yield client, out.id, inn.id, a1.id, a2.id
 
 
+@pytest.mark.postgres
 def test_routes_question_confirm_change_answer(
     api: tuple[TestClient, int, int, int, int],
 ) -> None:
