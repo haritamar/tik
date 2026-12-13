@@ -2114,6 +2114,8 @@
     "security_checked_notAdmin": "לפי הדוח, הנתון „{{field}}” של <security>{{security_name}}</security> הוא {{value}}, וזה לא מה ששמור ב־tik. זה בבדיקה: השאלה מופנית למנהל המערכת, ועד אז tik משתמש במה ששמור אצלו.",
     "security_changes_for_all": "לפי הדוח, הנתון „{{field}}” של <security>{{security_name}}</security> הוא {{value}}. שמירת הקובץ תקבע אותו בכל התיקים שמחזיקים בנייר.",
     "securities_merge_for_all": "לפי הדוח, <security>{{security_name}}</security> ו־{{other_name}} הם אותו נייר ({{isin}}). שמירת הקובץ תמזג אותם בכל התיקים, ואי אפשר לבטל את זה. מה יעבור: תנועות {{transactions}}, החזקות {{holdings}}.",
+    "two_currencies": "הדוח מציג את <security>{{security_name}}</security> בשני מטבעות: {{first}} ו־{{second}}. tik שומר מטבע אחד לכל נייר: אחרי שמירת הקובץ, שאלה בדף הנתונים תברר מה נכון.",
+    "two_currencies_notAdmin": "הדוח מציג את <security>{{security_name}}</security> בשני מטבעות: {{first}} ו־{{second}}. tik שומר מטבע אחד לכל נייר: אחרי שמירת הקובץ, מנהל המערכת יישאל מה נכון.",
     "currency_kept": "לפי הדוח, <security>{{security_name}}</security> נסחר ב־{{reported}}. tik משאיר {{stored}}, כפי שהחליט מנהל המערכת."
   },
   "feedback": {
