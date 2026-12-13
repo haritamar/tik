@@ -63,6 +63,7 @@ from tik.demo.delete import (
     KEPT,
     NotADemoError,
     _delete_raw,
+    _Deleting,
     _rows_of,
     delete_portfolio,
     note_raw_file,
@@ -563,7 +564,7 @@ def test_a_build_stopped_during_an_import_leaves_no_raw_file(
     with monkeypatch.context() as m:
         m.setattr(ImportService, "stage", stopped)
         if killed:
-            m.setattr(build, "delete_portfolio", lambda *args: None)
+            m.setattr(build, "delete_portfolio", lambda *args, **kwargs: None)
         with pytest.raises(KeyboardInterrupt):
             build_demo(db.sessions, settings, TODAY - timedelta(days=40))
     assert len(stored) > 1
@@ -778,7 +779,9 @@ def test_two_builds_deleting_one_portfolio_leave_no_raw_file(
         stage(self, file)
         raise DemoError("broken")
 
-    def both(session: Session, settings: Settings, portfolio_id: int, *stored: Any) -> None:
+    def both(
+        session: Session, settings: Settings, portfolio_id: int, *stored: Any, **only: Any
+    ) -> None:
         other = db.sessions()
         locked = select(Portfolio.id).where(Portfolio.id == portfolio_id).with_for_update()
         assert other.scalar(locked) == portfolio_id
@@ -799,7 +802,7 @@ def test_two_builds_deleting_one_portfolio_leave_no_raw_file(
 
         threads.append(Thread(target=finish))
         threads[0].start()
-        deletion(session, settings, portfolio_id, *stored)
+        deletion(session, settings, portfolio_id, *stored, **only)
 
     monkeypatch.setattr(ImportService, "stage", stopped)
     monkeypatch.setattr(build, "delete_portfolio", both)
@@ -937,10 +940,10 @@ def test_a_deletion_that_stops_is_finished_by_the_next_build(
         # Only while deleting: the build itself reads raw files too.
         delete = build.delete_portfolio
 
-        def deleting(*args: Any) -> None:
+        def deleting(*args: Any, **kwargs: Any) -> None:
             with m.context() as inner:
                 inner.setattr(LocalRawStore, failing, flaky)
-                delete(*args)
+                delete(*args, **kwargs)
 
         m.setattr(build, "delete_portfolio", deleting)
         with pytest.raises(OSError, match="doesn't answer"):
@@ -1059,8 +1062,149 @@ def test_the_last_look_spares_a_new_portfolio_with_the_same_id(
         assert key is not None
         _delete_raw(session, raw_store(settings), None, key)
         assert raw_store(settings).has(key)
-        _delete_raw(session, raw_store(settings), mine, key)
+        since = datetime.now(UTC)
+        _delete_raw(session, raw_store(settings), _Deleting(mine, since), key)
+        assert raw_store(settings).has(key)  # the id alone doesn't make it the one being deleted
+        session.get_one(Portfolio, mine).hidden_since = since
+        session.commit()
+        _delete_raw(session, raw_store(settings), _Deleting(mine, since), key)
         assert not raw_store(settings).has(key)
+
+
+def copied_over(db: Database, portfolio_id: int, keys: list[str], **fields: Any) -> None:
+    """What `tik copy-db` does while a build that lost its lock is still deleting the portfolio:
+    it finishes that one, then commits the source's portfolio with the same id and its files."""
+    with db.sessions() as session:
+        session.execute(delete(Import).where(Import.portfolio_id == portfolio_id))
+        session.execute(delete(Portfolio).where(Portfolio.id == portfolio_id))
+        session.add(Portfolio(id=portfolio_id, name="copied", **fields))
+        session.flush()
+        for key in keys:
+            session.add(
+                Import(
+                    portfolio_id=portfolio_id,
+                    file_name="copied.xls",
+                    file_sha256=key[:64],
+                    raw_path=key,
+                    imported_at=datetime.now(UTC),
+                    status=ImportStatus.COMMITTED,
+                )
+            )
+        session.commit()
+
+
+COPIED: dict[str, dict[str, Any]] = {
+    "own": {},
+    "demo": {"is_demo": True},
+    "hidden": {"hidden_since": datetime(2026, 12, 1, tzinfo=UTC)},
+}
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("files", [True, False], ids=["files", "empty"])
+@pytest.mark.parametrize("kind", COPIED)
+def test_a_portfolio_copied_with_the_id_of_the_one_being_deleted_stays(
+    db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch, kind: str, files: bool
+) -> None:
+    """It is copied between the first look at the first file and that file's deletion, so the first
+    is put back, and the second, looked at only after the copy, is never deleted."""
+    store, remove = raw_store(settings), LocalRawStore.delete
+    keys = sorted(store.put(data, ".xls") for data in (b"first", b"second"))
+    removed: list[str] = []
+
+    with db.sessions() as session:
+        portfolio = Portfolio(name="Demo", hidden_since=datetime.now(UTC))
+        session.add(portfolio)
+        session.flush()
+        portfolio_id = portfolio.id
+        session.add_all([note_raw_file(portfolio_id, key) for key in keys])
+        session.commit()
+
+        def deleting(self: LocalRawStore, key: str) -> None:
+            if not removed:
+                copied_over(db, portfolio_id, keys if files else [], **COPIED[kind])
+            removed.append(key)
+            remove(self, key)
+
+        monkeypatch.setattr(LocalRawStore, "delete", deleting)
+        delete_portfolio(session, settings, portfolio_id, only_hidden=True)
+    assert removed == (keys[:1] if files else keys)
+    assert sorted(store.list()) == (keys if files else [])
+    with db.sessions() as session:
+        assert session.scalars(select(Portfolio.name)).all() == ["copied"]
+        assert sorted(session.scalars(select(Import.raw_path))) == (keys if files else [])
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("kind", ["own", "demo"])
+def test_a_replaced_demo_whose_id_was_copied_since_the_swap_is_left_alone(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The build stalls between putting its demo in place and deleting the old one."""
+    old = build_demo(db.sessions, settings, TODAY - timedelta(days=40)).portfolio_id
+    swap, store = build._swap, raw_store(settings)
+    keys: list[str] = []
+
+    def stalled(session: Session, portfolio_id: int) -> list[int]:
+        found = swap(session, portfolio_id)
+        with db.sessions() as other:
+            for invented in sorted(access.demo_ids(other)):
+                delete_portfolio(other, settings, invented)
+        keys.append(store.put(b"copied", ".xls"))
+        copied_over(db, old, keys, **COPIED[kind])
+        return found
+
+    monkeypatch.setattr(build, "_swap", stalled)
+    build_demo(db.sessions, settings, TODAY)
+    assert store.list() == keys
+    with db.sessions() as session:
+        assert session.scalars(select(Portfolio.name)).all() == ["copied"]
+        assert session.scalars(select(Import.raw_path)).all() == keys
+
+
+@pytest.mark.postgres
+def test_a_failing_build_whose_id_was_copied_leaves_that_portfolio_alone(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The portfolio is the user's own now: the build's files go, but for the one that it names
+    too, and the build says that it lost its lock."""
+    store = raw_store(settings)
+    keys: list[str] = []
+
+    def failing(session: Session, ids: dict[str, int]) -> None:
+        stored = {key: store.get(key) for key in store.list()}
+        assert len(stored) > 1
+        session.rollback()
+        with db.sessions() as other:
+            [building] = access.demo_ids(other)
+            delete_portfolio(other, settings, building)
+        assert store.list() == []
+        for key, data in stored.items():  # as if stored after that
+            assert store.put(data, key[64:]) == key
+        keys.append(min(stored))
+        copied_over(db, building, keys)
+        raise DemoError("broken")
+
+    monkeypatch.setattr(build, "_check", failing)
+    with pytest.raises(DemoLockLostError):
+        build_demo(db.sessions, settings, TODAY)
+    assert store.list() == keys
+    with db.sessions() as session:
+        assert session.scalars(select(Portfolio.name)).all() == ["copied"]
+        assert session.scalars(select(Import.raw_path)).all() == keys
+
+
+@pytest.mark.postgres
+def test_the_swap_never_makes_a_users_own_portfolio_the_demo(db: Database) -> None:
+    with db.sessions() as session:
+        demo, mine = Portfolio(name="Demo", is_demo=True), Portfolio(name="mine")
+        session.add_all([demo, mine])
+        session.commit()
+        before = [(mine.id, False), (demo.id, True)]
+        with pytest.raises(DemoLockLostError):
+            build._swap(session, mine.id)
+        session.rollback()
+        assert visible(session) == before
 
 
 SPLIT_DAYS = [date(2022, 2, 16), date(2024, 10, 16), TODAY - timedelta(days=5), TODAY]

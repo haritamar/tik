@@ -7,6 +7,7 @@ deleted this way: `delete_portfolio` refuses any other, whatever its name.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import ColumnElement, Table, and_, delete, false, or_, select, true, update
@@ -51,16 +52,33 @@ def rows_of_others(table: Table, portfolio_ids: Iterable[int]) -> ColumnElement[
     return and_(true(), *(rows.is_not(true()) for rows in theirs if rows is not None))
 
 
-def _wanted(session: Session, portfolio_id: int | None, key: str) -> bool:
+@dataclass(frozen=True)
+class _Deleting:
+    """The portfolio being deleted: its id, and since when it is hidden. The id alone isn't enough:
+    once another deletion has finished it, `tik copy-db` can copy a portfolio with the same id (and
+    SQLite can give the id to a new one)."""
+
+    id: int
+    since: datetime
+
+    def is_it(self) -> ColumnElement[bool]:
+        return and_(Portfolio.id == self.id, Portfolio.hidden_since == self.since)
+
+
+def _wanted(session: Session, ours: _Deleting | None, key: str) -> bool:
     """Whether anything outside the portfolio needs the raw file: another portfolio's import or
     price file of the same bytes, or an open error that kept it. None for a portfolio that is gone:
-    then any import or price file counts (SQLite can give its id to a new portfolio)."""
+    then any import or price file counts, as it does once another portfolio has the id."""
     sha = key[:SHA_LENGTH]
     imports = select(Import.id).where(Import.raw_path == key)
     price_files = select(PriceFile.id).where(PriceFile.sha256 == sha)
-    if portfolio_id is not None:
-        imports = imports.where(Import.portfolio_id != portfolio_id)
-        price_files = price_files.where(PriceFile.portfolio_id.is_distinct_from(portfolio_id))
+    if ours is not None:
+        # In the same statement as the rows it leaves out, so nothing changes in between.
+        own = select(Portfolio.id).where(ours.is_it())
+        imports = imports.where(Import.portfolio_id.not_in(own))
+        price_files = price_files.where(
+            or_(PriceFile.portfolio_id.is_(None), PriceFile.portfolio_id.not_in(own))
+        )
     others = (
         imports,
         price_files,
@@ -71,15 +89,15 @@ def _wanted(session: Session, portfolio_id: int | None, key: str) -> bool:
     return any(session.scalar(query.limit(1)) is not None for query in others)
 
 
-def _delete_raw(session: Session, store: RawStore, portfolio_id: int | None, key: str) -> None:
-    while not _wanted(session, portfolio_id, key):
+def _delete_raw(session: Session, store: RawStore, ours: _Deleting | None, key: str) -> None:
+    while not _wanted(session, ours, key):
         try:
             data = store.get(key)
         except FileNotFoundError:  # already gone
             return
         session.rollback()  # no transaction stays open over the store's calls
         store.delete(key)
-        if not _wanted(session, portfolio_id, key):
+        if not _wanted(session, ours, key):
             return
         session.rollback()
         # Imported elsewhere meanwhile: put it back, and look again, as what needed it may be gone.
@@ -114,7 +132,12 @@ def note_raw_file(portfolio_id: int, key: str) -> Import:
 
 
 def delete_portfolio(
-    session: Session, settings: Settings, portfolio_id: int, stored: Iterable[str] = ()
+    session: Session,
+    settings: Settings,
+    portfolio_id: int,
+    stored: Iterable[str] = (),
+    *,
+    only_hidden: bool = False,
 ) -> None:
     """Delete a demo or hidden portfolio and commit. First its rows, leaving only a note of each
     raw file; then the files; then the notes and the portfolio. Stopped before that last step, what
@@ -128,16 +151,23 @@ def delete_portfolio(
     another build can delete it, with its notes, before the file is stored. While the portfolio is
     there, its rows name every file.
 
+    `only_hidden`: the caller knows the portfolio as a hidden one, so one that isn't hidden has
+    only its id (`tik copy-db` copied it after another deletion finished the hidden one): the
+    caller's is gone, and this one is left alone. The same can happen while the files are deleted,
+    so the last step looks again, and deletes nothing when the id is another portfolio's.
+
     The portfolio's row is locked while its notes are written and while it is deleted, so of two
     builds deleting one portfolio neither leaves the other a note that points at nothing."""
     portfolio = session.get(Portfolio, portfolio_id, populate_existing=True, with_for_update=True)
-    if portfolio is None:
+    if portfolio is None or (only_hidden and portfolio.hidden_since is None):
+        session.rollback()  # the other portfolio's lock isn't kept over the store's calls
         _delete_unnamed(session, raw_store(settings), stored)
         return
     if not portfolio.is_demo and portfolio.hidden_since is None:
         raise NotADemoError(f"portfolio {portfolio_id} isn't the demo")
     portfolio.is_demo = False
     portfolio.hidden_since = portfolio.hidden_since or datetime.now(UTC)
+    ours = _Deleting(portfolio_id, portfolio.hidden_since)
     paths = select(Import.raw_path).where(Import.portfolio_id == portfolio_id)
     files = select(PriceFile.sha256).where(PriceFile.portfolio_id == portfolio_id)
     keys = sorted(
@@ -157,10 +187,11 @@ def delete_portfolio(
     session.commit()
     store = raw_store(settings)
     for key in keys:
-        _delete_raw(session, store, portfolio_id, key)
-    session.execute(select(Portfolio.id).where(Portfolio.id == portfolio_id).with_for_update())
-    session.execute(delete(Import).where(Import.portfolio_id == portfolio_id))
-    session.execute(delete(Portfolio).where(Portfolio.id == portfolio_id))
+        _delete_raw(session, store, ours, key)
+    still_ours = select(Portfolio.id).where(ours.is_it()).with_for_update()
+    if session.scalar(still_ours) is not None:
+        session.execute(delete(Import).where(Import.portfolio_id == portfolio_id))
+        session.execute(delete(Portfolio).where(Portfolio.id == portfolio_id))
     session.commit()
     session.expire_all()
     _delete_unnamed(session, store, keys)

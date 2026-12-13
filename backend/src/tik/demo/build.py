@@ -354,7 +354,7 @@ def _delete_leftovers(session: Session, settings: Settings) -> None:
     for portfolio_id in session.scalars(
         select(Portfolio.id).where(Portfolio.hidden_since.is_not(None))
     ).all():
-        delete_portfolio(session, settings, portfolio_id)
+        delete_portfolio(session, settings, portfolio_id, only_hidden=True)
 
 
 def delete_demo(sessions: sessionmaker[Session], settings: Settings) -> int:
@@ -370,7 +370,8 @@ def delete_demo(sessions: sessionmaker[Session], settings: Settings) -> int:
 def _swap(session: Session, portfolio_id: int) -> list[int]:
     """Put the new demo in the old one's place, in one transaction; returns the replaced one, now
     hidden. The unique index allows one demo, so the old one is cleared first. When the new one is
-    gone (the lock was lost just now, and another build deleted it), nothing is committed."""
+    gone (the lock was lost just now, and another build deleted it), nothing is committed, also
+    when a portfolio that isn't hidden has its id since: that one is someone's own."""
     old = list(session.scalars(select(Portfolio.id).where(Portfolio.is_demo.is_(True))))
     session.execute(
         update(Portfolio)
@@ -379,7 +380,7 @@ def _swap(session: Session, portfolio_id: int) -> list[int]:
     )
     placed = session.scalar(
         update(Portfolio)
-        .where(Portfolio.id == portfolio_id)
+        .where(Portfolio.id == portfolio_id, Portfolio.hidden_since.is_not(None))
         .values(is_demo=True, hidden_since=None)
         .returning(Portfolio.id)
     )
@@ -414,15 +415,17 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
             ours = session.get(Portfolio, portfolio_id, populate_existing=True)
             if ours is not None and ours.is_demo:
                 raise  # it is in place: this is the demo
+            # Gone also when another portfolio has its id since (`delete_portfolio`).
+            gone = ours is None or ours.hidden_since is None
             # Every file by name, as the notes went with a portfolio that another build deleted.
             stored = [*map(_file_key, demo.files), raw_key(sha256_hex(demo.fund_prices))]
-            delete_portfolio(session, settings, portfolio_id, stored)
-            if ours is None and isinstance(error, Exception):
+            delete_portfolio(session, settings, portfolio_id, stored, only_hidden=True)
+            if gone and isinstance(error, Exception):
                 # Only a build that started once the lock was lost deletes another's portfolio.
                 raise DemoLockLostError from error
             if isinstance(error, DBAPIError):
                 check_lock()  # every connection was closed, the lock's too: say that instead
             raise
         for replaced in old:
-            delete_portfolio(session, settings, replaced)
+            delete_portfolio(session, settings, replaced, only_hidden=True)
     return Built(portfolio_id, len(demo.files) + 1, len(book.invented - set(INVENTED)))
