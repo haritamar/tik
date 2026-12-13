@@ -769,7 +769,9 @@ def _compute_costs(
                 left.append(entry)
             continue
         kept.append(d)
-        if (entry := unknown_after(d, end)) is not None:  # its costs since then are missing
+        if (
+            entry := unknown_after(session, d, end)
+        ) is not None:  # its costs since then are missing
             left.append(entry)
         rows += [_year_costs(y, d.account.id) for y in years]
 

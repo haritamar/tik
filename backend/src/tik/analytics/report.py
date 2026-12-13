@@ -560,7 +560,7 @@ def costs_lines(
     ]
     names = {a.id: a.display_name for a in others or []}
     for d in loaded:  # known only to an earlier day: its costs since are missing
-        if (entry := unknown_after(d, end)) is not None:
+        if (entry := unknown_after(market.session, d, end)) is not None:
             left.append(entry)
             names[d.account.id] = d.account.display_name
     for d in loaded:

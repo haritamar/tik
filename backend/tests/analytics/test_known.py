@@ -1183,6 +1183,50 @@ def test_an_emptied_account_that_only_held_unpriced_things_never_had_a_value(
     assert w.report(d(30, 6)).left_out == [bank.id]
 
 
+def test_a_report_from_before_it_was_emptied_doesnt_count(session: Session) -> None:
+    w, bank, _ = emptied_then_unpriced(session)
+    x = session.query(Security).filter(Security.tase_number == "1100001").one()
+    w.holdings(bank, d(30, 6, 2024), {x: "10"})
+    stale = agree(w, d(30, 6), "0").lines[0].outdated
+    assert stale is not None and stale.as_of == d(9, 3)
+
+
+def test_a_leftover_of_cash_doesnt_hide_a_newer_report(session: Session) -> None:
+    w = World(session)
+    y = w.security("1100002", {})
+    a = w.account("A")
+    rows = w.file(a, period=(JAN_1, d(31, 12)))
+    w.row(rows, d(1, 2), T.CASH_DEPOSIT, "1000")
+    w.row(rows, d(1, 3), T.CASH_WITHDRAWAL, "-999.50")
+    w.row(rows, d(1, 4), T.SECURITY_TRANSFER_IN, "0", y, "5")
+    agree(w, d(30, 5), "0.50")
+    w.holdings(a, d(31, 5), {y: "5"}, "0.50", {y: "700"})
+    agree(w, d(30, 6), "700.50")
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_an_account_valued_only_by_what_moved_in_stays(session: Session, inside: bool) -> None:
+    """Something unpriced is held all along, so no day can be valued in full: the account counts at
+    what else came in. Emptied, and then sent something unpriced again, it counts at 0."""
+    w = World(session)
+    x, y = w.security("1100001", {JAN_1: "100"}), w.security("1100002", {})
+    a = w.account("A") if inside else w.account("A", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(a, period=(JAN_1, d(31, 12)))
+    w.row(rows, d(1, 2), T.SECURITY_TRANSFER_IN, "0", y, "5")
+    if inside:
+        w.row(rows, d(1, 3), T.CASH_DEPOSIT, "1000")
+        w.row(rows, d(1, 5), T.CASH_WITHDRAWAL, "-1000")
+    else:
+        w.row(rows, d(1, 3), T.SECURITY_TRANSFER_IN, "0", x, "10")
+        w.row(rows, d(1, 5), T.SECURITY_TRANSFER_OUT, "0", x, "-10")
+    w.row(rows, d(2, 5), T.SECURITY_TRANSFER_OUT, "0", y, "-5")
+    w.row(rows, d(1, 7), T.SECURITY_TRANSFER_IN, "0", y, "5")
+    agree(w, d(1, 4), "1000")
+    agree(w, d(1, 6), "0")
+    stale = agree(w, d(1, 8), "0").lines[0].outdated
+    assert stale is not None and stale.as_of == d(30, 6)
+
+
 def test_a_move_that_isnt_counted_isnt_a_skipped_account(session: Session) -> None:
     w = moved_money(session, None)
     z = w.security("1100007", {})
@@ -1217,16 +1261,41 @@ def test_costs_dont_miss_an_account_that_ended_before_the_period(
     assert found is not None and found.known_to == d(30, 7)
 
     def missing(year: int) -> bool:
-        entry = unknown_after(found, d(31, 12, 2027))
+        entry = unknown_after(session, found, d(31, 12, 2027))
         assert entry is not None
         return bool(left_out_by([entry], date(year, 1, 1), date(year, 12, 31)))
 
     assert [missing(y) for y in (2025, 2026, 2027)] == [True, fee is not None, False]
-    assert unknown_after(found, d(31, 8)) == (a.id, d(31, 7), None)  # not sold yet
+    assert unknown_after(session, found, d(31, 8)) == (a.id, d(31, 7), None)  # not sold yet
     session.delete(sale)
     session.flush()
     found = checked(session, a)
     assert found is not None and [missing(y) for y in (2025, 2026, 2027)] == [True] * 3
+
+
+@pytest.mark.parametrize("cash", [False, True])
+def test_costs_miss_an_account_that_later_reports_still_show(session: Session, cash: bool) -> None:
+    """The rows sell everything, but the reports after it still show something: rows are missing,
+    so it didn't end."""
+    w = World(session)
+    x = w.security("1100001", {d(31, 12, 2024): "100"})
+    a = w.account("A") if cash else w.account("A", Institution.OTSAR, CashModel.OUTSIDE)
+    nothing = "0" if cash else None
+    rows = w.file(a, period=(JAN_1, d(31, 12, 2027)))
+    w.holdings(a, d(30, 6), {x: "10"}, nothing)
+    w.holdings(a, d(31, 7), {x: "12"}, nothing)
+    w.row(rows, d(1, 9), T.SELL, "1000", x, "-10")
+    if cash:
+        w.row(rows, d(1, 9), T.CASH_WITHDRAWAL, "-1000")
+    w.row(rows, d(5, 2, 2026), T.FEE_OTHER, "0")
+    found = checked(session, a)
+    assert found is not None
+    entry = unknown_after(session, found, d(31, 12, 2027))
+    assert entry is not None and entry[2] == d(5, 2, 2026)
+    w.holdings(a, d(31, 12), {} if cash else {x: "2"}, "200" if cash else None)
+    found = checked(session, a)
+    assert found is not None and found.known_to == d(30, 7)
+    assert unknown_after(session, found, d(31, 12, 2027)) == (a.id, d(31, 7), None)
 
 
 def test_a_securitys_chart_has_no_gain_from_an_account_known_only_before_it(
@@ -1248,6 +1317,21 @@ def test_a_securitys_chart_has_no_gain_from_an_account_known_only_before_it(
     shown = {p.day: (p.value, p.contributions) for p in points(date.min, d(31, 3))}
     assert shown == {d(31, 1): (1000, 1000), d(28, 2): (1000, 1000), d(31, 3): (1100, 1000)}
     assert points(date.min, d(31, 12, 2024)) == []  # it joins only after its last known day
+
+
+def test_a_securitys_chart_before_the_first_rate(session: Session) -> None:
+    """No rate on the day before it joins: what it brings is what its first point is worth."""
+    w = World(session)
+    x = w.security("1100001", {d(31, 12, 2024): "100"}, "USD")
+    a = w.account("A", Institution.OTSAR, CashModel.OUTSIDE)
+    w.row(w.file(a, period=(JAN_1, d(30, 6))), JAN_1, T.BUY, "-2000", x, "20")
+    w.holdings(a, d(31, 12, 2024), {x: "10"})
+    w.holdings(a, JAN_1, {x: "12"})
+    w.rate("USD", d(20, 1), "4")
+    found = checked(session, a)
+    assert found is not None and found.known_to == d(31, 12, 2024)
+    points = value_series([found], w.market(), date.min, d(28, 2), Freq.MONTH, security_id=x.id)
+    assert [(p.value, p.contributions) for p in points] == [(4000, 4000)] * 2
 
 
 def test_a_securitys_chart_from_after_an_accounts_last_valued_day(session: Session) -> None:

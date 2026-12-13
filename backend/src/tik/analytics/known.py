@@ -50,7 +50,7 @@ from tik.analytics.market import ApproximateKey, Market, MarketError
 from tik.db.enums import CashModel, TransactionType
 from tik.db.models import Account, Transaction
 from tik.notes import Note, note_of
-from tik.reconcile.last_state import last_checked, stated
+from tik.reconcile.last_state import last_checked, reported_since, stated
 from tik.reconcile.unreported import is_estimate
 
 EMPTY = Decimal(1)  # cash under one unit of its currency is what closing an account leaves
@@ -176,7 +176,8 @@ def _counts_at_nothing(
     if known_to >= last:
         return False
     held = d.position(known_to)
-    return not held.quantities and not held.cash and not since(d, market, end, currency).steps
+    empty = not held.quantities and all(abs(a) < EMPTY for a in held.cash.values())
+    return empty and not since(d, market, end, currency).steps
 
 
 def _stated(
@@ -195,7 +196,11 @@ def _stated(
                     reason=unpriced or problem or _failure(strict) or incomplete(account),
                     stated_values=statement.values)  # fmt: skip
         try:
-            holdings_at(d, market, statement.day, currency)
+            # What it states is its position: a ledger can have thousands of days to try.
+            opening = statement.health.opening
+            assert opening is not None
+            holdings_at(d, market, statement.day, currency,
+                        Position(opening.quantities, opening.cash))  # fmt: skip
         except MarketError as e:
             unpriced = unpriced or note_of(e)
             continue
@@ -341,8 +346,9 @@ def _fit(
     # An account that was empty on that day, with nothing of a value since: it counts at 0 when it
     # once had a value, else it never had one.
     if _counts_at_nothing(narrowed, last, market, end, currency) and not any(
-        (s.position.quantities or s.position.cash) and failure(s, s.last) is None
-        for s in stretches[:emptied]
+        ((s.position.quantities or s.position.cash) and failure(s, s.last) is None)
+        or any(_came_in(d, t, market, currency) for t in s.rows)
+        for s in stretches[: emptied + 1]
     ):
         return first_failure or error
     return narrowed
@@ -461,12 +467,14 @@ def _estimated_days(
 # ---- Its value
 
 
-def holdings_at(d: AccountData, market: Market, day: date, currency: str) -> list[Holding]:
+def holdings_at(
+    d: AccountData, market: Market, day: date, currency: str, position: Position | None = None
+) -> list[Holding]:
     """What the account held at the end of `day`, valued that day. A security without a price
     counts at the value its report states, where there is one, also over an estimate held from
-    a cost or a later price (old#444)."""
+    a cost or a later price (old#444). `position`: what it held then, where that is known."""
     out = []
-    position = d.position(day)
+    position = d.position(day) if position is None else position
     for security_id, quantity in position.quantities.items():
         if position.early is not None:
             price, quoted = position.early.price(security_id, day)
@@ -512,6 +520,29 @@ class Since:
         return self.base + self.moved(day)
 
 
+def _moved(d: AccountData, t: Transaction, market: Market, currency: str) -> Decimal | None:
+    """The money (or the worth of the units) a row moves into the account, at its own day's rate;
+    None for a row that moves none."""
+    if t.type in TRANSFERS:
+        if t.security_id is None or t.quantity is None:
+            return None
+        return market.value(t.security_id, t.quantity, t.value_date, currency)
+    inside = d.account.cash_model is CashModel.INSIDE
+    if t.type not in (INSIDE_EXTERNAL if inside else TRADES):
+        return None
+    return market.convert(t.amount_ccy if inside else -t.amount_ccy, t.currency, t.value_date,
+                          currency)  # fmt: skip
+
+
+def _came_in(d: AccountData, t: Transaction, market: Market, currency: str) -> bool:
+    """Whether a row brought something of a value in: the account then counted at it, also while
+    what else it held had no price."""
+    try:
+        return (_moved(d, t, market, currency) or ZERO) > 0
+    except MarketError:
+        return False
+
+
 def _rows_after(d: AccountData, last: date, end: date) -> dict[date, list[Transaction]]:
     """The rows after its last known day, up to `end`, by day; not what tik estimated itself."""
     rows: dict[date, list[Transaction]] = defaultdict(list)
@@ -540,12 +571,16 @@ def _emptied(
         held = held or not empty()
 
 
-def ended_on(d: AccountData, end: date) -> date | None:
+def ended_on(session: Session, d: AccountData, end: date) -> date | None:
     """The day of the last row of an account that everything left after its last known day; None
-    while it still holds something at `end` (or says nothing of how it was emptied)."""
+    while it still holds something at `end`, or when a report from the day it was emptied on says
+    that it does (rows are missing, so it didn't end)."""
     last = d.last_day(end)
     days = list(_emptied(d, last, _rows_after(d, last, end)))
-    return days[-1][0] if days and days[-1][1] else None
+    if not days or not days[-1][1]:
+        return None
+    emptied_on = next(day for n, (day, _) in enumerate(days) if all(e for _, e in days[n:]))
+    return None if reported_since(session, d.account, emptied_on) else days[-1][0]
 
 
 def since(d: AccountData, market: Market, end: date, currency: str) -> Since:
@@ -560,27 +595,19 @@ def since(d: AccountData, market: Market, end: date, currency: str) -> Since:
     rows = _rows_after(d, last, end)
     if not rows:
         return Since(last, base, (), False, ())
-    inside = d.account.cash_model is CashModel.INSIDE
     amounts: list[tuple[date, int | str, Decimal]] = []
     unpriced: dict[int | str, Note] = {}
     for day in sorted(rows):
         for t in rows[day]:
-            key: int | str = t.currency
+            transfer = t.type in TRANSFERS and t.security_id is not None
+            key: int | str = t.security_id if transfer and t.security_id else t.currency
             try:
-                if t.type in TRANSFERS:
-                    if t.security_id is None or t.quantity is None:
-                        continue
-                    key = t.security_id
-                    amount = market.value(t.security_id, t.quantity, day, currency)
-                elif t.type in (INSIDE_EXTERNAL if inside else TRADES):
-                    moved = t.amount_ccy if inside else -t.amount_ccy
-                    amount = market.convert(moved, t.currency, day, currency)
-                else:
-                    continue
+                amount = _moved(d, t, market, currency)
             except MarketError as e:
                 unpriced.setdefault(key, note_of(e, d.account.display_name))
                 continue
-            amounts.append((day, key, amount))
+            if amount is not None:
+                amounts.append((day, key, amount))
     # One move of a security (or currency) can't be valued: none of its moves count, or one out
     # would take off what was never added.
     by_day: dict[date, Decimal] = defaultdict(Decimal)

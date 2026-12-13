@@ -113,7 +113,7 @@ def last_checked(session: Session, health: AccountHealth) -> Checked | None:
 
 @dataclass(frozen=True)
 class Stated:
-    """What an account's newest report says it holds at the end of its day: nothing is known of
+    """What one of an account's reports says it holds at the end of its day: nothing is known of
     the time before it. `health.opening` starts the day after, so a position rolls forward from
     it as from any opening."""
 
@@ -175,6 +175,27 @@ def _reported(session: Session, out: AccountHealth, rows: list[Transaction], day
     out.anchor = day
     out.opening = Opening(day + DAY, quantities, cash)
     return Stated(out, day, values)
+
+
+def reported_since(session: Session, account: Account, day: date) -> bool:
+    """Whether a report of `day` or later says that the account holds something."""
+    units = session.scalars(
+        select(HoldingsSnapshot.quantity).where(
+            HoldingsSnapshot.account_id == account.id, HoldingsSnapshot.as_of >= day
+        )
+    )
+    if any(units):
+        return True
+    if account.cash_model is not CashModel.INSIDE:
+        return False
+    cash = session.scalars(
+        select(CashSnapshot.amount).where(
+            CashSnapshot.account_id == account.id,
+            CashSnapshot.as_of >= day,
+            CashSnapshot.source == CashSource.REPORTED,
+        )
+    )
+    return any(abs(a) >= 1 for a in cash)  # less is a rounding leftover
 
 
 def _report_days(session: Session, account: Account, end: date) -> set[date]:
