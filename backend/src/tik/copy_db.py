@@ -17,7 +17,9 @@ database password never lands on a laptop). It:
    action mappings), copies every table in foreign-key order with the source's ids, resets every
    id sequence past the largest id (of both sides), and compares both sides (row counts, then
    every column of every row, money exactly as Decimal) before committing. Any mismatch rolls
-   it all back.
+   it all back;
+6. once that is committed, deletes the files that only the target's replaced errors named
+   (`drop_error_files`).
 
 Output is counts only: table names and numbers, never a value. Every failure is a `CopyDbError`
 whose message is safe to show.
@@ -55,15 +57,22 @@ from sqlalchemy.orm import Session, sessionmaker
 from tik import access
 from tik.config import Settings, sqlite_url
 from tik.db.base import Base
-from tik.db.enums import Institution, JobStatus
+from tik.db.enums import FeedbackStatus, Institution, JobStatus
 from tik.db.migrate import alembic_config, migrate
-from tik.db.models import Account, ActionMapping, Import, Job, User
+from tik.db.models import Account, ActionMapping, ErrorLog, Import, Job, PriceFile, User
 from tik.db.seed import SEED_MAPPINGS
 from tik.db.session import make_engine
 from tik.demo.build import DemoBusyError, delete_demo, keep_builds_out
 from tik.demo.delete import rows_of_others
 from tik.ingest.fetch import was_fetched
-from tik.ingest.raw_store import GcsRawStore, LocalRawStore, RawStore, raw_store, sha256_hex
+from tik.ingest.raw_store import (
+    GcsRawStore,
+    LocalRawStore,
+    RawStore,
+    raw_store,
+    sha256_hex,
+    unreadable_store,
+)
 from tik.ingest.staging import FETCHED_BY
 
 BATCH = 2000
@@ -83,6 +92,7 @@ class RawReport:
     bad_name: int = 0  # a name that is not its content's SHA-256
     bad_copy: int = 0  # written, but not read back as the same bytes
     missing: int = 0  # listed, but gone or unreadable when read
+    shas: set[str] = field(default_factory=set)  # of the source's files, now all in the target
 
     @property
     def failed(self) -> int:
@@ -103,6 +113,8 @@ class CopyReport:
     removed: dict[str, int] = field(default_factory=dict)  # target rows replaced, per table
     stamped: int = 0  # fetched imports given `fetched_by` (with --fetched-by)
     unowned: int = 0  # fetched imports left without one (without it)
+    error_files: int = 0  # files of the target's replaced errors, deleted after the copy
+    error_files_left: int = 0  # those that couldn't be deleted (the copy stands)
 
     @property
     def rows(self) -> int:
@@ -223,9 +235,12 @@ def non_empty_tables(
     return found
 
 
-def clear_replaced(conn: Connection, tables: list[Table]) -> dict[str, int]:
-    """Delete the target rows the source's replace (see REPLACED_TABLES); rows deleted per table."""
+def clear_replaced(conn: Connection, tables: list[Table]) -> tuple[dict[str, int], set[str]]:
+    """Delete the target rows the source's replace (see REPLACED_TABLES): the rows deleted per
+    table, and the files (by hash) that the deleted errors named. Settled errors' too: settling one
+    deletes its file under `unreadable/`, not a demo's kept in the raw store."""
     removed: dict[str, int] = {}
+    files: set[str] = set()
     for table in reversed(tables):  # a security goes after what points at it
         if table.name in REPLACED_TABLES:
             statement = delete(table)
@@ -235,8 +250,80 @@ def clear_replaced(conn: Connection, tables: list[Table]) -> dict[str, int]:
             statement = delete(table).where(table.c.portfolio_id.is_(None))
         else:
             continue
-        removed[table.name] = conn.execute(statement).rowcount
-    return {k: v for k, v in removed.items() if v}
+        if table.name == ErrorLog.__tablename__:
+            # From the delete itself: an error recorded just before it is among them.
+            named = conn.scalars(statement.returning(table.c.file_sha256)).all()
+            removed[table.name] = len(named)
+            files = {sha for sha in named if sha}
+        else:
+            removed[table.name] = conn.execute(statement).rowcount
+    return {k: v for k, v in removed.items() if v}, files
+
+
+def _error_wants(conn: Connection, sha: str) -> bool:
+    """Whether an open error names the file."""
+    query = select(ErrorLog.id).where(
+        ErrorLog.file_sha256 == sha, ErrorLog.status == FeedbackStatus.OPEN
+    )
+    return conn.scalar(query.limit(1)) is not None
+
+
+def _data_wants(conn: Connection, sha: str) -> bool:
+    """Whether an import, a Maya file's record or an open error names the file."""
+    queries = (
+        select(Import.id).where(Import.file_sha256 == sha),
+        select(PriceFile.id).where(PriceFile.sha256 == sha),
+    )
+    return _error_wants(conn, sha) or any(conn.scalar(q.limit(1)) is not None for q in queries)
+
+
+def drop_error_files(
+    engine: Engine, settings: Settings, shas: Collection[str], copied: Collection[str]
+) -> tuple[int, int]:
+    """Delete the files of the errors the copy replaced (`shas`), once it is committed: how many
+    files went, and of how many errors' files some couldn't be deleted. Never raises, as the copy
+    stands whatever happens here.
+
+    Such a file is under `unreadable/` (an upload tik couldn't read), or in the raw store: a demo's,
+    which deleting the demo left for the open error that named it. One that the target's rows, now
+    the source's, need stays; so does a raw file the source has (`copied`), in a row or not."""
+    gone, failed = 0, set[str]()
+    places: tuple[tuple[RawStore, Callable[[Connection, str], bool], set[str]], ...] = (
+        (unreadable_store(settings), _error_wants, set(shas)),
+        (raw_store(settings), _data_wants, set(shas) - set(copied)),
+    )
+    for store, wants, candidates in places:
+        if not candidates:
+            continue
+        try:
+            keys = [k for k in store.list() if k.partition(".")[0] in candidates]
+        except Exception:
+            failed |= candidates
+            continue
+        for key in keys:
+            sha = key.partition(".")[0]
+            try:
+                with engine.connect() as conn:
+                    if wants(conn, sha):
+                        continue
+                try:
+                    data = store.get(key)
+                except FileNotFoundError:  # gone meanwhile: declined, or the bucket's rule
+                    continue
+                store.delete(key)
+                try:
+                    with engine.connect() as conn:
+                        back = wants(conn, sha)
+                except Exception:  # can't tell: it stays, and is counted
+                    store.put(data, key[len(sha) :])
+                    raise
+                if back:  # uploaded again meanwhile: put it back
+                    store.put(data, key[len(sha) :])
+                else:
+                    gone += 1
+            except Exception:
+                failed.add(sha)
+    return gone, len(failed)
 
 
 def kept_counts(conn: Connection, tables: list[Table]) -> dict[str, int]:
@@ -481,6 +568,7 @@ def copy_raw(source: RawStore, target: RawStore) -> RawReport:
         if sha256_hex(data) != digest:  # not the content-addressed name tik gave it
             report.bad_name += 1
             continue
+        report.shas.add(digest)
         try:
             key = (
                 target.put(data, name[len(digest) :])
@@ -610,7 +698,7 @@ def _copy(
             # The replaced rows go first: a portfolio-less error or feedback row may name the
             # target's local user.
             owner = hosted_user_id(dst, fetched_by) if fetched_by else None
-            report.removed = clear_replaced(dst, tables)
+            report.removed, error_files = clear_replaced(dst, tables)
             dst.execute(delete(ActionMapping).where(ActionMapping.is_seed.is_(True)))
             dst.execute(delete(User).where(User.is_local.is_(True)))
             kept = kept_counts(dst, tables)
@@ -633,6 +721,9 @@ def _copy(
         raise CopyDbError(
             f"database error in {step} ({type(e).__name__}); nothing was written"
         ) from None
+    report.error_files, report.error_files_left = drop_error_files(
+        target_engine, settings, error_files, report.raw.shas
+    )
     return report
 
 
