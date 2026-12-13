@@ -3,9 +3,11 @@ report's rows to securities keeps (#213; docs/plan/13, "Reports and shared secur
 
 Every report is about one fund, under the names that the importers write today, so clashes are far
 more common than in real use. Each seed is one sequence: CI runs the first 200. Before merging a
-change to the matching, run thousands by hand (about a minute per 1,000 on 10 cores):
+change to the matching, run thousands by hand (one to two minutes per 1,000 on 8 workers):
 
     TIK_MATCHING_SEQUENCES=3000 uv run pytest -q -n auto tests/test_matching_random.py
+
+Until #241, about 4% of those after the first 200 break rule 1 or 2: compare with `main`.
 
 A failing sequence is printed as steps that can be pasted into an ordinary test:
 `assert run(desk, [...]).broken == {}`. Take steps out while it still fails; a step doesn't depend
@@ -68,7 +70,8 @@ RULES = {
 
 # Sequences that break a rule today: which rules, and the issue that fixes it. One that breaks other
 # rules, or none, fails, so fixing a sequence takes it off this list. Add none: a change to the
-# matching that breaks another sequence isn't done.
+# matching that breaks another sequence isn't done. A change to what `sequence` draws makes
+# every seed another sequence: then work the list out again on the code as it was.
 KNOWN: dict[int, tuple[set[int], str]] = {
     # A parser fix changes the currency that the only holder's file states.
     48: ({2}, "#241"),
