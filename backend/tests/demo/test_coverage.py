@@ -121,7 +121,7 @@ NOT_COVERED: dict[type[enum.StrEnum], str] = {
     enums.CashSource: "where a balance came from: no page shows it",
     enums.ClaimField: "an admin's question about a shared security, which the demo never raises",
     enums.ClaimStatus: "as ClaimField",
-    enums.CurrencySource: "manual is an admin's answer about a shared security",
+    enums.CurrencySource: "manual is a person's edit of a shared security: the demo edits none",
     enums.ErrorKind: "errors are the users' own",
     enums.FeeSource: "a foreign fund's fee comes from the refresh job",
     enums.FeedbackStatus: "feedback is the users' own",
@@ -229,6 +229,13 @@ def test_every_enum_is_covered_or_says_why_not() -> None:
         if isinstance(kind, type) and issubclass(kind, enum.StrEnum) and kind is not enum.StrEnum
     }
     assert found - set(COVERED) == NOT_COVERED.keys()
+    stored = {
+        getattr(column.type, "enum_class", None)
+        for table in TABLES.values()
+        for column in table.columns
+    }
+    assert stored - {None} <= found, "a column's enum that isn't in tik.db.enums"
+    assert AccountKind in stored
 
 
 # --- the delete ----------------------------------------------------------------------------------
