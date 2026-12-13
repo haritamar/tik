@@ -3,7 +3,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # Ports: TIK_PORT_BASE from the environment wins. Otherwise the main checkout keeps the classic
-# ports (dev 8000/5173, e2e 8123-8126) and any other git worktree gets its own base, 20000-29990
+# ports (dev 8000/5173, e2e 8123-8127) and any other git worktree gets its own base, 20000-29990
 # in steps of 10, from a hash of its path (offsets: frontend/ports.ts). Empty means classic.
 export TIK_PORT_BASE := env("TIK_PORT_BASE", `if [ "$(git rev-parse --git-dir 2>/dev/null || true)" != "$(git rev-parse --git-common-dir 2>/dev/null || true)" ]; then echo $(( 20000 + $(pwd -P | cksum | cut -d' ' -f1) % 1000 * 10 )); fi`)
 
@@ -52,7 +52,7 @@ test-pg *args:
 
 # Playwright smoke test against the built frontend
 e2e: build
-    @if [ -n "$TIK_PORT_BASE" ]; then echo "tik e2e: ports $((TIK_PORT_BASE + 3))-$((TIK_PORT_BASE + 6))"; else echo "tik e2e: ports 8123-8126"; fi
+    @if [ -n "$TIK_PORT_BASE" ]; then echo "tik e2e: ports $((TIK_PORT_BASE + 3))-$((TIK_PORT_BASE + 7))"; else echo "tik e2e: ports 8123-8127"; fi
     cd frontend && npx playwright test
 
 # Build the frontend into frontend/dist
