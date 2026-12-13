@@ -49,6 +49,7 @@ from tik.db.models import (
     Import,
     Job,
     Portfolio,
+    PortfolioTag,
     Price,
     PriceFile,
     Security,
@@ -1309,6 +1310,46 @@ def test_a_build_commits_only_while_its_own_portfolio_is_there(db: Database, kin
         assert session.scalar(select(func.count()).select_from(Import)) == 0
         session.add(note_raw_file(building, "c" * 64))
         session.commit()  # the check ends with the build
+
+
+@pytest.mark.postgres
+def test_a_stalled_build_commits_no_row_while_its_portfolio_is_deleted(
+    db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It wakes between the deletion of the rows and that of the portfolio, which a row of it
+    would make fail."""
+    since, remove = datetime.now(UTC), LocalRawStore.delete
+    key = raw_store(settings).put(b"a report", ".xls")
+    refused: list[str] = []
+    with db.sessions() as session:
+        portfolio = Portfolio(name="Demo", hidden_since=since)
+        session.add(portfolio)
+        session.flush()
+        building = portfolio.id
+        session.add(note_raw_file(building, key))
+        session.commit()
+
+        def deleting(self: LocalRawStore, key: str) -> None:
+            session.add(
+                PortfolioTag(
+                    portfolio_id=building, name="Broad", name_key="broad", created_at=since
+                )
+            )
+            try:
+                session.commit()
+            except DemoLockLostError:
+                refused.append(key)
+            session.rollback()
+            remove(self, key)
+
+        monkeypatch.setattr(LocalRawStore, "delete", deleting)
+        with build._only_into(session, building, since):
+            assert build.delete_demo(db.sessions, settings) == 1
+    assert refused == [key]
+    assert raw_store(settings).list() == []
+    with db.sessions() as session:
+        assert session.scalar(select(func.count()).select_from(Portfolio)) == 0
+        assert session.scalar(select(func.count()).select_from(PortfolioTag)) == 0
 
 
 @pytest.mark.postgres_only
