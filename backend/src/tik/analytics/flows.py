@@ -136,6 +136,8 @@ class AccountData:
     known_from: date | None = None
     # What can't be priced before `known_from` (a `no_price` or `no_rate` note, when it is known).
     cut_by: Note | None = None
+    # With a missing rate as that: the first day there is one. None when there is none at all.
+    cut_rate_from: date | None = None
     # The last day it can be valued, when its data fails a check or can't be priced after it.
     known_to: date | None = None
     # Why it isn't known in full up to any day (None: it is, as far as its reports go).
@@ -151,7 +153,7 @@ class AccountData:
     # statements don't count.
     early: Early | None = None
     early_note: Note | None = None
-    # With a missing rate (`history_from_rate`) as that note: the first day there is one, which may
+    # With a missing rate (`early.RATE_CUTS`) as that note: the first day there is one, which may
     # be after T. None when there is no such rate at all.
     early_rate_from: date | None = None
     # That rough price estimates make up much of its value on some days (`known.estimated_prices`).

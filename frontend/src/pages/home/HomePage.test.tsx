@@ -87,6 +87,36 @@ describe("Home", () => {
     });
   });
 
+  it("says a currency with no exchange rate at all without a day rates would begin on", async () => {
+    const [first, second] = SUMMARY.lines;
+    const notes = [
+      {
+        code: "history_from_no_rate",
+        params: { account: "Broker A", date: "2026-03-01", currency: "EUR" },
+        text: "English",
+      },
+      {
+        code: "no_rate_at_all",
+        params: { account: "Broker A", currency: "USD" },
+        text: "English",
+      },
+    ];
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/summary": { ...SUMMARY, lines: [{ ...first, notes }, second] },
+      }),
+    );
+    renderWithProviders(<HomePage />);
+    await waitFor(() => {
+      expect(
+        [...document.querySelectorAll("[data-fb='account-note']")].map((n) => n.textContent),
+      ).toEqual([
+        "Broker A: ההיסטוריה שלו נספרת מ־01/03/2026, כי לפני כן נדרש לו שער המרה של EUR, ואין שער כזה כלל.",
+        "Broker A: בנוסף, אין כלל שער המרה של USD.",
+      ]);
+    });
+  });
+
   it("warns, naming the period, when estimated prices are much of an account's value", async () => {
     const [first, second] = SUMMARY.lines;
     const note = {
