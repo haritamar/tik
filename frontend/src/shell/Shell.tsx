@@ -233,7 +233,8 @@ function DesktopHeader({
 
   // One grid whose keyed parts only change places: a switch, which a late answer can cause at any
   // moment (the portfolio's name, the badge), must not remount them, or a control in use loses its
-  // focus and its open menu (#23). They move in the document too, so Tab follows what is seen.
+  // focus and its open menu (#23). They move in the document too, so Tab
+  // follows what is seen; React gives the focus back to an element it moved.
   const logo = <Logo key="logo" withName />;
   const nav = (
     <Box key="nav" style={{ minWidth: 0, gridColumn: twoRows ? "1 / -1" : undefined }}>

@@ -159,3 +159,59 @@ for (const during of ["picking", "the dialog"] as const) {
     await expect(button).toBeFocused();
   });
 }
+
+// Back from two rows to one, the buttons themselves move in the document: the focus, and a menu
+// that is open, stay with them (#23).
+test("the header's controls keep focus and an open menu when its rows change both ways", async ({
+  page,
+}, info) => {
+  const locale = info.project.name.startsWith("he") ? "he" : "en";
+  const words = locale === "he" ? he : en;
+  const f = words.feedback;
+  const name = "The family's long-term portfolio";
+  await ownUser(page, locale);
+  await page.addInitScript((l) => {
+    localStorage.setItem("tik-language", l);
+  }, locale);
+  await page.route("**/api/portfolios", (route) =>
+    route.fulfill({ json: [{ id: 1, name, locale, role: "manage" }] }),
+  );
+  const header = page.getByRole("banner");
+  const layout = header.locator("[data-layout]");
+  const rows = async (count: "one-row" | "two-rows") => {
+    await page.setViewportSize({ width: count === "one-row" ? 1280 : 1000, height: 800 });
+    await expect(layout).toHaveAttribute("data-layout", count);
+  };
+  await page.goto("/#/");
+  const switcher = header.getByRole("button", { name: new RegExp(name) });
+  await expect(switcher).toBeVisible();
+  const button = header.getByRole("button", { name: f.button, exact: true });
+
+  await rows("one-row");
+  await button.focus();
+  await rows("two-rows");
+  await expect(button).toBeFocused();
+  await rows("one-row");
+  await expect(button).toBeFocused();
+
+  // The same while the dialog is open.
+  await rows("two-rows");
+  await button.press("Enter");
+  await page.getByRole("button", { name: f.banner.whole }).click();
+  const dialog = page.getByRole("dialog", { name: f.dialog.title });
+  await expect(dialog).toBeVisible();
+  await rows("one-row");
+  await dialog.getByRole("button", { name: f.dialog.cancel }).click();
+  await expect(dialog).toBeHidden();
+  await expect(button).toBeFocused();
+
+  await rows("two-rows");
+  await switcher.click();
+  const entry = page.getByRole("menuitem", { name: words.header.newPortfolio });
+  await expect(entry).toBeVisible();
+  await rows("one-row");
+  await expect(entry).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(entry).toBeHidden();
+  await expect(switcher).toBeFocused();
+});
