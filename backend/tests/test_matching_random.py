@@ -1,0 +1,536 @@
+"""Random sequences of imports, answers and rebuilds, checked against the rules that matching a
+report's rows to securities keeps (#213; docs/plan/13, "Reports and shared securities").
+
+Every report is about one fund, under the names that the importers write today, so clashes are far
+more common than in real use. Each seed is one sequence: CI runs the first 200. Before merging a
+change to the matching, run thousands by hand (about a minute per 1,000 on 10 cores):
+
+    TIK_MATCHING_SEQUENCES=3000 uv run pytest -q -n auto tests/test_matching_random.py
+
+A failing sequence is printed as steps that can be pasted into an ordinary test:
+`assert run(desk, [...]).broken == {}`. Take steps out while it still fails; a step doesn't depend
+on the ones before it, apart from which question, answer or file `which` counts to."""
+
+from __future__ import annotations
+
+import os
+import random
+from collections.abc import Sequence
+from dataclasses import dataclass, field, fields, is_dataclass, replace
+from datetime import date
+from decimal import Decimal as D
+from typing import Literal, NamedTuple
+
+import pytest
+from sqlalchemy import select
+
+from tik.db.enums import ClaimStatus, Institution, PriceUnit, ReportKind, TransactionType
+from tik.db.models import (
+    HoldingsSnapshot,
+    Import,
+    Portfolio,
+    Security,
+    SecurityClaim,
+    Transaction,
+)
+from tik.importers.base import (
+    ParsedHolding,
+    ParsedTransaction,
+    ParseResult,
+    ReportFile,
+    SecurityRef,
+)
+from tik.importers.manual import VERSION as MANUAL_VERSION
+from tik.ingest import claims
+from tik.ingest.merge_securities import MergeConflictError
+from tik.ingest.rebuild import RebuildFailed, rebuild
+from tik.ingest.staging import AlreadyImportedError, ImportError_, ReplacedError
+
+from .test_claims import BY_ISIN, BY_NUMBER, ISIN, Desk, desk
+
+__all__ = ["desk"]  # the fixture
+
+IN_CI = 200
+SEQUENCES = int(os.environ.get("TIK_MATCHING_SEQUENCES", IN_CI))
+STEPS = 14
+DAYS = [date(2025, 6, 30), date(2025, 7, 31), date(2025, 8, 31)]
+
+RULES = {
+    1: "a rebuild changes nothing that its files don't say differently now",
+    2: "a saved report never stops a rebuild",
+    3: "an answer can be taken back, except a merge",
+    4: "only a merge moves saved rows",
+    5: "uploading the same file again moves no rows",
+    6: "two rows of one holdings report are never one security",
+    7: "the preview says that a file can't be saved",
+    8: "one portfolio never changes what another sees without an admin",
+}
+
+# Sequences that break a rule today: which rules, and the issue that fixes it. One that breaks other
+# rules, or none, fails, so fixing a sequence takes it off this list. Add none: a change to the
+# matching that breaks another sequence isn't done.
+KNOWN: dict[int, tuple[set[int], str]] = {
+    # A parser fix changes the currency that the only holder's file states.
+    48: ({2}, "#241"),
+    93: ({2}, "#241"),
+    # Rows named by their symbol alone (manual history) go to a new security, as the security
+    # they are on took facts from a later report, or the rebuild leaves that new security empty.
+    71: ({1}, "#241"),
+    99: ({1}, "#241"),
+    116: ({1}, "#241"),
+    151: ({1}, "#241"),
+    165: ({1}, "#241"),
+    180: ({1}, "#241"),
+    # An accepted currency makes a report that was saved before it ask about the ISIN.
+    139: ({1}, "#241"),
+}
+
+Source = Literal["bank", "broker", "manual"]
+What = Literal["transactions", "holdings", "both"]
+
+
+class Printed:
+    """Prints as the code that makes it, without what is left at its default."""
+
+    def __repr__(self) -> str:
+        assert is_dataclass(self)
+        given = [(f, getattr(self, f.name)) for f in fields(self)]
+        said = ", ".join(f"{f.name}={value!r}" for f, value in given if value != f.default)
+        return f"{type(self).__name__}({said})"
+
+
+@dataclass(frozen=True, repr=False)
+class Name(Printed):
+    """How a report names the fund. The source says the rest (`ref`)."""
+
+    currency: str | None
+    symbol: str | None = None
+    isin: bool = False
+    dividend: bool = False  # its transaction is a dividend, which only assumes the currency
+
+
+@dataclass(frozen=True, repr=False)
+class Load(Printed):
+    owner: Literal["first", "second"]
+    source: Source
+    what: What
+    names: tuple[Name, ...]
+    day: int = 0
+    admin: bool = False
+
+
+@dataclass(frozen=True, repr=False)
+class Answer(Printed):
+    """An admin's answer to an open question."""
+
+    accept: bool
+    which: int = 0
+
+
+@dataclass(frozen=True, repr=False)
+class Undo(Printed):
+    which: int = 0
+
+
+@dataclass(frozen=True, repr=False)
+class Again(Printed):
+    """Upload a saved file again."""
+
+    which: int = 0
+
+
+@dataclass(frozen=True, repr=False)
+class Fix(Printed):
+    """A parser fix: a saved file gives its first row another name from now on."""
+
+    which: int
+    currency: str
+    symbol: str
+
+
+Step = Load | Answer | Undo | Again | Fix
+
+
+def sequence(seed: int) -> list[Step]:
+    r = random.Random(seed)
+    return [_step(r, first=i < 4) for i in range(STEPS)]
+
+
+def _step(r: random.Random, first: bool) -> Step:
+    kind, which = r.random(), r.randrange(12)
+    if first or kind < 0.5:
+        source: Source = r.choice(["bank", "bank", "broker", "broker", "manual"])
+        what: What = "transactions"
+        if source != "manual" and r.random() < 0.6:
+            what = "both" if source == "broker" and r.random() < 0.3 else "holdings"
+        return Load(
+            owner=r.choice(["first", "second"]),
+            source=source,
+            what=what,
+            names=tuple(_name(r, source, what) for _ in range(r.choice([1, 1, 2]))),
+            day=r.randrange(len(DAYS)),
+            admin=r.random() < 0.2,
+        )
+    if kind < 0.78:
+        return Answer(accept=r.random() < 0.75, which=which)
+    if kind < 0.9:
+        return Undo(which)
+    if kind < 0.95:
+        return Again(which)
+    return Fix(which, r.choice(["ILS", "USD"]), r.choice(["FND", "FNDX"]))
+
+
+def _name(r: random.Random, source: Source, what: What) -> Name:
+    currency, symbol = r.choice(["ILS", "USD"]), r.choice(["FND", "FND", "FNDX"])
+    dividend = what != "holdings" and r.random() < 0.25
+    if source == "manual":
+        return Name(currency, symbol, dividend=dividend)
+    if source == "broker":
+        return Name(currency, r.choice([symbol, symbol, symbol, None]), True, dividend)
+    if what == "holdings" and r.random() < 0.3:  # a holdings report that doesn't say the currency
+        return Name(None)
+    return Name(
+        currency, r.choice([symbol, None]), what == "holdings" and r.random() < 0.5, dividend
+    )
+
+
+def ref(source: Source, name: Name) -> SecurityRef:
+    if source == "bank":  # by the TASE number
+        unit = PriceUnit.AGOROT if name.currency == "ILS" else PriceUnit.MAJOR
+        return replace(BY_NUMBER, isin=ISIN if name.isin else None, symbol=name.symbol,
+                       currency=name.currency, currency_stated=name.currency is not None,
+                       price_unit=unit)  # fmt: skip
+    if source == "broker":
+        return replace(BY_ISIN, symbol=name.symbol, currency=name.currency)
+    return replace(BY_ISIN, key=name.symbol or "", isin=None, currency=name.currency,
+                   currency_stated=False)  # fmt: skip
+
+
+INSTITUTION = {
+    "bank": Institution.OTSAR,
+    "broker": Institution.IBKR,
+    "manual": Institution.OTSAR,
+}
+
+
+@dataclass
+class File:
+    """A saved file: what it says now, and the imports made of it."""
+
+    load: Load
+    data: bytes
+    imports: list[int] = field(default_factory=list)
+    fixed: bool = False  # since it was last saved
+
+    def read(self) -> ParseResult:
+        load, day = self.load, DAYS[self.load.day]
+        result = ParseResult(
+            INSTITUTION[load.source],
+            ReportKind.TRANSACTIONS,
+            MANUAL_VERSION if load.source == "manual" else f"{load.source}-1",
+            load.source,
+        )
+        named = [(name, ref(load.source, name)) for name in load.names]
+        if load.what != "transactions":
+            result.as_of = day
+            result.holdings = [
+                ParsedHolding(i, r, D(10 + i), {}, price=D(100))
+                for i, (name, r) in enumerate(named)
+                if not name.dividend
+            ]
+        if load.what == "holdings":
+            result.report_kind = ReportKind.HOLDINGS
+            return result
+        result.period_from, result.period_to = date(day.year, 1, 1), day
+        result.transactions = [
+            ParsedTransaction(i, day, "dividend", r.currency or "ILS", D(50), {}, security=r,
+                              type=TransactionType.DIVIDEND)
+            if name.dividend else
+            ParsedTransaction(i, day, "buy", r.currency or "ILS", D(-1000), {}, security=r,
+                              quantity=D(10), price=D(100), price_unit=r.price_unit,
+                              type=TransactionType.BUY)
+            for i, (name, r) in enumerate(named)
+        ]  # fmt: skip
+        return result
+
+
+class On(NamedTuple):
+    """Where a saved row is."""
+
+    import_id: int
+    security: int
+
+
+Facts = dict[int, tuple[object, ...]]
+Questions = set[tuple[int, str, str]]
+
+
+@dataclass
+class State:
+    rows: dict[tuple[object, ...], On]
+    facts: Facts
+    questions: Questions
+    owners: dict[int, str]  # of the imports
+
+    def held_by(self, owner: str) -> set[int]:
+        return {on.security for on in self.rows.values() if self.owners[on.import_id] == owner}
+
+
+class Run:
+    """One sequence: what it did, and the rules it broke, each with the first case."""
+
+    def __init__(self, desk: Desk) -> None:
+        self.desk, self.session = desk, desk.session
+        self.files: list[File] = []
+        self.log: list[str] = []
+        self.broken: dict[int, str] = {}
+
+    def break_rule(self, rule: int, how: str) -> None:
+        self.broken.setdefault(rule, how)
+
+    def state(self) -> State:
+        s = self.session
+        s.expire_all()
+        rows: dict[tuple[object, ...], On] = {}
+        for t in s.scalars(select(Transaction)):
+            assert t.security_id is not None
+            rows["trade", t.account_id, t.fingerprint] = On(t.import_id, t.security_id)
+        for h in s.scalars(select(HoldingsSnapshot)):  # (a file's rows differ in quantity)
+            rows["holding", h.account_id, h.as_of, h.quantity] = On(h.import_id, h.security_id)
+        return State(
+            rows,
+            {
+                x.id: (x.isin, x.symbol, x.currency, x.tase_number, x.price_unit, x.kind)
+                for x in s.scalars(select(Security))
+            },
+            {(c.security_id, c.field.value, c.value) for c in claims.open_claims(s)},
+            {i.id: s.get_one(Portfolio, i.portfolio_id).name for i in s.scalars(select(Import))},
+        )
+
+    # --- steps ----------------------------------------------------------------------------------
+
+    def do(self, step: Step) -> None:
+        before, broken = self.state(), set(self.broken)
+        match step:
+            case Load():
+                said = self.load(step, before)
+            case Answer():
+                said = self.answer(step, before)
+            case Undo():
+                said = self.undo(step)
+            case Again():
+                said = self.again(step, before)
+            case Fix():
+                said = self.fix(step)
+        self.check_moves(before, self.state())
+        new = [f"rule {n}" for n in self.broken if n not in broken]
+        self.log.append(f"{step!r},  # {said}" + (f" (breaks {', '.join(new)})" if new else ""))
+
+    def load(self, step: Load, before: State) -> str:
+        file = File(step, f"report {next(self.desk.numbers)}".encode())
+        self.desk.reports[file.data] = file.read
+        said = self.save(file, before)
+        if file.imports:
+            self.files.append(file)
+        return said
+
+    def save(self, file: File, before: State) -> str:
+        load, session = file.load, self.session
+        portfolio = self.desk.first if load.owner == "first" else self.desk.second
+        service = self.desk.service(portfolio, load.admin)
+        blockers: list[str] = []
+        try:
+            imp = service.stage(ReportFile("r.xlsx", file.data))
+            if imp.account_id is None:
+                service.create_account(imp.id, load.source)
+            blockers = service.preview(imp.id).blockers
+            service.commit(imp.id)
+            session.commit()
+        except (AlreadyImportedError, ReplacedError) as e:
+            session.rollback()
+            return f"refused: {type(e).__name__}"
+        except ImportError_ as e:
+            session.rollback()
+            if not blockers:
+                self.break_rule(7, f"refused only when saved: {e}")
+            return f"refused: {e}"
+        file.imports.append(imp.id)
+        file.fixed = False
+        after = self.state()
+        rows = len(file.read().holdings)
+        on = [
+            o.security for k, o in after.rows.items() if k[0] == "holding" and o.import_id == imp.id
+        ]
+        if len(set(on)) != rows:
+            self.break_rule(6, f"{rows} rows on securities {on}")
+        if not load.admin:
+            other = "Second" if load.owner == "first" else "First"
+            for i in sorted(before.held_by(other)):
+                if before.facts[i] != after.facts.get(i):
+                    self.break_rule(8, f"security {i}: {before.facts[i]} -> {after.facts.get(i)}")
+        return f"saved as import {imp.id}"
+
+    def answer(self, step: Answer, before: State) -> str:
+        session = self.session
+        asked = claims.open_claims(session)
+        if not asked:
+            return "no question"
+        claim_id = asked[step.which % len(asked)].id
+
+        def answer() -> SecurityClaim:
+            claim = session.get_one(SecurityClaim, claim_id)
+            security = session.get_one(Security, claim.security_id)
+            other = claims.merges_with(session, security, claim)
+            shown = (session, claim.id, claims.stored_value(security, claim.field),
+                     other.id if other else None)  # fmt: skip
+            if step.accept:
+                also = claims.settles_kind(session, claim)
+                claims.accept(*shown, also.value if also else None)
+            else:
+                claims.keep(*shown)
+            return session.get_one(SecurityClaim, claim_id)
+
+        try:
+            claim = answer()
+        except MergeConflictError:
+            session.rollback()
+            return "refused: an account holds both on one day"
+        said = f"{claim.field.value} {claim.value} of security {claim.security_id}"
+        if claim.final:
+            session.commit()
+            return f"{said}, a merge"
+        # Taken back at once, it leaves what there was. Then it is given again.
+        claims.undo(session, claim_id)
+        back = self.state()
+        if (back.facts, back.questions) != (before.facts, before.questions):
+            self.break_rule(3, f"{said}: {_difference(before, back)}")
+        session.rollback()
+        answer()
+        session.commit()
+        return said
+
+    def undo(self, step: Undo) -> str:
+        answered = sorted(claims.answered(self.session), key=lambda c: c.id)
+        if not answered:
+            return "no answer"
+        claim = answered[step.which % len(answered)]
+        said = f"{claim.field.value} {claim.value} of security {claim.security_id}"
+        claims.undo(self.session, claim.id)
+        self.session.commit()
+        if claim.status is not ClaimStatus.PENDING:
+            self.break_rule(3, f"{said} is still answered")
+        return said
+
+    def again(self, step: Again, before: State) -> str:
+        if not self.files:
+            return "no file"
+        file = self.files[step.which % len(self.files)]
+        fixed = file.fixed
+        said = self.save(file, before)
+        if not fixed:
+            after = self.state()
+            moved = [
+                f"{key}: security {on.security} -> {after.rows[key].security}"
+                for key, on in before.rows.items()
+                if key in after.rows and after.rows[key].security != on.security
+            ]
+            if moved:
+                self.break_rule(5, "; ".join(moved))
+        return f"file of import {file.imports[0]}: {said}"
+
+    def fix(self, step: Fix) -> str:
+        # Not a holdings report of two rows: both could then be one listing, which no fix makes.
+        files = [f for f in self.files if f.load.what == "transactions" or len(f.load.names) == 1]
+        if not files:
+            return "no file"
+        file = files[step.which % len(files)]
+        old = file.load.names[0]
+        new = replace(old, currency=step.currency, symbol=step.symbol)
+        if new != old:
+            file.load = replace(file.load, names=(new, *file.load.names[1:]))
+            file.fixed = True
+        return f"file of import {file.imports[0]}: was {old}"
+
+    def rebuild(self) -> None:
+        for nth in ("first", "second"):
+            before = self.state()
+            changed = (
+                {i for f in self.files if f.fixed for i in f.imports} if nth == "first" else set()
+            )
+            try:
+                rebuild(self.session, self.desk.settings)
+            except RebuildFailed as e:
+                self.session.rollback()
+                self.break_rule(2, f"the {nth} rebuild: {e}")
+                return
+            after = self.state()
+            if not changed:
+                if before != after:
+                    self.break_rule(1, f"the {nth} rebuild: {_difference(before, after)}")
+                continue
+            # A file reads differently: the others' rows stay, and no new security is left empty.
+            others = {k: on for k, on in before.rows.items() if on.import_id not in changed}
+            used = {on.security for on in after.rows.values()}
+            if any(after.rows.get(k) != on for k, on in others.items()) or (
+                after.facts.keys() - before.facts.keys() - used
+            ):
+                self.break_rule(1, f"the {nth} rebuild: {_difference(before, after)}")
+
+    def check_moves(self, before: State, after: State) -> None:
+        for key, on in before.rows.items():
+            now = after.rows.get(key)
+            if now is None or now.import_id != on.import_id or now.security == on.security:
+                continue
+            if on.security in after.facts:  # (a merge removes it)
+                self.break_rule(4, f"{key}: security {on.security} -> {now.security}")
+
+    def __str__(self) -> str:
+        steps = "\n".join(f"    {line}" for line in self.log)
+        rules = "\n".join(f"Rule {n}, {RULES[n]}:\n  {how}" for n, how in self.broken.items())
+        return f"[\n{steps}\n]\n{rules or 'No rule is broken.'}"
+
+
+def _difference(before: State, after: State) -> str:
+    said = []
+    for what in ("rows", "facts", "questions"):
+        b, a = getattr(before, what), getattr(after, what)
+        b, a = (set(x.items()) if isinstance(x, dict) else x for x in (b, a))
+        if a != b:
+            said.append(f"{what}: {sorted(b - a, key=str)} -> {sorted(a - b, key=str)}")
+    return "; ".join(said)
+
+
+def run(desk: Desk, steps: Sequence[Step]) -> Run:
+    """Do the steps, then rebuild twice."""
+    done = Run(desk)
+    for step in steps:
+        done.do(step)
+    done.rebuild()
+    return done
+
+
+@pytest.mark.parametrize("seed", range(SEQUENCES))
+def test_a_random_sequence_keeps_the_rules(desk: Desk, seed: int) -> None:
+    done = run(desk, sequence(seed))
+    known, issue = KNOWN.get(seed, (set(), ""))
+    if set(done.broken) != known:
+        expected = f"Known to break {sorted(known)} ({issue}).\n" if known else ""
+        pytest.fail(f"sequence {seed}:\n{expected}{done}", pytrace=False)
+
+
+def test_a_sequence_prints_as_steps_to_paste(desk: Desk) -> None:
+    steps = [
+        Load("first", "bank", "holdings", (Name("ILS", isin=True), Name("USD")), day=2),
+        Load("second", "broker", "both", (Name("USD", "FND", isin=True, dividend=True),)),
+        Answer(accept=False, which=3),
+        Undo(),
+        Again(1),
+        Fix(0, "USD", "FNDX"),
+    ]
+    done = Run(desk)
+    for step in steps:
+        done.do(step)
+    done.break_rule(2, "the first rebuild: why")
+    printed, rules = str(done).split("\n]\n")
+    assert eval(printed + "\n]") == steps
+    assert rules == "Rule 2, a saved report never stops a rebuild:\n  the first rebuild: why"
