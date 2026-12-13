@@ -2317,11 +2317,13 @@ class ImportService:
                 CashSnapshot.currency.in_(reported),
             )
         )
-        # (none of a rebuild's that a later report replaces: they could make an empty security)
-        holdings = [] if self._taken_over(imp) else result.holdings
-        if holdings:
-            self._settle_currencies(result, imp.id)
-        for h in holdings:
+        self._settle_currencies(result, imp.id)
+        taken_over = self._taken_over(imp)
+        for h in result.holdings:
+            if taken_over:  # no row, nor an empty security, but what it says is still said
+                if self._find_security(h.security) is not None:
+                    self._security_id(h.security, imp.id)
+                continue
             security_id = self._security_id(h.security, imp.id)
             assert security_id is not None
             # Asked of the database: a row written before may have moved here in a merge.
@@ -2709,67 +2711,101 @@ class ImportService:
         row of each."""
         if ref.isin or ref.key.isdigit():
             return None
-        key = ("alone", ref.symbol or ref.key, ref.currency, ref.price_unit)
+        key = _alone_key(ref)
         if key not in self._kept_on:
             self._kept_on[key] = self._on_alone(ref)
         return self._kept_on[key]
 
     def _on_alone(self, ref: SecurityRef) -> Security | None:
         symbol = ref.symbol or ref.key
-        numbered = or_(Security.isin.is_not(None), Security.tase_number.is_not(None))
         # (a listing with its ISIN for a symbol may have got a real one in the merge)
         named = or_(Security.symbol == symbol, Security.isin == symbol)
-        known = self.session.scalars(
-            select(Security).where(named, numbered).order_by(Security.id)
-        ).all()
-        if any(_is_alone(h, ref) for h in self._holding):
-            known = [s for s in known if not any(_names(h, s) for h in self._holding)]
+        numbered = or_(Security.isin.is_not(None), Security.tase_number.is_not(None))
+        known = [
+            s
+            for s in self.session.scalars(
+                select(Security).where(named, numbered).order_by(Security.id)
+            )
+            if (s.price_unit is PriceUnit.CRYPTO) == (ref.price_unit is PriceUnit.CRYPTO)
+            and not self._held_with(s, ref)
+        ]
         if not known:
             return None  # (no file to read)
         all_rows = self._rows_now() if self.were_on is None else self.were_on
         bare = self._by_symbol(ref, False)
-
-        def on(import_id: int) -> list[Security]:
-            rows = all_rows.get(import_id, set())
-            if bare is not None and any(s == bare.id for s, _ in rows):
-                return []
-            fits = {
-                s
-                for s, currency in rows
-                if ref.currency is None or currency in (None, ref.currency)
-            }
-            return [s for s in known if s.id in fits]
-
-        if self.were_on is not None and ref in self._named:
-            own = on(self._importing or 0)
-            if len(own) == 1:
-                return own[0]
-        maybe = None
+        ids = {s.id for s in (*known, bare) if s is not None}
         imports = self.session.scalars(
             select(Import)
-            .where(Import.id.in_([i for i in all_rows if on(i)]),
+            .where(Import.id.in_([i for i, rows in all_rows.items() if ids & {s for s, _ in rows}]),
                    Import.portfolio_id == self.portfolio_id, Import.raw_path != "")
             .order_by(Import.id.desc())
-        )  # fmt: skip
+        ).all()  # fmt: skip
+        if self.were_on is not None and ref in self._named:
+            own = [i for i in imports if i.id == self._importing]
+            found = [self._alone_in(i, all_rows[i.id], known, bare, ref)[0] for i in own]
+            if found and found[0] is not None:
+                return found[0]
         # An account's reports of one layout name a security one way, or changed it once: the
         # newest and the oldest of each are read, not all.
         layouts: dict[tuple[object, ...], list[Import]] = {}
         for imp in imports:
-            layout = (imp.account_id, imp.institution, imp.report_kind, imp.parser_version)
-            layouts.setdefault(layout, []).append(imp)
-        ends = {imp.id: imp for same in layouts.values() for imp in (same[0], same[-1])}
-        for imp in ends.values():
-            result = self._read_before(imp)
-            refs = [] if result is None else self._refs(result)
-            if not any(_is_alone(r, ref) for r in refs):
+            if any(s.id == on for s in known for on, _ in all_rows[imp.id]):
+                layout = (imp.account_id, imp.institution, imp.report_kind, imp.parser_version)
+                layouts.setdefault(layout, []).append(imp)
+        maybe = None
+        for imp in {i.id: i for same in layouts.values() for i in (same[0], same[-1])}.values():
+            security, sure = self._alone_in(imp, all_rows[imp.id], known, bare, ref)
+            if sure:
+                return security
+            maybe = maybe or security
+        # (somebody else's listing with the symbol says nothing about this portfolio's rows)
+        has_bare = bare and any(bare.id == s for imp in imports for s, _ in all_rows[imp.id])
+        return None if has_bare else maybe
+
+    def _held_with(self, security: Security, ref: SecurityRef) -> bool:
+        """Whether the file being imported holds both the security, by its ISIN or number, and
+        what it names by the symbol alone."""
+        return any(_is_alone(h, ref) for h in self._holding) and any(
+            _names(h, security) for h in self._holding
+        )
+
+    def _alone_in(
+        self,
+        imp: Import,
+        rows: set[claims.RowOn],
+        known: list[Security],
+        bare: Security | None,
+        ref: SecurityRef,
+    ) -> tuple[Security | None, bool]:
+        """Which of these securities the rows are on that an import's file gives the reference's
+        symbol alone, and whether that is certain: the file doesn't name the security otherwise
+        too. Its trades and its holdings are looked at apart, each by their own rows. None when
+        those rows are on the listing that the symbol finds (`bare`)."""
+        result = self._read_before(imp)
+        if result is None:
+            return None, False
+        maybe = None
+        for said, held in (
+            ([t.security for t in result.transactions if t.security is not None], False),
+            ([h.security for h in result.holdings], True),
+        ):
+            if not any(_is_alone(r, ref) for r in said):
                 continue
-            found = on(imp.id)
-            alone = [s for s in found if not any(_names(r, s) for r in refs)]
+            on = {
+                s
+                for s, currency in rows
+                if (currency is None if held else currency and ref.currency in (None, currency))
+            }
+            # (a holding's currency isn't stored: the listing's own, unless it may be another's)
+            if bare and bare.id in on and not (held and _other_currency(bare.currency, ref)):
+                continue
+            found = [s for s in known if s.id in on]
+            alone = [s for s in found if not any(_names(r, s) for r in said)]
             if len(alone) == 1:
-                return alone[0]
+                return alone[0], True
             if len(found) == 1:
                 maybe = maybe or found[0]
-        return maybe if bare is None else None
+        return maybe, False
 
     def _was_renamed(self, ref: SecurityRef) -> Security | None:
         """During a rebuild: the listing that the import being read had these rows on before it,
@@ -3250,6 +3286,19 @@ class ImportService:
     def _claim_isin(self, security: Security, p: Proposal) -> None:
         """Give a security the ISIN a report names for it. If another security holds it (IBKR's,
         stored by ISIN before this TASE number was linked to it), they are one: merged."""
+        # What the file names by the symbol alone goes on with the listing, which has an ISIN now.
+        for ref in self._named:
+            if (
+                not ref.isin
+                and not ref.key.isdigit()
+                and self._named_alone(ref) is None
+                and self._by_symbol(ref, False) is security
+                and not (
+                    any(_is_alone(h, ref) for h in self._holding)
+                    and any(h.isin == p.value for h in self._holding)
+                )
+            ):
+                self._kept_on[_alone_key(ref)] = security
         if p.other is not None:
             old = p.other.id
             # Merged away, or the one with the ISIN now: either way the ISIN finds it.
@@ -3332,13 +3381,22 @@ def _same_name(one: SecurityRef, other: SecurityRef) -> bool:
     return not one.key.isdigit() and (one.isin, one.currency) == (other.isin, other.currency)
 
 
+def _alone_key(ref: SecurityRef) -> tuple[str | None, ...]:
+    return ("alone", ref.symbol or ref.key, ref.currency, ref.price_unit)
+
+
+def _other_currency(currency: str | None, ref: SecurityRef) -> bool:
+    return len({currency, ref.currency} - {None}) > 1
+
+
 def _is_alone(one: SecurityRef, other: SecurityRef) -> bool:
-    """Whether a reference names its security by the other's symbol alone, in the same currency
+    """Whether a reference names its security by the other's symbol alone, in no other currency
     (the unit may differ, as in `_by_symbol`; a coin is only a coin)."""
     return (
         not one.isin
         and not one.key.isdigit()
-        and (one.symbol or one.key, one.currency) == (other.symbol or other.key, other.currency)
+        and (one.symbol or one.key) == (other.symbol or other.key)
+        and not _other_currency(one.currency, other)
         and (one.price_unit is PriceUnit.CRYPTO) == (other.price_unit is PriceUnit.CRYPTO)
     )
 

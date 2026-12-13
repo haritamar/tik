@@ -2849,6 +2849,90 @@ def test_other_ways_to_name_the_symbol_alone_stay_too(
     rebuild_changes_nothing(desk)
 
 
+MANUAL_FND = SecurityRef(
+    key="FND", currency="ILS", price_unit=PriceUnit.MAJOR, kind=SecurityKind.ETF
+)
+
+
+def test_manual_history_of_one_symbol_in_two_currencies_stays_apart(desk: Desk) -> None:
+    """Its rows state no currency of the security: the other listing would fit them too."""
+    other, own, dollars = listing_beside_dollars(desk)
+    both = MANUAL_FND, replace(MANUAL_FND, currency="USD")
+    desk.load(other, *both, trades=True, account="88")
+    [abroad] = securities_of(desk, other) - {own}
+    take_back(desk, dollars)
+    desk.load(other, SHEKELS, day=JULY)
+    merge_listings(desk, other)
+
+    def on() -> set[tuple[str, int | None]]:
+        return {(t.currency, t.security_id) for t in desk.session.scalars(select(Transaction))}
+
+    assert on() == {("ILS", own), ("USD", abroad)}
+    rebuild_changes_nothing(desk)
+    desk.load(other, *both, trades=True, account="88")
+    desk.load(other, MANUAL_FND, trades=True, account="99")
+    desk.load(other, replace(MANUAL_FND, **NO_CURRENCY), trades=True, account="66")
+    assert on() == {("ILS", own), ("USD", abroad)}
+    rebuild_changes_nothing(desk)
+
+
+def mixed(desk: Desk, portfolio: Portfolio, trade: SecurityRef, *held: SecurityRef) -> int:
+    """A report of trades in one listing and of holdings; its import."""
+    service, imp_id = desk.stage(portfolio, trade, trades=True)
+    [read] = list(desk.reports.values())[-1:]
+
+    def with_holdings() -> ParseResult:
+        result = read()
+        result.as_of = DAY
+        result.holdings = [ParsedHolding(9 + i, r, D(10), {}, price=D(100))
+                           for i, r in enumerate(held)]  # fmt: skip
+        return result
+
+    desk.reports[list(desk.reports)[-1]] = with_holdings
+    imp = desk.session.get_one(Import, imp_id)
+    imp.as_of = DAY
+    service.commit(imp_id)
+    desk.session.commit()
+    return imp_id
+
+
+@pytest.mark.parametrize("says", [{"currency": "USD"}, {"price_unit": PriceUnit.CRYPTO}])
+def test_replaced_trades_by_the_symbol_alone_arent_the_holding_by_isin(
+    desk: Desk, says: dict[str, object]
+) -> None:
+    """The holding is the only row left of a file whose trades are in something else."""
+    trade = replace(ALONE_FND, **says)  # type: ignore[arg-type]
+    mixed(desk, desk.first, trade, SHEKELS)
+    desk.load(desk.first, trade, trades=True)
+    assert len(securities_of(desk, desk.first)) == 2
+    rebuild_changes_nothing(desk)
+
+
+def test_a_rebuild_keeps_the_question_of_replaced_holdings(desk: Desk) -> None:
+    """Its trades still have rows of the security."""
+    desk.load(desk.second, BY_NUMBER)
+    mixed(desk, desk.first, BY_NUMBER, replace(BY_NUMBER, symbol="FND"))
+    desk.load(desk.first)
+    assert desk.open() == [(ClaimField.SYMBOL, "FND")]
+    rebuild_changes_nothing(desk)
+
+
+def test_an_admins_trades_that_merge_the_listing_go_on_with_it(desk: Desk) -> None:
+    other, own, dollars = listing_beside_dollars(desk)
+    take_back(desk, dollars)
+    desk.load(other, SHEKELS, ALONE_FND, trades=True, day=LAST, admin=True)
+    assert {s for _, s in where(desk)} == {own}
+    rebuild_changes_nothing(desk)
+
+
+def test_an_admins_holdings_that_merge_the_listing_keep_both(desk: Desk) -> None:
+    other, _, dollars = listing_beside_dollars(desk)
+    take_back(desk, dollars)
+    assert desk.load(other, SHEKELS, ALONE_FND, day=LAST, admin=True).conflicts == []
+    assert len(securities_of(desk, other)) == 2
+    rebuild_changes_nothing(desk)
+
+
 def test_a_holdings_report_with_the_merged_one_and_its_symbol_alone_keeps_both(desk: Desk) -> None:
     """A day holds one row of a security, so one of them has to be another."""
     other, own = merged_with_a_report_by_symbol(desk)
@@ -2860,7 +2944,8 @@ def test_a_holdings_report_with_the_merged_one_and_its_symbol_alone_keeps_both(d
     rebuild_changes_nothing(desk)
 
 
-def test_trades_by_both_names_are_on_the_merged_one(desk: Desk) -> None:
+@pytest.mark.parametrize("theirs", [True, False])
+def test_trades_by_both_names_are_on_the_merged_one(desk: Desk, theirs: bool) -> None:
     """Also where no report names the symbol alone without the ISIN beside it."""
     other, own, dollars = listing_beside_dollars(desk)
     both = ALONE_FND, replace(SHEKELS, symbol="FNDX")
@@ -2870,6 +2955,8 @@ def test_trades_by_both_names_are_on_the_merged_one(desk: Desk) -> None:
     merge_listings(desk, other)
     assert securities_of(desk, other) == {own}
     rebuild_changes_nothing(desk)
+    if theirs:  # somebody else's listing with the symbol
+        desk.load(desk.second, ALONE_FND, account="88")
     desk.load(other, ALONE_FND, trades=True, day=JULY, account="88")
     assert securities_of(desk, other) == {own}
     rebuild_changes_nothing(desk)
