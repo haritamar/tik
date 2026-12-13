@@ -73,8 +73,6 @@ class Outdated:
     reason: Note
     # Counted up to the end, but without a holdings report that doesn't fit its other data.
     without_report: bool
-    # The approximate prices and rates `value` was made of: that day's, and the later moves'.
-    rests_on: frozenset[ApproximateKey] = frozenset()
 
 
 # ---- What is known of an account
@@ -609,18 +607,27 @@ def outdated(d: AccountData, market: Market, end: date, currency: str) -> Outdat
     without_report = not cut and any(day <= end for day in d.ignored)
     if not cut and not without_report:
         return None
-    with market.recorded_apart() as rests_on:
-        found = since(d, market, end, currency)
+    found = since(d, market, end, currency)
     if found.emptied:
         return None
-    return Outdated(
-        d.account.id, last, found.value(end), d.reason, without_report, frozenset(rests_on)
-    )
+    return Outdated(d.account.id, last, found.value(end), d.reason, without_report)
 
 
-def values_rest_on(stale: Iterable[Outdated]) -> set[ApproximateKey]:
-    """The approximate prices and rates that these accounts' values were made of."""
-    return {key for o in stale for key in o.rests_on}
+def values_rest_on(
+    settled: Iterable[AccountData], market: Market, end: date, currency: str
+) -> set[ApproximateKey]:
+    """The approximate prices and rates that these accounts' values at `end` are made of: those of
+    the last day each is valued on, and of the later moves. That day can be before `end` also for
+    an account that isn't outdated (a pension counts at its latest report's value)."""
+    keys: set[ApproximateKey] = set()
+    for d in settled:
+        if not has_begun(d, end):
+            continue
+        with market.recorded_apart() as rests_on:
+            found = since(d, market, end, currency)
+        if not found.emptied:
+            keys |= rests_on
+    return keys
 
 
 def late_history(d: AccountData) -> Note | None:

@@ -394,7 +394,7 @@ def test_an_old_price_rate_and_checked_currency_also_used_later_are_in_the_value
     stale = report.lines[0].outdated
     assert stale is not None and stale.as_of == date(2025, 4, 2)
     assert report.total is not None and report.total.value == D("2400.00")
-    found = {v.kind: v for v in market.approximate_values(end, stale.rests_on)}
+    found = {v.kind: v for v in market.approximate_values(end, report.rests_on)}
     assert set(found) == {"last_price", "last_rate", "currency_checked"}
     assert all(v.in_value and v.last == date(2025, 4, 10) for v in found.values())
     # Without the account's own value, only the end day itself counts.
@@ -444,7 +444,7 @@ def test_what_another_account_used_on_the_outdated_accounts_day_is_not_in_the_va
         in market._approximate_days[("price", "S1100003 (1100003)", "cost", z.id, date(2025, 3, 1))]
     )  # used on Bank's day too
     assert [(v.kind, v.security_id) for v in report.last_known] == [("cost", x.id)]
-    costs = [v for v in market.approximate_values(end, stale.rests_on) if v.kind == "cost"]
+    costs = [v for v in market.approximate_values(end, report.rests_on) if v.kind == "cost"]
     assert {v.security_id: v.in_value for v in costs} == {x.id: True, z.id: False}
 
 

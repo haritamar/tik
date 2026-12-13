@@ -51,7 +51,8 @@ class ApproximateValue:
     # (its price) and the day it is from.
     security_id: int | None = None
     as_of: date | None = None
-    # The value at the end rests on it: used that day, or by an outdated account's value.
+    # The value at the end rests on it: used that day, or by the value of an account valued only
+    # to an earlier day.
     in_value: bool = False
 
 
@@ -176,15 +177,15 @@ class Market:
         )
 
     def approximate_values(
-        self, end: date | None = None, outdated: Collection[ApproximateKey] = ()
+        self, end: date | None = None, earlier: Collection[ApproximateKey] = ()
     ) -> list[ApproximateValue]:
         """What was approximate, grouped by security or currency and kind, sorted by name.
         `in_value` says which of them the value at `end` rests on: those used that day, and
-        `outdated`, what the accounts counted at an earlier day's value rest on
-        (`Outdated.rests_on`). A price only another account used that day isn't one."""
+        `earlier`, what the accounts counted at an earlier day's value rest on
+        (`known.values_rest_on`). A price only another account used that day isn't one."""
         return sorted(
             (ApproximateValue(what, name, kind, len(days), min(days), max(days), sid, as_of,
-                              end in days or (what, name, kind, sid, as_of) in outdated)
+                              end in days or (what, name, kind, sid, as_of) in earlier)
              for (what, name, kind, sid, as_of), days in self._approximate_days.items()),
             key=lambda v: (v.name, v.kind, v.as_of or date.min),
         )  # fmt: skip

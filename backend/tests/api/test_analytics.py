@@ -1200,3 +1200,32 @@ def test_allocation_says_which_cash_is_a_funds_balance(
     for h in (x for x in managed["holdings"] if x["security_id"] is None):
         assert [c["asset_class"] for c in h["classes"]] == ["unclassified"]
         assert h["stock_share"] is None
+
+
+@pytest.mark.parametrize(
+    ("route", "params"),
+    [
+        ("summary", {}),
+        ("allocation", {}),
+        ("returns", {}),
+        ("returns", {"by": "tag"}),
+        ("value-series", {}),
+        ("costs", {}),
+    ],
+)
+def test_the_old_rate_a_pensions_latest_report_rests_on_is_in_the_value(
+    client: TestClient, route: str, params: dict[str, str]
+) -> None:
+    """A pension valued only to its latest report, of 30/06, isn't outdated, but its dollars rest
+    on the rate of 01/06 (#104): every route says so at a later end."""
+    from ..analytics.test_known import old_rate_pension
+
+    with database(client).sessions() as session:
+        old_rate_pension(session)
+        session.commit()
+    day = {"day" if route == "allocation" else "end": "2025-10-31", "currency": "USD"}
+    out = client.get(f"/api/analytics/{route}", params=day | params).json()
+    assert out["outdated"] == []
+    entries = out["approximate_values" if route == "summary" else "approximate"]
+    found = [(a["kind"], a["name"], a["as_of"]) for a in entries if a["in_value"]]
+    assert found == [("last_rate", "USD", "2025-06-01")]
