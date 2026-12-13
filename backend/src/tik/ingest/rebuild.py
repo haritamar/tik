@@ -58,7 +58,7 @@ from tik.db.models import (
     StagedTransaction,
     Transaction,
 )
-from tik.ingest.claims import holders
+from tik.ingest.claims import holders, rows_on
 from tik.ingest.estimates import match_estimated_dates
 from tik.ingest.queue import mark_all_previews_due
 from tik.ingest.staging import COMMITTED_SEQ, ImportError_, ImportService
@@ -506,6 +506,8 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
     # Who holds what can't be read from the rows while they are replayed: a file read differently
     # now still changes no shared fact of a security another portfolio holds (old#335).
     held_before = holders(session)
+    # A report that names a security by its ISIN stays on it, whatever was accepted since (#161).
+    were_on = rows_on(session)
     _delete_imported(session)
     held_ids = _hold_ids(session, floor)
     # Each import sees only what was committed before it, as when it was first imported: the
@@ -520,7 +522,7 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
     def service(imp: Import) -> ImportService:
         if imp.portfolio_id not in services:
             services[imp.portfolio_id] = ImportService(
-                session, settings, imp.portfolio_id, holders=held_before
+                session, settings, imp.portfolio_id, holders=held_before, were_on=were_on
             )
         return services[imp.portfolio_id]
 

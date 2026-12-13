@@ -195,9 +195,64 @@ def record(
         session.flush()
     if claim.status is ClaimStatus.PENDING and field is ClaimField.CURRENCY:
         claim.price_unit = price_unit
-    if session.get(SecurityClaimSource, (claim.id, import_id)) is None:
+    if not says(session, claim, import_id):
         session.add(SecurityClaimSource(claim_id=claim.id, import_id=import_id))
         session.flush()
+
+
+def says(session: Session, claim: SecurityClaim, import_id: int) -> bool:
+    return session.get(SecurityClaimSource, (claim.id, import_id)) is not None
+
+
+def imports_on(session: Session, security_id: int, portfolio_id: int) -> list[Import]:
+    """The portfolio's imports that have rows of the security, the newest first."""
+    rows = (
+        exists().where(model.import_id == Import.id, model.security_id == security_id)
+        for model in (Transaction, HoldingsSnapshot)
+    )
+    return list(
+        session.scalars(
+            select(Import)
+            .where(Import.portfolio_id == portfolio_id, or_(*rows))
+            .order_by(Import.id.desc())
+        )
+    )
+
+
+def asked_about(session: Session, security_id: int, currency: str) -> bool:
+    """Whether an admin accepted a currency for the security, or was asked about this one."""
+    return (
+        session.scalar(
+            select(SecurityClaim.id)
+            .where(
+                SecurityClaim.security_id == security_id,
+                SecurityClaim.field == ClaimField.CURRENCY,
+                or_(SecurityClaim.status == ClaimStatus.ACCEPTED, SecurityClaim.value == currency),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+# A security that an import has rows of, with a transaction's currency (None: a holding).
+RowOn = tuple[int, str | None]
+
+
+def rows_on(session: Session, import_id: int | None = None) -> dict[int, set[RowOn]]:
+    """What each import (or one) has rows of."""
+    found: dict[int, set[RowOn]] = {}
+    trades = select(Transaction.import_id, Transaction.security_id, Transaction.currency)
+    holdings = select(HoldingsSnapshot.import_id, HoldingsSnapshot.security_id)
+    if import_id is not None:
+        trades = trades.where(Transaction.import_id == import_id)
+        holdings = holdings.where(HoldingsSnapshot.import_id == import_id)
+    for imp, security_id, currency in session.execute(trades.distinct()):
+        if security_id is not None:
+            found.setdefault(imp, set()).add((security_id, currency))
+    for imp, security_id in session.execute(holdings.distinct()):
+        found.setdefault(imp, set()).add((security_id, None))
+    return found
 
 
 def forget_import(session: Session, import_id: int) -> None:
