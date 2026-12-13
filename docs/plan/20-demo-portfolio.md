@@ -48,6 +48,14 @@ A portfolio of invented data that can be shown to anyone, with meaningful number
 - **Nobody is notified about it**, since notifications go to a portfolio's managers and it has none.
 - **Feedback and errors sent from it say so.** Their link to the portfolio goes with the next build, so the server marks the row itself (`demo` in the feedback's `params` or the error's `context`), and `tik feedback list` prints `demo` on its line.
 
+### Kept complete by tests
+
+**Tests, not reminders, keep the demo complete (decided with the maintainer, 11/12/2026; #48).** A feature that comes without demo data fails one of these:
+
+- **Tables and values** (`backend/tests/demo/test_coverage.py`). The test builds the demo offline. Every table that points at a portfolio, directly or through an account, an import or a tag, must have a row of it, and the demo must use every value of the enums that pages branch on (account kinds, portfolio groups, transaction types, institutions and others). What has none is named in a list with its reason, and an entry that isn't true any more fails too. A new enum must be put on one side or the other. Some gaps are there only because the demo doesn't have them yet (tags, provident funds, dividends and others): #130.
+- **The delete.** The same file gives every one of those tables a row of the demo, also those it has none in, deletes the demo, and checks that none keeps a row of it.
+- **Pages** (`frontend/e2e/demo.spec.ts`). Every page in the app's own list opens on the demo, in both languages, and must show the cards, charts and rows named for it, with no empty state, error or failed request. A page that isn't named fails. The test also reaches the demo as a user does: by the link shown to someone with no portfolio, and from the portfolio menu.
+
 ### It decides nothing for real portfolios
 
 Securities and prices are shared, so the demo's reports could otherwise change what others see:
