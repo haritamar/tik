@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, func, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, event, func, select, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from tik import access
@@ -699,7 +699,10 @@ def test_two_builds_deleting_one_portfolio_leave_no_raw_file(
         other = db.sessions()
         locked = select(Portfolio.id).where(Portfolio.id == portfolio_id).with_for_update()
         assert other.scalar(locked) == portfolio_id
-        waiting = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+        waiting = text(  # in this test's database only
+            "SELECT count(*) FROM pg_locks JOIN pg_stat_activity USING (pid)"
+            " WHERE NOT granted AND datname = current_database()"
+        )
 
         def finish() -> None:
             with other, db.sessions() as watch:
@@ -723,6 +726,36 @@ def test_two_builds_deleting_one_portfolio_leave_no_raw_file(
     assert store.list() == []
     with db.sessions() as session:
         assert session.scalar(select(func.count()).select_from(Portfolio)) == 0
+
+
+@pytest.mark.postgres_only
+def test_no_note_can_be_added_while_the_portfolio_is_deleted(
+    db: Database, settings: Settings, small: None
+) -> None:
+    """Another build's note, added between the deletion of the notes and the portfolio's, would
+    stop the deletion with an error."""
+    built = build_demo(db.sessions, settings, TODAY)
+    refused: list[bool] = []
+
+    def noting(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        if not statement.startswith("DELETE FROM portfolios"):
+            return
+        # The lock that inserting a row of the portfolio takes.
+        note = select(Portfolio.id).where(Portfolio.id == built.portfolio_id)
+        with db.sessions() as other:
+            try:
+                other.scalar(note.with_for_update(read=True, key_share=True, nowait=True))
+                refused.append(False)
+            except OperationalError:
+                refused.append(True)
+
+    with db.sessions() as session:
+        event.listen(db.engine, "before_cursor_execute", noting)
+        try:
+            delete_portfolio(session, settings, built.portfolio_id)
+        finally:
+            event.remove(db.engine, "before_cursor_execute", noting)
+    assert refused == [True]
 
 
 @pytest.mark.parametrize("failing", ["get", "delete"])

@@ -101,8 +101,9 @@ def delete_portfolio(
     raw file; then the files; then the notes and the portfolio. Stopped anywhere, what is left is
     hidden, holds nothing a rebuild would read, and is finished by the next build.
 
-    `stored`: the raw files the caller may have stored for it, deleted too when no row names them:
-    another build can delete the portfolio with its notes before the file is stored.
+    `stored`: the raw files the caller may have stored for it, deleted when the portfolio is gone:
+    another build can delete it, with its notes, before the file is stored. While the portfolio is
+    there, its rows name every file.
 
     The portfolio's row is locked while its notes are written and while it is deleted, so of two
     builds deleting one portfolio neither leaves the other a note that points at nothing."""
@@ -120,7 +121,6 @@ def delete_portfolio(
     keys = sorted(
         {key for key in session.scalars(paths) if key}
         | {raw_key(sha) for sha in session.scalars(files)}
-        | set(stored)
     )
     for table in reversed(Base.metadata.sorted_tables):
         theirs = _rows_of(table, portfolio_id)
