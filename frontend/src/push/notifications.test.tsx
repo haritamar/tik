@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { portfolioKey, PORTFOLIOS_KEY } from "../api/keys";
 import { App } from "../App";
 import { createQueryClient, Providers } from "../app/Providers";
 import { signOut, signOutEverywhere } from "../auth/signOut";
@@ -166,6 +167,7 @@ function openTik() {
       <App />
     </Providers>,
   );
+  return client;
 }
 
 const theSwitch = (kind: keyof typeof w.kinds = "approvals") =>
@@ -523,6 +525,41 @@ describe("the portfolio a tapped notification is about", () => {
     expect(remembered()).toBe("7");
   });
 
+  it.each([
+    ["opened", 9, "Third", "9"],
+    ["dropped", 10, "Second", "8"],
+  ])("is %s by the next list when the first can't be read", async (_, id, name, kept) => {
+    window.location.hash = `#/data?portfolio=${String(id)}`;
+    failing = "/api/portfolios";
+    followNotifications();
+    openTik();
+    const retry = await screen.findByRole("button", { name: en.errors.retry });
+    failing = null;
+    fireEvent.click(retry);
+    await dropped();
+    await isOpen(name);
+    expect(remembered()).toBe(kept);
+  });
+
+  it("leaves the page, and waits for the next list, when it can't be read again", async () => {
+    followNotifications();
+    const client = openTik();
+    await isOpen("Second");
+    failing = "/api/portfolios";
+    portfolios = [...portfolios, portfolio(10, "Newest")];
+    tap(10);
+    await waitFor(() => {
+      expect(client.getQueryState(PORTFOLIOS_KEY)?.status).toBe("error");
+    });
+    await isOpen("Second");
+    expect(screen.queryByRole("button", { name: en.errors.retry })).toBeNull();
+    failing = null;
+    await act(() => client.invalidateQueries({ queryKey: PORTFOLIOS_KEY }));
+    await isOpen("Newest");
+    expect(remembered()).toBe("10");
+    expect(client.getQueryCache().findAll({ queryKey: portfolioKey(8) })).toEqual([]);
+  });
+
   it("is kept until the list can be read, as after signing in", async () => {
     window.location.hash = "#/settings?portfolio=9";
     failing = "/api/portfolios";
@@ -533,7 +570,7 @@ describe("the portfolio a tapped notification is about", () => {
     vi.resetModules(); // the page loads again
     const again = await import("./tapped");
     const { renderHook } = await import("@testing-library/react");
-    expect(renderHook(() => again.useTapped()).result.current).toBe(9);
+    expect(renderHook(() => again.useTapped()).result.current?.id).toBe(9);
   });
 });
 

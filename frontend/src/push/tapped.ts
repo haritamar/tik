@@ -4,13 +4,19 @@ import { useSyncExternalStore } from "react";
 // found that the user can't. Kept for the tab, so it is still there after signing in (which loads
 // the page again).
 
+interface Tapped {
+  id: number;
+  /** When (ms): only a list of portfolios read since says whether the user can open it. */
+  at: number;
+}
+
 const KEY = "tik-tapped-portfolio";
 const listeners = new Set<() => void>();
 
-function stored(): number | null {
+function stored(): Tapped | null {
   try {
     const id = Number(window.sessionStorage.getItem(KEY));
-    return Number.isInteger(id) && id > 0 ? id : null;
+    return Number.isInteger(id) && id > 0 ? { id, at: Date.now() } : null;
   } catch {
     return null;
   }
@@ -19,7 +25,7 @@ function stored(): number | null {
 let tapped = stored();
 
 export function setTapped(id: number | null): void {
-  tapped = id;
+  tapped = id === null ? null : { id, at: Date.now() };
   try {
     if (id === null) window.sessionStorage.removeItem(KEY);
     else window.sessionStorage.setItem(KEY, String(id));
