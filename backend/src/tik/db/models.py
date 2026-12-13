@@ -465,7 +465,8 @@ class SecurityClaim(Base):
     # A currency's price unit in the report (shekels are read in agorot, dollars in dollars): the
     # two change together.
     price_unit: Mapped[PriceUnit | None] = mapped_column(str_enum(PriceUnit, "price_unit"))
-    # What accepting replaced (a kind; a currency, its source and its unit), to change it back.
+    # What accepting replaced, to change it back: a kind; a currency, its source and its unit;
+    # the ISIN in a symbol's place.
     replaced_value: Mapped[str | None] = mapped_column(String(64))
     replaced_source: Mapped[CurrencySource | None] = mapped_column(
         str_enum(CurrencySource, "currency_source")

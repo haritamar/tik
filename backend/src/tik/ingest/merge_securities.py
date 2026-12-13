@@ -67,11 +67,15 @@ def can_merge(duplicate: Security, survivor: Security) -> bool:
     return same_listing(duplicate, survivor.price_unit, survivor.currency)
 
 
+def real_symbol(security: Security) -> str | None:
+    """The symbol, unless it is the ISIN: a security stored by its ISIN without a symbol has that
+    in its place, which yields to a report's real one as a missing symbol does."""
+    return security.symbol if security.symbol != security.isin else None
+
+
 def merged_symbol(duplicate: Security, survivor: Security) -> str | None:
-    """The symbol after a merge. One stored without a symbol has its ISIN in its place: that one
-    isn't passed on, so a report's real symbol can still fill it in."""
-    real = duplicate.symbol if duplicate.symbol != duplicate.isin else None
-    return survivor.symbol or real
+    """The symbol after a merge: an ISIN in the duplicate's place for one isn't passed on."""
+    return survivor.symbol or real_symbol(duplicate)
 
 
 def merged_currency(duplicate: Security, survivor: Security) -> str | None:

@@ -269,6 +269,12 @@ def _unambiguous(matches: list[Match]) -> list[Match]:
     return ordered
 
 
+def _file_key(security: Security) -> str:
+    """What a holdings report names the security by (`SecurityRef.key`): its TASE number, else its
+    ISIN, else (a coin) its symbol."""
+    return security.tase_number or security.isin or security.symbol or ""
+
+
 def _account_securities(session: Session, account_id: int) -> set[str]:
     latest: date | None = session.scalar(
         select(func.max(HoldingsSnapshot.as_of)).where(HoldingsSnapshot.account_id == account_id)
@@ -285,7 +291,7 @@ def _account_securities(session: Session, account_id: int) -> set[str]:
             .join(Transaction, Transaction.security_id == Security.id)
             .where(Transaction.account_id == account_id)
         )
-    return {s.tase_number or s.symbol or "" for s in session.scalars(query)} - {""}
+    return {_file_key(s) for s in session.scalars(query)} - {""}
 
 
 def _position(session: Session, account: Account) -> dict[str, Decimal]:
@@ -316,7 +322,7 @@ def _position(session: Session, account: Account) -> dict[str, Decimal]:
     for security_id, quantity in position.items():
         s = session.get(Security, security_id)
         if s is not None:
-            out[s.tase_number or s.symbol or ""] = quantity
+            out[_file_key(s)] = quantity
     return out
 
 

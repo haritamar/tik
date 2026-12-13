@@ -31,7 +31,7 @@ from tik.db.models import (
     SecurityClaimSource,
     Transaction,
 )
-from tik.ingest.merge_securities import can_merge, merge_security, same_prices
+from tik.ingest.merge_securities import can_merge, merge_security, real_symbol, same_prices
 from tik.marketdata.kinds import DERIVED_KINDS
 from tik.notes import Note
 
@@ -101,11 +101,12 @@ def others_hold(session: Session, security_id: int, portfolio_id: int) -> bool:
 
 
 def stored_value(security: Security, field: ClaimField) -> str | None:
+    """What is stored; None when nothing is, also for a symbol that only its ISIN stands in for."""
     if field is ClaimField.ISIN:
         return security.isin
     if field is ClaimField.KIND:
         return security.kind.value
-    return security.symbol if field is ClaimField.SYMBOL else security.currency
+    return real_symbol(security) if field is ClaimField.SYMBOL else security.currency
 
 
 def merges_with(session: Session, security: Security, claim: SecurityClaim) -> Security | None:
@@ -520,6 +521,7 @@ def accept(
     if claim.field is ClaimField.KIND:
         _accept_kind(security, claim)
     elif claim.field is ClaimField.SYMBOL:
+        claim.replaced_value = security.symbol  # none, or the ISIN in its place
         security.symbol = claim.value
     elif claim.field is ClaimField.ISIN:
         if other is not None:
@@ -604,7 +606,7 @@ def undo(session: Session, claim_id: int) -> None:
         elif claim.field is ClaimField.ISIN:
             security.isin = None
         elif claim.field is ClaimField.SYMBOL:
-            security.symbol = None
+            security.symbol = claim.replaced_value
         else:
             security.currency = claim.replaced_value
             security.currency_source = claim.replaced_source
