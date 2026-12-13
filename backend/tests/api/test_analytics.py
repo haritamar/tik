@@ -710,6 +710,10 @@ def test_estimated_prices_are_grouped_by_security(
     out = client.get("/api/analytics/returns", params=END).json()
     found = out["approximate"]
     assert found and out["problems"] == []
+    # How much of each account rests on them is said apart from the problems, here the same note as
+    # on its summary line; only by year, the figures it is about.
+    warned = out["estimated_prices"]
+    assert warned and {n["code"] for n in warned} == {"estimated_prices_large"}
     assert [(a["name"], a["kind"]) for a in found] == sorted((a["name"], a["kind"]) for a in found)
     assert len({(a["name"], a["kind"]) for a in found}) == len(found)  # one entry each
     for a in found:
@@ -730,6 +734,13 @@ def test_estimated_prices_are_grouped_by_security(
             for a in answer[key]
         )  # `security_id` and `as_of` are filled for a last known price or rate only
     assert answers["summary"]["approximate"]  # the per-day strings stay
+    notes = [n for line in answers["summary"]["lines"] for n in line["notes"]]
+    assert [n for n in notes if n["code"] == "estimated_prices_large"] == warned
+    by_security = client.get("/api/analytics/returns", params=END | {"by": "security"}).json()
+    assert by_security["estimated_prices"] == []
+    one = client.get("/api/analytics/returns", params=END | {"account_id": accounts[0].id}).json()
+    name = accounts[0].display_name
+    assert one["estimated_prices"] == [n for n in warned if n["params"]["account"] == name]
 
 
 def test_an_old_price_and_rate_keep_the_accounts_in_the_total(

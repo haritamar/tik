@@ -287,7 +287,8 @@ function Growth({ lens, scope, end }: { lens: Lens; scope: Scope; end: string })
   );
 }
 
-/** What the figures leave out or estimate: accounts the total couldn't include, what failed, and
+/** What the figures leave out or estimate: accounts the total couldn't include, what failed, the
+ * accounts that rest much on estimated prices (computed, so not counted among what failed), and
  * the prices estimated between two real ones. */
 function Caveats({
   returns,
@@ -306,6 +307,7 @@ function Caveats({
   if (
     returns.problems.length === 0 &&
     returns.approximate.length === 0 &&
+    returns.estimated_prices.length === 0 &&
     returns.outdated.length === 0 &&
     !left
   )
@@ -329,6 +331,16 @@ function Caveats({
         </Text>
       ))}
       <Problems problems={problems} />
+      {returns.estimated_prices.map((note) => (
+        <Text
+          key={`${note.code}:${JSON.stringify(note.params)}`}
+          fz={14}
+          c={token("warn")}
+          data-fb="estimated-prices"
+        >
+          <NoteText note={note} />
+        </Text>
+      ))}
       <ValueNotice entries={returns.approximate} outdated={returns.outdated} accounts={accounts} />
       {returns.approximate.length > 0 && <Approximate entries={returns.approximate} />}
     </Stack>

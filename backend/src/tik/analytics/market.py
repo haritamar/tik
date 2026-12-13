@@ -236,7 +236,10 @@ class Market:
     def rough(self, security_id: int, day: date) -> bool:
         """Whether the security's price on `day` is a rough estimate (`PriceQuote.rough`: held
         from a cost or a later price, or between two prices far apart). A money-market fund's
-        gap may be a little longer (`_small_money_market_gap`)."""
+        gap may be a little longer (`_small_money_market_gap`). The price itself is worked out only
+        where the days of the prices around it leave that open (`PriceTable.maybe_rough`)."""
+        if not self._table(security_id).maybe_rough(day):
+            return False
         quote = self.quote(security_id, day)
         kind = self._described[security_id].kind
         return quote.rough and not _small_money_market_gap(kind, quote)

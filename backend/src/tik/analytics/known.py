@@ -353,7 +353,8 @@ def _estimated_days(
     account's value (holdings and cash counted gross, so a loan doesn't shrink it). Checked once
     a week (and on each stretch's first and last day), then day by day next to the first and the
     last week found: an estimate between two prices costs a logarithm, and a fund's prices can be
-    estimated for years."""
+    estimated for years. So a day is valued only when something on it is rough, and only until
+    enough of the rest is known to hold the rough part under the share."""
     begin = d.start - DAY  # its opening is valued the day before
     parts: list[tuple[date, date, Position, list[int]]] = []
     with market.unrecorded():
@@ -370,15 +371,20 @@ def _estimated_days(
                 rough = [i for i in unsure if market.rough(i, day)]
                 if not rough:
                     return False
-                values = {i: abs(market.value(i, q, day, currency))
-                          for i, q in position.quantities.items()}  # fmt: skip
-                cash = sum((abs(market.convert(a, c, day, currency))
-                            for c, a in position.cash.items()), ZERO)  # fmt: skip
-                estimated = sum((values[i] for i in rough), ZERO)
+                units = position.quantities
+                estimated = sum((abs(market.value(i, units[i], day, currency)) for i in rough),
+                                ZERO)  # fmt: skip
+                whole = estimated + sum((abs(market.convert(a, c, day, currency))
+                                         for c, a in position.cash.items()), ZERO)  # fmt: skip
+                for i in units:
+                    if i in rough:
+                        continue
+                    if estimated <= whole * ESTIMATED_SHARE:
+                        return False  # the rest only makes the share smaller
+                    whole += abs(market.value(i, units[i], day, currency))
             except MarketError:
                 return False
-            whole = cash + sum(values.values(), ZERO)
-            return whole > 0 and estimated > whole * ESTIMATED_SHARE
+            return estimated > whole * ESTIMATED_SHARE
 
         def samples(first: date, until: date) -> list[date]:
             out = [first + DAY * n for n in range(0, (until - first).days + 1, SAMPLE_DAYS)]

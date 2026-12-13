@@ -4,6 +4,7 @@ value, plus the money moved since, and every page agrees and says so. All figure
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from typing import Any
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from tik.analytics.allocation import allocation
 from tik.analytics.flows import AccountData, View
-from tik.analytics.known import checked, holdings_by, outdated, settle, since
+from tik.analytics.known import checked, estimated_prices, holdings_by, outdated, settle, since
 from tik.analytics.market import Market
 from tik.analytics.periods import by_tag, by_year, change
 from tik.analytics.report import PortfolioReport, allocation_lines, format_report, portfolio_report
@@ -43,6 +44,7 @@ from tik.db.models import (
     Security,
     Transaction,
 )
+from tik.marketdata.prices import PriceQuote, PriceTable
 from tik.notes import Note
 from tik.reconcile.health import SPARK_BALANCE, account_health
 
@@ -991,3 +993,82 @@ def test_a_trade_inside_a_long_gap_splits_it_into_short_ones(session: Session) -
     session.flush()
     [found] = w.settled(d(15, 3))
     assert found.estimated_note is None
+
+
+@pytest.mark.parametrize(
+    ("priced", "at_most"),
+    [
+        (slice(None), 0),  # nothing can be rough, so nothing is worked out
+        # One fund of the twenty has a price a year: it is valued each week, with the few others
+        # that show it is under a fifth.
+        (slice(None, None, 12), 15 * 53 * 6),
+        # It stops being priced for four months, in all these years: only those weeks are valued.
+        (slice(60, 64), 20 * 6),
+    ],
+)
+def test_the_estimated_share_of_a_long_history_costs_few_prices(
+    session: Session, monkeypatch: pytest.MonkeyPatch, priced: slice, at_most: int
+) -> None:
+    """15 years of 20 funds priced monthly, the last time weeks before the end, and no day over a
+    fifth: pricing every fund on every week looked at would be 15,000 estimates (#53)."""
+    start, end = d(1, 1, 2010), d(20, 1)
+    month_ends = [day - timedelta(days=1) for day in
+                  (date(year, month, 1) for year in range(2010, 2026) for month in range(1, 13))
+                  if day <= end]  # fmt: skip
+    one = month_ends[priced]
+    if priced.start:
+        one = [day for day in month_ends if day not in one]
+    w = World(session)
+    funds = [
+        w.security(f"11{n:05}", dict.fromkeys(month_ends if n else one, "100")) for n in range(20)
+    ]
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    w.file(bank, period=(start, end))
+    w.holdings(bank, end, dict.fromkeys(funds, "10"))
+    held = checked(session, bank)
+    assert held is not None
+    computed = 0
+    quote = PriceTable.quote
+
+    def counted(table: PriceTable, day: date) -> PriceQuote:
+        nonlocal computed
+        computed += 1
+        return quote(table, day)
+
+    monkeypatch.setattr(PriceTable, "quote", counted)
+    assert estimated_prices(held, w.market(), end, "ILS") is None
+    assert computed <= at_most
+    assert at_most == 0 or computed > 0
+
+
+@pytest.mark.parametrize(
+    ("rough", "other", "cash", "said"),
+    [
+        ("1", "0", "399", True),  # 100 of 499
+        ("1", "0", "400", False),  # 100 of 500: exactly a fifth isn't more than one
+        ("1", "2", "199", True),
+        ("1", "2", "200", False),
+        ("1", "5", "-300", False),  # a loan doesn't shrink the whole: 100 of 900, not of 300
+        ("-1", "0", "300", True),  # a short position counts by its size
+        ("1", "-5", "0", False),  # also among the rest: 100 of 600
+    ],
+)
+def test_the_estimated_share_is_of_everything_held_counted_gross(
+    session: Session, rough: str, other: str, cash: str, said: bool
+) -> None:
+    """X is first priced on 31/03, so its price before that is held back: rough. Y and the cash
+    aren't. Every unit is worth 100."""
+    end = d(31, 3)
+    w = World(session)
+    x = w.security("1100001", {end: "100"})
+    y = w.security("1100002", {DEC_31 + timedelta(days=n): "100" for n in range(0, 91, 10)})
+    bank = w.account("Broker")
+    w.file(bank, period=(JAN_1, end))
+    w.holdings(bank, end, {x: "1", y: "1"}, cash="1")
+    data = checked(session, bank)
+    assert data is not None and data.health.opening is not None
+    # Set here: a loan or a short position comes from trades, never from a checked opening.
+    opening = replace(data.health.opening, quantities={x.id: D(rough), y.id: D(other)},
+                      cash={"ILS": D(cash)})  # fmt: skip
+    data = replace(data, health=replace(data.health, opening=opening))
+    assert (estimated_prices(data, w.market(), end, "ILS") is not None) is said

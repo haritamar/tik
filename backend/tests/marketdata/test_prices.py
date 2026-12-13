@@ -1056,4 +1056,41 @@ def test_never_rough_agrees_with_every_day_looked_at(gaps: tuple[int, ...]) -> N
                     assert not rough[name], (name, whole[i], last)
                 elif last <= days[-1]:
                     assert rough[name], (name, whole[i], last)
+        assert alone.never_rough(whole[i], whole[-1]) is not rough["alone"]  # also after the last
     assert not alone.never_rough(start - timedelta(days=1), start)
+
+
+def test_a_day_after_a_negative_close_is_still_looked_at() -> None:
+    """A negative price is never carried, so an early report's prices may stand in after it, far
+    apart."""
+    start = date(2025, 1, 1)
+
+    def point(n: int, price: int) -> PricePoint:
+        return PricePoint(start + timedelta(days=n), PriceSource.HOLDINGS_REPORT, D(price),
+                          PriceUnit.MAJOR, "ILS")  # fmt: skip
+
+    table = PriceTable([point(0, -1)], early=[point(5, 100), point(95, 110)])
+    day = start + timedelta(days=50)
+    assert table.quote(day).rough and table.maybe_rough(day)
+    assert not table.never_rough(start, day)
+
+
+def test_maybe_rough_never_hides_a_rough_day() -> None:
+    """With closes alone it is exact; a trade may only make it look at a day in vain."""
+    start = date(2025, 1, 1)
+    day = {n: start + timedelta(days=n) for n in range(-30, 400)}
+    closes = [PricePoint(day[n], PriceSource.HOLDINGS_REPORT, D(100), PriceUnit.MAJOR, "ILS")
+              for n in (0, 30, 75, 121, 200)]  # fmt: skip
+    trades = [PricePoint(day[n], PriceSource.TRANSACTION, D(120), PriceUnit.MAJOR, "ILS")
+              for n in (-20, 160, 290)]  # fmt: skip
+    alone, traded = PriceTable(closes), PriceTable([*closes, *trades])
+    in_vain = 0
+    for at in day.values():
+        assert alone.maybe_rough(at) is alone.quote(at).rough, at
+        try:
+            rough = traded.quote(at).rough
+        except PriceError:
+            rough = True
+        assert traded.maybe_rough(at) or not rough, at
+        in_vain += traded.maybe_rough(at) and not rough
+    assert in_vain  # the trades that split the gap, and those that stand in for a day
