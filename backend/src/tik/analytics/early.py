@@ -490,7 +490,8 @@ def history_from(account: str, day: date, cause: Note | None, rate_from: date | 
         if rate_from is None:
             return Note(
                 "history_from_no_rate",
-                f"{said}before then it needed a {currency} exchange rate, and there is none at all",
+                f"{said}before then it needed an exchange rate for {currency}, and there is "
+                "none at all",
                 account=account, date=day, currency=currency,
             )  # fmt: skip
         return Note(

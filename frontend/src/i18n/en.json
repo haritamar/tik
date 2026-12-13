@@ -1955,7 +1955,7 @@
     "history_from": "Its history counts from {{date}}, because something it held before then can't be valued.",
     "history_from_price": "Its history counts from {{date}}, because <security>{{security_name}}</security>, which it held before then, has no price for that time, nor a price it was bought at by then.",
     "history_from_rate": "Its history counts from {{date}}, because there is no {{currency}} exchange rate before then.",
-    "history_from_no_rate": "Its history counts from {{date}}, because before then it needed a {{currency}} exchange rate, and there is none at all.",
+    "history_from_no_rate": "Its history counts from {{date}}, because before then it needed an exchange rate for {{currency}}, and there is none at all.",
     "no_rate_before": "There is also no {{currency}} exchange rate before {{date}}.",
     "no_rate_at_all": "There is also no {{currency}} exchange rate at all.",
     "no_price_held": "<security>{{security_name}}</security> has no price at all on the days it was held, from {{start}} to {{end}}.",
