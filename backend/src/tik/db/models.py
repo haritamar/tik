@@ -647,9 +647,9 @@ class QuietPeriod(Base):
 
 class StatementChange(Base):
     """The user's answer about a security whose units changed a lot between two statements from
-    before the account's transactions while its value hardly did: a split or bonus (no money moved)
-    or a trade. `start` and `end` are the two statements' days: with other statements around the
-    change it is another question (analytics/early.py)."""
+    before the account's transactions while its price moved the other way: a split or bonus (no
+    money moved) or a trade. `start` and `end` are the two statements' days: with other
+    statements around the change it is another question (analytics/early.py)."""
 
     __tablename__ = "statement_changes"
     __table_args__ = (UniqueConstraint("account_id", "security_id", "start", "end"),)

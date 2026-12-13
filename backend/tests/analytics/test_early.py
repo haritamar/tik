@@ -454,6 +454,7 @@ def test_a_change_that_looks_like_a_split_is_asked_about(w: World) -> None:
      ("5", "160", True), ("100", "7", True), ("100", "14", True),
      # The line between them is the square root of the units' change.
      ("20", "70", True), ("20", "71", False), ("5", "142", True), ("5", "141", False),
+     ("15", "81", True), ("15", "82", False),
      ("40", "50", False),  # as far from one as from the other
      # Ordinary purchases and sales, also in a month the price moved with or against them.
      ("20", "100", False), ("20", "130", False), ("20", "85", False), ("15", "85", False),

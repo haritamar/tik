@@ -99,7 +99,7 @@ export function useConfirmedQuiet() {
   });
 }
 
-/** Units that changed a lot between two old statements while the value didn't: split or trade? */
+/** Units that changed a lot between two old statements, the price the other way: split or trade? */
 export function useSplitQuestions() {
   const { portfolioId } = usePortfolioScope();
   return useQuery({
