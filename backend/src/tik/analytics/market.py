@@ -61,6 +61,7 @@ HELD_SAID = {
     "first_price": "estimated from its first known price, of",
 }
 LAST_KNOWN_MARK = "(last known "  # in the per-day label of a last known price or rate
+CHECKED_MARK = "(its currency is checked)"  # ends the per-day label of a checked currency
 
 
 class MarketError(RuntimeError):
@@ -183,7 +184,7 @@ class Market:
         if not self._recording or security_id not in self.doubtful:
             return
         name = _label(self.session.get_one(Security, security_id))
-        self.approximate.add(f"price of {name} on {day:%d/%m/%Y} (its currency is checked)")
+        self.approximate.add(f"price of {name} on {day:%d/%m/%Y} {CHECKED_MARK}")
         group = ("price", name, "currency_checked", security_id, None)
         self._approximate_days.setdefault(group, set()).add(day)
 

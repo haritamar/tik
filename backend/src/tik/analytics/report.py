@@ -44,6 +44,7 @@ from tik.analytics.known import (
     without_history,
 )
 from tik.analytics.market import (
+    CHECKED_MARK,
     HELD_SAID,
     LAST_KNOWN_KINDS,
     LAST_KNOWN_MARK,
@@ -95,8 +96,8 @@ class PortfolioReport:
     # The accounts in the total, as far as each is known (analytics/known.py).
     settled: list[AccountData] = field(default_factory=list, repr=False)
     approximate: set[str] = field(default_factory=set)
-    # Each last known price or rate used, and each cost or first price held back that the values
-    # rest on (never cut from the report, unlike `approximate`).
+    # Each last known price or rate used, and each cost, first price held back or currency being
+    # checked that the values rest on (never cut from the report, unlike `approximate`).
     last_known: list[ApproximateValue] = field(default_factory=list)
 
 
@@ -371,18 +372,22 @@ MAX_LISTED = 10  # approximate values named in the report
 
 def last_known_values(market: Market, report: PortfolioReport) -> list[ApproximateValue]:
     """The last known prices and rates the numbers rest on, one per security or currency and
-    day they are from; and the costs and first prices held back (old#444) that the values rest on:
-    those used on the report's end, or by the value an outdated account is counted at. One used
-    only elsewhere in the history stays with the other approximate values."""
+    day they are from; and the costs and first prices held back (old#444) and the securities whose
+    currency is being checked (old#335) that the values rest on: those used on the report's end,
+    or by the value an outdated account is counted at. One used only elsewhere in the history
+    stays with the other approximate values."""
     stale = [line.outdated for line in report.lines if line.outdated]
     return [
         v
         for v in market.approximate_values(report.end, values_rest_on(stale))
-        if v.kind in LAST_KNOWN_KINDS or (v.kind in HELD_SAID and v.in_value)
+        if v.kind in LAST_KNOWN_KINDS
+        or ((v.kind in HELD_SAID or v.kind == "currency_checked") and v.in_value)
     ]
 
 
 def _last_known_line(v: ApproximateValue) -> str:
+    if v.kind == "currency_checked":
+        return f"value of {v.name} is uncertain: its currency is being checked"
     assert v.as_of is not None
     if v.kind in HELD_SAID:
         return f"price of {v.name}: {HELD_SAID[v.kind]} {v.as_of:%d/%m/%Y}"
@@ -391,12 +396,15 @@ def _last_known_line(v: ApproximateValue) -> str:
 
 
 def _is_day_of(label: str, v: ApproximateValue) -> bool:
-    """Whether a day-by-day label (`Market.approximate`) is one of this held price's days."""
-    return (
-        v.kind in HELD_SAID
-        and label.startswith(f"price of {v.name} on ")
-        and label.endswith(f" ({HELD_SAID[v.kind]} {v.as_of:%d/%m/%Y})")
-    )
+    """Whether a day-by-day label (`Market.approximate`) is one of the days of this held price or
+    checked currency."""
+    if v.kind == "currency_checked":
+        mark = CHECKED_MARK
+    elif v.kind in HELD_SAID:
+        mark = f"({HELD_SAID[v.kind]} {v.as_of:%d/%m/%Y})"
+    else:
+        return False
+    return label.startswith(f"price of {v.name} on ") and label.endswith(f" {mark}")
 
 
 def _rate(r: Return | None) -> str:
