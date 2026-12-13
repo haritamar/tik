@@ -17,6 +17,8 @@ from tik.db.models import Membership, Portfolio, User
 from .test_access import as_user
 from .test_routes import database, error
 
+pytestmark = pytest.mark.postgres  # access control
+
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:

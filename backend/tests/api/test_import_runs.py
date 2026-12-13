@@ -116,6 +116,7 @@ def test_the_saving_order() -> None:
 # ---- a run ---------------------------------------------------------------------------------
 
 
+@pytest.mark.postgres
 def test_a_run_saves_its_files_in_order_with_one_backup(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -407,6 +408,7 @@ def test_a_preview_that_cannot_be_computed_is_a_failed_file(
 # ---- the worker's side -----------------------------------------------------------------------
 
 
+@pytest.mark.postgres
 def test_a_run_takes_turns_with_queued_files_and_keeps_previews_for_after(
     client: TestClient, held: Callable[[], None], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -673,6 +675,7 @@ def test_the_stale_discard_leaves_files_in_a_run(
     assert snapshot_status(client, b["id"]) is ImportStatus.DISCARDED
 
 
+@pytest.mark.postgres
 def test_discarding_never_overwrites_a_saved_file(client: TestClient) -> None:
     files = upload_ready(client, 0)
     only = files["otsar_transactions.xls"]
@@ -688,6 +691,7 @@ def test_discarding_never_overwrites_a_saved_file(client: TestClient) -> None:
     assert snapshot_status(client, only["id"]) is ImportStatus.COMMITTED
 
 
+@pytest.mark.postgres
 def test_a_discard_that_loses_to_the_worker_is_409(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -701,6 +705,7 @@ def test_a_discard_that_loses_to_the_worker_is_409(
     assert snapshot_status(client, only["id"]) is ImportStatus.STAGED
 
 
+@pytest.mark.postgres
 def test_change_and_discard_take_the_portfolio_lock(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

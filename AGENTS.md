@@ -183,7 +183,7 @@ Requires uv, Node `^22.22.2`, `^24.15.0` or `>=26` (jsdom 30 and Vitest skip 23/
 | List / confirm (or undo) days with no transactions before a holdings report | `cd backend && uv run tik quiet --portfolio NAME [--confirm ACCOUNT \| --undo QUIET_ID]` |
 | Dev servers (API :8000, Vite :5173 with `/api` proxy; another worktree gets its own ports, printed at start; `TIK_PORT_BASE` overrides; offsets in `frontend/ports.ts`) | `just dev` |
 | Lint, typecheck, unit tests + coverage, both sides | `just test` |
-| Backend tests on Postgres 18 (starts a throwaway Docker container; or point `TIK_TEST_PG_URL` at any server: tests create and drop databases on it) | `just test-pg` |
+| All backend tests on Postgres 18 (starts a throwaway Docker container; or point `TIK_TEST_PG_URL` at any server: tests create and drop databases on it); `-m postgres` runs only those CI runs there | `just test-pg [-m postgres]` |
 | Playwright smoke (builds first) | `just e2e` |
 | Serve built frontend + API on one port | `just serve` |
 | Build the server image locally (contains the API, the built frontend and a Postgres client) | `docker build -t tik .` |
@@ -252,6 +252,10 @@ use `UTCDateTime` (aware UTC only). Enums are `StrEnum`s stored as strings with 
 - The suite runs on the synthetic fixtures in `backend/tests/synthetic/`, which are committed. No
   test here reads `backend/tests/fixtures/`. Inspection scripts print structure and counts only,
   never names, account numbers, amounts or dates.
+- CI runs only the tests marked `@pytest.mark.postgres` on Postgres (`postgres_only` and
+  `real_migrations` imply it), and everything on SQLite. **Code that uses locks, raw SQL or a new
+  column type gets a marked test, and so does a bug that only Postgres shows.** Run `just test-pg`
+  (the whole suite) after a change to how tik uses the database.
 - Pytest treats warnings as errors; filter a specific warning in `pyproject.toml` with a reason.
 - Tests never touch the real `data/`: an autouse fixture points `TIK_DATA_DIR` at a temp dir.
 

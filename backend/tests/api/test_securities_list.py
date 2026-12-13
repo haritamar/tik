@@ -47,6 +47,8 @@ from tik.reconcile.early_reports import early_cuts, not_early
 
 from ..analytics.helpers import Book
 
+pytestmark = pytest.mark.postgres  # a main page
+
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:

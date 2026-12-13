@@ -27,6 +27,8 @@ from .test_routes import error
 from .test_same_fund import answer
 from .test_same_fund import shared as shared_fund
 
+pytestmark = pytest.mark.postgres  # access control
+
 BOSS = "boss@example.com"
 
 

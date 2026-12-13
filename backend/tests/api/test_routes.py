@@ -25,6 +25,8 @@ from tik.db.session import Database
 
 from ..analytics.helpers import Book
 
+pytestmark = pytest.mark.postgres  # one pass through the main routes
+
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:

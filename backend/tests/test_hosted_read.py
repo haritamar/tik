@@ -20,6 +20,8 @@ from tik.db.migrate import ReadOnlyError, migrate
 from tik.db.models import Portfolio, User
 from tik.db.session import make_engine, open_database
 
+pytestmark = pytest.mark.postgres  # the server refuses writes
+
 ALLOWED = "One@Example.com, two@example.com"
 
 

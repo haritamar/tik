@@ -1,5 +1,6 @@
 import os
 import shutil
+import threading
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import timedelta
@@ -39,6 +40,17 @@ def _no_fsync(dbapi_connection: Any, _record: Any) -> None:
 PG_URL = os.environ.get("TIK_TEST_PG_URL")
 
 
+# Tests that are about Postgres by what they already say: marked `postgres` without saying it too.
+POSTGRES_KINDS = {"postgres_only", "real_migrations"}
+
+
+@pytest.hookimpl(tryfirst=True)  # before `-m` picks by marker
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    for item in items:
+        if any(item.get_closest_marker(kind) for kind in POSTGRES_KINDS):
+            item.add_marker("postgres")
+
+
 def _pg_admin() -> Engine:
     assert PG_URL
     return create_engine(PG_URL, isolation_level="AUTOCOMMIT", poolclass=pool.NullPool)
@@ -49,9 +61,13 @@ def _pg_url_of(name: str) -> str:
     return make_url(PG_URL).set(database=name).render_as_string(hide_password=False)
 
 
-def _pg_create(template: str | None = None) -> str:
+def _pg_name() -> str:
+    return f"tik_{os.environ.get('PYTEST_XDIST_WORKER', 'main')}_{uuid.uuid4().hex[:10]}"
+
+
+def _pg_create(template: str | None = None, name: str | None = None) -> str:
     """A new database on the test server, from `template` when given. Returns its name."""
-    name = f"tik_{os.environ.get('PYTEST_XDIST_WORKER', 'main')}_{uuid.uuid4().hex[:10]}"
+    name = name or _pg_name()
     sql = f'CREATE DATABASE "{name}"' + (f' TEMPLATE "{template}"' if template else "")
     engine = _pg_admin()
     with engine.connect() as conn:
@@ -65,6 +81,23 @@ def _pg_drop(name: str) -> None:
     with engine.connect() as conn:
         conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
     engine.dispose()
+
+
+# Databases named but not created yet, with the template of each: a test's database is made when
+# something first connects to it, since many tests never do.
+_pg_pending: dict[str, str | None] = {}
+_pg_pending_lock = threading.Lock()
+
+
+@event.listens_for(Engine, "do_connect")
+def _pg_create_on_connect(_dialect: Any, _record: Any, _cargs: Any, cparams: Any) -> None:
+    name = cparams.get("dbname")
+    if name not in _pg_pending:
+        return
+    with _pg_pending_lock:  # another thread's first connection waits until the database is there
+        if name in _pg_pending:
+            _pg_create(_pg_pending[name], name)
+            del _pg_pending[name]
 
 
 @pytest.fixture(scope="session")
@@ -224,7 +257,8 @@ def postgres_db(
     pg_template: str | None,
 ) -> Iterator[None]:
     """With TIK_TEST_PG_URL set, point TIK_DB_URL at a database of this test's own: an empty one
-    for the migration tests, otherwise a copy of the migrated template."""
+    for the migration tests, otherwise a copy of the migrated template. It is created when
+    SQLAlchemy first connects to it, so a subprocess or psycopg can't be the first to."""
     if pg_template is None:
         if request.node.get_closest_marker("postgres_only"):
             pytest.skip("needs Postgres (TIK_TEST_PG_URL)")
@@ -233,12 +267,17 @@ def postgres_db(
     if request.node.get_closest_marker("sqlite_only"):
         pytest.skip("SQLite only")
     empty = request.node.get_closest_marker("real_migrations") is not None
-    name = _pg_create(None if empty else pg_template)
+    name = _pg_name()
+    _pg_pending[name] = None if empty else pg_template
     monkeypatch.setenv("TIK_DB_URL", _pg_url_of(name))
     try:
         yield
     finally:
-        _pg_drop(name)
+        with _pg_pending_lock:
+            created = name not in _pg_pending
+            _pg_pending.pop(name, None)
+        if created:
+            _pg_drop(name)
 
 
 @pytest.fixture(autouse=True)

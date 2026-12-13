@@ -253,6 +253,7 @@ def test_a_local_install_has_no_sign_in(monkeypatch: pytest.MonkeyPatch) -> None
 # --- the callback ------------------------------------------------------------------------------
 
 
+@pytest.mark.postgres
 def test_the_happy_path_signs_a_new_user_in(client: TestClient, fake: FakeProvider) -> None:
     query = begin(client, fake, "/#/returns")
     resp = finish(client, query)
@@ -270,6 +271,7 @@ def test_the_happy_path_signs_a_new_user_in(client: TestClient, fake: FakeProvid
     assert "p" not in session.read(get_settings().auth, client)  # type: ignore[arg-type]
 
 
+@pytest.mark.postgres
 def test_the_same_account_signs_in_again_without_a_second_user(
     client: TestClient, fake: FakeProvider
 ) -> None:
@@ -378,6 +380,7 @@ def test_someone_not_invited_gets_nothing_created(client: TestClient, fake: Fake
     error(client.get("/api/auth/me"), 401, "signed_out")
 
 
+@pytest.mark.postgres
 def test_an_added_email_is_claimed_by_the_first_sign_in(
     client: TestClient, fake: FakeProvider
 ) -> None:
@@ -390,6 +393,7 @@ def test_an_added_email_is_claimed_by_the_first_sign_in(
     assert (user.google_sub, user.name) == (SUB, "added")
 
 
+@pytest.mark.postgres
 def test_an_existing_google_account_is_never_overwritten(
     client: TestClient, fake: FakeProvider, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -443,6 +447,7 @@ def test_a_session_expires(
     error(client.get("/api/auth/me"), 401, "signed_out")
 
 
+@pytest.mark.postgres
 def test_removing_an_email_revokes_access_on_the_next_request(
     client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -483,6 +488,7 @@ def cookie_of(payload: dict[str, Any]) -> str:
     return URLSafeTimedSerializer(KEY, salt=session.SALT).dumps(payload)
 
 
+@pytest.mark.postgres
 def test_signing_out_on_all_devices_refuses_every_earlier_cookie_of_that_user(
     client: TestClient, fake: FakeProvider
 ) -> None:
@@ -563,6 +569,7 @@ def test_a_local_install_has_no_sessions_to_end() -> None:
         assert local.get("/api/me").json()["is_local"] is True
 
 
+@pytest.mark.postgres
 def test_a_signed_in_user_opens_only_their_portfolios(
     client: TestClient, fake: FakeProvider
 ) -> None:
@@ -582,6 +589,7 @@ def test_a_signed_in_user_opens_only_their_portfolios(
           "portfolio_not_found")  # fmt: skip
 
 
+@pytest.mark.postgres
 def test_every_route_needs_a_session_but_the_public_ones(client: TestClient) -> None:
     """With sign-in no route answers a signed-out caller with data: each goes through the
     user (`identify`), directly or through `current_portfolio`."""
@@ -691,6 +699,7 @@ def as_admin(client: TestClient, fake: FakeProvider, email: str) -> None:
         s.commit()
 
 
+@pytest.mark.postgres
 def test_refresh_and_rebuild_are_for_admins(
     client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -738,6 +747,7 @@ def test_shared_public_data_is_committed_by_admins_only(
         assert kept.user_id == boss and kept.file_sha256 == keys[1]
 
 
+@pytest.mark.postgres
 def test_a_database_write_cannot_make_an_admin(client: TestClient, fake: FakeProvider) -> None:
     as_admin(client, fake, EMAIL)
     with db(client).sessions() as s:
@@ -893,6 +903,7 @@ def test_a_changed_google_email_follows_into_the_allowed_one(
     assert client.get("/api/me").status_code == 200  # no sign-in loop
 
 
+@pytest.mark.postgres
 def test_a_changed_email_that_another_row_has_is_refused(
     client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:

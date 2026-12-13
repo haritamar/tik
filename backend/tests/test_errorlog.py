@@ -97,6 +97,7 @@ def test_a_location_found_in_the_cause_chain_counts(session: Session) -> None:
     assert row.location == GridLocation(5, "\u20391\u203a").to_dict() and row.code == "RuntimeError"
 
 
+@pytest.mark.postgres
 def test_the_same_failure_counts_instead_of_repeating(session: Session) -> None:
     file = broken_kraken()
     for _ in range(3):
@@ -147,6 +148,7 @@ def test_a_closed_error_that_comes_back_is_open_again(session: Session) -> None:
     assert (row.status, row.reason, row.count) == (FeedbackStatus.OPEN, None, 3)
 
 
+@pytest.mark.postgres
 def test_a_duplicate_found_only_at_insert_is_counted(
     session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -306,6 +308,7 @@ def dump(row: ErrorLog) -> str:
     )
 
 
+@pytest.mark.postgres
 def test_nothing_of_a_file_or_a_message_is_stored(session: Session, tmp_path: Path) -> None:
     wallet = f"{NAME} {EMAIL} {ACCOUNT}"
     file = broken_kraken(wallet=wallet)

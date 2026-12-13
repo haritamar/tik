@@ -187,6 +187,7 @@ def test_a_file_that_is_not_a_report_is_checked_where_it_was(client: TestClient)
 # ---- the worker ------------------------------------------------------------------------------
 
 
+@pytest.mark.postgres
 def test_the_worker_stages_each_file_oldest_first_and_stores_its_preview(
     client: TestClient, held: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -501,6 +502,7 @@ def test_a_missing_raw_file_fails_that_file_only(client: TestClient, held: None)
     assert states == {"o.xls": "failed", "k.zip": "staged"}
 
 
+@pytest.mark.postgres
 def test_a_worker_that_died_leaves_files_that_go_back_to_the_queue(
     client: TestClient, held: None
 ) -> None:
@@ -523,6 +525,7 @@ def test_a_worker_that_died_leaves_files_that_go_back_to_the_queue(
     assert snapshot(client, fresh).status is ImportStatus.PROCESSING  # held by a live worker
 
 
+@pytest.mark.postgres
 def test_claiming_is_atomic_and_oldest_first(client: TestClient, held: None) -> None:
     out = send(client, **{"a.csv": JUNK, "b.csv": b"1", "c.csv": b"2"})
     ids = [r["staged"]["id"] for r in out.values()]
@@ -537,6 +540,7 @@ def test_claiming_is_atomic_and_oldest_first(client: TestClient, held: None) -> 
         assert queue.claim_next(session) is None
 
 
+@pytest.mark.postgres
 def test_a_claim_lost_to_another_worker_takes_the_next_file(client: TestClient, held: None) -> None:
     out = send(client, **{"a.csv": JUNK, "b.csv": b"1"})
     first, second = (r["staged"]["id"] for r in out.values())
@@ -560,6 +564,7 @@ def test_a_claim_lost_to_another_worker_takes_the_next_file(client: TestClient, 
 # ---- the worker's end ------------------------------------------------------------------------
 
 
+@pytest.mark.postgres
 def test_a_file_queued_as_the_worker_finishes_is_not_left_without_one(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -827,6 +832,7 @@ def test_a_file_being_read_cannot_be_discarded(client: TestClient, held: None) -
     assert raw_names() != set()
 
 
+@pytest.mark.postgres
 def test_a_discard_that_loses_to_the_worker_says_busy(
     client: TestClient, held: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -945,6 +951,7 @@ def months(*days: str) -> dict[str, bytes]:
     return {f"{d}.xls": ms.otsar_statement_xls(day=date.fromisoformat(d)) for d in days}
 
 
+@pytest.mark.postgres
 def test_a_commit_marks_the_same_accounts_and_accountless_previews_due(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1107,6 +1114,7 @@ def test_a_commit_still_previews_live_whatever_is_stored(client: TestClient) -> 
     assert commit(client, jan, batch="first", seen=token).status_code == 200
 
 
+@pytest.mark.postgres
 def test_a_refresh_stores_only_if_nothing_marked_the_preview_due_meanwhile(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

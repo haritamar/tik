@@ -11,6 +11,8 @@ from tik.db.models import ActionMapping, Portfolio
 from tik.db.seed import SEED_MAPPINGS, sync_seed_mappings
 from tik.text import normalize_text
 
+pytestmark = pytest.mark.postgres  # the seed sync and its constraints
+
 PARSERS = Path(__file__).resolve().parents[2] / "docs" / "plan" / "05-parsers"
 
 

@@ -150,6 +150,10 @@ The classes of defect earlier reviews found here, roughly most common first:
 
 **Tests**
 - Each fix has a test that fails without it.
+- Code that uses locks, raw SQL or a new column type has a test marked `@pytest.mark.postgres`
+  (or `postgres_only`), and so does the fix of a bug that only Postgres shows: CI runs only the
+  marked tests on Postgres. Run them with `just test-pg -m postgres`, or one file with
+  `just test-pg tests/test_x.py`.
 - No timing assumptions (sleeps racing threads): make concurrency tests deterministic.
 - No network: refreshes and fetches are patched.
 - Expected values are exact, computed by hand, not copied from the output.

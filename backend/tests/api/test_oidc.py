@@ -340,6 +340,7 @@ def test_an_added_email_is_claimed(client: TestClient, fake: FakeProvider) -> No
     assert user.google_sub is None and user.has_signed_in
 
 
+@pytest.mark.postgres
 def test_an_identity_is_whole_and_unique(client: TestClient) -> None:
     add(client, oidc_issuer=ISSUER, oidc_sub="s1")
     with pytest.raises(IntegrityError):

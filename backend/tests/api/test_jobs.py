@@ -48,6 +48,7 @@ def fake_refresh(report: RefreshReport | Exception) -> Any:
     return refresh
 
 
+@pytest.mark.postgres
 def test_refresh_runs_in_the_background(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -81,6 +82,7 @@ def test_refresh_runs_in_the_background(
     error(client.get("/api/marketdata/jobs/999"), 404, "job_not_found")
 
 
+@pytest.mark.postgres
 def test_one_refresh_at_a_time(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     client.post("/api/portfolios", json={"name": "Dana"})
     # The jobs never run here, so the first stays pending (and this process's) throughout.
@@ -94,6 +96,7 @@ def test_one_refresh_at_a_time(client: TestClient, monkeypatch: pytest.MonkeyPat
         assert session.query(Job).count() == 1
 
 
+@pytest.mark.postgres
 def test_jobs_of_an_earlier_process_are_interrupted(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

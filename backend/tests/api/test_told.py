@@ -707,6 +707,7 @@ def test_a_failed_refresh_doesnt_stop_the_due_check(
 # Each once, and the job
 
 
+@pytest.mark.postgres
 def test_two_runs_at_once_send_one(
     b: Browser,  # noqa: F811
     services: Services,  # noqa: F811
@@ -724,6 +725,7 @@ def test_two_runs_at_once_send_one(
     assert services.addresses() == [FCM]
 
 
+@pytest.mark.postgres
 def test_an_event_is_recorded_as_sent_once(b: Browser) -> None:  # noqa: F811
     b.enter(MANAGER)
     with db_of(b.client).sessions() as s:

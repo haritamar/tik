@@ -46,6 +46,7 @@ def link_to(client: TestClient, account_id: int, track_id: int) -> None:
     )
 
 
+@pytest.mark.postgres
 def test_a_linked_pension_with_a_mix_is_looked_through(client: TestClient, account_id: int) -> None:
     before = pension_row(client, account_id)
     assert before["stock_share"] is None and before["classes"][0]["asset_class"] == "unclassified"

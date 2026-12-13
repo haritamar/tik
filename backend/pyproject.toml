@@ -91,6 +91,7 @@ markers = [
     "live: hits real external APIs; excluded from CI",
     "sqlite_only: needs a SQLite file or SQLite behaviour; skipped when TIK_TEST_PG_URL is set",
     "postgres_only: needs a Postgres server (TIK_TEST_PG_URL); skipped without one",
+    "postgres: also runs on Postgres in CI, whose `postgres` job runs only these; postgres_only and real_migrations imply it (tests/conftest.py)",
     "real_migrations: upgrades a new database through every revision, not from the template",
     "stored_figures: keeps the stored analytics figures on (Postgres) and checks each against a fresh computation",
 ]

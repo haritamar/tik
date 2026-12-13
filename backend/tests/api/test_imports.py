@@ -134,6 +134,7 @@ def test_upload_takes_every_step_it_can(client: TestClient) -> None:
     assert client.get(f"/api/imports/{otsar['id']}").json()["preview"] is None
 
 
+@pytest.mark.postgres
 def test_settle_what_tik_cannot_know(client: TestClient) -> None:
     spark = staged(upload(client, "spark_transactions.xlsx")["spark_transactions.xlsx"])
     preview = spark["preview"]
@@ -276,6 +277,7 @@ def test_a_change_for_everyone_that_wasnt_shown_isnt_saved(client: TestClient) -
     assert saved.json()["status"] == "committed"
 
 
+@pytest.mark.postgres
 def test_discard_removes_an_account_made_for_it(client: TestClient) -> None:
     kraken = staged(upload(client, "kraken_ledgers.zip")["kraken_ledgers.zip"])
     assert client.get("/api/accounts").json() != []
@@ -428,6 +430,7 @@ def test_a_period_may_end_on_the_files_last_row(
     assert reaching.status_code == 200 and reaching.json()["period_to"] == last.isoformat()
 
 
+@pytest.mark.postgres
 def test_imports_belong_to_their_portfolio(client: TestClient) -> None:
     kraken = staged(upload(client, "kraken_ledgers.zip")["kraken_ledgers.zip"])
     noa = {
@@ -457,6 +460,7 @@ def test_upload_limits(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> N
     assert holdings["staged"]["as_of"] in ("2025-07-01", "2025-06-30")
 
 
+@pytest.mark.postgres
 def test_failures_leave_the_import_staged(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -729,6 +733,7 @@ def test_rows_another_file_added_first_do_not_stop_a_batch(client: TestClient) -
         assert session.query(Transaction).count() == len(ms.OTSAR_TXS)
 
 
+@pytest.mark.postgres
 def test_commits_of_a_portfolio_run_one_at_a_time(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

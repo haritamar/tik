@@ -29,6 +29,8 @@ from tik.db.models import (
     Transaction,
 )
 
+pytestmark = pytest.mark.postgres  # column types and constraints
+
 
 def graph(session: Session) -> tuple[Portfolio, Account, Import, Security]:
     portfolio = Portfolio(name="Portfolio A")
