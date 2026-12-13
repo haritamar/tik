@@ -448,6 +448,7 @@ class ImportService:
         self.holders = holders
         self._held: dict[int, bool] = {}  # whether others hold a security, per preview
         self._backed: dict[int, bool] = {}  # whether a report states its currency, per preview
+        self._said: dict[int, list[SecurityRef] | None] = {}  # what live files say, per preview
 
     # --- helpers -------------------------------------------------------------------------------
 
@@ -1121,6 +1122,7 @@ class ImportService:
     def preview(self, imp_id: int) -> Preview:
         self._held.clear()
         self._backed.clear()
+        self._said.clear()
         imp = self._import(imp_id)
         result = self._parse(imp)
         assert imp.institution is not None and imp.report_kind is not None
@@ -1403,7 +1405,8 @@ class ImportService:
         stored currency. `currency_source` outlives the rows of the report that set it (a later
         report replaced them, or they were another portfolio's), so the files are read again;
         one that can't be read counts as stating it, and so does any in a rebuild, which deleted
-        the rows. Kept from the preview to the end of its commit, which changes the rows."""
+        the rows. Kept from the preview to the end of its commit, which changes the rows; a
+        currency that the file being saved gives first is backed by it (`_security_id`)."""
         if self.holders is not None:
             return True
         if security.id not in self._backed:
@@ -1425,9 +1428,13 @@ class ImportService:
         return self._backed[security.id]
 
     def _says_currency(self, imp: Import, security: Security) -> bool:
-        try:
-            refs = self._refs(self._parse(imp))
-        except Exception:  # missing, or no parser reads it any more: not known, so it may
+        if imp.id not in self._said:
+            try:
+                self._said[imp.id] = self._refs(self._parse(imp))
+            except Exception:  # missing, or no parser reads it any more
+                self._said[imp.id] = None
+        refs = self._said[imp.id]
+        if refs is None:  # not known, so it may
             return True
         return any(
             ref.currency_stated
@@ -1856,6 +1863,7 @@ class ImportService:
             self.portfolio_id,
             accounts=[] if account_id is None else [account_id],
             accountless=True,
+            currency_conflicts=True,
             except_id=imp_id,
         )
         return done
@@ -2367,6 +2375,9 @@ class ImportService:
             ):
                 claim.final = True
         self._take_facts(security, ref, import_id)  # fill what earlier reports didn't say
+        if ref.currency_stated and ref.currency == security.currency:
+            # unless the preview decided: another row of this file may state another currency
+            self._backed.setdefault(security.id, True)
         return security.id
 
     def backup(self) -> Path | None:

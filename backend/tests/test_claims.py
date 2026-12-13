@@ -302,6 +302,50 @@ def test_a_currency_the_only_holders_trade_states_still_blocks(desk: Desk) -> No
     assert [c.code for c in service.preview(imp_id).conflicts] == ["currency_conflict"]
 
 
+def test_a_file_that_states_two_currencies_asks_nothing_the_preview_didnt_say(desk: Desk) -> None:
+    preview = desk.load(desk.first, BY_NUMBER, IN_DOLLARS, trades=True)
+    assert codes(preview) == [] and desk.number().currency == "ILS" and desk.open() == []
+    service, imp_id = desk.stage(desk.first, IN_DOLLARS, day=LAST)
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["currency_conflict"]
+
+
+def test_each_file_is_read_once_however_many_securities_conflict(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    both = [BY_NUMBER, replace(BY_NUMBER, key="2222222", name="Other fund")]
+    desk.load(desk.first, *(replace(r, currency=None, currency_stated=False) for r in both))
+    for r in both:
+        desk.number(r.key).currency = "USD"
+        desk.number(r.key).currency_source = CurrencySource.REPORT
+    service, imp_id = desk.stage(desk.first, *both, day=LAST)
+    parse, read = service._parse, []
+
+    def counted(imp: Import) -> ParseResult:
+        read.append(imp.id)
+        return parse(imp)
+
+    monkeypatch.setattr(service, "_parse", counted)
+    assert codes(service.preview(imp_id)) == ["security_checked"] * 2
+    assert len(read) == len(set(read)) == 2
+
+
+def test_a_blocked_file_of_another_account_is_looked_at_again(desk: Desk) -> None:
+    desk.load(desk.first, IN_DOLLARS, account="1")
+    service, imp_id = desk.stage(desk.first, BY_NUMBER, day=LAST, account="2")
+    waiting = desk.session.get_one(Import, imp_id)
+    [conflict] = service.preview(imp_id).conflicts
+    waiting.preview_json, waiting.preview_due = {"conflicts": [{"code": conflict.code}]}, None
+    desk.session.commit()
+    desk.load(desk.first, replace(BY_NUMBER, key="2222222"), account="1")
+    desk.session.expire_all()
+    assert waiting.preview_due is not None and service.preview(imp_id).conflicts == []
+    waiting.preview_json, waiting.preview_due = {"conflicts": []}, None
+    desk.session.commit()
+    desk.load(desk.first, replace(BY_NUMBER, key="2222222"), day=NEXT, account="1")
+    desk.session.expire_all()
+    assert waiting.preview_due is None
+
+
 def test_a_report_that_cant_be_read_may_state_the_currency(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:

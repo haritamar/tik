@@ -13,7 +13,7 @@ import contextlib
 from collections.abc import Collection, Iterable
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import ColumnElement, and_, or_, select, update
+from sqlalchemy import ColumnElement, Text, and_, cast, or_, select, update
 from sqlalchemy.orm import Session
 
 from tik.db.enums import FeedbackStatus, ImportStatus, Institution
@@ -44,11 +44,13 @@ def mark_previews_due(
     accounts: Iterable[int] = (),
     accountless: bool = False,
     institution: Institution | None = None,
+    currency_conflicts: bool = False,
     except_id: int | None = None,
 ) -> int:
     """Say that the stored preview of the portfolio's staged files changed inputs: the ones of
     these accounts, the ones with no account (their account question reads every account), the
-    ones of this institution. `except_id`: the file the change was made through, whose own
+    ones of this institution, the ones blocked by a currency another report states (any account's
+    report may be the one). `except_id`: the file the change was made through, whose own
     preview the caller recomputes. Only staged rows (a queued one has no preview yet) of this
     portfolio: other portfolios' commits are not tracked, and the commit previews again. The
     count of rows marked."""
@@ -60,6 +62,8 @@ def mark_previews_due(
         wanted.append(Import.account_id.is_(None))
     if institution is not None:
         wanted.append(Import.institution == institution)
+    if currency_conflicts:
+        wanted.append(cast(Import.preview_json, Text).contains("currency_conflict"))
     if not wanted:
         return 0
     query = update(Import).where(

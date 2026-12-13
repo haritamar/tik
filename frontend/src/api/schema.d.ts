@@ -93,8 +93,9 @@ export interface paths {
     };
     /**
      * List Security Questions
-     * @description What reports of any portfolio say about securities that others hold too and that isn't what
-     *     tik has: the open questions, then the answers that can be changed back, the newest first.
+     * @description What reports of any portfolio say about securities that isn't what tik has and that an admin
+     *     decides (others hold them too, or nothing states the stored currency any more): the open
+     *     questions, then the answers that can be changed back, the newest first.
      */
     get: operations["listSecurityQuestions"];
     put?: never;
