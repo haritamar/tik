@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: Review a tik pull request as the independent reviewer - what to read, how to verify, the defect classes this codebase keeps producing, and the report format (BLOCKING / NON-BLOCKING with file:line and a failure scenario). Use when asked to review or re-review a tik PR or diff.
+description: Review a tik pull request as the independent reviewer - what to read, how to verify, the defect classes this codebase keeps producing, and the report format (BLOCKING / NON-BLOCKING, caused by the PR or already on main, with file:line and a failure scenario). Use when asked to review or re-review a tik PR or diff.
 ---
 
 # Review a tik PR
@@ -164,9 +164,22 @@ The classes of defect earlier reviews found here, roughly most common first:
 - List each finding as **BLOCKING** or **NON-BLOCKING**, with `file:line`, what goes wrong, and
   a concrete failure scenario (inputs or state → wrong result). Add a suggested fix when it's
   clear.
-  - **BLOCKING:** wrong results, data loss, a leak across portfolios, a 500 on a plausible input, a
-    broken contract, or a missing test for the change's core.
+  - **BLOCKING:** caused by the PR, or the very problem it is meant to fix: wrong results, data
+    loss, a leak across portfolios, a 500 on a plausible input, a broken contract, or a missing
+    test for the change's core.
   - **NON-BLOCKING:** everything else worth doing.
+- Mark each finding as **CAUSED BY THE PR** (it causes it or makes it worse) or **ALREADY ON MAIN**
+  (the same scenario fails the same way there). Check it: read the code on `origin/main`, or run
+  the probe against a copy of it in the scratch directory (`git archive origin/main`). If you
+  couldn't tell, say so; it then counts as caused by the PR.
+- **Anything the PR causes or makes worse that corrupts data, gives wrong numbers, or breaks access
+  or privacy blocks in any round.**
+- **Rare problems that `main` already has go in one shared issue per area**, as a line with the
+  `file:line` and the scenario, not one issue each. A serious one (it loses data, gives wrong
+  numbers, or stops imports or rebuilds in ordinary use) still gets its own. The lead files them
+  (`ship-pr`, step 5); say which of the two each one is.
 - Then list what you checked and found sound, so the author knows what was covered.
-- **On a re-review**, check each earlier finding against the new commit, say how it was
-  resolved, and look for regressions the fixes introduced.
+- **On a re-review**, look at the fix commits only: check each earlier finding against them, say
+  how it was resolved, and look for regressions the fixes introduced.
+- **At most three review rounds, the first review included.** If something still blocks after the
+  third, say so plainly: the lead stops patching and reassesses (`ship-pr`, step 5).
