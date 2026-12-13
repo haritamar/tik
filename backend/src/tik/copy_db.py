@@ -60,7 +60,7 @@ from tik.config import Settings, sqlite_url
 from tik.db.base import Base
 from tik.db.enums import FeedbackStatus, Institution, JobStatus
 from tik.db.migrate import alembic_config, migrate
-from tik.db.models import Account, ActionMapping, ErrorLog, Import, Job, PriceFile, User
+from tik.db.models import Account, ActionMapping, ErrorLog, Import, Job, Portfolio, PriceFile, User
 from tik.db.seed import SEED_MAPPINGS
 from tik.db.session import make_engine
 from tik.demo.build import DemoBusyError, delete_demo, keep_builds_out
@@ -638,6 +638,24 @@ def refuse_used(conn: Connection, tables: list[Table], demos: Collection[int] = 
         )
 
 
+def _demo_left(engine: Engine) -> str:
+    """What a deletion that failed did to the demo. It is hidden before anything is deleted, so
+    only a failure before that (the connection lost, say) leaves it as it was."""
+    try:
+        with engine.connect() as conn:
+            shown = conn.scalar(select(Portfolio.id).where(Portfolio.is_demo.is_(True)).limit(1))
+    except Exception:  # the database doesn't answer
+        state = "may be hidden now"
+    else:
+        if shown is not None:
+            return "The demo is still there: run the copy again"
+        state = "is hidden now"
+    return (
+        f"The demo {state}: running the copy again finishes the deletion, or `tik demo build` "
+        "makes a new demo"
+    )
+
+
 def _delete_demo(engine: Engine, settings: Settings) -> int:
     try:
         return delete_demo(sessionmaker(engine, expire_on_commit=False), settings)
@@ -646,7 +664,7 @@ def _delete_demo(engine: Engine, settings: Settings) -> int:
     except Exception as e:  # what is left of it is hidden: a retry deletes it
         raise CopyDbError(
             f"the target's demo portfolio couldn't be deleted ({type(e).__name__}); "
-            "nothing was copied"
+            f"nothing was copied. {_demo_left(engine)}"
         ) from None
 
 
