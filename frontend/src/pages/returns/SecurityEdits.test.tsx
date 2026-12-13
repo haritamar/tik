@@ -70,8 +70,11 @@ const MISMATCH = {
   },
 };
 
+let isDemo: boolean;
+
 beforeEach(() => {
   role = "manage";
+  isDemo = false;
   notAdmin = false;
   securities = [fund()];
   failWith = null;
@@ -123,7 +126,7 @@ beforeEach(() => {
       if (path === "/api/securities" && securities === "fail")
         return json({ code: "internal_error", message: "", details: {} }, 500);
       const routes: Record<string, unknown> = {
-        "/api/portfolios": [{ id: 1, name: "Mine", locale: "en", role }],
+        "/api/portfolios": [{ id: 1, name: "Mine", locale: "en", role, is_demo: isDemo }],
         "/api/securities": securities,
         ...(notAdmin
           ? {
@@ -484,6 +487,15 @@ describe("the drawer's prices", () => {
     expect(screen.getByText(s.noPrice)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: s.changeTicker })).toBeNull();
     expect(screen.queryByRole("button", { name: s.savePrice })).toBeNull();
+  });
+
+  it("point to no manager in the demo, which has none", async () => {
+    role = "view";
+    isDemo = true;
+    window.localStorage.setItem("tik-portfolio", "demo");
+    renderEdits();
+    expect(await screen.findByText(en.demo.fixed)).toBeInTheDocument();
+    expect(screen.queryByText(s.managerOnly)).toBeNull();
   });
 
   it("say when the security can't be found", async () => {
