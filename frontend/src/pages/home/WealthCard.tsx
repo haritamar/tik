@@ -1,5 +1,4 @@
 import { Group, Stack, Text } from "@mantine/core";
-import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Approximate } from "../../analytics/Approximate";
@@ -31,6 +30,8 @@ import {
   RangeInputs,
   type RangeKeys,
   RangePresets,
+  ResetZoom,
+  useZoomCard,
 } from "../RangeControl";
 
 /**
@@ -181,29 +182,8 @@ export function WealthCard({
     });
   };
 
-  // Escape resets a zoom, when it comes from inside this card (not from closing another
-  // overlay, which also uses Escape) and isn't typed into a field. To make that reachable, a
-  // zoom gesture moves focus to the card itself unless focus is already inside it.
-  const cardId = `${titleId}-card`;
-  const focusCard = () => {
-    const card = document.getElementById(cardId);
-    if (card && !card.contains(document.activeElement)) card.focus({ preventScroll: true });
-  };
   const zoomed = win !== null;
-  useEffect(() => {
-    if (!zoomed) return;
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target;
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
-      if (!(target instanceof Element) || !target.closest(`[aria-labelledby='${titleId}']`)) return;
-      reset();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-    };
-  });
+  const { cardId, focusCard } = useZoomCard(titleId, zoomed, reset);
 
   return (
     <Card fb="wealth-chart" padding="24px 28px" aria-labelledby={titleId} id={cardId} tabIndex={-1}>
@@ -230,25 +210,7 @@ export function WealthCard({
           )}
         </Stack>
         <Group gap={8} align="center" wrap="wrap">
-          {zoomed && (
-            <button
-              type="button"
-              onClick={reset}
-              style={{
-                font: "inherit",
-                fontSize: 14,
-                border: "none",
-                cursor: "pointer",
-                minHeight: 44,
-                padding: "0 14px",
-                borderRadius: 999,
-                background: token("accent-soft"),
-                color: token("accent-text"),
-              }}
-            >
-              {t("home.resetZoom")}
-            </button>
-          )}
+          {zoomed && <ResetZoom onReset={reset} />}
           <RangePresets
             value={zoomed ? "custom" : preset}
             customDisabled={from === null}

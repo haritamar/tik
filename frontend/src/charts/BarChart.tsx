@@ -1,10 +1,11 @@
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type PointerEvent, type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import { Isolated } from "../lib/Isolated";
 import { token } from "../theme/theme";
-import { barAxis, LABEL_SIZE, NOTE_SIZE, type TextWidth } from "./barAxis";
+import { barAxis, groupAt, groupPitch, LABEL_SIZE, NOTE_SIZE, type TextWidth } from "./barAxis";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
 import { linear, niceDomain } from "./scale";
+import { useDragRange } from "./useDragRange";
 
 export interface BarSeriesDef {
   key: string;
@@ -60,13 +61,13 @@ export function stackSegments(
   return out;
 }
 
-interface Measured {
+export interface Measured {
   width: number;
   textWidth: TextWidth;
 }
 
 /** How wide the chart is and how wide its texts are, measured again when either changes. */
-function useMeasured(ref: RefObject<HTMLElement | null>): Measured {
+export function useMeasured(ref: RefObject<HTMLElement | null>): Measured {
   const [measured, setMeasured] = useState<Measured>({ width: 0, textWidth: () => 0 });
   useLayoutEffect(() => {
     const el = ref.current;
@@ -102,7 +103,8 @@ function useMeasured(ref: RefObject<HTMLElement | null>): Measured {
 /**
  * Grouped bars per year, oldest on the left in both languages. Each group is a button: hover,
  * tap or focus it for a tooltip with every value. Many years thin the labels, and scroll (from
- * the latest) only once the bars would get too thin (`barAxis`).
+ * the latest) only once the bars would get too thin (`barAxis`). With `onZoom`, a drag across
+ * the bars picks a range of years.
  */
 export function BarChart({
   series,
@@ -113,6 +115,8 @@ export function BarChart({
   stacked = false,
   totalLabel,
   dir,
+  onZoom,
+  onResetZoom,
 }: {
   series: readonly BarSeriesDef[];
   groups: readonly BarGroup[];
@@ -127,8 +131,14 @@ export function BarChart({
   /** The tooltip's name for a stacked group's total. */
   totalLabel?: string;
   dir: "rtl" | "ltr";
+  /** With this, a press-and-drag (mouse or pen, never touch) across the bars picks the range
+   * between two groups; called with their keys, oldest first, when it is let go. */
+  onZoom?: ((from: string, to: string) => void) | undefined;
+  /** A double-click on the chart. */
+  onResetZoom?: (() => void) | undefined;
 }) {
-  const [active, setActive] = useState<number | null>(null);
+  // By key: the groups change under it when a range is picked.
+  const [active, setActive] = useState<string | null>(null);
   const [scrolled, setScrolled] = useState(0);
   const container = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -188,7 +198,8 @@ export function BarChart({
       : []),
   ];
 
-  const current = active !== null && active < n ? active : null;
+  const found = groups.findIndex((g) => g.key === active);
+  const current = found === -1 ? null : found;
   const shown = current === null ? null : groups[current];
   // The middle of the active group, across the visible part of the chart.
   const xPercent =
@@ -198,6 +209,24 @@ export function BarChart({
         ? (100 * (scroll.edge + current * (scroll.slot + gap) + scroll.slot / 2 - scrolled)) /
           chartWidth
         : (100 * (current + 0.5)) / n;
+
+  const drag = useDragRange(
+    onZoom &&
+      ((from, to) => {
+        const a = groups[from];
+        const b = groups[to];
+        if (a && b) onZoom(a.key, b.key);
+      }),
+  );
+  /** The group under the pointer; past the visible part of a scrolling row, the last one seen. */
+  const pointed = (e: PointerEvent): number | null => {
+    const seen = container.current?.getBoundingClientRect();
+    if (!seen) return null;
+    const clientX = Math.min(seen.right, Math.max(seen.left, e.clientX));
+    return groupAt(clientX - e.currentTarget.getBoundingClientRect().left, chartWidth, n, axis);
+  };
+  const pitch = groupPitch(chartWidth, n, axis);
+  const { shade } = drag;
   const stack = dense ? { left: "15%", width: "70%" } : { left: "28%", width: "44%" };
   return (
     <div
@@ -215,11 +244,32 @@ export function BarChart({
         }}
         style={scroll ? { overflowX: "auto", overflowY: "hidden" } : undefined}
       >
+        {/* Not on the scroller, where dragging the scrollbar would pick years too. */}
         <div
+          {...(onZoom && {
+            onPointerDown: (e: PointerEvent) => {
+              drag.press(e, pointed(e));
+            },
+            onPointerMove: (e: PointerEvent) => {
+              const at = pointed(e);
+              drag.move(e, at);
+              // A captured pointer enters no other bar, so the tooltip follows it here.
+              if (e.buttons !== 0 && e.pointerType !== "touch" && at !== null)
+                setActive(groups[at]?.key ?? null);
+            },
+            onPointerUp: (e: PointerEvent) => {
+              drag.release(pointed(e));
+            },
+            onPointerCancel: drag.cancel,
+            onLostPointerCapture: drag.cancel,
+            onDoubleClick: onResetZoom,
+          })}
           style={{
+            position: "relative",
             display: "flex",
             gap,
             alignItems: "stretch",
+            ...(onZoom ? { userSelect: "none" } : {}),
             ...(scroll ? { width: "max-content", paddingInline: scroll.edge } : {}),
           }}
         >
@@ -232,16 +282,16 @@ export function BarChart({
                 type="button"
                 aria-label={label}
                 onMouseEnter={() => {
-                  setActive(i);
+                  setActive(g.key);
                 }}
                 onFocus={() => {
-                  setActive(i);
+                  setActive(g.key);
                 }}
                 onBlur={() => {
                   setActive(null);
                 }}
                 onClick={() => {
-                  setActive(i);
+                  setActive(g.key);
                 }}
                 style={{
                   flex: scroll ? `0 0 ${String(scroll.slot)}px` : 1,
@@ -402,6 +452,23 @@ export function BarChart({
               </button>
             );
           })}
+          {shade && shade.from !== shade.to && (
+            <div
+              data-testid="zoom-shade"
+              aria-hidden="true"
+              style={{
+                position: "absolute",
+                left: (scroll?.edge ?? 0) + Math.min(shade.from, shade.to) * pitch,
+                width: (Math.abs(shade.to - shade.from) + 1) * pitch - gap,
+                top: 0,
+                height,
+                boxSizing: "border-box",
+                background: `color-mix(in srgb, ${token("accent")} 16%, transparent)`,
+                border: `1px solid ${token("accent")}`,
+                pointerEvents: "none",
+              }}
+            />
+          )}
         </div>
       </div>
       {shown && xPercent >= 0 && xPercent <= 100 && (

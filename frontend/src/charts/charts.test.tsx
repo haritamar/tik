@@ -370,6 +370,105 @@ describe("BarChart", () => {
       expect(screen.getByRole("status")).toHaveTextContent("2026 to 15/11");
     });
 
+    describe("drag to zoom", () => {
+      function setup(n = 17) {
+        const onZoom = vi.fn();
+        const onResetZoom = vi.fn();
+        render(
+          <BarChart
+            series={series}
+            groups={many(n)}
+            dir="rtl"
+            onZoom={onZoom}
+            onResetZoom={onResetZoom}
+          />,
+        );
+        const row = screen.getByRole("button", { name: /^2026 to / }).parentElement as HTMLElement;
+        return { row, onZoom, onResetZoom };
+      }
+      const mouse = { pointerType: "mouse", button: 0, buttons: 1 };
+
+      it("picks the years between press and release, either way, and shades them", () => {
+        const { row, onZoom } = setup();
+        // 17 years in 318px: about 19px each.
+        fireEvent.pointerDown(row, { ...mouse, clientX: 5 });
+        fireEvent.pointerMove(row, { ...mouse, clientX: 60 });
+        expect(screen.getByTestId("zoom-shade")).toBeInTheDocument();
+        expect(screen.getByRole("status")).toHaveTextContent("2013");
+        fireEvent.pointerUp(row, { ...mouse, clientX: 60 });
+        expect(onZoom).toHaveBeenLastCalledWith("2010", "2013");
+        expect(screen.queryByTestId("zoom-shade")).not.toBeInTheDocument();
+        fireEvent.pointerDown(row, { ...mouse, pointerType: "pen", clientX: 500 });
+        fireEvent.pointerMove(row, { ...mouse, pointerType: "pen", clientX: 250 });
+        fireEvent.pointerUp(row, { ...mouse, pointerType: "pen", clientX: 250 });
+        expect(onZoom).toHaveBeenLastCalledWith("2023", "2026");
+        expect(onZoom).toHaveBeenCalledTimes(2);
+      });
+
+      it("leaves touch, a click and a drag inside one year alone", () => {
+        const { row, onZoom } = setup();
+        const touch = { ...mouse, pointerType: "touch" };
+        fireEvent.pointerDown(row, { ...touch, clientX: 5 });
+        fireEvent.pointerMove(row, { ...touch, clientX: 200 });
+        expect(screen.queryByTestId("zoom-shade")).not.toBeInTheDocument();
+        expect(screen.queryByRole("status")).not.toBeInTheDocument();
+        fireEvent.pointerUp(row, { ...touch, clientX: 200 });
+        fireEvent.pointerDown(row, { ...mouse, clientX: 5 });
+        fireEvent.pointerUp(row, { ...mouse, clientX: 5 });
+        fireEvent.pointerDown(row, { ...mouse, clientX: 2 });
+        fireEvent.pointerMove(row, { ...mouse, clientX: 12 });
+        fireEvent.pointerUp(row, { ...mouse, clientX: 12 });
+        expect(onZoom).not.toHaveBeenCalled();
+      });
+
+      it("drops the drag on Escape wherever the focus is, and Escape then goes on", () => {
+        const { row, onZoom } = setup();
+        fireEvent.pointerDown(row, { ...mouse, clientX: 5 });
+        fireEvent.pointerMove(row, { ...mouse, clientX: 100 });
+        expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
+        expect(screen.queryByTestId("zoom-shade")).not.toBeInTheDocument();
+        fireEvent.pointerUp(row, { ...mouse, clientX: 200 });
+        expect(onZoom).not.toHaveBeenCalled();
+        expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
+      });
+
+      it("picks no year scrolled out of sight, and resets on a double-click", () => {
+        const { row, onZoom, onResetZoom } = setup(40);
+        // The mocked box is the same for the row and the chart: 318px show the first 18 years.
+        fireEvent.pointerDown(row, { ...mouse, clientX: 20 });
+        fireEvent.pointerMove(row, { ...mouse, clientX: 600 });
+        fireEvent.pointerUp(row, { ...mouse, clientX: 600 });
+        expect(onZoom).toHaveBeenCalledExactlyOnceWith("1987", "2005");
+        fireEvent.doubleClick(row);
+        expect(onResetZoom).toHaveBeenCalledOnce();
+      });
+
+      it("drops a drag when the chart stops offering a zoom", () => {
+        const chart = (onZoom?: () => void) => (
+          <BarChart series={series} groups={many(17)} dir="ltr" onZoom={onZoom} />
+        );
+        const onZoom = vi.fn();
+        const { rerender } = render(chart(onZoom));
+        const row = screen.getByRole("button", { name: /^2026 to / }).parentElement as HTMLElement;
+        fireEvent.pointerDown(row, { ...mouse, clientX: 5 });
+        fireEvent.pointerMove(row, { ...mouse, clientX: 100 });
+        expect(screen.getByTestId("zoom-shade")).toBeInTheDocument();
+        rerender(chart());
+        expect(screen.queryByTestId("zoom-shade")).not.toBeInTheDocument();
+        rerender(chart(onZoom));
+        fireEvent.pointerUp(row, { ...mouse, clientX: 100 });
+        expect(onZoom).not.toHaveBeenCalled();
+      });
+
+      it("drags nothing without a zoom callback", () => {
+        render(<BarChart series={series} groups={many(17)} dir="ltr" />);
+        const row = screen.getByRole("button", { name: /^2026 to / }).parentElement as HTMLElement;
+        fireEvent.pointerDown(row, { ...mouse, clientX: 5 });
+        fireEvent.pointerMove(row, { ...mouse, clientX: 100 });
+        expect(screen.queryByTestId("zoom-shade")).not.toBeInTheDocument();
+      });
+    });
+
     it("scrolls from the latest year once the bars get too thin", () => {
       render(<BarChart series={series} groups={many(40)} showLabels={false} dir="rtl" />);
       const last = screen.getByRole("button", { name: /^2026 to 15\/11, / });

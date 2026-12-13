@@ -35,6 +35,21 @@ const EDGE = 12;
 /** Between two neighbouring texts. */
 const CLEAR = 4;
 
+/** How far apart the groups start, in a row `width` pixels wide. */
+export function groupPitch(width: number, n: number, axis: BarAxis): number {
+  return axis.scroll ? axis.scroll.slot + axis.gap : (width + axis.gap) / n;
+}
+
+/**
+ * The group at `x` pixels from the row's start (null when there is none to find). The gap
+ * between two groups goes half to each, and past the ends it is the first or the last.
+ */
+export function groupAt(x: number, width: number, n: number, axis: BarAxis): number | null {
+  if (n === 0 || width <= 0) return null;
+  const from = x - (axis.scroll?.edge ?? 0) + axis.gap / 2;
+  return Math.min(n - 1, Math.max(0, Math.floor(from / groupPitch(width, n, axis))));
+}
+
 /** Which of `n` labels to show, every `step`th counting back from the last, and always the first. */
 export function everyNth(n: number, step: number): number[] {
   const kept: number[] = [];

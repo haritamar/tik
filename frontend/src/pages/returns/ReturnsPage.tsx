@@ -19,7 +19,8 @@ import {
 import { isIsoDay } from "../../analytics/range";
 import { bestYear, formatRate, rateColor, type ReturnOut, yearOf } from "../../analytics/rates";
 import { ValueNotice } from "../../analytics/ValueNotice";
-import { BarChart, type BarGroup } from "../../charts/BarChart";
+import { barAxis } from "../../charts/barAxis";
+import { BarChart, type BarGroup, useMeasured } from "../../charts/BarChart";
 import { Legend } from "../../charts/ChartTooltip";
 import { directionOf } from "../../i18n";
 import { useLanguage } from "../../i18n/LanguageProvider";
@@ -39,16 +40,19 @@ import { PageTitle, PortfolioGate } from "../Page";
 import { Problems } from "../Problems";
 import {
   asChoice,
+  asRange,
   effectiveChoice,
   EXACT,
   RANGE_YEARS,
   type RangeChoice,
   RangeInputs,
   RangePresets,
+  ResetZoom,
+  useZoomCard,
 } from "../RangeControl";
-import { GROWTH_KEYS, PERIOD_KEYS, RETURNS_PARAMS } from "../routeParams";
+import { GROWTH_KEYS, PERIOD_KEYS, RETURNS_PARAMS, YEARS_KEYS } from "../routeParams";
 import { todayIso } from "../transactions/filters";
-import { accountTable, measure, scopeRows, yearLabel } from "./shape";
+import { accountTable, lastYears, measure, scopeRows, spanFromParams, yearLabel } from "./shape";
 import { TagTable } from "./TagTable";
 import { YearTable } from "./YearTable";
 
@@ -199,6 +203,42 @@ function Kpis({
   );
 }
 
+/**
+ * The years the by-year chart shows: a preset (the last 1, 3 or 5 calendar years, or all of them)
+ * or a range dragged on the chart, kept in the URL (`years`, `yearsFrom`, `yearsTo`) apart from
+ * the page's period.
+ */
+function useYears(all: readonly number[]) {
+  const [params, setParams] = useSearchParams();
+  const preset = asRange(params.get(YEARS_KEYS.range));
+  const zoom = spanFromParams(params.get(YEARS_KEYS.from), params.get(YEARS_KEYS.to), all);
+  const choose = (choice: RangeChoice, from?: string, to?: string) => {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set(YEARS_KEYS.range, choice);
+      next.delete(YEARS_KEYS.from);
+      next.delete(YEARS_KEYS.to);
+      if (from !== undefined && to !== undefined) {
+        next.set(YEARS_KEYS.from, from);
+        next.set(YEARS_KEYS.to, to);
+      }
+      return next;
+    });
+  };
+  return {
+    preset,
+    zoomed: zoom !== null,
+    span: zoom ?? lastYears(all, RANGE_YEARS[preset]),
+    choose,
+    zoom: (from: string, to: string) => {
+      choose(preset, from, to);
+    },
+    reset: () => {
+      choose(preset);
+    },
+  };
+}
+
 function AnnualBars({ returns, real }: { returns: ReturnsOut; real: boolean }) {
   const { t } = useTranslation();
   const { language } = useLanguage();
@@ -208,7 +248,7 @@ function AnnualBars({ returns, real }: { returns: ReturnsOut; real: boolean }) {
     { key: "mwr", label: t("analytics.xirr"), color: token("xirr") },
     { key: "twr", label: t("analytics.twr"), color: token("xirr"), outlined: true },
   ];
-  const groups: BarGroup[] = rows.map((r) => {
+  const all: BarGroup[] = rows.map((r) => {
     const mwr = measure(r, "mwr", real);
     const twr = measure(r, "twr", real);
     return {
@@ -231,12 +271,22 @@ function AnnualBars({ returns, real }: { returns: ReturnsOut; real: boolean }) {
         : {}),
     };
   });
+  // A range to choose only once all the years together are too many for their whole labels: with
+  // fewer, all are shown, whatever the URL says.
+  const frame = useRef<HTMLDivElement>(null);
+  const { width, textWidth } = useMeasured(frame);
+  const many = barAxis(width, all, textWidth).dense;
+  const years = useYears(all.map((g) => g.year));
+  const { span } = years;
+  const zoomed = many && years.zoomed;
+  const groups = many && span ? all.filter((g) => g.year >= span.from && g.year <= span.to) : all;
+  const { cardId, focusCard } = useZoomCard("returns-by-year", zoomed, years.reset);
   const inflation = {
     label: real ? t("returns.inflationDeducted") : t("returns.inflation"),
     color: token("inflation"),
   };
   return (
-    <Card fb="annual-returns-chart" aria-labelledby="returns-by-year">
+    <Card fb="annual-returns-chart" aria-labelledby="returns-by-year" id={cardId} tabIndex={-1}>
       <Group justify="space-between" gap={12}>
         <CardTitle id="returns-by-year">
           {real ? t("returns.byYearReal") : t("returns.byYear")}
@@ -258,13 +308,40 @@ function AnnualBars({ returns, real }: { returns: ReturnsOut; real: boolean }) {
           ]}
         />
       </Group>
-      <BarChart
-        series={series}
-        groups={groups}
-        marker={inflation}
-        showLabels={!phone}
-        dir={directionOf(language)}
-      />
+      {many && (
+        <Group gap={8} align="center" wrap="wrap">
+          <RangePresets
+            label={t("returns.years")}
+            custom={false}
+            value={zoomed ? "custom" : years.preset}
+            onChange={years.choose}
+          />
+          {zoomed && <ResetZoom onReset={years.reset} />}
+        </Group>
+      )}
+      <div ref={frame}>
+        <BarChart
+          series={series}
+          groups={groups}
+          marker={inflation}
+          showLabels={!phone}
+          dir={directionOf(language)}
+          onZoom={
+            many
+              ? (from, to) => {
+                  years.zoom(from, to);
+                  focusCard();
+                }
+              : undefined
+          }
+          onResetZoom={zoomed ? years.reset : undefined}
+        />
+      </div>
+      {many && !phone && groups.length > 1 && (
+        <Text fz={13} c={token("muted")}>
+          {t("returns.yearsDragHint")}
+        </Text>
+      )}
       <Text fz={13} c={token("muted")}>
         {phone ? t("charts.tapHint") : t("analytics.xirrHint")}
       </Text>
