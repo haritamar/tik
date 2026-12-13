@@ -388,6 +388,11 @@ def test_an_answered_retro_keeps_its_label_until_it_is_closed(
     assert "answered #50. Now have a session open an issue" in capsys.readouterr().out
     orc.questions(gh, lambda _: pytest.fail("asked again"))
     assert "answered already" in capsys.readouterr().out
+    # A question asked after the answer is asked.
+    gh.comments[50].append(OWNER | {"body": BLOCK})
+    orc.questions(gh, lambda _: "b")
+    assert "answered #50." in capsys.readouterr().out
+    assert len(gh.writes) == 2
 
 
 def test_github_refusing_does_not_stop_the_run(capsys: pytest.CaptureFixture[str]) -> None:
