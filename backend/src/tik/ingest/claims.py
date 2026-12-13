@@ -3,8 +3,8 @@
 Securities are shared, so a report of one portfolio may change a security's ISIN, symbol or
 currency (or merge two securities) by itself only when no other portfolio holds the securities
 involved. Otherwise it is kept as a claim, which an admin accepts or not, and the import is saved
-with what is stored. See docs/plan/13-storage-backup-and-hosting-readiness.md, "Reports and shared
-securities".
+with what is stored. So is a currency that differs from one no report with rows left states (#109).
+See docs/plan/13-storage-backup-and-hosting-readiness.md, "Reports and shared securities".
 
 A claim is open while it is pending, an import that says it still has rows of the security, and
 accepting it would still change something: all three are read when asked, so replacing the import

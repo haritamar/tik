@@ -199,9 +199,10 @@ def test_a_report_confirms_or_replaces_the_portfolios_currency_pick(svc: ImportS
 
 
 def test_a_report_never_silently_changes_the_currency_another_report_stated(
-    svc: ImportService,
+    svc: ImportService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fund = _fund(svc, "USD", CurrencySource.REPORT)
+    monkeypatch.setattr(svc, "_currency_backed", lambda security: True)  # its rows are there
     preview = _checked(svc, "EUR")
     (note,) = preview.conflicts
     assert note.code == "currency_conflict" and preview.warnings == []
