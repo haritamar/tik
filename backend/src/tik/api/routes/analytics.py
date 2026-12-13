@@ -270,21 +270,23 @@ def _checked(
 
 
 def _valued_earlier(
-    loaded: list[AccountData], market: Market, end: date, currency: str
+    loaded: list[AccountData], market: Market, end: date, currency: str, settled: bool = False
 ) -> tuple[list[Outdated], set[ApproximateKey]]:
     """The accounts counted at an outdated value, and what the values of all those valued before
-    `end` rest on (the same for every page)."""
+    `end` rest on. `settled`: the accounts come from `_settled`, so one known in full isn't
+    settled again."""
+    kept: list[AccountData] = []
     with market.unrecorded():
-        settled = [
-            found
-            for d in loaded
-            if (d.reason is not None or d.last_day(end) < end)
-            and isinstance(
-                found := settle(market.session, d.account, market, end, currency), AccountData
-            )
-        ]
-        stale = [o for d in settled if (o := outdated(d, market, end, currency))]
-        return stale, values_rest_on(settled, market, end, currency)
+        for d in loaded:
+            if d.reason is None and d.last_day(end) >= end:
+                continue
+            found: AccountData | Note = d
+            if d.reason is not None or not settled:
+                found = settle(market.session, d.account, market, end, currency)
+            if isinstance(found, AccountData):
+                kept.append(found)
+        stale = [o for d in kept if (o := outdated(d, market, end, currency))]
+        return stale, values_rest_on(kept, market, end, currency)
 
 
 def _approximate(market: Market, end: date, rests_on: set[ApproximateKey]) -> list[ApproximateOut]:
@@ -673,7 +675,7 @@ def _compute_returns(
                 all_time.append(_period(whole, name, account_id, security_id, None, is_held))
             else:
                 rows.append(_period(whole, name, account_id, security_id, None, is_held))
-    stale_accounts, rests_on = _valued_earlier(loaded, market, end, currency)
+    stale_accounts, rests_on = _valued_earlier(loaded, market, end, currency, by == "year")
     return ReturnsOut(by=by, end=end, rows=rows, all_time=all_time, problems=problems,
                       year_end_transfers=year_end, left_out=sorted(left_out),
                       outdated=[OutdatedOut.of(o) for o in stale_accounts],
@@ -955,7 +957,7 @@ def _compute_allocation(
     total_stocks = stock_share(pairs)
     held = [c for c in classified if c is not None]
 
-    stale, rests_on = _valued_earlier(loaded, market, day, currency)
+    stale, rests_on = _valued_earlier(loaded, market, day, currency, settled=True)
     return AllocationOut(day=day, currency=currency, total=found.total, exposure=exposure,
                          margin=found.margin,
                          stocks=_stocks_out(total_stocks),
@@ -1061,7 +1063,10 @@ def _compute_value_series(
         )  # fmt: skip
         kept_ids = {d.account.id for d in kept}
         left_out += [d.account.id for d in loaded if d.account.id not in kept_ids]
-    stale, rests_on = _valued_earlier(loaded, market, end, currency)
+    stale, rests_on = _valued_earlier(loaded, market, end, currency, settled=security_id is None)
+    if security_id is not None:
+        # Its points are all valued on their own day, and what else the accounts hold isn't in them.
+        rests_on = set()
     out = [PointOut(day=p.day, value=p.value, contributions=p.contributions,
                     gain=p.value - p.contributions) for p in found or []]  # fmt: skip
     begun = [d.start for d in loaded if d.history and d.start <= end]

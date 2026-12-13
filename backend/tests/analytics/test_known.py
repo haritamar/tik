@@ -14,7 +14,15 @@ from sqlalchemy.orm import Session
 
 from tik.analytics.allocation import allocation
 from tik.analytics.flows import AccountData, View
-from tik.analytics.known import checked, estimated_prices, holdings_by, outdated, settle, since
+from tik.analytics.known import (
+    checked,
+    estimated_prices,
+    holdings_by,
+    outdated,
+    settle,
+    since,
+    values_rest_on,
+)
 from tik.analytics.market import Market
 from tik.analytics.periods import by_tag, by_year, change
 from tik.analytics.report import PortfolioReport, allocation_lines, format_report, portfolio_report
@@ -643,6 +651,14 @@ def test_an_old_rate_a_pensions_latest_report_rests_on_is_in_the_value(session: 
     assert found == [("last_rate", "USD", d(1, 6), d(30, 6), True)]
     assert "last known USD exchange rate: from 01/06/2025" in format_report(report)
     assert w.report(d(31, 10)).last_known == []  # in shekels nothing rests on it
+
+
+def test_an_account_that_starts_after_the_end_rests_on_no_rate(session: Session) -> None:
+    w = old_rate_pension(session)
+    found = checked(session, session.query(Account).one())
+    assert found is not None
+    assert values_rest_on([found], w.market(), d(1, 12, 2024), "USD") == set()
+    assert values_rest_on([found], w.market(), d(31, 10), "USD") != set()
 
 
 def test_an_emptied_pension_rests_on_no_rate(session: Session) -> None:

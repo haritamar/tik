@@ -1229,3 +1229,44 @@ def test_the_old_rate_a_pensions_latest_report_rests_on_is_in_the_value(
     entries = out["approximate_values" if route == "summary" else "approximate"]
     found = [(a["kind"], a["name"], a["as_of"]) for a in entries if a["in_value"]]
     assert found == [("last_rate", "USD", "2025-06-01")]
+
+
+def test_a_securitys_series_doesnt_rest_on_what_other_accounts_do(client: TestClient) -> None:
+    """Another account sold all its X on 15/09 at the same old dollar rate the pension's value rests
+    on: X's own series rests on nothing at the end."""
+    from ..analytics.test_known import old_rate_pension
+
+    with database(client).sessions() as session:
+        w = old_rate_pension(session)
+        x = w.security("1100001", {date(2025, 1, 1): "100", date(2025, 9, 15): "100"})
+        rows = w.file(w.account("Bank"), period=(date(2025, 1, 1), date(2025, 12, 31)))
+        w.row(rows, date(2025, 2, 2), TransactionType.BUY, "-1000", x, "10")
+        w.row(rows, date(2025, 9, 15), TransactionType.SELL, "1000", x, "-10")
+        session.commit()
+        x_id = x.id
+    params = {"end": "2025-10-31", "currency": "USD", "security_id": x_id}
+    out = client.get("/api/analytics/value-series", params=params).json()
+    rates = {a["as_of"]: a["in_value"] for a in out["approximate"] if a["kind"] == "last_rate"}
+    assert D(out["points"][-1]["value"]) == 0
+    assert rates["2025-06-01"] is False
+
+
+@pytest.mark.parametrize("route", ["allocation", "returns", "value-series", "costs"])
+def test_an_account_counted_without_a_report_up_to_the_end_is_named(
+    client: TestClient, route: str
+) -> None:
+    """Its last day is the end, but a holdings report doesn't fit: still among the outdated."""
+    from ..analytics.test_known import World
+
+    with database(client).sessions() as session:
+        w = World(session)
+        prices = {date(2025, 1, 1): "100", date(2025, 3, 30): "100", date(2025, 6, 30): "110"}
+        x = w.security("1100001", prices)
+        a = w.account("A", cash=CashModel.OUTSIDE)
+        w.file(a, period=(date(2025, 1, 1), date(2025, 6, 30)))
+        w.holdings(a, date(2025, 6, 30), {x: "10"})
+        w.holdings(a, date(2025, 3, 31), {x: "7"})
+        session.commit()
+    day = {"day" if route == "allocation" else "end": "2025-06-30"}
+    [old] = client.get(f"/api/analytics/{route}", params=day).json()["outdated"]
+    assert old["without_report"] and old["as_of"] == "2025-06-30"
