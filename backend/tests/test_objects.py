@@ -4,6 +4,7 @@ Cloud Storage one does."""
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 from collections.abc import Callable
@@ -165,7 +166,7 @@ def test_a_directory_that_cannot_be_listed_is_not_an_empty_one(
     store.save("a", b"x")
 
     def scandir(_: object) -> None:
-        raise PermissionError("not yours")
+        raise PermissionError(errno.EACCES, "not yours", str(tmp_path))
 
     monkeypatch.setattr(os, "scandir", scandir)
     with pytest.raises(PermissionError):
@@ -174,6 +175,24 @@ def test_a_directory_that_cannot_be_listed_is_not_an_empty_one(
         store.delete_older(0.0)
     with pytest.raises(CopyDbError, match=r"listing failed \(PermissionError\)"):
         copy_raw(LocalRawStore(tmp_path), LocalRawStore(tmp_path / "to"))
+
+
+def test_a_folder_inside_that_cannot_be_listed_is_passed_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The directory can be a volume's root, with a `lost+found` only root may read."""
+    store = LocalRawStore(tmp_path)
+    key = store.put(b"x", ".csv")
+    (tmp_path / "lost+found").mkdir()
+    real = os.scandir
+
+    def scandir(path: str) -> object:
+        if Path(path).name == "lost+found":
+            raise PermissionError(errno.EACCES, "not yours", path)
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    assert store.list() == [key]
 
 
 def test_files_and_folders_that_go_meanwhile_are_passed_over(
@@ -188,7 +207,7 @@ def test_files_and_folders_that_go_meanwhile_are_passed_over(
     assert list(tmp_path.iterdir()) == []
 
     def scandir(_: object) -> None:
-        raise FileNotFoundError("gone")
+        raise FileNotFoundError(errno.ENOENT, "gone", str(tmp_path))
 
     monkeypatch.undo()
     monkeypatch.setattr(os, "scandir", scandir)

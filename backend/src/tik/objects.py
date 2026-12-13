@@ -128,10 +128,11 @@ class LocalObjects:
 
     def _files(self) -> Iterator[Path]:
         """Every file, half-written ones too; none when the directory isn't there. One that can't
-        be listed raises (`Path.rglob` would pass over it, and the store would look empty)."""
+        be listed raises (`Path.rglob` would pass over it, and the store would look empty), but a
+        folder in it that can't is not tik's (a volume's `lost+found`) and is passed over."""
 
         def failed(e: OSError) -> None:
-            if not isinstance(e, FileNotFoundError):  # a directory removed meanwhile
+            if Path(e.filename) == self.root and not isinstance(e, FileNotFoundError):
                 raise e
 
         if not self.root.is_dir():
