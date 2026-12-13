@@ -52,6 +52,7 @@ from tik.db.models import (
     SecuritySplit,
     Transaction,
 )
+from tik.demo.catalog import INVENTED
 from tik.marketdata import cpi, funder, fx, prices, splits
 from tik.marketdata.failure import MISMATCH, reason_of
 from tik.marketdata.found_tickers import (
@@ -466,9 +467,11 @@ def refresh(
             _refresh_currency(session, currency, first - timedelta(days=FX_LOOKBACK_DAYS), get,
                               history, today, report)  # fmt: skip
             _commit(session, report)
-    find_tickers(session, held_securities(session), today, report, history, search or yahoo_search)
+    find_tickers(
+        session, fetched_securities(session), today, report, history, search or yahoo_search
+    )
     refresh_prices(session, history, today, report, get)
-    held = held_securities(session)
+    held = fetched_securities(session)
     refresh_ter(session, held, today, report, ter or yahoo_expense_ratio, retry_failed)
     _commit(session, report)
     refresh_mix(
@@ -488,6 +491,14 @@ def held_securities(session: Session) -> list[Security]:
         not_early(early_cuts(session))).distinct()))  # fmt: skip
     found = session.scalars(select(Security).where(Security.id.in_(ids)).order_by(Security.id))
     return [s for s in found if s.kind is not SecurityKind.CASH]
+
+
+def fetched_securities(session: Session) -> list[Security]:
+    """The held securities a refresh asks the sources about: all but the demo's invented ones
+    (#162). No source has those, and nobody can act on a warning about them."""
+    invented = {holding.key for holding in INVENTED}
+    # `tase_number`: a broker's own number for a foreign security may equal an invented one.
+    return [s for s in held_securities(session) if tase_number(s) not in invented]
 
 
 def label(security: Security) -> str:
@@ -629,9 +640,9 @@ def refresh_prices(
     skip_funder: bool | None = None,
     only_funds: bool = False,
 ) -> None:
-    """Each held security from its source. A TASE security without a ticker of its own takes the
-    catalog's, else is tried on Funder (most are Israeli mutual funds). A default the source
-    doesn't have is listed for the user to set a ticker; any other failure fails the
+    """Each of `fetched_securities` from its source. A TASE security without a ticker of its own
+    takes the catalog's, else is tried on Funder (most are Israeli mutual funds). A default the
+    source doesn't have is listed for the user to set a ticker; any other failure fails the
     refresh.
 
     `skip_funder`: don't ask Funder at all (default: when a hosted job runs the refresh, apart from
@@ -641,7 +652,7 @@ def refresh_prices(
     skip = not tasks_in_process() if skip_funder is None else skip_funder
     missing: list[Security] = []
     dropped: list[tuple[Security, str]] = []
-    for security in held_securities(session):
+    for security in fetched_securities(session):
         ticker = price_ticker(session, security)
         number = funder_number(session, security)
         if only_funds and number is None:

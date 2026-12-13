@@ -49,7 +49,7 @@ SHARE = Holding("230011", "בזק", Shape(520, 0.08, 0.10, 0.012))  # it pays di
 CASH_FUND = Holding("5136544", "מיטב (00) כספית שקלית כשרה", Shape(1090, 0.04, 0.001, 0.0001))
 FUND = Holding("5199991", "קרן לדוגמה אג״ח ומניות", Shape(14000, 0.055, 0.02, 0.002))
 BOND = Holding("1199990", "אג״ח ממשלתי לדוגמה", Shape(98, 0.008, 0.015, 0.001))
-INVENTED = (FUND, BOND)  # no source has their prices
+INVENTED = (FUND, BOND)  # no source has their prices: a refresh leaves them out
 
 # Listed in dollars only. A fund that trades in several currencies shares one ISIN between its
 # listings, and tik keeps an ISIN on one security: the demo would take it from a real holding.

@@ -68,5 +68,6 @@ Securities and prices are shared, so the demo's reports could otherwise change w
 - Its trades and reports never judge a price source (`marketdata/refresh.py`), since they may be at stand-in prices. For the same reason its report prices never confirm a ticker tik found (`marketdata/found_tickers.py`).
 - Its trades name a security's ticker only while no real portfolio's trades name one (`marketdata/report_tickers.py`). The demo's own securities need that to be priced, and the ticker is the real one.
 - Its securities are never listed among those an admin is asked about for being without a currency.
+- A refresh neither fetches nor warns about the invented fund and bond (`INVENTED` in `demo/catalog.py`, `fetched_securities` in `marketdata/refresh.py`): no source has them and the demo is read only, so a "no ticker" line about them would only hide real ones. Every other security is still asked about, one whose owner answered that it has no Yahoo ticker included.
 
 What it leaves in the shared tables is public: the securities themselves, which the refresh then keeps priced, and the invented fund.
