@@ -175,7 +175,9 @@ KEPT_TABLES = ("users", "user_secrets", "allowed_people", "push_devices", "notif
 #   import makes a security, and any other portfolio refuses the copy, so they are the demo's,
 #   which leaves them when it is deleted. Pension tracks are not here: a person uploads them;
 # - finished jobs (a pending or running one refuses the copy);
-# - error_log and feedback rows with no portfolio (from trying the app out).
+# - error_log and feedback rows with no portfolio (from trying the app out, the demo included);
+# - Maya files recorded with no portfolio: only `backfill_price_files` does that, for a file whose
+#   prices are stored. Here it is a demo's: a copy that failed may have left the source's file.
 REFRESH_TABLES = ("cpi", "fx_rates", "prices", "marketdata_fetches")
 SECURITY_TABLES = (
     "securities",
@@ -189,7 +191,7 @@ SECURITY_TABLES = (
     "fund_metadata",
 )
 REPLACED_TABLES = REFRESH_TABLES + SECURITY_TABLES
-PORTFOLIO_LESS_TABLES = ("error_log", "feedback")
+PORTFOLIO_LESS_TABLES = ("error_log", "feedback", "price_files")
 ACTIVE_JOBS = (JobStatus.PENDING, JobStatus.RUNNING)
 
 
@@ -567,8 +569,8 @@ def copy_database(
             if not deleted:
                 raise
             raise CopyDbError(
-                f"{e}. The target's demo portfolio was deleted before that: run the copy again, "
-                "or `tik demo build` to have the demo back"
+                f"{e}. The target's demo portfolio was deleted before that: `tik demo build` "
+                "makes a new one"
             ) from None
         report.demos = deleted
         return report
@@ -596,7 +598,12 @@ def _copy(
         with source_engine.connect() as src, target_engine.begin() as dst:
             # Again, now that nothing can start a demo: the raw files took a while.
             keep_builds_out(dst)
-            refuse_used(dst, tables)
+            demos = access.demo_ids(Session(dst))
+            refuse_used(dst, tables, demos)
+            if demos:
+                raise CopyDbError(
+                    "a demo portfolio was built in the target meanwhile: run the copy again"
+                )
             # What `tik migrate` made: the source has the same rows (checked above for the
             # seed; the local user is the same fixed row), with the ids its own tables refer
             # to.

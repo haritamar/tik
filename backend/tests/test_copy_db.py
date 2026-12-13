@@ -660,6 +660,10 @@ DEMO_DAY = date(2026, 11, 18)
 def with_demo(settings: Settings, monkeypatch: pytest.MonkeyPatch, day: date = DEMO_DAY) -> int:
     """Build a small demo (the bank's files and the fund's prices); returns its portfolio."""
     monkeypatch.setattr(build, "generate", bank_only)
+    return demo_in(settings, day)
+
+
+def demo_in(settings: Settings, day: date = DEMO_DAY) -> int:
     migrate(settings)
     db = open_database(settings)
     built = build_demo(db.sessions, settings, day)
@@ -677,13 +681,11 @@ def target_portfolios() -> list[tuple[str, bool]]:
 
 @postgres
 def test_a_target_with_only_the_demo_is_copied_into(
-    source: Source,
-    raw_bucket: FakeBucket,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """The whole demo: whatever its files write must go, or be replaced."""
     settings = get_settings()
-    with_demo(settings, monkeypatch)
+    demo_in(settings)
     db = open_database(settings)
     with db.sessions.begin() as session:  # what an admin entered about one of its securities
         session.add(FundMetadata(security_id=session.scalars(select(Security.id)).first()))
@@ -787,6 +789,32 @@ def test_a_copy_that_fails_after_the_demo_is_gone_says_so_and_can_be_retried(
 
 
 @postgres
+@pytest.mark.parametrize("failing", ["raw files", "database"])
+def test_a_retry_works_when_both_sides_had_a_demo(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """The failed copy left the source's Maya file beside the target demo's stored prices, so the
+    retry's `tik migrate` records it with no portfolio."""
+    with monkeypatch.context() as local:
+        local.delenv("TIK_RAW_BUCKET")
+        with_demo(source.settings, monkeypatch)
+    settings = get_settings()
+    with_demo(settings, monkeypatch)
+    bad = source.raw / ("f" * 64 + ".xlsx")
+    with monkeypatch.context() as broken:
+        if failing == "raw files":
+            bad.write_bytes(b"not its hash")
+        else:
+            broken.setattr(copy_db, "_reset_sequences", lambda *_: 1 / 0)
+        assert main(copy_args(source)) == 1
+    bad.unlink(missing_ok=True)
+    migrate(settings)
+    assert target_counts()["price_files"] == 1
+    assert main(copy_args(source)) == 0
+    assert target_counts() == source_counts(source)
+
+
+@postgres
 def test_a_demo_that_cannot_be_deleted_stops_the_copy(
     source: Source,
     raw_bucket: FakeBucket,
@@ -849,7 +877,11 @@ def test_a_build_that_starts_during_the_copy_refuses(
         return report
 
     monkeypatch.setattr(copy_db, "copy_raw", copying)
-    message = r"already holds data \(portfolios\)" if finished else "build of the demo .* at work"
+    message = (
+        "a demo portfolio was built in the target meanwhile"
+        if finished
+        else "build of the demo .* at work"
+    )
     with pytest.raises(CopyDbError, match=message):
         run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
     held.close()
