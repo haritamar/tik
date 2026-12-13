@@ -35,8 +35,16 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tik.access import is_invented
 from tik.db.enums import FetchStatus, Institution, PriceUnit, SecurityKind
-from tik.db.models import Account, HoldingsSnapshot, MarketdataFetch, Security, Transaction
+from tik.db.models import (
+    Account,
+    HoldingsSnapshot,
+    MarketdataFetch,
+    Portfolio,
+    Security,
+    Transaction,
+)
 from tik.marketdata import prices
 from tik.marketdata.report_tickers import default_ticker
 from tik.marketdata.splits import split_factor
@@ -149,11 +157,16 @@ def _in_otsar_account(session: Session, security: Security) -> bool:
 
 def _report_prices(session: Session, security: Security) -> list[tuple[date, Decimal]]:
     """The security's holdings report prices (per unit, major units) on its latest few report
-    days, from every portfolio: only a ticker comes out of the check, no figure of anyone's."""
+    days, from every portfolio: only a ticker comes out of the check, no figure of anyone's. Not
+    from the demo, whose prices may be invented."""
+    demo = select(Account.id).join(Portfolio).where(is_invented())
     rows = [
         (h.as_of, prices.in_major(h.price, h.price_unit or security.price_unit))
         for h in session.scalars(
-            select(HoldingsSnapshot).where(HoldingsSnapshot.security_id == security.id)
+            select(HoldingsSnapshot).where(
+                HoldingsSnapshot.security_id == security.id,
+                HoldingsSnapshot.account_id.not_in(demo),
+            )
         )
         if h.price is not None and h.price > 0
     ]

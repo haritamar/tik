@@ -70,13 +70,29 @@ LOCAL_USER_EMAIL = "local@tik.invalid"
 
 class Portfolio(Base):
     """A portfolio: whose data it is (see "Users and portfolios"). Its name is unique among the
-    portfolios a user can open, not across the database, so that's checked in code."""
+    portfolios a user can open, not across the database, so that's checked in code.
+
+    `is_demo` marks the demo portfolio, invented data that `tik demo build` makes
+    (docs/plan/20-demo-portfolio.md): at most one, found by this flag and never by its name.
+    `hidden_since` is set while nobody may open the portfolio: a demo still being built, or the
+    one it replaced until its rows are deleted."""
 
     __tablename__ = "portfolios"
+    __table_args__ = (
+        Index(
+            "uq_portfolios_is_demo",
+            "is_demo",
+            unique=True,
+            sqlite_where=text("is_demo"),
+            postgresql_where=text("is_demo"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     locale: Mapped[Locale] = mapped_column(str_enum(Locale, "locale"), default=Locale.HE)
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    hidden_since: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class User(Base):

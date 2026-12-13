@@ -4,6 +4,10 @@ and portfolios").
 A user opens the portfolios they are a member of, as manager or viewer. The local built-in
 user is a manager of every portfolio in the database without membership rows, so a portfolio
 the CLI creates is reachable in the UI at once. Every caller (API, CLI) goes through here.
+
+A hidden portfolio (`hidden_since`: a demo being built, or a replaced one until it is deleted)
+doesn't exist for anyone, the local user included. The demo is found by its flag, never by its
+name, so its name is never taken or looked up (docs/plan/20-demo-portfolio.md).
 """
 
 from __future__ import annotations
@@ -11,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import ColumnElement, delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from tik.db.enums import Role, SecurityKind
@@ -43,11 +47,16 @@ def local_user(session: Session) -> User:
 def portfolios(session: Session, user: User) -> list[tuple[Portfolio, Role]]:
     """The portfolios the user can open, by id, with their role."""
     if user.is_local:
-        return [(o, Role.MANAGE) for o in session.scalars(select(Portfolio).order_by(Portfolio.id))]
+        return [
+            (o, Role.MANAGE)
+            for o in session.scalars(
+                select(Portfolio).where(Portfolio.hidden_since.is_(None)).order_by(Portfolio.id)
+            )
+        ]
     rows = session.execute(
         select(Portfolio, Membership.role)
         .join(Membership, Membership.portfolio_id == Portfolio.id)
-        .where(Membership.user_id == user.id)
+        .where(Membership.user_id == user.id, Portfolio.hidden_since.is_(None))
         .order_by(Portfolio.id)
     )
     return [(portfolio, role) for portfolio, role in rows]
@@ -55,8 +64,13 @@ def portfolios(session: Session, user: User) -> list[tuple[Portfolio, Role]]:
 
 def role_in(session: Session, user: User, portfolio_id: int) -> Role | None:
     """The user's role in a portfolio, or None when they can't open it (or it doesn't exist)."""
+    shown = session.scalar(
+        select(Portfolio.id).where(Portfolio.id == portfolio_id, Portfolio.hidden_since.is_(None))
+    )
+    if shown is None:
+        return None
     if user.is_local:
-        return Role.MANAGE if session.get(Portfolio, portfolio_id) is not None else None
+        return Role.MANAGE
     return session.scalar(
         select(Membership.role).where(
             Membership.user_id == user.id, Membership.portfolio_id == portfolio_id
@@ -64,15 +78,29 @@ def role_in(session: Session, user: User, portfolio_id: int) -> Role | None:
     )
 
 
+def is_invented() -> ColumnElement[bool]:
+    """A portfolio of invented data: the demo, or a hidden one it is built in or replaced."""
+    return or_(Portfolio.is_demo.is_(True), Portfolio.hidden_since.is_not(None))
+
+
+def demo_ids(session: Session) -> set[int]:
+    """The portfolios of invented data. Nothing about a shared security is decided by them: they
+    don't count among who holds it."""
+    return set(session.scalars(select(Portfolio.id).where(is_invented())))
+
+
 def name_taken(session: Session, user: User, name: str, *, besides: int | None = None) -> bool:
     """Whether another of the user's portfolios has this name. Only theirs count: a name taken
-    elsewhere would reveal another user's portfolio."""
-    return any(o.name == name and o.id != besides for o, _ in portfolios(session, user))
+    elsewhere would reveal another user's portfolio. The demo's name is nobody's."""
+    return any(
+        o.name == name and o.id != besides and not o.is_demo for o, _ in portfolios(session, user)
+    )
 
 
 def find_portfolio(session: Session, user: User, name: str) -> Portfolio | None:
-    """One of the user's portfolios by name (how the CLI names them)."""
-    found = [o for o, _ in portfolios(session, user) if o.name == name]
+    """One of the user's portfolios by name (how the CLI names them), never the demo: a file
+    imported into a portfolio of the same name must not land in it."""
+    found = [o for o, _ in portfolios(session, user) if o.name == name and not o.is_demo]
     if len(found) > 1:
         raise AmbiguousPortfolioError(f"several portfolios are named {name!r}")
     return found[0] if found else None
@@ -102,9 +130,12 @@ def portfolio_security_ids(session: Session, portfolio_id: int) -> set[int]:
 def securities_without_currency(session: Session) -> list[Security]:
     """Securities of unknown currency in any portfolio's transactions or holdings reports. For
     admins only: a list that crosses portfolios (as `ingest.claims.open_claims` does), so a caller
-    shows what the security is and never whose (old#340)."""
-    traded = select(Transaction.security_id).where(Transaction.security_id.is_not(None))
-    held = select(HoldingsSnapshot.security_id)
+    shows what the security is and never whose (old#340). The demo's are never asked about."""
+    real = select(Account.id).where(Account.portfolio_id.not_in(demo_ids(session)))
+    traded = select(Transaction.security_id).where(
+        Transaction.security_id.is_not(None), Transaction.account_id.in_(real)
+    )
+    held = select(HoldingsSnapshot.security_id).where(HoldingsSnapshot.account_id.in_(real))
     return list(
         session.scalars(
             select(Security)

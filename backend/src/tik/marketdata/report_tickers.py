@@ -21,8 +21,9 @@ from datetime import date
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from tik.access import is_invented
 from tik.db.enums import PriceUnit, TransactionType
-from tik.db.models import Security, Transaction
+from tik.db.models import Account, Portfolio, Security, Transaction
 from tik.marketdata import prices
 
 # Bloomberg exchange code -> Yahoo suffix (the ones a foreign fund at an Israeli broker uses).
@@ -84,7 +85,8 @@ def report_ticker(session: Session, security: Security) -> str | None:
 
 
 def report_tickers(session: Session, securities: Iterable[Security]) -> dict[int, str | None]:
-    """`report_ticker` for many securities in a fixed number of queries, by security id."""
+    """`report_ticker` for many securities in a fixed number of queries, by security id. The demo's
+    trades name a ticker only where no real portfolio's do."""
     found: dict[int, str | None] = {}
     rest: list[Security] = []
     for security in securities:
@@ -119,9 +121,12 @@ def report_tickers(session: Session, securities: Iterable[Security]) -> dict[int
                 .group_by(Transaction.account_id, Transaction.value_date, Transaction.currency)
             )
         }  # fmt: skip
-    seen: dict[int, Counter[str]] = {s.id: Counter() for s in rest}
+    invented = set(session.scalars(select(Account.id).join(Portfolio).where(is_invented())))
+    real: dict[int, Counter[str]] = {s.id: Counter() for s in rest}
+    demo: dict[int, Counter[str]] = {s.id: Counter() for s in rest}
     for t in trades:
         assert t.security_id is not None
+        seen = demo if t.account_id in invented else real
         if (ticker := _ibkr_ticker(t)) is not None:
             seen[t.security_id][ticker] += 1
             continue
@@ -131,7 +136,7 @@ def report_tickers(session: Session, securities: Iterable[Security]) -> dict[int
         if match and (ticker := _yahoo(*match.groups())) is not None:
             seen[t.security_id][ticker] += 1
     for security in rest:
-        tickers = seen[security.id]
+        tickers = real[security.id] or demo[security.id]
         found[security.id] = next(iter(tickers)) if len(tickers) == 1 else None
     return found
 
