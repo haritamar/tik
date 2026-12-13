@@ -93,7 +93,7 @@ test.describe("the desktop header with two portfolios and many questions", () =>
         const links = nav.getByRole("link");
         await expect(links).toHaveCount(6);
         // The layout may switch once after the first paint (fonts, badge): let it settle,
-        // so no part is read while it is being remounted.
+        // so no part is read before it has moved to its place.
         const layout = header.locator("[data-layout]");
         await expect(layout).toHaveAttribute("data-layout", /^(one|two)-rows?$/);
         let previous = "";
