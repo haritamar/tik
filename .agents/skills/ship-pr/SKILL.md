@@ -244,15 +244,39 @@ it:
 - what to look for (correctness, portfolio scoping, money handling, privacy, missing tests);
 - the limits: don't read `.env`, `data/`, `backend/tests/fixtures/` or files outside the repo,
   no network calls to brokers or market data, no file changes;
-- the answer format: findings marked BLOCKING or NON-BLOCKING, each with `file:line` and a
-  concrete failure scenario.
+- which review round this is (1, 2 or 3);
+- the answer format: findings marked BLOCKING or NON-BLOCKING, and caused by the PR or already on
+  `main`, each with `file:line` and a concrete failure scenario.
 
 Verify each finding before acting on it. Fix the real ones (blocking, and cheap non-blocking),
 re-run the checks, push, and send the same reviewer the new commit to re-review. Once nothing
 blocking is left, mark the PR ready (step 4) and wait for green CI (its background watch).
-Non-blocking findings left for later become issues labelled `follow-up` (in the same milestone
-when they belong to the phase), each with its `file:line` and failure scenario, and the PR
-body lists them.
+
+**At most three review rounds, the first review included.** If something still blocks after the
+third, the lead stops patching and reassesses: merge a smaller part that is clean (it gets its own
+review), change the approach, or ask the maintainer (`needs-maintainer`) with what was found. It
+never merges with a blocking finding. There is no fourth round: a smaller part or a new approach
+starts again at round 1. Re-reviewing a rebase's conflicts (step 6) isn't a round.
+
+**Anything the PR causes or makes worse that corrupts data, gives wrong numbers, or breaks access
+or privacy blocks in any round.**
+
+Findings left for later, which the PR body lists:
+
+- Non-blocking ones that the PR causes become issues labelled `follow-up` (in the same milestone
+  when they belong to the phase), each with its `file:line` and failure scenario.
+- **Rare problems that `main` already has go in one shared issue per area**, as a line with the
+  `file:line` and the scenario, not one issue each. A serious one (it loses data, gives wrong
+  numbers, or stops imports or rebuilds in ordinary use) still gets its own.
+
+Any other problem already on `main` that is worth keeping is a line there too. The shared issue is
+titled "Rare problems: <area>", the area being the part of the app where the fix would go (imports,
+returns, market data, Data page...). List them with
+`gh issue list --search '"Rare problems:" in:title'`, take the closest area, and add the line as a
+comment (editing the body could undo another session's line). If none fits, open one with the
+labels `follow-up`, `on-hold` and `priority:low`, a body that says what it collects and that it
+comes off hold when someone works on that area, and the line. A PR that fixes some of them says
+`Part of #N`, and a comment there says which.
 
 ## 6. Merge and clean up
 
@@ -311,4 +335,4 @@ it finds none, and leaves out the lead's own turns. Prices are in `scripts/model
 
 Check that the issue closed (`python3 scripts/orchestrate.py show N`; a `Part of #N` PR leaves it open: say on it what
 is left). Tell the maintainer in a line or two what merged, what the review found and which
-follow-up issues it opened.
+issues it opened or added to.
