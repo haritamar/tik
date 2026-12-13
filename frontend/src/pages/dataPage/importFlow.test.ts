@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Import } from "./dataApi";
-import { importFlow, standing } from "./importFlow";
+import { importFlow, standing, startingPeriod } from "./importFlow";
 import { diff, staged } from "./testFixtures";
 
 const states = (imp: Import, removals = false) =>
@@ -114,6 +114,29 @@ describe("importFlow", () => {
   it("never commits what isn't staged or has no preview", () => {
     expect(importFlow(staged({ status: "committed" })).canCommit).toBe(false);
     expect(importFlow(staged({ preview: null })).canCommit).toBe(false);
+  });
+});
+
+describe("startingPeriod", () => {
+  const params = { first: "2025-01-02", last: "2025-01-31" };
+  const conflict = { code: "rows_outside_period", params, text: "x" };
+  const start = (period_from: string, period_to: string, conflicts = [conflict]) =>
+    startingPeriod(staged({ period_from, period_to }, { conflicts }));
+
+  it("keeps the period when the rows fit it", () => {
+    expect(start("2025-01-01", "2025-03-31", [])).toEqual({ from: "2025-01-01", to: "2025-03-31" });
+  });
+
+  it("widens the side that is too short, and keeps the other", () => {
+    expect(start("2024-12-01", "2025-01-10")).toEqual({ from: "2024-12-01", to: "2025-01-31" });
+    expect(start("2025-01-10", "2025-02-28")).toEqual({ from: "2025-01-02", to: "2025-02-28" });
+    expect(start("2025-01-10", "2025-01-20")).toEqual({ from: "2025-01-02", to: "2025-01-31" });
+  });
+
+  it("never covers the time between the rows and a period apart from them", () => {
+    const rows = { from: "2025-01-02", to: "2025-01-31" };
+    expect(start("2024-01-01", "2024-01-31")).toEqual(rows);
+    expect(start("2026-01-01", "2026-01-31")).toEqual(rows);
   });
 });
 

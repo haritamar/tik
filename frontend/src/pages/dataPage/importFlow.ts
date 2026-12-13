@@ -47,6 +47,20 @@ export function outsidePeriod(imp: Import): NoteData | undefined {
   return imp.preview?.conflicts.find((c) => c.code === "rows_outside_period");
 }
 
+/**
+ * The period the dates step starts from. One too short for the file is widened to its first and
+ * last rows; where it doesn't meet them at all (a wrong year, say) theirs replaces it, as joining
+ * the two would say the file covers the time between them.
+ */
+export function startingPeriod(imp: Import): { from: string; to: string } {
+  const from = imp.period_from ?? "";
+  const to = imp.period_to ?? "";
+  const { first, last } = outsidePeriod(imp)?.params ?? {};
+  if (typeof first !== "string" || typeof last !== "string") return { from, to };
+  if (to < first || from > last) return { from: first, to: last };
+  return { from: from < first ? from : first, to: to > last ? to : last };
+}
+
 function datesStep(imp: Import): Step {
   if (imp.report_kind === "holdings") {
     if (imp.as_of === null) return { id: "dates", state: "ask", reason: "set" };

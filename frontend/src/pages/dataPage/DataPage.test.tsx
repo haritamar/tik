@@ -1110,6 +1110,16 @@ describe("the Data page", () => {
     ]);
   });
 
+  it("says that a report's own period doesn't fit its rows", async () => {
+    const params = { first: "2025-12-30", last: "2026-03-01" };
+    const conflict = { code: "rows_outside_period", params, text: "widen it" };
+    const left = { ready: false, diff: null, conflicts: [conflict], blockers: ["widen it"] };
+    state.imports = [staged({ id: 5, period_source: "file" }, left)];
+    renderPage();
+    expect(await screen.findByText(s.import.periodWiden_file)).toBeInTheDocument();
+    expect(screen.queryByText(s.import.periodWiden)).toBeNull();
+  });
+
   it("shows a holdings file's counts, warnings and estimated rows", async () => {
     state.imports = [
       staged(

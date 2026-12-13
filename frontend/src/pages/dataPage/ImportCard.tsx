@@ -23,7 +23,14 @@ import {
   useDiscardImport,
   useUpdateImport,
 } from "./dataApi";
-import { importFlow, outsidePeriod, type Standing, standing, type Step } from "./importFlow";
+import {
+  importFlow,
+  outsidePeriod,
+  type Standing,
+  standing,
+  startingPeriod,
+  type Step,
+} from "./importFlow";
 import { type NoteData, NoteText } from "./Notice";
 import { actionQuestionId } from "./Questions";
 import { ActionButton, errorCode, importCardId, Note } from "./ui";
@@ -201,14 +208,9 @@ function DatesStep({ imp, reason }: { imp: Import; reason: Step["reason"] }) {
   const { t } = useTranslation();
   const update = useUpdateImport(imp.id);
   const holdings = imp.report_kind === "holdings";
-  // A period too short for the file starts from the dates that fit all its rows.
-  const { first, last } = outsidePeriod(imp)?.params ?? {};
-  const [from, setFrom] = useState(
-    [imp.period_from ?? "", ...(typeof first === "string" ? [first] : [])].sort()[0] ?? "",
-  );
-  const [to, setTo] = useState(
-    [imp.period_to ?? "", ...(typeof last === "string" ? [last] : [])].sort().at(-1) ?? "",
-  );
+  const starting = startingPeriod(imp);
+  const [from, setFrom] = useState(starting.from);
+  const [to, setTo] = useState(starting.to);
   const [asOf, setAsOf] = useState(imp.as_of ?? "");
   if (holdings) {
     return (
@@ -246,7 +248,11 @@ function DatesStep({ imp, reason }: { imp: Import; reason: Step["reason"] }) {
     <Stack gap={8}>
       <Text fz={14} c={token("muted")}>
         {reason === "widen"
-          ? t("data.import.periodWiden")
+          ? t(
+              imp.period_source === "file"
+                ? "data.import.periodWiden_file"
+                : "data.import.periodWiden",
+            )
           : reason !== "confirm"
             ? t("data.import.periodMissing")
             : t(
