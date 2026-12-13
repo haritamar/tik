@@ -15,10 +15,12 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Select,
     String,
     Text,
     UniqueConstraint,
     false,
+    select,
     text,
     true,
 )
@@ -294,6 +296,17 @@ class Account(Base):
     @property
     def group(self) -> PortfolioGroup:
         return self.portfolio_group or self.account_kind.default_group
+
+
+def counted_accounts(portfolio_id: int) -> Select[Account]:
+    """The portfolio's accounts that this release works figures, checks and questions out of: all
+    but a property, which only the next release makes and can value (#236). Its rows, read here as
+    an ordinary account's, would count its rent or a renovation as cash."""
+    return (
+        select(Account)
+        .where(Account.portfolio_id == portfolio_id, Account.account_kind != AccountKind.PROPERTY)
+        .order_by(Account.id)
+    )
 
 
 class Property(Base):

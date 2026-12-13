@@ -11,7 +11,6 @@ from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.early import RATE_CUTS, no_rate_before, price_may_ask
@@ -19,7 +18,7 @@ from tik.analytics.flows import AccountData
 from tik.analytics.known import checked, has_begun, history_notes, settle, since
 from tik.analytics.market import Market, MarketError
 from tik.db.enums import PriceSource, PriceUnit
-from tik.db.models import Account, Security
+from tik.db.models import Account, Security, counted_accounts
 from tik.marketdata.prices import PricePoint
 from tik.notes import Note
 from tik.reconcile.price_gaps import held_days, takes_price_file
@@ -69,9 +68,7 @@ def missing_data(session: Session, portfolio_id: int, today: date) -> list[Missi
     it held with no price."""
     market = Market(session, portfolio_id)
     out: list[Missing] = []
-    for account in session.scalars(
-        select(Account).where(Account.portfolio_id == portfolio_id).order_by(Account.id)
-    ):
+    for account in session.scalars(counted_accounts(portfolio_id)):
         try:
             out += _of_account(session, account, market, today)
         except Exception as e:  # type only: one account failing leaves the others

@@ -47,7 +47,7 @@ Indexes: (account\_id, value\_date), (account\_id, fingerprint), unique (account
 - **Details:** `country` is an ISO 3166-1 alpha-2 code. `occupancy` (rented or lived in) is always stated, with no default, and never told from rent rows. `has_mortgage` is NULL until the user says. The city, street (with the house number) and area in m² are optional.
 - **Dated values** are unique per (property, date, kind), so an appraisal can share a day with the purchase.
 - **Scope:** both tables belong to a portfolio through the account, and go with it (`ON DELETE CASCADE`). Deleting a portfolio and `tik copy-db` find them by their foreign keys.
-- **Writing them starts a release later** (AGENTS.md, "Migrations"). This release reads the new kind, group and institution, so that going back to it from the next one works, and refuses them in the API, the CLI and manual files (`NOT_OFFERED` in `tik/db/enums.py`). An account of the kind that the next release made shows here as one with no data.
+- **Writing them starts a release later** (AGENTS.md, "Migrations"). This release reads the new kind, group and institution, so that going back to it from the next one works, and refuses them in the API, the CLI and manual files (`NOT_OFFERED` in `tik/db/enums.py`). An account of the kind that the next release made is listed in Settings here, and left out of everything else, with its rows: figures, checks, questions and Transactions (`counted_accounts` in `tik/db/models.py`). Read as an ordinary account, its rent or a renovation would count as cash.
 
 **Implementation decisions (phase 1):**
 

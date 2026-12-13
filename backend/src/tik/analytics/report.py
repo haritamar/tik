@@ -56,7 +56,7 @@ from tik.analytics.market import (
 from tik.analytics.periods import PeriodReturn, by_year, held_securities, period_return
 from tik.analytics.returns import Return, real_xirr, xirr
 from tik.db.enums import PortfolioGroup
-from tik.db.models import Account, Import, Portfolio, Security, Transaction
+from tik.db.models import Account, Import, Portfolio, Security, Transaction, counted_accounts
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION, MANUAL_PREFIX
 from tik.importers.phoenix import RESTATED
 from tik.ingest.estimates import ESTIMATES
@@ -242,9 +242,7 @@ def portfolio_report(
     report = PortfolioReport(end, currency, view)
     accounts = [
         a
-        for a in session.scalars(
-            select(Account).where(Account.portfolio_id == portfolio.id).order_by(Account.id)
-        )
+        for a in session.scalars(counted_accounts(portfolio.id))
         if group is None or a.group is group
     ]
     complete = report.settled
@@ -456,9 +454,7 @@ def checked_accounts(
     none: what is computed row by row (costs, returns by security) uses the first."""
     loaded: list[AccountData] = []
     others: list[Account] = []
-    for account in session.scalars(
-        select(Account).where(Account.portfolio_id == portfolio.id).order_by(Account.id)
-    ):
+    for account in session.scalars(counted_accounts(portfolio.id)):
         if group is not None and account.group is not group:
             continue
         found = checked(session, account)

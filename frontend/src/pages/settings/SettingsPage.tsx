@@ -50,6 +50,8 @@ import { SignOutSection } from "./SignOutSection";
 
 const THEMES = ["light", "dark", "auto"] as const;
 const GROUPS = ["investments", "retirement"] as const;
+/** Not a property's group, which nothing offers yet (#236): it is only shown. */
+const isOffered = (group: Account["group"]) => GROUPS.some((g) => g === group);
 /** The reports a person downloads; an API source is fetched, so its cadence isn't theirs. */
 const CADENCES = ["monthly", "quarterly", "yearly"] as const;
 const FETCHED = new Set(["kraken", "ibkr"]);
@@ -390,7 +392,7 @@ function AccountRow({ account, canManage }: { account: Account; canManage: boole
           fontSize: 14,
         }}
       >
-        {canManage ? (
+        {canManage && isOffered(account.group) ? (
           <NativeSelect
             label={t("settings.group")}
             aria-label={t("settings.groupLabel", { name })}

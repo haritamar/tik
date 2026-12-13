@@ -4,7 +4,7 @@ made, and nothing here can make one."""
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal as D
 
 import pytest
@@ -23,13 +23,16 @@ from tik.db.enums import (
     OFFERED_GROUPS,
     AccountKind,
     CashModel,
+    ImportStatus,
     Institution,
     Occupancy,
     PortfolioGroup,
     PropertyValueKind,
+    ReportKind,
+    TransactionType,
 )
 from tik.db.migrate import alembic_config
-from tik.db.models import Account, Property, PropertyValue
+from tik.db.models import Account, Import, Property, PropertyValue, Transaction
 from tik.db.session import make_engine
 from tik.importers.base import ParseError, ReportFile
 from tik.importers.manual import ManualHistory
@@ -71,6 +74,23 @@ def add_property(session: Session, portfolio_id: int) -> Account:
         session.add(
             PropertyValue(account_id=account.id, date=day, amount=D(amount), kind=kind,
                           month_only=month_only)
+        )  # fmt: skip
+    # A renovation and a rent payout: rows of its own, so they mustn't count as cash here.
+    source = Import(portfolio_id=portfolio_id, account_id=account.id,
+                    institution=Institution.MANUAL, report_kind=ReportKind.TRANSACTIONS,
+                    file_name="home.csv", file_sha256="h", raw_path="",
+                    status=ImportStatus.COMMITTED,
+                    period_from=date(2025, 1, 1), period_to=date(2025, 6, 30),
+                    imported_at=datetime(2026, 1, 1, tzinfo=UTC))  # fmt: skip
+    session.add(source)
+    session.flush()
+    for index, (kind_, amount) in enumerate(
+        ((TransactionType.CASH_DEPOSIT, D(50000)), (TransactionType.CASH_WITHDRAWAL, D(-3000)))
+    ):
+        session.add(
+            Transaction(account_id=account.id, import_id=source.id, fingerprint=f"home{index}",
+                        value_date=date(2025, 3, 3), type=kind_, raw_action="x", currency="ILS",
+                        amount_ccy=amount, raw_json={})
         )  # fmt: skip
     session.flush()
     return account
@@ -153,10 +173,39 @@ def test_the_migration_widens_the_constraints_and_keeps_every_row() -> None:
             text("INSERT INTO properties (account_id, country, occupancy) "
                  "SELECT id, 'IL', 'rented' FROM accounts WHERE display_name = 'home'")
         )  # fmt: skip
+        for name in ("home", "broker"):  # what hangs on an account, the property's and another's
+            of = "FROM imports WHERE file_name = :n"
+            for table in ("transactions", "staged_transactions"):
+                conn.execute(
+                    text(
+                        f"INSERT INTO {table} (account_id, import_id, fingerprint, value_date,"
+                        " type, raw_action, currency, amount_ccy, commission, custody_fee, tax_il,"
+                        " tax_foreign, raw_json) SELECT account_id, id,"
+                        f" 'f', '2026-01-01', 'CASH_DEPOSIT', 'x', 'ILS', '1', '0', '0', '0', '0',"
+                        f" '{{}}' {of}"
+                    ),
+                    {"n": name},
+                )
+            conn.execute(
+                text("INSERT INTO cash_snapshots (account_id, import_id, as_of, currency, amount,"
+                     f" source) SELECT account_id, id, '2026-01-01', 'ILS', '1', 'reported' {of}"),
+                {"n": name},
+            )  # fmt: skip
+            conn.execute(
+                text('INSERT INTO quiet_periods (account_id, start, "end", confirmed_at)'
+                     f" SELECT account_id, '2026-01-01', '2026-01-02', '2026-01-03 00:00:00' {of}"),
+                {"n": name},
+            )  # fmt: skip
 
     command.downgrade(cfg, BEFORE)  # what the old constraints can't hold goes, and only that
     assert stored() == [*old, ("moved", "otsar", "brokerage", None)]
     assert imports() == ["broker", "fund", "gemel"]
+    with engine.connect() as conn:
+        for table in ("transactions", "staged_transactions", "cash_snapshots", "quiet_periods"):
+            left = text(f"SELECT a.display_name FROM {table} t JOIN accounts a ON a.id ="
+                        " t.account_id")  # fmt: skip
+            assert conn.scalars(left).all() == ["broker"], table
+            assert conn.scalar(text(f"SELECT count(*) FROM {table}")) == 1, table
     refused(k="property")
     engine.dispose()
     command.upgrade(cfg, "head")
@@ -189,6 +238,8 @@ def test_the_tables_hold_a_property_and_refuse_what_is_none(client: TestClient) 
         refused(date(2024, 1, 1), PropertyValueKind.TAX_ASSESSMENT)  # the same one twice
 
         # They go with the account, whatever deletes it.
+        for rows in (Transaction, Import):
+            session.execute(delete(rows).where(rows.account_id == account_id))
         session.execute(delete(Account).where(Account.id == account_id))
         session.commit()
         for model in (Property, PropertyValue):
@@ -196,25 +247,36 @@ def test_the_tables_hold_a_property_and_refuse_what_is_none(client: TestClient) 
 
 
 @pytest.mark.postgres
-def test_a_property_made_by_the_next_release_changes_no_total(client: TestClient) -> None:
+@pytest.mark.parametrize("grouped", [True, False])
+def test_a_property_made_by_the_next_release_changes_no_total(
+    client: TestClient, grouped: bool
+) -> None:
     """Going back a release: the pages load with such an account, and every number stays."""
     otsar, exc = build(client, "30/06/2025")
-    moved = client.patch(f"/api/accounts/{exc.id}", json={"portfolio_group": "retirement"})
-    assert moved.status_code == 200
-    scopes: list[dict[str, str]] = [{}, {"group": "investments"}, {"group": "retirement"}]
+    scopes: list[dict[str, str]] = [{}, {"group": "investments"}]
+    if grouped:
+        moved = client.patch(f"/api/accounts/{exc.id}", json={"portfolio_group": "retirement"})
+        assert moved.status_code == 200
+        scopes.append({"group": "retirement"})
+    split = ["investments", "retirement"] if grouped else []
 
     def totals() -> list[object]:
         found: list[object] = []
         for scope in scopes:
             summary = client.get("/api/analytics/summary", params=END | scope).json()
-            found.append((summary["total"]["value"], summary["total"]["nominal"]))
+            found.append((summary["total"], summary["problems"]))
             groups = [(g["group"], g["value"]) for g in summary["group_totals"]]
-            assert [g for g, _ in groups] == ([] if scope else ["investments", "retirement"])
+            assert [g for g, _ in groups] == ([] if scope else split)
             found.append(groups)
             costs = client.get("/api/analytics/costs", params=END | scope).json()
             found.append((costs["rows"], costs["totals"]))
             day = {"day": END["end"]} | scope
             found.append(client.get("/api/analytics/allocation", params=day).json()["by_class"])
+        for path in ("/api/health", "/api/transactions", "/api/health/transfers",
+                     "/api/analytics/returns?by=year&end=2025-06-30"):  # fmt: skip
+            answer = client.get(path)
+            assert answer.status_code == 200, path
+            found.append(answer.json())
         return found
 
     before = totals()
@@ -228,8 +290,8 @@ def test_a_property_made_by_the_next_release_changes_no_total(client: TestClient
     assert (shown["institution"], shown["account_kind"], shown["group"]) == (
         "manual", "property", "real_estate"
     )  # fmt: skip
-    for path in ("/api/health", "/api/health/open-counts", "/api/transactions",
-                 "/api/analytics/value-series", "/api/analytics/returns?by=year"):  # fmt: skip
+    for path in ("/api/health/open-counts", "/api/health/missing", "/api/analytics/value-series",
+                 f"/api/analytics/returns?by=security&account_id={home}"):  # fmt: skip
         assert client.get(path).status_code == 200, path
     warm(database(client))  # computes the figures of every group there is an account in
 

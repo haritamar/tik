@@ -35,6 +35,7 @@ from tik.db.models import (
     Security,
     SecuritySplit,
     Transaction,
+    counted_accounts,
 )
 from tik.importers.kraken import CASH_ASSETS, FEE_ASSET, LOCAL_TZ, _asset, _timestamp
 from tik.importers.manual import CORRECTION_VERSION
@@ -857,7 +858,5 @@ def _crypto_security(session: Session, asset: str) -> int | None:
 
 
 def portfolio_health(session: Session, portfolio_id: int) -> list[AccountHealth]:
-    accounts = session.scalars(
-        select(Account).where(Account.portfolio_id == portfolio_id).order_by(Account.id)
-    )
+    accounts = session.scalars(counted_accounts(portfolio_id))
     return [account_health(session, a) for a in accounts]

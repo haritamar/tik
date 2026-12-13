@@ -43,7 +43,7 @@ from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from tik.db.enums import CashModel, ImportStatus, ReportKind, TransactionType, TransferOutcome
-from tik.db.models import Account, Import, Transaction
+from tik.db.models import Account, Import, Transaction, counted_accounts
 from tik.importers.phoenix import RESTATED
 from tik.reconcile.unreported import is_estimate
 
@@ -156,11 +156,13 @@ class CashPairSuggestion:
 def _external_cash(rows: list[Transaction], accounts: dict[int, Account]) -> list[Transaction]:
     """Cash deposits and withdrawals that cross their account's boundary: those of an account
     that keeps its cash inside (in an outside account they're not external flows), except a
-    restated opening, which isn't a movement between accounts."""
+    restated opening, which isn't a movement between accounts. None of an account that isn't in
+    `accounts` (a property's: `counted_accounts`)."""
     return [
         r
         for r in rows
-        if accounts[r.account_id].cash_model is CashModel.INSIDE
+        if r.account_id in accounts
+        and accounts[r.account_id].cash_model is CashModel.INSIDE
         and r.raw_action != RESTATED
         and not is_estimate(r)
     ]
@@ -185,10 +187,7 @@ def suggest_cash_pairs(session: Session, portfolio_id: int) -> list[CashPairSugg
     deposit on or after the withdrawal within 7 business days, amounts within 1%. Rows already
     paired, and withdrawals the user said weren't a transfer, aren't suggested. Each
     withdrawal takes the nearest fitting deposit (greedy); a deposit fits only one."""
-    accounts = {
-        a.id: a
-        for a in session.scalars(select(Account).where(Account.portfolio_id == portfolio_id))
-    }
+    accounts = {a.id: a for a in session.scalars(counted_accounts(portfolio_id))}
     rows = session.scalars(
         select(Transaction).where(
             Transaction.account_id.in_(list(accounts)),
@@ -269,10 +268,7 @@ def confirm_pair(session: Session, portfolio_id: int, out_id: int, in_id: int) -
 def _confirm_cash_pair(
     session: Session, portfolio_id: int, out: Transaction, inn: Transaction
 ) -> str:
-    accounts = {
-        a.id: a
-        for a in session.scalars(select(Account).where(Account.portfolio_id == portfolio_id))
-    }
+    accounts = {a.id: a for a in session.scalars(counted_accounts(portfolio_id))}
     if len(_external_cash([out, inn], accounts)) != 2:
         raise ValueError("a side isn't money crossing its account's boundary")
     if out.account_id == inn.account_id:
@@ -331,9 +327,7 @@ def _transfer_outs(session: Session, portfolio_id: int) -> list[Transaction]:
 def _healths(session: Session, portfolio_id: int) -> dict[int, AccountHealth]:
     from tik.reconcile.health import account_health  # health doesn't import this module
 
-    accounts = session.scalars(
-        select(Account).where(Account.portfolio_id == portfolio_id).order_by(Account.id)
-    )
+    accounts = session.scalars(counted_accounts(portfolio_id))
     return {a.id: account_health(session, a) for a in accounts}
 
 

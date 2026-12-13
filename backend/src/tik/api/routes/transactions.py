@@ -38,7 +38,7 @@ from tik.api.schemas import (
     TransactionTotals,
 )
 from tik.db.enums import CashModel, TransactionType
-from tik.db.models import Account, Import, Security, Transaction
+from tik.db.models import Account, Import, Security, Transaction, counted_accounts
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION
 from tik.reconcile.unreported import ESTIMATE, TRACK_ESTIMATE
 from tik.text import DOUBLE_QUOTE_MARKS, SINGLE_QUOTE_MARKS, SPACE_MARKS, normalize_text
@@ -300,10 +300,7 @@ def list_transactions(
     # Read first, before anything the totals are built from (the accounts too), so a write
     # during the request can only make a cached entry look older than it is.
     version = version_of(settings.db_url, session)
-    accounts = {
-        a.id: a
-        for a in session.scalars(select(Account).where(Account.portfolio_id == portfolio.id))
-    }
+    accounts = {a.id: a for a in session.scalars(counted_accounts(portfolio.id))}
     if account_id is not None and account_id not in accounts:
         raise not_found("account", account_id)
     if date_from and date_to and date_from > date_to:

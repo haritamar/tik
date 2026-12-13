@@ -11,7 +11,6 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics import classification as cls
@@ -110,7 +109,7 @@ from tik.api.errors import ApiError, not_found
 from tik.api.figures_cache import cached
 from tik.api.schemas import Id, ManagerOut, OfferedGroup
 from tik.db.enums import PortfolioGroup
-from tik.db.models import Account, Portfolio, Security
+from tik.db.models import Account, Portfolio, Security, counted_accounts
 from tik.notes import Note, note_of
 from tik.reconcile.track_estimate import TrackEstimate
 
@@ -212,7 +211,7 @@ def _accounts(
         account = session.get(Account, account_id)
         if account is None or account.portfolio_id != portfolio.id:
             raise not_found("account", account_id)
-    query = select(Account).where(Account.portfolio_id == portfolio.id).order_by(Account.id)
+    query = counted_accounts(portfolio.id)
     return [
         a
         for a in session.scalars(query)
