@@ -1185,6 +1185,7 @@ class ImportService:
                 )
             return preview
         self._security_notes(preview, result)
+        preview.conflicts += self._twice_notes(result)
         account = self.session.get(Account, imp.account_id)
         if result.opened and account and account.opened_at not in (None, result.opened):
             preview.warnings.append(
@@ -1701,6 +1702,42 @@ class ImportService:
                     self._for_all_note(security, "kind", SecurityKind.BOND.value)
                 )
 
+    def _twice_notes(self, result: ParseResult) -> list[Note]:
+        """The securities the report's holdings have on more than one row (#163). A day holds one
+        row per security, and no layout is known to mean rows to add up, so the file can't be
+        saved. `_write_snapshot` refuses what this can't foresee."""
+        out: dict[str, Note] = {}
+        rows = [(h.security, self._identity(h.security)) for h in result.holdings]
+        for i, (ref, identity) in enumerate(rows):
+            for before, same in rows[:i]:
+                if ref.key.isdigit() and before.key.isdigit():
+                    twice = ref.key == before.key  # a TASE number names one, whatever the currency
+                else:  # another currency or price unit of an ISIN or a symbol is another listing
+                    twice = (
+                        identity == same
+                        and ref.price_unit is before.price_unit
+                        and len({ref.currency, before.currency} - {None}) <= 1
+                    )
+                if twice:
+                    security = self._find_security(before)
+                    name = security.name if security else before.name or before.key
+                    out.setdefault(before.key, _twice_note(name, security.id if security else None))
+                    break
+        return list(out.values())
+
+    def _identity(self, ref: SecurityRef) -> tuple[str, object]:
+        """What tells apart the securities that the file's rows are saved to: the ISIN the security
+        has once the file is saved, else its id, or the report's key for a new one."""
+        security = self._find_security(ref)
+        if security is None:
+            free = ref.isin and self._isin_free(ref.isin)
+            return ("isin", ref.isin) if free else ("key", ref.key)
+        isin = security.isin
+        for p in self._proposals(security, ref):
+            if p.field is ClaimField.ISIN and not self._waits(security, p):
+                isin = p.value
+        return ("isin", isin) if isin else ("id", security.id)
+
     def _fact_note(
         self, security: Security, ref: SecurityRef, p: Proposal, preview: Preview
     ) -> Note | None:
@@ -2133,12 +2170,24 @@ class ImportService:
         )
         self._settle_currencies(result, imp.id)
         for h in result.holdings:
+            security_id = self._security_id(h.security, imp.id)
+            assert security_id is not None
+            # Asked of the database: a row written before may have moved here in a merge.
+            if self.session.scalar(
+                select(HoldingsSnapshot.id).where(
+                    HoldingsSnapshot.account_id == imp.account_id,
+                    HoldingsSnapshot.as_of == imp.as_of,
+                    HoldingsSnapshot.security_id == security_id,
+                )
+            ):
+                security = self.session.get_one(Security, security_id)
+                raise ImportError_(_twice_note(security.name, security_id))
             self.session.add(
                 HoldingsSnapshot(
                     account_id=imp.account_id,
                     import_id=imp.id,
                     as_of=imp.as_of,
-                    security_id=self._security_id(h.security, imp.id),
+                    security_id=security_id,
                     quantity=h.quantity,
                     price=h.price,
                     price_unit=h.security.price_unit,
@@ -2500,6 +2549,16 @@ class ImportService:
 # Where the row sat in its file and its raw form differ between exports of the same history, so
 # they don't make a row "refreshed" (commit still stores the latest file's versions of them).
 _PROVENANCE = {"file_row_index", "raw_json"}
+
+
+def _twice_note(name: str, security_id: int | None) -> Note:
+    return Note(
+        "security_twice",
+        f"{name}: this report has it on more than one row. tik keeps one row of a security for "
+        "a day and can't tell whether these add up, so the file can't be saved",
+        security_id=security_id,
+        security_name=name,
+    )
 
 
 def _running_balance(result: ParseResult) -> list[Step] | None:

@@ -424,7 +424,108 @@ def test_a_holdings_report_with_one_security_in_two_currencies_still_blocks(desk
     """Two rows of one security on a day can't be saved, whatever an admin would answer."""
     desk.load(desk.first, BY_NUMBER, trades=True)
     service, imp_id = desk.stage(desk.first, BY_NUMBER, IN_DOLLARS, day=LAST)
-    assert [c.code for c in service.preview(imp_id).conflicts] == ["currency_conflict"]
+    conflicts = service.preview(imp_id).conflicts
+    assert [c.code for c in conflicts] == ["currency_conflict", "security_twice"]
+
+
+def nothing_stored(desk: Desk) -> None:
+    pass
+
+
+def number_stored(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+
+
+def isin_stored(desk: Desk) -> None:
+    desk.load(desk.first, BY_ISIN)
+
+
+def both_stored(desk: Desk) -> None:
+    desk.load(desk.first, BOTH)
+
+
+def two_stored(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER, account="1")
+    desk.load(desk.first, BY_ISIN, account="2")
+
+
+COIN = SecurityRef(key="BTC", symbol="BTC", currency="USD", price_unit=PriceUnit.CRYPTO)
+BEFORE = [nothing_stored, number_stored, isin_stored, both_stored, two_stored]
+
+
+@pytest.mark.parametrize("before", BEFORE)
+@pytest.mark.parametrize(
+    "rows",
+    [
+        (BY_NUMBER, BY_NUMBER),
+        (BY_NUMBER, replace(BY_NUMBER, currency=None, currency_stated=False)),
+        (BY_ISIN, BY_ISIN),
+        (BOTH, BY_ISIN),
+        (BY_ISIN, BOTH),
+        (COIN, COIN),
+    ],
+)
+def test_a_holdings_report_with_a_security_twice_is_refused_in_plain_words(
+    desk: Desk,
+    monkeypatch: pytest.MonkeyPatch,
+    before: Callable[[Desk], None],
+    rows: tuple[SecurityRef, ...],
+) -> None:
+    before(desk)
+    facts, held = desk.facts(), desk.held(desk.first)
+    other = replace(BY_NUMBER, key="2222222", name="Other fund")
+    service, imp_id = desk.stage(desk.first, rows[0], other, rows[1], day=LAST)
+    desk.session.commit()
+    [conflict] = service.preview(imp_id).conflicts
+    assert conflict.code == "security_twice"
+    assert conflict.params["security_name"] in ("Fund", "Fund abroad", "BTC")
+    with pytest.raises(ImportError_, match=r"can't commit yet: .* more than one row"):
+        service.commit(imp_id)
+    desk.session.rollback()
+    # What the preview doesn't foresee, saving refuses itself, never with a database error.
+    monkeypatch.setattr(service, "_twice_notes", lambda result: [])
+    with pytest.raises(ImportError_, match=r"^(Fund|Fund abroad|BTC): .* more than one row"):
+        service.commit(imp_id)
+    desk.session.rollback()
+    assert (desk.facts(), desk.held(desk.first)) == (facts, held)
+
+
+def test_a_security_on_three_rows_is_named_once(desk: Desk) -> None:
+    service, imp_id = desk.stage(desk.first, BY_NUMBER, BY_NUMBER, BY_NUMBER)
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["security_twice"]
+
+
+ABROAD = replace(BY_ISIN, currency="USD", symbol="FND")
+
+
+@pytest.mark.parametrize("before", BEFORE)
+@pytest.mark.parametrize(
+    "rows",
+    [
+        (BY_ISIN, ABROAD),  # another listing
+        (ABROAD, BY_ISIN),
+        (BOTH, ABROAD),
+        (BOTH, replace(BOTH, key="2222222")),  # two TASE numbers, whatever ISIN they say
+    ],
+)
+def test_two_securities_of_one_isin_are_not_one_twice(
+    desk: Desk, before: Callable[[Desk], None], rows: tuple[SecurityRef, ...]
+) -> None:
+    before(desk)
+    assert desk.load(desk.first, *rows, day=LAST).conflicts == []
+    stored = desk.session.scalars(select(HoldingsSnapshot).where(HoldingsSnapshot.as_of == LAST))
+    assert len({h.security_id for h in stored}) == 2
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_a_number_and_an_isin_that_wait_for_an_admin_are_not_one_twice(
+    desk: Desk, flip: bool
+) -> None:
+    """Others hold the one with the ISIN: the number is its own security meanwhile."""
+    desk.load(desk.second, BY_ISIN)
+    rows = (BY_ISIN, BOTH) if flip else (BOTH, BY_ISIN)
+    assert desk.load(desk.first, *rows).conflicts == []
+    assert len(desk.held(desk.first)) == 2
 
 
 def test_the_currency_a_file_settles_doesnt_depend_on_which_rows_it_already_had(

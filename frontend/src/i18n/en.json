@@ -1953,6 +1953,7 @@
     "asset_several_names_nowallet": "{{asset}} appears under several names ({{names}}), so tik can't tell whether its balance carried over.",
     "currency_replaced": "The report says <security>{{security_name}}</security> is traded in {{reported}}, so tik replaces the {{stored}} you picked.",
     "currency_conflict": "This report states <security>{{security_name}}</security> in {{reported}}, while an earlier report stated {{stored}}. That can happen when a security trades on two exchanges, and you may hold a different listing than the one the earlier report covered. Check which listing this report is for.",
+    "security_twice": "This report has <security>{{security_name}}</security> on more than one row. tik keeps one row for each security on a given day and can't tell whether these rows add up, so this file can't be saved. Check the report, or export it again.",
     "account_incomplete": "{{account}}: its data isn't complete. See Data for what's missing.",
     "history_from": "Its history counts from {{date}}, because something it held before then can't be valued.",
     "history_from_price": "Its history counts from {{date}}, because <security>{{security_name}}</security>, which it held before then, has no price for that time, nor a price it was bought at by then.",
