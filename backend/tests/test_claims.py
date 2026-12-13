@@ -2231,6 +2231,18 @@ def test_listings_of_overlapping_files_stay_apart(desk: Desk, others: str, state
     assert (abroad.currency, dollars.currency) == ("EUR", "USD")
 
 
+def test_a_rebuild_leaves_no_empty_listing_for_rows_another_file_took_over(desk: Desk) -> None:
+    """#184: the first file still has rows, of another security and of this one in the other
+    currency, when a later file takes over its dollars: read again, they make no listing."""
+    other = replace(BY_NUMBER, key="2222222", name="Another fund")
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    trades_of(desk, desk.second, (other, 1), (SHEKELS, 2), (ABROAD, 5))
+    trades_of(desk, desk.second, (ABROAD, 5), (ABROAD, 9))
+    settle(desk, "ILS")
+    assert len(desk.facts()) == 2
+    rebuild_changes_nothing(desk)
+
+
 def test_a_currency_a_parser_fix_corrects_is_another_listing_in_a_rebuild(desk: Desk) -> None:
     desk.load(desk.second, ABROAD, trades=True)
     desk.said[0] = replace(ABROAD, currency="EUR")
@@ -2247,6 +2259,368 @@ def test_a_currency_an_admins_import_gives_leaves_the_waiting_one_where_it_is(de
     rebuild_changes_nothing(desk)
     desk.load(desk.second, ABROAD, day=JULY)
     assert len({s for _, s in where(desk)}) == 1
+
+
+DIVIDEND = replace(ABROAD, currency_stated=False)
+
+
+@pytest.mark.parametrize("how", ["an admin's import", "a merge"])
+@pytest.mark.parametrize("later", ["holdings", "trades"])
+def test_only_dividends_stay_when_nobody_was_asked_about_a_currency(
+    desk: Desk, how: str, later: str
+) -> None:
+    """#184: the shekels came without a question, so only the dividend's row says where the
+    portfolio's dollars are."""
+    if how == "a merge":
+        desk.load(desk.first, replace(BY_NUMBER, symbol="FND"))
+    desk.load(third(desk), replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True)
+    if how == "a merge":
+        desk.load(desk.first, BOTH, day=JULY)
+        [claim] = claims.open_claims(desk.session, desk.first.id)
+        [duplicate] = securities_of(desk, desk.second)
+        claims.accept(desk.session, claim.id, None, duplicate)
+        desk.session.commit()
+    else:
+        desk.load(desk.first, BY_ISIN, admin=True)
+    [security] = desk.session.scalars(select(Security))
+    assert security.currency == "ILS"
+    assert not desk.session.scalars(
+        select(SecurityClaim).where(SecurityClaim.field == ClaimField.CURRENCY)
+    ).all()
+    rebuild_changes_nothing(desk)
+    preview = desk.load(desk.second, ABROAD, day=JULY, trades=later == "trades", account="88")
+    assert not preview.conflicts
+    assert {s for _, s in where(desk)} == {security.id}
+    assert (ClaimField.CURRENCY, "USD") in desk.open(desk.second)
+    rebuild_changes_nothing(desk)
+
+
+def test_dividends_dont_block_the_only_holders_dollar_shares(desk: Desk) -> None:
+    """Its bank states shekels for the number, so the dollars abroad are another listing: on the
+    same security they would be two stated currencies, which nobody else can settle."""
+    desk.load(desk.second, replace(BOTH, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True, account="88")
+    desk.load(desk.second, BOTH, day=JULY)
+    number = desk.number()
+    assert number.currency == "ILS" and {s for _, s in where(desk)} == {number.id}
+    assert desk.load(desk.second, ABROAD, account="88").conflicts == []
+    assert len(securities_of(desk, desk.second)) == 2
+    rebuild(desk.session, desk.settings)
+    assert [s for _, s in where(desk)].count(number.id) == 2  # the bank's
+    rebuild_changes_nothing(desk)
+
+
+def test_dividends_stay_once_nobody_elses_report_has_the_security(desk: Desk) -> None:
+    """No report left states the shekels, so the dollars are asked about, not blocked."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True)
+    desk.load(desk.first, BY_ISIN, admin=True)
+    leave(desk, desk.first)
+    assert desk.load(desk.second, ABROAD, day=JULY).conflicts == []
+    assert len(securities_of(desk, desk.second)) == 1
+    assert (ClaimField.CURRENCY, "USD") in desk.open(desk.second)
+    rebuild_changes_nothing(desk)
+
+
+def shekels_beside_a_dividend(desk: Desk) -> int:
+    """The security, in shekels nobody was asked about, with the second portfolio's dollar
+    dividend on it."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True)
+    desk.load(desk.first, BY_ISIN, admin=True)
+    [security] = desk.session.scalars(select(Security))
+    assert security.currency == "ILS"
+    return security.id
+
+
+@pytest.mark.parametrize("trades", [True, False])
+@pytest.mark.parametrize("rows", [(SHEKELS, ABROAD), (ABROAD, SHEKELS)])
+def test_a_file_with_both_listings_keeps_them_apart_beside_a_dividend(
+    desk: Desk, trades: bool, rows: tuple[SecurityRef, ...]
+) -> None:
+    shared = shekels_beside_a_dividend(desk)
+    both = desk.load(desk.second, *rows, day=JULY, trades=trades, account="88")
+    assert both.conflicts == []
+    [own] = securities_of(desk, desk.second) - {shared}
+    for _ in range(2):  # the dividend joins the dollars
+        rebuild(desk.session, desk.settings)
+        assert [s for _, s in where(desk)].count(own) == 2
+    desk.load(desk.second, *rows, day=LAST, account="88")
+    desk.load(desk.second, ABROAD, day=date(2025, 9, 30), account="88")
+    assert [s for _, s in where(desk)].count(own) == 4
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("answer", [None, False])
+def test_a_holdings_report_with_both_listings_is_saved_once_dollars_were_asked_about(
+    desk: Desk, answer: bool | None
+) -> None:
+    """One row a day each: the dollars beside shekels can't be on the same security."""
+    shared = shekels_beside_a_dividend(desk)
+    desk.load(desk.second, ABROAD, day=JULY)
+    assert desk.held(desk.second) == {shared}
+    if answer is not None:
+        settle(desk, "USD", accept=answer)
+    assert desk.load(desk.second, SHEKELS, ABROAD, day=LAST).conflicts == []
+    last = select(HoldingsSnapshot.security_id).where(HoldingsSnapshot.as_of == LAST)
+    assert len(set(desk.session.scalars(last))) == 2
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("asked", ["by this file's portfolio", "before the shekels"])
+@pytest.mark.parametrize("accept", [True, False])
+def test_an_answer_after_both_listings_are_saved_moves_neither(
+    desk: Desk, asked: str, accept: bool
+) -> None:
+    if asked == "before the shekels":
+        dollars_beside_shekels(desk, BY_ISIN, kept=False)
+    else:
+        shekels_beside_a_dividend(desk)
+        desk.load(desk.second, ABROAD, day=JULY)
+    desk.load(desk.second, SHEKELS, ABROAD, day=LAST)
+    both = desk.held(desk.second) | securities_of(desk, desk.second)
+    assert len(both) == 2
+    settle(desk, "USD", accept=accept)
+    before = where(desk)
+    rebuild(desk.session, desk.settings)  # (it may ask whether the two in dollars are one)
+    assert where(desk) == before
+    for day, rows in (
+        (date(2025, 9, 30), (SHEKELS, ABROAD)),
+        (date(2025, 10, 31), (ABROAD, SHEKELS)),
+    ):
+        assert desk.load(desk.second, *rows, day=day).conflicts == []
+    assert securities_of(desk, desk.second) == both
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("left", [SHEKELS, ABROAD])
+def test_a_replaced_file_with_both_listings_doesnt_stop_a_rebuild(
+    desk: Desk, left: SecurityRef
+) -> None:
+    """A later report of the day took over its rows, and then the dollars are accepted."""
+    dollars_beside_shekels(desk, BY_ISIN, kept=False)
+    desk.load(desk.second, SHEKELS, ABROAD, day=LAST)
+    desk.load(desk.second, left, day=LAST)
+    settle(desk, "USD")
+    before = where(desk)
+    rebuild(desk.session, desk.settings)
+    assert where(desk) == before
+    rebuild_changes_nothing(desk)
+
+
+def test_a_replaced_file_with_both_listings_after_the_currency_is_taken_back(desk: Desk) -> None:
+    """No stored currency: both of its rows would fit the security with the ISIN."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND)
+    desk.load(desk.first, BY_ISIN, day=JULY)
+    shekels = settle(desk, "ILS")
+    desk.load(desk.first, replace(ABROAD, currency="EUR"), SHEKELS, day=LAST)
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY), day=LAST)
+    take_back(desk, shekels)
+    before = where(desk)
+    rebuild(desk.session, desk.settings)
+    assert where(desk) == before
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("whose", ["the dollars'", "the shekels'"])
+def test_a_replaced_file_with_both_listings_after_they_are_merged(desk: Desk, whose: str) -> None:
+    """Its rows are gone when an admin says that the two are one."""
+    dollars_beside_shekels(desk, BY_ISIN, kept=False)
+    holder = desk.second if whose == "the dollars'" else desk.first
+    desk.load(holder, SHEKELS, ABROAD, day=LAST)
+    if holder is desk.first:
+        desk.load(holder, ABROAD, day=date(2025, 9, 30))
+    settle(desk, "USD")
+    desk.load(holder, ABROAD, day=LAST)
+    [claim] = [c for c in claims.open_claims(desk.session) if c.field is ClaimField.ISIN]
+    security = desk.session.get_one(Security, claim.security_id)
+    other = claims.merges_with(desk.session, security, claim)
+    assert other is not None
+    claims.accept(desk.session, claim.id, None, other.id)
+    desk.session.commit()
+    before = where(desk)
+    rebuild(desk.session, desk.settings)
+    assert where(desk) == before
+    rebuild_changes_nothing(desk)
+
+
+def test_a_files_trades_go_with_its_holding_of_the_same_listing(desk: Desk) -> None:
+    """A row's name and kind may differ from the holding's."""
+    shared = shekels_beside_a_dividend(desk)
+    desk.load(desk.second, ABROAD, day=JULY)
+    bought_as = replace(ABROAD, name="Its buy")
+    service, imp_id = desk.stage(desk.second, bought_as, trades=True, day=LAST)
+    key = service.raw.get(desk.session.get_one(Import, imp_id).raw_path)
+    read = desk.reports[key]
+
+    def with_holdings() -> ParseResult:
+        result = read()
+        result.as_of = LAST
+        result.holdings = [
+            ParsedHolding(i, r, D(10), {}, price=D(100)) for i, r in enumerate((SHEKELS, ABROAD))
+        ]
+        return result
+
+    desk.reports[key] = with_holdings
+    desk.session.get_one(Import, imp_id).as_of = LAST
+    service.commit(imp_id)
+    desk.session.commit()
+    [bought] = desk.session.scalars(
+        select(Transaction.security_id).where(Transaction.import_id == imp_id)
+    )
+    assert bought != shared and bought in desk.held(desk.second)
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("accept", [None, True])
+def test_two_currencies_that_both_wait_are_two_listings_in_a_holdings_report(
+    desk: Desk, accept: bool | None
+) -> None:
+    euros = replace(ABROAD, currency="EUR")
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, replace(euros, currency_stated=False), trades=True)
+    desk.load(desk.first, BY_ISIN, admin=True)
+    assert desk.load(desk.second, ABROAD, euros, day=JULY).conflicts == []
+    both = desk.held(desk.second)
+    assert len(both) == 2
+    if accept:
+        settle(desk, "USD")
+    rebuild(desk.session, desk.settings)
+    assert desk.load(desk.second, euros, ABROAD, day=LAST).conflicts == []
+    assert desk.held(desk.second) == both
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("source", [None, CurrencySource.MANUAL])
+def test_shekels_beside_dollars_no_report_states_replace_them(
+    desk: Desk, source: CurrencySource | None
+) -> None:
+    """An assumed or picked currency yields to a stated one, also in a file with both."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, SHEKELS, day=JULY)
+    [shared] = desk.held(desk.second)
+    desk.load(desk.first, DIVIDEND, trades=True, admin=True, account="88")
+    security = desk.session.get_one(Security, shared)
+    assert security.currency == "USD" and security.currency_source is None
+    security.currency_source = source
+    desk.session.commit()
+    preview = desk.load(desk.second, SHEKELS, ABROAD, day=LAST, admin=True)
+    assert "security_changes_for_all" in codes(preview)
+    assert security.currency == "ILS" and rows_of(desk, security) == 3  # the dollars aren't there
+
+
+@pytest.mark.parametrize("rows", [(SHEKELS, IN_DOLLARS), (IN_DOLLARS, SHEKELS)])
+def test_a_trade_by_isin_of_a_holding_by_number(
+    desk: Desk, rows: tuple[SecurityRef, SecurityRef]
+) -> None:
+    """The holding in the trade's currency names it by a TASE number."""
+    shekels_beside_a_dividend(desk)
+    desk.load(desk.second, ABROAD, day=JULY)
+    held = tuple(replace(r, isin=ISIN, symbol="FND") for r in rows)
+    service, imp_id = desk.stage(desk.second, ABROAD, trades=True, day=LAST)
+    imp = desk.session.get_one(Import, imp_id)
+    key = service.raw.get(imp.raw_path)
+    read = desk.reports[key]
+
+    def with_holdings() -> ParseResult:
+        result = read()
+        result.as_of = LAST
+        result.holdings = [ParsedHolding(i, r, D(10), {}, price=D(100)) for i, r in enumerate(held)]
+        return result
+
+    desk.reports[key] = with_holdings
+    imp.as_of = LAST
+    assert service.commit(imp_id).conflicts == []
+    desk.session.commit()
+    rebuild(desk.session, desk.settings)
+
+
+def test_a_holding_by_number_beside_the_dollars_by_isin(desk: Desk) -> None:
+    desk.load(desk.first, replace(BOTH, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True)
+    desk.load(desk.first, BOTH, admin=True)
+    for day in (JULY, LAST):
+        assert desk.load(desk.second, BY_NUMBER, ABROAD, day=day).conflicts == []
+    assert len(desk.held(desk.second)) == 2
+    rebuild(desk.session, desk.settings)
+    rebuild_changes_nothing(desk)
+
+
+def test_a_question_by_another_portfolio_doesnt_stop_a_rebuild_of_both_listings(
+    desk: Desk,
+) -> None:
+    desk.load(desk.first, replace(BOTH, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True)
+    desk.load(desk.first, BOTH, admin=True)
+    desk.load(desk.second, SHEKELS, ABROAD, day=JULY)
+    both = desk.held(desk.second)
+    desk.load(third(desk), IN_DOLLARS)
+    assert len(both) == 2
+    rebuild_changes_nothing(desk)
+    assert desk.held(desk.second) == both
+
+
+def test_both_listings_stay_when_the_other_ones_currency_is_accepted(desk: Desk) -> None:
+    """The dollars are on their own listing already, so the shekels needn't leave."""
+    desk.load(desk.first, BOTH)
+    desk.load(desk.second, SHEKELS, ABROAD)
+    both = desk.held(desk.second)
+    desk.load(third(desk), IN_DOLLARS)
+    settle(desk, "USD")
+    rebuild_changes_nothing(desk)
+    desk.load(desk.second, SHEKELS, ABROAD, day=JULY)
+    assert len(both) == 2 and desk.held(desk.second) == both
+    rebuild_changes_nothing(desk)
+
+
+def test_a_rebuild_keeps_dividends_of_a_file_that_also_has_shekels(desk: Desk) -> None:
+    """A later file took over its dividend: the first one read again makes no listing for it."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True, account="88")
+    trades_of(desk, desk.second, (replace(SHEKELS, currency_stated=False), 2), (DIVIDEND, 5))
+    trades_of(desk, desk.second, (DIVIDEND, 5), (DIVIDEND, 9))
+    desk.load(desk.first, BY_ISIN, day=JULY, admin=True)
+    assert len({s for _, s in where(desk)}) == 1
+    rebuild_changes_nothing(desk)
+
+
+def test_another_holder_doesnt_move_the_reports_on_a_listing(desk: Desk) -> None:
+    """Dollars on a listing of their own stay there whoever else holds the security."""
+    desk.load(desk.second, replace(BOTH, **NO_CURRENCY))
+    desk.load(desk.second, DIVIDEND, trades=True, account="88")
+    desk.load(desk.second, BOTH, day=JULY)
+    desk.load(desk.second, ABROAD, account="88")
+    [own] = securities_of(desk, desk.second) - {desk.number().id}
+    desk.load(desk.first, BY_ISIN)
+    desk.load(desk.second, ABROAD, day=JULY, account="88")
+    assert rows_of(desk, desk.session.get_one(Security, own)) == 2 and desk.open() == []
+    rebuild(desk.session, desk.settings)
+    assert [s for _, s in where(desk)].count(own) == 3  # the dividend too
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("source", [None, CurrencySource.MANUAL])
+@pytest.mark.parametrize("admin", [True, False])
+def test_dividends_dont_change_a_currency_no_report_states(
+    desk: Desk, source: CurrencySource | None, admin: bool
+) -> None:
+    shared = shekels_beside_a_dividend(desk)
+    desk.session.get_one(Security, shared).currency_source = source
+    desk.session.commit()
+    desk.load(desk.second, ABROAD, day=JULY, admin=admin)
+    assert desk.session.get_one(Security, shared).currency == "ILS"
+    assert desk.held(desk.second).isdisjoint({shared})
+
+
+def test_another_price_unit_is_another_listing_where_nobody_was_asked(desk: Desk) -> None:
+    agorot = replace(SHEKELS, price_unit=PriceUnit.AGOROT)
+    desk.load(desk.first, agorot)
+    desk.load(desk.second, agorot, trades=True)
+    desk.load(desk.second, SHEKELS, day=JULY)
+    assert len(securities_of(desk, desk.second)) == 2
+    rebuild_changes_nothing(desk)
 
 
 def test_a_rebuild_brings_an_account_split_before_together(
@@ -2433,7 +2807,7 @@ def test_a_rebuild_brings_rows_split_by_an_answer_taken_back_together(
     other, own, dollars = listing_beside_dollars(desk)
     take_back(desk, dollars)
     with monkeypatch.context() as before:
-        before.setattr(ImportService, "_is_on_own", lambda *_: False)
+        before.setattr(ImportService, "_is_on_own", lambda *_, **__: False)
         desk.load(other, SHEKELS, day=JULY)
     assert len(securities_of(desk, other)) == 2
     rebuild(desk.session, desk.settings)

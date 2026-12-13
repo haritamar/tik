@@ -477,11 +477,14 @@ class ImportService:
         self._said: dict[int, list[SecurityRef] | None] = {}  # what live files say, per preview
         # TASE numbers the file states in several currencies -> the one it settles, per preview
         self._settles: dict[str, str] = {}
-        # (ISIN, currency) -> whether reports by that ISIN stay on its security, per preview
-        self._staying: dict[tuple[str, str | None], bool] = {}
+        # (ISIN, symbol, currency) -> whether reports by that ISIN stay on its security, likewise
+        self._staying: dict[tuple[str, str, str | None], bool] = {}
         # A report's reference -> the listing of its own it stays on (`_listing_kept`), likewise
         self._kept_on: dict[tuple[str | None, ...], Security | None] = {}
         self._importing: int | None = None  # the import of that preview
+        # ISIN -> the currencies that preview's file names it in, without a TASE number
+        self._named_in: dict[str, set[str | None]] = {}
+        self._holding: list[SecurityRef] = []  # what its holdings name
         # The committed files `_had_rows` read. Never cleared: files don't change.
         self._by_isin: dict[int, ParseResult | None] = {}
 
@@ -1790,6 +1793,8 @@ class ImportService:
         saved. A TASE number on two rows is one security whatever else they say. Rows that share
         another name may be one or several listings, and what saving makes of them depends on
         what is stored and on the rows before them: so they are written, and taken back."""
+        if self._taken_over(imp):
+            return []
         rows = Counter(h.security.key for h in result.holdings if h.security.key.isdigit())
         out = []
         for ref in {h.security.key: h.security for h in result.holdings}.values():
@@ -2313,6 +2318,8 @@ class ImportService:
                     HoldingsSnapshot.security_id == security_id,
                 )
             ):
+                if self._taken_over(imp):
+                    continue
                 security = self.session.get_one(Security, security_id)
                 raise SecurityTwiceError(security.name, security_id)
             self.session.add(
@@ -2341,6 +2348,26 @@ class ImportService:
                         source=CashSource.REPORTED,
                     )
                 )
+
+    def _taken_over(self, imp: Import) -> bool:
+        """Whether this is a rebuild and a report still to be read again replaces all of this
+        one's holdings, as it did before. Nothing then says where its rows were, and an answer or
+        a merge since may have made two of its listings one (#184): it was saved and leaves no
+        rows, so that stops nothing."""
+        were_on = self.were_on or {}
+
+        def had_holdings(import_id: int) -> bool:
+            return any(currency is None for _, currency in were_on.get(import_id, ()))
+
+        if self.were_on is None or had_holdings(imp.id):
+            return False
+        later = select(Import.id).where(
+            Import.id != imp.id,
+            Import.account_id == imp.account_id,
+            Import.as_of == imp.as_of,
+            Import.status == ImportStatus.STAGED,
+        )
+        return any(had_holdings(i) for i in self.session.scalars(later))
 
     def _next_report(self, imp: Import) -> Import | None:
         """The account's report starting the day after this one ends, holding its rows."""
@@ -2534,7 +2561,7 @@ class ImportService:
                 if ref.key.isdigit()
                 else same_prices(found, ref.price_unit, ref.currency)
                 or claims.replaced_currency(self.session, found, ref.price_unit, ref.currency)
-                or self._stays(found, ref)
+                or (self._stays(found, ref) and not self._held_beside(found, ref))
             ):
                 found, other_listing = None, True
             elif found is not None and not ref.key.isdigit():
@@ -2545,13 +2572,50 @@ class ImportService:
             found = self._by_symbol(ref, other_listing)
         return found
 
+    def _others_held(self, found: Security, ref: SecurityRef) -> list[SecurityRef]:
+        """What else the file being imported holds of this ISIN, in other currencies: two
+        listings on one day, of which a security has one row. None where this isn't held (its
+        other rows' names may differ from its holding's)."""
+        if not any(_same_listing_name(h, ref) for h in self._holding):
+            return []
+        return [
+            r
+            for r in self._holding
+            if r.currency != ref.currency
+            and (r.key == found.tase_number if r.key.isdigit() else r.isin == ref.isin)
+        ]
+
+    def _held_beside(self, found: Security, ref: SecurityRef) -> bool:
+        """Whether the security itself is another of the file's holdings. Of two that would both
+        only stay on it, the first. A stored currency that no report states may yield to this
+        one, so a holding in it isn't a reason to leave."""
+        for r in self._others_held(found, ref):
+            if r.key.isdigit():
+                return True
+            first = self._holding.index(r) < min(
+                i for i, h in enumerate(self._holding) if _same_listing_name(h, ref)
+            )
+            if (
+                (self._report_stated(found) and same_prices(found, r.price_unit, r.currency))
+                or claims.replaced_currency(self.session, found, r.price_unit, r.currency)
+                or (first and self._stays(found, r))
+            ) and self._own_listing(found, r) is None:
+                return True
+        return False
+
     def _own_listing(self, found: Security, ref: SecurityRef) -> Security | None:
         """The listing of its own that these reports were on before an admin accepted its currency
         for the security with the ISIN: they stay there, so an account's rows stay together.
         One stored after the answer takes none: such reports were on the one with the ISIN by
         then. So neither the order of imports nor who makes them changes where a report goes.
         Nor do reports take it that were on the one with the ISIN before the answer (`_stays`).
-        With no such answer, the one that the portfolio's own reports are on (`_listing_kept`)."""
+        With no such answer, the one that the portfolio's own reports are on (`_listing_kept`);
+        that one first for a file that holds another currency of the ISIN too, or the two would
+        be on one security once the answer to either changes."""
+        if self._others_held(found, ref):
+            kept = self._listing_kept(found, ref)
+            if kept is not None:
+                return kept
         own = self._listing_before(found, ref)
         if own is None:
             return self._listing_kept(found, ref)
@@ -2571,20 +2635,28 @@ class ImportService:
         on since the security with the ISIN had another currency. That one fits them again (an
         admin took its currency back, so none is stored, or accepted this one, #182), but they
         stay where they are, so an account's rows stay together. `deciding`: nothing of the
-        import is written yet, so rows it has are an earlier commit's and count too."""
-        if ref.currency is None or not same_prices(found, ref.price_unit, ref.currency):
+        import is written yet, so rows it has are an earlier commit's and count too. For a file
+        that holds another currency of the ISIN too, also while this one doesn't fit, and
+        wherever the portfolio's other reports are."""
+        apart = bool(self._others_held(found, ref))
+        if ref.currency is None or not (apart or same_prices(found, ref.price_unit, ref.currency)):
             return None
         key = (ref.isin, ref.symbol or ref.key, ref.currency, ref.price_unit)
         if key not in self._kept_on:
             own = self._by_symbol(ref, True)
-            kept = own is not None and self._is_on_own(own, found, ref, deciding)
+            kept = own is not None and self._is_on_own(
+                own, found, ref, deciding=deciding, apart=apart
+            )
             self._kept_on[key] = own if kept else None
         return self._kept_on[key]
 
-    def _is_on_own(self, own: Security, found: Security, ref: SecurityRef, deciding: bool) -> bool:
+    def _is_on_own(
+        self, own: Security, found: Security, ref: SecurityRef, *, deciding: bool, apart: bool
+    ) -> bool:
         """Whether the portfolio's reports that name the ISIN are on its own listing rather than
         on the security with the ISIN. On both (an earlier version split them): where the oldest
-        one is, so a rebuild brings them together. During a rebuild, where they were before it."""
+        one is, so a rebuild brings them together (`apart`: on the listing, if any is). During a
+        rebuild, where they were before it."""
         rows: dict[int, set[claims.RowOn]] = {}
         for security in (own, found):
             for imp in claims.imports_on(self.session, security.id, self.portfolio_id):
@@ -2604,6 +2676,8 @@ class ImportService:
             both = len(on[imp.id]) == 2
             if self._named_own(imp, rows[imp.id], own, ref, both):
                 return True
+            if apart:
+                continue
             if self._had_rows(imp, rows[imp.id], found, ref) and self._names_so(imp, ref):
                 return False
         return False
@@ -2657,6 +2731,11 @@ class ImportService:
         self._staying.clear()
         self._kept_on.clear()
         self._importing = imp.id
+        self._named_in = {}
+        self._holding = [h.security for h in result.holdings]
+        for ref in self._refs(result):
+            if ref.isin and not ref.key.isdigit():
+                self._named_in.setdefault(ref.isin, set()).add(ref.currency)
         for ref in self._refs(result):
             if ref.isin and not ref.key.isdigit():
                 found = self.session.scalar(select(Security).where(Security.isin == ref.isin))
@@ -2667,22 +2746,32 @@ class ImportService:
     def _stays(self, security: Security, ref: SecurityRef) -> bool:
         """Whether a report that names the security by its ISIN is about this one although
         another currency is stored (an admin accepted another report's, and this one's waits or
-        was kept out, #161): this import was on it before a rebuild, or an earlier report of the
-        portfolio that names it so, in that currency, is. Not one that names it by its TASE
-        number: a bank's rows say nothing about where a broker's shares abroad are."""
-        key = (ref.isin or "", ref.currency)
+        was kept out, #161, or none was asked about and it is as in `_waits_unasked`): this
+        import was on it before a rebuild, or an earlier report of the portfolio that names it
+        so, in that currency, is. Not one that names it by its TASE number: a bank's rows say
+        nothing about where a broker's shares abroad are."""
+        key = (ref.isin or "", ref.symbol or ref.key, ref.currency)
         if key not in self._staying:
             self._staying[key] = self._is_on(security, ref)
         return self._staying[key]
 
     def _is_on(self, security: Security, ref: SecurityRef) -> bool:
-        # Where no admin was asked, another currency is another listing.
-        if not ref.currency or not claims.asked_about(self.session, security.id, ref.currency):
+        if not ref.currency:
             return False
+        asked = claims.asked_about(self.session, security.id, ref.currency)
+        if not asked and not self._waits_unasked(security, ref):
+            return False  # another currency is another listing
         were_on = self.were_on or {}
         current = self.session.get(Import, self._importing) if self._importing else None
-        if current and self._had_rows(current, were_on.get(current.id, set()), security, ref):
+        before = were_on.get(current.id, set()) if current else set()
+        if current and self._had_rows(current, before, security, ref, held_too=asked):
             return True
+        if (
+            not asked
+            and self.were_on is None  # (a rebuild knows where the rows were)
+            and security.currency in self._named_in.get(ref.isin or "", set())
+        ):
+            return False  # the file has both listings
         own = self._listing_before(security, ref)
         if own is not None and claims.imports_on(self.session, own.id, self.portfolio_id):
             return False  # the portfolio has both: as it was
@@ -2692,8 +2781,10 @@ class ImportService:
             for imp in claims.imports_on(self.session, security.id, self.portfolio_id)
             if imp.id != self._importing
         ]
-        if current and current.id not in were_on:
-            # A rebuild reads a replaced report again: it goes where those that replaced it were.
+        listing = self._by_symbol(ref, True)
+        if current and (listing is None or all(s != listing.id for s, _ in before)):
+            # A rebuild reads a report again whose rows of this were replaced (it may have others
+            # left): they go where those that replaced them were.
             on = [i for i, rows in were_on.items() if any(s == security.id for s, _ in rows)]
             earlier += [
                 (imp, were_on[imp.id])
@@ -2704,21 +2795,55 @@ class ImportService:
                 )
             ]
         return any(
-            self._had_rows(imp, rows, security, ref)
+            self._had_rows(imp, rows, security, ref, held_too=asked)
             for imp, rows in earlier
             # A broker names its securities one way: no need to read another's files.
             if current is None or imp.institution is current.institution
         )
 
+    def _waits_unasked(self, security: Security, ref: SecurityRef) -> bool:
+        """Whether reports in a currency no admin was asked about may stay on the security, which
+        got another one without a question (an admin's own import, or a merge) after a report that
+        only assumes its currency, a dividend's, was there (#184). Not once the portfolio has a
+        listing of its own for them: they are all there. And only where the next report that
+        states the currency then asks an admin: not where the stored one is a pick by hand or
+        assumed (an admin's import would change it), nor for an only holder whose own reports
+        state it (it would block the import)."""
+        if security.currency == ref.currency:  # (the price unit differs: another listing)
+            return False
+        if not self._report_stated(security) or self._on_listing(ref):
+            return False
+        return self._others_hold(security) or not self._currency_backed(security)
+
+    def _on_listing(self, ref: SecurityRef) -> bool:
+        """Whether the portfolio has rows on a listing of its own that the reference fits, or had
+        before a rebuild."""
+        own = self._by_symbol(ref, True)
+        if own is None:
+            return False
+        if claims.imports_on(self.session, own.id, self.portfolio_id):
+            return True
+        on = [i for i, rows in (self.were_on or {}).items() if any(s == own.id for s, _ in rows)]
+        mine = select(Import.id).where(Import.id.in_(on), Import.portfolio_id == self.portfolio_id)
+        return self.session.scalar(mine.limit(1)) is not None
+
     def _had_rows(
-        self, imp: Import, rows: set[claims.RowOn], security: Security, ref: SecurityRef
+        self,
+        imp: Import,
+        rows: set[claims.RowOn],
+        security: Security,
+        ref: SecurityRef,
+        *,
+        held_too: bool = True,
     ) -> bool:
         """Whether some of these rows of an import are the security's, in the reference's currency
         and named by its ISIN alone. The rows say it, not only the file: it may have two listings
         of the ISIN, and a later file may have taken over the rows of one. A holding has no
-        currency stored, but a later report replaces all of a day's. A file that can't be read:
+        currency stored, but a later report replaces all of a day's (`held_too`: whether one
+        counts; a parser fix may have changed what its file says). A file that can't be read:
         whether it was recorded as stating the currency."""
-        traded, held = (security.id, ref.currency) in rows, (security.id, None) in rows
+        traded = (security.id, ref.currency) in rows
+        held = held_too and (security.id, None) in rows
         if not (traded or held):
             return False
         result = self._read_before(imp)
@@ -2986,3 +3111,11 @@ def _transaction_fields(row: ParsedTransaction, fingerprint: str) -> dict[str, A
         "tax_foreign": row.tax_foreign,
         "raw_json": row.raw,
     }
+
+
+def _same_listing_name(one: SecurityRef, other: SecurityRef) -> bool:
+    """`_same_name`, with the same symbol and price unit too."""
+    return _same_name(one, other) and (one.symbol or one.key, one.price_unit) == (
+        other.symbol or other.key,
+        other.price_unit,
+    )
