@@ -16,10 +16,11 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import Connection, delete, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
+from tik import access
 from tik.config import Settings
 from tik.db.enums import PriceSource, SecurityKind
 from tik.db.models import (
@@ -290,6 +291,13 @@ def _check(session: Session, ids: dict[str, int]) -> None:
 # --- the swap ------------------------------------------------------------------------------------
 
 
+def keep_builds_out(conn: Connection | Session) -> None:
+    """On Postgres: let no build start until this transaction ends. Raises DemoBusyError when one
+    is at work."""
+    if not conn.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": LOCK_KEY}):
+        raise DemoBusyError
+
+
 @contextmanager
 def _only_build(
     sessions: sessionmaker[Session], settings: Settings
@@ -301,9 +309,7 @@ def _only_build(
     session = sessions()
     try:
         if session.get_bind().dialect.name == "postgresql":
-            got = session.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": LOCK_KEY})
-            if not got:
-                raise DemoBusyError
+            keep_builds_out(session)
 
             def check_lock() -> None:
                 try:  # the lock lasts as long as this transaction, and that as its connection
@@ -332,6 +338,16 @@ def _delete_leftovers(session: Session, settings: Settings) -> None:
         select(Portfolio.id).where(Portfolio.hidden_since.is_not(None))
     ).all():
         delete_portfolio(session, settings, portfolio_id)
+
+
+def delete_demo(sessions: sessionmaker[Session], settings: Settings) -> int:
+    """Delete the demo and whatever builds left hidden; returns how many portfolios that was.
+    Raises DemoBusyError when a build is at work."""
+    with _only_build(sessions, settings), sessions() as session:
+        found = sorted(access.demo_ids(session))
+        for portfolio_id in found:
+            delete_portfolio(session, settings, portfolio_id)
+    return len(found)
 
 
 def _swap(session: Session, portfolio_id: int) -> list[int]:

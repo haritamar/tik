@@ -62,7 +62,7 @@ from tik.importers.base import ReportFile
 from tik.ingest.raw_store import LocalRawStore, raw_store
 from tik.ingest.rebuild import preflight
 from tik.ingest.staging import ImportService
-from tik.marketdata.price_files import price_file_issues
+from tik.marketdata.price_files import backfill_price_files, price_file_issues
 from tik.reconcile.health import account_health
 
 TODAY = date(2026, 11, 18)
@@ -669,6 +669,27 @@ def test_a_deletion_that_stops_is_finished_by_the_next_build(
         imports = set(session.scalars(select(Import.raw_path)))
         files = {f"{sha}.csv" for sha in session.scalars(select(PriceFile.sha256))}
         assert set(raw_store(settings).list()) == imports | files
+
+
+def test_a_migrate_after_a_stopped_deletion_claims_none_of_its_files(
+    db: Database, settings: Settings, small: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fund's prices stay stored, so its file looks like one committed before the ledger."""
+    built = build_demo(db.sessions, settings, TODAY)
+
+    def broken(self: LocalRawStore, key: str) -> None:
+        raise OSError("the bucket doesn't answer")
+
+    with db.sessions() as session:
+        with monkeypatch.context() as m, pytest.raises(OSError, match="doesn't answer"):
+            m.setattr(LocalRawStore, "delete", broken)
+            delete_portfolio(session, settings, built.portfolio_id)
+        session.rollback()
+        assert any(key.endswith(".csv") for key in raw_store(settings).list())
+        assert backfill_price_files(session, settings) == 0
+        delete_portfolio(session, settings, built.portfolio_id)
+        assert raw_store(settings).list() == []
+        assert session.scalar(select(func.count()).select_from(Portfolio)) == 0
 
 
 def test_a_file_imported_elsewhere_while_it_is_deleted_is_put_back(

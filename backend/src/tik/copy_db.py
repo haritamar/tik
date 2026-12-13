@@ -6,8 +6,9 @@ database password never lands on a laptop). It:
 1. checks the source SQLite file is at this code's alembic head, with the seed mappings this code
    ships (otherwise: run `tik migrate` locally first);
 2. upgrades the target Postgres to head and syncs seed data (`tik migrate`'s code path);
-3. refuses unless the target holds no portfolio data. Users other than the built-in local one,
-   their saved keys and the people allowed to sign in (`KEPT_TABLES`) may be there
+3. refuses unless the target holds no portfolio data but the demo's (and what a build of it left
+   hidden), which it then deletes (`tik.demo.build.delete_demo`). Users other than the built-in
+   local one, their saved keys and the people allowed to sign in (`KEPT_TABLES`) may be there
    (someone already signed in) and are kept untouched; a source row colliding
    with one of them (id or unique value) is refused;
 4. copies every raw file into the raw store (hash checked after writing; a file already there
@@ -25,7 +26,7 @@ whose message is safe to show.
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -49,7 +50,9 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session, sessionmaker
 
+from tik import access
 from tik.config import Settings, sqlite_url
 from tik.db.base import Base
 from tik.db.enums import Institution, JobStatus
@@ -57,6 +60,8 @@ from tik.db.migrate import alembic_config, migrate
 from tik.db.models import Account, ActionMapping, Import, Job, User
 from tik.db.seed import SEED_MAPPINGS
 from tik.db.session import make_engine
+from tik.demo.build import DemoBusyError, delete_demo, keep_builds_out
+from tik.demo.delete import rows_of_others
 from tik.ingest.fetch import was_fetched
 from tik.ingest.raw_store import GcsRawStore, LocalRawStore, RawStore, raw_store, sha256_hex
 from tik.ingest.staging import FETCHED_BY
@@ -64,6 +69,7 @@ from tik.ingest.staging import FETCHED_BY
 BATCH = 2000
 SOURCE_DB_NAME = "tik.db"
 SOURCE_RAW_DIR = "raw/"
+DEMO_BUSY = "a build of the demo portfolio is at work in the target: run the copy again after it"
 
 
 class CopyDbError(RuntimeError):
@@ -93,6 +99,7 @@ class RawReport:
 class CopyReport:
     counts: dict[str, int] = field(default_factory=dict)  # rows per table (equal on both sides)
     raw: RawReport = field(default_factory=RawReport)
+    demos: int = 0  # the target's demo, and portfolios a build left, deleted before the copy
     removed: dict[str, int] = field(default_factory=dict)  # target rows replaced, per table
     stamped: int = 0  # fetched imports given `fetched_by` (with --fetched-by)
     unowned: int = 0  # fetched imports left without one (without it)
@@ -164,25 +171,41 @@ KEPT_TABLES = ("users", "user_secrets", "allowed_people", "push_devices", "notif
 # rows replace (deleted from the target inside the copy transaction, counts printed):
 # - what only the refresh job fills (the daily refresh runs from the first deploy): shared
 #   re-fetchable market data and its fetch log;
-#   pension tracks, fund data and securities are not here: a person or an import makes them;
+# - the securities and everything about one (what a refresh found, what an admin entered). Only an
+#   import makes a security, and any other portfolio refuses the copy, so they are the demo's,
+#   which leaves them when it is deleted. Pension tracks are not here: a person uploads them;
 # - finished jobs (a pending or running one refuses the copy);
 # - error_log and feedback rows with no portfolio (from trying the app out).
 REFRESH_TABLES = ("cpi", "fx_rates", "prices", "marketdata_fetches")
+SECURITY_TABLES = (
+    "securities",
+    "security_splits",
+    "security_classifications",
+    "security_claims",
+    "security_pair_answers",
+    "fund_fees",
+    "fund_exposure",
+    "fund_yahoo_mix",
+    "fund_metadata",
+)
+REPLACED_TABLES = REFRESH_TABLES + SECURITY_TABLES
 PORTFOLIO_LESS_TABLES = ("error_log", "feedback")
 ACTIVE_JOBS = (JobStatus.PENDING, JobStatus.RUNNING)
 
 
-def non_empty_tables(conn: Connection, tables: list[Table]) -> list[str]:
+def non_empty_tables(
+    conn: Connection, tables: list[Table], demos: Collection[int] = ()
+) -> list[str]:
     """The tables that hold portfolio data or anything else the copy would mix with: every table
-    except KEPT_TABLES (per-user rows), REFRESH_TABLES and finished jobs, portfolio-less
+    except KEPT_TABLES (per-user rows), REPLACED_TABLES and finished jobs, portfolio-less
     PORTFOLIO_LESS_TABLES rows (all replaced by the copy) and the seed action mappings that
-    `tik migrate` makes. A pending or running job is listed as `jobs (running)`. Empty list: no
-    portfolio data."""
+    `tik migrate` makes. Rows of the portfolios `demos` don't count. A pending or running job is
+    listed as `jobs (pending or running)`. Empty list: no portfolio data."""
     found: list[str] = []
     for table in tables:
-        if table.name in KEPT_TABLES or table.name in REFRESH_TABLES:
+        if table.name in KEPT_TABLES or table.name in REPLACED_TABLES:
             continue
-        query = select(func.count()).select_from(table)
+        query = select(func.count()).select_from(table).where(rows_of_others(table, demos))
         name = table.name
         if table.name == ActionMapping.__tablename__:
             query = query.where(
@@ -199,10 +222,10 @@ def non_empty_tables(conn: Connection, tables: list[Table]) -> list[str]:
 
 
 def clear_replaced(conn: Connection, tables: list[Table]) -> dict[str, int]:
-    """Delete the target rows the source's replace (see REFRESH_TABLES); rows deleted per table."""
+    """Delete the target rows the source's replace (see REPLACED_TABLES); rows deleted per table."""
     removed: dict[str, int] = {}
-    for table in tables:
-        if table.name in REFRESH_TABLES:
+    for table in reversed(tables):  # a security goes after what points at it
+        if table.name in REPLACED_TABLES:
             statement = delete(table)
         elif table.name == Job.__tablename__:
             statement = delete(table).where(table.c.status.not_in(ACTIVE_JOBS))
@@ -227,9 +250,11 @@ def kept_counts(conn: Connection, tables: list[Table]) -> dict[str, int]:
     return out
 
 
-def check_collisions(source: Connection, target: Connection, tables: list[Table]) -> None:
+def check_collisions(
+    source: Connection, target: Connection, tables: list[Table], demos: Collection[int] = ()
+) -> None:
     """Refuse when a source row of a kept table has the id or a unique value of a target row that
-    stays (counts only)."""
+    stays (counts only). Rows of the portfolios `demos` don't stay."""
     bad: list[str] = []
     for table in tables:
         if table.name not in KEPT_TABLES:
@@ -240,7 +265,7 @@ def check_collisions(source: Connection, target: Connection, tables: list[Table]
             if isinstance(con, UniqueConstraint)
         ] + [(c.name,) for c in table.columns if c.unique]
         keys = [tuple(c.name for c in table.primary_key.columns), *unique]
-        stay = select(table)
+        stay = select(table).where(rows_of_others(table, demos))
         if table.name == "users":
             stay = stay.where(table.c.is_local.is_(False))
         kept = [dict(r._mapping) for r in target.execute(stay)]
@@ -482,6 +507,26 @@ def _present(target: RawStore, name: str, digest: str) -> bool:
     return True
 
 
+def refuse_used(conn: Connection, tables: list[Table], demos: Collection[int] = ()) -> None:
+    if used := non_empty_tables(conn, tables, demos):
+        raise CopyDbError(
+            "the target database already holds data (" + ", ".join(used) + "); "
+            "the copy needs a fresh one"
+        )
+
+
+def _delete_demo(engine: Engine, settings: Settings) -> int:
+    try:
+        return delete_demo(sessionmaker(engine, expire_on_commit=False), settings)
+    except DemoBusyError:
+        raise CopyDbError(DEMO_BUSY) from None
+    except Exception as e:  # what is left of it is hidden: a retry deletes it
+        raise CopyDbError(
+            f"the target's demo portfolio couldn't be deleted ({type(e).__name__}); "
+            "nothing was copied"
+        ) from None
+
+
 def copy_database(
     source_db: Path,
     source_raw: RawStore,
@@ -507,52 +552,81 @@ def copy_database(
         with source_engine.connect() as src:
             scan_source(src, tables)
         migrate_target(settings)
-        with target_engine.connect() as conn:
-            used = non_empty_tables(conn, tables)
-        if used:
-            raise CopyDbError(
-                "the target database already holds data (" + ", ".join(used) + "); "
-                "the copy needs a fresh one"
-            )
-        report = CopyReport(raw=copy_raw(source_raw, raw_store(settings)))
-        if report.raw.failed:
-            raise CopyDbError(
-                f"raw files failed ({report.raw.describe()}); the database was not copied"
-            )
-        step = "the copy"
+        # Before the demo is deleted: a copy refused for what the target holds leaves it as it was.
+        with source_engine.connect() as src, target_engine.connect() as conn:
+            demos = access.demo_ids(Session(conn))
+            refuse_used(conn, tables, demos)
+            if fetched_by:
+                hosted_user_id(conn, fetched_by)
+            check_collisions(src, conn, tables, demos)
+        # Before the raw files: the source's own demo can have the same ones.
+        deleted = _delete_demo(target_engine, settings) if demos else 0
         try:
-            with source_engine.connect() as src, target_engine.begin() as dst:
-                # What `tik migrate` made: the source has the same rows (checked above for the
-                # seed; the local user is the same fixed row), with the ids its own tables refer
-                # to.
-                # The replaced rows go first: a portfolio-less error or feedback row may name the
-                # target's local user.
-                owner = hosted_user_id(dst, fetched_by) if fetched_by else None
-                report.removed = clear_replaced(dst, tables)
-                dst.execute(delete(ActionMapping).where(ActionMapping.is_seed.is_(True)))
-                dst.execute(delete(User).where(User.is_local.is_(True)))
-                kept = kept_counts(dst, tables)
-                check_collisions(src, dst, tables)
-                for table in tables:
-                    step = table.name
-                    _copy_table(src, dst, table)
-                step = "the fetched imports"
-                imports = next(t for t in tables if t.name == Import.__tablename__)
-                report.stamped, report.unowned = stamp_fetched(dst, imports, owner)
-                step = "the id sequences"
-                _reset_sequences(dst, tables)
-                step = "the final check"
-                report.counts = verify(src, dst, tables, kept, owner)
-        except CopyDbError:
-            raise
-        except Exception as e:  # a driver's message can hold a row's values: the class only
+            report = _copy(source_engine, target_engine, source_raw, settings, tables, fetched_by)
+        except CopyDbError as e:
+            if not deleted:
+                raise
             raise CopyDbError(
-                f"database error in {step} ({type(e).__name__}); nothing was written"
+                f"{e}. The target's demo portfolio was deleted before that: run the copy again, "
+                "or `tik demo build` to have the demo back"
             ) from None
+        report.demos = deleted
         return report
     finally:
         source_engine.dispose()
         target_engine.dispose()
+
+
+def _copy(
+    source_engine: Engine,
+    target_engine: Engine,
+    source_raw: RawStore,
+    settings: Settings,
+    tables: list[Table],
+    fetched_by: str | None,
+) -> CopyReport:
+    """The raw files, then every table in one transaction, into a target without a portfolio."""
+    report = CopyReport(raw=copy_raw(source_raw, raw_store(settings)))
+    if report.raw.failed:
+        raise CopyDbError(
+            f"raw files failed ({report.raw.describe()}); the database was not copied"
+        )
+    step = "the copy"
+    try:
+        with source_engine.connect() as src, target_engine.begin() as dst:
+            # Again, now that nothing can start a demo: the raw files took a while.
+            keep_builds_out(dst)
+            refuse_used(dst, tables)
+            # What `tik migrate` made: the source has the same rows (checked above for the
+            # seed; the local user is the same fixed row), with the ids its own tables refer
+            # to.
+            # The replaced rows go first: a portfolio-less error or feedback row may name the
+            # target's local user.
+            owner = hosted_user_id(dst, fetched_by) if fetched_by else None
+            report.removed = clear_replaced(dst, tables)
+            dst.execute(delete(ActionMapping).where(ActionMapping.is_seed.is_(True)))
+            dst.execute(delete(User).where(User.is_local.is_(True)))
+            kept = kept_counts(dst, tables)
+            check_collisions(src, dst, tables)
+            for table in tables:
+                step = table.name
+                _copy_table(src, dst, table)
+            step = "the fetched imports"
+            imports = next(t for t in tables if t.name == Import.__tablename__)
+            report.stamped, report.unowned = stamp_fetched(dst, imports, owner)
+            step = "the id sequences"
+            _reset_sequences(dst, tables)
+            step = "the final check"
+            report.counts = verify(src, dst, tables, kept, owner)
+    except CopyDbError:
+        raise
+    except DemoBusyError:
+        raise CopyDbError(DEMO_BUSY) from None
+    except Exception as e:  # a driver's message can hold a row's values: the class only
+        raise CopyDbError(
+            f"database error in {step} ({type(e).__name__}); nothing was written"
+        ) from None
+    return report
 
 
 def local_source(source: Path, raw_dir: Path) -> tuple[Path, RawStore]:
