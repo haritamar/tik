@@ -20,7 +20,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, delete, func, or_, select, text, update
+from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -447,6 +447,8 @@ class ImportService:
         self.admin = admin
         self.holders = holders
         self._held: dict[int, bool] = {}  # whether others hold a security, per preview
+        self._backed: dict[int, bool] = {}  # whether a report states its currency, per preview
+        self._said: dict[int, list[SecurityRef] | None] = {}  # what live files say, per preview
 
     # --- helpers -------------------------------------------------------------------------------
 
@@ -1119,6 +1121,8 @@ class ImportService:
 
     def preview(self, imp_id: int) -> Preview:
         self._held.clear()
+        self._backed.clear()
+        self._said.clear()
         imp = self._import(imp_id)
         result = self._parse(imp)
         assert imp.institution is not None and imp.report_kind is not None
@@ -1396,6 +1400,49 @@ class ImportService:
             )
         return self._held[security.id]
 
+    def _currency_backed(self, security: Security) -> bool:
+        """Whether one of the portfolio's reports that still has rows of the security states its
+        stored currency. `currency_source` outlives the rows of the report that set it (a later
+        report replaced them, or they were another portfolio's), so the files are read again;
+        one that can't be read counts as stating it, and so does any in a rebuild, which deleted
+        the rows. Kept from the preview to the end of its commit, which changes the rows; a
+        currency that the file being saved gives first is backed by it (`_security_id`)."""
+        if self.holders is not None:
+            return True
+        if security.id not in self._backed:
+            rows = [
+                exists().where(model.import_id == Import.id, model.security_id == security.id)
+                for model in (Transaction, HoldingsSnapshot)
+            ]
+            live = self.session.scalars(
+                select(Import)
+                .where(
+                    Import.portfolio_id == self.portfolio_id,
+                    Import.status == ImportStatus.COMMITTED,
+                    Import.raw_path != "",  # what tik derives itself states nothing
+                    or_(*rows),
+                )
+                .order_by(Import.id.desc())
+            ).all()
+            self._backed[security.id] = any(self._says_currency(imp, security) for imp in live)
+        return self._backed[security.id]
+
+    def _says_currency(self, imp: Import, security: Security) -> bool:
+        if imp.id not in self._said:
+            try:
+                self._said[imp.id] = self._refs(self._parse(imp))
+            except Exception:  # missing, or no parser reads it any more
+                self._said[imp.id] = None
+        refs = self._said[imp.id]
+        if refs is None:  # not known, so it may
+            return True
+        return any(
+            ref.currency_stated
+            and ref.currency == security.currency
+            and self._lookup_security_id(ref) == security.id
+            for ref in refs
+        )
+
     def _states_currency(self, security: Security, ref: SecurityRef) -> bool:
         """Whether the report states another currency than is stored. Only a stated one (the
         security's own quote currency) may replace it, and never a crypto asset's."""
@@ -1434,7 +1481,8 @@ class ImportService:
         """Whether the fact is left to an admin: another portfolio holds a security it changes
         and whoever imports isn't one (a currency another report stated has two answers, and
         securities an account holds together can't be merged, so then even an admin is asked),
-        or an admin was asked and something else is stored."""
+        or an admin was asked and something else is stored, or the currency stored is one that
+        only a report with no rows left stated: the only holder has no such file to check."""
         claim = claims.find(self.session, security.id, p.field, p.value)
         if claim is not None and claim.status is not ClaimStatus.PENDING:
             return True
@@ -1442,16 +1490,22 @@ class ImportService:
         if conflict and claim is not None:
             return True
         shared = self._others_hold(security) or (p.other is not None and self._others_hold(p.other))
+        if conflict and not shared:
+            stated = [s for s in (security, p.other) if s and self._report_stated(s)]
+            return not any(self._currency_backed(s) for s in stated)
         apart = p.other is not None and held_together(self.session, p.other.id, security.id)
         return shared and (conflict or apart or not self.admin)
 
     @staticmethod
-    def _conflicts(security: Security, p: Proposal) -> bool:
+    def _report_stated(security: Security) -> bool:
+        return security.currency is not None and security.currency_source is CurrencySource.REPORT
+
+    @classmethod
+    def _conflicts(cls, security: Security, p: Proposal) -> bool:
         """Two reports state two currencies: never settled by importing one of them. The earlier
         one may be about the security this import merges into this one (`p.other`)."""
         return p.field is ClaimField.CURRENCY and (
-            p.other is not None
-            or (security.currency is not None and security.currency_source is CurrencySource.REPORT)
+            p.other is not None or cls._report_stated(security)
         )
 
     def _take_facts(self, security: Security, ref: SecurityRef, import_id: int | None) -> None:
@@ -1813,6 +1867,7 @@ class ImportService:
             self.portfolio_id,
             accounts=[] if account_id is None else [account_id],
             accountless=True,
+            currency_conflicts=True,
             except_id=imp_id,
         )
         return done
@@ -2283,6 +2338,8 @@ class ImportService:
             except MergeConflictError as e:
                 raise ImportError_(str(e)) from e
             self._held.clear()
+            if old in self._backed:  # what the preview decided holds for the one that stays
+                self._backed[security.id] = self._backed.pop(old)
             if self.holders is not None:
                 self.holders.setdefault(security.id, set()).update(self.holders.pop(old, set()))
         security.isin = p.value
@@ -2324,6 +2381,9 @@ class ImportService:
             ):
                 claim.final = True
         self._take_facts(security, ref, import_id)  # fill what earlier reports didn't say
+        if ref.currency_stated and ref.currency == security.currency:
+            # unless the preview decided: another row of this file may state another currency
+            self._backed.setdefault(security.id, True)
         return security.id
 
     def backup(self) -> Path | None:

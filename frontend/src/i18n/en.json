@@ -933,7 +933,7 @@
       "question": "A report gives the {{field}} of {{security}} as {{reported}}, but tik has {{stored}}. Which is right?",
       "questionUnknown": "A report gives the {{field}} of {{security}} as {{reported}}, which tik doesn't have. Should tik save it?",
       "questionMerge": "A report says {{security}} and {{other}} are the same security ({{reported}}). Are they?",
-      "why": "This security is also in other portfolios, so nothing changes until you answer. Your answer applies to all of them. You can usually change it later, until another report relies on it.",
+      "why": "tik keeps one entry of a security for all portfolios, so nothing changes until you answer. Your answer applies to every portfolio that has it. You can usually change it later, until another report relies on it.",
       "whyMerge": "These securities are also in other portfolios, so they stay separate until you answer.",
       "moves": "Merging them can't be undone. It moves, across all portfolios: transactions {{transactions}}, holdings {{holdings}}, stored prices {{prices}}.",
       "accept": "Use {{reported}}",

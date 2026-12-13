@@ -54,7 +54,7 @@ from tik.importers.base import (
 )
 from tik.ingest import claims
 from tik.ingest.merge_securities import MergeConflictError, merge_security
-from tik.ingest.rebuild import rebuild
+from tik.ingest.rebuild import RebuildFailed, rebuild
 from tik.ingest.staging import ImportError_, ImportService, Preview, PreviewChangedError
 from tik.marketdata.edit import set_manual_price
 from tik.marketdata.refresh import RefreshReport, drop_other_funds_rows
@@ -252,6 +252,126 @@ def test_two_stated_currencies_block_the_only_holder(desk: Desk) -> None:
     assert [c.code for c in service.preview(imp_id).conflicts] == ["currency_conflict"]
     with pytest.raises(ImportError_, match="can't commit"):
         service.commit(imp_id)
+
+
+IN_DOLLARS = replace(BY_NUMBER, currency="USD")
+NEXT, LAST = date(2025, 7, 31), date(2025, 8, 31)
+
+
+def dollars_no_rows_state(desk: Desk, whose: Portfolio) -> Security:
+    """The first portfolio is the only holder, and the report that stated dollars (`whose`) was
+    replaced by one without the security."""
+    desk.load(desk.first, replace(BY_NUMBER, currency=None, currency_stated=False))
+    desk.load(whose, IN_DOLLARS, day=NEXT)
+    fund = desk.number()
+    if fund.currency is None:  # two hold it: an admin takes the first one's word
+        desk.answer()
+    desk.load(whose, replace(BY_NUMBER, key="2222222"), day=NEXT)
+    assert (fund.currency, fund.currency_source) == ("USD", CurrencySource.REPORT)
+    assert fund.id in desk.held(desk.first) and fund.id not in desk.held(desk.second)
+    return fund
+
+
+@pytest.mark.parametrize("whose", ["first", "second"])
+@pytest.mark.parametrize("admin", [False, True])
+def test_a_currency_no_rows_state_any_more_is_asked_not_blocked(
+    desk: Desk, whose: str, admin: bool
+) -> None:
+    fund = dollars_no_rows_state(desk, getattr(desk, whose))
+    if whose == "second":  # (accepting settled only what was stored: unknown)
+        assert claims.find(desk.session, fund.id, ClaimField.CURRENCY, "ILS") is None
+    preview = desk.load(desk.first, BY_NUMBER, day=LAST, admin=admin)
+    assert codes(preview) == ["security_checked"] and not preview.conflicts
+    assert fund.currency == "USD" and desk.open(desk.first) == [(ClaimField.CURRENCY, "ILS")]
+    # Reading every file again, the one that stated dollars too, changes nothing and works.
+    rebuild(desk.session, desk.settings)
+    assert fund.currency == "USD" and desk.open() == [(ClaimField.CURRENCY, "ILS")]
+    desk.answer()
+    assert (fund.currency, fund.price_unit) == ("ILS", PriceUnit.MAJOR) and desk.open() == []
+    rebuild(desk.session, desk.settings)
+    assert fund.currency == "ILS" and desk.open() == []
+    # From now on the only holder's own report stands behind the shekels, and the dollars were
+    # decided against.
+    assert codes(desk.load(desk.first, IN_DOLLARS, day=date(2025, 9, 30))) == ["currency_kept"]
+
+
+def test_a_currency_the_only_holders_trade_states_still_blocks(desk: Desk) -> None:
+    desk.load(desk.first, IN_DOLLARS, trades=True)
+    desk.load(desk.first, replace(BY_NUMBER, currency=None, currency_stated=False), day=NEXT)
+    service, imp_id = desk.stage(desk.first, BY_NUMBER, day=LAST)
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["currency_conflict"]
+
+
+def test_a_file_that_states_two_currencies_asks_nothing_the_preview_didnt_say(desk: Desk) -> None:
+    preview = desk.load(desk.first, BY_NUMBER, IN_DOLLARS, trades=True)
+    assert codes(preview) == [] and desk.number().currency == "ILS" and desk.open() == []
+    service, imp_id = desk.stage(desk.first, IN_DOLLARS, day=LAST)
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["currency_conflict"]
+
+
+def test_each_file_is_read_once_however_many_securities_conflict(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    both = [BY_NUMBER, replace(BY_NUMBER, key="2222222", name="Other fund")]
+    desk.load(desk.first, *(replace(r, currency=None, currency_stated=False) for r in both))
+    for r in both:
+        desk.number(r.key).currency = "USD"
+        desk.number(r.key).currency_source = CurrencySource.REPORT
+    service, imp_id = desk.stage(desk.first, *both, day=LAST)
+    parse, read = service._parse, []
+
+    def counted(imp: Import) -> ParseResult:
+        read.append(imp.id)
+        return parse(imp)
+
+    monkeypatch.setattr(service, "_parse", counted)
+    assert codes(service.preview(imp_id)) == ["security_checked"] * 2
+    assert len(read) == len(set(read)) == 2
+
+
+def test_a_blocked_file_of_another_account_is_looked_at_again(desk: Desk) -> None:
+    desk.load(desk.first, IN_DOLLARS, account="1")
+    service, imp_id = desk.stage(desk.first, BY_NUMBER, day=LAST, account="2")
+    waiting = desk.session.get_one(Import, imp_id)
+    [conflict] = service.preview(imp_id).conflicts
+    waiting.preview_json, waiting.preview_due = {"conflicts": [{"code": conflict.code}]}, None
+    desk.session.commit()
+    desk.load(desk.first, replace(BY_NUMBER, key="2222222"), account="1")
+    desk.session.expire_all()
+    assert waiting.preview_due is not None and service.preview(imp_id).conflicts == []
+    waiting.preview_json, waiting.preview_due = {"conflicts": []}, None
+    desk.session.commit()
+    desk.load(desk.first, replace(BY_NUMBER, key="2222222"), day=NEXT, account="1")
+    desk.session.expire_all()
+    assert waiting.preview_due is None
+
+
+def test_a_report_that_cant_be_read_may_state_the_currency(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dollars_no_rows_state(desk, desk.second)
+    service, imp_id = desk.stage(desk.first, BY_NUMBER, day=LAST)
+    read = service.raw.get
+    new = desk.session.get_one(Import, imp_id).raw_path
+
+    def get(key: str) -> bytes:
+        if key != new:
+            raise FileNotFoundError(key)
+        return read(key)
+
+    monkeypatch.setattr(service.raw, "get", get)
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["currency_conflict"]
+
+
+def test_a_rebuild_that_reads_another_currency_still_stops(desk: Desk) -> None:
+    """Its rows are deleted first, which isn't the same as nothing stating the currency."""
+    desk.load(desk.first, IN_DOLLARS)
+    said = desk.said
+    desk.load(desk.first, IN_DOLLARS, day=NEXT)
+    said[0] = BY_NUMBER  # a parser fix reads the first file in shekels
+    with pytest.raises(RebuildFailed, match="states ILS"):
+        rebuild(desk.session, desk.settings)
+    assert desk.number().currency == "USD" and desk.open() == []
 
 
 def test_the_importers_value_while_a_currency_is_checked_and_after(desk: Desk) -> None:
@@ -517,6 +637,46 @@ def test_a_merge_never_hides_that_two_reports_state_two_currencies(
         service.commit(imp_id)
     desk.session.rollback()
     assert desk.facts() == before and number.isin is None
+
+
+@pytest.mark.parametrize("picked", [None, "ILS"])
+def test_a_merge_asks_about_a_currency_no_rows_state_any_more(
+    desk: Desk, picked: str | None
+) -> None:
+    desk.load(desk.first, BY_ISIN, account="88")
+    desk.load(desk.first, replace(BY_NUMBER, currency_stated=False))
+    desk.load(desk.first, replace(BY_NUMBER, key="2222222"), account="88")
+    desk.number().currency = picked
+    desk.session.commit()
+    preview = desk.load(desk.first, replace(BOTH, currency="USD"), day=NEXT)
+    assert codes(preview) == ["security_checked"] and not preview.conflicts
+    fund = desk.number()
+    for _ in range(2):  # a rebuild changes nothing
+        assert (fund.isin, fund.currency, fund.currency_source) == (ISIN, "ILS", REPORT)
+        assert desk.open() == [(ClaimField.CURRENCY, "USD")]
+        rebuild(desk.session, desk.settings)
+
+
+@pytest.mark.parametrize("picked", [False, True])
+def test_a_merge_midway_keeps_what_the_preview_decided(desk: Desk, picked: bool) -> None:
+    """The merge gives the security that stays a stated currency, which a live report of it states
+    too (it waits for an admin, or agrees with a pick): the question is still recorded."""
+    desk.load(desk.second, replace(BY_NUMBER, currency=None, currency_stated=False))
+    if picked:
+        desk.number().currency, desk.number().currency_source = "ILS", MANUAL
+        desk.session.commit()
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(BY_NUMBER, key="3333333"))  # the second's rows go
+    desk.load(desk.first, BY_ISIN, account="88")
+    desk.load(desk.first, replace(BY_NUMBER, key="2222222"), account="88")
+    assert desk.number().currency_source is (MANUAL if picked else None)
+    preview = desk.load(desk.first, replace(BOTH, currency="USD"), day=NEXT)
+    assert codes(preview) == ["security_checked"] and not preview.conflicts
+    for _ in range(2):  # a rebuild changes nothing
+        fund = desk.number()
+        assert (fund.isin, fund.currency, fund.currency_source) == (ISIN, "ILS", REPORT)
+        assert desk.open() == [(ClaimField.CURRENCY, "USD")]
+        rebuild(desk.session, desk.settings)
 
 
 @pytest.mark.parametrize("source", [None, MANUAL])

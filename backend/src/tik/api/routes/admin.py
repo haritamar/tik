@@ -225,8 +225,9 @@ def _question(session: Session, claim: SecurityClaim) -> SecurityQuestionOut:
 
 @router.get("/security-questions", dependencies=[AdminOnly], operation_id="listSecurityQuestions")
 def list_security_questions(session: SessionDep) -> list[SecurityQuestionOut]:
-    """What reports of any portfolio say about securities that others hold too and that isn't what
-    tik has: the open questions, then the answers that can be changed back, the newest first."""
+    """What reports of any portfolio say about securities that isn't what tik has and that an admin
+    decides (others hold them too, or nothing states the stored currency any more): the open
+    questions, then the answers that can be changed back, the newest first."""
     found = [*claims.open_claims(session), *claims.answered(session)]
     return [_question(session, c) for c in found]
 

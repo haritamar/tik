@@ -177,7 +177,7 @@
           "admin"
         ],
         "summary": "List Security Questions",
-        "description": "What reports of any portfolio say about securities that others hold too and that isn't what\ntik has: the open questions, then the answers that can be changed back, the newest first.",
+        "description": "What reports of any portfolio say about securities that isn't what tik has and that an admin\ndecides (others hold them too, or nothing states the stored currency any more): the open\nquestions, then the answers that can be changed back, the newest first.",
         "operationId": "listSecurityQuestions",
         "responses": {
           "200": {
