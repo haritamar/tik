@@ -724,30 +724,41 @@ def _ledger_step(leg: dict[str, str]) -> tuple[datetime, Step]:
     return ts, Step(ts.astimezone(LOCAL_TZ).date(), delta, Decimal(leg["balance"]))
 
 
-def ledger_balances(
+def ledger_days(
     session: Session, transactions: list[Transaction]
-) -> tuple[dict[int, Decimal], dict[str, Decimal]]:
-    """What Kraken's ledger itself says is held after the given rows: each asset's last balance
-    in each wallet, added up (coins by security, and cash). An asset under two names in one wallet
-    counts once, by the later one. No chain is checked (`_kraken` does)."""
-    last: dict[tuple[str, str], tuple[datetime, Decimal]] = {}
+) -> list[tuple[date, dict[int, Decimal], dict[str, Decimal]]]:
+    """What Kraken's ledger itself says is held at the end of each day with a row, in order: each
+    asset's last balance in each wallet, added up (coins by security, and cash). An asset under two
+    names in one wallet counts once, by the later one. No chain is checked (`_kraken` does)."""
+    rows: dict[date, list[Transaction]] = defaultdict(list)
     for t in transactions:
-        for _, leg in _kraken_legs(t):
-            if leg.get("asset") == FEE_ASSET or not leg.get("balance"):
+        rows[t.value_date].append(t)
+    last: dict[tuple[str, str], tuple[datetime, Decimal]] = {}
+    securities: dict[str, int | None] = {}
+    out = []
+    for day in sorted(rows):
+        for t in rows[day]:
+            for _, leg in _kraken_legs(t):
+                if leg.get("asset") == FEE_ASSET or not leg.get("balance"):
+                    continue
+                asset = CASH_ASSETS.get(leg["asset"]) or _asset(leg["asset"])
+                ts, step = _ledger_step(leg)
+                key = (asset, leg.get("wallet", ""))
+                if key not in last or ts >= last[key][0]:
+                    last[key] = (ts, step.balance)
+        coins: dict[int, Decimal] = defaultdict(Decimal)
+        cash: dict[str, Decimal] = defaultdict(Decimal)
+        for (asset, _), (_, balance) in last.items():
+            if asset in CASH_ASSETS.values():
+                cash[asset] += balance
                 continue
-            asset = CASH_ASSETS.get(leg["asset"]) or _asset(leg["asset"])
-            ts, step = _ledger_step(leg)
-            key = (asset, leg.get("wallet", ""))
-            if key not in last or ts >= last[key][0]:
-                last[key] = (ts, step.balance)
-    coins: dict[int, Decimal] = defaultdict(Decimal)
-    cash: dict[str, Decimal] = defaultdict(Decimal)
-    for (asset, _), (_, balance) in last.items():
-        if asset in CASH_ASSETS.values():
-            cash[asset] += balance
-        elif (security := _crypto_security(session, asset)) is not None:
-            coins[security] += balance
-    return {s: q for s, q in coins.items() if q}, {c: a for c, a in cash.items() if a}
+            if asset not in securities:
+                securities[asset] = _crypto_security(session, asset)
+            if (security := securities[asset]) is not None:
+                coins[security] += balance
+        out.append((day, {s: q for s, q in coins.items() if q},
+                    {c: a for c, a in cash.items() if a}))  # fmt: skip
+    return out
 
 
 def _kraken(

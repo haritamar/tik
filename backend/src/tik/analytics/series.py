@@ -15,6 +15,7 @@ from tik.analytics.flows import (
     DAY,
     ZERO,
     AccountData,
+    Flow,
     Transit,
     View,
     begins,
@@ -25,7 +26,7 @@ from tik.analytics.flows import (
     transits,
 )
 from tik.analytics.known import has_begun, since
-from tik.analytics.market import Market
+from tik.analytics.market import Market, MarketError
 from tik.db.models import Transaction
 from tik.reconcile.unreported import is_estimate
 
@@ -154,7 +155,8 @@ def _security_series(
     currency: str,
     security_id: int,
 ) -> list[Point]:
-    """One security's value and contributions across the accounts."""
+    """One security's value and contributions across the accounts. An account known only to a day
+    before it joins has no flows: what it held then joins as contributions, so it isn't a gain."""
     joined = begins(loaded, start)
     if not joined or min(joined.values()) > end:
         return []
@@ -163,8 +165,19 @@ def _security_series(
         for f in scope_flows(loaded, market, start, end, currency, View.NET, security_id)
         if f.kind != "closing"
     ]
+    days = series_dates(min(joined.values()), end, freq)
+    for d in loaded:
+        first = joined[d.account.id]
+        if d.last_day(end) < first <= end:
+            held = d.position(d.last_day(end))
+            try:
+                brought = position_value(market, held, first - DAY, currency, security_id)
+            except MarketError:  # no rate yet: at its first point in the chart
+                point = next(day for day in days if day >= first)
+                brought = position_value(market, held, point, currency, security_id)
+            flows.append(Flow(first, -brought, "opening", d.account.id))
     out = []
-    for day in series_dates(min(joined.values()), end, freq):
+    for day in days:
         value = scope_value(loaded, market, day, currency, joined, security_id, transit=[])
         contributions = -sum((f.amount for f in flows if f.day <= day), ZERO)
         out.append(Point(day, value, contributions))

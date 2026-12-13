@@ -23,6 +23,7 @@ from tik.analytics.flows import (
     position_value,
 )
 from tik.analytics.fund_metadata import FundFacts
+from tik.analytics.known import ended_on
 from tik.analytics.market import Market, MarketError
 from tik.analytics.series import Freq, month_end, series_dates
 from tik.db.enums import ImportStatus, Institution
@@ -362,12 +363,13 @@ def left_out_entry(session: Session, d: AccountData, end: date) -> LeftOut | Non
     return d.account.id, None if opening is None else opening.start, d.last_day(end)
 
 
-def unknown_after(d: AccountData, end: date) -> LeftOut | None:
+def unknown_after(session: Session, d: AccountData, end: date) -> LeftOut | None:
     """An account whose data is known only to a day before `end` (it counts in the total at an
-    outdated value), as what `left_out_by` needs: its costs after that day are missing."""
+    outdated value), as what `left_out_by` needs: its costs after that day are missing, up to its
+    last row when everything has left it since (it has ended then)."""
     if d.known_to is None or d.known_to >= end:
         return None
-    return d.account.id, d.known_to + timedelta(days=1), None
+    return d.account.id, d.known_to + timedelta(days=1), ended_on(session, d, end)
 
 
 def left_out_by(left: list[LeftOut], start: date, end: date) -> frozenset[int]:

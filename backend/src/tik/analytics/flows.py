@@ -146,7 +146,7 @@ class AccountData:
     history: bool = True
     # The holdings reports left out because they don't fit the rest of its data.
     ignored: frozenset[date] = frozenset()
-    # What its newest report says a security is worth (shekels), for one without a price.
+    # What the report it counts at says a security is worth (shekels), for one without a price.
     stated_values: dict[int, Decimal] = field(default_factory=dict)
     # Its estimated history before T, from its statements (analytics/early.py `with_early`);
     # `transactions` then begins with its trades, and has no other row before T. And why older

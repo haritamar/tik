@@ -92,6 +92,8 @@ class PortfolioReport:
     total: Line | None = None
     group_totals: list[Line] = field(default_factory=list)  # when accounts span both groups
     problems: list[Note] = field(default_factory=list)
+    # Those of the problems that are a move of a counted account, without a value.
+    uncounted: list[Note] = field(default_factory=list)
     # The accounts that can't be counted in the total (not those that start after the end).
     left_out: list[int] = field(default_factory=list)
     # The accounts in the total, as far as each is known (analytics/known.py).
@@ -321,7 +323,9 @@ def portfolio_report(
         line.notes.extend(history_notes(found))
         if found.estimated_note is not None:  # its figures still show, said more strongly
             line.notes.append(found.estimated_note)
-        report.problems += since(found, market, end, currency).unpriced
+        unpriced = since(found, market, end, currency).unpriced
+        report.problems += unpriced
+        report.uncounted += unpriced
         report.lines.append(line)
         complete.append(found)
 
@@ -426,7 +430,8 @@ def format_report(report: PortfolioReport) -> list[str]:
         out.extend(f"  warning: {w}" for w in line.warnings)
         out.extend(f"  note: {n}" for n in line.notes)
     for problem in report.problems:
-        out.append(f"skipped {problem}")
+        counted = problem in report.uncounted  # the account is in the total, one of its moves isn't
+        out.append(f"{'a move that is not counted:' if counted else 'skipped'} {problem}")
     out.extend(_last_known_line(v) for v in report.last_known)
     other = {
         a
@@ -555,7 +560,7 @@ def costs_lines(
     ]
     names = {a.id: a.display_name for a in others or []}
     for d in loaded:  # known only to an earlier day: its costs since are missing
-        if (entry := unknown_after(d, end)) is not None:
+        if (entry := unknown_after(market.session, d, end)) is not None:
             left.append(entry)
             names[d.account.id] = d.account.display_name
     for d in loaded:
