@@ -57,7 +57,7 @@ The user uploads several files at once. Each file goes through these steps, and 
 - **Kraken CRYPTO\_BUY price** (cost ÷ quantity) is derived and informational, so it is rounded to 12 places. Cost and quantity are stored exactly.
 - **Tests on real reports** are kept outside the public repository. A pytest report hook beside them replaces any unexpected exception with its type only, because messages can contain values from the real files.
 
-**What a report says about a security** (its ISIN, symbol, currency or TASE number) fills what is missing, or merges two securities, only while no other portfolio holds them. Otherwise the file is saved with what is stored and an admin is asked (old#335; docs/plan/13-storage-backup-and-hosting-readiness.md, "Reports and shared securities").
+**What a report says about a security** (its ISIN, symbol, currency, TASE number, or that it is a bond) fills what is missing, or merges two securities, only while no other portfolio holds them. Otherwise the file is saved with what is stored and an admin is asked (old#335; docs/plan/13-storage-backup-and-hosting-readiness.md, "Reports and shared securities").
 
 **Row fingerprint:**
 
