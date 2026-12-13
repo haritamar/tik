@@ -17,8 +17,12 @@ TIK_BACKUP_DB_URL, TIK_BACKUP_BUCKET   the nightly dump job (`tik backup`): the 
 TIK_DB_READ_ONLY  "1" opens the database read-only (on Postgres, every transaction is read-only in
                 the server): `python -m tik.hosted_read` (old#581). Default: off.
 TIK_AUTO_REFRESH  "0" turns off the market data refresh at app start. Default: on.
+TIK_MODE        "local" (default: the app on one's own computer) or "server" (an app other people
+                can reach; the image sets it). Server mode refuses to start unless TIK_AUTH is
+                "google" and TIK_PUBLIC_URL is https. In local mode `tik serve` refuses to listen
+                on an address other computers can reach (TIK_ALLOW_NETWORK). Unset on Cloud Run
+                (K_SERVICE set), it is "server", so an older deployment keeps these checks.
 TIK_AUTH        "local" (default: the built-in user, no sign-in) or "google" (sign-in required).
-                Cloud Run (K_SERVICE set) refuses to start unless it is "google".
 Google sign-in (TIK_AUTH=google; all of these are required):
 TIK_OAUTH_CLIENT_ID, TIK_OAUTH_CLIENT_SECRET   the Google OAuth web client.
 TIK_SESSION_KEY    32+ random bytes, base64url: signs the session cookie.
@@ -35,6 +39,9 @@ TIK_ALLOWED_HOSTS  comma-separated host names (no port, no `*`) the app answers 
                    127.0.0.1, localhost and [::1], e.g. a name for the machine on a home network.
                    Any other `Host` is refused (a site that points its own name at 127.0.0.1
                    can't read the data). Default: none.
+TIK_ALLOW_NETWORK  "1" lets `tik serve` listen on an address other computers can reach (--host).
+                   With no sign-in, anyone who reaches it can read and change everything.
+                   Default: off, and `tik serve` refuses such an address.
 
 Relative paths in these variables resolve against the current directory, like any CLI path.
 """
@@ -42,6 +49,7 @@ Relative paths in these variables resolve against the current directory, like an
 from __future__ import annotations
 
 import base64
+import ipaddress
 import os
 import re
 from collections.abc import Mapping
@@ -144,6 +152,50 @@ def get_hosting_note(auth: AuthConfig, env: Mapping[str, str] | None = None) -> 
     return HostingNote(note("TIK_HOSTING_NOTE_EN"), note("TIK_HOSTING_NOTE_HE"))
 
 
+_ON = {"1", "true", "yes", "on"}
+
+
+def is_server(env: Mapping[str, str] | None = None) -> bool:
+    """Whether the app runs on a server other people can reach (TIK_MODE=server). Cloud Run's own
+    K_SERVICE counts only while TIK_MODE is unset: a deployment from before the setting keeps its
+    checks. The one place that looks at it."""
+    env = os.environ if env is None else env
+    mode = (env.get("TIK_MODE") or "").strip().lower()
+    if not mode:
+        return bool(env.get("K_SERVICE"))
+    if mode not in {"local", "server"}:
+        raise ConfigError(f"TIK_MODE must be 'local' or 'server', not {mode!r}")
+    return mode == "server"
+
+
+def is_loopback(host: str) -> bool:
+    """Whether only this computer can reach an app listening on `host`. An empty host is every
+    address; any name but `localhost` may be anywhere, so it isn't loopback."""
+    name = host.strip().strip("[]").lower()
+    if name == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
+
+
+def check_listen_address(host: str, env: Mapping[str, str] | None = None) -> None:
+    """A ConfigError when the local mode would listen where other computers can reach it, unless
+    TIK_ALLOW_NETWORK says so. In server mode the start-up checks (`get_auth_config`) stand in."""
+    env = os.environ if env is None else env
+    if is_server(env) or is_loopback(host):
+        return
+    if (env.get("TIK_ALLOW_NETWORK") or "").strip().lower() in _ON:
+        return
+    raise ConfigError(
+        f"refusing to listen on {host or 'every address'}: other computers could reach the app, "
+        "and the local mode has no sign-in. On a server set TIK_MODE=server (it needs "
+        "TIK_AUTH=google); on a network where everyone may read and change the data, set "
+        "TIK_ALLOW_NETWORK=1"
+    )
+
+
 def _key_length(key: str) -> int:
     """The key's size in bytes: decoded when it is base64url, else as written."""
     if re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", key):
@@ -156,18 +208,19 @@ def _key_length(key: str) -> int:
 
 def get_auth_config(env: Mapping[str, str] | None = None, *, strict: bool = True) -> AuthConfig:
     """The auth settings from the environment, or a ConfigError that stops the app starting: the
-    local user can never be on in Cloud Run, and Google mode needs all of its settings. The app
+    local user can never be on in server mode, and Google mode needs all of its settings. The app
     checks strictly at start; the CLI (a one-off job needs no OAuth settings) reads them as they
     are."""
     env = os.environ if env is None else env
+    server = is_server(env)
     mode = (env.get("TIK_AUTH") or "local").strip().lower()
     if mode not in {"local", "google"}:
         raise ConfigError(f"TIK_AUTH must be 'local' or 'google', not {mode!r}")
     if mode == "local":
-        if strict and env.get("K_SERVICE"):
+        if strict and server:
             raise ConfigError(
-                "running on Cloud Run without TIK_AUTH=google: the local user has no sign-in "
-                "and can't be enabled on a hosted service"
+                "running on a server (TIK_MODE=server, or Cloud Run) needs TIK_AUTH=google: the "
+                "local user has no sign-in and can't be enabled there"
             )
         return AuthConfig()
     config = AuthConfig(
@@ -191,8 +244,8 @@ def get_auth_config(env: Mapping[str, str] | None = None, *, strict: bool = True
             raise ConfigError(f"TIK_AUTH=google needs {', '.join(missing)}")
         if _key_length(config.session_key) < MIN_KEY_BYTES:
             raise ConfigError(f"TIK_SESSION_KEY must be at least {MIN_KEY_BYTES} bytes")
-        if env.get("K_SERVICE") and not config.public_url.startswith("https://"):
-            raise ConfigError("TIK_PUBLIC_URL must be https on Cloud Run")
+        if server and not config.public_url.startswith("https://"):
+            raise ConfigError("TIK_PUBLIC_URL must be https on a server (TIK_MODE=server)")
     return config
 
 

@@ -61,11 +61,13 @@ def test_serve_runs_uvicorn(tmp_path: Path) -> None:
 )
 def test_serve_opens_an_address_the_app_answers_to(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     host: str,
     opened: str | None,
     hint: bool,
 ) -> None:
+    monkeypatch.setenv("TIK_ALLOW_NETWORK", "1")
     with patch("tik.cli.uvicorn.run"), patch("tik.cli.webbrowser.open") as browser:
         assert main(["serve", "--dist", str(tmp_path), "--port", "9001", "--host", host]) == 0
     out = capsys.readouterr().out
@@ -80,12 +82,64 @@ def test_serve_opens_a_listed_host(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("TIK_ALLOWED_HOSTS", "mybox.lan")
+    monkeypatch.setenv("TIK_ALLOW_NETWORK", "1")
     with patch("tik.cli.uvicorn.run"), patch("tik.cli.webbrowser.open") as browser:
         assert (
             main(["serve", "--dist", str(tmp_path), "--port", "9001", "--host", "MyBox.lan"]) == 0
         )
     browser.assert_called_once_with("http://mybox.lan:9001/")
     assert "TIK_ALLOWED_HOSTS" not in capsys.readouterr().out
+
+
+NETWORK_HOSTS = ["0.0.0.0", "", "::", "[::]", "192.168.1.5", "fe80::1", "mybox.lan", "127.1"]
+
+
+@pytest.mark.parametrize("host", NETWORK_HOSTS)
+@pytest.mark.parametrize("allow", [None, "", "0", "maybe"])
+def test_the_local_mode_refuses_to_listen_on_a_network(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    host: str,
+    allow: str | None,
+) -> None:
+    monkeypatch.setenv("TIK_ALLOWED_HOSTS", "mybox.lan")  # a name to answer to, not a permission
+    if allow is not None:
+        monkeypatch.setenv("TIK_ALLOW_NETWORK", allow)
+    with patch("tik.cli.uvicorn.run") as run, patch("tik.cli.webbrowser.open") as browser:
+        assert main(["serve", "--dist", str(tmp_path), "--host", host]) == 1
+    run.assert_not_called()
+    browser.assert_not_called()
+    out = capsys.readouterr().out
+    assert "refusing to listen" in out and "TIK_ALLOW_NETWORK=1" in out
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "LocalHost", "::1", "[::1]"])
+def test_the_local_mode_listens_on_loopback(tmp_path: Path, host: str) -> None:
+    with patch("tik.cli.uvicorn.run") as run:
+        assert main(["serve", "--dist", str(tmp_path), "--no-open", "--host", host]) == 0
+    run.assert_called_once()
+
+
+def test_sign_in_alone_does_not_make_it_a_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Google sign-in in the local mode doesn't check for https: not on a network either."""
+    for name, value in {
+        "TIK_AUTH": "google",
+        "TIK_OAUTH_CLIENT_ID": "id",
+        "TIK_OAUTH_CLIENT_SECRET": "secret",
+        "TIK_SESSION_KEY": "k" * 43,
+        "TIK_PUBLIC_URL": "https://tik.example",
+    }.items():
+        monkeypatch.setenv(name, value)
+    serve = ["serve", "--dist", str(tmp_path), "--no-open", "--host", "0.0.0.0"]
+    with patch("tik.cli.uvicorn.run") as run:
+        assert main(serve) == 1
+        run.assert_not_called()
+        monkeypatch.setenv("TIK_MODE", "server")
+        assert main(serve) == 0
+        run.assert_called_once()
 
 
 def test_the_cli_acts_as_the_local_user(capsys: pytest.CaptureFixture[str]) -> None:
@@ -157,13 +211,31 @@ def test_serve_fails_when_a_worker_failed_to_start(
     assert "couldn't start" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("workers", ["1", "2"])
+def test_a_server_without_sign_in_never_listens_and_says_why(
+    tmp_path: Path,
+    hosted_workers: type[FakeSupervisor],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    workers: str,
+) -> None:
+    monkeypatch.setenv("TIK_WORKERS", workers)
+    monkeypatch.setenv("TIK_MODE", "server")
+    monkeypatch.setenv("TIK_ALLOW_NETWORK", "1")  # doesn't weaken server mode
+    with patch("tik.cli.uvicorn.run") as run:
+        assert main(["serve", "--dist", str(tmp_path), "--no-open", "--host", "0.0.0.0"]) == 1
+    run.assert_not_called()
+    assert not hosted_workers.made
+    assert "TIK_AUTH=google" in capsys.readouterr().out
+
+
 def test_serve_fails_with_uvicorns_own_supervisor(tmp_path: Path) -> None:
     """The same with nothing of uvicorn's replaced: `tik serve` reads parts of its supervisor that
     aren't a documented API, so an update that changed them must fail here, not at a hosted start.
     In a process of its own: the supervisor takes over the signal handlers."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("TIK_")}
-    # Hosted, but with no sign-in settings: the app refuses to be made in each worker.
-    env |= {"TIK_TASK_JOB": "tik-task", "TIK_AUTH": "google", "TIK_DATA_DIR": str(tmp_path)}
+    # A setting only the app itself checks is wrong: it refuses to be made in each worker.
+    env |= {"TIK_TASK_JOB": "tik-task", "TIK_ALLOWED_HOSTS": "*", "TIK_DATA_DIR": str(tmp_path)}
     run = "import sys; from tik.cli import main; sys.exit(main(sys.argv[1:]))"
     serve = ["serve", "--dist", str(tmp_path), "--no-open", "--workers", "2", "--port", "0"]
     with subprocess.Popen(

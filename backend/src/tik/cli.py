@@ -19,7 +19,14 @@ from uvicorn.config import STARTUP_FAILURE
 from uvicorn.supervisors import Multiprocess
 
 from tik.api.main import create_app
-from tik.config import REPO_ROOT, get_settings, task_job
+from tik.config import (
+    REPO_ROOT,
+    ConfigError,
+    check_listen_address,
+    get_auth_config,
+    get_settings,
+    task_job,
+)
 from tik.db.enums import PortfolioGroup, ReportCadence, Role, TransferOutcome
 from tik.db.migrate import migrate
 
@@ -1287,7 +1294,7 @@ def _serve_address(host: str) -> tuple[str | None, str | None]:
     app answers only loopback names and the ones in TIK_ALLOWED_HOSTS (old#633): a wildcard bind
     is opened on loopback (`::` may listen on IPv6 only, so on [::1]), and a bind to another
     address is not opened, with a hint."""
-    from tik.config import get_allowed_hosts, get_auth_config
+    from tik.config import get_allowed_hosts
 
     name = host.strip().strip("[]").lower()
     if name in {"0.0.0.0", ""}:
@@ -1316,6 +1323,12 @@ def cmd_serve(args: argparse.Namespace) -> int:
         return 1
     if args.workers > 1 and task_job() is None:
         print("more than one worker only hosted, where jobs run apart from the app (TIK_TASK_JOB)")
+        return 1
+    try:  # the app checks its settings too, but its log shows an error by type only
+        get_auth_config()
+        check_listen_address(args.host)
+    except ConfigError as e:
+        print(e)
         return 1
     shown, hint = _serve_address(args.host)
     if hint:
@@ -1581,7 +1594,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--host",
         default="127.0.0.1",
         help="the address to listen on; the app answers only 127.0.0.1, localhost and [::1], "
-        "plus the host names listed in TIK_ALLOWED_HOSTS",
+        "plus the host names listed in TIK_ALLOWED_HOSTS. An address other computers can reach "
+        "is refused unless TIK_MODE=server, or TIK_ALLOW_NETWORK=1 (there is no sign-in locally)",
     )
     p_serve.add_argument("--port", type=int, default=8000)
     p_serve.add_argument("--dist", default=str(DEFAULT_DIST))

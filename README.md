@@ -165,4 +165,5 @@ It is licensed under the [Apache License 2.0](LICENSE); bundled third-party mate
   and [pre-commit](https://pre-commit.com/); `just setup` installs everything).
 - Tests use only invented reports (`backend/tests/synthetic/`); never commit real reports.
 - Running tik on a server is not documented yet. The local mode, which `tik serve` runs, has no
-  sign-in: it must not be exposed to a network.
+  sign-in: it must not be exposed to a network, and it refuses to listen on one unless told to
+  (`TIK_ALLOW_NETWORK`, in `backend/src/tik/config.py`).
