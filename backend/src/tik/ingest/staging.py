@@ -12,7 +12,7 @@ import contextlib
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -479,12 +479,19 @@ class ImportService:
         self._settles: dict[str, str] = {}
         # (ISIN, symbol, currency) -> whether reports by that ISIN stay on its security, likewise
         self._staying: dict[tuple[str, str, str | None], bool] = {}
-        # A report's reference -> the listing of its own it stays on (`_listing_kept`), likewise
+        # A report's reference -> the listing of its own it stays on (`_listing_kept`), also under
+        # a new symbol (`_renamed`, its keys start with "renamed"), likewise
         self._kept_on: dict[tuple[str | None, ...], Security | None] = {}
         self._importing: int | None = None  # the import of that preview
         # ISIN -> the currencies that preview's file names it in, without a TASE number
         self._named_in: dict[str, set[str | None]] = {}
         self._holding: list[SecurityRef] = []  # what its holdings name
+        self._named: list[SecurityRef] = []  # what its file says about securities
+        # What the portfolio's imports had rows of when that import was decided on, and those of
+        # these securities (and of a rebuild's) that have neither a TASE number nor an ISIN.
+        self._rows: dict[int, set[claims.RowOn]] | None = None
+        self._bare: list[Security] = []
+        self._with_rows: list[Import] = []  # those imports, the newest first
         # The committed files `_had_rows` read. Never cleared: files don't change.
         self._by_isin: dict[int, ParseResult | None] = {}
 
@@ -1809,6 +1816,7 @@ class ImportService:
         held, backed, kept_on = dict(self._held), dict(self._backed), dict(self._kept_on)
         holders = {k: set(v) for k, v in (self.holders or {}).items()}
         were_on = {k: set(v) for k, v in (self.were_on or {}).items()}
+        rows_now = {k: set(v) for k, v in self._rows.items()} if self._rows is not None else None
         twice = None
         trial = self.session.begin_nested()
         try:  # as `_commit` does
@@ -1829,6 +1837,7 @@ class ImportService:
             trial.rollback()
             self.session.expire_all()  # also what the trial's bulk updates changed
             self._held, self._backed, self._kept_on = held, backed, kept_on
+            self._rows = rows_now
             if self.holders is not None:  # a rebuild's portfolios share it
                 self.holders.clear()
                 self.holders.update(holders)
@@ -2239,6 +2248,8 @@ class ImportService:
         self._staying.clear()
         self._kept_on.clear()
         self._importing = None
+        self._named = []
+        self._rows = None
         self._restate_next(imp)
         if nested:
             return preview
@@ -2545,7 +2556,8 @@ class ImportService:
         else by symbol among those with neither (crypto), so a stock's ticker never takes a
         coin's place. Another listing of an ISIN another security holds (IBKR's dollar shares
         of a company stored in shekels by its TASE number) is its own security, without the
-        ISIN, found again by its symbol and price unit, unless the portfolio's reports in that
+        ISIN, found again by its symbol and price unit (or under a new symbol that the portfolio's
+        reports there gave since, `_renamed`), unless the portfolio's reports in that
         currency are on the one with the ISIN already (`_stays`). One stored by its ISIN that
         others hold doesn't get its TASE number from this report: the number is its own security
         meanwhile, so all the portfolio's rows with that number stay together, and an admin is
@@ -2569,7 +2581,9 @@ class ImportService:
             elif found is not None and ref.key.isdigit() and not self._may_change(found):
                 found = None
         if found is None and not ref.key.isdigit() and (other_listing or not ref.isin):
-            found = self._by_symbol(ref, other_listing)
+            if other_listing:
+                found = self._renamed(ref)
+            found = found or self._by_symbol(ref, other_listing)
         return found
 
     def _others_held(self, found: Security, ref: SecurityRef) -> list[SecurityRef]:
@@ -2619,7 +2633,9 @@ class ImportService:
         own = self._listing_before(found, ref)
         if own is None:
             return self._listing_kept(found, ref)
-        return None if self._stays(found, ref) else own
+        if self._stays(found, ref):
+            return None
+        return self._renamed(ref) or own  # (`own` may be somebody else's with the new symbol)
 
     def _listing_before(self, found: Security, ref: SecurityRef) -> Security | None:
         joined = claims.joined_by_currency(self.session, found, ref.price_unit, ref.currency)
@@ -2644,11 +2660,185 @@ class ImportService:
         key = (ref.isin, ref.symbol or ref.key, ref.currency, ref.price_unit)
         if key not in self._kept_on:
             own = self._by_symbol(ref, True)
-            kept = own is not None and self._is_on_own(
-                own, found, ref, deciding=deciding, apart=apart
-            )
-            self._kept_on[key] = own if kept else None
+            if (
+                self._was_renamed(ref)
+                or own is None
+                or not self._is_on_own(own, found, ref, deciding=deciding, apart=apart)
+            ):
+                own = self._renamed(ref)
+            self._kept_on[key] = own
         return self._kept_on[key]
+
+    def _renamed(self, ref: SecurityRef) -> Security | None:
+        """The listing of its own that the portfolio's reports by this ISIN, in this currency, are
+        on under another symbol (#198): a listing has no ISIN, so it isn't found by the new one.
+        A rebuild leaves an import where it was, whatever later files say; one whose rows were all
+        replaced is decided on as it first was, from what was saved before it."""
+        if not ref.isin or ref.currency is None or ref.key.isdigit():
+            return None
+        key = ("renamed", ref.isin, ref.symbol or ref.key, ref.currency, ref.price_unit)
+        if key not in self._kept_on:
+            found = self.session.scalar(select(Security).where(Security.isin == ref.isin))
+            on = None
+            if found is not None:
+                on = self._was_renamed(ref)
+                if on is None and not self._was_on(found, ref):
+                    on = self._other_symbol(found, ref)
+            self._kept_on[key] = on
+        return self._kept_on[key]
+
+    def _was_renamed(self, ref: SecurityRef) -> Security | None:
+        """During a rebuild: the listing that the import being read had these rows on before it,
+        under a symbol that isn't the listing's."""
+        rows = (self.were_on or {}).get(self._importing or 0)
+        if not rows or ref not in self._named:
+            return None
+        result = self._read_before(self.session.get_one(Import, self._importing))
+        return None if result is None else self._renamed_in(result, rows, ref)
+
+    def _was_on(self, found: Security, ref: SecurityRef) -> bool:
+        """During a rebuild: whether that import had these rows on the one with the ISIN."""
+        rows = (self.were_on or {}).get(self._importing or 0)
+        if not rows or ref not in self._named:
+            return False
+        return self._had_rows(self.session.get_one(Import, self._importing), rows, found, ref)
+
+    def _other_symbol(self, found: Security, ref: SecurityRef) -> Security | None:
+        """Two listings of one ISIN in one currency are told apart only by their symbols, so a new
+        symbol is taken for a renamed one only when nothing says that there are two: the
+        portfolio has one such listing and no such rows on the security with the ISIN (`found`),
+        and this file doesn't name the listing too. Where `found` has another currency, a new
+        symbol is another listing, as ever; once reports with the new symbol are on the listing,
+        though, the next ones are too."""
+        symbol = ref.symbol or ref.key
+        all_rows = self._rows_now()
+        listings = self._listings(ref, {s for rows in all_rows.values() for s, _ in rows})
+        names: dict[int, set[str]] = {}  # each listing of this ISIN -> its symbols
+        for own in listings:
+            for imp, result in self._files_with(own, all_rows, ref):
+                if result is None:
+                    return None  # whose rows these are isn't known
+                rows = all_rows[imp.id]
+                if self._named_own(imp, rows, own, ref, any(s == found.id for s, _ in rows)):
+                    renamed = self._renamed_in(result, rows, ref) is own
+                    said = self._symbols(self._refs(result), ref) if renamed else {own.symbol or ""}
+                    names.setdefault(own.id, set()).update(said)
+                    if own.symbol == symbol:  # found by it, not renamed: no need for the rest
+                        return None
+        if not names:
+            return None
+        on_found = False
+        for imp, result in self._files_with(found, all_rows, ref):
+            if result is None:
+                return None
+            rows = all_rows[imp.id]
+            if self._had_rows(imp, rows, found, ref):
+                on_found = True
+                if symbol in self._symbols(self._refs(result), ref):
+                    return None
+        fits = [s for s in listings if symbol in names.get(s.id, ())]
+        if not fits and not on_found and same_prices(found, ref.price_unit, ref.currency):
+            fits = [s for s in listings if s.id in names]
+        if len(fits) != 1:
+            return None
+        [own] = fits
+        here = self._symbols(self._named, ref)
+        if symbol in here and (len(here) > 1 or any(self._gives(r, own) for r in self._named)):
+            return None
+        return own
+
+    def _files_with(
+        self, security: Security, rows: dict[int, set[claims.RowOn]], ref: SecurityRef
+    ) -> Iterator[tuple[Import, ParseResult | None]]:
+        """The imports with rows of the security and what their files say, the newest first. An
+        account's reports name a security one way (and manual history another): once one has it
+        without the ISIN, the older ones aren't read."""
+        otherwise: set[tuple[object, ...]] = set()
+        for imp in self._with_rows:
+            on = any(s == security.id for s, _ in rows[imp.id])
+            manual = (imp.parser_version or "").startswith(MANUAL_PREFIX)
+            source = (imp.account_id, imp.institution, manual)
+            if not on or not imp.raw_path or source in otherwise:
+                continue  # (what tik derives itself names nothing)
+            result = self._read_before(imp)
+            if result is not None:
+                said = [r for r in self._refs(result) if not r.key.isdigit()]
+                by_symbol = [r for r in said if (r.symbol or r.key) == security.symbol]
+                if security.isin is None and by_symbol:  # (else a new symbol may be its)
+                    said = by_symbol
+                if not any(r.isin == ref.isin for r in said):
+                    otherwise.add(source)
+                    continue
+            yield imp, result
+
+    @staticmethod
+    def _symbols(refs: list[SecurityRef], ref: SecurityRef) -> set[str]:
+        """The symbols that these give the reference's ISIN in its currency."""
+        return {r.symbol or r.key for r in refs if _same_name(r, ref)}
+
+    def _gives(self, ref: SecurityRef, own: Security) -> bool:
+        """Whether a reference has the listing's symbol, and means it."""
+        return (ref.symbol or ref.key) == own.symbol and self._by_symbol(ref, True) is own
+
+    def _rows_now(self) -> dict[int, set[claims.RowOn]]:
+        """What the portfolio's imports have rows of, as the import being read found it."""
+        if self._rows is None:
+            self._rows = claims.rows_on(self.session, portfolio_id=self.portfolio_id)
+            self._with_rows = list(
+                self.session.scalars(
+                    select(Import).where(Import.id.in_(self._rows)).order_by(Import.id.desc())
+                )
+            )
+            ids = {s for rows in self._rows.values() for s, _ in rows}
+            ids |= {s for rows in (self.were_on or {}).values() for s, _ in rows}
+            self._bare = list(
+                self.session.scalars(
+                    select(Security)
+                    .where(
+                        Security.id.in_(ids),
+                        Security.tase_number.is_(None),
+                        Security.isin.is_(None),
+                        Security.price_unit != PriceUnit.CRYPTO,
+                    )
+                    .order_by(Security.id)
+                )
+            )
+        return self._rows
+
+    def _listings(self, ref: SecurityRef, ids: set[int]) -> list[Security]:
+        """Those of these securities that have neither a TASE number nor an ISIN and are priced
+        like this."""
+        self._rows_now()
+        return [
+            s
+            for s in self._bare
+            if s.id in ids
+            and s.tase_number is None
+            and s.isin is None  # (a merge in this import may have given it one)
+            and (s.currency, s.price_unit) == (ref.currency, ref.price_unit)
+        ]
+
+    def _renamed_in(
+        self, result: ParseResult, rows: set[claims.RowOn], ref: SecurityRef
+    ) -> Security | None:
+        """The listing on which a file with these rows has the reference's ISIN under a symbol
+        that isn't the listing's."""
+        on = {s for s, currency in rows if currency in (None, ref.currency)}
+        found = self.session.scalar(select(Security).where(Security.isin == ref.isin))
+        if found is not None and found.id in on:
+            # Those rows are this reference's, unless the file names that security otherwise too
+            # (not a listing of its own in another currency, which has its own rows).
+            ids = {s for s, _ in rows}
+            names = [
+                r
+                for r in self._refs(result)
+                if not _same_name(r, ref) and (r.isin == ref.isin or r.key == found.tase_number)
+            ]
+            if all((s := self._by_symbol(r, True)) is not None and s.id in ids for r in names):
+                return None
+        return next(
+            (own for own in self._listings(ref, on) if self._came_renamed(result, own, ref)), None
+        )
 
     def _is_on_own(
         self, own: Security, found: Security, ref: SecurityRef, *, deciding: bool, apart: bool
@@ -2692,7 +2882,8 @@ class ImportService:
     ) -> bool:
         """Whether some of these rows of an import are the listing's and its file names them by
         the ISIN too: one that names the symbol alone says nothing about the ISIN's security
-        (nor does a file that names both ways, when it has rows of that security too: `both`). A
+        (nor does a file that names both ways, when it has rows of that security too: `both`, or
+        of a listing that it names by a new symbol). A
         file that can't be read counts, so its portfolio's rows stay together."""
         traded, held = (own.id, ref.currency) in rows, (own.id, None) in rows
         if not (traded or held):
@@ -2702,10 +2893,47 @@ class ImportService:
             return True
         said = [t.security for t in result.transactions] if traded else []
         said += [h.security for h in result.holdings] if held else []
-        its_own = [r for r in said if r is not None and self._by_symbol(r, True) is own]
-        if both and any(r.isin is None for r in its_own):
+        its_own = [r for r in said if r is not None and self._gives(r, own)]
+        if not its_own:
+            return self._renamed_in(result, rows, ref) is own
+        if any(r.isin is None for r in its_own) and (
+            both or self._renamed_in(result, rows, ref) is not None
+        ):
             return False
         return any(_same_name(r, ref) for r in its_own)
+
+    def _came_renamed(self, result: ParseResult, own: Security, ref: SecurityRef) -> bool:
+        """Whether a file none of whose symbols is the listing's, but which has rows there, named
+        it by the reference's ISIN under a new symbol (`_renamed`): another file of the portfolio,
+        whose rows may all be replaced by now, names that ISIN with the listing's symbol. Not one
+        with rows on the security that has the ISIN instead: it may have the same symbol."""
+        refs = self._refs(result)
+        if len(self._symbols(refs, ref)) != 1 or any(self._gives(r, own) for r in refs):
+            return False
+        with_isin = self.session.scalar(select(Security.id).where(Security.isin == ref.isin))
+        saved = self.session.scalars(
+            select(Import)
+            .where(
+                Import.portfolio_id == self.portfolio_id,
+                Import.status.in_([ImportStatus.COMMITTED, ImportStatus.STAGED]),
+                Import.raw_path != "",
+            )
+            .order_by(Import.id)
+        ).all()
+        for imp in saved:
+            # (a rebuild makes those it reads again staged)
+            if imp.status is ImportStatus.STAGED and COMMITTED_SEQ not in (imp.summary_json or {}):
+                continue
+            rows = (self.were_on or {}).get(imp.id) or self._rows_now().get(imp.id)
+            ids = {s for s, currency in rows or () if currency in (None, ref.currency)}
+            if own.id not in ids and with_isin in ids:
+                continue
+            before = self._read_before(imp)
+            if before and any(
+                _same_name(r, ref) and self._gives(r, own) for r in self._refs(before)
+            ):
+                return True
+        return False
 
     def _names_so(self, imp: Import, ref: SecurityRef) -> bool:
         """Whether an import's file has the reference's ISIN, currency and symbol: rows under
@@ -2726,22 +2954,25 @@ class ImportService:
         return self._by_isin[imp.id]
 
     def _decide_staying(self, imp: Import, result: ParseResult) -> None:
-        """Settle `_stays` and `_listing_kept` for the whole import: its commit deletes what they
-        are read from."""
+        """Settle `_stays`, `_listing_kept` and `_renamed` for the whole import: its commit deletes
+        what they are read from."""
         self._staying.clear()
         self._kept_on.clear()
         self._importing = imp.id
+        self._named = self._refs(result)
+        self._rows = None
         self._named_in = {}
         self._holding = [h.security for h in result.holdings]
-        for ref in self._refs(result):
+        for ref in self._named:
             if ref.isin and not ref.key.isdigit():
                 self._named_in.setdefault(ref.isin, set()).add(ref.currency)
-        for ref in self._refs(result):
+        for ref in self._named:
             if ref.isin and not ref.key.isdigit():
                 found = self.session.scalar(select(Security).where(Security.isin == ref.isin))
                 if found is not None:
                     self._stays(found, ref)
                     self._listing_kept(found, ref, deciding=True)
+                    self._renamed(ref)
 
     def _stays(self, security: Security, ref: SecurityRef) -> bool:
         """Whether a report that names the security by its ISIN is about this one although
@@ -2781,7 +3012,7 @@ class ImportService:
             for imp in claims.imports_on(self.session, security.id, self.portfolio_id)
             if imp.id != self._importing
         ]
-        listing = self._by_symbol(ref, True)
+        listing = self._was_renamed(ref) or self._by_symbol(ref, True)
         if current and (listing is None or all(s != listing.id for s, _ in before)):
             # A rebuild reads a report again whose rows of this were replaced (it may have others
             # left): they go where those that replaced them were.
@@ -2818,6 +3049,8 @@ class ImportService:
     def _on_listing(self, ref: SecurityRef) -> bool:
         """Whether the portfolio has rows on a listing of its own that the reference fits, or had
         before a rebuild."""
+        if self._renamed(ref) is not None:
+            return True
         own = self._by_symbol(ref, True)
         if own is None:
             return False
@@ -2855,12 +3088,17 @@ class ImportService:
             t.security is not None and _same_name(t.security, ref) for t in result.transactions
         ):
             return True
+        if not held:
+            return False
         listings = [
             self._by_symbol(h.security, True)
             for h in result.holdings
             if _same_name(h.security, ref)
         ]
-        return held and any(own is None or (own.id, None) not in rows for own in listings)
+        if not any(own is None or (own.id, None) not in rows for own in listings):
+            return False
+        # Not when it is on a listing of its own, under a new symbol.
+        return self._renamed_in(result, {on for on in rows if on[1] is None}, ref) is None
 
     def _by_symbol(self, ref: SecurityRef, other_listing: bool) -> Security | None:
         """Among securities with neither a TASE number nor an ISIN: the same symbol and a
@@ -2941,7 +3179,7 @@ class ImportService:
                 self._backed[security.id] = self._backed.pop(old)
             if self.holders is not None:
                 self.holders.setdefault(security.id, set()).update(self.holders.pop(old, set()))
-            for on in (self.were_on or {}).values():
+            for on in [*(self.were_on or {}).values(), *(self._rows or {}).values()]:
                 moved_rows = {row for row in on if row[0] == old}
                 on -= moved_rows
                 on |= {(security.id, currency) for _, currency in moved_rows}

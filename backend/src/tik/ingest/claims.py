@@ -252,14 +252,20 @@ def asked_about(session: Session, security_id: int, currency: str) -> bool:
 RowOn = tuple[int, str | None]
 
 
-def rows_on(session: Session, import_id: int | None = None) -> dict[int, set[RowOn]]:
-    """What each import (or one) has rows of."""
+def rows_on(
+    session: Session, import_id: int | None = None, *, portfolio_id: int | None = None
+) -> dict[int, set[RowOn]]:
+    """What each import (or one, or a portfolio's) has rows of."""
     found: dict[int, set[RowOn]] = {}
     trades = select(Transaction.import_id, Transaction.security_id, Transaction.currency)
     holdings = select(HoldingsSnapshot.import_id, HoldingsSnapshot.security_id)
     if import_id is not None:
         trades = trades.where(Transaction.import_id == import_id)
         holdings = holdings.where(HoldingsSnapshot.import_id == import_id)
+    if portfolio_id is not None:
+        theirs = select(Import.id).where(Import.portfolio_id == portfolio_id)
+        trades = trades.where(Transaction.import_id.in_(theirs))
+        holdings = holdings.where(HoldingsSnapshot.import_id.in_(theirs))
     for imp, security_id, currency in session.execute(trades.distinct()):
         if security_id is not None:
             found.setdefault(imp, set()).add((security_id, currency))
