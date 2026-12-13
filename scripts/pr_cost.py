@@ -11,6 +11,12 @@ Usage:
   pr_cost.py --summary                         # every worktree (PR or task) found, by cost
   pr_cost.py ../tik-name                       # one worktree in detail
   pr_cost.py ../tik-name --pr 84 --title "Home chart zoom" --append   # add a line to the ledger
+  pr_cost.py ../tik-name --comment             # a comment for the PR (ship-pr, step 6)
+
+--comment prints only a PR comment (nothing, and exit 1, when no agent was found): a
+`<!-- tik-cost -->` marker, a line of machine-readable totals (`<!-- tik-cost-data {...} -->`, which
+scripts/dashboard.py reads) and the summary. The session that merges posts it on its PR, so the
+cost outlives the machine (or cloud container) that did the work.
 
 The ledger is an optional Markdown file with a line per PR: docs/COSTS.md where a checkout has one,
 or any file named with --ledger (created when missing).
@@ -267,6 +273,37 @@ def ledger_line(
     return f"| #{pr} | {today.isoformat()} | {title} | {agents} | {models} | {shown} |\n"
 
 
+COST_MARK = "<!-- tik-cost -->"
+
+
+def comment_body(found: list[Message], prices: dict[str, dict[str, float]]) -> str:
+    """The PR comment: the marker, the totals as JSON in an HTML comment (not shown on GitHub),
+    then the summary for people. Counts and model names only, like every other output here."""
+    per_model = totals(found, "model")
+    dollars, unpriced = cost(per_model, prices)
+    data = {
+        "cost": f"{dollars:.2f}" if len(unpriced) < len(per_model) else None,  # None: no price
+        "unpriced": bool(unpriced),
+        "agents": len(totals(found, "agent")),
+        "models": {m: {k: t[k] for k in KINDS} for m, t in sorted(per_model.items())},
+    }
+    shown = f"${dollars:,.2f}" + (" + unpriced models" if unpriced else "")
+    if data["cost"] is None:
+        shown = "no price for " + ", ".join(unpriced) if unpriced else "none"
+    lines = [
+        COST_MARK,
+        f"<!-- tik-cost-data {json.dumps(data, sort_keys=True)} -->",
+        f"**Claude token use:** {data['agents']} agents, {shown} (scripts/pr_cost.py; the lead's"
+        " own turns are not counted)",
+        "",
+        *(
+            f"- {m}: {fmt(t)} (in / out / cache read / cache write)"
+            for m, t in data["models"].items()
+        ),
+    ]
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def append(line: str, ledger: Path) -> None:
     if not ledger.exists():
         ledger.write_text(f"# Claude token use per PR\n\nSee scripts/pr_cost.py.\n\n{HEADER}")
@@ -287,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pr")
     parser.add_argument("--title", default="")
     parser.add_argument("--append", action="store_true", help="add a line to the ledger")
+    parser.add_argument("--comment", action="store_true", help="print only a comment for the PR")
     parser.add_argument(
         "--ledger", type=Path, help="the ledger file (default: docs/COSTS.md, where it exists)"
     )
@@ -301,9 +339,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.worktree is None:
         parser.error("name a worktree, or use --summary")
     found = collect(args.transcripts, args.worktree, checkout)
-    print(summary(found, prices))
     if not found:
         print("warning: no agent named this worktree's absolute path in its brief", file=sys.stderr)
+    if args.comment:
+        if not found:
+            return 1  # nothing to post: an empty record would hide an earlier one
+        print(comment_body(found, prices), end="")
+        return 0
+    print(summary(found, prices))
     if args.append:
         if not args.pr:
             parser.error("--append needs --pr")

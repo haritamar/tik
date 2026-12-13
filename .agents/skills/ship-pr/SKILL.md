@@ -85,6 +85,7 @@ decisions are fine).
    write access claim or release). If another live claim came first, the
    earliest one wins: comment "Released" under yours, leave the label alone (it is the
    winner's too), and pick another issue.
+4. Refresh the progress page ("Refresh the progress page" at the end).
 
 A claim is live for two days from the latest of: the `in-progress` label going on, a comment on
 the issue (the claim, or progress), the last commit on its pushed branch (the one the claim
@@ -117,7 +118,8 @@ Options are lettered `a`, `b`, `c`…; the recommendation starts with its letter
 `,`, `.`, `:` or `)` (otherwise Enter has no default and the maintainer picks). A question with
 no sensible options leaves the list out (the maintainer writes an answer). Then it adds
 `needs-maintainer`, removes `in-progress`, comments "Released: waiting on the question above",
-pushes any work in progress to its branch, and ends. Keep the markers on lines of their own and
+pushes any work in progress to its branch, refreshes the progress page if it can (end of this
+skill), and ends. Keep the markers on lines of their own and
 don't quote them on a line of their own elsewhere: that is how `just questions` finds them.
 The answer comes back as a comment marked `<!-- tik-answer -->` by someone with write access; the next worker on the issue
 reads it and records the decision in the plan. Privacy rules apply to the block like any issue
@@ -311,6 +313,19 @@ variables don't last from one command to the next), then `git fetch -q && git re
 - if resolving conflicts changed code (not only regenerated files), the reviewer re-reviews
   the resolution: `git range-diff <base>..<old head> origin/main..HEAD`, or the conflict hunks.
 
+Before queueing the merge, record this PR's Claude token use on it, from the worktree (its
+absolute path is what the agents were briefed with), so the cost outlives this machine or cloud
+container and the progress page can show it:
+
+```bash
+body=$(python3 scripts/pr_cost.py "$(pwd)" --comment) \
+  && gh api repos/{owner}/{repo}/issues/<number>/comments -f body="$body" --jq .html_url
+```
+
+It prints nothing and fails when no agent's brief named the worktree (then nothing is posted:
+an empty record would hide an earlier one). Post it once per PR, just before the merge; a later
+one replaces it on the page.
+
 Then queue the merge. `--auto` waits for `ci-ok` and merges; `--match-head-commit` makes sure
 what merges is the commit that was reviewed. Any later push drops the queued merge: queue it
 again after a push.
@@ -325,14 +340,39 @@ git push origin --delete <name>   # skip if GitHub already deleted it
 git pull --ff-only
 ```
 
-Record Claude token use in batches, not per merge: at the end of each phase (or batch of
-one-off tasks), and at least every two weeks because Claude Code deletes old transcripts, run
-`python3 scripts/pr_cost.py ../tik-<name> --pr <number> --title "<short title>" --append` for
-each PR merged since the last batch (the worktree may already be removed; the path is all it
-needs), and commit the ledger (where the checkout keeps one) in one Markdown-only PR (the ruleset refuses a direct push to `main`). `--summary` shows everything at any time.
-It counts the agents whose brief names the worktree's absolute path first (step 1), warns when
-it finds none, and leaves out the lead's own turns. Prices are in `scripts/model_prices.json`.
+The cost comment above is the record of each PR's token use. A checkout that also keeps a
+ledger file can add lines in batches with
+`python3 scripts/pr_cost.py ../tik-<name> --pr <number> --title "<short title>" --append`, committed
+in one Markdown-only PR; `--summary` shows everything at any time. `pr_cost.py` counts the agents
+whose brief names the worktree's absolute path first (step 1), warns when it finds none, and leaves
+out the lead's own turns. Prices are in `scripts/model_prices.json`.
 
 Check that the issue closed (`python3 scripts/orchestrate.py show N`; a `Part of #N` PR leaves it open: say on it what
-is left). Tell the maintainer in a line or two what merged, what the review found and which
+is left), and refresh the progress page (below). Tell the maintainer in a line or two what merged, what the review found and which
 issues it opened or added to.
+
+## Refresh the progress page
+
+The maintainer follows the work on a private Claude artifact titled "tik progress", generated
+from GitHub by `scripts/dashboard.py` (`docs/plan/15-code-quality-and-ci.md`, "Progress page").
+Refresh it after a claim (step 0), a question (headless sessions), and a merge (step 6), but only
+when this session has the Claude artifacts tools (`list_artifacts`, `publish_files`); a session
+without them skips this quietly: a scheduled refresh catches up.
+
+1. `python3 scripts/dashboard.py --out <scratch>/progress/index.html` (`<scratch>` is any
+   temporary folder outside the repo; it reads only GitHub).
+2. If this session hasn't yet, read the artifacts server's `guide` (topic `pages`), which it
+   asks for before a session's first publish.
+3. `list_artifacts` with query `tik progress`: take the entry that is yours (`mine`) and its
+   version. If there is none, create it once with `publish_files` (no slug), title `tik progress`,
+   icon `chart`, the file as `index.html`.
+4. Otherwise `list_files` on it (the tool asks for this before changing an artifact), then
+   `publish_files` with that slug, the version as `base_version`, mode `patch`, and the file as
+   `index.html`. On a conflict, list again and retry once with the new version; the page is
+   rebuilt from GitHub each time, so nothing is lost.
+
+A refresh that fails (the script or a publish) is left to the next one or the scheduled refresh:
+it never holds up the issue or the PR.
+
+Never change who can see it (the tools can't), and put nothing on it by hand: what it shows comes
+only from GitHub through the script.
