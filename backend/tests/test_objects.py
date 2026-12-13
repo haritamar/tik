@@ -16,7 +16,10 @@ from google.api_core.exceptions import ServiceUnavailable
 
 from tik import gcs
 from tik.config import ConfigError, Settings, get_settings, storage_backend
+from tik.copy_db import CopyDbError, copy_raw
 from tik.gcs import GcsObjects
+from tik.ingest.raw_store import LocalRawStore
+from tik.logsafe import safe_exception_text
 from tik.objects import (
     AlreadyExistsError,
     LocalObjects,
@@ -155,6 +158,43 @@ def test_a_failed_write_is_loud_and_leaves_nothing(
     assert list((tmp_path / "files").iterdir()) == []
 
 
+def test_a_directory_that_cannot_be_listed_is_not_an_empty_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LocalObjects(tmp_path)
+    store.save("a", b"x")
+
+    def scandir(_: object) -> None:
+        raise PermissionError("not yours")
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    with pytest.raises(PermissionError):
+        list(store.list())
+    with pytest.raises(PermissionError):
+        store.delete_older(0.0)
+    with pytest.raises(CopyDbError, match=r"listing failed \(PermissionError\)"):
+        copy_raw(LocalRawStore(tmp_path), LocalRawStore(tmp_path / "to"))
+
+
+def test_files_and_folders_that_go_meanwhile_are_passed_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LocalObjects(tmp_path)
+    for name in ("a", "b"):
+        store.save(name, b"x")
+    gone = [tmp_path / "gone", tmp_path / "a", tmp_path / "b"]
+    monkeypatch.setattr(store, "_files", lambda: iter(gone))
+    store.delete_older((tmp_path / "a").stat().st_mtime + 60)
+    assert list(tmp_path.iterdir()) == []
+
+    def scandir(_: object) -> None:
+        raise FileNotFoundError("gone")
+
+    monkeypatch.undo()
+    monkeypatch.setattr(os, "scandir", scandir)
+    assert list(store.list()) == []
+
+
 def test_half_written_files_are_not_listed_and_go_once_old(tmp_path: Path) -> None:
     store = LocalObjects(tmp_path)
     (tmp_path / ".a.1.tmp").write_bytes(b"hal")
@@ -198,6 +238,8 @@ def test_a_gcs_outage_is_a_storage_error_not_a_missing_file(client: FakeClient) 
     with pytest.raises(StorageError, match=r"can't read a from the bucket") as e:
         store.read("a")
     assert e.value.reason == "ServiceUnavailable" and "SECRETURL" not in str(e.value)
+    logged = safe_exception_text(e.value)  # the log says what it was, not what it said
+    assert "ServiceUnavailable" in logged and "SECRETURL" not in logged
 
 
 def test_gcs_signs_a_put_of_one_object_through_iam(

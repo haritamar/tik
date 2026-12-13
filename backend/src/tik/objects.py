@@ -127,7 +127,20 @@ class LocalObjects:
         self._path(name).unlink(missing_ok=True)
 
     def _files(self) -> Iterator[Path]:
-        return (p for p in self.root.rglob("*") if p.is_file())
+        """Every file, half-written ones too; none when the directory isn't there. One that can't
+        be listed raises (`Path.rglob` would pass over it, and the store would look empty)."""
+
+        def failed(e: OSError) -> None:
+            if not isinstance(e, FileNotFoundError):  # a directory removed meanwhile
+                raise e
+
+        if not self.root.is_dir():
+            return
+        for folder, _, names in os.walk(self.root, onerror=failed):
+            for name in names:
+                path = Path(folder, name)
+                if path.is_file():
+                    yield path
 
     def list(self) -> Iterator[str]:
         for path in self._files():

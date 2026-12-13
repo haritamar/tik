@@ -69,7 +69,7 @@ class GcsObjects:
             return b""
         except GoogleAPIError as e:  # callers that skip a file they can't read catch OSError
             reason = type(e).__name__
-            raise StorageError(f"can't read {name} from the bucket ({reason})", reason) from None
+            raise StorageError(f"can't read {name} from the bucket ({reason})", reason) from e
         return data
 
     def exists(self, name: str) -> bool:
@@ -109,7 +109,7 @@ class GcsObjects:
             expiration=timedelta(minutes=minutes),
             method="PUT",
             content_type=CONTENT_TYPE,
-            headers=headers,
+            headers=dict(headers),  # the client adds its own to the dict it gets
             service_account_email=credentials.service_account_email,
             access_token=credentials.token,
         )

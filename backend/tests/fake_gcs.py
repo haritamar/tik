@@ -60,7 +60,9 @@ class FakeBlob:
         return data if end is None else data[start or 0 : end + 1]  # `end` is inclusive
 
     def generate_signed_url(self, **kwargs: Any) -> str:
-        self.bucket.signed.append({"name": self.name, **kwargs})
+        self.bucket.signed.append({"name": self.name, **kwargs, "headers": dict(kwargs["headers"])})
+        # As the real client: what it signs besides goes into the caller's own dict.
+        kwargs["headers"].update({"Content-Type": kwargs["content_type"], "Host": "storage"})
         return f"https://storage.example/{self.bucket.name}/{self.name}?signed"
 
     def exists(self) -> bool:
