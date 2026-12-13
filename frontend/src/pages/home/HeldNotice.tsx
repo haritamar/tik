@@ -64,14 +64,14 @@ export function HeldNotice({
           style={{ background: token("card"), borderRadius: 12 }}
           data-fb="held-list"
         >
-          {held.map((line) => {
+          {held.map((line, i) => {
             const valuedTo = line.valued_to ?? "";
             const name =
               line.account_id === null
                 ? ""
                 : (names.get(line.account_id) ?? String(line.account_id));
             return (
-              <Text key={String(line.account_id)} fz={13} py={4}>
+              <Text key={line.account_id ?? `line-${String(i)}`} fz={13} py={4}>
                 <b style={{ fontWeight: 600 }}>
                   <bdi>{name}</bdi>
                 </b>{" "}

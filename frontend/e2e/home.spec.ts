@@ -9,7 +9,9 @@ test("Home shows the portfolio, its returns, the chart and the breakdown", async
   await page.goto(HOME);
   const worth = page.getByRole("region", { name: "שווי נקי" });
   await expect(worth).toContainText("₪");
-  await expect(worth).toContainText("מתחילת השנה:");
+  await expect(worth).toContainText("השינוי מאז 1 בינואר");
+  // What the † means: one line above the cards.
+  await expect(page.getByRole("note")).toContainText("מוקדם יותר");
   const returns = page.getByRole("region", { name: "תשואה על הכסף שלך (XIRR)" });
   await expect(returns).toContainText("בשנה, מאז 01/01/2024");
   await expect(returns).toContainText("†");
@@ -40,6 +42,8 @@ test("Home's chart zooms by dragging, keeps the range in the URL and resets", as
   await page.goto(HOME);
   const chart = page.getByRole("slider", { name: "שווי התיק מול ההפקדות נטו לאורך זמן" });
   await expect(chart).toBeVisible();
+  // The mouse only reaches what is on screen: the chart can sit below the cards.
+  await chart.scrollIntoViewIfNeeded();
   const box = await chart.boundingBox();
   if (!box) throw new Error("the chart has no box");
   const y = box.y + box.height / 2;
