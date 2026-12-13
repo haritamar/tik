@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from tik.analytics.allocation import allocation
 from tik.analytics.flows import AccountData, View
-from tik.analytics.known import checked, holdings_by, outdated, settle, since
+from tik.analytics.known import checked, estimated_prices, holdings_by, outdated, settle, since
 from tik.analytics.market import Market
 from tik.analytics.periods import by_tag, by_year, change
 from tik.analytics.report import PortfolioReport, allocation_lines, format_report, portfolio_report
@@ -43,6 +43,7 @@ from tik.db.models import (
     Security,
     Transaction,
 )
+from tik.marketdata.prices import PriceQuote, PriceTable
 from tik.notes import Note
 from tik.reconcile.health import SPARK_BALANCE, account_health
 
@@ -991,3 +992,45 @@ def test_a_trade_inside_a_long_gap_splits_it_into_short_ones(session: Session) -
     session.flush()
     [found] = w.settled(d(15, 3))
     assert found.estimated_note is None
+
+
+@pytest.mark.parametrize(
+    ("sparse", "at_most"),
+    [
+        (0, 0),  # nothing can be rough, so nothing is worked out
+        # One fund of the twenty has a price a year: it is valued each week, with the few others
+        # that show it is under a fifth.
+        (1, 15 * 53 * 6),
+    ],
+)
+def test_the_estimated_share_of_a_long_history_costs_few_prices(
+    session: Session, monkeypatch: pytest.MonkeyPatch, sparse: int, at_most: int
+) -> None:
+    """15 years of 20 funds priced monthly, the last time weeks before the end, and no day over a
+    fifth: pricing every fund on every week looked at would be 15,000 estimates (#53)."""
+    start, end = d(1, 1, 2010), d(20, 1)
+    month_ends = [day - timedelta(days=1) for day in
+                  (date(year, month, 1) for year in range(2010, 2026) for month in range(1, 13))
+                  if day <= end]  # fmt: skip
+    w = World(session)
+    funds = [
+        w.security(f"11{n:05}", dict.fromkeys(month_ends[:: 12 if n < sparse else 1], "100"))
+        for n in range(20)
+    ]
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    w.file(bank, period=(start, end))
+    w.holdings(bank, end, dict.fromkeys(funds, "10"))
+    held = checked(session, bank)
+    assert held is not None
+    computed = 0
+    quote = PriceTable.quote
+
+    def counted(table: PriceTable, day: date) -> PriceQuote:
+        nonlocal computed
+        computed += 1
+        return quote(table, day)
+
+    monkeypatch.setattr(PriceTable, "quote", counted)
+    assert estimated_prices(held, w.market(), end, "ILS") is None
+    assert computed <= at_most
+    assert sparse == 0 or computed > 0

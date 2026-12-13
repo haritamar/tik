@@ -758,6 +758,39 @@ describe("Returns", () => {
     expect(line).toHaveTextContent("08/2024");
   });
 
+  it("warns about each account that rests much on estimated prices, apart from what failed", async () => {
+    const rough = (account: string, start: string, end: string) => ({
+      code: "estimated_prices_large",
+      params: { account, start, end },
+      text: "English",
+    });
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/returns": {
+          ...RETURNS,
+          estimated_prices: [
+            rough("Broker A", "2025-03-11", "2025-05-30"),
+            rough("Pension B", "2025-01-11", "2025-02-14"),
+          ],
+        },
+      }),
+    );
+    const view = renderWithProviders(<ReturnsPage />);
+    await screen.findByText(/מ־11\/03\/2025 עד 30\/05\/2025/);
+    const said = [...document.querySelectorAll("[data-fb='estimated-prices']")];
+    expect(said).toHaveLength(2);
+    expect(said[0]).toHaveTextContent("Broker A: מ־11/03/2025 עד 30/05/2025, מחירים משוערים");
+    expect(said[1]).toHaveTextContent("Pension B: מ־11/01/2025 עד 14/02/2025, מחירים משוערים");
+    expect(said[0]).not.toHaveTextContent("English");
+    expect(screen.queryByText(/לא חושב/)).toBeNull(); // its figures are computed
+    view.unmount();
+    // Nothing is said where no account rests on them.
+    fakeApi(portfolioRoutes({ "/api/analytics/returns": RETURNS }));
+    renderWithProviders(<ReturnsPage />);
+    await screen.findAllByText(/תשואה/);
+    expect(document.querySelector("[data-fb='estimated-prices']")).toBeNull();
+  });
+
   it("shows no portfolio figures when several accounts have no total", async () => {
     fakeApi(
       portfolioRoutes({

@@ -13152,6 +13152,14 @@
             "title": "Estimated History",
             "description": "accounts whose figures here include days estimated from statements dated before their transactions"
           },
+          "estimated_prices": {
+            "items": {
+              "$ref": "#/components/schemas/NoteOut"
+            },
+            "type": "array",
+            "title": "Estimated Prices",
+            "description": "by year: a warning per account with days on which roughly estimated prices make up more than a fifth of its value, from the first to the last (its figures are computed, so it isn't in `problems`)"
+          },
           "approximate": {
             "items": {
               "$ref": "#/components/schemas/ApproximateOut"
@@ -13171,6 +13179,7 @@
           "left_out",
           "outdated",
           "estimated_history",
+          "estimated_prices",
           "approximate"
         ],
         "title": "ReturnsOut"

@@ -275,6 +275,11 @@ class ReturnsOut(BaseModel):
         description="accounts whose figures here include days estimated from statements "
         "dated before their transactions"
     )
+    estimated_prices: Notes = Field(
+        description="by year: a warning per account with days on which roughly estimated prices "
+        "make up more than a fifth of its value, from the first to the last (its figures are "
+        "computed, so it isn't in `problems`)"
+    )
     approximate: list[ApproximateOut] = Field(
         description="prices and rates that were estimated, grouped by security or currency"
     )

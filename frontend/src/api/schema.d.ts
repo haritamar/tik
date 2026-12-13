@@ -4916,6 +4916,11 @@ export interface components {
        */
       estimated_history: components["schemas"]["EstimatedHistoryOut"][];
       /**
+       * Estimated Prices
+       * @description by year: a warning per account with days on which roughly estimated prices make up more than a fifth of its value, from the first to the last (its figures are computed, so it isn't in `problems`)
+       */
+      estimated_prices: components["schemas"]["NoteOut"][];
+      /**
        * Approximate
        * @description prices and rates that were estimated, grouped by security or currency
        */

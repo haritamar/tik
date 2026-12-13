@@ -623,6 +623,7 @@ export const SERIES: S["SeriesOut"] = {
 
 export const RETURNS: S["ReturnsOut"] = {
   estimated_history: [],
+  estimated_prices: [],
   by: "year",
   overlap: false,
   end: "2026-11-15",

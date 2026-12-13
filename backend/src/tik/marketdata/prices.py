@@ -329,8 +329,9 @@ class PriceTable:
     def never_rough(self, first: date, last: date) -> bool:
         """Whether the closes, report and manual prices alone show that no day from `first` to
         `last` has a rough estimate (`PriceQuote.rough`): one on or before `first`, and none more
-        than SHORT_GAP_DAYS after the one before it. Computes no estimate; False only means that
-        the days have to be looked at (trades may fill a gap)."""
+        than SHORT_GAP_DAYS after the one before it (after the last price of all there is nothing
+        to estimate towards: it is carried). Computes no estimate; False only means that the days
+        have to be looked at (`maybe_rough`)."""
         i = bisect.bisect_right(self.days, first)
         if not i:
             return False
@@ -341,7 +342,24 @@ class PriceTable:
             if current - previous > timedelta(days=SHORT_GAP_DAYS):
                 return False
             previous = current
-        return last - previous <= timedelta(days=MAX_STALE_DAYS)
+        return (
+            last - previous <= timedelta(days=MAX_STALE_DAYS)
+            or _first_after(self.trades, previous) is None
+        )
+
+    def maybe_rough(self, day: date) -> bool:
+        """Whether the estimate on `day` may be a rough one, from the days of the prices around it
+        alone: a logarithm less than `quote`. False is certain; True still has to be looked at
+        (a trade may stand in for the day, or split the gap)."""
+        i = bisect.bisect_right(self.days, day)
+        if not i:
+            return True
+        before = self.days[i - 1]
+        if day - before <= timedelta(days=MAX_STALE_DAYS):
+            return False
+        if i < len(self.days):
+            return self.days[i] - before > timedelta(days=SHORT_GAP_DAYS)
+        return _first_after(self.trades, day) is not None  # else the last price is carried
 
     def _quote(self, day: date) -> PriceQuote:
         """The price on `day`: its own or the last one before it, else a buy or sell near it, else

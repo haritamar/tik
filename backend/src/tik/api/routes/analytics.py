@@ -561,6 +561,7 @@ def _compute_returns(
     overlap = False
     left_out: list[int] = list(dropped) if len(loaded) + len(dropped) > 1 else []
     year_end: list[Note] = []
+    rough: list[Note] = []
     if by == "year":
         expects_total = len(loaded) + len(dropped) > 1  # else no Total exists to leave it out of
         worked: list[AccountData] = []
@@ -586,6 +587,8 @@ def _compute_returns(
                     left_out.append(scope_id)
                 continue
             worked.append(d)
+            if d.estimated_note is not None:
+                rough.append(d.estimated_note)
             # An account valued only to an earlier day (its latest report): its rows say so.
             held = d.last_day(end)
             if (
@@ -674,6 +677,7 @@ def _compute_returns(
                       year_end_transfers=year_end, left_out=sorted(left_out),
                       outdated=[OutdatedOut.of(o) for o in stale_accounts],
                       estimated_history=_early(loaded, date.min, end),
+                      estimated_prices=rough,
                       approximate=_approximate(market, end, stale_accounts),
                       tags=tag_rows, overlap=overlap)  # fmt: skip
 
