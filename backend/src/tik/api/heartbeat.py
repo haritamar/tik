@@ -78,13 +78,15 @@ class Heartbeat:
             import_queue.kick_if_work(None, self.db, self.settings)
 
     def _look(self) -> bool:
-        """End the lost jobs. Whether one is over since the last look, however it ended."""
+        """End the lost jobs. Whether one whose files may wait is over since the last look."""
         now = datetime.now(UTC)
+        # Only a look that worked may find it quiet: an outage doesn't end the watch.
+        quiet_since, self._quiet_since = self._quiet_since, time.monotonic()
         marketdata.end_lost(self.db)
         active, over = marketdata.beating_jobs(self.db, self._looked - OVERLAP)
         self._looked = now
-        if active:
-            self._quiet_since = time.monotonic()
+        if not active:
+            self._quiet_since = quiet_since
         return over
 
     def _safely(self, step: Callable[[], bool | None]) -> bool:

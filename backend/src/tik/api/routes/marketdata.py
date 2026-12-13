@@ -52,6 +52,7 @@ router = APIRouter(prefix="/marketdata", tags=["market data"])
 # earlier process (a restart); a second API process on this machine would be mistaken for one
 # (see docs/plan/11-api.md, "Decided (Phase 8d, market data job and settings)").
 _running: set[int] = set()
+_claimed: set[int] = set()  # every job this process has claimed to run itself
 _start_lock = threading.Lock()  # "is one running? if not, start one" as one step
 # A job its process accepted but never started (its response failed before the task ran).
 NEVER_STARTED = timedelta(minutes=5)
@@ -396,6 +397,7 @@ def claim_job(
             session.flush()
             if tasks_in_process():
                 _running.add(current.id)
+                _claimed.add(current.id)
         session.commit()
     return current, created
 
@@ -461,13 +463,19 @@ def end_lost(db: Database) -> int:
 
 
 def beating_jobs(db: Database, since: datetime) -> tuple[bool, bool]:
-    """Whether an app process is running a job, and whether one it ran is over since then. Not
-    counting a queue worker that gave up (`queue_failed`): another would only do the same."""
+    """Whether an app process is running a job, and whether one is over since then that may have
+    left files waiting: one cut off, or another instance's. Not one this process ended itself (it
+    has done what it could, and starting another each time could go on for ever), nor a queue
+    worker that gave up (`queue_failed`): another would only do the same."""
     ended = Job.heartbeat_at.is_not(None), Job.finished_at >= since
     with db.sessions() as session:
         active = session.scalars(_BEATING.limit(1)).first() is not None
-        errors = session.scalars(select(Job.error).where(*ended)).all()
-    return active, any(error != QUEUE_FAILED for error in errors)
+        found = session.execute(select(Job.id, Job.error).where(*ended)).all()
+    over = any(
+        error == "interrupted" or (job_id not in _claimed and error != QUEUE_FAILED)
+        for job_id, error in found
+    )
+    return active, over
 
 
 def last_refresh(session: Session, succeeded: bool = False) -> Job | None:

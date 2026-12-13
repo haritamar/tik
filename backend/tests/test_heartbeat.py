@@ -366,7 +366,53 @@ def test_an_idle_app_leaves_the_database_alone(
     assert len(looks) == 3
 
 
+def test_the_apps_own_worker_is_not_started_again_and_again(
+    waiting: tuple[Database, list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One that ends with work left, or whose thread can't start, isn't retried at each beat."""
+    db, _ = waiting
+    beat = Heartbeat(db, get_settings())
+
+    def broken(*_args: object) -> None:
+        raise RuntimeError("can't start new thread")
+
+    marketdata.set_beating(True)
+    with monkeypatch.context() as m:
+        m.setattr(import_queue, "_start_thread", broken)
+        import_queue.kick(None, db, get_settings())
+    assert not marketdata.runs_jobs()
+    with db.sessions() as s:
+        done, _ = claim_job(s, JobKind.IMPORT_QUEUE)
+        done.status, done.finished_at = JobStatus.SUCCEEDED, datetime.now(UTC)
+        s.commit()
+    marketdata._running.clear()
+    beat.tick()
+    finish_workers()
+    assert statuses(db) == [ImportStatus.QUEUED, ImportStatus.QUEUED]
+
+
 # ---- when something fails ----
+
+
+def test_an_outage_does_not_end_the_watch(
+    waiting: tuple[Database, list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _ = waiting
+    add(db, JobKind.IMPORT_QUEUE, SILENT)
+    take(db)
+    beat = Heartbeat(db, get_settings())
+    beat._quiet_since -= heartbeat.WATCH_FOR.total_seconds() - 5
+
+    def broken(_db: Database) -> None:
+        raise RuntimeError("no database")
+
+    with monkeypatch.context() as m:
+        m.setattr(marketdata, "end_lost", broken)
+        beat.tick()
+    beat._quiet_since -= 10  # past the 15 minutes, had the failed look not counted
+    beat.tick()
+    finish_workers()
+    assert statuses(db) == READ
 
 
 def test_without_the_thread_the_clock_judges_the_apps_jobs(
