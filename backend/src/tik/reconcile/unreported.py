@@ -18,7 +18,8 @@ gap itself, labelled as an estimate, when the gap is at most 12 months:
 - **A restated opening** (this report prints an opening, an adjustment and the updated opening):
   the jump ends at the printed opening, and the adjustment is a row of its own at the gap's last
   day, money in or out like any restated opening (ingest/staging.py, `_restate`), never return.
-  It is the report's own figure, so it isn't labelled as an estimate.
+  It is the report's own figure, so it isn't labelled as an estimate. A cash correction of
+  exactly its amount, typed inside the gap, already books it, so it isn't booked again.
 
 The rows are derived, like `ingest/estimates.py`'s dates: recomputed after every commit and on a
 rebuild from the reports the account then holds, so the order of imports doesn't matter, and they
@@ -151,6 +152,12 @@ def _corrections(session: Session, account_id: int, start: date, end: date) -> l
     )
 
 
+def _typed(adjustment: Decimal, own: list[Transaction]) -> bool:
+    """Whether the user typed the adjustment in by hand: money in or out of exactly its amount."""
+    cash = (TransactionType.CASH_DEPOSIT, TransactionType.CASH_WITHDRAWAL)
+    return bool(adjustment) and any(t.type in cash and t.amount_ccy == adjustment for t in own)
+
+
 def find_gaps(session: Session, account: Account) -> list[Gap]:
     """The unreported periods of a pension account: between a report and the next one that
     starts more than a day after the previous reports end, up to 12 months."""
@@ -164,15 +171,22 @@ def find_gaps(session: Session, account: Account) -> list[Gap]:
             months = _months(start, end)
             before = (previous.summary_json or {})["statement"]
             after = (report.summary_json or {})["statement"]
-            opening = Decimal(after.get("printed_opening") or after["opening"])
-            adjustment = Decimal(after["opening"]) - opening
-            jump = opening - Decimal(before["closing"])
+            closing, updated = Decimal(before["closing"]), Decimal(after["opening"])
             slack = Decimal(1) if before.get("rounded") or after.get("rounded") else CENT
-            if start <= end and abs(Decimal(before["closing"])) <= slack and abs(opening) <= slack:
+            own = _corrections(session, account.id, start, end) if start <= end else []
+            opening = Decimal(after.get("printed_opening") or updated)
+            adjustment = updated - opening
+            if _typed(adjustment, own) or max(abs(closing), abs(updated)) <= slack:
+                # The user's row already books the adjustment, or it only takes the fund back to
+                # empty: the gap ends at the updated opening.
+                opening, adjustment = updated, Decimal(0)
+            jump = opening - closing
+            empty = max(abs(closing), abs(opening)) <= slack
+            # Deposits typed before an adjustment say it wasn't empty: they are estimated around.
+            if start <= end and empty and not (adjustment and own):
                 # The fund was empty at both ends: no deposits, no gains, at any length.
                 gaps.append(Gap(account.id, start, end, EMPTY, Decimal(0), Decimal(0), adjustment))
             elif start <= end and len(months) <= MAX_MONTHS:
-                own = _corrections(session, account.id, start, end)
                 if own:
                     basis, deposits = OWNER, Decimal(0)
                 else:

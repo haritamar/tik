@@ -35,6 +35,7 @@ from tik.reconcile.unreported import (
     UNREPORTED_RETURN,
     Gap,
     _rows,
+    derive_unreported,
     derived_gaps,
     find_gaps,
 )
@@ -103,8 +104,8 @@ def estimated(session: Session) -> list[Transaction]:
     ]
 
 
-def correction(*rows: str) -> ReportFile:
-    head = ["tik manual history,1", "institution,clal", "kind,correction"]
+def correction(*rows: str, institution: str = "clal") -> ReportFile:
+    head = ["tik manual history,1", f"institution,{institution}", "kind,correction"]
     cols = "date,action,security,name,quantity,price,currency,amount,fee,tax,note"
     return ReportFile("c.csv", ("\n".join([*head, "", cols, *rows]) + "\n").encode("utf-8-sig"))
 
@@ -519,6 +520,97 @@ def balance_rows(session: Session) -> list[tuple[date, str, D]]:
     return sorted((t.value_date, t.raw_action, t.amount_ccy) for t in rows)
 
 
+def emptied_then_adjusted(missing: int = 1) -> list[ReportFile]:
+    """A policy that closes at zero, then (2025) opens at zero and is adjusted by 200.70."""
+    return [
+        ReportFile("a.pdf", ms.policy_yearly_pdf(
+            year=2024 - missing, opening=ms.policy_yearly_closing(), deposits=[], close_out=True,
+            moves=[ms.POLICY_MOVES[1], ms.POLICY_MOVES[2], ms.POLICY_MOVES[4]])),
+        ReportFile("b.pdf", ms._policy_third_year()),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("last", ["corrections", "report"])
+@pytest.mark.parametrize(
+    ("typed", "booked", "gain"),
+    [
+        ("200.70", [], "0.00"),  # the adjustment, typed by hand: not booked again
+        ("100", [(date(2024, 12, 31), T.CASH_DEPOSIT, D("200.70"))], "-100.00"),
+    ],
+)
+def test_deposits_typed_in_a_gap_that_ends_with_an_adjustment(
+    session: Session, settings: Settings, portfolio: Portfolio,
+    typed: str, booked: list[tuple[date, T, D]], gain: str, last: str,
+) -> None:  # fmt: skip
+    first, second = emptied_then_adjusted()
+    mine = correction(f"30/12/2024,deposit,,,,,ILS,{typed},,,")
+    svc = service(session, settings, portfolio)
+    account = commit_all(
+        svc, [first, second, mine] if last == "corrections" else [first, mine, second]
+    )
+    assert restated(session) == booked
+    assert [(t.raw_action, t.amount_ccy) for t in estimated(session)] == [
+        (UNREPORTED_RETURN, D(gain))
+    ]
+    health = account_health(session, account)
+    assert [m.code for m in health.messages] == ["unreported_period_gain_estimated"]
+
+
+def test_a_typed_adjustment_in_a_fund_with_money_is_booked_once(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    a, b, c = phoenix_closing()
+    files = [
+        phoenix(2023, ms.PHX_OPENING),
+        phoenix(2025, (a + D(90000), b, c), ms.PHX_ADJUSTMENT),
+        correction(f"30/12/2024,deposit,,,,,ILS,{PHX_ADDED},,,", institution="phoenix"),
+    ]
+    account = commit_all(service(session, settings, portfolio), files)
+    assert restated(session) == []
+    assert [t.amount_ccy for t in estimated(session)] == [D(90000)]
+    assert account_health(session, account).status == "warning"
+
+
+@pytest.mark.parametrize("missing", [1, 3])
+def test_an_adjustment_back_to_zero_leaves_the_gap_empty(
+    session: Session, settings: Settings, portfolio: Portfolio, missing: int
+) -> None:
+    printed = ms._policy_parts(100, 0, 50, 50, 0, 0, 0)
+    back = ms._policy_parts(-100, 0, -50, -50, 0, 0, 0)
+    files = [
+        emptied_then_adjusted(missing)[0],
+        ReportFile("b.pdf", ms.policy_yearly_pdf(
+            year=2025, opening=printed, adjustment=back, deposits=[],
+            moves=[ms.PolicyMove(ms.POLICY_GAINS, ms._policy_parts(3, 0, 2, 1, 0, 0, 0))])),
+    ]  # fmt: skip
+    account = commit_all(service(session, settings, portfolio), files)
+    assert estimated(session) == [] and restated(session) == []
+    health = account_health(session, account)
+    assert [m.code for m in health.messages] == ["account_empty_between"]
+
+
+def test_a_rebuild_books_the_adjustment_of_a_report_committed_before(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """Reports committed before tik kept the printed opening: as they were until a rebuild."""
+    from tik.ingest.rebuild import rebuild
+
+    commit_all(service(session, settings, portfolio), emptied_then_adjusted())
+    for imp in session.scalars(select(Import)):
+        stated = (imp.summary_json or {}).get("statement")
+        if stated:
+            kept = {k: v for k, v in stated.items() if k != "printed_opening"}
+            imp.summary_json = {**(imp.summary_json or {}), "statement": kept}
+    derive_unreported(session, portfolio.id)
+    assert restated(session) == []
+    assert sum(t.amount_ccy for t in estimated(session)) == D("200.70")
+    session.commit()
+    rebuild(session, settings)
+    session.expire_all()
+    assert estimated(session) == []
+    assert restated(session) == [(date(2024, 12, 31), T.CASH_DEPOSIT, D("200.70"))]
+
+
 @pytest.mark.parametrize("order", ["forward", "backward"])
 @pytest.mark.parametrize("missing", [1, 3])
 def test_a_policy_emptied_then_adjusted_is_bridged_as_empty(
@@ -526,12 +618,7 @@ def test_a_policy_emptied_then_adjusted_is_bridged_as_empty(
 ) -> None:
     """Closed at zero, then, after years with no report, opens at zero with an adjustment: the
     gap is empty at any length, and only the adjustment is booked."""
-    files = [
-        ReportFile("a.pdf", ms.policy_yearly_pdf(
-            year=2024 - missing, opening=ms.policy_yearly_closing(), deposits=[], close_out=True,
-            moves=[ms.POLICY_MOVES[1], ms.POLICY_MOVES[2], ms.POLICY_MOVES[4]])),
-        ReportFile("b.pdf", ms._policy_third_year()),
-    ]  # fmt: skip
+    files = emptied_then_adjusted(missing)
     account = commit_all(
         service(session, settings, portfolio), files if order == "forward" else files[::-1]
     )
