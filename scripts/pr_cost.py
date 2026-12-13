@@ -13,7 +13,7 @@ Usage:
   pr_cost.py ../tik-name --pr 84 --title "Home chart zoom" --append   # add a line to the ledger
   pr_cost.py ../tik-name --comment             # a comment for the PR (ship-pr, step 6)
 
---comment prints only a PR comment: a `<!-- tik-cost -->` marker, a line of machine-readable totals
+--comment prints only a PR comment (nothing, and exit 1, when no agent was found): a `<!-- tik-cost -->` marker, a line of machine-readable totals
 (`<!-- tik-cost-data {...} -->`, which scripts/dashboard.py reads) and the summary. The session that
 merges posts it on its PR, so the cost outlives the machine (or cloud container) that did the work.
 
@@ -281,12 +281,14 @@ def comment_body(found: list[Message], prices: dict[str, dict[str, float]]) -> s
     per_model = totals(found, "model")
     dollars, unpriced = cost(per_model, prices)
     data = {
-        "cost": f"{dollars:.2f}" if per_model else None,
+        "cost": f"{dollars:.2f}" if len(unpriced) < len(per_model) else None,  # None: no price
         "unpriced": bool(unpriced),
         "agents": len(totals(found, "agent")),
         "models": {m: {k: t[k] for k in KINDS} for m, t in sorted(per_model.items())},
     }
-    shown = f"${dollars:,.2f}" + (" + unpriced models" if unpriced else "") if per_model else "none"
+    shown = f"${dollars:,.2f}" + (" + unpriced models" if unpriced else "")
+    if data["cost"] is None:
+        shown = "no price for " + ", ".join(unpriced) if unpriced else "none"
     lines = [
         COST_MARK,
         f"<!-- tik-cost-data {json.dumps(data, sort_keys=True)} -->",
@@ -339,6 +341,8 @@ def main(argv: list[str] | None = None) -> int:
     if not found:
         print("warning: no agent named this worktree's absolute path in its brief", file=sys.stderr)
     if args.comment:
+        if not found:
+            return 1  # nothing to post: an empty record would hide an earlier one
         print(comment_body(found, prices), end="")
         return 0
     print(summary(found, prices))

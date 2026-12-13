@@ -455,19 +455,20 @@ def test_finished_durations_size_closes_and_cost():
     [d] = data["finished"]
     assert d["to_merge"] == timedelta(hours=12, minutes=30)
     assert d["ready_to_merge"] == timedelta(hours=3, minutes=20)
-    assert d["claim_to_merge"] == timedelta(days=3)
+    # The latest claim before the PR opened (released and claimed again), not the first.
+    assert d["claim_to_merge"] == timedelta(days=2, hours=18)
     assert (d["additions"], d["deletions"], d["files"], d["commits"]) == (120, 30, 7, 4)
     assert d["closes"] == [(5, False), (6, True)]
     assert d["cost"]["cost"] == Decimal("12.345")
     assert d["cost"]["tokens"] == 1125
-    assert "3h 20m" in page and "12h 30m" in page and "claim to merged 3d" in page
+    assert "3h 20m" in page and "12h 30m" in page and "claim to merged 2d 18h" in page
     assert "$12.34" in page or "$12.35" in page
     assert "+ unpriced" in page and "3 agents" in page and "1,125 tokens" in page
     assert "closes <a" in page and "part of <a" in page
     assert "+120 -30 · 7 files · 4 commits" in page
     s = data["summary"]
     assert s["merged"] == 1 and s["priced"] == 1
-    assert s["claim_median"] == timedelta(days=3)
+    assert s["claim_median"] == timedelta(days=2, hours=18)
     assert s["to_merge_median"] == timedelta(hours=12, minutes=30)
 
 
@@ -772,3 +773,47 @@ def test_long_text_is_cut_at_a_word() -> None:
     assert dash.waiting(0) == "Nothing waits for you"
     assert dash.waiting(1) == "1 question waits for you"
     assert dash.waiting(3) == "3 questions wait for you"
+
+
+def test_a_refused_lookup_leaves_out_its_detail_not_the_page():
+    class Flaky(FakeGh):
+        def __call__(self, path: str, *args: str) -> Any:
+            if path.startswith((f"{R}/pulls/80", f"{R}/issues/80/comments", f"{R}/issues/7/")):
+                raise orc.GhError(1, ["gh", "api", path], "", "gh: Server Error (HTTP 502)")
+            return super().__call__(path, *args)
+
+    fake = Flaky()
+    base = merged_fake()
+    fake.routes |= base.routes
+    fake.issues = [issue(7, "in-progress"), issue(8, "needs-maintainer")]
+    data, page = build(fake)
+    [d] = data["finished"]
+    assert d["cost"] is None and d["additions"] is None
+    assert d["to_merge"] == timedelta(hours=12, minutes=30)
+    [p] = data["progress"]
+    assert p["branch"] is None and p["last"] is None
+    assert "Issue 7" in page and "Issue 8" in page
+
+
+@pytest.mark.parametrize("raw", ["1e999999", "-5", "NaN", "Infinity"])
+def test_a_cost_out_of_range_is_ignored(raw):
+    body = cost_comment(raw)
+    assert dash.parse_cost([comment(body, ago(days=1))]) is None
+
+
+def test_reads_what_pr_cost_writes():
+    cost_spec = importlib.util.spec_from_file_location("pr_cost_rt", SCRIPTS / "pr_cost.py")
+    assert cost_spec is not None and cost_spec.loader is not None
+    pr_cost = importlib.util.module_from_spec(cost_spec)
+    sys.modules[cost_spec.name] = pr_cost
+    cost_spec.loader.exec_module(pr_cost)
+    found = [
+        pr_cost.Message("a", "agent-1", "sonnet", 10, 20, 30, 40),
+        pr_cost.Message("b", "agent-2", "opus", 1, 2, 3, 4),
+    ]
+    priced = pr_cost.comment_body(found, {"sonnet": {"input": 1_000_000.0}})
+    got = dash.parse_cost([comment(priced, ago(days=1))])
+    assert got == {"cost": Decimal("10.00"), "unpriced": True, "agents": 2, "tokens": 110}
+    # No model priced: no cost, so the PR isn't counted as costing $0.
+    none = pr_cost.comment_body(found, {})
+    assert dash.parse_cost([comment(none, ago(days=1))])["cost"] is None

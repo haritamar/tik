@@ -270,6 +270,8 @@ def test_comment_carries_the_totals_for_the_dashboard(root: Path) -> None:
     assert "- sonnet: 3 / 70 / 300 / 1,000" in body
     empty = cost.comment_body([], {})
     assert '"cost": null' in empty and "0 agents, none" in empty
+    unpriced = cost.comment_body(found, {})
+    assert '"cost": null' in unpriced and "no price for opus, sonnet" in unpriced
 
 
 def test_main_comment_prints_only_the_comment(root: Path, monkeypatch, capsys) -> None:
@@ -277,3 +279,6 @@ def test_main_comment_prints_only_the_comment(root: Path, monkeypatch, capsys) -
     assert cost.main([TREE, "--transcripts", str(root), "--comment"]) == 0
     out = capsys.readouterr().out
     assert out.startswith(cost.COST_MARK + "\n") and "messages" not in out
+    # No agent named this worktree: nothing to post, and a failing exit.
+    assert cost.main(["/work/elsewhere", "--transcripts", str(root), "--comment"]) == 1
+    assert capsys.readouterr().out == ""

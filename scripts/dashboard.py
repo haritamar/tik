@@ -8,8 +8,10 @@ durations and the cost sessions recorded on their PRs (`pr_cost.py --comment`). 
 GitHub is reached through `gh api` (REST only), like `orchestrate.py`, which this reuses for the
 rules about whose text counts (old#638): an issue or PR opened by someone without write access is
 counted, never shown, and no issue or PR body appears on the page except the question block of a
-trusted comment. Every value goes through `html.escape`; the data is rendered here, not in
-the page's script (which only rewrites times into the viewer's zone).
+trusted comment. A refused lookup for one issue or PR leaves its detail out; only the lists
+themselves (open issues and PRs, merged PRs, milestones) are needed. Every value goes through
+`html.escape`; the data is rendered here, not in the page's script (which only rewrites times into
+the viewer's zone).
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ STATUS_LABELS = {orc.READY, orc.CLAIMED, orc.ASK, SAMPLE, orc.HOLD}
 ACTIVE = timedelta(hours=12)
 WEEKS = 8
 DEPENDABOT = "dependabot[bot]"
+MAX_COST = Decimal(1_000_000)  # a recorded cost beyond this is a broken comment, not a cost
 PARALLEL = 8  # `gh api` calls at once for the merged PRs (one by one took minutes)
 
 
@@ -101,7 +104,7 @@ def parse_cost(comments: list[dict[str, Any]]) -> dict[str, Any] | None:
                 data = json.loads(m.group(1))
                 raw = data.get("cost")
                 cost = None if raw is None else Decimal(str(raw))
-                if cost is not None and not cost.is_finite():
+                if cost is not None and not (cost.is_finite() and 0 <= cost <= MAX_COST):
                     return None
                 tokens = sum(
                     int(n)
@@ -156,11 +159,11 @@ def finished(gh: Gh, pull: dict[str, Any], in_window: bool) -> dict[str, Any]:
         "title": orc.clean(pull["title"]),
         "merged": merged,
         "opened": opened,
-        "cost": parse_cost(orc.trusted_comments(gh, f"{R}/issues/{number}")),
+        "cost": parse_cost(attempt(orc.trusted_comments, gh, f"{R}/issues/{number}") or []),
     }
     if not in_window:
         return item
-    detail = gh(f"{R}/pulls/{number}")
+    detail = attempt(gh, f"{R}/pulls/{number}") or {}
     events = attempt(gh_pages, gh, f"{R}/issues/{number}/events") or []
     ready = [orc.stamp(e["created_at"]) for e in events if e.get("event") == "ready_for_review"]
     closes = closed_issues(pull.get("body"))
@@ -168,10 +171,13 @@ def finished(gh: Gh, pull: dict[str, Any], in_window: bool) -> dict[str, Any]:
     if closes:
         claims = [
             orc.stamp(orc.said_at(c))
-            for c in orc.trusted_comments(gh, f"{R}/issues/{closes[0][0]}")
+            for c in attempt(orc.trusted_comments, gh, f"{R}/issues/{closes[0][0]}") or []
             if (c.get("body") or "").lstrip().startswith("Claimed:")
         ]
-        claimed = min(claims, default=None)
+        # The claim this PR came from: the latest before it opened (an issue can be released
+        # and claimed again, or take several PRs), else the first one.
+        before = [c for c in claims if c <= opened]
+        claimed = max(before) if before else min(claims, default=None)
     item |= {
         "additions": detail.get("additions"),
         "deletions": detail.get("deletions"),
@@ -204,7 +210,7 @@ def collect(gh: Gh = orc.gh_api, now: datetime | None = None, days: int = 30) ->
     for i, _ in sorted(issues, key=lambda p: p[0].number):
         n = i.number
         if has(i, orc.ASK):
-            comments = orc.trusted_comments(gh, f"{R}/issues/{n}")
+            comments = attempt(orc.trusted_comments, gh, f"{R}/issues/{n}") or []
             needs.append(
                 {
                     "number": n,
@@ -347,13 +353,13 @@ def collect(gh: Gh = orc.gh_api, now: datetime | None = None, days: int = 30) ->
 
 def in_progress(gh: Gh, now: datetime, issue: orc.Issue, created: datetime) -> dict[str, Any]:
     n = issue.number
-    comments = orc.trusted_comments(gh, f"{R}/issues/{n}")
+    comments = attempt(orc.trusted_comments, gh, f"{R}/issues/{n}") or []
     claims = orc.open_claims(comments)
     claim = claims[-1] if claims else None
     body = (claim or {}).get("body") or ""
     m = CLAIM_BRANCH.match(body)
     branch = m[1].rstrip(".") if m else None
-    last = orc.last_activity(gh, n)
+    last = attempt(orc.last_activity, gh, n)
     claimed = orc.stamp(orc.said_at(claim)) if claim else None
     seen = last or claimed or created
     age = now - seen

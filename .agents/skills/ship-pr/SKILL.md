@@ -318,11 +318,13 @@ absolute path is what the agents were briefed with), so the cost outlives this m
 container and the progress page can show it:
 
 ```bash
-python3 scripts/pr_cost.py "$(pwd)" --comment \
-  | gh api repos/{owner}/{repo}/issues/<number>/comments -F body=@-
+body=$(python3 scripts/pr_cost.py "$(pwd)" --comment) \
+  && gh api repos/{owner}/{repo}/issues/<number>/comments -f body="$body" --jq .html_url
 ```
 
-Post it once per PR (a later one replaces it on the page if the review needed more rounds).
+It prints nothing and fails when no agent's brief named the worktree (then nothing is posted:
+an empty record would hide an earlier one). Post it once per PR, just before the merge; a later
+one replaces it on the page.
 
 Then queue the merge. `--auto` waits for `ci-ok` and merges; `--match-head-commit` makes sure
 what merges is the commit that was reviewed. Any later push drops the queued merge: queue it
@@ -359,12 +361,18 @@ without them skips this quietly: a scheduled refresh catches up.
 
 1. `python3 scripts/dashboard.py --out <scratch>/progress/index.html` (`<scratch>` is any
    temporary folder outside the repo; it reads only GitHub).
-2. `list_artifacts` with query `tik progress`: take the entry that is yours (`mine`) and its
+2. If this session hasn't yet, read the artifacts server's `guide` (topic `pages`), which it
+   asks for before a session's first publish.
+3. `list_artifacts` with query `tik progress`: take the entry that is yours (`mine`) and its
    version. If there is none, create it once with `publish_files` (no slug), title `tik progress`,
    icon `chart`, the file as `index.html`.
-3. Otherwise `publish_files` with that slug, the version as `base_version`, mode `patch`, and the
-   file as `index.html`. On a conflict, list again and retry once with the new version; the page
-   is rebuilt from GitHub each time, so nothing is lost.
+4. Otherwise `list_files` on it (the tool asks for this before changing an artifact), then
+   `publish_files` with that slug, the version as `base_version`, mode `patch`, and the file as
+   `index.html`. On a conflict, list again and retry once with the new version; the page is
+   rebuilt from GitHub each time, so nothing is lost.
+
+A refresh that fails (the script or a publish) is left to the next one or the scheduled refresh:
+it never holds up the issue or the PR.
 
 Never change who can see it (the tools can't), and put nothing on it by hand: what it shows comes
 only from GitHub through the script.
