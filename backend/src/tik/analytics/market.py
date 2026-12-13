@@ -306,10 +306,7 @@ class Market:
             self._approximate_days.setdefault(group, set()).add(day)
         return standins.rate(currency, day, first)
 
-    def rate(self, currency: str, day: date) -> Decimal:
-        """Shekels per unit of `currency` on `day`."""
-        if currency == "ILS":
-            return Decimal(1)
+    def _fx_table(self, currency: str) -> FxTable:
         if currency not in self._fx:
             rows = self.session.execute(
                 select(FxRate.date, FxRate.source, FxRate.rate_to_ils).where(
@@ -317,8 +314,19 @@ class Market:
                 )
             )
             self._fx[currency] = FxTable(currency, [(d, s, r) for d, s, r in rows])
+        return self._fx[currency]
+
+    def first_rate_day(self, currency: str) -> date | None:
+        """The first day with a stored rate of `currency`; None when there is none at all."""
+        days = self._fx_table(currency).days
+        return days[0] if days else None
+
+    def rate(self, currency: str, day: date) -> Decimal:
+        """Shekels per unit of `currency` on `day`."""
+        if currency == "ILS":
+            return Decimal(1)
         try:
-            quote = self._fx[currency].quote(day)
+            quote = self._fx_table(currency).quote(day)
         except FxError as e:
             if self.demo:
                 return self._standin_rate(currency, day)

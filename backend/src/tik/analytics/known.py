@@ -647,9 +647,8 @@ def history_notes(d: AccountData) -> list[Note]:
     if late is not None and early is not None and early.code == "history_from_rate":
         if late.params.get("currency") == early.params["currency"]:
             return [late]  # the same rate, missing for longer
-        # The estimated history starts the day after the first one with every rate (or with the
-        # transactions, where the rates begin later still).
-        day = date.fromisoformat(str(early.params["date"])) - DAY
+        # With no such rate at all: the day the estimated history would be valued on first.
+        day = d.early_rate_from or date.fromisoformat(str(early.params["date"])) - DAY
         early = no_rate_before(d.account.display_name, str(early.params["currency"]), day)
     return [n for n in (late, early) if n is not None]
 

@@ -492,7 +492,7 @@ def history_from(account: str, day: date, cause: Note | None) -> Note:
 
 def no_rate_before(account: str, currency: str, day: date) -> Note:
     """A missing rate that isn't what the account's history starts at: something else cuts it
-    later, and says from which day."""
+    later, and says from which day. `day` is the first one with a rate, where there is any."""
     return Note(
         "no_rate_before",
         f"{account}: there is also no {currency} exchange rate before {day:%d/%m/%Y}",
@@ -569,15 +569,19 @@ def with_early(market: Market, d: AccountData, currency: str) -> AccountData:
     `currency`."""
     found = early_history(market, d)
     whole, early, note = found.early, found.early, found.note
+    rate_from: date | None = None
     if whole is not None:
         early, missing = _with_rates(market, whole, currency)
         if early is not whole:
             start = whole.exact_from if early is None else early.start
             note = history_from(d.account.display_name, start, missing)
+            if missing is not None:
+                rate_from = market.first_rate_day(str(missing.params["currency"]))
     if early is None:
-        return replace(d, early_note=note) if note is not None else d
+        return replace(d, early_note=note, early_rate_from=rate_from) if note is not None else d
     exact = [t for t in d.transactions if t.value_date >= early.exact_from]
-    return replace(d, early=early, early_note=note, transactions=[*early.trades, *exact])
+    return replace(d, early=early, early_note=note, early_rate_from=rate_from,
+                   transactions=[*early.trades, *exact])  # fmt: skip
 
 
 # ---- The questions on Data

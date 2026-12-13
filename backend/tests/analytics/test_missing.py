@@ -270,8 +270,8 @@ def test_the_price_brings_the_monthly_statements_back_too(session: Session) -> N
     assert m.restores_from == settled.start == d(1, 11, 2023)
 
 
-def test_a_rate_behind_a_price_is_dated_where_it_stops_being_needed(session: Session) -> None:
-    """The dollar security left before the first rate: nothing after that day needs one."""
+def test_a_rate_behind_a_price_is_dated_at_its_first_day(session: Session) -> None:
+    """Also where the dollar security left before it, so nothing after needs a rate."""
     w = World(session)
     bank = moved_through(w, share(w, "1200001"))
     usd = w.security("1100009", {d(1, 1, 2024): "10"}, "USD")
@@ -280,7 +280,18 @@ def test_a_rate_behind_a_price_is_dated_where_it_stops_being_needed(session: Ses
     w.row(rows, d(1, 5, 2024), T.INTERNAL_TRANSFER, "0", usd, "-1")
     w.rate("USD", d(1, 6, 2024), "3.5")
     _, rate = found(w)
-    # Not valued up to 30 April; the history could start on 2 May, and there is no rate by then.
+    assert (rate.note.code, rate.note.params["date"]) == ("no_rate_before", "2024-06-01")
+
+
+def test_a_rate_that_never_was_is_dated_where_it_stops_being_needed(session: Session) -> None:
+    w = World(session)
+    bank = moved_through(w, share(w, "1200001"))
+    usd = w.security("1100009", {d(1, 1, 2024): "10"}, "USD")
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 2, 2024), T.BUY, "-10", usd, "1", currency="USD")
+    w.row(rows, d(1, 5, 2024), T.INTERNAL_TRANSFER, "0", usd, "-1")
+    _, rate = found(w)
+    # Not valued up to 30 April: the history could start on 2 May.
     assert (rate.note.code, rate.note.params["date"]) == ("no_rate_before", "2024-05-02")
 
 
@@ -370,6 +381,36 @@ def test_a_rate_that_begins_after_the_opening_is_said_once_with_its_first_day(
     assert isinstance(settled, AccountData)
     [note] = history_notes(settled)
     assert (note.code, note.params["date"]) == ("history_from_rate", "2024-02-02")
+
+
+@pytest.mark.parametrize("euros", [False, True])
+@pytest.mark.parametrize("first_rate", [d(1, 2, 2024), d(1, 6, 2024)])
+def test_returns_and_data_name_the_rates_first_day(
+    session: Session, first_rate: date, euros: bool
+) -> None:
+    """The dollar security is in the statements and at the opening, and left in March: before the
+    first rate or after it. With `euros`, a security in a currency with no rate at all came later
+    and left, so that one cuts the history behind the missing price."""
+    w = World(session)
+    bank = moved_through(w, share(w, "1200001"))
+    [x] = session.query(Security).filter_by(tase_number="1100000")
+    usd = w.security("1100009", {d(31, 12, 2023): "10"}, "USD")
+    w.rate("USD", first_rate, "3.5")
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", usd, "-2")
+    if euros:
+        eur = w.security("1100008", {d(31, 12, 2023): "10"}, "EUR")
+        w.row(rows, d(1, 7, 2024), T.INTERNAL_TRANSFER, "0", eur, "2")
+        w.row(rows, d(1, 8, 2024), T.INTERNAL_TRANSFER, "0", eur, "-2")
+    w.holdings(bank, d(30, 11, 2023), {usd: "2"})
+    for h in session.query(HoldingsSnapshot):
+        h.price = D(10)
+    w.holdings(bank, END, {x: "10"})
+    returns = _compute_returns(session, w.portfolio, "year", END, "ILS", View.NET, None, None, None,
+                               False)  # fmt: skip
+    for notes in (returns.problems, [m.note for m in found(w)]):
+        [rate] = [n for n in notes if n.params.get("currency") == "USD"]
+        assert (rate.code, rate.params["date"]) == ("no_rate_before", first_rate.isoformat())
 
 
 def test_a_question_between_older_statements_leaves_a_shares_day(session: Session) -> None:
