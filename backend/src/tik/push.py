@@ -82,7 +82,7 @@ def _unb64(text: str) -> bytes:
 def private_key(settings: Settings) -> ec.EllipticCurvePrivateKey | None:
     """The key that signs the requests; None when none is set, or it isn't 32 bytes of base64 that
     make a P-256 key (said in the log: a bad key turns notifications off, never the app)."""
-    if not settings.auth.google or not settings.push_key:
+    if not settings.auth.sign_in or not settings.push_key:
         return None
     try:
         raw = _unb64(settings.push_key)

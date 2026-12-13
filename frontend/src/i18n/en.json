@@ -1353,8 +1353,10 @@
     "members": {
       "title": "Members",
       "note": "Members can open this portfolio. Managers can also change it; viewers can only look.",
-      "inviteNote": "They see the invitation in tik when they sign in with this Google account, and get access once they accept. tik doesn't send an email, so send them the link to tik yourself. Someone new to tik can sign in once the administrator approves them.",
-      "inviteNoteAdmin": "They can sign in with this Google account right away, see the invitation in tik and get access once they accept. tik doesn't send an email, so send them the link to tik yourself.",
+      "inviteNote": "They see the invitation in tik when they sign in with an account that has this email, and get access once they accept. tik doesn't send an email, so send them the link to tik yourself. Someone new to tik can sign in once the administrator approves them.",
+      "inviteNote_named": "They see the invitation in tik when they sign in with this {{provider}} account, and get access once they accept. tik doesn't send an email, so send them the link to tik yourself. Someone new to tik can sign in once the administrator approves them.",
+      "inviteNoteAdmin": "They can sign in with an account that has this email right away, see the invitation in tik and get access once they accept. tik doesn't send an email, so send them the link to tik yourself.",
+      "inviteNoteAdmin_named": "They can sign in with this {{provider}} account right away, see the invitation in tik and get access once they accept. tik doesn't send an email, so send them the link to tik yourself.",
       "viewerNote": "Only a manager of this portfolio can invite people, change what they may do or remove them.",
       "empty": "No one else has access yet.",
       "roles": {
@@ -1443,7 +1445,8 @@
       "notSignedIn": "Hasn't signed in yet",
       "email": "Email address",
       "add": "Add",
-      "addNote": "They can sign in with this Google account right away. tik doesn't send an email, so send them the link to tik yourself.",
+      "addNote": "They can sign in with an account that has this email right away. tik doesn't send an email, so send them the link to tik yourself.",
+      "addNote_named": "They can sign in with this {{provider}} account right away. tik doesn't send an email, so send them the link to tik yourself.",
       "remove": "Remove",
       "removeLabel": "Remove {{email}}",
       "confirm": "Stop {{email}} from signing in? Their access ends at once and their waiting invitations are removed. Portfolios they are a member of keep them, and open again if you add them back.",
@@ -2137,14 +2140,18 @@
   },
   "signin": {
     "title": "Sign in to tik",
-    "intro": "tik shows the value and returns of your investments, pension and savings, worked out from the official reports your banks, brokers and funds send. This is a private site for invited people: sign in with your Google account to see your portfolio.",
-    "button": "Sign in with Google",
+    "intro": "tik shows the value and returns of your investments, pension and savings, worked out from the official reports your banks, brokers and funds send. This is a private site for invited people: sign in to see your portfolio.",
+    "intro_named": "tik shows the value and returns of your investments, pension and savings, worked out from the official reports your banks, brokers and funds send. This is a private site for invited people: sign in with your {{provider}} account to see your portfolio.",
+    "button": "Sign in",
+    "button_named": "Sign in with {{provider}}",
     "privacy": "Privacy",
     "errorTitle": "Couldn't sign you in",
     "errors": {
-      "not_invited": "This Google account isn't invited to tik. Ask the person who runs this site to add your email.",
-      "account_mismatch": "This email is already linked to a different Google account. Ask the person who runs this site for help.",
-      "email_not_verified": "Google says this email address isn't verified, so we can't sign you in.",
+      "not_invited": "This account isn't invited to tik. Ask the person who runs this site to add your email.",
+      "not_invited_named": "This {{provider}} account isn't invited to tik. Ask the person who runs this site to add your email.",
+      "account_mismatch": "This email is already linked to a different account. Ask the person who runs this site for help.",
+      "email_not_verified": "The service you sign in with didn't confirm that this email address is verified, so we can't sign you in.",
+      "email_not_verified_named": "{{provider}} didn't confirm that this email address is verified, so we can't sign you in.",
       "sign_in_failed": "Signing in didn't work. Please try again."
     },
     "waiting": {
@@ -2160,7 +2167,8 @@
     "sections": {
       "signin": {
         "title": "Signing in",
-        "body": "You sign in with Google. tik receives only your email address and name, to know who you are and to check that you were invited. It never sees your Google password or anything else in your Google account."
+        "body": "You sign in with an account at a service that the person who runs this site chose. tik receives only your email address and name, to know who you are and to check that you were invited. It never sees your password or anything else in that account.",
+        "body_named": "You sign in with {{provider}}. tik receives only your email address and name, to know who you are and to check that you were invited. It never sees your {{provider}} password or anything else in your {{provider}} account."
       },
       "data": {
         "title": "What tik keeps",

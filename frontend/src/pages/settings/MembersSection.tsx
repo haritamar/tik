@@ -2,6 +2,7 @@ import { Box, NativeSelect, Stack, Text, TextInput } from "@mantine/core";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useProviderWording } from "../../auth/provider";
 import { useMe } from "../../auth/useMe";
 import { EMAIL } from "../../lib/email";
 import { usePortfolio } from "../../portfolio/PortfolioProvider";
@@ -287,6 +288,7 @@ function PendingInvitations({ canManage }: { canManage: boolean }) {
 
 function InviteMember() {
   const { t } = useTranslation();
+  const provider = useProviderWording();
   const { invite } = useMemberChanges();
   const admin = useIsAdmin();
   const [email, setEmail] = useState("");
@@ -339,7 +341,7 @@ function InviteMember() {
         </ActionButton>
       </form>
       <Text fz={13} c={token("muted")}>
-        {t(admin ? "settings.members.inviteNoteAdmin" : "settings.members.inviteNote")}
+        {t(admin ? "settings.members.inviteNoteAdmin" : "settings.members.inviteNote", provider)}
       </Text>
       {invalid && (
         <Note tone="loss" role="alert">

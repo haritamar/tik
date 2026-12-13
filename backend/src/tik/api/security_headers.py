@@ -22,7 +22,7 @@ script in `frontend/index.html` no longer matches its hash). Where each source i
   and the web app manifest.
 - `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`: no plugins, no re-pointed
   relative links, no form posting elsewhere. Sign-in is a link to `/api/auth/login`, which
-  redirects to Google: navigations are not limited by `connect-src`.
+  redirects to the provider: navigations are not limited by `connect-src`.
 - `frame-ancestors 'none'` (and `X-Frame-Options: DENY` for older browsers): nobody frames us.
 
 FastAPI's own `/docs` and `/redoc` (local mode only) load their page from a CDN: those two paths

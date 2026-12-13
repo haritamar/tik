@@ -16,7 +16,9 @@ from tik.db.models import User
 
 COOKIE = "__session"
 MAX_AGE = 30 * 24 * 3600  # seconds a session lasts
-PENDING_AGE = 10 * 60  # seconds a sign-in may take, from the redirect to Google to the callback
+PENDING_AGE = (
+    10 * 60
+)  # seconds a sign-in may take, from the redirect to the provider to the callback
 SALT = "tik-session"
 
 

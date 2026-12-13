@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from sqlalchemy import ColumnElement, delete, or_, select, update
 from sqlalchemy.orm import Session
 
+from tik.config import GOOGLE_ISSUER
 from tik.db.enums import Role, SecurityKind
 from tik.db.models import (
     LOCAL_USER_EMAIL,
@@ -163,35 +164,59 @@ def securities_without_currency(session: Session) -> list[Security]:
 
 
 class AccountMismatchError(Exception):
-    """The email is known, but under a different Google account."""
+    """The email is known, but under a different account (or the account under a different
+    provider's)."""
 
 
 class EmailNotAllowedError(Exception):
     """The account's stored email isn't allowed and the token's can't replace it."""
 
 
+def _find_by_account(session: Session, *, issuer: str, sub: str) -> User | None:
+    """The user of a provider's account. A row with only a `google_sub` was added by the previous
+    release (while it still served after the migration, or after a rollback): it gets the new
+    columns here."""
+    user = session.scalar(select(User).where(User.oidc_issuer == issuer, User.oidc_sub == sub))
+    if user is not None or issuer != GOOGLE_ISSUER:
+        return user
+    user = session.scalar(select(User).where(User.google_sub == sub))
+    if user is not None:
+        if user.oidc_sub is not None:
+            raise AccountMismatchError
+        _link(user, issuer=issuer, sub=sub)
+    return user
+
+
+def _link(user: User, *, issuer: str, sub: str) -> None:
+    user.oidc_issuer, user.oidc_sub = issuer, sub
+    if issuer == GOOGLE_ISSUER:
+        user.google_sub = sub
+
+
 def sign_in_user(
     session: Session,
     *,
+    issuer: str,
     sub: str,
     email: str,
     name: str,
     stored_allowed: Callable[[str], bool] = lambda _email: True,
     is_admin: Callable[[str], bool] = lambda _email: False,
 ) -> User:
-    """The user for a verified Google sign-in (the caller has checked the allow-list).
+    """The user for a verified sign-in (the caller has checked the allow-list).
 
-    Found by `google_sub`; their stored email then follows the verified one (old#382), since
+    Found by the account (`issuer` and `sub` together: another provider's `sub` may be the same);
+    their stored email then follows the verified one (old#382), since
     invitations, People and the check on every request go by the stored one. It stays as it was
     when another row has the new address, or when it is an admin's and the new one isn't (the
     operator's list decides who is an admin, so a changed address doesn't end it).
 
-    Otherwise a row with that email and no `google_sub` (added ahead by `tik members add`) is
-    claimed: it gets the `sub`. An existing `google_sub` is never overwritten: an email row under
-    another account is refused. Otherwise the user is created.
+    Otherwise a row with that email and no account (added ahead by `tik members add`) is claimed:
+    it gets this one. An account is never overwritten: an email row under another one, the same
+    person's at another provider included, is refused. Otherwise the user is created.
     """
     email = email.strip().lower()
-    user = session.scalar(select(User).where(User.google_sub == sub))
+    user = _find_by_account(session, issuer=issuer, sub=sub)
     if user is not None:
         if user.email == email or (is_admin(user.email) and not is_admin(email)):
             return user
@@ -203,11 +228,12 @@ def sign_in_user(
         return user
     user = session.scalar(select(User).where(User.email == email))
     if user is not None:
-        if user.google_sub is not None or user.is_local:
+        if user.has_signed_in or user.is_local:
             raise AccountMismatchError
-        user.google_sub = sub
+        _link(user, issuer=issuer, sub=sub)
         return user
-    user = User(google_sub=sub, email=email, name=name or email.split("@")[0])
+    user = User(email=email, name=name or email.split("@")[0])
+    _link(user, issuer=issuer, sub=sub)
     session.add(user)
     session.flush()
     return user
@@ -219,7 +245,7 @@ class LocalUserError(Exception):
 
 def add_member(session: Session, *, email: str, portfolio: Portfolio, role: Role) -> User:
     """Give the email access to the portfolio (changing the role if they have one, though never
-    the last manager's), creating the user row, without a `google_sub`, when none has that email
+    the last manager's), creating the user row, without an account, when none has that email
     yet."""
     email = email.strip().lower()
     if email == LOCAL_USER_EMAIL:

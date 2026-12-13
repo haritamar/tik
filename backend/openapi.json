@@ -353,6 +353,38 @@
         }
       }
     },
+    "/api/auth/provider": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Provider",
+        "description": "Public: the sign-in and privacy pages name the provider. Null on a local install.",
+        "operationId": "getSignInProvider",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInProviderOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/logout": {
       "post": {
         "tags": [
@@ -11339,7 +11371,7 @@
           "signed_in": {
             "type": "boolean",
             "title": "Signed In",
-            "description": "has signed in with Google at least once"
+            "description": "has signed in at least once"
           },
           "is_me": {
             "type": "boolean",
@@ -12132,7 +12164,7 @@
               }
             ],
             "title": "Name",
-            "description": "their Google name, once they have signed in"
+            "description": "the name of their account, once they have signed in"
           },
           "allowed_by": {
             "$ref": "#/components/schemas/AllowedBy",
@@ -12141,7 +12173,7 @@
           "signed_in": {
             "type": "boolean",
             "title": "Signed In",
-            "description": "has signed in with Google at least once"
+            "description": "has signed in at least once"
           }
         },
         "type": "object",
@@ -13938,6 +13970,28 @@
           "cpi_convention"
         ],
         "title": "SettingsOut"
+      },
+      "SignInProviderOut": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "such as \"Google\"; null when the operator named none"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "SignInProviderOut",
+        "description": "Public: what the sign-in page calls the service people sign in with."
       },
       "SliceOut": {
         "properties": {

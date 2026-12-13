@@ -20,6 +20,6 @@ def get_settings(
     settings: SettingsDep, db: Annotated[Database, Depends(database)], _user: UserDep
 ) -> SettingsOut:
     """For signed-in callers only. Hosted, the server's directory isn't theirs to know."""
-    data_dir = "" if settings.auth.google else str(settings.data_dir)
+    data_dir = "" if settings.auth.sign_in else str(settings.data_dir)
     return SettingsOut(version=__version__, data_dir=data_dir, read_only=db.read_only,
                        cpi_convention=Convention.KNOWN.value)  # fmt: skip

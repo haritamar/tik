@@ -2,6 +2,7 @@ import { Box, Stack, Text, TextInput } from "@mantine/core";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useProviderWording } from "../../auth/provider";
 import { EMAIL } from "../../lib/email";
 import {
   type AccessRequest,
@@ -169,6 +170,7 @@ function PersonRow({ person, remove }: { person: Person; remove: Changes["remove
 
 function AddPerson({ add }: { add: Changes["add"] }) {
   const { t } = useTranslation();
+  const provider = useProviderWording();
   const [email, setEmail] = useState("");
   const [invalid, setInvalid] = useState(false);
   return (
@@ -204,7 +206,7 @@ function AddPerson({ add }: { add: Changes["add"] }) {
         </ActionButton>
       </form>
       <Text fz={13} c={token("muted")}>
-        {t("settings.people.addNote")}
+        {t("settings.people.addNote", provider)}
       </Text>
       {invalid && (
         <Note tone="loss" role="alert">

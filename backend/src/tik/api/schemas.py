@@ -106,6 +106,12 @@ class PortfolioOut(Out):
     )
 
 
+class SignInProviderOut(BaseModel):
+    """Public: what the sign-in page calls the service people sign in with."""
+
+    name: str | None = Field(description='such as "Google"; null when the operator named none')
+
+
 class HostingNoteOut(BaseModel):
     """Where the data is kept, in the operator's own words (plain text, public)."""
 
@@ -175,7 +181,7 @@ class MemberOut(Out):
     email: str
     name: str
     role: Role
-    signed_in: bool = Field(description="has signed in with Google at least once")
+    signed_in: bool = Field(description="has signed in at least once")
     is_me: bool
 
 
@@ -249,11 +255,11 @@ class PersonOut(Out):
 
     id: int | None = Field(description="to remove them; null when the operator's settings do")
     email: str
-    name: str | None = Field(description="their Google name, once they have signed in")
+    name: str | None = Field(description="the name of their account, once they have signed in")
     allowed_by: AllowedBy = Field(
         description="an admin or another email in the operator's settings, or added in the app"
     )
-    signed_in: bool = Field(description="has signed in with Google at least once")
+    signed_in: bool = Field(description="has signed in at least once")
 
 
 class AskedByOut(Out):

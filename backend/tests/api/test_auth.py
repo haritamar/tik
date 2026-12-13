@@ -1,7 +1,8 @@
-"""Google sign-in: the login redirect, the callback's checks, the session cookie, CSRF, the
-admin role and the settings that decide whether the app starts. Google is never reached: the
-token endpoint and the signing keys are replaced, and the ID tokens are signed with a key made
-here. Invented values only."""
+"""Sign-in: the login redirect, the callback's checks, the session cookie, CSRF, the admin role and
+the settings that decide whether the app starts. No provider is ever reached: its discovery
+document, token endpoint and signing keys are replaced, and the ID tokens are signed with a key made
+here. Most tests sign in with Google (`TIK_AUTH=google`); `test_oidc.py` has what differs with
+another provider. Invented values only."""
 
 from __future__ import annotations
 
@@ -20,9 +21,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from tik.api import google, session
+from tik.api import oidc, session
 from tik.api.main import create_app
 from tik.config import (
+    GOOGLE_ISSUER,
     REPO_ROOT,
     AuthConfig,
     ConfigError,
@@ -61,12 +63,28 @@ def jwk(key: rsa.RSAPrivateKey, kid: str) -> dict[str, Any]:
     return {**found, "kid": kid, "alg": "RS256", "use": "sig"}
 
 
-class FakeGoogle:
-    """Stands in for Google's token endpoint and key set."""
+class FakeProvider:
+    """Stands in for a provider: its discovery document, token endpoint and key set."""
 
-    def __init__(self) -> None:
+    def __init__(self, issuer: str = GOOGLE_ISSUER) -> None:
+        self.issuer = issuer
+        self.auth_url = "https://login.example/authorize"
+        self.token_url = "https://login.example/token"
+        self.keys_url = "https://keys.example/certs"
+        self.document: dict[str, Any] = {
+            "issuer": issuer,
+            "authorization_endpoint": self.auth_url,
+            "token_endpoint": self.token_url,
+            "jwks_uri": self.keys_url,
+            "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
+        }
+        self.keys = [jwk(SIGNING_KEY, "k1")]
+        self.discoveries = 0
+        self.authorization: str | None = None
+        self.down = False  # its discovery document can't be read
         self.claims: dict[str, Any] = {}
-        self.key, self.kid = SIGNING_KEY, "k1"
+        self.key: Any = SIGNING_KEY
+        self.kid, self.algorithm = "k1", "RS256"
         self.posted: list[dict[str, str]] = []
         self.key_fetches = 0
         self.nonce = ""
@@ -74,7 +92,7 @@ class FakeGoogle:
 
     def token(self) -> str:
         claims: dict[str, Any] = {
-            "iss": "https://accounts.google.com",
+            "iss": self.issuer,
             "aud": CLIENT_ID,
             "sub": SUB,
             "email": EMAIL,
@@ -85,34 +103,45 @@ class FakeGoogle:
             "iat": int(time.time()),
             **self.claims,
         }
-        return jwt.encode(claims, self.key, algorithm="RS256", headers={"kid": self.kid})  # type: ignore[arg-type]
+        headers = {"kid": self.kid} if self.kid else {}
+        return jwt.encode(claims, self.key, algorithm=self.algorithm, headers=headers)  # type: ignore[arg-type]
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def post_form(
+            url: str, data: dict[str, str], *, authorization: str | None = None
+        ) -> dict[str, Any]:
+            assert url == self.token_url
+            self.posted.append(data)
+            self.authorization = authorization
+            if self.token_error:
+                raise oidc.SignInError
+            return {"id_token": self.token()}
+
+        def get_json(url: str) -> tuple[Any, int]:
+            if url == self.issuer.rstrip("/") + "/.well-known/openid-configuration":
+                self.discoveries += 1
+                if self.down:
+                    raise oidc.SignInError
+                return self.document, 3600
+            assert url == self.keys_url
+            self.key_fetches += 1
+            return {"keys": self.keys}, 3600
+
+        monkeypatch.setattr(oidc, "post_form", post_form)
+        monkeypatch.setattr(oidc, "get_json", get_json)
+        oidc.reset_cache()
 
 
 @pytest.fixture
-def fake(monkeypatch: pytest.MonkeyPatch) -> FakeGoogle:
-    f = FakeGoogle()
-
-    def post_form(url: str, data: dict[str, str]) -> dict[str, Any]:
-        assert url == google.TOKEN_URL
-        f.posted.append(data)
-        if f.token_error:
-            raise google.SignInError
-        return {"id_token": f.token()}
-
-    def get_json(url: str) -> tuple[dict[str, Any], int]:
-        assert url == google.JWKS_URL
-        f.key_fetches += 1
-        return {"keys": [jwk(SIGNING_KEY, "k1")]}, 3600
-
-    monkeypatch.setattr(google, "post_form", post_form)
-    monkeypatch.setattr(google, "get_json", get_json)
-    google.reset_key_cache()
+def fake(monkeypatch: pytest.MonkeyPatch) -> FakeProvider:
+    f = FakeProvider()
+    f.install(monkeypatch)
     return f
 
 
 @pytest.fixture
 def hosted(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The database migrated (the deploy does that), then the app in Google mode."""
+    """The database migrated (the deploy does that), then the app with Google sign-in."""
     migrate(get_settings())
     for name, value in {
         "TIK_AUTH": "google",
@@ -127,7 +156,7 @@ def hosted(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def client(hosted: None, fake: FakeGoogle) -> Iterator[TestClient]:
+def client(hosted: None, fake: FakeProvider) -> Iterator[TestClient]:
     with TestClient(create_app(), headers=CSRF) as c:
         yield c
 
@@ -137,7 +166,7 @@ def db(client: TestClient) -> Database:
     return database
 
 
-def begin(client: TestClient, fake: FakeGoogle, next: str | None = None) -> dict[str, list[str]]:
+def begin(client: TestClient, fake: FakeProvider, next: str | None = None) -> dict[str, list[str]]:
     resp = client.get(
         "/api/auth/login", params={"next": next} if next else {}, follow_redirects=False
     )
@@ -152,7 +181,7 @@ def finish(client: TestClient, query: dict[str, list[str]], **over: str):  # typ
     return client.get("/api/auth/callback", params=params, follow_redirects=False)
 
 
-def sign_in(client: TestClient, fake: FakeGoogle, next: str | None = None):  # type: ignore[no-untyped-def]
+def sign_in(client: TestClient, fake: FakeProvider, next: str | None = None):  # type: ignore[no-untyped-def]
     return finish(client, begin(client, fake, next))
 
 
@@ -174,10 +203,12 @@ def failed_with(resp, code: str) -> None:  # type: ignore[no-untyped-def]
 # --- the redirect to Google -------------------------------------------------------------------
 
 
-def test_login_sends_the_browser_to_google_with_pkce(client: TestClient, fake: FakeGoogle) -> None:
+def test_login_sends_the_browser_to_google_with_pkce(
+    client: TestClient, fake: FakeProvider
+) -> None:
     resp = client.get("/api/auth/login", params={"next": "/#/returns"}, follow_redirects=False)
     target = urlparse(resp.headers["location"])
-    assert f"{target.scheme}://{target.netloc}{target.path}" == google.AUTH_URL
+    assert f"{target.scheme}://{target.netloc}{target.path}" == fake.auth_url
     q = {k: v[0] for k, v in parse_qs(target.query).items()}
     assert q["client_id"] == CLIENT_ID
     assert q["redirect_uri"] == f"{URL}/api/auth/callback"
@@ -200,13 +231,13 @@ def test_login_sends_the_browser_to_google_with_pkce(client: TestClient, fake: F
     "target", ["//evil.example", "/\\evil.example", "https://evil.example/", "evil", "/a\nb", None]
 )
 def test_next_must_stay_on_this_site(
-    client: TestClient, fake: FakeGoogle, target: str | None
+    client: TestClient, fake: FakeProvider, target: str | None
 ) -> None:
     resp = sign_in(client, fake, target)
     assert resp.status_code == 303 and resp.headers["location"] == "/"
 
 
-def test_next_is_where_the_user_lands(client: TestClient, fake: FakeGoogle) -> None:
+def test_next_is_where_the_user_lands(client: TestClient, fake: FakeProvider) -> None:
     assert sign_in(client, fake, "/?x=1#/costs").headers["location"] == "/?x=1#/costs"
 
 
@@ -220,7 +251,7 @@ def test_a_local_install_has_no_sign_in(monkeypatch: pytest.MonkeyPatch) -> None
 # --- the callback ------------------------------------------------------------------------------
 
 
-def test_the_happy_path_signs_a_new_user_in(client: TestClient, fake: FakeGoogle) -> None:
+def test_the_happy_path_signs_a_new_user_in(client: TestClient, fake: FakeProvider) -> None:
     query = begin(client, fake, "/#/returns")
     resp = finish(client, query)
     assert resp.status_code == 303 and resp.headers["location"] == "/#/returns"
@@ -230,6 +261,7 @@ def test_the_happy_path_signs_a_new_user_in(client: TestClient, fake: FakeGoogle
     challenge = hashlib.sha256(sent["code_verifier"].encode()).digest()
     assert base64.urlsafe_b64encode(challenge).rstrip(b"=").decode() == query["code_challenge"][0]
     [user] = users(client)
+    assert (user.oidc_issuer, user.oidc_sub) == (GOOGLE_ISSUER, SUB)
     assert (user.google_sub, user.email, user.name) == (SUB, EMAIL, "Noa Example")
     me = client.get("/api/auth/me").json()
     assert me["email"] == EMAIL and me["is_local"] is False and me["is_admin"] is False
@@ -237,7 +269,7 @@ def test_the_happy_path_signs_a_new_user_in(client: TestClient, fake: FakeGoogle
 
 
 def test_the_same_account_signs_in_again_without_a_second_user(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     sign_in(client, fake)
     client.post("/api/auth/logout")
@@ -245,7 +277,7 @@ def test_the_same_account_signs_in_again_without_a_second_user(
     assert len(users(client)) == 1
 
 
-def test_an_admin_is_allowed_without_being_listed(client: TestClient, fake: FakeGoogle) -> None:
+def test_an_admin_is_allowed_without_being_listed(client: TestClient, fake: FakeProvider) -> None:
     fake.claims = {"sub": "sub-boss", "email": "Boss@Example.com"}
     sign_in(client, fake)
     assert client.get("/api/auth/me").json()["is_admin"] is True
@@ -264,7 +296,7 @@ def test_an_admin_is_allowed_without_being_listed(client: TestClient, fake: Fake
     ids=["nonce", "audience", "expired", "issuer", "unverified", "no verification"],
 )
 def test_an_id_token_that_fails_a_check_signs_nobody_in(
-    client: TestClient, fake: FakeGoogle, claims: dict[str, Any]
+    client: TestClient, fake: FakeProvider, claims: dict[str, Any]
 ) -> None:
     query = begin(client, fake)
     fake.claims = claims
@@ -274,18 +306,18 @@ def test_an_id_token_that_fails_a_check_signs_nobody_in(
     error(client.get("/api/auth/me"), 401, "signed_out")
 
 
-def test_google_may_write_the_verified_flag_as_text(client: TestClient, fake: FakeGoogle) -> None:
+def test_google_may_write_the_verified_flag_as_text(client: TestClient, fake: FakeProvider) -> None:
     fake.claims = {"email_verified": "true", "iss": "accounts.google.com"}
     assert sign_in(client, fake).headers["location"] == "/"
 
 
-def test_an_unverified_email_is_said_so(client: TestClient, fake: FakeGoogle) -> None:
+def test_an_unverified_email_is_said_so(client: TestClient, fake: FakeProvider) -> None:
     query = begin(client, fake)
     fake.claims = {"email_verified": False}
     failed_with(finish(client, query), "email_not_verified")
 
 
-def test_a_token_signed_with_another_key_is_refused(client: TestClient, fake: FakeGoogle) -> None:
+def test_a_token_signed_with_another_key_is_refused(client: TestClient, fake: FakeProvider) -> None:
     query = begin(client, fake)
     fake.key, fake.kid = OTHER_KEY, "k1"
     failed_with(finish(client, query), "sign_in_failed")
@@ -295,7 +327,7 @@ def test_a_token_signed_with_another_key_is_refused(client: TestClient, fake: Fa
 
 
 def test_the_keys_are_kept_until_their_cache_lifetime_ends(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     sign_in(client, fake)
     client.post("/api/auth/logout")
@@ -303,7 +335,7 @@ def test_the_keys_are_kept_until_their_cache_lifetime_ends(
     assert fake.key_fetches == 1
 
 
-def test_a_wrong_state_or_none_fails(client: TestClient, fake: FakeGoogle) -> None:
+def test_a_wrong_state_or_none_fails(client: TestClient, fake: FakeProvider) -> None:
     query = begin(client, fake)
     failed_with(finish(client, query, state="forged"), "sign_in_failed")
     assert fake.posted == []  # nothing is exchanged for a state that isn't ours
@@ -316,28 +348,28 @@ def test_a_wrong_state_or_none_fails(client: TestClient, fake: FakeGoogle) -> No
 
 
 def test_a_sign_in_that_took_too_long_fails(
-    client: TestClient, fake: FakeGoogle, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     query = begin(client, fake)
     monkeypatch.setattr(session, "PENDING_AGE", -1)
     failed_with(finish(client, query), "sign_in_failed")
 
 
-def test_the_pending_sign_in_is_used_once(client: TestClient, fake: FakeGoogle) -> None:
+def test_the_pending_sign_in_is_used_once(client: TestClient, fake: FakeProvider) -> None:
     query = begin(client, fake)
     assert finish(client, query).headers["location"] == "/"
     failed_with(finish(client, query), "sign_in_failed")
 
 
 def test_a_failed_exchange_with_google_is_a_failed_sign_in(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     query = begin(client, fake)
     fake.token_error = True
     failed_with(finish(client, query), "sign_in_failed")
 
 
-def test_someone_not_invited_gets_nothing_created(client: TestClient, fake: FakeGoogle) -> None:
+def test_someone_not_invited_gets_nothing_created(client: TestClient, fake: FakeProvider) -> None:
     fake.claims = {"sub": "sub-eve", "email": "eve@example.com"}
     failed_with(sign_in(client, fake), "not_invited")
     assert users(client) == []
@@ -345,18 +377,19 @@ def test_someone_not_invited_gets_nothing_created(client: TestClient, fake: Fake
 
 
 def test_an_added_email_is_claimed_by_the_first_sign_in(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     with db(client).sessions() as s:
         s.add(User(email=EMAIL, name="added"))
         s.commit()
     sign_in(client, fake)
     [user] = users(client)
+    assert (user.oidc_issuer, user.oidc_sub) == (GOOGLE_ISSUER, SUB)
     assert (user.google_sub, user.name) == (SUB, "added")
 
 
 def test_an_existing_google_account_is_never_overwritten(
-    client: TestClient, fake: FakeGoogle, caplog: pytest.LogCaptureFixture
+    client: TestClient, fake: FakeProvider, caplog: pytest.LogCaptureFixture
 ) -> None:
     with db(client).sessions() as s:
         s.add(User(email=EMAIL, name="theirs", google_sub="sub-other"))
@@ -365,10 +398,10 @@ def test_an_existing_google_account_is_never_overwritten(
     [user] = users(client)
     assert user.google_sub == "sub-other"
     error(client.get("/api/auth/me"), 401, "signed_out")
-    assert EMAIL not in caplog.text and "another Google account" in caplog.text
+    assert EMAIL not in caplog.text and "belongs to another account" in caplog.text
 
 
-def test_the_local_user_cannot_be_claimed(client: TestClient, fake: FakeGoogle) -> None:
+def test_the_local_user_cannot_be_claimed(client: TestClient, fake: FakeProvider) -> None:
     from tik.db.models import LOCAL_USER_EMAIL
 
     fake.claims = {"email": LOCAL_USER_EMAIL}
@@ -385,13 +418,13 @@ def test_nobody_is_signed_out_by_default(client: TestClient) -> None:
     error(client.get("/api/me"), 401, "signed_out")
 
 
-def test_a_tampered_cookie_is_signed_out(client: TestClient, fake: FakeGoogle) -> None:
+def test_a_tampered_cookie_is_signed_out(client: TestClient, fake: FakeProvider) -> None:
     sign_in(client, fake)
     put_cookie(client, client.cookies["__session"][:-3] + "abc")
     error(client.get("/api/auth/me"), 401, "signed_out")
 
 
-def test_a_cookie_for_another_key_is_signed_out(client: TestClient, fake: FakeGoogle) -> None:
+def test_a_cookie_for_another_key_is_signed_out(client: TestClient, fake: FakeProvider) -> None:
     from itsdangerous import URLSafeTimedSerializer
 
     forged = URLSafeTimedSerializer("another-key", salt=session.SALT).dumps({"u": 1})
@@ -400,7 +433,7 @@ def test_a_cookie_for_another_key_is_signed_out(client: TestClient, fake: FakeGo
 
 
 def test_a_session_expires(
-    client: TestClient, fake: FakeGoogle, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sign_in(client, fake)
     assert client.get("/api/auth/me").status_code == 200
@@ -409,7 +442,7 @@ def test_a_session_expires(
 
 
 def test_removing_an_email_revokes_access_on_the_next_request(
-    client: TestClient, fake: FakeGoogle, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sign_in(client, fake)
     assert client.get("/api/portfolios").status_code == 200
@@ -417,7 +450,7 @@ def test_removing_an_email_revokes_access_on_the_next_request(
     error(client.get("/api/portfolios"), 401, "signed_out")
 
 
-def test_a_deleted_user_is_signed_out(client: TestClient, fake: FakeGoogle) -> None:
+def test_a_deleted_user_is_signed_out(client: TestClient, fake: FakeProvider) -> None:
     sign_in(client, fake)
     with db(client).sessions() as s:
         s.delete(s.get_one(User, users(client)[0].id))
@@ -425,7 +458,7 @@ def test_a_deleted_user_is_signed_out(client: TestClient, fake: FakeGoogle) -> N
     error(client.get("/api/auth/me"), 401, "signed_out")
 
 
-def test_the_cookie_never_makes_the_local_user(client: TestClient, fake: FakeGoogle) -> None:
+def test_the_cookie_never_makes_the_local_user(client: TestClient, fake: FakeProvider) -> None:
     from itsdangerous import URLSafeTimedSerializer
 
     with db(client).sessions() as s:
@@ -435,7 +468,7 @@ def test_the_cookie_never_makes_the_local_user(client: TestClient, fake: FakeGoo
     error(client.get("/api/auth/me"), 401, "signed_out")
 
 
-def test_logout_clears_the_session(client: TestClient, fake: FakeGoogle) -> None:
+def test_logout_clears_the_session(client: TestClient, fake: FakeProvider) -> None:
     sign_in(client, fake)
     resp = client.post("/api/auth/logout")
     assert resp.status_code == 204 and "__session=" in resp.headers["set-cookie"]
@@ -449,7 +482,7 @@ def cookie_of(payload: dict[str, Any]) -> str:
 
 
 def test_signing_out_on_all_devices_refuses_every_earlier_cookie_of_that_user(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     sign_in(client, fake)
     phone = client.cookies["__session"]
@@ -481,7 +514,7 @@ def test_signing_out_on_all_devices_refuses_every_earlier_cookie_of_that_user(
 
 
 def test_a_refused_cookie_is_not_revived_by_starting_a_sign_in(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     """Starting (or failing) a sign-in writes the cookie's payload again: with its old version."""
     sign_in(client, fake)
@@ -494,7 +527,7 @@ def test_a_refused_cookie_is_not_revived_by_starting_a_sign_in(
     error(client.get("/api/me"), 401, "signed_out")
 
 
-def test_a_normal_sign_out_leaves_the_other_devices(client: TestClient, fake: FakeGoogle) -> None:
+def test_a_normal_sign_out_leaves_the_other_devices(client: TestClient, fake: FakeProvider) -> None:
     sign_in(client, fake)
     phone = client.cookies["__session"]
     client.post("/api/auth/logout")
@@ -503,7 +536,7 @@ def test_a_normal_sign_out_leaves_the_other_devices(client: TestClient, fake: Fa
 
 
 def test_a_cookie_from_before_there_were_versions_still_works(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     sign_in(client, fake)
     uid = users(client)[0].id
@@ -515,7 +548,7 @@ def test_a_cookie_from_before_there_were_versions_still_works(
 
 
 def test_signing_out_on_all_devices_needs_the_csrf_header(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     sign_in(client, fake)
     error(client.post("/api/auth/logout-all", headers={"X-Tik-Csrf": ""}), 403, "csrf")
@@ -528,7 +561,9 @@ def test_a_local_install_has_no_sessions_to_end() -> None:
         assert local.get("/api/me").json()["is_local"] is True
 
 
-def test_a_signed_in_user_opens_only_their_portfolios(client: TestClient, fake: FakeGoogle) -> None:
+def test_a_signed_in_user_opens_only_their_portfolios(
+    client: TestClient, fake: FakeProvider
+) -> None:
     with db(client).sessions() as s:
         mine, theirs = Portfolio(name="Mine"), Portfolio(name="Theirs")
         s.add_all([mine, theirs])
@@ -546,9 +581,9 @@ def test_a_signed_in_user_opens_only_their_portfolios(client: TestClient, fake: 
 
 
 def test_every_route_needs_a_session_but_the_public_ones(client: TestClient) -> None:
-    """In Google mode no route answers a signed-out caller with data: each goes through the
+    """With sign-in no route answers a signed-out caller with data: each goes through the
     user (`identify`), directly or through `current_portfolio`."""
-    public = {"/api/health", "/api/auth/logout", "/api/hosting-note"}
+    public = {"/api/health", "/api/auth/logout", "/api/auth/provider", "/api/hosting-note"}
     checked = 0
     for path, ops in client.app.openapi()["paths"].items():  # type: ignore[attr-defined]
         if path in public:
@@ -604,7 +639,7 @@ def test_the_privacy_page_is_public_and_the_health_check_too(client: TestClient)
 # --- CSRF ------------------------------------------------------------------------------------
 
 
-def test_a_change_without_the_header_is_refused(client: TestClient, fake: FakeGoogle) -> None:
+def test_a_change_without_the_header_is_refused(client: TestClient, fake: FakeProvider) -> None:
     sign_in(client, fake)
     resp = client.post("/api/portfolios", json={"name": "X"}, headers={"X-Tik-Csrf": ""})
     error(resp, 403, "csrf")
@@ -613,7 +648,7 @@ def test_a_change_without_the_header_is_refused(client: TestClient, fake: FakeGo
     assert client.get("/api/portfolios").json() == []
 
 
-def test_a_change_from_another_origin_is_refused(client: TestClient, fake: FakeGoogle) -> None:
+def test_a_change_from_another_origin_is_refused(client: TestClient, fake: FakeProvider) -> None:
     sign_in(client, fake)
     body = {"name": "X"}
     resp = client.post("/api/portfolios", json=body, headers={"Origin": "https://evil.example"})
@@ -622,7 +657,7 @@ def test_a_change_from_another_origin_is_refused(client: TestClient, fake: FakeG
     assert client.post("/api/portfolios", json={"name": "Y"}).status_code == 201  # no Origin
 
 
-def test_reads_need_no_header(client: TestClient, fake: FakeGoogle) -> None:
+def test_reads_need_no_header(client: TestClient, fake: FakeProvider) -> None:
     sign_in(client, fake)
     resp = client.get("/api/me", headers={"X-Tik-Csrf": "", "Origin": "https://evil.example"})
     assert resp.status_code == 200
@@ -639,7 +674,7 @@ def test_no_site_is_let_in_by_cors(client: TestClient) -> None:
 # --- the admin role ----------------------------------------------------------------------------
 
 
-def as_admin(client: TestClient, fake: FakeGoogle, email: str) -> None:
+def as_admin(client: TestClient, fake: FakeProvider, email: str) -> None:
     fake.claims = {"sub": f"sub-{email}", "email": email}
     sign_in(client, fake)
     with db(client).sessions() as s:
@@ -655,7 +690,7 @@ def as_admin(client: TestClient, fake: FakeGoogle, email: str) -> None:
 
 
 def test_refresh_and_rebuild_are_for_admins(
-    client: TestClient, fake: FakeGoogle, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("tik.api.routes.marketdata.run_refresh", lambda *a, **k: None)
     monkeypatch.setattr("tik.api.routes.admin.run_rebuild", lambda *a: None)
@@ -669,7 +704,7 @@ def test_refresh_and_rebuild_are_for_admins(
 
 
 def test_shared_public_data_is_committed_by_admins_only(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     from tik.db.models import PensionTrackMonth, PensionTrackMonthHistory
     from tik.marketdata import pension_tracks as pt
@@ -701,7 +736,7 @@ def test_shared_public_data_is_committed_by_admins_only(
         assert kept.user_id == boss and kept.file_sha256 == keys[1]
 
 
-def test_a_database_write_cannot_make_an_admin(client: TestClient, fake: FakeGoogle) -> None:
+def test_a_database_write_cannot_make_an_admin(client: TestClient, fake: FakeProvider) -> None:
     as_admin(client, fake, EMAIL)
     with db(client).sessions() as s:
         s.execute(User.__table__.update().values(name="boss@example.com"))  # type: ignore[attr-defined]
@@ -731,20 +766,20 @@ LOCALS = [{}, {"TIK_MODE": "local"}, {"TIK_MODE": "local", "K_SERVICE": "tik"}]
 def test_server_mode_refuses_the_local_user_and_an_http_address(server: dict[str, str]) -> None:
     assert is_server(server)
     for env in (server, {**server, "TIK_AUTH": "local"}):
-        with pytest.raises(ConfigError, match="TIK_AUTH=google"):
+        with pytest.raises(ConfigError, match="TIK_AUTH=oidc or google"):
             get_auth_config(env)
-        assert get_auth_config(env, strict=False).google is False  # a command, not the app
+        assert get_auth_config(env, strict=False).sign_in is False  # a command, not the app
     with pytest.raises(ConfigError, match="https"):
         get_auth_config({**GOOGLE, **server, "TIK_PUBLIC_URL": "http://tik.example"})
-    assert get_auth_config({**GOOGLE, **server}).google
+    assert get_auth_config({**GOOGLE, **server}).sign_in
 
 
 @pytest.mark.parametrize("local", LOCALS)
 def test_local_mode_allows_the_local_user_and_an_http_address(local: dict[str, str]) -> None:
     assert not is_server(local)
-    assert get_auth_config(local).google is False
+    assert get_auth_config(local).sign_in is False
     http = get_auth_config({**GOOGLE, **local, "TIK_PUBLIC_URL": "http://localhost:8000"})
-    assert http.google and not http.secure_cookies
+    assert http.sign_in and not http.secure_cookies
 
 
 @pytest.mark.parametrize("strict", [True, False])
@@ -777,7 +812,7 @@ def test_google_mode_needs_every_setting() -> None:
         with pytest.raises(ConfigError, match=missing):
             get_auth_config(env)
     config = get_auth_config({**GOOGLE, "K_SERVICE": "tik"})
-    assert config.google and config.public_url == "https://tik.example"
+    assert config.sign_in and config.public_url == "https://tik.example"
     assert config.redirect_uri == "https://tik.example/api/auth/callback" and config.secure_cookies
 
 
@@ -787,7 +822,7 @@ def test_an_unknown_mode_is_refused() -> None:
 
 
 def test_the_cli_reads_google_settings_without_demanding_them() -> None:
-    assert get_auth_config({"TIK_AUTH": "google"}, strict=False).google
+    assert get_auth_config({"TIK_AUTH": "google"}, strict=False).sign_in
 
 
 def test_the_email_lists_are_trimmed_and_lower_cased() -> None:
@@ -834,17 +869,19 @@ def test_the_session_key_must_be_long_enough() -> None:
         get_auth_config({**GOOGLE, "TIK_SESSION_KEY": short})
     with pytest.raises(ConfigError, match="32 bytes"):
         get_auth_config({**GOOGLE, "TIK_SESSION_KEY": "short key!"})
-    assert get_auth_config({**GOOGLE, "TIK_SESSION_KEY": "x" * 32 + "!"}).google
+    assert get_auth_config({**GOOGLE, "TIK_SESSION_KEY": "x" * 32 + "!"}).sign_in
 
 
-def test_a_token_a_little_past_its_expiry_is_accepted(client: TestClient, fake: FakeGoogle) -> None:
+def test_a_token_a_little_past_its_expiry_is_accepted(
+    client: TestClient, fake: FakeProvider
+) -> None:
     query = begin(client, fake)
     fake.claims = {"exp": int(time.time()) - 30}
     assert finish(client, query).headers["location"] == "/"
 
 
 def test_a_changed_google_email_follows_into_the_allowed_one(
-    client: TestClient, fake: FakeGoogle, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sign_in(client, fake)
     monkeypatch.setenv("TIK_ALLOWED_EMAILS", "new@example.com")
@@ -855,7 +892,7 @@ def test_a_changed_google_email_follows_into_the_allowed_one(
 
 
 def test_a_changed_email_that_another_row_has_is_refused(
-    client: TestClient, fake: FakeGoogle, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sign_in(client, fake)
     with db(client).sessions() as s:

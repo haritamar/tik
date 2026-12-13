@@ -31,7 +31,7 @@ from tik.db.models import User
 
 
 def _hosted_only(settings: SettingsDep) -> None:
-    if not settings.auth.google:
+    if not settings.auth.sign_in:
         raise ApiError(404, "not_found", "there are no notifications on a local install")
 
 

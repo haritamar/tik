@@ -22,7 +22,7 @@ from tik.db.models import ErrorLog, Feedback, Membership, Portfolio, Security, U
 from ..analytics.helpers import Book
 from ..test_same_fund import build
 from .test_access import change_routes, filled
-from .test_auth import EMAIL, FakeGoogle, client, db, fake, hosted, sign_in  # noqa: F401
+from .test_auth import EMAIL, FakeProvider, client, db, fake, hosted, sign_in  # noqa: F401
 from .test_routes import error
 from .test_same_fund import answer
 from .test_same_fund import shared as shared_fund
@@ -54,7 +54,7 @@ def add_portfolio(client: TestClient, name: str, email: str | None = None) -> in
         return portfolio.id
 
 
-def enter(client: TestClient, fake: FakeGoogle, email: str) -> None:
+def enter(client: TestClient, fake: FakeProvider, email: str) -> None:
     fake.claims = {"sub": f"sub-{email}", "email": email}
     sign_in(client, fake)
 
@@ -69,7 +69,9 @@ def local() -> Iterator[TestClient]:
         yield c
 
 
-def test_everyone_who_is_signed_in_sees_the_demo_last(client: TestClient, fake: FakeGoogle) -> None:
+def test_everyone_who_is_signed_in_sees_the_demo_last(
+    client: TestClient, fake: FakeProvider
+) -> None:
     demo = add_demo(client)
     error(client.get("/api/accounts", headers=head(demo)), 401, "signed_out")
     for email in (EMAIL, BOSS):
@@ -84,7 +86,7 @@ def test_everyone_who_is_signed_in_sees_the_demo_last(client: TestClient, fake: 
         assert client.get(f"/api/portfolios/{demo}/members").json() == []
 
 
-def test_the_demo_is_nobodys_own_portfolio(client: TestClient, fake: FakeGoogle) -> None:
+def test_the_demo_is_nobodys_own_portfolio(client: TestClient, fake: FakeProvider) -> None:
     demo = add_demo(client)
     enter(client, fake, EMAIL)
     assert [p["id"] for p in client.get("/api/portfolios").json()] == [demo]
@@ -95,7 +97,7 @@ def test_the_demo_is_nobodys_own_portfolio(client: TestClient, fake: FakeGoogle)
     assert client.post("/api/portfolios", json={"name": "Demo"}).status_code == 201
 
 
-def test_the_demo_opens_no_other_portfolio(client: TestClient, fake: FakeGoogle) -> None:
+def test_the_demo_opens_no_other_portfolio(client: TestClient, fake: FakeProvider) -> None:
     demo, theirs = add_demo(client), add_portfolio(client, "Theirs")
     enter(client, fake, EMAIL)
     with db(client).sessions() as session:
@@ -143,7 +145,7 @@ def test_the_local_user_changes_nothing_in_the_demo(local: TestClient) -> None:
 
 @pytest.mark.parametrize("email", [EMAIL, BOSS])
 def test_nobody_signed_in_changes_anything_in_the_demo(
-    client: TestClient, fake: FakeGoogle, email: str
+    client: TestClient, fake: FakeProvider, email: str
 ) -> None:
     demo = add_demo(client)
     enter(client, fake, email)
@@ -158,7 +160,7 @@ def test_nobody_signed_in_changes_anything_in_the_demo(
 
 
 def test_an_admin_is_asked_about_no_shared_fund_in_the_demo(
-    client: TestClient, fake: FakeGoogle
+    client: TestClient, fake: FakeProvider
 ) -> None:
     """The pair is other portfolios': asked in the admin's own, never in the demo."""
     fund, _ = shared_fund(client)

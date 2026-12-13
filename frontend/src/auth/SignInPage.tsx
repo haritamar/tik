@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { LanguageToggle } from "../shell/controls";
 import { token } from "../theme/theme";
+import { useProviderWording } from "./provider";
 
 const ERRORS = ["not_invited", "account_mismatch", "email_not_verified", "sign_in_failed"] as const;
 
@@ -24,9 +25,10 @@ function errorOf(search: string): (typeof ERRORS)[number] | null {
     : "sign_in_failed";
 }
 
-/** Shown instead of the app whenever nobody is signed in (hosted). One button, Google's. */
+/** Shown instead of the app whenever nobody is signed in (hosted). One button, to the provider. */
 export function SignInPage() {
   const { t } = useTranslation();
+  const provider = useProviderWording();
   const error = errorOf(window.location.search);
   // Not an error: they are invited. Checking again is signing in again.
   const waiting = new URLSearchParams(window.location.search).get("error") === WAITING;
@@ -67,15 +69,15 @@ export function SignInPage() {
           {t(waiting ? "signin.waiting.title" : "signin.title")}
         </Title>
         <Text c={token(waiting ? "text" : "muted")}>
-          {t(waiting ? "signin.waiting.body" : "signin.intro")}
+          {t(waiting ? "signin.waiting.body" : "signin.intro", provider)}
         </Text>
         {error !== null && (
           <Alert color="red" role="alert" title={t("signin.errorTitle")}>
-            {t(`signin.errors.${error}`)}
+            {t(`signin.errors.${error}`, provider)}
           </Alert>
         )}
         <Button component="a" href={href} size="md" radius={12}>
-          {t(waiting ? "signin.waiting.check" : "signin.button")}
+          {t(waiting ? "signin.waiting.check" : "signin.button", provider)}
         </Button>
         <Text fz={14}>
           <a href="/#/privacy" style={{ color: token("accent-text") }}>

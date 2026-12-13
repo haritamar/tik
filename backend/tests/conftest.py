@@ -111,7 +111,7 @@ def local_test_client(monkeypatch: pytest.MonkeyPatch) -> None:
     def init(self: TestClient, app: Any, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("base_url", "http://localhost")
         auth = getattr(getattr(app, "state", None), "auth", None)
-        if auth is not None and not auth.google:
+        if auth is not None and not auth.sign_in:
             kwargs["headers"] = {"X-Tik-Csrf": "1", **(kwargs.get("headers") or {})}
         original(self, app, *args, **kwargs)
 

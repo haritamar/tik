@@ -1055,3 +1055,58 @@ def test_demo_portfolio_migration() -> None:
         assert conn.execute(text("SELECT count(*) FROM portfolios")).scalar_one() == 2
     engine.dispose()
     command.upgrade(cfg, "head")
+
+
+def test_user_oidc_identity_migration() -> None:
+    """Google's accounts get the new columns, rows without an account stay without one, and nothing
+    hanging off a user is lost. The previous release, which knows only `google_sub`, still finds
+    people by it and adds them."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "a4d7e9c2b615")
+    engine = make_engine(settings.db_url)
+    insert = text(
+        "INSERT INTO users (google_sub, email, name, locale, is_local)"
+        " VALUES (:sub, :email, 'n', 'he', false)"
+    )
+    with engine.begin() as conn:
+        conn.execute(insert, {"sub": "sub-a", "email": "a@example.com"})
+        conn.execute(insert, {"sub": None, "email": "added@example.com"})
+        conn.execute(text("INSERT INTO portfolios (name, locale) VALUES ('p', 'he')"))
+        conn.execute(
+            text(
+                "INSERT INTO memberships (user_id, portfolio_id, role)"
+                " SELECT u.id, p.id, 'manage' FROM users u, portfolios p WHERE NOT u.is_local"
+            )
+        )
+    command.upgrade(cfg, "e6b3d9f2a714")
+
+    def stored() -> dict[str, tuple[str | None, str | None, str | None]]:
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT email, google_sub, oidc_issuer, oidc_sub FROM users"))
+            return {r.email: (r.google_sub, r.oidc_issuer, r.oidc_sub) for r in rows}
+
+    google = "https://accounts.google.com"
+    before = {
+        "local@tik.invalid": (None, None, None),
+        "a@example.com": ("sub-a", google, "sub-a"),
+        "added@example.com": (None, None, None),
+    }
+    assert stored() == before
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT count(*) FROM memberships")).scalar_one() == 2
+        # The previous release's statements.
+        conn.execute(insert, {"sub": "sub-b", "email": "b@example.com"})
+        conn.execute(
+            text("UPDATE users SET google_sub = 'sub-c' WHERE email = 'added@example.com'")
+        )
+        found = text("SELECT email FROM users WHERE google_sub = 'sub-a'")
+        assert conn.execute(found).scalar_one() == "a@example.com"
+    assert stored()["b@example.com"] == ("sub-b", None, None)
+    command.downgrade(cfg, "a4d7e9c2b615")
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM memberships")).scalar_one() == 2
+        subs = conn.execute(text("SELECT google_sub FROM users WHERE google_sub IS NOT NULL"))
+        assert set(subs.scalars()) == {"sub-a", "sub-b", "sub-c"}
+    engine.dispose()
+    command.upgrade(cfg, "head")

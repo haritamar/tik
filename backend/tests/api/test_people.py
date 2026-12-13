@@ -18,7 +18,7 @@ from tik.db.models import LOCAL_USER_EMAIL, AllowedPerson, Invitation, Membershi
 
 from .test_auth import (  # noqa: F401 (fixtures)
     EMAIL,
-    FakeGoogle,
+    FakeProvider,
     client,
     db,
     failed_with,
@@ -38,7 +38,7 @@ APPROVE, REFUSE = f"{PEOPLE}/requests/approve", f"{PEOPLE}/requests/refuse"
 class Browser:
     """One browser in which people sign in after one another."""
 
-    def __init__(self, client: TestClient, fake: FakeGoogle) -> None:  # noqa: F811
+    def __init__(self, client: TestClient, fake: FakeProvider) -> None:  # noqa: F811
         self.client, self.fake = client, fake
 
     def sign_in(self, email: str, **claims: Any) -> Any:
@@ -66,7 +66,7 @@ class Browser:
 
 
 @pytest.fixture
-def b(client: TestClient, fake: FakeGoogle) -> Browser:  # noqa: F811
+def b(client: TestClient, fake: FakeProvider) -> Browser:  # noqa: F811
     return Browser(client, fake)
 
 
