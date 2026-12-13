@@ -76,3 +76,7 @@ orchestrate *args:
 # the answer-questions skill does them in one pass with a session
 questions:
     uv run --no-project --python 3.14 scripts/orchestrate.py questions
+
+# Build the progress page from GitHub (#229): --out FILE; sessions publish it as an artifact (ship-pr)
+dashboard *args:
+    uv run --no-project --python 3.14 scripts/dashboard.py {{ args }}

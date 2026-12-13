@@ -251,3 +251,29 @@ def test_main_summary_needs_no_worktree(tmp_path: Path, monkeypatch, capsys) -> 
     assert "tik-a" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         cost.main(["--transcripts", str(tmp_path)])
+
+
+def test_comment_carries_the_totals_for_the_dashboard(root: Path) -> None:
+    found = cost.collect(root, Path(TREE))
+    body = cost.comment_body(found, {"sonnet": {"input": 1_000_000.0}})
+    lines = body.splitlines()
+    assert lines[0] == cost.COST_MARK
+    data = json.loads(lines[1].removeprefix("<!-- tik-cost-data ").removesuffix(" -->"))
+    assert data["cost"] == "3.00" and data["unpriced"] is True and data["agents"] == 2
+    assert data["models"]["sonnet"] == {
+        "input": 3,
+        "output": 70,
+        "cache_read": 300,
+        "cache_write": 1000,
+    }
+    assert "2 agents, $3.00 + unpriced models" in body
+    assert "- sonnet: 3 / 70 / 300 / 1,000" in body
+    empty = cost.comment_body([], {})
+    assert '"cost": null' in empty and "0 agents, none" in empty
+
+
+def test_main_comment_prints_only_the_comment(root: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cost, "PRICES_FILE", Path("/nonexistent.json"))
+    assert cost.main([TREE, "--transcripts", str(root), "--comment"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(cost.COST_MARK + "\n") and "messages" not in out
