@@ -1549,10 +1549,10 @@ class ImportService:
 
     def _waits(self, security: Security, p: Proposal) -> bool:
         """Whether the fact is left to an admin: another portfolio holds a security it changes
-        and whoever imports isn't one (a currency another report stated has two answers, so then
-        even an admin is asked), or securities an account holds together would be merged, which
-        can't be done, whoever holds and imports them, or an admin was asked and something else
-        is stored, or the currency stored is one that only a report with no rows left stated: the
+        and whoever imports isn't one (a currency another report stated has two answers, and
+        securities an account holds together can't be merged, so then even an admin is asked, and
+        for a listing of its own whoever holds it), or an admin was asked and something else is
+        stored, or the currency stored is one that only a report with no rows left stated: the
         only holder has no such file to check, or the same file settles another currency: there
         is no other report to check either."""
         if p.second:
@@ -1568,7 +1568,9 @@ class ImportService:
             stated = [s for s in (security, p.other) if s and self._report_stated(s)]
             return not any(self._currency_backed(s) for s in stated)
         apart = p.other is not None and held_together(self.session, p.other.id, security.id)
-        return apart or (shared and (conflict or not self.admin))
+        if apart and security.tase_number is None:  # its reports stay on it (`_listing_kept`)
+            return True
+        return shared and (conflict or apart or not self.admin)
 
     @staticmethod
     def _report_stated(security: Security) -> bool:
