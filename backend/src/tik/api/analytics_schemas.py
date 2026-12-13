@@ -739,7 +739,8 @@ class HistoryCutOut(BaseModel):
     account: str
     history_from: date = Field(description="the day its history counts from without the prices")
     restores_from: date | None = Field(
-        description="the day it can count from with them; null when something else is missing too"
+        description="the day it can count from with them; null when something else is missing too, "
+        "or when the day depends on what the prices are"
     )
 
 
@@ -755,7 +756,7 @@ class MissingOut(BaseModel):
     )
     restores_from: date | None = Field(
         description="the day the account's history would start from with a price for the security, "
-        "when that alone cuts it"
+        "when that alone cuts it and the day doesn't depend on what the price is"
     )
 
 

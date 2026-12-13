@@ -3576,7 +3576,7 @@ export interface components {
       history_from: string;
       /**
        * Restores From
-       * @description the day it can count from with them; null when something else is missing too
+       * @description the day it can count from with them; null when something else is missing too, or when the day depends on what the prices are
        */
       restores_from: string | null;
     };
@@ -4068,7 +4068,7 @@ export interface components {
       fix: components["schemas"]["Fix"] | null;
       /**
        * Restores From
-       * @description the day the account's history would start from with a price for the security, when that alone cuts it
+       * @description the day the account's history would start from with a price for the security, when that alone cuts it and the day doesn't depend on what the price is
        */
       restores_from: string | null;
     };

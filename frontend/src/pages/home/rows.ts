@@ -199,6 +199,7 @@ const SUMMARY_NOTE_CODES: ReadonlySet<string> = new Set([
   "history_from",
   "history_from_price",
   "history_from_rate",
+  "no_rate_before",
   "estimated_history",
   "estimated_prices_large",
   "statements_gap",

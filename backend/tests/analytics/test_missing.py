@@ -3,20 +3,20 @@ invented."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal as D
 
 import pytest
 from sqlalchemy.orm import Session
 
 from tik.analytics.flows import AccountData, View
-from tik.analytics.known import settle
+from tik.analytics.known import history_notes, settle
 from tik.analytics.missing import Fix, Missing, missing_data
 from tik.analytics.series import Freq
 from tik.api.routes.analytics import _compute_returns, _compute_value_series, summary
 from tik.api.routes.datahealth import _prices
 from tik.db.enums import CashModel, Institution, ReportKind, SecurityKind, TransactionType
-from tik.db.models import Account, HoldingsSnapshot, Security
+from tik.db.models import Account, HoldingsSnapshot, Security, StatementChange
 from tik.reconcile.price_gaps import price_gaps
 
 from .test_known import World, d
@@ -116,8 +116,10 @@ def test_nothing_is_promised_where_a_rate_is_missing_too(session: Session) -> No
     w.rate("USD", d(1, 6, 2024), "3.5")
     cut, rate = found(w)
     assert (cut.note.code, cut.restores_from) == ("history_from_price", None)
-    assert (rate.note.code, rate.fix) == ("history_from_rate", Fix.RATE)  # named as well
-    assert rate.note.params["currency"] == "USD"
+    # Named as well, with the day of the first rate: the account has one start day, the price's.
+    assert (rate.note.code, rate.fix) == ("no_rate_before", Fix.RATE)
+    assert rate.note.params == {"account": "Bank", "currency": "USD", "date": "2024-06-01"}
+    assert rate.note == "Bank: there is also no USD exchange rate before 01/06/2024"
     w.rate("USD", d(31, 12, 2023), "3.5")
     [cut] = found(w)
     assert cut.restores_from == d(1, 1, 2024)
@@ -266,6 +268,171 @@ def test_the_price_brings_the_monthly_statements_back_too(session: Session) -> N
     settled = settle(session, bank, w.market(), END, daily=True)
     assert isinstance(settled, AccountData)
     assert m.restores_from == settled.start == d(1, 11, 2023)
+
+
+def test_a_rate_behind_a_price_is_dated_where_it_stops_being_needed(session: Session) -> None:
+    """The dollar security left before the first rate: nothing after that day needs one."""
+    w = World(session)
+    bank = moved_through(w, share(w, "1200001"))
+    usd = w.security("1100009", {d(1, 1, 2024): "10"}, "USD")
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 2, 2024), T.BUY, "-10", usd, "1", currency="USD")
+    w.row(rows, d(1, 5, 2024), T.INTERNAL_TRANSFER, "0", usd, "-1")
+    w.rate("USD", d(1, 6, 2024), "3.5")
+    _, rate = found(w)
+    # Not valued up to 30 April; the history could start on 2 May, and there is no rate by then.
+    assert (rate.note.code, rate.note.params["date"]) == ("no_rate_before", "2024-05-02")
+
+
+@pytest.mark.parametrize(
+    ("stated", "value", "opening", "promised"),
+    [
+        ("10", "1000", "20", None),  # at 50 a unit it looks like a split: the statements wait
+        ("10", "20", "20", None),  # at the supposed price of 1 it looks like one
+        ("10", "1000", "10", d(1, 12, 2023)),
+        ("10", "1000", "11", d(1, 12, 2023)),  # too small a change for a split
+        (None, None, "20", d(1, 12, 2023)),  # it appears: never a split
+    ],
+)
+def test_no_day_is_promised_where_the_units_changed(
+    session: Session, stated: str | None, value: str | None, opening: str, promised: date | None
+) -> None:
+    """Y's units in the last statement and at the opening."""
+    w = World(session)
+    x, y = w.security("1100001", {d(31, 12, 2023): "100"}), fund(w)
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", y, f"-{opening}")
+    held, values = {x: "10"}, {x: "1000"}
+    if stated is not None and value is not None:
+        held[y], values[y] = stated, value
+    w.holdings(bank, d(30, 11, 2023), held, values=values)
+    w.holdings(bank, END, {x: "10"})
+    [m] = found(w)
+    assert (m.note.code, m.restores_from) == ("history_from_price", promised)
+    w.price(y, d(1, 2, 2024), "50")
+    settled = settle(session, bank, w.market(), END, daily=True)
+    assert isinstance(settled, AccountData)
+    waits = (stated, value, opening) == ("10", "1000", "20")
+    assert settled.start == (d(1, 1, 2024) if waits else d(1, 12, 2023))
+
+
+def test_a_rate_the_statements_lack_gives_no_second_start_day(session: Session) -> None:
+    """Both causes are found at once here: Y cuts the history in March, and the dollar security
+    in the statements has no rate before 15 November."""
+    w = World(session)
+    y = share(w, "1200001")
+    bank = moved_through(w, y)
+    usd = w.security("1100009", {d(31, 12, 2023): "10"}, "USD")
+    w.rate("USD", d(15, 11, 2023), "3.5")
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", usd, "-2")
+    for day in (d(31, 10, 2023), d(30, 11, 2023)):
+        w.holdings(bank, day, {usd: "2"})
+    for h in session.query(HoldingsSnapshot):
+        h.price = D(10)
+    session.flush()
+    [x] = session.query(Security).filter_by(tase_number="1100000")
+    w.holdings(bank, END, {x: "10"})
+    cut, rate = found(w)
+    assert (cut.note.code, cut.restores_from) == ("history_from_price", d(16, 11, 2023))
+    assert (rate.note.code, rate.fix) == ("no_rate_before", Fix.RATE)
+    assert rate.note.params == {"account": "Bank", "currency": "USD", "date": "2023-11-15"}
+    returns = _compute_returns(session, w.portfolio, "year", END, "ILS", View.NET, None, None, None,
+                               False)  # fmt: skip
+    assert [n.code for n in returns.problems] == ["history_from_price", "no_rate_before"]
+    # With a price the rate is what the history starts at, and says so.
+    w.price(y, d(1, 12, 2024), "50")
+    [rate] = found(w)
+    assert (rate.note.code, rate.note.params["date"]) == ("history_from_rate", "2023-11-16")
+
+
+def test_a_rate_that_begins_after_the_opening_is_said_once_with_its_first_day(
+    session: Session,
+) -> None:
+    """The dollar security is in the statements and at the opening, before any rate."""
+    w = World(session)
+    y = share(w, "1200001")
+    bank = moved_through(w, y)
+    [x] = session.query(Security).filter_by(tase_number="1100000")
+    usd = w.security("1100009", {d(31, 12, 2023): "10"}, "USD")
+    w.rate("USD", d(1, 2, 2024), "3.5")
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", usd, "-2")
+    w.holdings(bank, d(30, 11, 2023), {usd: "2"})
+    for h in session.query(HoldingsSnapshot):
+        h.price = D(10)
+    w.holdings(bank, END, {x: "10"})
+    _, rate = found(w)
+    assert (rate.note.code, rate.note.params["date"]) == ("no_rate_before", "2024-02-01")
+    w.price(y, d(1, 12, 2024), "50")
+    settled = settle(session, bank, w.market(), END, daily=True)
+    assert isinstance(settled, AccountData)
+    [note] = history_notes(settled)
+    assert (note.code, note.params["date"]) == ("history_from_rate", "2024-02-02")
+
+
+def test_a_question_between_older_statements_leaves_a_shares_day(session: Session) -> None:
+    """It rests on the statements' own prices, which a price for a share doesn't change."""
+    w = World(session)
+    x, y = w.security("1100001", {d(31, 12, 2023): "100"}), share(w, "1200001")
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", y, "-20")
+    for day, units in ((d(31, 10, 2023), "10"), (d(30, 11, 2023), "20")):
+        w.holdings(bank, day, {x: "10", y: units}, values={x: "1000", y: "1000"})
+    w.holdings(bank, END, {x: "10"})
+    [m] = [m for m in found(w) if m.note.code == "history_from_price"]
+    assert m.restores_from == d(1, 12, 2023)
+
+
+def test_a_fund_whose_file_may_change_the_statements_prices(session: Session) -> None:
+    """The units doubled between two statements: at their own prices a purchase, at Maya's maybe a
+    split. A share's price changes nothing there, so its day is promised."""
+    w = World(session)
+    x, y = w.security("1100001", {d(31, 12, 2023): "100"}), fund(w)
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", y, "-20")
+    for day, units, value in ((d(31, 10, 2023), "10", "1000"), (d(30, 11, 2023), "20", "2000")):
+        w.holdings(bank, day, {x: "10", y: units}, values={x: "1000", y: value})
+    w.holdings(bank, END, {x: "10"})
+    [m] = found(w)
+    assert (m.fix, m.restores_from) == (Fix.PRICE_FILE, None)
+    y.kind, y.ticker = SecurityKind.STOCK, "GONE.TA"
+    session.flush()
+    [m] = found(w)
+    assert (m.fix, m.restores_from) == (Fix.PRICE, d(1, 11, 2023))
+
+
+def test_an_answered_change_leaves_the_day_certain(session: Session) -> None:
+    w = World(session)
+    x, y = w.security("1100001", {d(31, 12, 2023): "100"}), fund(w)
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", y, "-20")
+    w.holdings(bank, d(30, 11, 2023), {x: "10", y: "10"}, values={x: "1000", y: "1000"})
+    w.holdings(bank, END, {x: "10"})
+    [m] = found(w)
+    assert m.restores_from is None
+    session.add(StatementChange(account_id=bank.id, security_id=y.id, start=d(30, 11, 2023),
+                                end=d(31, 12, 2023), split=True, answered_at=w.clock))  # fmt: skip
+    session.flush()
+    [m] = found(w)
+    assert m.restores_from == d(1, 12, 2023)
+
+
+def test_the_day_stands_where_the_statements_dont_reach_the_opening(session: Session) -> None:
+    """The units differ, but the last statement is too old to count whatever the price."""
+    w = World(session)
+    x, y = w.security("1100001", {d(31, 12, 2023): "100"}), fund(w)
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", y, "-20")
+    w.holdings(bank, d(31, 7, 2023), {x: "10", y: "10"}, values={x: "1000", y: "1000"})
+    w.holdings(bank, END, {x: "10"})
+    cut, gap = found(w)
+    assert (cut.restores_from, gap.note.code) == (d(1, 1, 2024), "statements_gap")
 
 
 def test_another_cause_leaves_nothing_promised(session: Session) -> None:

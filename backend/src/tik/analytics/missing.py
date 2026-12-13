@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tik.analytics.early import no_rate_before, price_may_ask
 from tik.analytics.flows import AccountData
 from tik.analytics.known import checked, has_begun, history_notes, settle, since
 from tik.analytics.market import Market, MarketError
@@ -41,7 +42,7 @@ class Missing:
     note: Note
     fix: Fix | None  # None: tik can't tell
     # When this security alone cuts the account's history: the day it would start from with a
-    # price for it.
+    # price for it. None also when that day depends on what the price is.
     restores_from: date | None = None
 
 
@@ -53,6 +54,7 @@ FIXES: dict[str, Fix | None] = {
     "history_from_price": Fix.PRICE,
     "no_rate": Fix.RATE,
     "history_from_rate": Fix.RATE,
+    "no_rate_before": Fix.RATE,
     "statement_no_rate": Fix.RATE,
     "statements_gap": Fix.STATEMENT,
     "statement_unpriced": Fix.STATEMENT,
@@ -79,7 +81,11 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
     unpriced = {} if loaded is None else _unpriced(loaded, market, today)
     out: list[Missing] = []
     said: set[object] = set()  # each security and each currency once
+    behind: list[Note] = []
     for note in _figure_notes(session, account, market, today):
+        if note.code == "no_rate_before" and unpriced:
+            behind.append(note)  # said below, where its day is found as if there were a price
+            continue
         security_id = note.params.get("security_id")
         if note.code not in FIXES or (note.code == "no_price" and security_id in unpriced):
             continue  # the second is said below, with the days
@@ -113,13 +119,29 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
     priced = Market(session, account.portfolio_id)
     for security_id, (first, _) in unpriced.items():
         _suppose_priced(priced, security_id, first)
-    for note in _figure_notes(session, account, priced, today):
+    for note in [*_figure_notes(session, account, priced, today), *behind]:
         fix = FIXES.get(note.code)
         about = note.params.get("security_id") or note.params.get("currency") or note.code
         if fix in (Fix.RATE, Fix.STATEMENT) and about not in said:
             said.add(about)
+            if note.code == "history_from_rate":
+                note = _without_a_start(priced, note)
             out.append(Missing(account.id, note, fix))
     return out
+
+
+def _without_a_start(market: Market, note: Note) -> Note:
+    """A missing rate found behind a missing price, with the day the account needs it up to:
+    the history doesn't start there while the price is missing (the price's own line says where)."""
+    currency = str(note.params["currency"])
+    # The history starts the day after the first one that can be valued: there may be a rate then.
+    day = date.fromisoformat(str(note.params["date"]))
+    try:
+        market.rate(currency, day - timedelta(days=1))
+        day -= timedelta(days=1)
+    except MarketError:
+        pass
+    return no_rate_before(str(note.params["account"]), currency, day)
 
 
 def _suppose_priced(market: Market, security_id: int, day: date) -> None:
@@ -154,11 +176,15 @@ def _start_with_a_price(
     session: Session, account: Account, security_id: int, day: date, today: date
 ) -> date | None:
     """The day the account's history would start from if the security had one price, on `day`
-    (worked out, with a market of its own where it has); None when something else still cuts it."""
+    (worked out, with a market of its own where it has); None when something else still cuts it, or
+    when the day depends on what the price is."""
     market = Market(session, account.portfolio_id)
     _suppose_priced(market, security_id, day)
     found = settle(session, account, market, today, daily=True)
     if isinstance(found, Note) or not found.history or found.known_from is not None:
+        return None
+    file = takes_price_file(session, session.get_one(Security, security_id))
+    if price_may_ask(market, found, security_id, all_prices=file):
         return None
     return found.start
 
