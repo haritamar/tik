@@ -1958,6 +1958,20 @@ def test_dry_run_shows_the_fixer_it_would_start(capsys: pytest.CaptureFixture[st
     assert fixer_calls(claude) == [] and gh.writes() == []
 
 
+def test_fixers_start_in_priority_order() -> None:
+    gh = FakeGh(
+        [
+            raw(5, "ready", "priority:low", body=BROKEN),
+            raw(6, "ready", body=BROKEN),
+            raw(7, "ready", "priority:high", body=BROKEN),
+        ],
+        {},
+    )
+    runner = runner_with(gh, FakeClaude(), dry_run=True)
+    runner.plan()
+    assert [issue.number for issue, _, _ in runner.fixes] == [7, 6, 5]
+
+
 def interrupt(prompt: str) -> None:
     raise KeyboardInterrupt
 
