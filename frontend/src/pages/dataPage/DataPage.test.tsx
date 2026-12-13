@@ -1082,6 +1082,69 @@ describe("the Data page", () => {
     ]);
   });
 
+  it("sends a file's changes one at a time, so no earlier answer undoes a later one", async () => {
+    const question = {
+      decision: "create" as const,
+      suggested_account_id: null,
+      candidates: [],
+      needs_kind: false,
+      default_name: "Spark",
+    };
+    state.imports = [
+      staged(
+        { id: 5, account_id: null, period_source: "suggested" },
+        { account_question: question, diff: null, blockers: ["assign an account"] },
+      ),
+    ];
+    state.writes["PATCH /api/imports/5"] = (body) => {
+      const period = (body as { period?: { start: string; end: string } }).period;
+      state.imports = state.imports.map((i) =>
+        period
+          ? { ...i, period_source: "user", period_from: period.start, period_to: period.end }
+          : { ...i, account_id: 7 },
+      );
+      return [200, state.imports[0]];
+    };
+    renderPage();
+    const card = await screen.findByRole("article", { name: "report.xlsx" });
+    // The first change is made, but its answer is late.
+    const answer = globalThis.fetch;
+    let release = () => {};
+    let held: Promise<void> | null = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.stubGlobal("fetch", async (request: Request) => {
+      const response = await answer(request);
+      if (request.method === "PATCH" && held) {
+        const wait = held;
+        held = null;
+        await wait;
+      }
+      return response;
+    });
+    const create = within(card).getByRole("button", { name: s.import.createAccount });
+    fireEvent.click(create);
+    await waitFor(() => {
+      expect(writes("PATCH")).toHaveLength(1);
+    });
+    const confirm = within(card).getByRole("button", { name: s.import.confirmPeriod });
+    fireEvent.click(confirm);
+    await waitFor(() => {
+      expect(confirm).toHaveAttribute("data-loading", "true");
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(writes("PATCH")).toHaveLength(1);
+
+    release();
+    await waitFor(() => {
+      expect(within(card).queryByText(s.import.periodSuggested)).toBeNull();
+    });
+    expect(writes("PATCH").map((c) => c.body)).toEqual([
+      { new_account: { display_name: "Spark", account_kind: null } },
+      { period: { start: "2026-01-01", end: "2026-03-31" } },
+    ]);
+  });
+
   it("asks to widen a period shorter than the file's rows, from dates that fit them", async () => {
     const params = { first: "2025-12-30", last: "2026-03-01" };
     const conflict = { code: "rows_outside_period", params, text: "widen it" };

@@ -90,6 +90,17 @@ test("a Spark file: create its account, confirm the period, answer, save", async
   const card = page.getByRole("article", { name: "spark_transactions.xlsx" });
   await expect(card).toBeVisible();
 
+  // The period is confirmed while the account is still being created, on every run: that request
+  // is held until then. Both are kept (#22).
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/imports/*", async (route) => {
+    if (route.request().postData()?.includes("new_account")) await held;
+    await route.continue();
+  });
+
   // A Spark file doesn't say its account's kind.
   await card.getByLabel(s.import.accountKind).selectOption("hishtalmut");
   await card.getByRole("button", { name: s.import.createAccount }).click();
@@ -99,6 +110,7 @@ test("a Spark file: create its account, confirm the period, answer, save", async
   // One set too short is asked again, from dates that include every row: confirm those.
   await card.getByLabel(s.import.to).fill("2025-02-28");
   await card.getByRole("button", { name: s.import.confirmPeriod }).click();
+  release();
   await expect(card.getByText(s.import.periodWiden)).toBeVisible();
   await expect(card.getByLabel(s.import.to)).toHaveValue("2025-04-01");
   await card.getByRole("button", { name: s.import.confirmPeriod }).click();

@@ -16,9 +16,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from tik.api import warming
+from tik.api import previews, warming
 from tik.api.import_queue import refresh_due
 from tik.api.main import create_app
+from tik.api.routes import imports as import_routes
 from tik.config import get_settings
 from tik.db.enums import (
     AccountKind,
@@ -803,3 +804,42 @@ def test_commits_of_a_portfolio_run_one_at_a_time(
         found = list(pool.map(lambda f: approve(client, staged(f), "first"), out.values()))
     assert sorted(r.status_code for r in found) == [200, 409]
     assert next(r for r in found if r.status_code == 409).json()["code"] == "would_replace_rows"
+
+
+@pytest.mark.postgres
+def test_changes_to_a_file_sent_together_are_both_kept(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its account created and its period confirmed at the same moment (#22): both write the
+    import's summary whole, so one that read it before the other was saved would undo that one."""
+    spark = staged(upload(client, "spark_transactions.xlsx")["spark_transactions.xlsx"])
+    assert (spark["account_id"], spark["period_source"]) == (None, "suggested")
+    url = f"/api/imports/{spark['id']}"
+    changes: list[dict[str, Any]] = [
+        {"new_account": {"display_name": "Study", "account_kind": "hishtalmut"}},
+        {"period": {"start": "2025-01-01", "end": "2025-04-02"}},
+    ]
+    together = threading.Barrier(2)
+    both = threading.Barrier(2, timeout=1)
+    real = previews.build_preview
+
+    def slow(*args: Any, **kw: Any) -> Any:
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both.wait()  # changed but not saved yet: the other has had time to read the file
+        return real(*args, **kw)
+
+    def change(body: dict[str, Any]) -> int:
+        together.wait()
+        return client.patch(url, json=body).status_code
+
+    monkeypatch.setattr(import_routes, "build_preview", slow)
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(change, changes)) == [200, 200]
+    now = client.get(url).json()
+    assert now["account_id"] is not None
+    assert (now["period_source"], now["period_from"], now["period_to"]) == (
+        "user", "2025-01-01", "2025-04-02",
+    )  # fmt: skip
+    with database(client).sessions() as session:
+        summary = session.get_one(Import, spark["id"]).summary_json or {}
+    assert summary["created_account_id"] == now["account_id"]

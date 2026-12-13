@@ -464,11 +464,17 @@ export function useCommitTrackFile(key: string) {
   });
 }
 
+/**
+ * Settles a step of a staged file. Its steps can be answered without waiting for each other, so
+ * the changes of one file are sent one at a time, in order (`scope`): otherwise the answer to an
+ * earlier one could arrive last and put back a step just settled.
+ */
 export function useUpdateImport(importId: number) {
   const { portfolioId } = usePortfolioScope();
   const client = useQueryClient();
   const refresh = useRefresh();
   return useMutation({
+    scope: { id: `import-${String(importId)}` },
     mutationFn: async (body: ImportPatch) =>
       unwrap(
         await api.PATCH("/api/imports/{import_id}", {
