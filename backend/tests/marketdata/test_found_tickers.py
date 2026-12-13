@@ -128,7 +128,8 @@ def test_the_refresh_prices_it_with_the_found_ticker(session: Session) -> None:
     s = foreign(session)
     fakes = Fakes({ISIN: ["VUSD.L"]}, {"VUSD.L": closes()})
     refresh(session, TODAY, lambda url: '{"month": [], "paging": {"last_page": 1}}',
-            fakes.history, search=fakes.search)  # fmt: skip
+            fakes.history, ter=lambda symbol: None, mix=lambda symbol: None,
+            search=fakes.search)  # fmt: skip
     assert s.found_ticker == "VUSD.L"
     assert fakes.asked.count("VUSD.L") >= 2  # once to check, then to price it
 

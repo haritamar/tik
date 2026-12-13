@@ -174,7 +174,7 @@ def test_through_refresh_and_the_report_ticker_path(session: Session) -> None:
     def get(url: str) -> str:
         return "" if "cbs" not in url else '{"month": [], "paging": {"last_page": 1}}'
 
-    refresh(session, TODAY, get, history, fake)
+    refresh(session, TODAY, get, history, fake, mix=lambda symbol: None)
     assert fake.asked == ["VUSD.L"]
     [row] = rows(session)
     assert (row.security_id, row.mgmt_fee_pct) == (s.id, D("0.07"))

@@ -1,6 +1,9 @@
+import ipaddress
 import os
 import shutil
+import socket
 import threading
+import traceback
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import timedelta
@@ -330,10 +333,33 @@ def no_stored_figures(
     assert not stale, f"stored figures differ from a fresh computation: {stale}"
 
 
+BACKEND = Path(__file__).parents[1]
+
+
+def _is_local(host: object) -> bool:
+    if isinstance(host, bytes):
+        host = host.decode(errors="replace")
+    if host in (None, "", "localhost"):
+        return True
+    if PG_URL and host == make_url(PG_URL).host:  # the tests' own Postgres server, anywhere
+        return True
+    try:
+        return ipaddress.ip_address(str(host)).is_loopback
+    except ValueError:
+        return False
+
+
 @pytest.fixture(autouse=True)
-def no_network(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Unit tests never reach a real source, even through a default argument."""
+def no_network(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[list[str]]:
+    """Unit tests never reach a real source, even through a default argument (#79). Looking up or
+    connecting to another machine is refused, for Python's sockets and for curl (yfinance's HTTP
+    client, which doesn't use them). tik catches most fetch errors and goes on, so each attempt is
+    also kept, and the test fails when it ends. Yields the attempts."""
+    attempts: list[str] = []
     if request.node.get_closest_marker("live"):
+        yield attempts
         return
 
     def refuse(*args: object, **kwargs: object) -> None:
@@ -341,6 +367,42 @@ def no_network(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr("tik.marketdata.refresh.http_get", refuse)
     monkeypatch.setattr("tik.marketdata.refresh.yfinance_history", refuse)
+
+    def attempted(what: str) -> None:
+        # The innermost frames in tik or the tests say which call it was.
+        ours = [
+            frame
+            for frame in traceback.extract_stack()[:-2]
+            if Path(frame.filename).is_relative_to(BACKEND)
+            and "site-packages" not in frame.filename
+        ]
+        where = " < ".join(f"{Path(f.filename).name}:{f.lineno}" for f in reversed(ours[-4:]))
+        attempts.append(f"{what} ({where})")
+        refuse()
+
+    lookup = socket.getaddrinfo
+
+    def getaddrinfo(host: Any, *args: Any, **kwargs: Any) -> Any:
+        if not _is_local(host):
+            attempted(f"lookup of {host}")
+        return lookup(host, *args, **kwargs)
+
+    def guarded(
+        connect: Callable[[socket.socket, Any], Any],
+    ) -> Callable[[socket.socket, Any], Any]:
+        def to(self: socket.socket, address: Any) -> Any:
+            if self.family in (socket.AF_INET, socket.AF_INET6) and not _is_local(address[0]):
+                attempted(f"connection to {address[0]}")
+            return connect(self, address)
+
+        return to
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket.socket, "connect", guarded(socket.socket.connect))
+    monkeypatch.setattr(socket.socket, "connect_ex", guarded(socket.socket.connect_ex))
+    monkeypatch.setattr("curl_cffi.Curl.perform", lambda *a, **k: attempted("a curl request"))
+    yield attempts
+    assert not attempts, f"network access in a unit test: {attempts}"
 
 
 @pytest.fixture

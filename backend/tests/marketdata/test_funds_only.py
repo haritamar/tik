@@ -5,6 +5,7 @@ ever migrating one that isn't a local SQLite file. No network; invented values."
 from __future__ import annotations
 
 import copy
+import socket
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 
@@ -473,7 +474,12 @@ def test_a_failed_connection_prints_one_fixed_sentence_without_the_address(
         "password"
     )
     assert FAKE_PW not in seen.out + seen.err and "127.0.0.1" not in seen.out + seen.err
-    monkeypatch.setenv("TIK_DB_URL", f"postgresql+psycopg://app:{FAKE_PW}@[bad")  # unparseable
+
+    def unknown(*args: object, **kwargs: object) -> None:
+        raise socket.gaierror(8, "no such name")
+
+    monkeypatch.setattr(socket, "getaddrinfo", unknown)
+    monkeypatch.setenv("TIK_DB_URL", f"postgresql+psycopg://app:{FAKE_PW}@[bad")  # no such host
     assert main(["refresh-market-data", "--funds"]) == 1
     seen = capsys.readouterr()
     assert "couldn't use the database" in seen.out and FAKE_PW not in seen.out + seen.err
