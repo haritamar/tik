@@ -571,9 +571,10 @@ def test_an_account_without_a_price_counts_at_its_last_value(
     last = [r for r in returns["rows"] if r["account_id"] == exc.id][-1]
     assert (last["end"], last["valued_to"]) == ("2025-04-02", "2025-04-02")
     assert None in {r["account_id"] for r in returns["rows"]}  # the total has both
-    # Its costs are all known: each row has its own amount.
+    # Its costs are all known: each row has its own amount. It is named all the same (#129).
     costs = client.get("/api/analytics/costs", params={"end": end}).json()
-    assert costs["outdated"] == [] and costs["left_out"] == []
+    assert costs["outdated"] == summary["outdated"] and costs["left_out"] == []
+    assert all(t["accounts_left_out"] == [] for t in costs["totals"])
 
 
 def test_allocation_names_the_accounts_left_out(client: TestClient) -> None:
@@ -1270,3 +1271,110 @@ def test_an_account_counted_without_a_report_up_to_the_end_is_named(
     day = {"day" if route == "allocation" else "end": "2025-06-30"}
     [old] = client.get(f"/api/analytics/{route}", params=day).json()["outdated"]
     assert old["without_report"] and old["as_of"] == "2025-06-30"
+
+
+def test_an_account_outdated_for_want_of_a_price_is_named_on_every_route(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bank passes its checks and holds 10 X, last priced on 01/06, and dollars at a rate of that
+    day; on 01/08 Y arrives, which nothing can price (#129). Every route names Bank, valued to
+    31/07; those that show that value also name the old price and rate it rests on. Costs and
+    figures by security or tag settle only Bank for it, not the account that can be priced up to
+    the end."""
+    from ..analytics.test_known import World
+
+    with database(client).sessions() as session:
+        w = World(session)
+        opening, old = date(2024, 12, 31), date(2025, 6, 1)
+        x = w.security("1100001", {opening: "100", old: "110"})
+        y = w.security("1100002", {})
+        z = w.security("1100003", {opening: "10", date(2025, 10, 30): "11"})
+        for day in (opening, old):
+            w.rate("USD", day, "4")
+        bank, other = w.account("Bank"), w.account("Other")
+        rows = w.file(bank, period=(date(2025, 1, 1), date(2025, 12, 31)))
+        w.row(rows, date(2025, 1, 5), TransactionType.CASH_DEPOSIT, "1000")
+        w.row(rows, date(2025, 1, 5), TransactionType.CASH_DEPOSIT, "50", currency="USD")
+        w.row(rows, date(2025, 2, 2), TransactionType.BUY, "-1000", x, "10")
+        w.row(rows, date(2025, 8, 1), TransactionType.SECURITY_TRANSFER_IN, "0", y, "5")
+        rows = w.file(other, period=(date(2025, 1, 1), date(2025, 12, 31)))
+        w.row(rows, date(2025, 1, 5), TransactionType.CASH_DEPOSIT, "100")
+        w.row(rows, date(2025, 2, 2), TransactionType.BUY, "-100", z, "10")
+        session.commit()
+        bank_id, x_id, y_id = bank.id, x.id, y.id
+
+    def get(route: str, end: str, **params: object) -> dict[str, Any]:
+        day = {"day" if route == "allocation" else "end": end}
+        response = client.get(f"/api/analytics/{route}", params=day | params)
+        assert response.status_code == 200
+        out: dict[str, Any] = response.json()
+        return out
+
+    def rests_on(route: str, out: dict[str, Any]) -> set[tuple[str, str]]:
+        entries = out["approximate_values" if route == "summary" else "approximate"]
+        return {(a["kind"], a["as_of"]) for a in entries if a["in_value"]}
+
+    whole: list[tuple[str, dict[str, object]]] = [
+        ("summary", {}),
+        ("allocation", {}),
+        ("returns", {}),
+        ("value-series", {}),
+    ]
+    [expected] = get("summary", "2025-10-31")["outdated"]
+    assert (expected["account_id"], expected["as_of"]) == (bank_id, "2025-07-31")
+    assert D(expected["value"]) == 1300  # 10 x 110 + 50 x 4
+    assert expected["reason"]["code"] == "no_price"
+    assert expected["reason"]["params"]["security_id"] == y_id
+    for route, params in whole:
+        out = get(route, "2025-10-31", **params)
+        assert out["outdated"] == [expected]
+        assert rests_on(route, out) == {("last_price", "2025-06-01"), ("last_rate", "2025-06-01")}
+
+    settled: list[int] = []
+    settle = analytics.settle
+
+    def spy(session: Session, account: Account, *args: Any) -> Any:
+        settled.append(account.id)
+        return settle(session, account, *args)
+
+    monkeypatch.setattr(analytics, "settle", spy)
+    by_row: list[tuple[str, dict[str, object]]] = [
+        ("costs", {}),
+        ("returns", {"by": "security"}),
+        ("returns", {"by": "tag"}),
+        ("value-series", {"security_id": x_id}),
+    ]
+    for route, params in by_row:
+        settled.clear()
+        out = get(route, "2025-10-31", **params)
+        assert out["outdated"] == [expected], (route, params)
+        assert set(settled) == {bank_id}
+        # The day before Y arrives everything can be priced.
+        settled.clear()
+        assert get(route, "2025-07-31", **params)["outdated"] == []
+        assert settled == []
+
+
+def test_an_old_price_an_outdated_account_rests_on_is_in_the_value_by_security(
+    client: TestClient,
+) -> None:
+    """X, last priced on 01/06, is all sold on 01/08, the day Y arrives without a price: the
+    account counts at its value of 31/07, which rests on X's old price (#129)."""
+    from ..analytics.test_known import World
+
+    with database(client).sessions() as session:
+        w = World(session)
+        x = w.security("1100001", {date(2025, 2, 2): "100", date(2025, 6, 1): "110"})
+        y = w.security("1100002", {})
+        rows = w.file(w.account("Bank"), period=(date(2025, 1, 1), date(2025, 12, 31)))
+        w.row(rows, date(2025, 1, 5), TransactionType.CASH_DEPOSIT, "1000")
+        w.row(rows, date(2025, 2, 2), TransactionType.BUY, "-1000", x, "10")
+        w.row(rows, date(2025, 8, 1), TransactionType.SELL, "1100", x, "-10")
+        w.row(rows, date(2025, 8, 1), TransactionType.SECURITY_TRANSFER_IN, "0", y, "5")
+        session.commit()
+    # The returns start on 01/08, so X's opening is valued on 31/07, at the old price.
+    params = {"by": "security", "start": "2025-08-01", "end": "2025-10-31"}
+    out = client.get("/api/analytics/returns", params=params).json()
+    assert [o["as_of"] for o in out["outdated"]] == ["2025-07-31"]
+    found = [(a["kind"], a["last"], a["in_value"]) for a in out["approximate"]]
+    assert found == [("last_price", "2025-07-31", True)]
