@@ -151,6 +151,9 @@ class AccountData:
     # statements don't count.
     early: Early | None = None
     early_note: Note | None = None
+    # With a missing rate (`history_from_rate`) as that note: the first day there is one, which may
+    # be after T. None when there is no such rate at all.
+    early_rate_from: date | None = None
     # That rough price estimates make up much of its value on some days (`known.estimated_prices`).
     estimated_note: Note | None = None
     _moves: list[Movement] | None = field(default=None, init=False, repr=False, compare=False)

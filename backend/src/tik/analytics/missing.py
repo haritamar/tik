@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
@@ -131,16 +131,11 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
 
 
 def _without_a_start(market: Market, note: Note) -> Note:
-    """A missing rate found behind a missing price, with the day the account needs it up to:
-    the history doesn't start there while the price is missing (the price's own line says where)."""
+    """A missing rate found behind a missing price, with the first day there is one (with none at
+    all, the day the account needs it up to): the history doesn't start there while the price is
+    missing (the price's own line says where)."""
     currency = str(note.params["currency"])
-    # The history starts the day after the first one that can be valued: there may be a rate then.
-    day = date.fromisoformat(str(note.params["date"]))
-    try:
-        market.rate(currency, day - timedelta(days=1))
-        day -= timedelta(days=1)
-    except MarketError:
-        pass
+    day = market.first_rate_day(currency) or date.fromisoformat(str(note.params["date"]))
     return no_rate_before(str(note.params["account"]), currency, day)
 
 
