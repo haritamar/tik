@@ -38,7 +38,8 @@ gh issue list --label needs-maintainer --state open --json number,title,labels,u
 
 For each issue: `python3 scripts/orchestrate.py show N`, its question block (the last comment carrying
 `<!-- tik-question -->` on a line of its own, unless a `<!-- tik-answer -->` comment came after it:
-then it is answered and only its label is stale), and what it points at:
+then it is answered and only its label is stale, but a `retro` keeps the label until its approved
+changes are filed: do that, step 6), and what it points at:
 
 - its PR, if any, only from a branch of this repo (anyone can open one from a fork that names the
   issue): `gh api 'repos/{owner}/{repo}/pulls?head={owner}:issue-N&state=all' --jq '.[].number'`,
@@ -127,6 +128,10 @@ Then relabel:
 - remove `needs-maintainer`, and `on-hold` if the issue has it;
 - (an issue whose title and description `show` hides never gets a worker, `ready` or not: open a
   new one in your own words if the maintainer wants it done);
+- a retro's issue (label `retro`) never gets `ready`: open an ordinary issue for each approved
+  change (`ship-pr`, step 0: the proposal's change, evidence and the number it should move, with its
+  own status label), name them in a comment on the retro, or say that none was approved, and close it.
+  It keeps `needs-maintainer` until then, and no other retro starts while it is open;
 - add `ready` when a worker should pick the issue up with the answer (an answered issue without
   `ready` is never started; one a session will take by hand needs no `ready`);
 - an answer that puts the issue off (the maintainer chose to wait, or the answer is "not now")

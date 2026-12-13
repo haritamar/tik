@@ -77,6 +77,11 @@ orchestrate *args:
 questions:
     uv run --no-project --python 3.14 scripts/orchestrate.py questions
 
+# How work flowed through the workers (#215; `orchestrate` starts a retro when one is due):
+# numbers [--days N], or session N
+retro *args:
+    uv run --no-project --python 3.14 scripts/retro.py {{ args }}
+
 # Build the progress page from GitHub (#229): --out FILE; sessions publish it as an artifact (ship-pr)
 dashboard *args:
     uv run --no-project --python 3.14 scripts/dashboard.py {{ args }}

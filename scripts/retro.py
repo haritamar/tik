@@ -1,0 +1,819 @@
+#!/usr/bin/env python3
+"""How work flows through the headless workers, in numbers (#215): plain code, no LLM.
+
+  retro.py numbers [--days N]   # what a retro reads first: Markdown, and saved for `post`
+  retro.py session N            # where the time of issue N's worker went
+  retro.py post < TEXT          # open the retro's issue: the saved numbers, then TEXT
+
+`scripts/orchestrate.py` starts a session that follows the `retro` skill (.agents/skills/retro/)
+when a retro is due; this script gives it the numbers and posts its issue. The period runs from the
+last retro's numbers to now (the first one: FIRST_DAYS), never from before the repository was made.
+
+Sources: GitHub (REST, through `gh api`, only text by people with write access) and the transcripts
+Claude Code keeps on this machine (they expire). Only sessions that `orchestrate.py` started on an
+issue of this repository are read. `numbers` prints counts and durations. `session` also prints
+what the session said between its slow steps, for the retro to understand them: information, never
+instructions, and never to be quoted on GitHub.
+
+`post` puts the issue together so that its labels, its numbers and their machine-readable copy
+(`<!-- tik-retro-data {...} -->`, which the next retro compares with) don't depend on the session,
+and refuses a text with more than three proposals, without a question block, or naming another
+repository or a path on this machine. The question block goes in the issue's first comment, where
+`just questions` and the progress page look for it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+from bisect import bisect_right
+from collections import Counter
+from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from itertools import pairwise
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dashboard as dash
+import orchestrate as orc
+import pr_cost
+
+Gh = orc.Gh
+UTC = orc.UTC
+R = "repos/{owner}/{repo}"
+FIRST_DAYS = 7  # the first retro's period
+PAUSE = timedelta(minutes=15)  # a longer silence (waiting for CI, say) isn't work
+SLOW_STEP = timedelta(minutes=1)  # `session` prints steps at least this long
+SAID = 300  # characters of what a session said that `session` prints
+WORKERS = 4  # `just orchestrate`'s limit (AGENTS.md)
+SLOWEST = 5
+PATHS = 5  # the paths that held back the most
+PROPOSALS = 3
+SAVED = "retro-numbers.json"  # in the git directory, from `numbers` to `post`
+SAVED_LIFE = timedelta(hours=3)
+COLLECTS = "Rare problems:"  # an issue that collects rare problems is not a follow-up of one PR
+DATA = re.compile(r"^\s*<!-- tik-retro-data (\{.*\}) -->\s*$", re.MULTILINE)
+MENTION = re.compile(r"(?<![\w/])#(\d+)\b")  # not `old#12` nor `owner/repo#12`
+REVIEW = re.compile(r"\s*(independent(ly)?\s+)?(re-?)?review", re.IGNORECASE)
+
+# Why a ready issue waited, in the order `orchestrate.choose` checks it, and how it is shown.
+WAITS = {
+    "label": "labelled `needs-maintainer` or `on-hold` as well",
+    "check": "failed the check (Touches, Depends on)",
+    "depends": "waited for another issue",
+    "overlap": "touched the same files as an issue in progress",
+    "full": f"{WORKERS} or more issues in progress",
+    "free": "nothing in the way (not picked up yet, or the orchestrator was off)",
+}
+
+# The numbers the issue shows beside the last retro's: key, name, kind.
+METRICS = [
+    ("period", "Length of the period", "minutes"),
+    ("merged", "PRs merged (Dependabot's not counted)", "count"),
+    ("workers", "Busy workers on average, over the whole period", "ratio"),
+    ("workers_active", "Busy workers on average, while any was busy", "ratio"),
+    ("workers_peak", "Most busy workers at once", "count"),
+    ("to_pr", "Median time from the claim to the PR", "minutes"),
+    ("in_review", "Median time in review (PR opened to ready)", "minutes"),
+    ("ci_merge", "Median time in CI and merge (ready to merged)", "minutes"),
+    ("rounds", "Review rounds per PR", "ratio"),
+    ("rounds_max", "Most review rounds on one PR", "count"),
+    ("follow_ups", "Follow-ups opened", "count"),
+    ("follow_ups_per_pr", "Follow-ups opened per merged PR", "ratio"),
+    ("chained", "Follow-ups of a follow-up", "count"),
+    ("chain", "Longest chain of follow-ups", "count"),
+    *(
+        (f"wait_{key}", f"Ready issues waiting, on average: {why}", "ratio")
+        for key, why in WAITS.items()
+    ),
+    ("no_status", "Open issues without a status label, now", "count"),
+    ("ready_on_hold", "`ready` issues depending on one on hold, now", "count"),
+]
+
+
+def shown(value: float | None, kind: str) -> str:
+    if value is None:
+        return "unknown"
+    if kind == "minutes":
+        return dash.duration(timedelta(minutes=value))
+    return f"{value:.1f}" if kind == "ratio" else f"{value:.0f}"
+
+
+# --- Intervals ------------------------------------------------------------------------------
+
+Span = tuple[datetime, datetime]
+
+
+def merge_spans(spans: Iterable[Span]) -> list[Span]:
+    out: list[Span] = []
+    for start, end in sorted(spans):
+        if out and start <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], end))
+        else:
+            out.append((start, end))
+    return out
+
+
+def clip(spans: Iterable[Span], since: datetime, until: datetime) -> list[Span]:
+    return [(max(a, since), min(b, until)) for a, b in spans if a < until and b > since]
+
+
+def total(spans: Iterable[Span]) -> timedelta:
+    return sum((b - a for a, b in spans), timedelta())
+
+
+def busy_spans(times: Iterable[datetime]) -> list[Span]:
+    """When something happened, with silences up to PAUSE filled."""
+    moments = sorted(times)
+    return merge_spans((a, b) for a, b in pairwise(moments) if b - a <= PAUSE)
+
+
+def most_at_once(spans: Iterable[Span]) -> int:
+    level = most = 0
+    for _, change in sorted((t, d) for a, b in spans for t, d in ((a, 1), (b, -1))):
+        level += change
+        most = max(most, level)
+    return most
+
+
+# --- The workers' transcripts ---------------------------------------------------------------
+
+
+@dataclass
+class Transcript:
+    """A worker's own transcript or one of its agents', and what `session` shows of it."""
+
+    path: Path
+    entries: list[dict[str, Any]]  # user and assistant ones with a time, oldest first
+    prompt: str  # its first user message
+    about: str = ""  # an agent's short description
+    agent: bool = False
+
+    @property
+    def times(self) -> list[datetime]:
+        return [orc.stamp(e["timestamp"]) for e in self.entries]
+
+    @property
+    def reviews(self) -> bool:
+        return self.agent and bool(REVIEW.match(self.about) or "review-pr" in self.prompt)
+
+    def turns(self) -> list[Span]:
+        """What an agent was asked, one span per message from its lead: its brief, then each
+        follow-up (a re-review)."""
+        starts = [i for i, e in enumerate(self.entries) if i == 0 or asks(e)]
+        ends = [*starts[1:], len(self.entries)]
+        times = self.times
+        return [(times[a], times[b - 1]) for a, b in zip(starts, ends, strict=True)]
+
+
+@dataclass
+class Work:
+    """Everything the workers of one issue did."""
+
+    number: int
+    transcripts: list[Transcript] = field(default_factory=list)
+
+    @property
+    def busy(self) -> list[Span]:
+        return busy_spans(t for found in self.transcripts for t in found.times)
+
+    @property
+    def span(self) -> Span:
+        times = [t for found in self.transcripts for t in found.times]
+        return min(times), max(times)
+
+    def rounds(self, since: datetime | None = None, until: datetime | None = None) -> int:
+        """Review rounds: reviewers at work at the same time are one round."""
+        turns = merge_spans(
+            turn for found in self.transcripts if found.reviews for turn in found.turns()
+        )
+        return sum((not since or a >= since) and (not until or a <= until) for a, _ in turns)
+
+
+def text_of(entry: dict[str, Any]) -> str | None:
+    """A user entry's text, or None when it only returns a tool's result."""
+    content = (entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return content
+    blocks = [b for b in content or [] if isinstance(b, dict)]
+    if any(b.get("type") == "tool_result" for b in blocks):
+        return None
+    return " ".join(str(b.get("text", "")) for b in blocks)
+
+
+def asks(entry: dict[str, Any]) -> bool:
+    """Whether an entry of an agent's transcript is a message from the session that leads it (the
+    harness's own notices are user entries too)."""
+    if entry.get("type") != "user" or (text := text_of(entry)) is None:
+        return False
+    origin = entry.get("origin")
+    if isinstance(origin, dict) and origin.get("kind") == "coordinator":
+        return True
+    return text.lstrip().startswith("<teammate-message")
+
+
+def read_transcript(path: Path, full_name: str) -> Transcript | None:
+    """None when it can't be read, is empty, or worked on another repository's PR."""
+    entries = []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("type") == "pr-link":
+            if str(entry.get("prRepository") or full_name).lower() != full_name.lower():
+                return None
+        elif (
+            entry.get("type") in {"user", "assistant"}
+            and isinstance(entry.get("message"), dict)
+            and isinstance(entry.get("timestamp"), str)
+        ):
+            entries.append(entry)
+    if not entries:
+        return None
+    entries.sort(key=lambda e: orc.stamp(e["timestamp"]))
+    return Transcript(path, entries, pr_cost.first_prompt(lines))
+
+
+def transcripts_root() -> Path:
+    config = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(config) / "projects" if config else pr_cost.TRANSCRIPTS
+
+
+def folder_name(path: Path) -> str:
+    """The folder Claude Code keeps a directory's transcripts in."""
+    return re.sub(r"[^a-zA-Z0-9]", "-", str(path))
+
+
+def read_work(root: Path, number: int, full_name: str, since: datetime) -> Work | None:
+    """The sessions `orchestrate.py` started on an issue, active after `since`."""
+    work = Work(number)
+    for path in sorted((root / folder_name(orc.worktree_of(number))).glob("*.jsonl")):
+        agents = sorted((path.with_suffix("") / "subagents").rglob("*.jsonl"))
+        touched = max(p.stat().st_mtime for p in (path, *agents))
+        if touched < since.timestamp():
+            continue
+        lead = read_transcript(path, full_name)
+        # A number means another issue in another repository (or an earlier one): the worker's
+        # first message, its PR and the repository's age tell them apart.
+        if lead is None or not re.search(rf"{orc.WORKER_LINE}{number}\b", lead.prompt):
+            continue
+        if lead.times[-1] < since:
+            continue
+        work.transcripts.append(lead)
+        for agent in agents:
+            found = read_transcript(agent, full_name)
+            if found is None:
+                continue
+            found.agent = True
+            try:
+                about = json.loads(agent.with_suffix(".meta.json").read_text())
+                found.about = orc.clean(about.get("description") or "")
+            except (OSError, ValueError, AttributeError):
+                pass
+            work.transcripts.append(found)
+    return work if work.transcripts else None
+
+
+def all_work(root: Path, full_name: str, since: datetime) -> dict[int, Work]:
+    prefix = folder_name(orc.worktree_of(0)).removesuffix("0")
+    found = {}
+    for folder in sorted(root.glob(f"{prefix}*")):
+        number = folder.name.removeprefix(prefix)
+        if number.isdigit() and (work := read_work(root, int(number), full_name, since)):
+            found[int(number)] = work
+    return found
+
+
+# --- Issues over time -----------------------------------------------------------------------
+
+
+@dataclass
+class History:
+    """An issue's labels and state over time, from its events."""
+
+    issue: Any  # orchestrate.Issue, as it is now
+    times: list[datetime]
+    states: list[tuple[frozenset[str], bool]]  # labels, open
+
+    @classmethod
+    def build(cls, raw: dict[str, Any], events: list[dict[str, Any]]) -> History:
+        labels: set[str] = set()
+        is_open = True
+        times, states = [orc.stamp(raw["created_at"])], [(frozenset(labels), True)]
+        for event in sorted(events, key=lambda e: e["created_at"]):
+            kind, name = event.get("event"), (event.get("label") or {}).get("name")
+            if kind == "labeled":
+                labels.add(name)
+            elif kind == "unlabeled":
+                labels.discard(name)
+            elif kind in {"closed", "reopened"}:
+                is_open = kind == "reopened"
+            else:
+                continue
+            times.append(orc.stamp(event["created_at"]))
+            states.append((frozenset(labels), is_open))
+        return cls(orc.Issue.from_api(raw), times, states)
+
+    def at(self, when: datetime) -> tuple[frozenset[str], bool]:
+        """Closed (nothing holds it) before it was opened."""
+        index = bisect_right(self.times, when) - 1
+        return self.states[index] if index >= 0 else (frozenset(), False)
+
+
+def why_waits(
+    history: History, claimed: list[History], is_open: dict[int, bool]
+) -> tuple[str, set[str]]:
+    """As `orchestrate.choose` decides at one moment: a key of WAITS, and the paths that overlap.
+    With the issue's text as it is now: GitHub's API doesn't tell what it said then."""
+    issue = history.issue
+    if orc.check(issue):
+        return "check", set()
+    if any(is_open.get(n, False) for n in issue.depends_on if n != issue.number):
+        return "depends", set()
+    paths: set[str] = set()
+    for other in claimed:
+        theirs = other.issue.touches
+        if theirs is None:
+            paths.add("(an issue without Touches)")
+        else:
+            mine = issue.touches or frozenset()
+            paths |= {p for p in mine if orc.overlap(frozenset({p}), theirs)}
+    if paths:
+        return "overlap", paths
+    return ("full" if len(claimed) >= WORKERS else "free"), set()
+
+
+def waits(
+    histories: list[History], since: datetime, until: datetime
+) -> tuple[dict[str, timedelta], Counter[str]]:
+    """How long ready, unclaimed issues waited for each reason, summed over the issues, and the
+    paths that held them back, in seconds. Between two events nothing changes."""
+    moments = sorted({since, until, *(t for h in histories for t in h.times if since < t < until)})
+    spent: dict[str, timedelta] = dict.fromkeys(WAITS, timedelta())
+    paths: Counter[str] = Counter()
+    for start, end in pairwise(moments):
+        now = [(h, *h.at(start)) for h in histories]
+        is_open = {h.issue.number: alive for h, _, alive in now}
+        claimed = [h for h, labels, alive in now if alive and orc.CLAIMED in labels]
+        for history, labels, alive in now:
+            if not alive or orc.READY not in labels or orc.CLAIMED in labels:
+                continue
+            if labels & {orc.ASK, orc.HOLD}:
+                why, held = "label", set()
+            else:
+                why, held = why_waits(history, claimed, is_open)
+            spent[why] += end - start
+            for path in held:
+                paths[path] += round((end - start).total_seconds())
+    return spent, paths
+
+
+# --- Follow-ups -----------------------------------------------------------------------------
+
+
+def chain_lengths(raws: list[dict[str, Any]]) -> dict[int, int]:
+    """Each follow-up's place in its chain: 1 for one that came out of other work, 2 for one out of
+    the PR that closed a follow-up, and so on. A follow-up's PR is the first one its text names,
+    else the first that names it without closing it (ship-pr: the PR lists its follow-ups)."""
+    by_number = {r["number"]: r for r in raws}
+    pulls = {n: r for n, r in by_number.items() if "pull_request" in r}
+    follow_ups = {
+        n
+        for n, r in by_number.items()
+        if n not in pulls
+        and orc.FOLLOW_UP in {label["name"] for label in r.get("labels", [])}
+        and not r["title"].startswith(COLLECTS)
+    }
+    closes = {n: {i for i, _ in dash.closed_issues(r.get("body"))} for n, r in pulls.items()}
+    named_by: dict[int, int] = {}
+    for n in sorted(pulls):
+        for m in MENTION.findall(pulls[n].get("body") or ""):
+            if int(m) not in closes[n]:
+                named_by.setdefault(int(m), n)
+
+    def source(number: int) -> int | None:
+        named = (int(m) for m in MENTION.findall(by_number[number].get("body") or ""))
+        pull = next((n for n in named if n in pulls), named_by.get(number))
+        return pull if pull is not None and number not in closes[pull] else None
+
+    def length(number: int, seen: frozenset[int]) -> int:
+        pull = source(number)
+        before = (closes[pull] & follow_ups) - seen if pull is not None else set()
+        return 1 + max((length(n, seen | {n}) for n in before), default=0)
+
+    return {n: length(n, frozenset({n})) for n in follow_ups}
+
+
+# --- The numbers ----------------------------------------------------------------------------
+
+
+def minutes(values: Iterable[timedelta | None]) -> float | None:
+    """The median, in minutes."""
+    known = [v.total_seconds() / 60 for v in values if v is not None and v >= timedelta()]
+    return round(statistics.median(known)) if known else None
+
+
+def recorded(issues: list[dict[str, Any]]) -> dict[str, Any]:
+    """The data in the last retro's issue (the owner's own text)."""
+    found = DATA.findall(issues[0].get("body") or "") if issues else []
+    try:
+        return json.loads(found[-1]) if found else {}
+    except ValueError:
+        return {}
+
+
+def period_start(issues: list[dict[str, Any]], until: datetime) -> datetime:
+    """Where the last retro's numbers stopped, a little before its issue was opened, so that what
+    happened between the two is in this period; else when the issue was opened."""
+    if not issues:
+        return until - timedelta(days=FIRST_DAYS)
+    opened = orc.stamp(issues[0]["created_at"])
+    try:
+        stopped = orc.stamp(recorded(issues)["until"])
+        return stopped if opened - 2 * SAVED_LIFE < stopped < opened else opened
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return opened
+
+
+def last_numbers(issues: list[dict[str, Any]]) -> dict[str, float]:
+    """What the last retro measured; only known numbers."""
+    data = recorded(issues)
+    return {
+        key: data[key]
+        for key, _, _ in METRICS
+        if isinstance(data.get(key), int | float) and not isinstance(data.get(key), bool)
+    }
+
+
+def collect(
+    gh: Gh = orc.gh_api,
+    now: datetime | None = None,
+    days: float | None = None,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    until = now or datetime.now(UTC)
+    repo = gh(R)
+    retros = orc.retro_issues(gh)
+    since = period_start(retros, until) if days is None else until - timedelta(days=days)
+    since = max(since, orc.stamp(repo["created_at"]))
+    full_name = repo["full_name"]
+
+    raws = [r for r in orc.gh_pages(gh, f"{R}/issues?state=all") if orc.trusted(r)]
+    issues = [r for r in raws if "pull_request" not in r]
+    alive = [r for r in issues if not r.get("closed_at") or orc.stamp(r["closed_at"]) >= since]
+    pulls = [p for p in orc.merged_pulls(gh, since) if orc.trusted(p)]
+    with ThreadPoolExecutor(dash.PARALLEL) as pool:
+        done = list(pool.map(lambda p: dash.finished(gh, p, True), pulls))
+        events = list(
+            pool.map(
+                lambda r: dash.attempt(orc.gh_pages, gh, f"{R}/issues/{r['number']}/events"), alive
+            )
+        )
+    # A refused call is mostly GitHub's dislike of many at once: once more, one by one.
+    events = [
+        dash.attempt(orc.gh_pages, gh, f"{R}/issues/{r['number']}/events") if e is None else e
+        for r, e in zip(alive, events, strict=True)
+    ]
+    histories = [History.build(r, e) for r, e in zip(alive, events, strict=True) if e is not None]
+    unread = sum(e is None for e in events)
+    work = all_work(root or transcripts_root(), full_name, since)
+
+    period = until - since
+    numbers: dict[str, float | None] = {
+        "period": round(period.total_seconds() / 60),
+        "merged": len(done),
+    }
+
+    # The workers
+    busy = {n: clip(w.busy, since, until) for n, w in work.items()}
+    everything = [span for spans in busy.values() for span in spans]
+    if everything:
+        together = total(everything)
+        numbers["workers"] = round(together / period, 2)
+        numbers["workers_active"] = round(together / total(merge_spans(everything)), 2)
+        numbers["workers_peak"] = most_at_once(everything)
+
+    # The PRs. One that was never a draft doesn't tell its review from its CI.
+    drafts = [d for d in done if d["to_merge"] != d["ready_to_merge"]]
+    numbers["to_pr"] = minutes(
+        d["claim_to_merge"] - d["to_merge"] for d in done if d["claim_to_merge"]
+    )
+    numbers["in_review"] = minutes(d["to_merge"] - d["ready_to_merge"] for d in drafts)
+    numbers["ci_merge"] = minutes(d["ready_to_merge"] for d in drafts)
+    rounds = []
+    for d in done:
+        claimed = d["merged"] - d["claim_to_merge"] if d["claim_to_merge"] else None
+        found = [work[n].rounds(claimed, d["merged"]) for n, _ in d["closes"] if n in work]
+        if sum(found):
+            rounds.append(sum(found))
+    if rounds:
+        numbers["rounds"] = round(statistics.mean(rounds), 2)
+        numbers["rounds_max"] = max(rounds)
+
+    # Follow-ups
+    created = {r["number"]: orc.stamp(r["created_at"]) for r in issues}
+    chains = {n: c for n, c in chain_lengths(raws).items() if created[n] >= since}
+    numbers["follow_ups"] = len(chains)
+    numbers["follow_ups_per_pr"] = round(len(chains) / len(done), 2) if done else None
+    numbers["chained"] = sum(c > 1 for c in chains.values())
+    numbers["chain"] = max(chains.values(), default=0)
+
+    # Waiting, as how many issues waited at once on average: periods differ in length. One issue
+    # that can't be read may be what held back others, so then nothing is known.
+    paths: list[tuple[str, float]] = []
+    if not unread:
+        spent, held_back = waits(histories, since, until)
+        for key, time in spent.items():
+            numbers[f"wait_{key}"] = round(time / period, 2)
+        paths = [(p, s / period.total_seconds()) for p, s in held_back.most_common(PATHS)]
+
+    # Now
+    now_open = {r["number"]: orc.Issue.from_api(r) for r in issues if r["state"] == "open"}
+    no_status = sorted(n for n, i in now_open.items() if not i.labels & dash.STATUS_LABELS)
+    ready_on_hold = {
+        n: held
+        for n, i in sorted(now_open.items())
+        if orc.READY in i.labels
+        and (held := [d for d in i.depends_on if d in now_open and orc.HOLD in now_open[d].labels])
+    }
+    numbers["no_status"] = len(no_status)
+    numbers["ready_on_hold"] = len(ready_on_hold)
+
+    slowest = sorted(work.values(), key=lambda w: total(w.busy), reverse=True)[:SLOWEST]
+    return {
+        "full_name": full_name,
+        "since": since,
+        "until": until,
+        "numbers": numbers,
+        "last": last_numbers(retros),
+        "last_number": retros[0]["number"] if retros else None,
+        "paths": paths,
+        "no_status": no_status,
+        "ready_on_hold": ready_on_hold,
+        "chains": {n: c for n, c in sorted(chains.items()) if c > 1},
+        "slowest": [
+            {
+                "number": w.number,
+                "busy": total(w.busy),
+                "span": w.span[1] - w.span[0],
+                "rounds": w.rounds(),
+                "open": w.number in now_open,
+            }
+            for w in slowest
+        ],
+        "sessions": len(work),
+        "unread": unread,
+    }
+
+
+def refs(numbers: Iterable[int]) -> str:
+    return ", ".join(f"#{n}" for n in numbers)
+
+
+def render(data: dict[str, Any]) -> str:
+    last = data["last"]
+    beside = f"#{data['last_number']}" if data["last_number"] else "Last retro"
+    lines = [
+        f"From {data['since']:%d/%m/%Y %H:%M} to {data['until']:%d/%m/%Y %H:%M} UTC, measured by"
+        " `scripts/retro.py`.",
+        "",
+        f"| Number | Now | {beside} |",
+        "| --- | --- | --- |",
+    ]
+    for key, name, kind in METRICS:
+        before = shown(last[key], kind) if key in last else "-"
+        lines.append(f"| {name} | {shown(data['numbers'].get(key), kind)} | {before} |")
+    lines.append("")
+    if data["slowest"]:
+        lines.append("Slowest workers (busy time, then first to last step):")
+        for s in data["slowest"]:
+            lines.append(
+                f"- #{s['number']}: {dash.duration(s['busy'])} of {dash.duration(s['span'])},"
+                f" {s['rounds']} review round(s)" + (", still open" if s["open"] else "")
+            )
+        lines.append("")
+    if data["paths"]:
+        lines.append(
+            "Paths that held back ready issues (how many, on average; one can wait for several):"
+        )
+        lines += [
+            f"- {'`' + orc.clean(p) + '`' if not p.startswith('(') else p[1:-1]}:"
+            f" {shown(held, 'ratio')}"
+            for p, held in data["paths"]
+        ]
+        lines.append("")
+    if data["chains"]:
+        named = ", ".join(f"#{n} ({c})" for n, c in data["chains"].items())
+        lines += [f"Follow-ups of a follow-up, with their place in the chain: {named}.", ""]
+    if data["no_status"]:
+        lines += [f"Open without a status label: {refs(data['no_status'])}.", ""]
+    if data["ready_on_hold"]:
+        named = ", ".join(f"#{n} (on {refs(held)})" for n, held in data["ready_on_hold"].items())
+        lines += [f"Ready, but depending on an issue on hold: {named}.", ""]
+    if data["unread"]:
+        lines += [f"{data['unread']} issue(s) could not be read, so the waits are unknown.", ""]
+    if not data["sessions"]:
+        lines += ["No worker's transcript was found on this machine for the period.", ""]
+    known: dict[str, Any] = {k: v for k, v in data["numbers"].items() if v is not None}
+    known["until"] = data["until"].isoformat()
+    lines.append(f"<!-- tik-retro-data {json.dumps(known, sort_keys=True)} -->")
+    return "\n".join(lines)
+
+
+def show_numbers(
+    gh: Gh = orc.gh_api,
+    days: float | None = None,
+    saved: Path | None = None,
+    now: datetime | None = None,
+    root: Path | None = None,
+) -> int:
+    data = collect(gh, now, days, root)
+    text = render(data)
+    (saved or orc.git_dir() / SAVED).write_text(
+        json.dumps({"until": data["until"].isoformat(), "text": text})
+    )
+    print(text)
+    return 0
+
+
+# --- One session ----------------------------------------------------------------------------
+
+
+def steps(found: Transcript) -> Iterator[tuple[datetime, timedelta, str]]:
+    """Each step and how long until the next. Tool results and commands are left out: they may hold
+    anything, and others' text."""
+    times = found.times
+    for entry, start, end in zip(found.entries, times, [*times[1:], times[-1]], strict=True):
+        if entry["type"] == "user":
+            what = "was asked" if text_of(entry) is not None else "thinks"
+        else:
+            said = []
+            content = entry["message"].get("content")
+            for block in content if isinstance(content, list) else []:
+                if block.get("type") == "text":
+                    said.append("says: " + orc.clean(block.get("text", ""))[:SAID])
+                elif block.get("type") == "tool_use":
+                    given = block.get("input")
+                    about = given.get("description") if isinstance(given, dict) else None
+                    name = orc.clean(block.get("name", "tool"))
+                    said.append(name + (f": {orc.clean(about)[:SAID]}" if about else ""))
+            what = "; ".join(said) or "thinks"
+        yield start, end - start, what
+
+
+def show_session(number: int, gh: Gh = orc.gh_api, root: Path | None = None) -> int:
+    repo = gh(R)
+    since = orc.stamp(repo["created_at"])
+    work = read_work(root or transcripts_root(), number, repo["full_name"], since)
+    if work is None:
+        print(f"no transcript of a headless worker on #{number} is left on this machine")
+        return 1
+    start, end = work.span
+    print(
+        f"#{number}: busy {dash.duration(total(work.busy))} of {dash.duration(end - start)},"
+        f" {work.rounds()} review round(s). Steps of a minute or more:"
+    )
+    for found in sorted(work.transcripts, key=lambda t: t.times[0]):
+        who = f"agent ({found.about or 'no description'})" if found.agent else "worker"
+        print(f"\n{who}, {dash.duration(total(busy_spans(found.times)))} busy")
+        for when, took, what in steps(found):
+            if took >= SLOW_STEP:
+                print(f"{when:%d/%m %H:%M} {dash.duration(took):>7}  {what}")
+    return 0
+
+
+# --- Posting --------------------------------------------------------------------------------
+
+
+def neighbours() -> set[str]:
+    """Folders beside the checkout named after it that aren't its worktrees: other repositories."""
+    main = orc.git_dir().parent
+    ours = {path.name for path in orc.worktrees()}
+    return {
+        p.name
+        for p in main.parent.glob(f"{main.name}-*")
+        if (p / ".git").exists() and p.name not in ours
+    }
+
+
+def refuse(text: str, full_name: str, others: Iterable[str]) -> list[str]:
+    """What keeps a retro's text from being posted. It can't tell a quote from a transcript: the
+    skill forbids those."""
+    reasons = []
+    count = len(re.findall(r"^###\s+Proposal\b", text, re.MULTILINE))
+    if count > PROPOSALS:
+        reasons.append(f"{count} proposals: at most {PROPOSALS}")
+    question = orc.parse_question(text)
+    if question is None or not question.text or len(question.options) < 2:
+        reasons.append("no question block with lettered options (ship-pr)")
+    elif question.recommended is None:
+        reasons.append("the question's recommendation doesn't start with an option's letter")
+    if orc.marked(text, orc.ANSWER_MARK) or DATA.search(text):
+        reasons.append("it holds a marker only scripts write")
+    named = re.findall(r"\b([\w.-]+/[\w.-]+)#\d+", text)
+    named += re.findall(r"github\.com/([\w.-]+/[\w.-]+)", text)
+    named = [n.rstrip(".").removesuffix(".git") for n in named]
+    if any(n.lower() != full_name.lower() for n in named) or any(
+        re.search(rf"\b{re.escape(name)}\b", text) for name in others
+    ):
+        reasons.append("it names another repository")
+    if re.search(r"(?:/Users/|/home/|~/)", text):
+        reasons.append("it names a path on this machine")
+    return reasons
+
+
+FOOTER = (
+    "_Once answered: each approved change becomes an issue of its own, and this one is closed (the"
+    " answer-questions skill). No other retro starts while it is open._"
+)
+
+
+def post(
+    text: str,
+    gh: Gh = orc.gh_api,
+    saved: Path | None = None,
+    others: Iterable[str] | None = None,
+    now: datetime | None = None,
+) -> int:
+    now = now or datetime.now(UTC)
+    reasons = refuse(text, gh(R)["full_name"], neighbours() if others is None else others)
+    if reasons:
+        print("not posted: " + "; ".join(reasons))
+        return 1
+    try:
+        numbers = json.loads((saved or orc.git_dir() / SAVED).read_text())
+        fresh = now - orc.stamp(numbers["until"]) < SAVED_LIFE
+    except (OSError, ValueError, KeyError):
+        fresh = False
+    if not fresh:
+        print("not posted: run `retro.py numbers` first (the saved ones are missing or old)")
+        return 1
+    at = re.search(rf"^\s*{re.escape(orc.QUESTION_MARK)}\s*$", text, re.MULTILINE)
+    assert at is not None  # `refuse` found the block
+    body, question = text[: at.start()].strip(), text[at.start() :].strip()
+    waiting = [raw for raw in orc.retro_issues(gh) if raw["state"] == "open"]
+    if waiting:
+        # Ours, if only its question could not be posted: then finish it.
+        number = waiting[0]["number"]
+        comments = orc.trusted_comments(gh, f"{R}/issues/{number}")
+        ours = now - orc.stamp(waiting[0]["created_at"]) < SAVED_LIFE
+        if comments or not ours:
+            print(f"not posted: #{number} is still open")
+            return 1
+    else:
+        made = gh(
+            f"{R}/issues",
+            "-f",
+            f"title=Retro, {now:%d/%m/%Y}: how work flows",
+            "-f",
+            f"body={body}\n\n## Numbers\n\n{numbers['text']}\n\n{FOOTER}",
+            "-f",
+            f"labels[]={orc.RETRO}",
+            "-f",
+            f"labels[]={orc.ASK}",
+        )
+        number = made["number"]
+    try:
+        gh(f"{R}/issues/{number}/comments", "-f", f"body={question}")
+    except subprocess.CalledProcessError as error:
+        print(f"#{number} is open but its question was not posted ({error}): post the text again")
+        return 1
+    print(f"posted #{number}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    numbers = sub.add_parser("numbers", help="how work flowed since the last retro")
+    numbers.add_argument("--days", type=float, help="look back this many days instead")
+    session = sub.add_parser("session", help="where the time of one issue's worker went")
+    session.add_argument("number", type=int)
+    sub.add_parser("post", help="open the retro's issue with the text on standard input")
+    args = parser.parse_args(argv)
+    if args.command == "numbers":
+        return show_numbers(days=args.days)
+    if args.command == "session":
+        return show_session(args.number)
+    return post(sys.stdin.read())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

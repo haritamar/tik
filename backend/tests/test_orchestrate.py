@@ -28,6 +28,12 @@ def load_script() -> ModuleType:
 orc = load_script()
 
 
+@pytest.fixture(autouse=True)
+def no_retro(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The retro has its own tests (test_retro.py); here it is never due."""
+    monkeypatch.setattr(orc, "retro_due", lambda gh, now: (False, "not due"))
+
+
 def issue(number: int, touches: str | None = "`scripts/`", depends: str = "Nothing.", *labels: str):
     body = "## What and why\nSomething.\n"
     if touches is not None:
@@ -374,13 +380,17 @@ def test_dry_run_prints_the_plan(capsys: pytest.CaptureFixture[str]) -> None:
     )
     assert runner_with(gh, dry_run=True).run() == 0
     out = capsys.readouterr().out.splitlines()
-    assert out == ["start  #3 Issue 3", "wait   #2 Issue 2: overlaps #1's Touches (or #1 has none)"]
+    assert out == [
+        "start  #3 Issue 3",
+        "wait   #2 Issue 2: overlaps #1's Touches (or #1 has none)",
+        "retro  not due",
+    ]
     assert gh.writes() == []
 
 
 def test_dry_run_with_an_empty_queue(capsys: pytest.CaptureFixture[str]) -> None:
     assert runner_with(FakeGh([], {}), dry_run=True).run() == 0
-    assert capsys.readouterr().out == "no open issue is labelled ready\n"
+    assert capsys.readouterr().out == "no open issue is labelled ready\nretro  not due\n"
 
 
 def test_start_claims_and_launches_a_worker(
@@ -2200,6 +2210,7 @@ def test_a_dry_run_shows_waiting_workers_apart(capsys: pytest.CaptureFixture[str
         "work   #1 Issue 1",
         "ci     #2 Issue 2: waits for CI, takes no worker slot",
         "start  #5 Issue 5",
+        "retro  not due",
     ]
     assert claude.stopped() == [] and gh.writes() == []
 
