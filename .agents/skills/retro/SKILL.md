@@ -34,10 +34,11 @@ scripts/orchestrate.py show N`. The same steps apply when the maintainer asks fo
 `python3 scripts/retro.py numbers` (it takes about a minute). It prints the period since the last
 retro beside that retro's numbers, then the slowest workers, the paths that held issues back, the
 chains of follow-ups and the issues whose labels leave them stuck. `unknown` means it couldn't be
-measured (transcripts expire, say), not zero. Waits are summed over the issues, in issue-hours, and
-use the issues' text as it is now; "nothing in the way" includes the hours the orchestrator was off.
+measured (transcripts expire, say), not zero. A wait is how many ready issues were waiting for that reason
+at once, on average, judged by the issues' text as it is now; "nothing in the way" includes the hours the orchestrator was off.
 
-A few merged PRs make noisy medians: say so rather than building on them.
+**Periods differ in length** (the first row): compare the averages, medians and per-PR numbers, not
+the plain counts. A few merged PRs make noisy medians: say so rather than building on them.
 
 ## 2. Check what the last retro changed
 

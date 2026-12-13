@@ -358,6 +358,38 @@ def test_another_folders_session_is_not_ours() -> None:
     assert claude.count("--bg") == 1
 
 
+def test_a_retro_started_from_another_worktree_is_ours(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(orc, "worktrees", lambda: {orc.REPO, Path("/work/tik")})
+    claude = FakeClaude(retro_session("main1", cwd="/work/tik"))
+    run = runner(FakeGh(), claude)
+    step(run)
+    assert run.retro == "main1"
+    assert claude.count("--bg") == 0
+
+
+def test_a_failed_retro_someone_opened_again_is_not_stopped_after_a_restart() -> None:
+    claude = FakeClaude(retro_session("old1", minutes=90, status="idle"))
+    run = runner(FakeGh(), claude)
+    step(run)
+    assert claude.count("stop") == 0
+    assert claude.count("--bg") == 0
+
+
+def test_an_answered_retro_keeps_its_label_until_it_is_closed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gh = FakeGh()
+    gh.comments[50] = [OWNER | {"body": BLOCK}]
+    monkeypatch.setattr(
+        orc, "fetch_issues", lambda *_: [orc.Issue.from_api(issue(50, "retro", orc.ASK))]
+    )
+    orc.questions(gh, lambda _: "a")
+    assert [path for path, _ in gh.writes] == [f"{R}/issues/50/comments"]
+    assert "answered #50. Now have a session open an issue" in capsys.readouterr().out
+    orc.questions(gh, lambda _: pytest.fail("asked again"))
+    assert "answered already" in capsys.readouterr().out
+
+
 def test_github_refusing_does_not_stop_the_run(capsys: pytest.CaptureFixture[str]) -> None:
     gh = FakeGh()
     gh.fail.add(f"{R}/issues?state=all&labels=retro&sort=created&direction=desc")
@@ -691,10 +723,11 @@ def test_the_numbers(github: FakeGh, tmp_path: Path) -> None:
     assert (numbers["rounds"], numbers["rounds_max"]) == (1, 1)
     assert (numbers["follow_ups"], numbers["follow_ups_per_pr"]) == (1, 0.5)
     assert (numbers["chained"], numbers["chain"]) == (0, 1)
-    assert numbers["wait_depends"] == 2
+    assert numbers["wait_depends"] == 0.17  # one issue, 2 hours of 12
+    assert numbers["period"] == 12 * 60
     assert data["no_status"] == [8]
     assert data["ready_on_hold"] == {7: [6]}
-    assert [(s["number"], s["merged"]) for s in data["slowest"]] == [(5, True), (6, False)]
+    assert [(s["number"], s["open"]) for s in data["slowest"]] == [(5, False), (6, True)]
     assert data["last"] == {"merged": 9, "workers": 2.5}
 
     text = retro.render(data)
@@ -702,7 +735,7 @@ def test_the_numbers(github: FakeGh, tmp_path: Path) -> None:
     assert "| Number | Now | #50 |" in text
     assert "| Median time in review (PR opened to ready) | 1h | - |" in text
     assert (
-        "- #5: 2h of 2h, 1 review round(s)\n- #6: 1h of 1h, 0 review round(s), not merged" in text
+        "- #5: 2h of 2h, 1 review round(s)\n- #6: 1h of 1h, 0 review round(s), still open" in text
     )
     assert "Open without a status label: #8." in text
     assert "#7 (on #6)" in text
@@ -710,6 +743,7 @@ def test_the_numbers(github: FakeGh, tmp_path: Path) -> None:
     # What the next retro reads back.
     again = retro.last_numbers([{"body": text}])
     assert again == {k: v for k, v in numbers.items() if v is not None}
+    assert retro.recorded([{"body": text}])["until"] == NOW.isoformat()
 
 
 def test_what_cannot_be_measured_is_unknown_not_zero(tmp_path: Path) -> None:
@@ -721,7 +755,8 @@ def test_what_cannot_be_measured_is_unknown_not_zero(tmp_path: Path) -> None:
     assert "| Busy workers on average, over the whole period | unknown | - |" in text
     assert "| Review rounds per PR | unknown | - |" in text
     assert "No worker's transcript was found" in text
-    assert "1 issue(s) could not be read" in text
+    assert "1 issue(s) could not be read, so the waits are unknown" in text
+    assert not any(key.startswith("wait_") for key in data["numbers"])
     assert "workers" not in json.loads(retro.DATA.findall(text)[0])
 
 
@@ -729,6 +764,47 @@ def test_the_period_never_starts_before_the_repository(tmp_path: Path) -> None:
     gh = FakeGh(created=ago(days=2))
     assert retro.collect(gh, NOW, root=tmp_path)["since"] == NOW - timedelta(days=2)
     assert retro.collect(gh, NOW, days=1, root=tmp_path)["since"] == NOW - timedelta(days=1)
+
+
+def test_the_same_flow_gives_the_same_waits_whatever_the_period(tmp_path: Path) -> None:
+    gh = FakeGh(issue(1, body=sections("`a.py`")), issue(2, body=sections("`a.py`")))
+    gh.events[1] = [event("labeled", ago(days=15), "in-progress")]
+    gh.events[2] = [event("labeled", ago(days=15), "ready")]
+    for days in (1, 7):
+        data = retro.collect(gh, NOW, days=days, root=tmp_path)
+        assert data["numbers"]["wait_overlap"] == 1
+        assert data["paths"] == [("a.py", 1)]
+
+
+def test_events_refused_once_are_read_again(tmp_path: Path) -> None:
+    gh = FakeGh(issue(1, "ready", body=sections("`a.py`")))
+    gh.events[1] = [event("labeled", ago(days=15), "ready")]
+    refused: list[str] = []
+
+    def flaky(path: str, *args: str) -> Any:
+        if "/events" in path and not refused:
+            refused.append(path)
+            raise orc.GhError(1, ["gh", "api", path], "", "gh: Forbidden (HTTP 403)")
+        return gh(path, *args)
+
+    data = retro.collect(flaky, NOW, root=tmp_path)
+    assert (data["unread"], data["numbers"]["wait_free"]) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    ("until", "start"),
+    [
+        (ago(hours=12.5), 12.5),  # where the last numbers stopped
+        (ago(hours=40), 12),  # not believable: when the issue was opened
+        (ago(hours=1), 12),
+        ("soon", 12),
+        (None, 12),
+    ],
+)
+def test_the_period_starts_where_the_last_numbers_stopped(until: Any, start: float) -> None:
+    body = f"<!-- tik-retro-data {json.dumps({'until': until})} -->"
+    last = issue(50, "retro", created=ago(hours=12), body=body)
+    assert retro.period_start([last], NOW) == NOW - timedelta(hours=start)
 
 
 @pytest.mark.parametrize("body", [None, "", "<!-- tik-retro-data {broken} -->"])
@@ -818,7 +894,8 @@ def test_post_refuses(
 
 
 def test_naming_this_repository_is_fine() -> None:
-    text = "acme/tik#3, https://github.com/acme/tik/pull/4 and #5.\n" + TEXT
+    text = "acme/tik#3, https://github.com/acme/tik/pull/4, #5, https://github.com/acme/tik.\n"
+    text += TEXT
     assert retro.refuse(text, "acme/tik", {"tik-neighbour"}) == []
 
 

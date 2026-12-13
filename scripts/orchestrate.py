@@ -705,8 +705,11 @@ def newest_by_issue(sessions: list[Session]) -> dict[int, Session]:
 
 
 def newest_retro(sessions: list[Session]) -> Session | None:
-    """The newest retro session of this checkout, running or not."""
-    ours = [s for s in sessions if s.name == RETRO and s.cwd and Path(s.cwd).resolve() == REPO]
+    """The newest retro session of this clone, running or not: like the lock and the workers, the
+    same whichever worktree the orchestrator runs from."""
+    named = [s for s in sessions if s.name == RETRO and s.cwd]
+    folders = worktrees() if named else set()
+    ours = [s for s in named if Path(s.cwd).resolve() in folders]
     return max(ours, key=lambda s: s.started, default=None)
 
 
@@ -1405,7 +1408,8 @@ class Runner:
             self.retro, self.retro_idle = session.id, self.retro_idle or now
             if now - self.retro_idle < GRACE:
                 return True
-        if session.has_process and (followed or not posted):
+        # One this run didn't follow and that isn't working may have someone attached: left alone.
+        if session.has_process and (followed or (session.live and not posted)):
             self.retro = session.id  # still ours if the stop fails: the next look tries again
             try:
                 self.claude("stop", session.id)
@@ -1610,6 +1614,18 @@ def git_dir() -> Path:
     return Path(out.stdout.strip())
 
 
+def worktrees() -> set[Path]:
+    """The clone's main checkout and its worktrees."""
+    out = subprocess.run(
+        ["git", "-C", str(REPO), "worktree", "list", "--porcelain"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    lines = out.stdout.splitlines()
+    return {Path(n.removeprefix("worktree ")).resolve() for n in lines if n.startswith("worktree ")}
+
+
 @contextlib.contextmanager
 def only_one() -> Iterator[None]:
     """One orchestrator per clone (all its worktrees): two would each handle the same workers."""
@@ -1750,6 +1766,12 @@ def ask_one(issue: Issue, question: Question | None, prompt: Callable[[str], str
         print(f"  Not one of the choices: {keys}")
 
 
+ANSWERED_RETRO = (
+    "Now have a session open an issue per approved change and close the retro (the answer-questions"
+    " skill): no other starts while it is open."
+)
+
+
 def questions(gh: Gh = gh_api, prompt: Callable[[str], str] = input) -> int:
     issues = fetch_issues(gh, ASK)
     if not issues:
@@ -1758,7 +1780,13 @@ def questions(gh: Gh = gh_api, prompt: Callable[[str], str] = input) -> int:
     answered = 0
     for issue in sorted(issues, key=lambda i: i.number):
         path = f"repos/{{owner}}/{{repo}}/issues/{issue.number}"
-        question = latest_question(trusted_comments(gh, path))
+        comments = trusted_comments(gh, path)
+        question = latest_question(comments)
+        if RETRO in issue.labels and any(
+            marked(c.get("body") or "", ANSWER_MARK) for c in comments
+        ):
+            print(f"\n#{issue.number} {issue.title}: answered already. {ANSWERED_RETRO}")
+            continue
         try:
             body = ask_one(issue, question, prompt)
         except (EOFError, KeyboardInterrupt):
@@ -1768,6 +1796,9 @@ def questions(gh: Gh = gh_api, prompt: Callable[[str], str] = input) -> int:
             continue
         gh(f"{path}/comments", "-f", f"body={body}")
         answered += 1
+        if RETRO in issue.labels:  # keeps its label, so that it isn't forgotten while open
+            print(f"  answered #{issue.number}. {ANSWERED_RETRO}")
+            continue
         # An answer takes the issue off hold too: `run` skips an `on-hold` issue (old#507).
         for label in [ASK, *([HOLD] if HOLD in issue.labels else [])]:
             try:
@@ -1777,11 +1808,6 @@ def questions(gh: Gh = gh_api, prompt: Callable[[str], str] = input) -> int:
         queued = ""
         if not issue.trusted:
             queued = f" ({OUTSIDER})"
-        elif RETRO in issue.labels:
-            queued = (
-                " (a retro: have a session open an issue per approved change and close this one,"
-                " as the answer-questions skill says; no other retro starts while it is open)"
-            )
         elif READY not in issue.labels:
             queued = f" (not labelled {READY}: no worker will pick it up)"
         print(f"  answered #{issue.number}{queued}")

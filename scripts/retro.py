@@ -7,7 +7,7 @@
 
 `scripts/orchestrate.py` starts a session that follows the `retro` skill (.agents/skills/retro/)
 when a retro is due; this script gives it the numbers and posts its issue. The period runs from the
-last retro's issue to now (the first one: FIRST_DAYS), never from before the repository was made.
+last retro's numbers to now (the first one: FIRST_DAYS), never from before the repository was made.
 
 Sources: GitHub (REST, through `gh api`, only text by people with write access) and the transcripts
 Claude Code keeps on this machine (they expire). Only sessions that `orchestrate.py` started on an
@@ -76,6 +76,7 @@ WAITS = {
 
 # The numbers the issue shows beside the last retro's: key, name, kind.
 METRICS = [
+    ("period", "Length of the period", "minutes"),
     ("merged", "PRs merged (Dependabot's not counted)", "count"),
     ("workers", "Busy workers on average, over the whole period", "ratio"),
     ("workers_active", "Busy workers on average, while any was busy", "ratio"),
@@ -89,7 +90,10 @@ METRICS = [
     ("follow_ups_per_pr", "Follow-ups opened per merged PR", "ratio"),
     ("chained", "Follow-ups of a follow-up", "count"),
     ("chain", "Longest chain of follow-ups", "count"),
-    *((f"wait_{key}", f"Ready issues' wait: {why}", "hours") for key, why in WAITS.items()),
+    *(
+        (f"wait_{key}", f"Ready issues waiting, on average: {why}", "ratio")
+        for key, why in WAITS.items()
+    ),
     ("no_status", "Open issues without a status label, now", "count"),
     ("ready_on_hold", "`ready` issues depending on one on hold, now", "count"),
 ]
@@ -100,8 +104,6 @@ def shown(value: float | None, kind: str) -> str:
         return "unknown"
     if kind == "minutes":
         return dash.duration(timedelta(minutes=value))
-    if kind == "hours":
-        return f"{value:.0f} issue-hours"
     return f"{value:.1f}" if kind == "ratio" else f"{value:.0f}"
 
 
@@ -426,13 +428,31 @@ def minutes(values: Iterable[timedelta | None]) -> float | None:
     return round(statistics.median(known)) if known else None
 
 
-def last_numbers(issues: list[dict[str, Any]]) -> dict[str, float]:
-    """What the last retro's issue recorded (the owner's own text); only known numbers."""
+def recorded(issues: list[dict[str, Any]]) -> dict[str, Any]:
+    """The data in the last retro's issue (the owner's own text)."""
     found = DATA.findall(issues[0].get("body") or "") if issues else []
     try:
-        data = json.loads(found[-1]) if found else {}
+        return json.loads(found[-1]) if found else {}
     except ValueError:
         return {}
+
+
+def period_start(issues: list[dict[str, Any]], until: datetime) -> datetime:
+    """Where the last retro's numbers stopped, a little before its issue was opened, so that what
+    happened between the two is in this period; else when the issue was opened."""
+    if not issues:
+        return until - timedelta(days=FIRST_DAYS)
+    opened = orc.stamp(issues[0]["created_at"])
+    try:
+        stopped = orc.stamp(recorded(issues)["until"])
+        return stopped if opened - 2 * SAVED_LIFE < stopped < opened else opened
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return opened
+
+
+def last_numbers(issues: list[dict[str, Any]]) -> dict[str, float]:
+    """What the last retro measured; only known numbers."""
+    data = recorded(issues)
     return {
         key: data[key]
         for key, _, _ in METRICS
@@ -449,10 +469,7 @@ def collect(
     until = now or datetime.now(UTC)
     repo = gh(R)
     retros = orc.retro_issues(gh)
-    if days is None and retros:
-        since = orc.stamp(retros[0]["created_at"])
-    else:
-        since = until - timedelta(days=FIRST_DAYS if days is None else days)
+    since = period_start(retros, until) if days is None else until - timedelta(days=days)
     since = max(since, orc.stamp(repo["created_at"]))
     full_name = repo["full_name"]
 
@@ -467,18 +484,27 @@ def collect(
                 lambda r: dash.attempt(orc.gh_pages, gh, f"{R}/issues/{r['number']}/events"), alive
             )
         )
+    # A refused call is mostly GitHub's dislike of many at once: once more, one by one.
+    events = [
+        dash.attempt(orc.gh_pages, gh, f"{R}/issues/{r['number']}/events") if e is None else e
+        for r, e in zip(alive, events, strict=True)
+    ]
     histories = [History.build(r, e) for r, e in zip(alive, events, strict=True) if e is not None]
     unread = sum(e is None for e in events)
     work = all_work(root or transcripts_root(), full_name, since)
 
-    numbers: dict[str, float | None] = {"merged": len(done)}
+    period = until - since
+    numbers: dict[str, float | None] = {
+        "period": round(period.total_seconds() / 60),
+        "merged": len(done),
+    }
 
     # The workers
     busy = {n: clip(w.busy, since, until) for n, w in work.items()}
     everything = [span for spans in busy.values() for span in spans]
     if everything:
         together = total(everything)
-        numbers["workers"] = round(together / (until - since), 2)
+        numbers["workers"] = round(together / period, 2)
         numbers["workers_active"] = round(together / total(merge_spans(everything)), 2)
         numbers["workers_peak"] = most_at_once(everything)
 
@@ -507,10 +533,14 @@ def collect(
     numbers["chained"] = sum(c > 1 for c in chains.values())
     numbers["chain"] = max(chains.values(), default=0)
 
-    # Waiting
-    spent, paths = waits(histories, since, until)
-    for key, time in spent.items():
-        numbers[f"wait_{key}"] = round(time.total_seconds() / 3600, 1)
+    # Waiting, as how many issues waited at once on average: periods differ in length. One issue
+    # that can't be read may be what held back others, so then nothing is known.
+    paths: list[tuple[str, float]] = []
+    if not unread:
+        spent, held_back = waits(histories, since, until)
+        for key, time in spent.items():
+            numbers[f"wait_{key}"] = round(time / period, 2)
+        paths = [(p, s / period.total_seconds()) for p, s in held_back.most_common(PATHS)]
 
     # Now
     now_open = {r["number"]: orc.Issue.from_api(r) for r in issues if r["state"] == "open"}
@@ -524,7 +554,6 @@ def collect(
     numbers["no_status"] = len(no_status)
     numbers["ready_on_hold"] = len(ready_on_hold)
 
-    merged_at = {n: d["merged"] for d in done for n, _ in d["closes"]}
     slowest = sorted(work.values(), key=lambda w: total(w.busy), reverse=True)[:SLOWEST]
     return {
         "full_name": full_name,
@@ -533,7 +562,7 @@ def collect(
         "numbers": numbers,
         "last": last_numbers(retros),
         "last_number": retros[0]["number"] if retros else None,
-        "paths": paths.most_common(PATHS),
+        "paths": paths,
         "no_status": no_status,
         "ready_on_hold": ready_on_hold,
         "chains": {n: c for n, c in sorted(chains.items()) if c > 1},
@@ -543,7 +572,7 @@ def collect(
                 "busy": total(w.busy),
                 "span": w.span[1] - w.span[0],
                 "rounds": w.rounds(),
-                "merged": w.number in merged_at,
+                "open": w.number in now_open,
             }
             for w in slowest
         ],
@@ -575,15 +604,17 @@ def render(data: dict[str, Any]) -> str:
         for s in data["slowest"]:
             lines.append(
                 f"- #{s['number']}: {dash.duration(s['busy'])} of {dash.duration(s['span'])},"
-                f" {s['rounds']} review round(s)" + ("" if s["merged"] else ", not merged")
+                f" {s['rounds']} review round(s)" + (", still open" if s["open"] else "")
             )
         lines.append("")
     if data["paths"]:
-        lines.append("Paths that held back ready issues (an issue can wait for several):")
+        lines.append(
+            "Paths that held back ready issues (how many, on average; one can wait for several):"
+        )
         lines += [
             f"- {'`' + orc.clean(p) + '`' if not p.startswith('(') else p[1:-1]}:"
-            f" {shown(s / 3600, 'hours')}"
-            for p, s in data["paths"]
+            f" {shown(held, 'ratio')}"
+            for p, held in data["paths"]
         ]
         lines.append("")
     if data["chains"]:
@@ -595,10 +626,11 @@ def render(data: dict[str, Any]) -> str:
         named = ", ".join(f"#{n} (on {refs(held)})" for n, held in data["ready_on_hold"].items())
         lines += [f"Ready, but depending on an issue on hold: {named}.", ""]
     if data["unread"]:
-        lines += [f"{data['unread']} issue(s) could not be read, so the waits leave them out.", ""]
+        lines += [f"{data['unread']} issue(s) could not be read, so the waits are unknown.", ""]
     if not data["sessions"]:
         lines += ["No worker's transcript was found on this machine for the period.", ""]
-    known = {k: v for k, v in data["numbers"].items() if v is not None}
+    known: dict[str, Any] = {k: v for k, v in data["numbers"].items() if v is not None}
+    known["until"] = data["until"].isoformat()
     lines.append(f"<!-- tik-retro-data {json.dumps(known, sort_keys=True)} -->")
     return "\n".join(lines)
 
@@ -671,13 +703,7 @@ def show_session(number: int, gh: Gh = orc.gh_api, root: Path | None = None) -> 
 def neighbours() -> set[str]:
     """Folders beside the checkout named after it that aren't its worktrees: other repositories."""
     main = orc.git_dir().parent
-    out = subprocess.run(
-        ["git", "-C", str(main), "worktree", "list", "--porcelain"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    ours = {Path(line.removeprefix("worktree ")).name for line in out.splitlines()}
+    ours = {path.name for path in orc.worktrees()}
     return {
         p.name
         for p in main.parent.glob(f"{main.name}-*")
@@ -701,6 +727,7 @@ def refuse(text: str, full_name: str, others: Iterable[str]) -> list[str]:
         reasons.append("it holds a marker only scripts write")
     named = re.findall(r"\b([\w.-]+/[\w.-]+)#\d+", text)
     named += re.findall(r"github\.com/([\w.-]+/[\w.-]+)", text)
+    named = [n.rstrip(".").removesuffix(".git") for n in named]
     if any(n.lower() != full_name.lower() for n in named) or any(
         re.search(rf"\b{re.escape(name)}\b", text) for name in others
     ):
