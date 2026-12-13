@@ -99,6 +99,8 @@ class AccountKind(StrEnum):
 BALANCE_ACCOUNTS = frozenset(
     {AccountKind.PENSION, AccountKind.GEMEL, AccountKind.GEMEL_LEHASHKAA, AccountKind.HISHTALMUT}
 )
+# Account kinds that can be run as an IRA (`analytics.classification.ira_accounts`).
+IRA_ACCOUNTS = BALANCE_ACCOUNTS - {AccountKind.PENSION}
 
 
 class CashModel(StrEnum):

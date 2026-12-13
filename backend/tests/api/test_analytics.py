@@ -1155,6 +1155,24 @@ def test_the_marked_tests_go_through_the_stored_figures(
     assert client.get("/api/analytics/summary", params=END).json() == first
 
 
+def test_accounts_say_which_is_an_ira(
+    client: TestClient, accounts: tuple[Account, Account]
+) -> None:
+    """A hishtalmut that held a security is one; a managed gemel with none and a brokerage that
+    holds some are not."""
+    with database(client).sessions() as session:
+        for a, kind in zip(accounts, (AccountKind.HISHTALMUT, AccountKind.BROKERAGE), strict=True):
+            session.execute(update(Account).where(Account.id == a.id).values(account_kind=kind))
+        session.commit()
+    body = {"institution": "spark", "display_name": "Managed", "account_kind": "gemel"}
+    managed = client.post("/api/accounts", json=body).json()
+    assert managed["is_ira"] is False
+    listed = {a["id"]: a["is_ira"] for a in client.get("/api/accounts").json()}
+    assert listed == {accounts[0].id: True, accounts[1].id: False, managed["id"]: False}
+    renamed = client.patch(f"/api/accounts/{accounts[0].id}", json={"display_name": "Mine"})
+    assert renamed.json()["is_ira"] is True
+
+
 def test_allocation_says_which_cash_is_a_funds_balance(
     client: TestClient, accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
 ) -> None:

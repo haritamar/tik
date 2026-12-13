@@ -294,6 +294,10 @@ class AccountOut(Out):
     external_account_no: str | None
     display_name: str
     account_kind: AccountKind
+    is_ira: bool = Field(
+        description="run as an IRA (the holder picks the securities): a gemel, gemel lehashkaa "
+        "or hishtalmut account that holds or held a security; false for any other kind"
+    )
     cash_model: CashModel
     base_currency: str
     group: PortfolioGroup

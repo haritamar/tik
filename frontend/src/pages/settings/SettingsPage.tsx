@@ -11,6 +11,7 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { IraBadge } from "../../analytics/IraBadge";
 import { ApiFailure } from "../../api/client";
 import { MyFeedbackSection } from "../../feedback/MyFeedback";
 import { LANGUAGES } from "../../i18n";
@@ -301,6 +302,7 @@ function AccountRow({ account, canManage }: { account: Account; canManage: boole
             <span style={{ fontSize: 13, color: token("muted") }}>
               {t(`data.institutions.${account.institution}`)} ·{" "}
               {t(`data.kinds.${account.account_kind}`)}
+              {account.is_ira && <IraBadge />}
             </span>
           </Box>
           {canManage && (

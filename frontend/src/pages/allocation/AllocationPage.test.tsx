@@ -2,8 +2,11 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setCurrentPortfolio } from "../../api/client";
+import en from "../../i18n/en.json";
+import he from "../../i18n/he.json";
 import { media } from "../../setupTests";
 import {
+  ACCOUNTS,
   ALLOCATION,
   failure,
   fakeApi,
@@ -483,6 +486,48 @@ describe("Allocation", () => {
     expect(within(accounts).getByText("Pension B").closest("div")).toHaveTextContent(
       "לא נכלל: ראו למטה",
     );
+  });
+
+  it.each([
+    ["he", he, "ניהול אישי (IRA)"],
+    ["en", en, "IRA"],
+  ] as const)("marks an IRA on its account rows (%s)", async (language, words, badge) => {
+    const { dims, by, stocksTitle: stocks } = words.allocation;
+    const [broker, pension] = ACCOUNTS;
+    if (!broker || !pension) throw new Error("two accounts expected");
+    const ira = { ...pension, account_kind: "hishtalmut", is_ira: true, display_name: "Fund I" };
+    const routes = (over: object) =>
+      portfolioRoutes({
+        "/api/accounts": [broker, ira],
+        "/api/analytics/allocation": { ...ALLOCATION, ...over },
+      });
+    window.localStorage.setItem("tik-language", language);
+    fakeApi(
+      routes({
+        by_account: [
+          { key: "1", value: "65000", share: 0.5, stock_share: 0.6, stock_coverage: 1 },
+          { key: "2", value: "40000", share: 0.5, stock_share: 0.6, stock_coverage: 1 },
+        ],
+      }),
+    );
+    const view = renderWithProviders(<AllocationPage />);
+    fireEvent.click(await screen.findByRole("button", { name: dims.account }));
+    const donut = await screen.findByRole("region", { name: by.account });
+    const card = screen.getByRole("region", { name: stocks });
+    for (const list of [donut, card]) {
+      expect(within(list).getAllByText(badge)).toHaveLength(1);
+      expect(within(list).getByText(badge).closest("li, div")).toHaveTextContent("Fund I");
+    }
+    view.unmount();
+    fakeApi(
+      routes({
+        by_account: [{ key: "1", value: "65000", share: 1, stock_share: 0.6, stock_coverage: 1 }],
+        left_out: [2],
+      }),
+    );
+    renderWithProviders(<AllocationPage />);
+    const left = await screen.findByRole("region", { name: stocks });
+    expect(within(left).getByText(badge).closest("div")).toHaveTextContent("Fund I");
   });
 
   it("shows holdings as cards on a phone", async () => {

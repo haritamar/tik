@@ -92,7 +92,7 @@ def test_accounts(client: TestClient) -> None:
     coins = resp.json()
     assert coins | {"id": 0} == {
         "id": 0, "institution": "kraken", "external_account_no": None, "display_name": "Coins",
-        "account_kind": "crypto", "cash_model": "inside", "base_currency": "USD",
+        "account_kind": "crypto", "is_ira": False, "cash_model": "inside", "base_currency": "USD",
         "group": "investments", "group_is_default": True, "cadence": "on_fetch",
         "cadence_is_default": True,
         "fetchable": False,

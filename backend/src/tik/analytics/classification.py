@@ -40,6 +40,7 @@ from tik.analytics import pension_mix
 from tik.analytics.fund_metadata import FUND_KINDS, FundFacts
 from tik.db.enums import (
     BALANCE_ACCOUNTS,
+    IRA_ACCOUNTS,
     AssetClass,
     Institution,
     Region,
@@ -648,6 +649,15 @@ def fund_balance_accounts(session: Session, accounts: Iterable[Account]) -> set[
             )
         )
     return set(ids) - held
+
+
+def ira_accounts(session: Session, accounts: Iterable[Account]) -> set[int]:
+    """The ids of the accounts run as an IRA (the holder picks the securities): of a gemel,
+    gemel lehashkaa or hishtalmut kind (`IRA_ACCOUNTS`) whose cash is not a managed fund's
+    balance, so one that holds or held a security. Never a taxable account, which is
+    self-directed by nature."""
+    able = [a for a in accounts if a.account_kind in IRA_ACCOUNTS]
+    return {a.id for a in able} - fund_balance_accounts(session, able)
 
 
 # --- the stock share's manual figure ---

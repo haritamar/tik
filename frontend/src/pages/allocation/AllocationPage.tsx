@@ -13,6 +13,7 @@ import {
 } from "../../analytics/classes";
 import { type Estimate, EstimatedFoot } from "../../analytics/EstimatedFoot";
 import { EstimatedNote } from "../../analytics/EstimatedHistory";
+import { IraBadge } from "../../analytics/IraBadge";
 import {
   type AccountOut,
   type AllocationOut,
@@ -72,6 +73,7 @@ export function slicesOf(
   allocation: AllocationOut,
   dim: SimpleDim,
   names: ReadonlyMap<number, string>,
+  iras: ReadonlySet<number>,
   format: { money: (v: string) => string; percent: (v: number) => string },
 ): DonutSlice[] {
   const source = dim === "currency" ? allocation.by_currency : allocation.by_account;
@@ -82,6 +84,7 @@ export function slicesOf(
     display: x.share === null ? "—" : format.percent(x.share),
     amount: format.money(x.value),
     color: seriesColor(i),
+    badge: dim === "account" && iras.has(Number(x.key)) ? <IraBadge /> : null,
   }));
 }
 
@@ -140,9 +143,11 @@ export function stockText(
 function StocksCard({
   allocation,
   names,
+  iras,
 }: {
   allocation: AllocationOut;
   names: ReadonlyMap<number, string>;
+  iras: ReadonlySet<number>;
 }) {
   const { t } = useTranslation();
   const { language } = useLanguage();
@@ -178,6 +183,7 @@ function StocksCard({
             <Group key={x.key} justify="space-between" wrap="nowrap" gap={12}>
               <Text fz={14} c={token("muted")}>
                 <Isolated>{names.get(Number(x.key)) ?? x.key}</Isolated>
+                {iras.has(Number(x.key)) && <IraBadge />}
               </Text>
               <Text fz={14}>
                 <Isolated>
@@ -195,6 +201,7 @@ function StocksCard({
             <Group key={`left-out-${String(id)}`} justify="space-between" wrap="nowrap" gap={12}>
               <Text fz={14} c={token("muted")}>
                 <Isolated>{names.get(id) ?? String(id)}</Isolated>
+                {iras.has(id) && <IraBadge />}
               </Text>
               <Text fz={14} c={token("muted")}>
                 {t("allocation.stocksLeftOut")}
@@ -589,10 +596,13 @@ function SplitCard({
   allocation,
   dim,
   names,
+  iras,
 }: {
   allocation: AllocationOut;
   dim: Dim;
   names: ReadonlyMap<number, string>;
+  /** The accounts run as an IRA. */
+  iras: ReadonlySet<number>;
 }) {
   const { t } = useTranslation();
   const { language } = useLanguage();
@@ -606,7 +616,7 @@ function SplitCard({
           ? dimSlices(allocation.by_style, "style", format)
           : dim === "manager"
             ? dimSlices(allocation.by_manager, "manager", format)
-            : slicesOf(allocation, dim, names, {
+            : slicesOf(allocation, dim, names, iras, {
                 money: (v) => formatMoney(v, allocation.currency, language),
                 percent: (v) => formatPercent(v, language),
               });
@@ -684,6 +694,7 @@ function AllocationContent() {
   );
   const byId = new Map((accounts.data ?? []).map((a) => [a.id, a]));
   const names = new Map((accounts.data ?? []).map((a) => [a.id, a.display_name]));
+  const iras = new Set((accounts.data ?? []).flatMap((a) => (a.is_ira ? [a.id] : [])));
 
   const scopeControl = (
     <Group gap={10} wrap="wrap" data-fb="scope">
@@ -770,10 +781,10 @@ function AllocationContent() {
         accounts={accounts.data ?? []}
       />
       <Group gap={20} align="stretch" wrap="wrap">
-        <SplitCard allocation={data} dim={dim} names={names} />
+        <SplitCard allocation={data} dim={dim} names={names} iras={iras} />
         <Stack gap={20} style={{ flex: "1 1 300px" }}>
           <ExposureCard allocation={data} names={names} />
-          <StocksCard allocation={data} names={names} />
+          <StocksCard allocation={data} names={names} iras={iras} />
           <ConcentrationCard
             allocation={data}
             securityNames={securityNames}

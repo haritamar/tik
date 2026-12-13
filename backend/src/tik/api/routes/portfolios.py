@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
 from fastapi import APIRouter, BackgroundTasks
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from tik import access, user_keys
 from tik.access import name_taken, portfolios, role_in
+from tik.analytics.classification import ira_accounts
 from tik.api.deps import (
     DatabaseDep,
     PortfolioDep,
@@ -65,6 +66,19 @@ def portfolio_out(portfolio: Portfolio, role: Role) -> PortfolioOut:
 
 
 def account_out(session: Session, account: Account, user: User | None = None) -> AccountOut:
+    return accounts_out(session, [account], user)[0]
+
+
+def accounts_out(
+    session: Session, accounts: Sequence[Account], user: User | None = None
+) -> list[AccountOut]:
+    iras = ira_accounts(session, accounts)
+    return [_account_out(session, a, user, is_ira=a.id in iras) for a in accounts]
+
+
+def _account_out(
+    session: Session, account: Account, user: User | None, *, is_ira: bool
+) -> AccountOut:
     if user is not None and user_keys.uses_stored_keys(user):
         # hosted: only with the user's own keys, into a portfolio they manage, and an account
         # their keys fetched (another manager's fetch is theirs to repeat)
@@ -79,6 +93,7 @@ def account_out(session: Session, account: Account, user: User | None = None) ->
         external_account_no=account.external_account_no,
         display_name=account.display_name,
         account_kind=account.account_kind,
+        is_ira=is_ira,
         cash_model=account.cash_model,
         base_currency=account.base_currency,
         group=account.group,
@@ -142,8 +157,8 @@ def update_portfolio(
 def list_accounts(session: SessionDep, portfolio: PortfolioDep, user: UserDep) -> list[AccountOut]:
     accounts = session.scalars(
         select(Account).where(Account.portfolio_id == portfolio.id).order_by(Account.id)
-    )
-    return [account_out(session, a, user) for a in accounts]
+    ).all()
+    return accounts_out(session, accounts, user)
 
 
 @router.post("/accounts", dependencies=[NoRebuild], operation_id="createAccount", status_code=201)

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from tik.analytics import classification as cl
 from tik.analytics.allocation import Allocation, Holding, classify_holdings, stock_figures
-from tik.analytics.classification import Classifier, fund_balance_accounts
+from tik.analytics.classification import Classifier, fund_balance_accounts, ira_accounts
 from tik.db.enums import (
     AccountKind,
     AssetClass,
@@ -131,6 +131,27 @@ def test_only_a_balance_kind_that_never_held_a_security_is_a_fund_balance(
     assert fund_balance_accounts(session, everyone) == {pension.id, managed.id}
     assert fund_balance_accounts(session, []) == set()
     assert fund_balance_accounts(session, [broker]) == set()
+
+
+def test_an_ira_is_a_provident_or_study_fund_that_holds_or_held_a_security(
+    session: Session, portfolio: Portfolio
+) -> None:
+    """The rest of these kinds are managed funds; a taxable account or a pension is never an IRA,
+    also with a security."""
+    s = security(session)
+    managed = account(session, portfolio, AccountKind.GEMEL, "Managed gemel")
+    gemel = account(session, portfolio, AccountKind.GEMEL, "IRA gemel")
+    traded = account(session, portfolio, AccountKind.HISHTALMUT, "IRA hishtalmut")
+    held = account(session, portfolio, AccountKind.GEMEL_LEHASHKAA, "Snapshot only")
+    broker = account(session, portfolio, AccountKind.BROKERAGE, "Broker")
+    pension = account(session, portfolio, AccountKind.PENSION, "Pension")
+    for a in (gemel, traded, broker, pension):
+        buy(session, a, s)
+    snapshot(session, held, s)
+    everyone = [managed, gemel, traded, held, broker, pension]
+    assert ira_accounts(session, everyone) == {gemel.id, traded.id, held.id}
+    assert ira_accounts(session, [managed, broker]) == set()
+    assert ira_accounts(session, []) == set()
 
 
 def test_an_account_that_later_holds_only_cash_is_still_self_directed(

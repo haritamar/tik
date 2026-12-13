@@ -968,6 +968,7 @@
       "crypto": "Crypto",
       "pension": "Pension fund"
     },
+    "ira": "IRA",
     "xirr": "Return on your money (XIRR)",
     "xirrReal": "Real return on your money (XIRR)",
     "xirrHint": "Includes the timing of your deposits and withdrawals.",
