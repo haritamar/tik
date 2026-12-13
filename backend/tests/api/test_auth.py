@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -22,12 +23,14 @@ from sqlalchemy import select
 from tik.api import google, session
 from tik.api.main import create_app
 from tik.config import (
+    REPO_ROOT,
     AuthConfig,
     ConfigError,
     HostingNote,
     get_auth_config,
     get_hosting_note,
     get_settings,
+    is_server,
 )
 from tik.db.enums import Role
 from tik.db.migrate import SchemaBehindError, migrate
@@ -717,19 +720,54 @@ GOOGLE = {
 }
 
 
-def test_cloud_run_refuses_the_local_user() -> None:
-    for env in ({"K_SERVICE": "tik"}, {"K_SERVICE": "tik", "TIK_AUTH": "local"}):
-        with pytest.raises(ConfigError, match="Cloud Run"):
+# Server mode: said by TIK_MODE, or (unset) by Cloud Run's own variable.
+SERVERS = [{"TIK_MODE": "server"}, {"TIK_MODE": " Server "}, {"K_SERVICE": "tik"},
+           {"K_SERVICE": "tik", "TIK_MODE": ""},
+           {"K_SERVICE": "tik", "TIK_MODE": "server"}]  # fmt: skip
+LOCALS = [{}, {"TIK_MODE": "local"}, {"TIK_MODE": "local", "K_SERVICE": "tik"}]
+
+
+@pytest.mark.parametrize("server", SERVERS)
+def test_server_mode_refuses_the_local_user_and_an_http_address(server: dict[str, str]) -> None:
+    assert is_server(server)
+    for env in (server, {**server, "TIK_AUTH": "local"}):
+        with pytest.raises(ConfigError, match="TIK_AUTH=google"):
             get_auth_config(env)
-    assert get_auth_config({}).google is False
+        assert get_auth_config(env, strict=False).google is False  # a command, not the app
+    with pytest.raises(ConfigError, match="https"):
+        get_auth_config({**GOOGLE, **server, "TIK_PUBLIC_URL": "http://tik.example"})
+    assert get_auth_config({**GOOGLE, **server}).google
 
 
-def test_the_app_does_not_start_on_cloud_run_without_google(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("local", LOCALS)
+def test_local_mode_allows_the_local_user_and_an_http_address(local: dict[str, str]) -> None:
+    assert not is_server(local)
+    assert get_auth_config(local).google is False
+    http = get_auth_config({**GOOGLE, **local, "TIK_PUBLIC_URL": "http://localhost:8000"})
+    assert http.google and not http.secure_cookies
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_an_unknown_tik_mode_is_refused(strict: bool) -> None:
+    with pytest.raises(ConfigError, match="TIK_MODE"):
+        get_auth_config({**GOOGLE, "TIK_MODE": "hosted"}, strict=strict)
+
+
+@pytest.mark.parametrize(("name", "value"), [("TIK_MODE", "server"), ("K_SERVICE", "tik")])
+def test_the_app_does_not_start_on_a_server_without_google(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
 ) -> None:
-    monkeypatch.setenv("K_SERVICE", "tik")
+    monkeypatch.setenv(name, value)
     with pytest.raises(ConfigError):
         create_app()
+
+
+def test_the_image_runs_in_server_mode() -> None:
+    """It listens on every address, so it must not start without sign-in."""
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    runtime = dockerfile[dockerfile.rindex("\nFROM ") :]
+    assert "--host 0.0.0.0" in runtime
+    assert re.search(r"^\s+TIK_MODE=server\b", runtime, re.MULTILINE)
 
 
 def test_google_mode_needs_every_setting() -> None:
@@ -790,15 +828,13 @@ def test_no_api_documentation_is_served_hosted(client: TestClient) -> None:
     assert "/api/health" in client.app.openapi()["paths"]  # type: ignore[attr-defined]
 
 
-def test_the_session_key_must_be_long_enough_and_cloud_run_needs_https() -> None:
+def test_the_session_key_must_be_long_enough() -> None:
     short = base64.urlsafe_b64encode(b"k" * 16).decode()
     with pytest.raises(ConfigError, match="32 bytes"):
         get_auth_config({**GOOGLE, "TIK_SESSION_KEY": short})
     with pytest.raises(ConfigError, match="32 bytes"):
         get_auth_config({**GOOGLE, "TIK_SESSION_KEY": "short key!"})
     assert get_auth_config({**GOOGLE, "TIK_SESSION_KEY": "x" * 32 + "!"}).google
-    with pytest.raises(ConfigError, match="https"):
-        get_auth_config({**GOOGLE, "K_SERVICE": "tik", "TIK_PUBLIC_URL": "http://tik.example"})
 
 
 def test_a_token_a_little_past_its_expiry_is_accepted(client: TestClient, fake: FakeGoogle) -> None:

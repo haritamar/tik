@@ -53,6 +53,9 @@ ENV PATH="/app/backend/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     TIK_DATA_DIR=/tmp/tik \
+    # The app below listens on every address, so it starts only with sign-in (TIK_AUTH=google and
+    # its settings) and an https TIK_PUBLIC_URL: tik/config.py.
+    TIK_MODE=server \
     # psycopg's bundled libpq looks for OpenSSL's default CAs in its own build's paths, so
     # `sslrootcert=system` (verify-full against Neon) needs Debian's bundle named here.
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
