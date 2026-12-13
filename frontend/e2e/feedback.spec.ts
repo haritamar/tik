@@ -168,7 +168,8 @@ test("the header's controls keep focus and an open menu when its rows change bot
   const locale = info.project.name.startsWith("he") ? "he" : "en";
   const words = locale === "he" ? he : en;
   const f = words.feedback;
-  const name = "The family's long-term portfolio";
+  // A short name and no badge, so each width is well clear of where the rows change.
+  const name = "Savings";
   await ownUser(page, locale);
   await page.addInitScript((l) => {
     localStorage.setItem("tik-language", l);
@@ -176,10 +177,13 @@ test("the header's controls keep focus and an open menu when its rows change bot
   await page.route("**/api/portfolios", (route) =>
     route.fulfill({ json: [{ id: 1, name, locale, role: "manage" }] }),
   );
+  await page.route("**/api/health/open-counts", (route) =>
+    route.fulfill({ json: { questions: 0, held_files: 0, stale: 0 } }),
+  );
   const header = page.getByRole("banner");
   const layout = header.locator("[data-layout]");
   const rows = async (count: "one-row" | "two-rows") => {
-    await page.setViewportSize({ width: count === "one-row" ? 1280 : 1000, height: 800 });
+    await page.setViewportSize({ width: count === "one-row" ? 1280 : 900, height: 800 });
     await expect(layout).toHaveAttribute("data-layout", count);
   };
   await page.goto("/#/");
