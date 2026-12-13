@@ -18,6 +18,13 @@ import {
 } from "../../testing/fakeApi";
 import { HomePage } from "./HomePage";
 
+/** An element's text as a reader sees it: bidi marks dropped, spaces collapsed. */
+const text = (el: Element | null) =>
+  (el?.textContent ?? "")
+    .replace(/[\u200e\u200f\u2066-\u2069]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
 afterEach(() => {
   vi.unstubAllGlobals();
   setCurrentPortfolio(null);
@@ -30,13 +37,20 @@ describe("Home", () => {
     const worth = await screen.findByRole("region", { name: "שווי נקי" });
     expect(worth).toHaveTextContent("100,000 ₪");
     expect(worth).toHaveTextContent("נכון ל־15/11/2026");
-    expect(worth).toHaveTextContent("+20,000 ₪");
-    expect(worth).toHaveTextContent("הפקדות 12,000 ₪");
-    expect(worth).toHaveTextContent("+8,000 ₪");
+    // This year's change as a short sum: what was deposited, what the investments made, the change.
+    const sum = [...worth.querySelectorAll("[data-fb='this-year'] dt")].map((dt) => [
+      text(dt),
+      text(dt.nextElementSibling),
+    ]);
+    expect(sum).toEqual([
+      ["הפקדת (נטו)", "12,000 ₪"],
+      ["ההשקעות הרוויחו", "+8,000 ₪†"],
+      ["השינוי מאז 1 בינואר", "+20,000 ₪"],
+    ]);
     // An account valued to an earlier day: the year's change is marked too.
     expect(worth).toHaveTextContent("+8,000 ₪†");
-    expect(worth).toHaveTextContent("† כולל חשבון אחד שחושב עד תאריך מוקדם יותר");
-    expect(worth).not.toHaveTextContent("לפני 1 בינואר");
+    // What the † means is said once, above the cards, never inside them.
+    expect(worth).not.toHaveTextContent("מוקדם יותר");
     const loan = await within(worth).findByRole("link", {
       name: /הלוואת מרג׳ין של 5,000\s₪ ב־Broker A/,
     });
@@ -47,24 +61,109 @@ describe("Home", () => {
     expect(returns).toHaveTextContent("+6.1%");
     expect(returns).toHaveTextContent("בשנה, מאז 01/01/2024");
     expect(returns).toHaveTextContent("ריאלית: +3.1% בשנה");
-    expect(returns).toHaveTextContent("† כולל חשבון אחד שחושב עד תאריך מוקדם יותר");
+    expect(returns).toHaveTextContent("+6.1%†");
+    expect(returns).not.toHaveTextContent("מוקדם יותר");
   });
 
-  it("says when an account known only before 1 January has no gain in this year's change", async () => {
+  it("words a net withdrawal, a loss and a year that starts after 1 January", async () => {
     const [first, second] = SUMMARY.lines;
+    const total = SUMMARY.total;
+    if (!total?.this_year) throw new Error("fixture");
     fakeApi(
       portfolioRoutes({
         "/api/analytics/summary": {
           ...SUMMARY,
-          lines: [first, { ...second, valued_to: "2025-12-31" }],
+          lines: [first, { ...second, valued_to: null }],
+          total: {
+            ...total,
+            this_year: {
+              ...total.this_year,
+              start: "2026-03-01",
+              deposits: "-3000",
+              gain: "-2000",
+              change: "-5000",
+            },
+          },
         },
       }),
     );
     renderWithProviders(<HomePage />);
     const worth = await screen.findByRole("region", { name: "שווי נקי" });
-    expect(worth).toHaveTextContent(
-      "לחשבון אחד שידוע רק עד לפני 1 בינואר אין רווח או הפסד בשינוי של השנה",
+    const sum = [...worth.querySelectorAll("[data-fb='this-year'] dt")].map((dt) => [
+      text(dt),
+      text(dt.nextElementSibling),
+    ]);
+    expect(sum).toEqual([
+      ["משכת (נטו)", "-3,000 ₪"],
+      ["ההשקעות הפסידו", "-2,000 ₪"],
+      ["השינוי מאז 01/03/2026", "-5,000 ₪"],
+    ]);
+  });
+
+  it("says once, above the cards, which accounts are valued to an earlier date", async () => {
+    fakeApi(portfolioRoutes());
+    renderWithProviders(<HomePage />);
+    const notes = await screen.findByRole("note");
+    expect(notes).toHaveTextContent("† חלק מהנתונים כוללים חשבון שמוערך לתאריך מוקדם יותר.");
+    expect(screen.getAllByText(/מוקדם יותר/)).toHaveLength(1);
+    // It comes before the cards.
+    const worth = screen.getByRole("region", { name: "שווי נקי" });
+    expect(notes.compareDocumentPosition(worth) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const details = within(notes).getByRole("button", { name: "פירוט" });
+    expect(details).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(details);
+    const hide = within(notes).getByRole("button", { name: "הסתרה" });
+    expect(hide).toHaveAttribute("aria-expanded", "true");
+    const list = notes.querySelector("[data-fb='held-list']");
+    expect(list).toHaveTextContent("Pension B · שווי נכון ל־30/09/2026");
+    // Valued to a day this year: it has a gain or loss in this year's change.
+    expect(list).not.toHaveTextContent("ללא רווח");
+    // Once the opening animation ends, the list is read out like the rest of the page.
+    expect(await within(notes).findByRole("link", { name: "פירוט בדף הנתונים" })).toHaveAttribute(
+      "href",
+      "#/data",
     );
+  });
+
+  it("says which account, known only before 1 January, has no gain this year", async () => {
+    const [first, second] = SUMMARY.lines;
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/summary": {
+          ...SUMMARY,
+          lines: [
+            { ...first, valued_to: "2026-10-31" },
+            { ...second, valued_to: "2025-12-31" },
+          ],
+        },
+      }),
+    );
+    renderWithProviders(<HomePage />);
+    const notes = await screen.findByRole("note");
+    expect(notes).toHaveTextContent(
+      "† חלק מהנתונים כוללים שני חשבונות שמוערכים לתאריך מוקדם יותר.",
+    );
+    fireEvent.click(within(notes).getByRole("button", { name: "פירוט" }));
+    const rows = [...notes.querySelectorAll("[data-fb='held-list'] p")].map((r) => r.textContent);
+    expect(rows).toEqual([
+      "Broker A · שווי נכון ל־31/10/2026",
+      "Pension B · שווי נכון ל־31/12/2025 · ללא רווח או הפסד השנה",
+    ]);
+  });
+
+  it("has no notes line when every account is valued to the end date", async () => {
+    const [first, second] = SUMMARY.lines;
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/summary": { ...SUMMARY, lines: [first, { ...second, valued_to: null }] },
+      }),
+    );
+    renderWithProviders(<HomePage />);
+    const worth = await screen.findByRole("region", { name: "שווי נקי" });
+    expect(worth).toHaveTextContent("+8,000 ₪");
+    expect(worth).not.toHaveTextContent("†");
+    expect(document.querySelector("[data-fb='held-notice']")).toBeNull();
   });
 
   it("says from when an account's history counts, with its name once", async () => {
