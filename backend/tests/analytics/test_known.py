@@ -1362,6 +1362,19 @@ def test_an_older_report_stands_in_for_one_that_cant_be_valued(session: Session)
     assert (stale.reason.code, stale.reason.params["security_id"]) == ("no_price", y.id)
 
 
+def test_a_zero_in_a_currency_without_a_rate_needs_none(session: Session) -> None:
+    w = World(session)
+    x = w.security("1100001", {JAN_1: "100"})
+    a = w.account("A")
+    w.holdings(a, d(31, 3), {x: "1"}, "50")
+    imp = w.holdings(a, d(30, 6), {x: "5"}, "50")
+    session.add(CashSnapshot(account_id=a.id, import_id=imp.id, as_of=d(30, 6), currency="EUR",
+                             amount=D(0), source=CashSource.REPORTED))  # fmt: skip
+    session.flush()
+    stale = agree(w, d(31, 7), "550").lines[0].outdated
+    assert stale is not None and stale.as_of == d(30, 6)
+
+
 def test_a_ledgers_earlier_day_stands_in_for_one_that_cant_be_valued(session: Session) -> None:
     w = World(session)
     a = ledger(w, [(d(1, 2), "XXBT", "spot", "10", "10"), (d(1, 2), "XBT", "spot", "2", "12")])

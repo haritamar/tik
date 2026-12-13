@@ -199,8 +199,10 @@ def _stated(
             # What it states is its position: a ledger can have thousands of days to try.
             opening = statement.health.opening
             assert opening is not None
-            holdings_at(d, market, statement.day, currency,
-                        Position(opening.quantities, opening.cash))  # fmt: skip
+            inside = account.cash_model is CashModel.INSIDE
+            held = Position({s: q for s, q in opening.quantities.items() if q},
+                            {c: a for c, a in opening.cash.items() if a and inside})  # fmt: skip
+            holdings_at(d, market, statement.day, currency, held)
         except MarketError as e:
             unpriced = unpriced or note_of(e)
             continue
