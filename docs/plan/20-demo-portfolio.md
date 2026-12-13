@@ -6,9 +6,10 @@ A portfolio of invented data that can be shown to anyone, with meaningful number
 
 | Account | Files | What it shows |
 | --- | --- | --- |
-| Otsar Ha-Hayal | A manual history file, yearly transaction exports, holdings today | Manual history, ETFs, a mutual fund, custody fees, a sale with tax, transfers out |
+| Otsar Ha-Hayal | A manual history file, yearly transaction exports, holdings today | Manual history, ETFs, a mutual fund, a money market fund, a share with its dividends, a bond with its interest, custody and transfer fees, a sale with tax, tax corrections both ways, transfers out |
 | Excellence | Transaction exports of three months, an end-of-day report today | Deposits, purchases, units that arrived from the bank, days confirmed as quiet |
 | Spark | A transaction export per calendar year, holdings | A study fund; **its last months' statements are missing on purpose** |
+| Spark, twice more | A transaction export per calendar year, holdings today | A provident fund (retirement savings) and an investment provident fund, both run by the holder: a gold fund, handling fees |
 | Interactive Brokers | A Flex report per year | Shekels converted to dollars, two funds listed in the US |
 | Kraken | One ledger | Coins, rewards |
 | Phoenix and Clal pension funds | A yearly report per year that has one, the newest quarterly one (Phoenix) | An old fund that moved into the new one and was answered as closed |
@@ -16,8 +17,11 @@ A portfolio of invented data that can be shown to anyone, with meaningful number
 | Maya | One price file | The price history of an invented mutual fund |
 
 - **The answers a user would give** are given: the transfer from the bank to Excellence, the money that moved between the pension funds, Excellence's quiet days, and the old pension fund being closed. Two things are left open so that Data and Data Health have something to show: units that left the bank and arrived nowhere, and Spark's missing statements.
-- **Real public securities, invented holdings (decided with the maintainer, 11/12/2026).** Broad index ETFs, bond and treasury-bill ETFs, Bitcoin and Ether, so the charts follow real markets and the normal refresh keeps their prices. Quantities, amounts, accounts and the employer are invented; only public names appear. **The foreign funds are ones listed in dollars only.** A fund that also trades in other currencies has one ISIN for all its listings, and tik keeps an ISIN on one security, so the demo would take it from a user's holding of another listing.
-- **The mutual fund is invented too**, because a Maya file's prices are stored for every portfolio. Its number fails the check digit every real TASE number has, so no real holding can ever meet it. Each build replaces its stored prices whole.
+- **Three tags**, made with the app's own code and overlapping, so Returns has its table by tag.
+- **No asset class "real estate":** only a person's tag on a security gives it, and that is shared by every portfolio. The coverage test names it with that reason.
+- **Real public securities, invented holdings (decided with the maintainer, 11/12/2026).** Broad index ETFs, bond and treasury-bill ETFs, Bitcoin and Ether (and since #130 a gold ETF, a money market fund and a large share), so the charts follow real markets and the normal refresh keeps their prices. Quantities, amounts, accounts and the employer are invented; only public names appear. **The foreign funds are ones listed in dollars only.** A fund that also trades in other currencies has one ISIN for all its listings, and tik keeps an ISIN on one security, so the demo would take it from a user's holding of another listing.
+- **The mutual fund is invented too**, because a Maya file's prices are stored for every portfolio. Its number fails the check digit every real TASE number has, so no real holding can ever meet it. Each build replaces its stored prices whole. No catalog lists it, so tik first takes it for an ETF, the default; its Maya file makes it a mutual fund (docs/plan/09, "A security's kind").
+- **The bond is invented for a like reason:** the bank's holdings report is what says a security is a bond, and a kind is shared. Its number fails the check digit too, and its price comes only from the demo's own reports, as a bond's does.
 
 ### Built, not stored
 
@@ -52,7 +56,7 @@ A portfolio of invented data that can be shown to anyone, with meaningful number
 
 **Tests, not reminders, keep the demo complete (decided with the maintainer, 11/12/2026; #48).** A feature that comes without demo data fails one of these:
 
-- **Tables and values** (`backend/tests/demo/test_coverage.py`). The test builds the demo offline. Every table that points at a portfolio, directly or through an account, an import or a tag, must have a row of it, and the demo must use every value of the enums that pages branch on (account kinds, portfolio groups, transaction types, institutions and others). What has none is named in a list with its reason, and an entry that isn't true any more fails too. A new enum must be put on one side or the other. Some gaps are there only because the demo doesn't have them yet (tags, provident funds, dividends and others): #130.
+- **Tables and values** (`backend/tests/demo/test_coverage.py`). The test builds the demo offline. Every table that points at a portfolio, directly or through an account, an import or a tag, must have a row of it, and the demo must use every value of the enums that pages branch on (account kinds, portfolio groups, transaction types, institutions and others). What has none is named in a list with its reason, and an entry that isn't true any more fails too. A new enum must be put on one side or the other.
 - **The delete.** The same file gives every one of those tables a row of the demo, also those it has none in, deletes the demo, and checks that none keeps a row of it.
 - **Pages** (`frontend/e2e/demo.spec.ts`). Every page in the app's own list opens on the demo, in both languages, and must show the cards, charts and rows named for it, with no empty state, error or failed request. A page that isn't named fails. The test also reaches the demo as a user does: by the link shown to someone with no portfolio, and from the portfolio menu.
 

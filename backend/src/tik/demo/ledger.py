@@ -132,6 +132,7 @@ class Demo:
     arrivals: list[Arrival] = field(default_factory=list)
     quiet: list[str] = field(default_factory=list)  # accounts whose last empty days are confirmed
     closed: list[str] = field(default_factory=list)  # accounts that ended empty
+    tags: dict[str, tuple[Holding, ...]] = field(default_factory=dict)  # what each tag labels
 
 
 def cents(value: D) -> D:

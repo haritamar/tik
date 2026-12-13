@@ -42,8 +42,9 @@ SPARK_MISSING = 3  # months of Spark's statements the demo doesn't have
 
 def bank(demo: Demo, clock: Clock, book: Book) -> None:
     """Otsar Ha-Hayal: six months typed by hand, then yearly exports up to today, and the holdings
-    today. World shares are moved to the broker (confirmed); Tel Aviv shares leave for an account
-    that isn't in tik, which stays a question."""
+    today, with a share that pays dividends and a bond that pays interest. World shares are moved to
+    the broker (confirmed); Tel Aviv shares leave for an account that isn't in tik, which stays a
+    question."""
     demo.accounts.append(DemoAccount("bank", "תיק ניירות ערך בבנק"))
     official = _first_export(clock, book)
     rows: list[sheets.OtsarTx] = []
@@ -82,13 +83,23 @@ def bank(demo: Demo, clock: Clock, book: Book) -> None:
         rows.append(
             sheets.OtsarTx(day, name, (holding.key, holding.name), -quantity, price, D(0), D(-25))
         )
+        rows.append(sheets.OtsarTx(day, name, None, D(0), D(0), D(0), D(-10)))  # the order's fee
         owned.remove(holding, day, quantity)
         return quantity
+
+    def paid(day: date, action: str, holding: Holding, part: str, tax: str) -> None:
+        """Income of `part` of what is held, less tax at the rate `tax`."""
+        price = book.price(holding, day)
+        gross = cents(owned.on(holding, day) * price / 100 * D(part))
+        security = (holding.key, holding.name)
+        rows.append(sheets.OtsarTx(day, action, security, D(0), D(0), gross,
+                                   tax_il=-cents(gross * D(tax))))  # fmt: skip
 
     for n, month in clock.months():
         if n == 0:
             buy(trading_day(month.replace(day=3)), catalog.TBILLS, 60000)
             buy(trading_day(month.replace(day=3)), catalog.WORLD, 25000)
+            buy(trading_day(month.replace(day=4)), catalog.SHARE, 12000)
         if (day := clock.in_month(month, 5)) is not None:
             if n % 2 == 0:
                 buy(day, catalog.SP500, 9000)
@@ -101,6 +112,19 @@ def bank(demo: Demo, clock: Clock, book: Book) -> None:
         if n % 18 == 15 and (day := clock.in_month(month, 10)) is not None:
             trade(day, catalog.TBILLS, -units(D(1500000), book.price(catalog.TBILLS, day)),
                   D("12.00"), D("94.50"))  # fmt: skip
+        if n % 24 == 7 and (day := clock.in_month(month, 11)) is not None:
+            buy(day, catalog.BOND, 15000)
+        if n % 12 == 8 and n > 8 and (day := clock.in_month(month, 16)) is not None:
+            paid(day, "ריבית", catalog.BOND, "0.0325", "0.15")
+        if n % 6 == 4 and n > 6 and (day := clock.in_month(month, 17)) is not None:
+            paid(day, "דיבידנד", catalog.SHARE, "0.022", "0.25")
+        if n % 12 == 11 and (day := clock.in_month(month, 18)) is not None:
+            # The bank corrects the year's tax: back in one year, more to pay in the next.
+            corrected = D("36.40") if n % 24 == 11 else D("-21.15")
+            security = (catalog.SHARE.key, catalog.SHARE.name)
+            rows.append(sheets.OtsarTx(day, "תיקון מס ר", security, D(0), D(0), corrected))
+        if n >= 24 and n % 2 == 0 and (day := clock.in_month(month, 13)) is not None:
+            buy(day, catalog.CASH_FUND, 3000, on=False)
         if month <= sent_on < add_months(month, 1):
             moved = send(sent_on, catalog.WORLD, 2)
             demo.arrivals.append(Arrival("bank", "broker", catalog.WORLD, moved, sent_on))
@@ -129,7 +153,11 @@ def bank(demo: Demo, clock: Clock, book: Book) -> None:
             account=OTSAR_ACCOUNT,
         )
         demo.files.append(DemoFile(f"otsar-transactions-{start}-{end}.xls", data, "bank"))
-    groups = {catalog.FUND: "קרנות נאמנות"}
+    groups = {
+        catalog.FUND: "קרנות נאמנות",
+        catalog.CASH_FUND: "קרנות נאמנות",
+        catalog.BOND: "אג״ח",  # what makes it a bond: no other file says so
+    }
     holdings = [
         (groups.get(h, "ניע ישראלים"), h.key, h.name, quantity, book.price(h, clock.today),
          cents(average))
@@ -289,6 +317,74 @@ def study_fund(demo: Demo, clock: Clock, book: Book) -> None:
         [(holding.key, holding.name, "IMAE", held, price, cents(owned.cost[holding] / 100), share)]
     )
     demo.files.append(DemoFile(f"spark-holdings-{last}.xlsx", data, "study", as_of=last))
+
+
+def provident_funds(demo: Demo, clock: Clock, book: Book) -> None:
+    """Two more accounts at Spark, up to date: a provident fund and an investment provident fund,
+    both run by the holder."""
+    _provident(demo, clock, book, DemoAccount("gemel", "קופת גמל בניהול אישי", AccountKind.GEMEL),
+               (catalog.WORLD, catalog.GOLD), since=8, deposit=D(1200))  # fmt: skip
+    _provident(demo, clock, book,
+               DemoAccount("invest", "קופת גמל להשקעה", AccountKind.GEMEL_LEHASHKAA),
+               (catalog.SP500, catalog.EMERGING), since=26, deposit=D(2000))  # fmt: skip
+
+
+def _provident(
+    demo: Demo,
+    clock: Clock,
+    book: Book,
+    account: DemoAccount,
+    holdings: tuple[Holding, Holding],
+    *,
+    since: int,
+    deposit: D,
+) -> None:
+    """Monthly deposits from the `since`-th month, which buy the first fund, and the second one
+    every third month; a handling fee each quarter. A file per calendar year, and the holdings."""
+    demo.accounts.append(account)
+    rows: list[sheets.SparkTx] = []
+    owned, cash = Units(book), D(0)
+    balances: dict[int, D] = {}  # by year, what its last row left
+    for n, month in clock.months(since):
+        if (day := clock.in_month(month, 4)) is not None:
+            rows.append(sheets.SparkTx(day, "העברה מזומן בשח", "הפקדה", deposit))
+            cash += deposit
+        if (day := clock.in_month(month, 11)) is not None:
+            holding = holdings[n % 3 == 2]
+            price, fee = book.price(holding, day), D("3.00")
+            quantity = units((cash - 100) * 100, price)
+            if quantity > 0:
+                amount = -(cents(quantity * price / 100) + fee)
+                rows.append(sheets.SparkTx(day, "קניה רצף", holding.name, amount, quantity, price,
+                                           fee, holding.key))  # fmt: skip
+                owned.add(holding, day, quantity, quantity * price)
+                cash += amount
+        if n % 3 == 0 and (day := clock.in_month(month, 24)) is not None:
+            rows.append(sheets.SparkTx(day, "דמי טפול מזומן בשח", "דמי טיפול", D("-15.00")))
+            cash -= 15
+        balances[month.year] = cash
+    for b in owned.bonuses(clock.today):
+        rows.append(sheets.SparkTx(b.day, "הטבה", b.holding.name, D(0), b.quantity, D(0), D(0),
+                                   b.holding.key))  # fmt: skip
+    rows.sort(key=lambda t: t.day)
+    for first, end in calendar_years(add_months(clock.start, since), clock.today):
+        data = sheets.spark_transactions_xlsx(
+            [t for t in rows if first <= t.day <= end],
+            fund=holdings[0].key,
+            start_balance=balances.get(first.year - 1, D(0)),
+        )
+        name = f"spark-{account.key}-transactions-{first.year}.xlsx"
+        demo.files.append(DemoFile(name, data, account.key, period=(first, end)))
+    held = [(h, quantity, book.price(h, clock.today)) for h, quantity, _ in owned.held(clock.today)]
+    worth = cash + total(cents(quantity * price / 100) for _, quantity, price in held)
+    lines = [
+        (h.key, h.name, "", quantity, price, cents(owned.cost[h] / 100),
+         (quantity * price / worth).quantize(CENT, ROUND_DOWN))
+        for h, quantity, price in held
+    ]  # fmt: skip
+    name = f"spark-{account.key}-holdings-{clock.today}.xlsx"
+    data = sheets.spark_holdings_xlsx(lines)
+    demo.files.append(DemoFile(name, data, account.key, as_of=clock.today))
 
 
 def dollars_account(demo: Demo, clock: Clock, book: Book) -> None:

@@ -63,10 +63,8 @@ NO_DEMO_ROWS = {
     "invitations": "nobody is invited to the demo",
     "memberships": "nobody is a member of the demo",
     "notifications": "what a member was told",
-    "portfolio_tags": "the demo has no tags yet (#130)",
     "security_claim_sources": "the demo's reports record no claims about shared securities",
     "security_pair_answers": "no two of the demo's securities look like one",
-    "security_tags": "the demo has no tags yet (#130)",
     "staged_transactions": "rows waiting for a user's approval: every file of the demo is imported",
     "statement_changes": "an answer about old monthly statements, which the demo has none of",
 }
@@ -94,28 +92,8 @@ def label(value: enum.StrEnum) -> str:
 NO_DEMO_VALUE = {
     label(TransactionType.UNKNOWN): "an action tik doesn't know: it stops an import",
     label(SecurityKind.CASH): "cash is a balance: no importer makes such a security",
-} | dict.fromkeys(
-    map(
-        label,
-        (
-            AccountKind.GEMEL,
-            AccountKind.GEMEL_LEHASHKAA,
-            AssetClass.COMMODITIES,
-            AssetClass.MONEY_MARKET,
-            AssetClass.REAL_ESTATE,
-            SecurityKind.BOND,
-            SecurityKind.MONEY_MARKET,
-            SecurityKind.MUTUAL_FUND,
-            SecurityKind.STOCK,
-            TransactionType.DIVIDEND,
-            TransactionType.FEE_ACCOUNT,
-            TransactionType.FEE_OTHER,
-            TransactionType.TAX,
-            TransactionType.TAX_REFUND,
-        ),
-    ),
-    "not in the demo yet (#130)",
-)
+    label(AssetClass.REAL_ESTATE): "a person's tag on a shared security: no report or list says it",
+}
 
 NOT_COVERED: dict[type[enum.StrEnum], str] = {
     enums.CashSource: "where a balance came from: no page shows it",

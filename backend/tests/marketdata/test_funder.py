@@ -28,7 +28,7 @@ from tik.marketdata.funder import (
     parse_exposure,
     parse_fund_page,
 )
-from tik.marketdata.kinds import derived_kind, priced_from_funder
+from tik.marketdata.kinds import derived_kind, priced_as_a_fund
 from tik.marketdata.refresh import RefreshReport, refresh_prices
 
 from .test_prices import TODAY, History, holding, security
@@ -171,7 +171,7 @@ def test_a_number_funder_does_not_know_has_no_funder_prices_and_stays_an_etf(
     session: Session,
 ) -> None:
     """Funder's page 404s for ETF and share numbers, so stored Funder prices stay evidence of a
-    mutual fund only (`kinds.priced_from_funder`)."""
+    mutual fund only (`kinds.priced_as_a_fund`)."""
     etf = security(tase_number="9999911")
     holding(session, etf, date(2025, 3, 8), "101.30")
     report = RefreshReport()
@@ -180,7 +180,7 @@ def test_a_number_funder_does_not_know_has_no_funder_prices_and_stays_an_etf(
     funder_prices = select(Price).where(Price.source == PriceSource.FUNDER)
     assert session.scalars(funder_prices).first() is None
     assert etf.kind is SecurityKind.ETF
-    assert not priced_from_funder(session, etf)
+    assert not priced_as_a_fund(session, etf)
     assert derived_kind(session, etf) is SecurityKind.ETF
 
 

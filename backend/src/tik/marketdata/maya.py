@@ -34,6 +34,7 @@ from tik.diagnostics import GridLocation, vocabulary
 from tik.importers.base import LocatedError, located
 from tik.ingest.raw_store import raw_store, sha256_hex
 from tik.marketdata.fee_cells import FEE_NUMBER, is_unknown
+from tik.marketdata.kinds import reclassify
 from tik.marketdata.prices import MAX_STALE_DAYS, in_major
 from tik.marketdata.refresh import first_needed_day
 from tik.marketdata.tase import tase_number
@@ -550,4 +551,6 @@ def commit(
             )
     store_fee_history(session, security, maya.fees)
     record_price_file(session, found.sha256, portfolio_id, found.security_id)
+    session.flush()
+    reclassify(session, security)  # these prices may have made it a mutual fund
     return found

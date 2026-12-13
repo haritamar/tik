@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from tik.demo import standins
-from tik.demo.catalog import FUND, HOLDINGS, check_digit_holds
+from tik.demo.catalog import FUND, HOLDINGS, INVENTED, check_digit_holds
 from tik.demo.ledger import Standins
 from tik.marketdata import fund_catalog
 from tik.marketdata.catalog import catalog
@@ -33,13 +33,14 @@ def test_the_index_stands_in_only_before_the_first_stored_month() -> None:
     assert all(abs(v - 200) < 3 for v in before.values())
 
 
-def test_every_tase_number_is_real_but_the_invented_funds() -> None:
+def test_every_tase_number_is_real_but_the_invented_ones() -> None:
     for holding in HOLDINGS:
-        if holding.tase and holding is not FUND:
+        if holding.tase and holding not in INVENTED:
             assert check_digit_holds(holding.key), holding.key
-            assert holding.key in catalog(), holding.key  # tik has its Yahoo ticker
-    assert not check_digit_holds(FUND.key)
-    assert FUND.key not in catalog() and fund_catalog.lookup(FUND.key) is None
+            assert holding.key in catalog() or fund_catalog.lookup(holding.key) is not None
+    for holding in INVENTED:
+        assert not check_digit_holds(holding.key)
+        assert holding.key not in catalog() and fund_catalog.lookup(holding.key) is None
 
 
 def test_standins_know_no_split() -> None:

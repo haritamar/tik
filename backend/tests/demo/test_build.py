@@ -94,6 +94,7 @@ def bank_only(today: date, book: Book) -> Demo:
         arrivals=[],
         quiet=[],
         closed=[],
+        tags={},
     )
 
 
@@ -186,7 +187,7 @@ def test_every_page_of_the_demo_has_data(
     db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     built = build_demo(db.sessions, settings, TODAY)
-    assert built.without_prices == 11  # a new database has no stored prices
+    assert built.without_prices == 14  # a new database has no stored prices
     monkeypatch.setattr("tik.api.routes.datahealth.local_today", lambda: TODAY)
     with TestClient(create_app()) as client:
         headers = {"X-Tik-Portfolio": str(built.portfolio_id)}
@@ -201,7 +202,7 @@ def test_every_page_of_the_demo_has_data(
         # Home and Returns: every account is valued, in both groups.
         lines = get("analytics/summary", end=end)["lines"]
         assert {"investments", "retirement"} <= {line["group"] for line in lines}
-        for group, count in (("investments", 5), ("retirement", 4)):
+        for group, count in (("investments", 6), ("retirement", 5)):
             found = get("analytics/summary", end=end, group=group)["lines"]
             accounts = [line for line in found if line["account_id"] is not None]
             assert len(accounts) == count
@@ -212,11 +213,11 @@ def test_every_page_of_the_demo_has_data(
             assert get("analytics/allocation", day=end, group=group)["holdings"]
         years = get("analytics/returns", end=end, by="year")["rows"]
         assert all(abs(r["mwr"]["rate"]) < 2 for r in years if r["mwr"])  # plausible, every year
-        assert len(get("analytics/returns", end=end, by="security")["rows"]) == 12
+        assert len(get("analytics/returns", end=end, by="security")["rows"]) == 16
         # Data Health: the reports agree; one statement is overdue and one transfer is asked about.
         health = get("health/accounts")
-        assert [a["status"] for a in health] == ["ok"] * 9
-        assert [a["messages"] for a in health] == [[]] * 9
+        assert [a["status"] for a in health] == ["ok"] * 11
+        assert [a["messages"] for a in health] == [[]] * 11
         transfers = get("health/transfers")
         assert len(transfers["unmatched"]) == 1 and len(transfers["answered"]) == 2
         assert transfers["pairs"] == transfers["arrivals"] == transfers["cash_pairs"] == []
@@ -227,9 +228,9 @@ def test_every_page_of_the_demo_has_data(
         assert get("transactions")["total"] > 600
         assert len(get("imports")) >= 45
         securities = get("securities")
-        assert len(securities) == 12
+        assert len(securities) == 16
         for security in securities:
-            if security["kind"] != "crypto":
+            if security["kind"] not in ("crypto", "stock", "bond"):
                 get(f"securities/{security['id']}/fund")
             get(f"securities/{security['id']}/splits")
             assert get("analytics/value-series", end=end, security_id=security["id"])

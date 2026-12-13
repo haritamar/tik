@@ -21,6 +21,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from tik import access
+from tik.api.routes.tags import create_tag, set_security_tags
+from tik.api.schemas import TagIn, TagsIn
 from tik.config import Settings
 from tik.db.enums import PriceSource, SecurityKind
 from tik.db.models import (
@@ -33,7 +35,7 @@ from tik.db.models import (
     SecuritySplit,
 )
 from tik.demo import standins
-from tik.demo.catalog import FUND, HOLDINGS, Holding
+from tik.demo.catalog import FUND, HOLDINGS, INVENTED, Holding
 from tik.demo.delete import delete_portfolio, note_raw_file
 from tik.demo.generate import generate
 from tik.demo.ledger import Demo, DemoFile, first_month
@@ -103,7 +105,7 @@ class StoredBook:
         self._rates: dict[str, FxTable] = {}
         self.invented: set[Holding] = set()  # those a stand-in priced, on any day asked for
         for holding in HOLDINGS:
-            if holding is FUND:  # its prices are the demo's own, never a source for themselves
+            if holding in INVENTED:  # their prices are the demo's own, never a source for them
                 continue
             table = _stored_prices(session, holding)
             if table.days:
@@ -275,6 +277,17 @@ def _answer(
     session.commit()
 
 
+def _tag(session: Session, demo: Demo, portfolio: Portfolio) -> None:
+    """Make the demo's tags and label its securities, with the app's own code."""
+    tags = {name: create_tag(TagIn(name=name), session, portfolio).id for name in demo.tags}
+    for holding in dict.fromkeys(h for labelled in demo.tags.values() for h in labelled):
+        security = _security(session, holding)
+        if security is None:
+            raise DemoError(f"{holding.name} has a tag, but no report holds it")
+        ids = [tags[name] for name, labelled in demo.tags.items() if holding in labelled]
+        set_security_tags(security.id, TagsIn(tag_ids=ids), session, portfolio)
+
+
 def _check(session: Session, ids: dict[str, int]) -> None:
     """The reports agree with each other: no gap between an account's transactions, and its holdings
     report is exactly what they leave (units tik had to place before the first one would be a
@@ -392,6 +405,7 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
             ids = _import_files(session, service, demo, check_lock)
             _answer(session, settings, demo, portfolio_id, ids, today)
             _check(session, ids)
+            _tag(session, demo, portfolio)
             _import_fund_prices(session, settings, demo, portfolio_id)
             check_lock()
             old = _swap(session, portfolio_id)
@@ -411,4 +425,4 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
             raise
         for replaced in old:
             delete_portfolio(session, settings, replaced)
-    return Built(portfolio_id, len(demo.files) + 1, len(book.invented - {FUND}))
+    return Built(portfolio_id, len(demo.files) + 1, len(book.invented - set(INVENTED)))
