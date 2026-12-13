@@ -1060,6 +1060,21 @@ def test_never_rough_agrees_with_every_day_looked_at(gaps: tuple[int, ...]) -> N
     assert not alone.never_rough(start - timedelta(days=1), start)
 
 
+def test_a_day_after_a_negative_close_is_still_looked_at() -> None:
+    """A negative price is never carried, so an early report's prices may stand in after it, far
+    apart."""
+    start = date(2025, 1, 1)
+
+    def point(n: int, price: int) -> PricePoint:
+        return PricePoint(start + timedelta(days=n), PriceSource.HOLDINGS_REPORT, D(price),
+                          PriceUnit.MAJOR, "ILS")  # fmt: skip
+
+    table = PriceTable([point(0, -1)], early=[point(5, 100), point(95, 110)])
+    day = start + timedelta(days=50)
+    assert table.quote(day).rough and table.maybe_rough(day)
+    assert not table.never_rough(start, day)
+
+
 def test_maybe_rough_never_hides_a_rough_day() -> None:
     """With closes alone it is exact; a trade may only make it look at a day in vain."""
     start = date(2025, 1, 1)
