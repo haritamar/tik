@@ -639,6 +639,24 @@ def test_a_merge_never_hides_that_two_reports_state_two_currencies(
     assert desk.facts() == before and number.isin is None
 
 
+@pytest.mark.parametrize("picked", [None, "ILS"])
+def test_a_merge_asks_about_a_currency_no_rows_state_any_more(
+    desk: Desk, picked: str | None
+) -> None:
+    desk.load(desk.first, BY_ISIN, account="88")
+    desk.load(desk.first, replace(BY_NUMBER, currency_stated=False))
+    desk.load(desk.first, replace(BY_NUMBER, key="2222222"), account="88")
+    desk.number().currency = picked
+    desk.session.commit()
+    preview = desk.load(desk.first, replace(BOTH, currency="USD"), day=NEXT)
+    assert codes(preview) == ["security_checked"] and not preview.conflicts
+    fund = desk.number()
+    for _ in range(2):  # a rebuild changes nothing
+        assert (fund.isin, fund.currency, fund.currency_source) == (ISIN, "ILS", REPORT)
+        assert desk.open() == [(ClaimField.CURRENCY, "USD")]
+        rebuild(desk.session, desk.settings)
+
+
 @pytest.mark.parametrize("source", [None, MANUAL])
 def test_an_admins_merge_asks_about_two_stated_currencies(
     desk: Desk, source: CurrencySource | None

@@ -1489,19 +1489,23 @@ class ImportService:
         conflict = self._conflicts(security, p)
         if conflict and claim is not None:
             return True
-        if conflict and not self._others_hold(security) and not self._currency_backed(security):
-            return True
         shared = self._others_hold(security) or (p.other is not None and self._others_hold(p.other))
+        if conflict and not shared:
+            stated = [s for s in (security, p.other) if s and self._report_stated(s)]
+            return not any(self._currency_backed(s) for s in stated)
         apart = p.other is not None and held_together(self.session, p.other.id, security.id)
         return shared and (conflict or apart or not self.admin)
 
     @staticmethod
-    def _conflicts(security: Security, p: Proposal) -> bool:
+    def _report_stated(security: Security) -> bool:
+        return security.currency is not None and security.currency_source is CurrencySource.REPORT
+
+    @classmethod
+    def _conflicts(cls, security: Security, p: Proposal) -> bool:
         """Two reports state two currencies: never settled by importing one of them. The earlier
         one may be about the security this import merges into this one (`p.other`)."""
         return p.field is ClaimField.CURRENCY and (
-            p.other is not None
-            or (security.currency is not None and security.currency_source is CurrencySource.REPORT)
+            p.other is not None or cls._report_stated(security)
         )
 
     def _take_facts(self, security: Security, ref: SecurityRef, import_id: int | None) -> None:
