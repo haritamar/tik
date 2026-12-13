@@ -102,11 +102,12 @@ def callback(
         return _failed(config, request, "sign_in_failed")
     stored = str(pending.get("s", ""))
     fresh = time.time() - int(pending.get("t", 0)) <= session.PENDING_AGE
-    if not fresh or not secrets.compare_digest(stored, state):
+    if not fresh or not oidc.same(stored, state):
         return _failed(config, request, "sign_in_failed")
     try:
-        token = oidc.exchange_code(config, code=code, verifier=str(pending.get("v", "")))
-        who = oidc.verify_id_token(config, token, nonce=str(pending.get("n", "")))
+        at = oidc.discover(config)
+        token = oidc.exchange_code(config, at, code=code, verifier=str(pending.get("v", "")))
+        who = oidc.verify_id_token(config, at, token, nonce=str(pending.get("n", "")))
         if not people.is_allowed(db, config, who.email):
             # Nothing is created, and no session is given. The provider has verified the email, so
             # this tells people only about their own address.

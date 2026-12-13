@@ -14,6 +14,7 @@ import re
 import secrets
 import ssl
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -29,7 +30,9 @@ from tik.config import GOOGLE_ISSUER, AuthConfig, provider_url_ok
 log = logging.getLogger(__name__)
 
 DISCOVERY_PATH = "/.well-known/openid-configuration"
-TIMEOUT = 10  # seconds; a callback makes at most 4 requests, and Firebase Hosting gives it 60
+# Seconds. A callback makes at most 4 requests (discovery, the token, the keys twice), and Firebase
+# Hosting gives it 60 for everything.
+TIMEOUT = 10
 CLOCK_LEEWAY = 60  # seconds of clock difference allowed on exp and iat
 DEFAULT_LIFETIME = 3600  # seconds, when the provider's answer names no cache lifetime
 MAX_LIFETIME = 24 * 3600  # seconds, however long the answer says
@@ -77,6 +80,11 @@ def new_pkce() -> tuple[str, str]:
     return verifier, base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
+def same(a: str, b: str) -> bool:
+    """Compared in constant time; as bytes, since `compare_digest` refuses text beyond ASCII."""
+    return secrets.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
+
+
 def authorization_url(config: AuthConfig, *, state: str, nonce: str, challenge: str) -> str:
     provider = discover(config)
     query = {
@@ -95,10 +103,29 @@ def authorization_url(config: AuthConfig, *, state: str, nonce: str, challenge: 
     return f"{endpoint}{'&' if '?' in endpoint else '?'}{urllib.parse.urlencode(query)}"
 
 
+class _StayOnHttps(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect from https only to https: keys read over http could be anyone's."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        if req.type == "https" and not newurl.lower().startswith("https://"):
+            fp.close()
+            raise urllib.error.URLError("a redirect that leaves https")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _open(request: urllib.request.Request) -> Any:
     # certifi's CA bundle, like the market data fetches: some system stores lack a root.
     context = ssl.create_default_context(cafile=certifi.where())
-    return urllib.request.urlopen(request, timeout=TIMEOUT, context=context)
+    https = urllib.request.HTTPSHandler(context=context)
+    return urllib.request.build_opener(https, _StayOnHttps).open(request, timeout=TIMEOUT)
 
 
 def post_form(url: str, data: dict[str, str], *, authorization: str | None = None) -> Any:
@@ -197,9 +224,8 @@ def _signing_keys(url: str, *, refresh: bool = False) -> list[dict[str, Any]]:
     return _keys[1]
 
 
-def exchange_code(config: AuthConfig, *, code: str, verifier: str) -> str:
+def exchange_code(config: AuthConfig, provider: Provider, *, code: str, verifier: str) -> str:
     """Trade the authorization code for the provider's ID token."""
-    provider = discover(config)
     form = {
         "grant_type": "authorization_code",
         "code": code,
@@ -222,10 +248,9 @@ def exchange_code(config: AuthConfig, *, code: str, verifier: str) -> str:
     return token
 
 
-def verify_id_token(config: AuthConfig, token: str, *, nonce: str) -> Identity:
+def verify_id_token(config: AuthConfig, provider: Provider, token: str, *, nonce: str) -> Identity:
     """Check the ID token's signature (against the provider's keys), issuer, audience, expiry, nonce
     and verified email; answer who it is."""
-    provider = discover(config)
     try:
         kid = jwt.get_unverified_header(token).get("kid")
         key = _key(provider, kid)
@@ -241,11 +266,11 @@ def verify_id_token(config: AuthConfig, token: str, *, nonce: str) -> Identity:
             leeway=CLOCK_LEEWAY,
             options={"require": ["exp", "iss", "aud", "sub"]},
         )
-    except jwt.PyJWTError:
+    except (jwt.PyJWTError, TypeError, ValueError):  # the last two: a value of another type
         raise SignInError from None
     if not _issued_by(provider, claims["iss"]) or not _meant_for(config, claims):
         raise SignInError
-    if not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
+    if not same(str(claims.get("nonce", "")), nonce):
         raise SignInError
     sub = str(claims["sub"])
     if not sub or len(sub) > MAX_SUB:

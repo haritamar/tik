@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from email.message import Message
@@ -24,7 +25,7 @@ from sqlalchemy.exc import IntegrityError
 
 from tik.api import oidc
 from tik.api.main import create_app
-from tik.config import GOOGLE_ISSUER, AuthConfig, ConfigError, get_auth_config
+from tik.config import GOOGLE_ISSUER, AuthConfig, ConfigError, get_auth_config, provider_url_ok
 from tik.db.models import User
 
 from .test_auth import (
@@ -98,6 +99,8 @@ def test_the_flow_uses_the_discovered_addresses(client: TestClient, fake: FakePr
         ({"azp": "another-client"}, "sign_in_failed"),
         ({"exp": int(time.time()) - 600}, "sign_in_failed"),
         ({"nonce": "not-it"}, "sign_in_failed"),
+        ({"nonce": "é"}, "sign_in_failed"),
+        ({"iss": [ISSUER]}, "sign_in_failed"),
         ({"sub": ""}, "sign_in_failed"),
         ({"sub": "s" * 256}, "sign_in_failed"),
         ({"email_verified": False}, "email_not_verified"),
@@ -222,7 +225,16 @@ def test_a_token_signed_with_the_client_secret_is_refused(
     failed_with(sign_in(client, fake), "sign_in_failed")
 
 
-@pytest.mark.parametrize("keys", [[{"kty": "RSA", "kid": "k1"}], [{"kid": "k1"}], ["k1"], None])
+@pytest.mark.parametrize(
+    "keys",
+    [
+        [{"kty": "RSA", "kid": "k1"}],
+        [{"kid": "k1"}],
+        [{**jwk(SIGNING_KEY, "k1"), "alg": ["RS256"]}],
+        ["k1"],
+        None,
+    ],
+)
 def test_keys_that_cannot_be_read_are_a_failed_sign_in(
     client: TestClient, fake: FakeProvider, keys: Any
 ) -> None:
@@ -378,8 +390,16 @@ def test_an_issuer_that_is_no_https_address_is_refused(issuer: str) -> None:
 def test_http_is_for_a_provider_on_this_computer() -> None:
     env = {**OIDC, "TIK_OIDC_ISSUER": "http://localhost:8080/realms/home"}
     assert get_auth_config(env).issuer == "http://localhost:8080/realms/home"
-    with pytest.raises(ConfigError, match="never on a server"):
+    with pytest.raises(ConfigError, match="https on a server"):
         get_auth_config({**env, "TIK_MODE": "server"})
+
+
+def test_an_http_provider_is_on_this_computer_whole() -> None:
+    local = "http://localhost:8080"
+    assert provider_url_ok("http://127.0.0.1:8080/token", like=local)
+    assert provider_url_ok("https://id.example/token", like=local)
+    assert not provider_url_ok("http://id.example/token", like=local)
+    assert not provider_url_ok("http://localhost:8080/token", like=ISSUER)
 
 
 def test_the_name_is_short() -> None:
@@ -388,7 +408,7 @@ def test_the_name_is_short() -> None:
         get_auth_config({**OIDC, "TIK_OIDC_NAME": "x" * 41})
 
 
-# --- the requests themselves (no network: `urlopen` is replaced) ---------------------------------
+# --- the requests themselves (no network: `_open` is replaced) ---------------------------------
 
 
 class Answer(BytesIO):
@@ -399,7 +419,7 @@ def test_the_requests_read_json_and_the_cache_lifetime(monkeypatch: pytest.Monke
     sent: list[urllib.request.Request] = []
 
     def answer(body: bytes, cache: str | None = None) -> None:
-        def urlopen(request: urllib.request.Request, **_kw: Any) -> Answer:
+        def opened(request: urllib.request.Request) -> Answer:
             sent.append(request)
             found = Answer(body)
             found.headers = Message()
@@ -407,7 +427,7 @@ def test_the_requests_read_json_and_the_cache_lifetime(monkeypatch: pytest.Monke
                 found.headers["Cache-Control"] = cache
             return found
 
-        monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr(oidc, "_open", opened)
 
     answer(b'{"a": 1}', "public, max-age=60")
     assert oidc.get_json("https://id.example") == ({"a": 1}, 60)
@@ -425,13 +445,25 @@ def test_the_requests_read_json_and_the_cache_lifetime(monkeypatch: pytest.Monke
             call()
 
 
+def test_a_redirect_never_leaves_https() -> None:
+    handler = oidc._StayOnHttps()
+    request = urllib.request.Request("https://id.example/keys")
+    ask = (request, BytesIO(), 302, "Found", Message())
+    followed = handler.redirect_request(*ask, "https://other.example/keys")
+    assert followed is not None and followed.full_url == "https://other.example/keys"
+    for url in ("http://id.example/keys", "ftp://id.example/keys"):
+        with pytest.raises(urllib.error.URLError):
+            handler.redirect_request(*ask, url)
+
+
 @pytest.mark.parametrize("body", [[], "x", None, {}, {"id_token": 1}])
 def test_an_answer_with_no_id_token_is_a_failed_sign_in(
     fake: FakeProvider, monkeypatch: pytest.MonkeyPatch, body: Any
 ) -> None:
     monkeypatch.setattr(oidc, "post_form", lambda *a, **k: body)
     with pytest.raises(oidc.SignInError):
-        oidc.exchange_code(AuthConfig(mode="oidc", issuer=ISSUER), code="c", verifier="v")
+        config = AuthConfig(mode="oidc", issuer=ISSUER)
+        oidc.exchange_code(config, oidc.discover(config), code="c", verifier="v")
 
 
 @pytest.mark.parametrize("body", [[], "x", None])
@@ -454,5 +486,6 @@ def test_a_long_cache_lifetime_is_cut(fake: FakeProvider, monkeypatch: pytest.Mo
 
 def test_finishing_needs_the_pending_sign_in(client: TestClient, fake: FakeProvider) -> None:
     query = begin(client, fake)
-    failed_with(finish(client, query, state="forged"), "sign_in_failed")
+    for state in ("forged", "é"):
+        failed_with(finish(client, query, state=state), "sign_in_failed")
     assert fake.posted == []

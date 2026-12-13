@@ -142,31 +142,28 @@ def is_google(issuer: str) -> bool:
 
 
 def provider_url_ok(url: str, *, like: str = "https://") -> bool:
-    """Whether the address may be one of the sign-in provider's: https, or http where the issuer
-    (`like`) is http itself."""
+    """Whether the address may be one of the sign-in provider's: https, or http on this computer
+    where the issuer (`like`) is http itself."""
     try:
         parts = urlsplit(url)
         host = parts.hostname
     except ValueError:
         return False
-    allowed = {"https", "http"} if like.startswith("http://") else {"https"}
-    return parts.scheme in allowed and bool(host) and not parts.fragment
+    if not host or parts.fragment:
+        return False
+    return parts.scheme == "https" or (
+        parts.scheme == "http" and like.startswith("http://") and is_loopback(host)
+    )
 
 
 def _check_issuer(issuer: str, *, server: bool) -> None:
-    """https always on a server; elsewhere also http, for a provider on this computer."""
     if not provider_url_ok(issuer, like=issuer) or "?" in issuer or len(issuer) > ISSUER_MAX:
         raise ConfigError(
-            "TIK_OIDC_ISSUER must be the provider's https address, with no query, of at most "
-            f"{ISSUER_MAX} characters"
+            "TIK_OIDC_ISSUER must be the provider's https address (http only for a provider on "
+            f"this computer), with no query, of at most {ISSUER_MAX} characters"
         )
-    if issuer.startswith("http://") and (
-        server or not is_loopback(urlsplit(issuer).hostname or "")
-    ):
-        raise ConfigError(
-            "TIK_OIDC_ISSUER must be https (http only for a provider on this computer, and never "
-            "on a server)"
-        )
+    if server and not issuer.startswith("https://"):
+        raise ConfigError("TIK_OIDC_ISSUER must be https on a server (TIK_MODE=server)")
 
 
 def get_allowed_hosts(env: Mapping[str, str] | None = None) -> frozenset[str]:

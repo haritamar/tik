@@ -104,7 +104,9 @@ class FakeProvider:
             **self.claims,
         }
         headers = {"kid": self.kid} if self.kid else {}
-        return jwt.encode(claims, self.key, algorithm=self.algorithm, headers=headers)  # type: ignore[arg-type]
+        # Not `jwt.encode`, which refuses to make some of the wrong tokens the tests need.
+        payload = json.dumps(claims).encode()
+        return jwt.PyJWS().encode(payload, self.key, algorithm=self.algorithm, headers=headers)
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def post_form(
