@@ -75,7 +75,7 @@ def _delete_raw(session: Session, store: RawStore, portfolio_id: int | None, key
     while not _wanted(session, portfolio_id, key):
         try:
             data = store.get(key)
-        except FileNotFoundError:  # already gone; any other error stops here, for the next build
+        except FileNotFoundError:  # already gone
             return
         session.rollback()  # no transaction stays open over the store's calls
         store.delete(key)
@@ -84,6 +84,20 @@ def _delete_raw(session: Session, store: RawStore, portfolio_id: int | None, key
         session.rollback()
         # Imported elsewhere meanwhile: put it back, and look again, as what needed it may be gone.
         store.put(data, key[SHA_LENGTH:])
+
+
+def _delete_unnamed(session: Session, store: RawStore, keys: Iterable[str]) -> None:
+    """Delete the files of a portfolio that is gone, unless something needs them. No later build
+    knows of them, so an error about one doesn't keep the others: the first is raised at the end."""
+    errors = []
+    for key in keys:
+        try:
+            _delete_raw(session, store, None, key)
+        except Exception as error:
+            session.rollback()
+            errors.append(error)
+    if errors:
+        raise errors[0]
 
 
 def note_raw_file(portfolio_id: int, key: str) -> Import:
@@ -118,8 +132,7 @@ def delete_portfolio(
     builds deleting one portfolio neither leaves the other a note that points at nothing."""
     portfolio = session.get(Portfolio, portfolio_id, populate_existing=True, with_for_update=True)
     if portfolio is None:
-        for key in stored:
-            _delete_raw(session, raw_store(settings), None, key)
+        _delete_unnamed(session, raw_store(settings), stored)
         return
     if not portfolio.is_demo and portfolio.hidden_since is None:
         raise NotADemoError(f"portfolio {portfolio_id} isn't the demo")
@@ -150,5 +163,4 @@ def delete_portfolio(
     session.execute(delete(Portfolio).where(Portfolio.id == portfolio_id))
     session.commit()
     session.expire_all()
-    for key in keys:
-        _delete_raw(session, store, None, key)
+    _delete_unnamed(session, store, keys)

@@ -930,12 +930,11 @@ def test_a_file_imported_elsewhere_while_it_is_deleted_is_put_back(
 def test_a_file_put_back_for_a_portfolio_that_is_gone_since_goes_too(
     db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """What needed the file went between the look that found it and the file being put back."""
+    """What needed the file went between the look that found it and the file being put back. The
+    portfolio whose files these are is gone, so nothing looks again later."""
     remove, put = LocalRawStore.delete, LocalRawStore.put
+    key = raw_store(settings).put(b"same bytes", ".xls")
     with db.sessions() as session:
-        demo = own_portfolio(session, settings, "Demo", b"same bytes")
-        session.get_one(Portfolio, demo).is_demo = True
-        session.commit()
         noted: list[int] = []
 
         def deleting(self: LocalRawStore, key: str) -> None:
@@ -958,8 +957,26 @@ def test_a_file_put_back_for_a_portfolio_that_is_gone_since_goes_too(
 
         monkeypatch.setattr(LocalRawStore, "delete", deleting)
         monkeypatch.setattr(LocalRawStore, "put", putting)
-        delete_portfolio(session, settings, demo)
+        delete_portfolio(session, settings, 12345, [key])
         assert noted and raw_store(settings).list() == []
+
+
+def test_an_error_about_one_file_of_a_portfolio_that_is_gone_keeps_no_other(
+    db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = raw_store(settings)
+    keys = [store.put(data, ".xls") for data in (b"first", b"second", b"third")]
+    get = LocalRawStore.get
+
+    def flaky(self: LocalRawStore, key: str) -> bytes:
+        if key == keys[0]:
+            raise OSError("the bucket doesn't answer")
+        return get(self, key)
+
+    monkeypatch.setattr(LocalRawStore, "get", flaky)
+    with db.sessions() as session, pytest.raises(OSError, match="doesn't answer"):
+        delete_portfolio(session, settings, 12345, keys)
+    assert store.list() == [keys[0]]
 
 
 def test_the_last_look_spares_a_new_portfolio_with_the_same_id(
