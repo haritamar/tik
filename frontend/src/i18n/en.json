@@ -241,7 +241,7 @@
       "internal_error": "tik hit an unexpected error with this file. The other files went on.",
       "maya_unknown_fund": "None of your securities has this fund's number. Add a report that holds the fund first.",
       "maya_assumed_currency": "<security>{{name}}</security> has this fund's number, but tik assumed it is traded in {{currency}}, which may be wrong. If it is this fund, open its details, change its currency to ILS (shekels) and add the file again.",
-      "maya_assumed_currency_notAdmin": "<security>{{name}}</security> has this fund's number, but tik assumed it is traded in {{currency}}, which may be wrong. If it is this fund, ask the administrator to change its currency to ILS (shekels), or add a report that states it, and then add the file again.",
+      "maya_assumed_currency_notAdmin": "<security>{{name}}</security> has this fund's number, but tik assumed it is traded in {{currency}}, which may be wrong. If it is this fund, ask the administrator to change its currency to ILS (shekels), and then add the file again.",
       "maya_invalid": "tik recognised a Maya price file but can't use it.",
       "track_invalid": "tik recognised a pension or gemel track file but can't use it.",
       "track_file_too_large": "The file is larger than 100 MB.",

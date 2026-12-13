@@ -526,10 +526,19 @@ def test_cli_asks_then_stores_without_an_portfolio(
 def test_cli_refuses_what_it_cant_use(
     tmp_path: Path, settings: Settings, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    from tik.db.session import open_database
+
     sec_id = with_fund(settings)
     broken = FILE.replace(b"14.03.2024", b"99.03.2024")
     assert main(["import", str(write(tmp_path, broken)), "--portfolio", "Portfolio", "--yes"]) == 1
     assert "skipped: line" in capsys.readouterr().out
+    db = open_database(settings)
+    with db.sessions() as session:
+        session.get_one(Security, sec_id).currency = "USD"  # assumed: no source
+        session.commit()
+    db.close()
+    assert main(["import", str(write(tmp_path)), "--portfolio", "Portfolio", "--yes"]) == 1
+    assert "tik assumed it is traded in USD" in capsys.readouterr().out
     assert count(settings, sec_id) == 0
 
 

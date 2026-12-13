@@ -3967,7 +3967,7 @@ describe("a fund's price history from Maya", () => {
     const input = await screen.findByLabelText(s.add.pick);
     fireEvent.change(input, { target: { files: [new File(["x"], "prices.csv")] } });
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "ask the administrator to change its currency to ILS (shekels), or add a report that states it",
+      "ask the administrator to change its currency to ILS (shekels), and then add the file again.",
     );
   });
 

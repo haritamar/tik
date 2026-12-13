@@ -67,10 +67,10 @@ def _all_stored(session: Session, security_id: int, parsed: maya.MayaFile) -> bo
 
 def backfill_fund_fees(session: Session, settings: Settings) -> int:
     """Store the fee history of every Maya file recorded in `price_files` (oldest record first).
-    A file that can't be read, whose security is gone or isn't its fund (`maya.is_fund`; nor
-    may be, with an assumed currency: no figures are added to it), or whose fees disagree with
-    the stored history is skipped, not fatal. Idempotent; returns the rows
-    changed."""
+    A file that can't be read, whose security is gone or isn't its fund (`maya.is_fund`), or whose
+    fees disagree with the stored history is skipped, not fatal. So is one whose security only may
+    be the fund, its currency assumed: only a rebuild, which reads the whole file again, adds
+    those fees. Idempotent; returns the rows changed."""
     from tik.marketdata.fund_fees import store_fee_history
 
     store = raw_store(settings)
