@@ -56,7 +56,7 @@ from tik.db.models import (
 from tik.db.session import make_engine, open_database
 from tik.demo import build
 from tik.demo.build import build_demo
-from tik.demo.delete import _rows_of, delete_portfolio, rows_of_others
+from tik.demo.delete import _rows_of, delete_portfolio, note_raw_file, rows_of_others
 from tik.importers.base import ReportFile
 from tik.ingest.raw_store import UNREADABLE_PREFIX, BucketRawStore, LocalRawStore, sha256_hex
 from tik.ingest.staging import ImportService
@@ -1159,6 +1159,48 @@ def test_a_file_that_a_failing_build_deletes_after_the_copy_is_put_back(
     db.close()
     assert [(r.raw.skipped, r.raw_restored, r.raw_lost) for r in reports] == [(1, 0, 0)]
     assert raw_bucket.objects[f"raw/{path.name}"].data == path.read_bytes()
+
+
+@postgres
+def test_a_build_still_deleting_the_id_of_a_copied_portfolio_takes_nothing_of_it(
+    source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#187: the build lost its lock and stalled over its files. The copy finished its portfolio,
+    which had the source portfolio's id and files, and committed the source's."""
+    settings = get_settings()
+    migrate(settings)
+    src_db = open_database(source.settings)
+    with src_db.sessions() as session:
+        paths = select(Import.portfolio_id, Import.raw_path).order_by(Import.raw_path)
+        found = [(owner, key) for owner, key in session.execute(paths) if key]
+    src_db.close()
+    copied = found[0][0]
+    keys = sorted({key for owner, key in found if owner == copied})
+    delete_file = BucketRawStore.delete
+    reports: list[copy_db.CopyReport] = []
+
+    def deleting(store: BucketRawStore, key: str) -> None:
+        monkeypatch.setattr(BucketRawStore, "delete", delete_file)
+        reports.append(
+            run_copy(settings, source=source.db, raw_dir=source.raw, from_bucket_prefix=None)
+        )
+        delete_file(store, key)
+
+    db = open_database(settings)
+    with db.sessions() as session:
+        session.add(Portfolio(id=copied, name="Demo", hidden_since=datetime.now(UTC)))
+        session.flush()
+        for key in keys:
+            raw_bucket.put(f"raw/{key}", (source.raw / key).read_bytes())
+            session.add(note_raw_file(copied, key))
+        session.commit()
+        monkeypatch.setattr(BucketRawStore, "delete", deleting)
+        delete_portfolio(session, settings, copied)
+    db.close()
+    assert [(r.demos, r.raw_lost) for r in reports] == [(1, 0)]
+    assert target_counts() == source_counts(source)
+    files = {name: found.data for name, found in raw_bucket.objects.items()}
+    assert files == {f"raw/{p.name}": p.read_bytes() for p in source.raw.iterdir()}
 
 
 @postgres

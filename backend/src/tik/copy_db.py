@@ -612,8 +612,7 @@ def restore_raw(source: RawStore, target: RawStore, names: Collection[str]) -> t
     Only once the copied rows are committed. A demo build that lost its lock can be deleting its
     files during the copy, and the source's own demo can have the same ones. A file it deleted
     before the commit, when no row it could see named it, is put back here; one it deletes later it
-    puts back itself, as it looks for such a row after each delete (`demo/delete.py`). But it
-    doesn't see the rows of a copied portfolio with the id of the one it is deleting (#187)."""
+    puts back itself, as it looks for such a row after each delete (`demo/delete.py`)."""
     restored = lost = 0
     for name in names:
         digest = name.partition(".")[0]

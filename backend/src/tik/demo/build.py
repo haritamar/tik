@@ -20,7 +20,6 @@ from sqlalchemy import Connection, delete, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
-from tik import access
 from tik.api.routes.tags import create_tag, set_security_tags
 from tik.api.schemas import TagIn, TagsIn
 from tik.config import Settings
@@ -349,28 +348,36 @@ def _only_build(
         yield lambda: None  # held as long as the file is open
 
 
-def _delete_leftovers(session: Session, settings: Settings) -> None:
-    """What a build that died left: with this build alone at work, every hidden portfolio."""
-    for portfolio_id in session.scalars(
-        select(Portfolio.id).where(Portfolio.hidden_since.is_not(None))
-    ).all():
-        delete_portfolio(session, settings, portfolio_id)
+def _delete_leftovers(session: Session, settings: Settings) -> int:
+    """What a build that died left: with this build alone at work, every hidden portfolio. Returns
+    how many there were."""
+    hidden = select(Portfolio.id).where(Portfolio.hidden_since.is_not(None)).order_by(Portfolio.id)
+    found = session.scalars(hidden).all()
+    for portfolio_id in found:
+        delete_portfolio(session, settings, portfolio_id, only_hidden=True)
+    return len(found)
 
 
 def delete_demo(sessions: sessionmaker[Session], settings: Settings) -> int:
     """Delete the demo and whatever builds left hidden; returns how many portfolios that was.
     Raises DemoBusyError when a build is at work."""
     with _only_build(sessions, settings), sessions() as session:
-        found = sorted(access.demo_ids(session))
-        for portfolio_id in found:
-            delete_portfolio(session, settings, portfolio_id)
-    return len(found)
+        # Hidden first, all at once: a demo whose turn comes later can't be told from one that was
+        # copied over its id meanwhile.
+        session.execute(
+            update(Portfolio)
+            .where(Portfolio.is_demo.is_(True))
+            .values(is_demo=False, hidden_since=datetime.now(UTC))
+        )
+        session.commit()
+        return _delete_leftovers(session, settings)
 
 
 def _swap(session: Session, portfolio_id: int) -> list[int]:
     """Put the new demo in the old one's place, in one transaction; returns the replaced one, now
     hidden. The unique index allows one demo, so the old one is cleared first. When the new one is
-    gone (the lock was lost just now, and another build deleted it), nothing is committed."""
+    gone (the lock was lost just now, and another build deleted it), nothing is committed, also
+    when a portfolio that isn't hidden has its id since: that one is someone's own."""
     old = list(session.scalars(select(Portfolio.id).where(Portfolio.is_demo.is_(True))))
     session.execute(
         update(Portfolio)
@@ -379,7 +386,7 @@ def _swap(session: Session, portfolio_id: int) -> list[int]:
     )
     placed = session.scalar(
         update(Portfolio)
-        .where(Portfolio.id == portfolio_id)
+        .where(Portfolio.id == portfolio_id, Portfolio.hidden_since.is_not(None))
         .values(is_demo=True, hidden_since=None)
         .returning(Portfolio.id)
     )
@@ -396,7 +403,8 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
         _delete_leftovers(session, settings)
         book = StoredBook(session, first_month(today))
         demo = generate(today, book)
-        portfolio = Portfolio(name=NAME, hidden_since=datetime.now(UTC))
+        since, swapping = datetime.now(UTC), False
+        portfolio = Portfolio(name=NAME, hidden_since=since)
         session.add(portfolio)
         session.commit()
         portfolio_id = portfolio.id
@@ -408,21 +416,24 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
             _tag(session, demo, portfolio)
             _import_fund_prices(session, settings, demo, portfolio_id)
             check_lock()
+            swapping = True
             old = _swap(session, portfolio_id)
         except BaseException as error:  # Ctrl-C too: nothing half-built stays
             session.rollback()
             ours = session.get(Portfolio, portfolio_id, populate_existing=True)
-            if ours is not None and ours.is_demo:
+            if swapping and ours is not None and ours.is_demo:
                 raise  # it is in place: this is the demo
+            # Gone also when another portfolio has its id since (`delete_portfolio`).
+            gone = ours is None or ours.hidden_since != since
             # Every file by name, as the notes went with a portfolio that another build deleted.
             stored = [*map(_file_key, demo.files), raw_key(sha256_hex(demo.fund_prices))]
-            delete_portfolio(session, settings, portfolio_id, stored)
-            if ours is None and isinstance(error, Exception):
+            delete_portfolio(session, settings, portfolio_id, stored, only_hidden=True)
+            if gone and isinstance(error, Exception):
                 # Only a build that started once the lock was lost deletes another's portfolio.
                 raise DemoLockLostError from error
             if isinstance(error, DBAPIError):
                 check_lock()  # every connection was closed, the lock's too: say that instead
             raise
         for replaced in old:
-            delete_portfolio(session, settings, replaced)
+            delete_portfolio(session, settings, replaced, only_hidden=True)
     return Built(portfolio_id, len(demo.files) + 1, len(book.invented - set(INVENTED)))
