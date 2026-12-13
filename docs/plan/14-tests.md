@@ -13,7 +13,7 @@ Backend tests in pytest, frontend tests in Vitest, and a Playwright smoke test e
 - money and the other column types, constraints and the seed sync;
 - locks and what happens side by side: imports, the import queue's worker, fetches, refreshes, notices, a name or a price file saved twice at once;
 - input limits: ids out of range, NUL characters, too-long text;
-- stored figures: one write of each kind, checked against a fresh computation;
+- stored figures: the triggers on every table they may read, and the main kinds of write checked against a fresh computation (the rest with `just test-pg`);
 - access control: sign-in, members, invitations, people, the demo, portfolio scoping;
 - one pass through each main flow: upload and approve, a rebuild, a fetch, a refresh, the main pages (Home, Returns, costs, allocation, transactions, securities).
 
