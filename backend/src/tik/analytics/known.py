@@ -25,7 +25,13 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from tik.analytics.early import history_from, no_rate_before, with_early
+from tik.analytics.early import (
+    RATE_CUTS,
+    first_rate_of,
+    history_from,
+    no_rate_before,
+    with_early,
+)
 from tik.analytics.flows import (
     DAY,
     INSIDE_EXTERNAL,
@@ -293,6 +299,7 @@ def _fit(
         d,
         known_from=known_from if known_from > d.start else None,
         cut_by=cut_by if known_from > d.start else None,
+        cut_rate_from=first_rate_of(market, cut_by) if known_from > d.start else None,
         known_to=known_to if known_to < last else None if later else d.known_to,
         reason=d.reason or first_failure,
         history=known_from <= known_to,
@@ -635,7 +642,7 @@ def late_history(d: AccountData) -> Note | None:
     before (named where it is known) had no price."""
     if d.known_from is None:
         return None
-    return history_from(d.account.display_name, d.known_from, d.cut_by)
+    return history_from(d.account.display_name, d.known_from, d.cut_by, d.cut_rate_from)
 
 
 def history_notes(d: AccountData) -> list[Note]:
@@ -644,12 +651,11 @@ def history_notes(d: AccountData) -> list[Note]:
     if not d.history:
         return []
     late, early = late_history(d), d.early_note
-    if late is not None and early is not None and early.code == "history_from_rate":
+    if late is not None and early is not None and early.code in RATE_CUTS:
         if late.params.get("currency") == early.params["currency"]:
             return [late]  # the same rate, missing for longer
-        # With no such rate at all: the day the estimated history would be valued on first.
-        day = d.early_rate_from or date.fromisoformat(str(early.params["date"])) - DAY
-        early = no_rate_before(d.account.display_name, str(early.params["currency"]), day)
+        currency = str(early.params["currency"])
+        early = no_rate_before(d.account.display_name, currency, d.early_rate_from)
     return [n for n in (late, early) if n is not None]
 
 

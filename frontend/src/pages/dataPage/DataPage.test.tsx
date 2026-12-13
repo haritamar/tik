@@ -3631,6 +3631,27 @@ describe("what is missing from the figures", () => {
     expect(within(region).getAllByText(/history counts from/)).toHaveLength(1);
   });
 
+  it("says a currency with no rate at all without a day", async () => {
+    state.missing = [
+      ...items.slice(0, 1),
+      {
+        account_id: 1,
+        fix: "rate",
+        restores_from: null,
+        note: {
+          code: "no_rate_at_all",
+          params: { account: "Bank A", currency: "EUR" },
+          text: "x",
+        },
+      },
+    ];
+    renderPage();
+    const region = await screen.findByRole("region", { name: s.missing.title });
+    const rows = within(region).getAllByRole("listitem");
+    expect(rows[1]).toHaveTextContent("Bank A: There is also no EUR exchange rate at all.");
+    expect(rows[1]).toHaveTextContent(s.missing.fix.rate);
+  });
+
   it("names each cause with what would bring the days back", async () => {
     state.missing = items;
     renderPage();

@@ -14,7 +14,7 @@ from enum import StrEnum
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.analytics.early import no_rate_before, price_may_ask
+from tik.analytics.early import RATE_CUTS, no_rate_before, price_may_ask
 from tik.analytics.flows import AccountData
 from tik.analytics.known import checked, has_begun, history_notes, settle, since
 from tik.analytics.market import Market, MarketError
@@ -54,7 +54,9 @@ FIXES: dict[str, Fix | None] = {
     "history_from_price": Fix.PRICE,
     "no_rate": Fix.RATE,
     "history_from_rate": Fix.RATE,
+    "history_from_no_rate": Fix.RATE,
     "no_rate_before": Fix.RATE,
+    "no_rate_at_all": Fix.RATE,
     "statement_no_rate": Fix.RATE,
     "statements_gap": Fix.STATEMENT,
     "statement_unpriced": Fix.STATEMENT,
@@ -83,8 +85,8 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
     said: set[object] = set()  # each security and each currency once
     behind: list[Note] = []
     for note in _figure_notes(session, account, market, today):
-        if note.code == "no_rate_before" and unpriced:
-            behind.append(note)  # said below, where its day is found as if there were a price
+        if note.code in ("no_rate_before", "no_rate_at_all") and unpriced:
+            behind.append(note)  # said below, with what is found as if there were a price
             continue
         security_id = note.params.get("security_id")
         if note.code not in FIXES or (note.code == "no_price" and security_id in unpriced):
@@ -124,19 +126,17 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
         about = note.params.get("security_id") or note.params.get("currency") or note.code
         if fix in (Fix.RATE, Fix.STATEMENT) and about not in said:
             said.add(about)
-            if note.code == "history_from_rate":
+            if note.code in RATE_CUTS:
                 note = _without_a_start(priced, note)
             out.append(Missing(account.id, note, fix))
     return out
 
 
 def _without_a_start(market: Market, note: Note) -> Note:
-    """A missing rate found behind a missing price, with the first day there is one (with none at
-    all, the day the account needs it up to): the history doesn't start there while the price is
-    missing (the price's own line says where)."""
+    """A missing rate found behind a missing price, with the first day there is one, if any: the
+    history doesn't start there while the price is missing (the price's own line says where)."""
     currency = str(note.params["currency"])
-    day = market.first_rate_day(currency) or date.fromisoformat(str(note.params["date"]))
-    return no_rate_before(str(note.params["account"]), currency, day)
+    return no_rate_before(str(note.params["account"]), currency, market.first_rate_day(currency))
 
 
 def _suppose_priced(market: Market, security_id: int, day: date) -> None:

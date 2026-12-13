@@ -466,9 +466,15 @@ def _find(market: Market, d: AccountData) -> Found:
     return Found(early, note, questions)
 
 
-def history_from(account: str, day: date, cause: Note | None) -> Note:
+# An account's history that starts late for want of a rate (`history_from`).
+RATE_CUTS = frozenset({"history_from_rate", "history_from_no_rate"})
+
+
+def history_from(account: str, day: date, cause: Note | None, rate_from: date | None) -> Note:
     """That an account's history counts only from `day`, naming what it held before then that can't
-    be valued: a security with no price at all, or a currency with no rate."""
+    be valued: a security with no price at all, or a currency with no rate. `rate_from` is the
+    first day with a rate of that currency; None (none at all) is said, so that `day` doesn't read
+    as the one where rates begin."""
     said = f"{account}: its history counts from {day:%d/%m/%Y}: "
     if cause is not None and cause.code == "no_price":
         name = cause.params["security_name"]
@@ -481,6 +487,13 @@ def history_from(account: str, day: date, cause: Note | None) -> Note:
         )  # fmt: skip
     if cause is not None and cause.code == "no_rate":
         currency = cause.params["currency"]
+        if rate_from is None:
+            return Note(
+                "history_from_no_rate",
+                f"{said}before then it needed an exchange rate for {currency}, and there is "
+                "none at all",
+                account=account, date=day, currency=currency,
+            )  # fmt: skip
         return Note(
             "history_from_rate",
             f"{said}there is no {currency} exchange rate before then",
@@ -490,9 +503,24 @@ def history_from(account: str, day: date, cause: Note | None) -> Note:
                 account=account, date=day)  # fmt: skip
 
 
-def no_rate_before(account: str, currency: str, day: date) -> Note:
+def first_rate_of(market: Market, cause: Note | None) -> date | None:
+    """The first day with a rate of the currency a missing rate is about; None with no such rate at
+    all, and for any other cause."""
+    if cause is None or cause.code != "no_rate":
+        return None
+    return market.first_rate_day(str(cause.params["currency"]))
+
+
+def no_rate_before(account: str, currency: str, day: date | None) -> Note:
     """A missing rate that isn't what the account's history starts at: something else cuts it
-    later, and says from which day. `day` is the first one with a rate, where there is any."""
+    later, and says from which day. `day` is the first one with a rate; None when the currency has
+    no rate at all, said without a day (any would read as the one where rates begin)."""
+    if day is None:
+        return Note(
+            "no_rate_at_all",
+            f"{account}: there is also no {currency} exchange rate at all",
+            account=account, currency=currency,
+        )  # fmt: skip
     return Note(
         "no_rate_before",
         f"{account}: there is also no {currency} exchange rate before {day:%d/%m/%Y}",
@@ -574,9 +602,8 @@ def with_early(market: Market, d: AccountData, currency: str) -> AccountData:
         early, missing = _with_rates(market, whole, currency)
         if early is not whole:
             start = whole.exact_from if early is None else early.start
-            note = history_from(d.account.display_name, start, missing)
-            if missing is not None:
-                rate_from = market.first_rate_day(str(missing.params["currency"]))
+            rate_from = first_rate_of(market, missing)
+            note = history_from(d.account.display_name, start, missing, rate_from)
     if early is None:
         return replace(d, early_note=note, early_rate_from=rate_from) if note is not None else d
     exact = [t for t in d.transactions if t.value_date >= early.exact_from]

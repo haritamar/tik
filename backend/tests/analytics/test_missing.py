@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from tik.analytics.flows import AccountData, View
 from tik.analytics.known import history_notes, settle
 from tik.analytics.missing import Fix, Missing, missing_data
+from tik.analytics.report import returns_by_year
 from tik.analytics.series import Freq
 from tik.api.routes.analytics import _compute_returns, _compute_value_series, summary
 from tik.api.routes.datahealth import _prices
@@ -283,7 +284,7 @@ def test_a_rate_behind_a_price_is_dated_at_its_first_day(session: Session) -> No
     assert (rate.note.code, rate.note.params["date"]) == ("no_rate_before", "2024-06-01")
 
 
-def test_a_rate_that_never_was_is_dated_where_it_stops_being_needed(session: Session) -> None:
+def test_a_rate_that_never_was_is_said_without_a_day(session: Session) -> None:
     w = World(session)
     bank = moved_through(w, share(w, "1200001"))
     usd = w.security("1100009", {d(1, 1, 2024): "10"}, "USD")
@@ -291,8 +292,9 @@ def test_a_rate_that_never_was_is_dated_where_it_stops_being_needed(session: Ses
     w.row(rows, d(1, 2, 2024), T.BUY, "-10", usd, "1", currency="USD")
     w.row(rows, d(1, 5, 2024), T.INTERNAL_TRANSFER, "0", usd, "-1")
     _, rate = found(w)
-    # Not valued up to 30 April: the history could start on 2 May.
-    assert (rate.note.code, rate.note.params["date"]) == ("no_rate_before", "2024-05-02")
+    assert (rate.note.code, rate.fix) == ("no_rate_at_all", Fix.RATE)
+    assert rate.note.params == {"account": "Bank", "currency": "USD"}
+    assert rate.note == "Bank: there is also no USD exchange rate at all"
 
 
 @pytest.mark.parametrize(
@@ -411,6 +413,90 @@ def test_returns_and_data_name_the_rates_first_day(
     for notes in (returns.problems, [m.note for m in found(w)]):
         [rate] = [n for n in notes if n.params.get("currency") == "USD"]
         assert (rate.code, rate.params["date"]) == ("no_rate_before", first_rate.isoformat())
+
+
+@pytest.mark.parametrize("left", [d(1, 12, 2023), d(1, 4, 2024)])
+def test_every_page_says_a_rate_that_never_was_without_a_day(session: Session, left: date) -> None:
+    """The euro security is in the statements, and left before the transactions began or after,
+    with no euro rate stored at all; another security has no price."""
+    w = World(session)
+    bank = moved_through(w, share(w, "1200001"))
+    [x] = session.query(Security).filter_by(tase_number="1100000")
+    eur = w.security("1100009", {d(31, 12, 2023): "10"}, "EUR")
+    held = {eur: "2"}
+    w.holdings(bank, d(31, 10, 2023), held)
+    if left < d(1, 1, 2024):
+        held = {x: "10"}
+    else:
+        rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+        w.row(rows, left, T.INTERNAL_TRANSFER, "0", eur, "-2")
+    w.holdings(bank, d(30, 11, 2023), held)
+    for h in session.query(HoldingsSnapshot):
+        h.price = D(10)
+    w.holdings(bank, END, {x: "10"})
+    returns = _compute_returns(session, w.portfolio, "year", END, "ILS", View.NET, None, None, None,
+                               False)  # fmt: skip
+    data = found(w)
+    home = [n for line in summary(session, w.portfolio, END).lines for n in line.notes]
+    settled = settle(session, bank, w.market(), END, daily=True)
+    assert isinstance(settled, AccountData)
+    report = returns_by_year([settled], w.market(), END, "ILS", View.NET)
+    said = {"account": "Bank", "currency": "EUR"}
+    for notes in (returns.problems, [m.note for m in data]):
+        [rate] = [n for n in notes if n.params.get("currency") == "EUR"]
+        assert (rate.code, rate.params) == ("no_rate_at_all", said)
+    [rate] = [n for n in home if n.params.get("currency") == "EUR"]
+    if left < d(1, 1, 2024):
+        # Home's return needs only its two ends, so the rate is what its history starts at.
+        assert (rate.code, rate.params) == ("history_from_no_rate", {**said, "date": "2023-12-01"})
+        assert rate.text == ("Bank: its history counts from 01/12/2023: before then it needed an "
+                             "exchange rate for EUR, and there is none at all")  # fmt: skip
+    else:
+        assert (rate.code, rate.params) == ("no_rate_at_all", said)
+    assert [m.fix for m in data if m.note.code == "no_rate_at_all"] == [Fix.RATE]
+    assert "note: Bank: there is also no EUR exchange rate at all" in report
+
+
+def test_a_history_cut_by_a_rate_that_never_was_says_there_is_none(session: Session) -> None:
+    """Nothing else is missing: the euro security came and left, with no euro rate stored."""
+    w = World(session)
+    bank = moved_through(w)
+    eur = w.security("1100009", {d(31, 12, 2023): "10"}, "EUR")
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 7, 2024), T.INTERNAL_TRANSFER, "0", eur, "2")
+    w.row(rows, d(1, 8, 2024), T.INTERNAL_TRANSFER, "0", eur, "-2")
+    [m] = found(w)
+    assert (m.note.code, m.fix) == ("history_from_no_rate", Fix.RATE)
+    returns = _compute_returns(session, w.portfolio, "year", END, "ILS", View.NET, None, None, None,
+                               False)  # fmt: skip
+    assert [(n.code, n.params) for n in returns.problems] == [(m.note.code, m.note.params)]
+    w.rate("EUR", d(1, 9, 2024), "4")
+    [m] = found(w)
+    assert m.note.code == "history_from_rate"
+
+
+def test_two_currencies_with_no_rate_at_all_give_one_start_day(session: Session) -> None:
+    """The euros are in the statements; the pounds came later and left, so they cut the history."""
+    w = World(session)
+    bank = moved_through(w)
+    [x] = session.query(Security).filter_by(tase_number="1100000")
+    eur = w.security("1100008", {d(31, 12, 2023): "10"}, "EUR")
+    gbp = w.security("1100009", {d(31, 12, 2023): "10"}, "GBP")
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", eur, "-2")
+    w.row(rows, d(1, 7, 2024), T.INTERNAL_TRANSFER, "0", gbp, "2")
+    w.row(rows, d(1, 8, 2024), T.INTERNAL_TRANSFER, "0", gbp, "-2")
+    w.holdings(bank, d(30, 11, 2023), {eur: "2"})
+    for h in session.query(HoldingsSnapshot):
+        h.price = D(10)
+    w.holdings(bank, END, {x: "10"})
+    returns = _compute_returns(session, w.portfolio, "year", END, "ILS", View.NET, None, None, None,
+                               False)  # fmt: skip
+    for notes in (returns.problems, [m.note for m in found(w)]):
+        assert [(n.code, n.params["currency"]) for n in notes] == [
+            ("history_from_no_rate", "GBP"),
+            ("no_rate_at_all", "EUR"),
+        ]
 
 
 def test_a_question_between_older_statements_leaves_a_shares_day(session: Session) -> None:
