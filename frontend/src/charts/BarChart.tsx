@@ -2,7 +2,16 @@ import { type PointerEvent, type RefObject, useLayoutEffect, useRef, useState } 
 
 import { Isolated } from "../lib/Isolated";
 import { token } from "../theme/theme";
-import { barAxis, groupAt, groupPitch, LABEL_SIZE, NOTE_SIZE, type TextWidth } from "./barAxis";
+import {
+  barAxis,
+  groupAt,
+  groupPitch,
+  LABEL_SIZE,
+  NOTE_SIZE,
+  type TextWidth,
+  VALUE_SIZE,
+  valuesThatFit,
+} from "./barAxis";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
 import { linear, niceDomain } from "./scale";
 import { useDragRange } from "./useDragRange";
@@ -78,10 +87,10 @@ export function useMeasured(ref: RefObject<HTMLElement | null>): Measured {
       const { fontFamily } = getComputedStyle(el);
       setMeasured({
         width,
-        textWidth: (text, size) => {
+        textWidth: (text, size, weight = 400) => {
           // Without a canvas: about a digit's width for every letter.
           if (!context) return 0.6 * size * text.length;
-          context.font = `${String(size)}px ${fontFamily}`;
+          context.font = `${String(weight)} ${String(size)}px ${fontFamily}`;
           return context.measureText(text).width;
         },
       });
@@ -124,7 +133,7 @@ export function BarChart({
   marker?: { label: string; color: string };
   height?: number;
   /** The value above each bar (off on a phone, where the tooltip is enough, and when
-   * the years are too dense). */
+   * the years are too dense). One that would run into a bar or another value is left out. */
   showLabels?: boolean;
   /** One stacked bar per group (cost types), instead of bars side by side. */
   stacked?: boolean;
@@ -228,6 +237,60 @@ export function BarChart({
   const pitch = groupPitch(chartWidth, n, axis);
   const { shade } = drag;
   const stack = dense ? { left: "15%", width: "70%" } : { left: "28%", width: "44%" };
+
+  /** A group's bars side by side, in percents across it and pixels down. */
+  const barsOf = (g: BarGroup) =>
+    series.flatMap((s, j) => {
+      const v = g.values[s.key];
+      if (v == null) return [];
+      const top = Math.min(y(v), zero);
+      const barHeight = Math.max(MIN_BAR, Math.abs(y(v) - zero));
+      return [{ s, v, top, height: barHeight, left: 18 + j * (width + 4) }];
+    });
+  /** The values written in a group: one per bar, or a stack's total. */
+  const valuesOf = (g: BarGroup) => {
+    if (!showValues) return [];
+    const bars = stacked ? [] : barsOf(g);
+    const values = bars.map(({ s, v, top, height: barHeight, left }) => ({
+      key: s.key,
+      text: g.display[s.key] ?? "",
+      center: left + width / 2,
+      top: v >= 0 ? top - 17 : top + barHeight + 3,
+      weight: s.outlined ? 500 : 700,
+      color: s.outlined ? token("muted") : (g.colors?.[s.key] ?? token("text")),
+    }));
+    if (stacked && g.total !== undefined) {
+      const tops = stackSegments(series, g.values).map((seg) => y(seg.high));
+      values.push({
+        key: "total",
+        text: g.total,
+        center: 50,
+        top: Math.min(zero, ...tops) - 17,
+        weight: 700,
+        color: token("text"),
+      });
+    }
+    // Not laid out yet.
+    if (chartWidth <= 0) return values;
+    const slot = pitch - gap;
+    const px = (percent: number) => (percent / 100) * slot;
+    const fit = valuesThatFit(
+      values.map((v) => ({
+        center: px(v.center),
+        width: textWidth(v.text, VALUE_SIZE, v.weight),
+        top: v.top,
+      })),
+      bars.map((b) => ({
+        left: px(b.left),
+        right: px(b.left + width),
+        top: b.top,
+        bottom: b.top + b.height,
+      })),
+      slot,
+      gap,
+    );
+    return values.filter((_, k) => fit[k]);
+  };
   return (
     <div
       ref={container}
@@ -327,93 +390,61 @@ export function BarChart({
                       borderTop: `1px solid ${token("chart-zero")}`,
                     }}
                   />
-                  {stacked && (
-                    <>
-                      {stackSegments(series, g.values).map((seg) => {
-                        const color =
-                          series.find((x) => x.key === seg.key)?.color ?? token("muted");
-                        return (
-                          <div
-                            key={seg.key}
-                            data-bar={seg.key}
-                            style={{
-                              position: "absolute",
-                              ...stack,
-                              top: y(seg.high),
-                              height: Math.max(MIN_BAR, y(seg.low) - y(seg.high)),
-                              background: color,
-                              boxSizing: "border-box",
-                              borderTop: `1px solid ${token("card")}`,
-                            }}
-                          />
-                        );
-                      })}
-                      {showValues && g.total !== undefined && (
-                        <span
+                  {stacked &&
+                    stackSegments(series, g.values).map((seg) => {
+                      const color = series.find((x) => x.key === seg.key)?.color ?? token("muted");
+                      return (
+                        <div
+                          key={seg.key}
+                          data-bar={seg.key}
                           style={{
                             position: "absolute",
-                            left: 0,
-                            right: 0,
-                            textAlign: "center",
-                            top:
-                              Math.min(
-                                zero,
-                                ...stackSegments(series, g.values).map((seg) => y(seg.high)),
-                              ) - 17,
-                            fontSize: 12,
-                            fontWeight: 700,
+                            ...stack,
+                            top: y(seg.high),
+                            height: Math.max(MIN_BAR, y(seg.low) - y(seg.high)),
+                            background: color,
+                            boxSizing: "border-box",
+                            borderTop: `1px solid ${token("card")}`,
                           }}
-                        >
-                          <Isolated>{g.total}</Isolated>
-                        </span>
-                      )}
-                    </>
-                  )}
-                  {!stacked &&
-                    series.map((s, j) => {
-                      const v = g.values[s.key];
-                      if (v == null) return null;
-                      const top = Math.min(y(v), zero);
-                      const h = Math.max(MIN_BAR, Math.abs(y(v) - zero));
-                      const left = 18 + j * (width + 4);
-                      const labelTop = v >= 0 ? top - 17 : top + h + 3;
-                      return (
-                        <div key={s.key}>
-                          <div
-                            data-bar={s.key}
-                            style={{
-                              position: "absolute",
-                              left: `${String(left)}%`,
-                              width: `${String(width)}%`,
-                              top,
-                              height: h,
-                              background: s.outlined ? token("twr-fill") : s.color,
-                              border: s.outlined ? `1.5px solid ${s.color}` : "none",
-                              boxSizing: "border-box",
-                              borderRadius: dense ? 2 : 6,
-                            }}
-                          />
-                          {showValues && (
-                            <span
-                              style={{
-                                position: "absolute",
-                                left: `${String(left - width / 2)}%`,
-                                width: `${String(width * 2)}%`,
-                                textAlign: "center",
-                                top: labelTop,
-                                fontSize: 12,
-                                fontWeight: s.outlined ? 500 : 700,
-                                color: s.outlined
-                                  ? token("muted")
-                                  : (g.colors?.[s.key] ?? token("text")),
-                              }}
-                            >
-                              <Isolated>{g.display[s.key]}</Isolated>
-                            </span>
-                          )}
-                        </div>
+                        />
                       );
                     })}
+                  {!stacked &&
+                    barsOf(g).map(({ s, top, height: barHeight, left }) => (
+                      <div
+                        key={s.key}
+                        data-bar={s.key}
+                        style={{
+                          position: "absolute",
+                          left: `${String(left)}%`,
+                          width: `${String(width)}%`,
+                          top,
+                          height: barHeight,
+                          background: s.outlined ? token("twr-fill") : s.color,
+                          border: s.outlined ? `1.5px solid ${s.color}` : "none",
+                          boxSizing: "border-box",
+                          borderRadius: dense ? 2 : 6,
+                        }}
+                      />
+                    ))}
+                  {valuesOf(g).map((v) => (
+                    <span
+                      key={v.key}
+                      data-value={v.key}
+                      style={{
+                        position: "absolute",
+                        left: `${String(v.center)}%`,
+                        transform: "translateX(-50%)",
+                        whiteSpace: "nowrap",
+                        top: v.top,
+                        fontSize: VALUE_SIZE,
+                        fontWeight: v.weight,
+                        color: v.color,
+                      }}
+                    >
+                      <Isolated>{v.text}</Isolated>
+                    </span>
+                  ))}
                   {marker && g.marker?.value != null && (
                     <div
                       style={{
