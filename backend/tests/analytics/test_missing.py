@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from tik.analytics.flows import AccountData, View
-from tik.analytics.known import settle
+from tik.analytics.known import history_notes, settle
 from tik.analytics.missing import Fix, Missing, missing_data
 from tik.analytics.series import Freq
 from tik.api.routes.analytics import _compute_returns, _compute_value_series, summary
@@ -345,6 +345,45 @@ def test_a_rate_the_statements_lack_gives_no_second_start_day(session: Session) 
     w.price(y, d(1, 12, 2024), "50")
     [rate] = found(w)
     assert (rate.note.code, rate.note.params["date"]) == ("history_from_rate", "2023-11-16")
+
+
+def test_a_rate_that_begins_after_the_opening_is_said_once_with_its_first_day(
+    session: Session,
+) -> None:
+    """The dollar security is in the statements and at the opening, before any rate."""
+    w = World(session)
+    y = share(w, "1200001")
+    bank = moved_through(w, y)
+    [x] = session.query(Security).filter_by(tase_number="1100000")
+    usd = w.security("1100009", {d(31, 12, 2023): "10"}, "USD")
+    w.rate("USD", d(1, 2, 2024), "3.5")
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", usd, "-2")
+    w.holdings(bank, d(30, 11, 2023), {usd: "2"})
+    for h in session.query(HoldingsSnapshot):
+        h.price = D(10)
+    w.holdings(bank, END, {x: "10"})
+    _, rate = found(w)
+    assert (rate.note.code, rate.note.params["date"]) == ("no_rate_before", "2024-02-01")
+    w.price(y, d(1, 12, 2024), "50")
+    settled = settle(session, bank, w.market(), END, daily=True)
+    assert isinstance(settled, AccountData)
+    [note] = history_notes(settled)
+    assert (note.code, note.params["date"]) == ("history_from_rate", "2024-02-02")
+
+
+def test_a_question_between_older_statements_leaves_a_shares_day(session: Session) -> None:
+    """It rests on the statements' own prices, which a price for a share doesn't change."""
+    w = World(session)
+    x, y = w.security("1100001", {d(31, 12, 2023): "100"}), share(w, "1200001")
+    bank = w.account("Bank", Institution.OTSAR, CashModel.OUTSIDE)
+    rows = w.file(bank, period=(d(1, 1, 2024), d(31, 12)))
+    w.row(rows, d(1, 3, 2024), T.INTERNAL_TRANSFER, "0", y, "-20")
+    for day, units in ((d(31, 10, 2023), "10"), (d(30, 11, 2023), "20")):
+        w.holdings(bank, day, {x: "10", y: units}, values={x: "1000", y: "1000"})
+    w.holdings(bank, END, {x: "10"})
+    [m] = [m for m in found(w) if m.note.code == "history_from_price"]
+    assert m.restores_from == d(1, 12, 2023)
 
 
 def test_a_fund_whose_file_may_change_the_statements_prices(session: Session) -> None:

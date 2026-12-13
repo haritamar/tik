@@ -81,7 +81,11 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
     unpriced = {} if loaded is None else _unpriced(loaded, market, today)
     out: list[Missing] = []
     said: set[object] = set()  # each security and each currency once
+    behind: list[Note] = []
     for note in _figure_notes(session, account, market, today):
+        if note.code == "no_rate_before" and unpriced:
+            behind.append(note)  # said below, where its day is found as if there were a price
+            continue
         security_id = note.params.get("security_id")
         if note.code not in FIXES or (note.code == "no_price" and security_id in unpriced):
             continue  # the second is said below, with the days
@@ -115,7 +119,7 @@ def _of_account(session: Session, account: Account, market: Market, today: date)
     priced = Market(session, account.portfolio_id)
     for security_id, (first, _) in unpriced.items():
         _suppose_priced(priced, security_id, first)
-    for note in _figure_notes(session, account, priced, today):
+    for note in [*_figure_notes(session, account, priced, today), *behind]:
         fix = FIXES.get(note.code)
         about = note.params.get("security_id") or note.params.get("currency") or note.code
         if fix in (Fix.RATE, Fix.STATEMENT) and about not in said:
