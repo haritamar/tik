@@ -1442,6 +1442,30 @@ def test_an_isin_that_a_report_gives_as_the_symbol_isnt_one(desk: Desk, admin: b
     assert desk.facts() == before and desk.open() == []
 
 
+def test_an_isin_asked_about_as_the_symbol_is_settled_once_it_is_known(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(BY_NUMBER, symbol=ISIN))
+    assert desk.open() == [(ClaimField.SYMBOL, ISIN)]  # (nothing says it is an ISIN)
+    desk.load(desk.first, BOTH, day=JULY, admin=True)
+    assert desk.number().isin == ISIN and desk.open() == []
+
+
+@pytest.mark.parametrize("real", ["FND", None])
+def test_a_merge_into_a_listing_with_the_isin_for_a_symbol_takes_the_real_one(
+    desk: Desk, real: str | None
+) -> None:
+    """The listing of its own (no ISIN, so stored with it as the symbol) is the one that stays."""
+    desk.load(desk.first, replace(BY_ISIN, currency="USD", symbol=real))
+    desk.load(desk.second, BY_ISIN)
+    own = desk.session.scalars(select(Security).where(Security.isin.is_(None))).one()
+    assert own.symbol == ISIN
+    [duplicate] = desk.session.scalars(select(Security).where(Security.isin == ISIN))
+    merge_security(desk.session, duplicate, own)
+    own.isin = ISIN
+    desk.session.commit()
+    assert own.symbol == (real or ISIN) and claims.stored_value(own, ClaimField.SYMBOL) == real
+
+
 def test_an_account_is_still_matched_by_the_isin_once_the_symbol_is_known(desk: Desk) -> None:
     isin_for_a_symbol(desk, numbered=False)
     desk.load(desk.first, BY_ISIN_REAL, day=LAST)

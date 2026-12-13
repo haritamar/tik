@@ -283,6 +283,8 @@ def _asks(session: Session, claim: SecurityClaim) -> bool:
         return stored != claim.value and security.kind in DERIVED_KINDS
     if stored is not None:  # an ISIN and a symbol are only ever filled in
         return False
+    if claim.field is ClaimField.SYMBOL and claim.value == security.isin:  # known since
+        return False
     other = merges_with(session, security, claim)
     return other is None or can_merge(other, security)
 

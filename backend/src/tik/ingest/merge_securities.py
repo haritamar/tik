@@ -74,8 +74,10 @@ def real_symbol(security: Security) -> str | None:
 
 
 def merged_symbol(duplicate: Security, survivor: Security) -> str | None:
-    """The symbol after a merge: an ISIN in the duplicate's place for one isn't passed on."""
-    return survivor.symbol or real_symbol(duplicate)
+    """The real symbol after a merge: the survivor's, else the duplicate's. A listing of its own
+    (no ISIN yet) may have the duplicate's ISIN in its symbol's place."""
+    own = real_symbol(survivor) if survivor.symbol != duplicate.isin else None
+    return own or real_symbol(duplicate)
 
 
 def merged_currency(duplicate: Security, survivor: Security) -> str | None:
@@ -371,7 +373,7 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
         moved = _merge_job_result(job.result_json or {}, old, new)
         if moved is not None:
             job.result_json = moved
-    survivor.symbol = merged_symbol(duplicate, survivor)
+    survivor.symbol = merged_symbol(duplicate, survivor) or survivor.symbol
     survivor.ticker = survivor.ticker or duplicate.ticker
     survivor.gsheet_ticker = survivor.gsheet_ticker or duplicate.gsheet_ticker
     survivor.found_ticker = survivor.found_ticker or duplicate.found_ticker

@@ -1385,7 +1385,10 @@ function SecurityFactCard({ item, answer, onAnswer }: CardProps<"security">) {
       </>
     );
   }
-  const numbers = [question.tase_number, question.isin, question.symbol].filter((n) => n !== null);
+  // (a security stored without a symbol has its ISIN in the symbol's place: said once)
+  const numbers = [...new Set([question.tase_number, question.isin, question.symbol])].filter(
+    (n) => n !== null,
+  );
   const why = t(merge ? "data.sharedSecurity.whyMerge" : "data.sharedSecurity.why", values);
   return (
     <QuestionCard
