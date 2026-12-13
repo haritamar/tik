@@ -191,6 +191,42 @@ def test_answered_question_is_not_shown_and_since_falls_back_to_created():
     assert "Which CPI base" not in page
 
 
+def test_an_answered_retro_waits_for_its_changes_not_for_an_answer():
+    fake = FakeGh()
+    fake.issues = [issue(5, "retro", "needs-maintainer", title="Retro, 14/12/2026")]
+    answer = comment("<!-- tik-answer -->\nb", ago(days=1), cid=2)
+    fake.set("issues/5/comments", [comment(QUESTION, ago(days=2)), answer])
+    data, page = build(fake)
+    assert (data["needs"], data["summary"]["needs"]) == ([], 0)
+    [item] = data["answered"]
+    assert (item["number"], item["since"]) == (5, NOW - timedelta(days=1))
+    shown = page.split("Answered, not filed yet")[1].split("</ul>")[0]
+    assert "#5 Retro, 14/12/2026" in shown
+    assert "waits for its approved changes to be filed" in shown
+
+
+@pytest.mark.parametrize(
+    "comments",
+    [
+        [comment(QUESTION, ago(days=2))],  # not answered
+        [comment("<!-- tik-answer -->\nb", ago(days=3)), comment(QUESTION, ago(days=2))],  # again
+        [
+            comment(QUESTION, ago(days=2)),
+            comment("<!-- tik-answer -->\nb", ago(days=1), who=STRANGER),
+        ],
+        [],  # its question was not posted (or could not be read)
+    ],
+)
+def test_a_retro_without_an_answer_still_needs_the_maintainer(comments):
+    fake = FakeGh()
+    fake.issues = [issue(5, "retro", "needs-maintainer")]
+    fake.set("issues/5/comments", comments)
+    data, page = build(fake)
+    assert [n["number"] for n in data["needs"]] == [5]
+    assert data["answered"] == []
+    assert "Answered, not filed yet" not in page
+
+
 def test_question_from_a_stranger_is_ignored():
     fake = FakeGh()
     fake.issues = [issue(5, "needs-maintainer")]

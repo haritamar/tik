@@ -485,6 +485,9 @@ def collect(
             )
         )
     # A refused call is mostly GitHub's dislike of many at once: once more, one by one.
+    done = [
+        dash.finished(gh, p, True) if d["unread"] else d for p, d in zip(pulls, done, strict=True)
+    ]
     events = [
         dash.attempt(orc.gh_pages, gh, f"{R}/issues/{r['number']}/events") if e is None else e
         for r, e in zip(alive, events, strict=True)
@@ -578,6 +581,7 @@ def collect(
         ],
         "sessions": len(work),
         "unread": unread,
+        "unread_pulls": sum(d["unread"] for d in done),
     }
 
 
@@ -627,6 +631,12 @@ def render(data: dict[str, Any]) -> str:
         lines += [f"Ready, but depending on an issue on hold: {named}.", ""]
     if data["unread"]:
         lines += [f"{data['unread']} issue(s) could not be read, so the waits are unknown.", ""]
+    if data["unread_pulls"]:
+        lines += [
+            f"{data['unread_pulls']} merged PR(s) could not be read in full, so they are missing"
+            " from one or more of the medians.",
+            "",
+        ]
     if not data["sessions"]:
         lines += ["No worker's transcript was found on this machine for the period.", ""]
     known: dict[str, Any] = {k: v for k, v in data["numbers"].items() if v is not None}

@@ -799,6 +799,46 @@ def test_events_refused_once_are_read_again(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("refused", "missing"),
+    [
+        ("issues/21/events", {"in_review": 60, "ci_merge": 30, "to_pr": 120}),  # its ready time
+        ("issues/2/comments", {"in_review": 120, "ci_merge": 60, "to_pr": 60}),  # its claim
+    ],
+)
+@pytest.mark.parametrize("always", [False, True])
+def test_a_pr_refused_once_is_read_again_and_one_still_missing_is_counted(
+    refused: str, missing: dict[str, float], always: bool, tmp_path: Path
+) -> None:
+    gh = FakeGh(issue(1), issue(2), created=ago(days=3))
+    # PR 20: claim to PR 60 minutes, review 60, CI 30. PR 21: 180, 180 and 90.
+    for n, scale in ((1, 1), (2, 3)):
+        gh.pulls.append(
+            pull(19 + n, ago(hours=1), f"Closes #{n}", created=ago(hours=1 + 1.5 * scale))
+        )
+        gh.events[19 + n] = [event("ready_for_review", ago(hours=1 + 0.5 * scale))]
+        gh.comments[n] = [
+            OWNER | {"body": "Claimed: branch x", "created_at": ago(hours=1 + 2.5 * scale)}
+        ]
+    calls: list[str] = []
+
+    def flaky(path: str, *args: str) -> Any:
+        if refused in path:
+            calls.append(path)
+            if always or len(calls) == 1:
+                raise orc.GhError(1, ["gh", "api", path], "", "gh: Forbidden (HTTP 403)")
+        return gh(path, *args)
+
+    data = retro.collect(flaky, NOW, root=tmp_path)
+    complete = {"in_review": 120, "ci_merge": 60, "to_pr": 120}
+    got = {key: data["numbers"][key] for key in complete}
+    assert got == (missing if always else complete)
+    assert data["numbers"]["merged"] == 2
+    assert data["unread_pulls"] == (1 if always else 0)
+    says = "1 merged PR(s) could not be read in full, so they are missing from one or more"
+    assert (says in retro.render(data)) == always
+
+
+@pytest.mark.parametrize(
     ("until", "start"),
     [
         (ago(hours=12.5), 12.5),  # where the last numbers stopped

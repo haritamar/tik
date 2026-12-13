@@ -152,14 +152,18 @@ def finished(gh: Gh, pull: dict[str, Any], in_window: bool) -> dict[str, Any]:
     if not in_window:
         return item
     detail = attempt(gh, f"{R}/pulls/{number}") or {}
-    events = attempt(gh_pages, gh, f"{R}/issues/{number}/events") or []
-    ready = [orc.stamp(e["created_at"]) for e in events if e.get("event") == "ready_for_review"]
+    events = attempt(gh_pages, gh, f"{R}/issues/{number}/events")
+    ready = [
+        orc.stamp(e["created_at"]) for e in events or [] if e.get("event") == "ready_for_review"
+    ]
     closes = closed_issues(pull.get("body"))
     claimed = None
+    comments: list[dict[str, Any]] | None = []
     if closes:
+        comments = attempt(orc.trusted_comments, gh, f"{R}/issues/{closes[0][0]}")
         claims = [
             orc.stamp(orc.said_at(c))
-            for c in attempt(orc.trusted_comments, gh, f"{R}/issues/{closes[0][0]}") or []
+            for c in comments or []
             if (c.get("body") or "").lstrip().startswith("Claimed:")
         ]
         # The claim this PR came from: the latest before it opened (an issue can be released
@@ -175,6 +179,8 @@ def finished(gh: Gh, pull: dict[str, Any], in_window: bool) -> dict[str, Any]:
         "to_merge": merged - opened,
         "ready_to_merge": merged - (max(ready) if ready else opened),
         "claim_to_merge": merged - claimed if claimed else None,
+        # What tells when it was claimed or marked ready was refused, so a time above is missing.
+        "unread": events is None or comments is None,
     }
     return item
 
@@ -192,6 +198,7 @@ def collect(gh: Gh = orc.gh_api, now: datetime | None = None, days: int = 30) ->
         return label in i.labels
 
     needs: list[dict[str, Any]] = []
+    answered: list[dict[str, Any]] = []
     hold: list[dict[str, Any]] = []
     progress: list[dict[str, Any]] = []
     linked: set[int] = set()
@@ -199,12 +206,19 @@ def collect(gh: Gh = orc.gh_api, now: datetime | None = None, days: int = 30) ->
         n = i.number
         if has(i, orc.ASK):
             comments = attempt(orc.trusted_comments, gh, f"{R}/issues/{n}") or []
+            question = orc.latest_question(comments)
+            answers = [c for c in comments if orc.marked(c.get("body") or "", orc.ANSWER_MARK)]
+            if has(i, orc.RETRO) and question is None and answers:
+                # It keeps the label until its approved changes are filed (answer-questions).
+                since = orc.stamp(answers[-1]["created_at"])
+                answered.append({"number": n, "title": i.title, "since": since})
+                continue
             needs.append(
                 {
                     "number": n,
                     "title": i.title,
                     "since": label_since(gh, n, orc.ASK, created[n]),
-                    "question": orc.latest_question(comments),
+                    "question": question,
                 }
             )
         elif has(i, orc.HOLD):
@@ -313,6 +327,7 @@ def collect(gh: Gh = orc.gh_api, now: datetime | None = None, days: int = 30) ->
         "now": now,
         "days": days,
         "needs": needs,
+        "answered": answered,
         "hold": hold,
         "progress": progress,
         "ready": ready,
@@ -477,6 +492,16 @@ def render_needs(page: Page, data: dict[str, Any]) -> str:
                 parts.append(f'<p class="meta">Recommendation: {e(cut(q.recommendation, 600))}</p>')
         cards.append(f'<article class="card">{"".join(parts)}</article>')
     body = f'<div class="grid">{"".join(cards)}</div>' if cards else empty("Nothing waits for you.")
+    if data["answered"]:
+        rows = "".join(
+            f"<li>{page.link(a['number'], a['title'])}"
+            f' <span class="meta">answered {time_tag(a["since"])}; waits for its approved changes'
+            " to be filed as issues, then it is closed</span></li>"
+            for a in data["answered"]
+        )
+        body += (
+            f'<div class="sub"><h3>Answered, not filed yet</h3><ul class="list">{rows}</ul></div>'
+        )
     if data["hold"]:
         held = "".join(
             f"<li>{page.link(h['number'], h['title'])}"
