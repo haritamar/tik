@@ -1106,7 +1106,7 @@ def test_a_security_that_fails_leaves_no_old_price(client: TestClient, yearly: b
         x_id = x.id
     params = {"by": "security", "end": end.isoformat(), "yearly": yearly}
     out = client.get("/api/analytics/returns", params=params).json()
-    assert [p["code"] for p in out["problems"]] == ["no_rate"]
+    assert [p["code"] for p in out["problems"]] == ["no_rate_at_all"]
     assert {r["security_id"] for r in out["rows"]} == {x_id}
     assert _old_price_ids(out) == {x_id}
 

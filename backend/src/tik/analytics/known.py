@@ -651,11 +651,11 @@ def history_notes(d: AccountData) -> list[Note]:
     if not d.history:
         return []
     late, early = late_history(d), d.early_note
-    if late is not None and early is not None and early.code in RATE_CUTS:
-        if late.params.get("currency") == early.params["currency"]:
+    if late is not None and early is not None and (currency := early.params.get("currency")):
+        if late.params.get("currency") == currency:
             return [late]  # the same rate, missing for longer
-        currency = str(early.params["currency"])
-        early = no_rate_before(d.account.display_name, currency, d.early_rate_from)
+        if early.code in RATE_CUTS:
+            early = no_rate_before(d.account.display_name, str(currency), d.early_rate_from)
     return [n for n in (late, early) if n is not None]
 
 

@@ -126,7 +126,7 @@ def test_inside_account_flows(session: Session, svc: ImportService) -> None:
 
 def test_usd_and_missing_rates(session: Session, otsar: Account) -> None:
     market = Market(session, otsar.portfolio_id)
-    with pytest.raises(MarketError, match="no USD rate"):
+    with pytest.raises(MarketError, match="no USD exchange rate at all"):
         external_flows(session, market, otsar, date.min, JUNE_30, currency="USD")
     for day in (d(1, 1), d(5, 1), d(10, 1), d(3, 2), d(31, 3), d(15, 4), d(30, 6)):
         session.add(FxRate(currency="USD", date=day, source=FxSource.BOI, rate_to_ils=D(4)))

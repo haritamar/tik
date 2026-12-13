@@ -281,13 +281,14 @@ def _same_currency(a: Held, b: Held, a_day: date, b_day: date, market: Market) -
     return in_shekels(a, a_day), in_shekels(b, b_day)
 
 
-def _in_one_currency(a: Statement, b: Statement, market: Market) -> int | None:
-    """None when every security in both can be priced in one currency, else one that can't."""
+def _in_one_currency(a: Statement, b: Statement, market: Market) -> tuple[int, MarketError] | None:
+    """None when every security in both can be priced in one currency, else one that can't, and
+    the missing rate."""
     for security_id in sorted({*a.held} & {*b.held}):
         try:
             _same_currency(a.held[security_id], b.held[security_id], a.day, b.day, market)
-        except MarketError:
-            return security_id
+        except MarketError as e:
+            return security_id, e
     return None
 
 
@@ -392,6 +393,28 @@ def early_history(market: Market, d: AccountData) -> Found:
     return found
 
 
+def _not_counted(
+    session: Session, account: str, day: date, security_id: int, rate: MarketError | None
+) -> Note:
+    """That the statements up to `day` don't count: the security has no price in that one, or
+    (`rate`) the rate to compare it with the next is missing. A currency with no rate at all is
+    what is said then, not the security: the same lack may be behind others."""
+    said = f"{account}: its statements up to {day:%d/%m/%Y} don't count: "
+    if rate is not None and rate.note.code == "no_rate_at_all":
+        currency = rate.note.params["currency"]
+        return Note(
+            "statement_no_rate_at_all",
+            f"{said}there is no {currency} exchange rate at all",
+            account=account, date=day, currency=currency,
+        )  # fmt: skip
+    name = session.get_one(Security, security_id).name
+    return Note(
+        "statement_unpriced" if rate is None else "statement_no_rate",
+        f"{said}{name} has no {'price' if rate is None else 'exchange rate'} there",
+        account=account, date=day, security_id=security_id, security_name=name,
+    )  # fmt: skip
+
+
 def _find(market: Market, d: AccountData) -> Found:
     opening = d.health.opening
     assert opening is not None
@@ -408,18 +431,11 @@ def _find(market: Market, d: AccountData) -> Found:
     for i in range(len(chain) - 1, 0, -1):
         a, b = chain[i - 1], chain[i]
         without = unpriced.get(a.day)
-        no_price = without is not None
-        if without is None:
-            without = _in_one_currency(a, b, market)
         if without is not None:
-            first = i
-            lacking = session.get_one(Security, without)
-            note = Note(
-                "statement_unpriced" if no_price else "statement_no_rate",
-                f"{name}: its statements up to {a.day:%d/%m/%Y} don't count: {lacking.name} has "
-                f"no {'price' if no_price else 'exchange rate'} there",
-                account=name, date=a.day, security_id=lacking.id, security_name=lacking.name,
-            )  # fmt: skip
+            first, note = i, _not_counted(session, name, a.day, without, None)
+            break
+        if (apart := _in_one_currency(a, b, market)) is not None:
+            first, note = i, _not_counted(session, name, a.day, *apart)
             break
         if (b.day - a.day).days > MAX_GAP_DAYS:
             first = i
@@ -468,6 +484,8 @@ def _find(market: Market, d: AccountData) -> Found:
 
 # An account's history that starts late for want of a rate (`history_from`).
 RATE_CUTS = frozenset({"history_from_rate", "history_from_no_rate"})
+# What `Market.rate` raises: none by that day, or none on any day.
+NO_RATE = frozenset({"no_rate", "no_rate_at_all"})
 
 
 def history_from(account: str, day: date, cause: Note | None, rate_from: date | None) -> Note:
@@ -485,7 +503,7 @@ def history_from(account: str, day: date, cause: Note | None, rate_from: date | 
             account=account, date=day, security_id=cause.params["security_id"],
             security_name=name,
         )  # fmt: skip
-    if cause is not None and cause.code == "no_rate":
+    if cause is not None and cause.code in NO_RATE:
         currency = cause.params["currency"]
         if rate_from is None:
             return Note(
@@ -506,7 +524,7 @@ def history_from(account: str, day: date, cause: Note | None, rate_from: date | 
 def first_rate_of(market: Market, cause: Note | None) -> date | None:
     """The first day with a rate of the currency a missing rate is about; None with no such rate at
     all, and for any other cause."""
-    if cause is None or cause.code != "no_rate":
+    if cause is None or cause.code not in NO_RATE:
         return None
     return market.first_rate_day(str(cause.params["currency"]))
 
@@ -518,7 +536,7 @@ def no_rate_before(account: str, currency: str, day: date | None) -> Note:
     if day is None:
         return Note(
             "no_rate_at_all",
-            f"{account}: there is also no {currency} exchange rate at all",
+            f"{account}: there is no {currency} exchange rate at all",
             account=account, currency=currency,
         )  # fmt: skip
     return Note(

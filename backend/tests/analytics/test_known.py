@@ -494,7 +494,9 @@ def test_a_currency_without_any_rate(session: Session) -> None:
     report = agree(w, d(30, 6), "1200")
     stale = report.lines[0].outdated
     assert stale is not None and stale.as_of == d(30, 4)
-    assert stale.reason.code == "no_rate" and report.problems == []  # said once, as its reason
+    assert (
+        stale.reason.code == "no_rate_at_all" and report.problems == []
+    )  # said once, as its reason
 
 
 def test_another_move_that_cant_be_valued_is_said(session: Session) -> None:

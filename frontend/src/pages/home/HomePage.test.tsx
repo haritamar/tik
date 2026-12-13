@@ -100,6 +100,11 @@ describe("Home", () => {
         params: { account: "Broker A", currency: "USD" },
         text: "English",
       },
+      {
+        code: "statement_no_rate_at_all",
+        params: { account: "Broker A", date: "2026-02-28", currency: "GBP" },
+        text: "English",
+      },
     ];
     fakeApi(
       portfolioRoutes({
@@ -112,7 +117,8 @@ describe("Home", () => {
         [...document.querySelectorAll("[data-fb='account-note']")].map((n) => n.textContent),
       ).toEqual([
         "Broker A: ההיסטוריה שלו נספרת מ־01/03/2026, כי לפני כן נדרש לו שער המרה של EUR, ואין שער כזה כלל.",
-        "Broker A: בנוסף, אין כלל שער המרה של USD.",
+        "Broker A: אין כלל שער המרה של USD.",
+        "Broker A: הדוחות החודשיים שלו עד 28/02/2026 לא נספרים: אין כלל שער המרה של GBP.",
       ]);
     });
   });

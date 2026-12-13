@@ -490,9 +490,11 @@ def test_two_currencies_for_one_security(w: World) -> None:
     w.price(a, d(31, 3), "12", "EUR")
     raw = checked(w.session, account)
     assert raw is not None
-    assert [n.code for n in history_notes(with_early(w.market(), raw, "ILS"))] == [
-        "statement_no_rate"
-    ]
+    [note] = history_notes(with_early(w.market(), raw, "ILS"))
+    assert (note.code, note.params["currency"]) == ("statement_no_rate_at_all", "EUR")
+    w.rate("EUR", d(1, 4), "4")  # after the opening's day
+    [note] = history_notes(with_early(w.market(), raw, "ILS"))
+    assert (note.code, note.params["security_id"]) == ("statement_no_rate", a.id)
 
 
 def test_units_that_moved_to_another_account(w: World) -> None:

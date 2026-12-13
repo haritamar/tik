@@ -95,7 +95,7 @@ def test_report_without_cpi_and_the_command(
         main(["report", "--portfolio", "Portfolio", "--end", "30/06/2025", "--currency", "USD"])
         == 1
     )
-    assert "no USD rate" in capsys.readouterr().out
+    assert "there is no USD exchange rate at all" in capsys.readouterr().out
     for day in (date(2025, 1, 1), date(2025, 1, 5), date(2025, 1, 10), date(2025, 2, 3),
                 date(2025, 3, 31), date(2025, 4, 15), JUNE_30):  # fmt: skip
         session.add(FxRate(currency="USD", date=day, source=FxSource.BOI, rate_to_ils=D(4)))
