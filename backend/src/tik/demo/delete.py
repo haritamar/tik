@@ -94,12 +94,22 @@ def note_raw_file(portfolio_id: int, key: str) -> Import:
     )
 
 
-def delete_portfolio(session: Session, settings: Settings, portfolio_id: int) -> None:
+def delete_portfolio(
+    session: Session, settings: Settings, portfolio_id: int, stored: Iterable[str] = ()
+) -> None:
     """Delete a demo or hidden portfolio and commit. First its rows, leaving only a note of each
     raw file; then the files; then the notes and the portfolio. Stopped anywhere, what is left is
-    hidden, holds nothing a rebuild would read, and is finished by the next build."""
-    portfolio = session.get(Portfolio, portfolio_id, populate_existing=True)
+    hidden, holds nothing a rebuild would read, and is finished by the next build.
+
+    `stored`: the raw files the caller may have stored for it, deleted too when no row names them:
+    another build can delete the portfolio with its notes before the file is stored.
+
+    The portfolio's row is locked while its notes are written and while it is deleted, so of two
+    builds deleting one portfolio neither leaves the other a note that points at nothing."""
+    portfolio = session.get(Portfolio, portfolio_id, populate_existing=True, with_for_update=True)
     if portfolio is None:
+        for key in stored:
+            _delete_raw(session, raw_store(settings), portfolio_id, key)
         return
     if not portfolio.is_demo and portfolio.hidden_since is None:
         raise NotADemoError(f"portfolio {portfolio_id} isn't the demo")
@@ -110,6 +120,7 @@ def delete_portfolio(session: Session, settings: Settings, portfolio_id: int) ->
     keys = sorted(
         {key for key in session.scalars(paths) if key}
         | {raw_key(sha) for sha in session.scalars(files)}
+        | set(stored)
     )
     for table in reversed(Base.metadata.sorted_tables):
         theirs = _rows_of(table, portfolio_id)
@@ -125,6 +136,7 @@ def delete_portfolio(session: Session, settings: Settings, portfolio_id: int) ->
     store = raw_store(settings)
     for key in keys:
         _delete_raw(session, store, portfolio_id, key)
+    session.execute(select(Portfolio.id).where(Portfolio.id == portfolio_id).with_for_update())
     session.execute(delete(Import).where(Import.portfolio_id == portfolio_id))
     session.execute(delete(Portfolio).where(Portfolio.id == portfolio_id))
     session.commit()

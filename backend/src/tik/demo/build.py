@@ -36,7 +36,7 @@ from tik.demo import standins
 from tik.demo.catalog import FUND, HOLDINGS, Holding
 from tik.demo.delete import delete_portfolio, note_raw_file
 from tik.demo.generate import generate
-from tik.demo.ledger import Demo, first_month
+from tik.demo.ledger import Demo, DemoFile, first_month
 from tik.importers.base import ReportFile
 from tik.ingest.claims import others_hold
 from tik.ingest.raw_store import sha256_hex
@@ -182,6 +182,11 @@ def _stored_prices(session: Session, holding: Holding) -> PriceTable:
 # --- importing -----------------------------------------------------------------------------------
 
 
+def _file_key(file: DemoFile) -> str:
+    """The key the raw store gives a generated report."""
+    return sha256_hex(file.data) + Path(file.name).suffix.lower()
+
+
 def _import_files(
     session: Session, service: ImportService, demo: Demo, check_lock: Callable[[], None]
 ) -> dict[str, int]:
@@ -191,8 +196,7 @@ def _import_files(
     ids: dict[str, int] = {}
     for file in demo.files:
         check_lock()
-        key = sha256_hex(file.data) + Path(file.name).suffix.lower()
-        note = note_raw_file(service.portfolio_id, key)
+        note = note_raw_file(service.portfolio_id, _file_key(file))
         session.add(note)  # the file is stored before its import is committed, as below
         session.commit()
         imp = service.stage(ReportFile(file.name, file.data))
@@ -394,13 +398,16 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
         except BaseException as error:  # Ctrl-C too: nothing half-built stays
             session.rollback()
             ours = session.get(Portfolio, portfolio_id, populate_existing=True)
+            if ours is not None and ours.is_demo:
+                raise  # it is in place: this is the demo
+            # Every file by name, as the notes went with a portfolio that another build deleted.
+            stored = [*map(_file_key, demo.files), raw_key(sha256_hex(demo.fund_prices))]
+            delete_portfolio(session, settings, portfolio_id, stored)
             if ours is None and isinstance(error, Exception):
                 # Only a build that started once the lock was lost deletes another's portfolio.
                 raise DemoLockLostError from error
-            if ours is not None and not ours.is_demo:  # else it is in place: this is the demo
-                delete_portfolio(session, settings, portfolio_id)
-                if isinstance(error, DBAPIError):
-                    check_lock()  # every connection was closed, the lock's too: say that instead
+            if isinstance(error, DBAPIError):
+                check_lock()  # every connection was closed, the lock's too: say that instead
             raise
         for replaced in old:
             delete_portfolio(session, settings, replaced)
