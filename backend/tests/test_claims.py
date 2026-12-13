@@ -1971,6 +1971,69 @@ def test_a_file_with_both_listings_keeps_them_apart_in_a_rebuild(desk: Desk) -> 
     assert len(desk.held(desk.second)) == 2
 
 
+def trades_of(desk: Desk, portfolio: Portfolio, *rows: tuple[SecurityRef, int]) -> Preview:
+    """A report of buys in these months, from the first one's to the last one's; it replaces the
+    rows of earlier reports in between."""
+    service, imp_id = desk.stage(portfolio, *(r for r, _ in rows), trades=True)
+    key = service.raw.get(desk.session.get_one(Import, imp_id).raw_path)
+    read = desk.reports[key]
+    days = [date(2025, month, 15) for _, month in rows]
+
+    def dated() -> ParseResult:
+        result = read()
+        for t, day in zip(result.transactions, days, strict=True):
+            t.value_date = day
+        result.period_from, result.period_to = min(days), max(days)
+        return result
+
+    desk.reports[key] = dated
+    imp = desk.session.get_one(Import, imp_id)
+    imp.period_from, imp.period_to = min(days), max(days)
+    preview = service.commit(imp_id)
+    desk.session.commit()
+    return preview
+
+
+@pytest.mark.parametrize("others", ["none", "hold it", "and an admin was asked"])
+@pytest.mark.parametrize("stated", [False, True])
+def test_listings_of_overlapping_files_stay_apart(desk: Desk, others: str, stated: bool) -> None:
+    """A later file takes over the euro rows of one with both listings: what that file still
+    names in euros isn't on the security in dollars."""
+    euros = replace(ABROAD, currency="EUR", symbol="FNDE", currency_stated=stated)
+    asked = others == "and an admin was asked"
+    if others != "none":
+        desk.load(desk.first, replace(ABROAD, symbol=None, **(NO_CURRENCY if asked else {})))
+    if asked:  # an admin accepted the dollars, so euros could be a report's that was there
+        desk.load(third(desk), ABROAD)
+        settle(desk, "USD")
+    trades_of(desk, desk.second, (ABROAD, 2), (euros, 6))
+    trades_of(desk, desk.second, (euros, 6), (euros, 9))
+    [dollars, abroad] = desk.session.scalars(select(Security).order_by(Security.id))
+    rebuild(desk.session, desk.settings)
+    trades_of(desk, desk.second, (euros, 10), (euros, 12))
+    rebuild_changes_nothing(desk)
+    assert [s for _, s in where(desk)].count(abroad.id) == 4
+    assert (abroad.currency, dollars.currency) == ("EUR", "USD")
+
+
+def test_a_currency_a_parser_fix_corrects_is_another_listing_in_a_rebuild(desk: Desk) -> None:
+    desk.load(desk.second, ABROAD, trades=True)
+    desk.said[0] = replace(ABROAD, currency="EUR")
+    rebuild(desk.session, desk.settings)
+    [row] = desk.session.scalars(select(Transaction))
+    assert desk.session.get_one(Security, row.security_id).currency == "EUR"
+
+
+def test_a_currency_an_admins_import_gives_leaves_the_waiting_one_where_it_is(desk: Desk) -> None:
+    """An admin's import fills an unknown currency without being asked."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, ABROAD)
+    desk.load(desk.first, BY_ISIN, day=JULY, admin=True)
+    rebuild_changes_nothing(desk)
+    desk.load(desk.second, ABROAD, day=JULY)
+    assert len({s for _, s in where(desk)}) == 1
+
+
 def test_a_rebuild_brings_an_account_split_before_together(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -219,16 +219,40 @@ def imports_on(session: Session, security_id: int, portfolio_id: int) -> list[Im
     )
 
 
-def securities_of(session: Session, import_id: int) -> set[int]:
-    """The securities an import has rows of."""
-    return {
-        security_id
-        for model in (Transaction, HoldingsSnapshot)
-        for security_id in session.scalars(
-            select(model.security_id).where(model.import_id == import_id).distinct()
+def asked_about(session: Session, security_id: int, currency: str) -> bool:
+    """Whether an admin accepted a currency for the security, or was asked about this one."""
+    return (
+        session.scalar(
+            select(SecurityClaim.id)
+            .where(
+                SecurityClaim.security_id == security_id,
+                SecurityClaim.field == ClaimField.CURRENCY,
+                or_(SecurityClaim.status == ClaimStatus.ACCEPTED, SecurityClaim.value == currency),
+            )
+            .limit(1)
         )
-        if security_id is not None
-    }
+        is not None
+    )
+
+
+# A security that an import has rows of, with a transaction's currency (None: a holding).
+RowOn = tuple[int, str | None]
+
+
+def rows_on(session: Session, import_id: int | None = None) -> dict[int, set[RowOn]]:
+    """What each import (or one) has rows of."""
+    found: dict[int, set[RowOn]] = {}
+    trades = select(Transaction.import_id, Transaction.security_id, Transaction.currency)
+    holdings = select(HoldingsSnapshot.import_id, HoldingsSnapshot.security_id)
+    if import_id is not None:
+        trades = trades.where(Transaction.import_id == import_id)
+        holdings = holdings.where(HoldingsSnapshot.import_id == import_id)
+    for imp, security_id, currency in session.execute(trades.distinct()):
+        if security_id is not None:
+            found.setdefault(imp, set()).add((security_id, currency))
+    for imp, security_id in session.execute(holdings.distinct()):
+        found.setdefault(imp, set()).add((security_id, None))
+    return found
 
 
 def forget_import(session: Session, import_id: int) -> None:

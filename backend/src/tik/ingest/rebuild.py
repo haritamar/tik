@@ -58,7 +58,7 @@ from tik.db.models import (
     StagedTransaction,
     Transaction,
 )
-from tik.ingest.claims import holders
+from tik.ingest.claims import holders, rows_on
 from tik.ingest.estimates import match_estimated_dates
 from tik.ingest.queue import mark_all_previews_due
 from tik.ingest.staging import COMMITTED_SEQ, ImportError_, ImportService
@@ -243,19 +243,6 @@ def _capture(session: Session) -> _Answers:
             found.arrivals.append((out_key, other.account_id, derived.imported_at))
         else:
             found.pairs.append((out_key, other_key))
-    return found
-
-
-def _were_on(session: Session) -> dict[int, set[int]]:
-    """The securities each import has rows of: a report that names one by its ISIN stays there,
-    whatever currency was accepted since (#161)."""
-    found: dict[int, set[int]] = {}
-    for model in (Transaction, HoldingsSnapshot):
-        for import_id, security_id in session.execute(
-            select(model.import_id, model.security_id).distinct()
-        ):
-            if security_id is not None:
-                found.setdefault(import_id, set()).add(security_id)
     return found
 
 
@@ -519,7 +506,8 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
     # Who holds what can't be read from the rows while they are replayed: a file read differently
     # now still changes no shared fact of a security another portfolio holds (old#335).
     held_before = holders(session)
-    were_on = _were_on(session)
+    # A report that names a security by its ISIN stays on it, whatever was accepted since (#161).
+    were_on = rows_on(session)
     _delete_imported(session)
     held_ids = _hold_ids(session, floor)
     # Each import sees only what was committed before it, as when it was first imported: the
