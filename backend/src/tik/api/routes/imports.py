@@ -179,10 +179,13 @@ def _price_file(
     try:
         found = maya.preview(session, data, portfolio.id)
     except maya.MayaError as e:
-        code = (
-            FileCode.MAYA_UNKNOWN_FUND if isinstance(e, maya.UnknownFund) else FileCode.MAYA_INVALID
-        )
-        if not isinstance(e, maya.UnknownFund):  # an unknown fund is a question, not a failure
+        if isinstance(e, maya.UnknownFund):
+            code = FileCode.MAYA_UNKNOWN_FUND
+        elif isinstance(e, maya.AssumedCurrency):
+            code = FileCode.MAYA_ASSUMED_CURRENCY
+        else:
+            code = FileCode.MAYA_INVALID
+        if code is FileCode.MAYA_INVALID:  # the others are something to add or correct
             record_error(
                 session, kind=ErrorKind.PRICE_FILE_FAILED, stage="price_file", exc=e,
                 user_id=user.id if user else None, portfolio_id=portfolio.id,

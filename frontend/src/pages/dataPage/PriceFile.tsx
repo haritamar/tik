@@ -1,6 +1,6 @@
 import { Box, Stack, Text } from "@mantine/core";
 import type { TFunction } from "i18next";
-import { useRef } from "react";
+import { type ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiFailure } from "../../api/client";
@@ -14,6 +14,7 @@ import {
   useCommitPriceFile,
   useUpload,
 } from "./dataApi";
+import { AssumedCurrency } from "./FileFailure";
 import { NoteText } from "./Notice";
 import { trackFailureDetail } from "./TrackFile";
 import { ActionButton, errorCode, Note } from "./ui";
@@ -43,10 +44,11 @@ export function failureDetail(r: StagedFile, t: TFunction): string | undefined {
 
 /** Why saving was refused. The save also checks the file's days before the ones the preview
  * covers, so the answer names the day (or the fees) that disagrees. */
-function refusal(error: unknown, t: TFunction): string {
+function refusal(error: unknown, t: TFunction): ReactNode {
   const details = error instanceof ApiFailure ? error.details : {};
   if (errorCode(error) === "price_file_refused") {
     const { reason, count, day, file, stored, source, name } = details;
+    if (reason === "assumed_currency") return <AssumedCurrency details={details} />;
     if (reason === "fee_mismatch") return t("data.prices.invalid.fee_mismatch", { name });
     if (reason === "mismatch" && typeof day === "string" && typeof source === "string") {
       return t("data.prices.mismatch", {

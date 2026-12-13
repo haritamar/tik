@@ -17,9 +17,9 @@ from sqlalchemy.orm import Session
 from tik.cli import main
 from tik.config import Settings, get_settings
 from tik.db.backup import BACKUPS_KEPT, backup_database
-from tik.db.enums import CurrencySource, PriceSource, PriceUnit
+from tik.db.enums import CurrencySource, PriceSource, PriceUnit, SecurityKind
 from tik.db.migrate import migrate
-from tik.db.models import FundFee, Import, Portfolio, Price, PriceFile
+from tik.db.models import FundFee, Import, Portfolio, Price, PriceFile, Security
 from tik.db.session import open_database, sqlite_path
 from tik.importers.base import ReportFile
 from tik.ingest.raw_store import LocalRawStore, sha256_hex
@@ -185,6 +185,7 @@ def test_the_backfills_skip_a_foreign_security_with_the_funds_number(
     maya.commit(session, settings, FILE, pid.id)
     session.execute(delete(FundFee))
     sec.currency = "USD"  # known only now: its number is its broker's own
+    sec.currency_source = CurrencySource.REPORT
     session.flush()
     assert backfill_fund_fees(session, settings) == 0
     session.execute(delete(PriceFile))
@@ -194,6 +195,28 @@ def test_the_backfills_skip_a_foreign_security_with_the_funds_number(
     session.flush()
     assert backfill_price_files(session, settings) == 1
     assert backfill_fund_fees(session, settings) > 0
+
+
+def test_the_backfill_records_the_file_of_a_security_with_an_assumed_currency(
+    session: Session, settings: Settings
+) -> None:
+    sec = fund(session)
+    pid = session.scalars(select(Portfolio)).first()
+    assert pid is not None
+    maya.commit(session, settings, FILE, pid.id)
+    session.execute(delete(PriceFile))
+    session.execute(delete(FundFee))
+    sec.currency = "USD"  # assumed: no source
+    # Another security with the number, and none of the file's days: no reason to doubt.
+    session.add(Security(tase_number="0" + ms.MAYA_FUND, name="Twin", currency="ILS",
+                         price_unit=PriceUnit.AGOROT, kind=SecurityKind.MUTUAL_FUND))  # fmt: skip
+    session.flush()
+    assert price_file_problems(session, settings) != []  # a rebuild would refuse
+    assert backfill_price_files(session, settings) == 1
+    assert [p.security_id for p in session.scalars(select(PriceFile))] == [sec.id]
+    assert price_file_problems(session, settings) == []
+    assert backfill_price_files(session, settings) == 0
+    assert backfill_fund_fees(session, settings) == 0  # no figures are added meanwhile
 
 
 def test_a_refresh_drops_another_funds_maya_rows_and_their_record(

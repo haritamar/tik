@@ -78,6 +78,11 @@ class UnknownFund(MayaError):
     """No security has the file's fund number as its TASE number."""
 
 
+class AssumedCurrency(MayaError):
+    """A security the portfolio holds has the file's fund number, but in a foreign currency that tik
+    only assumed (`assumed_foreign`): it may be the fund, once its currency is corrected."""
+
+
 def maya_url(number: str) -> str:
     return MAYA_URL.format(number=number)
 
@@ -277,17 +282,44 @@ def is_fund(security: Security, number: str) -> bool:
     return (tase_number(security) or "").lstrip("0") == number
 
 
+def assumed_foreign(security: Security, number: str) -> bool:
+    """Whether the security has the number of a file's fund and isn't taken for the fund only
+    because of a foreign currency that neither a report stated nor a person picked: tik assumed it
+    (from a dividend paid in dollars, say), so it may be wrong."""
+    return (
+        security.currency_source is None
+        and tase_number(security) is None
+        and (security.tase_number or "").lstrip("0") == number
+    )
+
+
 def find_security(session: Session, number: str, portfolio_id: int) -> Security:
     """The one security with the file's fund number (`is_fund`) that the portfolio holds or has
     held. Securities are shared between portfolios and each sees only their own: a fund nobody of
-    theirs holds is answered as unknown, whether it exists or not."""
+    theirs holds is answered as unknown, whether it exists or not. One of theirs whose foreign
+    currency tik only assumed is named instead (`AssumedCurrency`): its currency is what to
+    correct."""
     mine = portfolio_security_ids(session, portfolio_id)
-    found = [
+    numbered = [
         s
-        for s in session.scalars(select(Security).where(Security.tase_number.is_not(None)))
-        if s.id in mine and is_fund(s, number)
+        for s in session.scalars(
+            select(Security).where(Security.tase_number.is_not(None)).order_by(Security.id)
+        )
+        if s.id in mine
     ]
+    found = [s for s in numbered if is_fund(s, number)]
     if not found:
+        for s in numbered:
+            if assumed_foreign(s, number):
+                raise AssumedCurrency(
+                    f"{s.name} has number {number}, but tik assumed it is traded in {s.currency}: "
+                    "if it is this fund, change its currency to ILS in its details in the app, "
+                    "then import the file again",
+                    "assumed_currency",
+                    security_id=s.id,
+                    name=s.name,
+                    currency=s.currency or "",
+                )
         raise UnknownFund(
             f"no security with number {number}: import a report that holds it first",
             "unknown_fund",
