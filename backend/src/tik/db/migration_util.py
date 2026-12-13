@@ -53,7 +53,7 @@ postgres_only = _only_on("postgresql")
 DATA_VERSION_EXCLUDED = frozenset({
     "users", "user_secrets", "push_devices", "notifications", "memberships", "invitations",
     "allowed_people", "jobs", "feedback", "error_log", "data_version", "analytics_cache",
-    "alembic_version", "valuation_cache",
+    "alembic_version",
 })  # fmt: skip
 
 DATA_VERSION_TRIGGER = "tik_data_version"
