@@ -70,15 +70,20 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
 
 def codes(services: Services, *phones: Phone) -> list[tuple[str, str]]:  # noqa: F811
     """What each phone was told since the last look."""
+    return [(address, code) for address, code, _ in told(services, *phones)]
+
+
+def told(services: Services, *phones: Phone) -> list[tuple[str, str, int | None]]:  # noqa: F811
+    """The same, with the portfolio a tap opens."""
     by = {p.address: p for p in phones}
     found = []
     for address, body, _ in services.sent:
         message = by[address].read(body)
-        # Nothing but a code and a language: no name, email, amount or portfolio.
-        assert set(message) == {"code", "lang"}
-        found.append((address, message["code"]))
+        # Nothing but a code, a language and maybe a portfolio's id: no name, email or amount.
+        assert set(message) - {"portfolio"} == {"code", "lang"}
+        found.append((address, message["code"], message.get("portfolio")))
     services.sent.clear()
-    return sorted(found)
+    return sorted(found, key=lambda f: f[:2])
 
 
 def morning() -> None:
@@ -112,12 +117,12 @@ def test_an_invitation_and_its_acceptance(b: Browser, services: Services) -> Non
     turn_on(b, mine, as_=MANAGER, kinds=["invitations"])
     pid = b.portfolio("Secret name")
     b.invite(pid, OTHER)
-    assert codes(services, theirs) == [(FCM, "invited")]
+    assert told(services, theirs) == [(FCM, "invited", None)]  # they can't open it yet
     b.invite(pid, OTHER, "view")  # the same invitation
     morning()
     assert services.sent == []
     accept(b, OTHER)
-    assert codes(services, mine) == [(APPLE, "invitation_accepted")]
+    assert told(services, mine) == [(APPLE, "invitation_accepted", pid)]
     morning()
     assert services.sent == []
 
@@ -398,6 +403,57 @@ def test_a_due_report_is_told_to_the_managers_once(
     clock.at(8, day=date(2026, 12, 11))
     morning()
     assert codes(services, manager, second) == expected
+
+
+def test_a_tap_opens_the_portfolio_when_it_is_all_in_one(
+    b: Browser,  # noqa: F811
+    services: Services,  # noqa: F811
+    clock: Clock,
+) -> None:
+    both, one_only = Phone(FCM), Phone(APPLE)
+    turn_on(b, one_only, as_=OTHER, kinds=["report_due"])
+    turn_on(b, both, as_=MANAGER, kinds=["report_due"])
+    one, two = b.portfolio("One"), b.portfolio("Two")
+    always_on(b)
+    join(b, OTHER, one, Role.MANAGE)
+    account(b, one, "1")
+    account(b, one, "2")
+    account(b, two, "3", through=date(2026, 10, 31))
+    clock.at(8, day=LATE)
+    morning()
+    assert told(services, both, one_only) == [(FCM, "report_due", one), (APPLE, "report_due", one)]
+    account(b, one, "4", through=date(2026, 10, 31))
+    clock.at(8, day=date(2026, 12, 11))  # November's, in both
+    morning()
+    assert told(services, both, one_only) == [(FCM, "report_due", None), (APPLE, "report_due", one)]
+
+
+def test_each_device_opens_the_portfolio_of_what_it_is_told(
+    b: Browser,  # noqa: F811
+    services: Services,  # noqa: F811
+    clock: Clock,
+) -> None:
+    old, new = Phone(FCM), Phone(APPLE)
+    turn_on(b, old, new, as_=MANAGER, kinds=["report_due", "invitations"])
+    always_on(b)
+    one, two = b.portfolio("One"), b.portfolio("Two")
+    clock.at(22)
+    b.invite(one, OTHER)
+    accept(b, OTHER)
+    b.enter(MANAGER)
+    clock.at(23)
+    b.invite(two, OTHER)
+    accept(b, OTHER)
+    with db_of(b.client).sessions() as s:  # turned on between the two
+        device = s.scalars(select(PushDevice).where(PushDevice.address == APPLE)).one()
+        device.invitations_since = clock.now - timedelta(minutes=30)
+        s.commit()
+    clock.at(8, day=TOMORROW + timedelta(days=1))
+    morning()
+    assert told(services, old, new) == [
+        (FCM, "invitation_accepted", None),
+        (APPLE, "invitation_accepted", two),
+    ]
 
 
 def test_the_demo_is_never_told_about(

@@ -1,7 +1,8 @@
 // tik's service worker, for notifications only (old#357). It answers no requests and keeps no files,
-// so the app loads and updates as it does without it. A message from the server is a code and the
-// reader's language; the words are here, and equal to `notifications.words` in the locale files
-// (src/push/sw.test.ts checks it). They show on a lock screen: never a name, an email or a number.
+// so the app loads and updates as it does without it. A message from the server is a code, the
+// reader's language and, when it is about one portfolio, its id. The words are here, and equal to
+// `notifications.words` in the locale files (src/push/sw.test.ts checks it). They show on a lock
+// screen: never a name, an email or a number.
 
 const WORDS = {
   he: {
@@ -51,7 +52,7 @@ const windows = () => self.clients.matchAll({ type: "window", includeUncontrolle
 
 // Every message shows a notification, also one this version doesn't know: browsers require it.
 self.addEventListener("push", (event) => {
-  const { code, lang: asked } = read(event.data);
+  const { code, lang: asked, portfolio } = read(event.data);
   const lang = Object.hasOwn(WORDS, asked) ? asked : "he";
   const known = Object.hasOwn(PAGES, code);
   const shown = self.registration.showNotification(WORDS[lang][known ? code : "other"], {
@@ -60,7 +61,7 @@ self.addEventListener("push", (event) => {
     icon: "/icon-192.png",
     tag: known ? code : "other", // a newer one replaces it,
     renotify: true, // and alerts again: it is about something else
-    data: { page: known ? PAGES[code] : "/" },
+    data: known ? { page: PAGES[code], portfolio } : { page: "/" },
   });
   // A page that is open reads its lists again.
   const told = windows().then((open) => {
@@ -69,23 +70,25 @@ self.addEventListener("push", (event) => {
   event.waitUntil(Promise.all([shown, told]));
 });
 
-async function open(page) {
+async function open(page, portfolio) {
   const [tab] = await windows();
   if (tab) {
     try {
       // The page goes there itself (src/push/opened.ts): `navigate` would load it again when it is
       // there already, and lose what is half typed.
-      tab.postMessage({ open: page });
+      tab.postMessage({ open: page, portfolio });
       await tab.focus();
       return;
     } catch {
       // Just closed: a new one then.
     }
   }
-  await self.clients.openWindow(page);
+  // After the #, so it isn't sent to the server; the page takes it out of its address.
+  await self.clients.openWindow(portfolio ? `${page}?portfolio=${portfolio}` : page);
 }
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  event.waitUntil(open(event.notification.data?.page ?? "/"));
+  const { page, portfolio } = event.notification.data ?? {};
+  event.waitUntil(open(page ?? "/", portfolio));
 });

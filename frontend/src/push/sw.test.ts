@@ -107,8 +107,8 @@ describe("the service worker", () => {
 
   describe("a tap", () => {
     const close = vi.fn();
-    const tap = () =>
-      fire("notificationclick", { notification: { close, data: { page: "/#/settings" } } });
+    const tap = (data: unknown = { page: "/#/settings" }) =>
+      fire("notificationclick", { notification: { close, data } });
 
     it("opens the page in a new window when tik isn't open", async () => {
       await tap();
@@ -122,6 +122,24 @@ describe("the service worker", () => {
       expect(open.postMessage).toHaveBeenCalledWith({ open: "/#/settings" });
       expect(open.focus).toHaveBeenCalled();
       expect(openWindow).not.toHaveBeenCalled();
+    });
+
+    it("says which portfolio it is about, also in a new window", async () => {
+      await push({ code: "report_due", lang: "en", portfolio: 7 });
+      const [title, { data }] = shown.mock.lastCall ?? ["", {}];
+      expect(title).toBe(en.notifications.words.report_due); // the text doesn't
+      await tap(data);
+      expect(openWindow).toHaveBeenCalledWith("/#/data?portfolio=7");
+      const open = tab();
+      await tap(data);
+      expect(open.postMessage).toHaveBeenCalledWith({ open: "/#/data", portfolio: 7 });
+      expect(openWindow).toHaveBeenCalledTimes(1);
+    });
+
+    it("names no portfolio when the message doesn't", async () => {
+      await push({ code: "report_due", lang: "en" });
+      await tap(shown.mock.lastCall?.[1].data);
+      expect(openWindow).toHaveBeenCalledWith("/#/data");
     });
 
     it("opens a new one when the open one can't be used", async () => {

@@ -2,8 +2,9 @@
 docs/plan/13-storage-backup-and-hosting-readiness.md, "Notifications on a device"). Who is told
 what, and when, is `tik.notify`.
 
-What is sent is a code and the reader's language, encrypted for the device; its service worker
-(`frontend/public/sw.js`) has the words, and they name nobody.
+What is sent is a code, the reader's language and at most the id of the portfolio it is about,
+encrypted for the device; its service worker (`frontend/public/sw.js`) has the words, and they name
+nobody.
 
 The protocol, with `cryptography` and PyJWT instead of one more dependency: the message is encrypted
 to the device's keys (RFC 8291, one `aes128gcm` record of RFC 8188), and the request is signed
@@ -208,12 +209,14 @@ def remove_devices_of(session: Session, user_id: int) -> None:
 
 @dataclass(frozen=True)
 class Device:
-    """A row of `push_devices` with its user's language, apart from the database session."""
+    """A row of `push_devices` with its user's language, apart from the database session, and the
+    portfolio a tap on the notification opens (None: the one last open there)."""
 
     address: str
     p256dh: str
     auth: str
     locale: Locale
+    portfolio_id: int | None = None
 
 
 def _hkdf(secret: bytes, *, salt: bytes, info: bytes, length: int) -> bytes:
@@ -277,7 +280,10 @@ def _send(
         return None
     service = urlsplit(device.address).netloc
     try:
-        message = json.dumps({"code": code, "lang": device.locale.value}).encode()
+        told: dict[str, str | int] = {"code": code, "lang": device.locale.value}
+        if device.portfolio_id is not None:
+            told["portfolio"] = device.portfolio_id
+        message = json.dumps(told).encode()
         status = post(
             device.address,
             encrypt(message, p256dh=device.p256dh, auth=device.auth),

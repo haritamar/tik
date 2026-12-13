@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 
 import { api, setCurrentPortfolio, unwrap } from "../api/client";
 import { portfolioKey, PORTFOLIOS_KEY } from "../api/keys";
 import type { components } from "../api/schema";
+import { setTapped, useTapped } from "../push/tapped";
 
 export type Portfolio = components["schemas"]["PortfolioOut"];
 
@@ -60,14 +61,41 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
     [portfoliosQuery.data],
   );
   const demo = portfoliosQuery.data?.find((p) => p.is_demo) ?? null;
+  // A tapped notification's comes before the choice, while the user can open it.
+  const tapped = useTapped();
   const current =
-    (chosen === DEMO ? demo : portfolios.find((p) => p.id === chosen)) ?? portfolios[0] ?? null;
+    portfolios.find((p) => p.id === tapped) ??
+    (chosen === DEMO ? demo : portfolios.find((p) => p.id === chosen)) ??
+    portfolios[0] ??
+    null;
   const currentId = current?.id ?? null;
 
   // Set during render (idempotent), so children's first requests already carry it.
   setCurrentPortfolio(currentId);
 
   const { isLoading, isError, refetch } = portfoliosQuery;
+
+  // The list may be from before the notification, so it is read again: only then is the tapped
+  // portfolio the user's choice, or dropped. Choosing another meanwhile wins.
+  useEffect(() => {
+    if (tapped === null) return;
+    let over = false;
+    void refetch().then(({ data }) => {
+      if (over || data === undefined) return; // no list: signed out, or the page offers to retry
+      if (data.some((p) => p.id === tapped && !p.is_demo)) {
+        rememberPortfolio(tapped);
+        setChosen(tapped);
+        queryClient.removeQueries({
+          predicate: ({ queryKey: [scope, id] }) => scope === "portfolio" && id !== tapped,
+        });
+      }
+      setTapped(null);
+    });
+    return () => {
+      over = true;
+    };
+  }, [tapped, refetch, queryClient]);
+
   const value = useMemo<PortfolioState>(
     () => ({
       portfolios,
@@ -78,6 +106,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
         const choice = id === demo?.id ? DEMO : id;
         rememberPortfolio(choice);
         setChosen(choice);
+        setTapped(null);
         if (id === currentId) return;
         setCurrentPortfolio(id);
         // Drop what was cached for the previous portfolio, so nothing of it can show.
