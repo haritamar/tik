@@ -586,6 +586,29 @@ class SecurityClaimSource(Base):
     )
 
 
+class ImportSecurity(Base):
+    """Which security a name in an import's file was matched to (#213): one row per import and
+    distinct name, as the file gives it. Written when the import is saved, moved by a merge
+    (`ingest/stored_matches.py`). No unique constraint: SQL takes two missing values for different,
+    and an import is only written under its portfolio's lock."""
+
+    __tablename__ = "import_securities"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # CASCADE: the previous release (after a rollback) merges securities without knowing this.
+    import_id: Mapped[int] = mapped_column(ForeignKey("imports.id", ondelete="CASCADE"), index=True)
+    security_id: Mapped[int] = mapped_column(
+        ForeignKey("securities.id", ondelete="CASCADE"), index=True
+    )
+    # Text: the file is saved whatever it says here, also what its security doesn't take.
+    key: Mapped[str] = mapped_column(Text)  # a TASE number, else a symbol or an ISIN
+    isin: Mapped[str | None] = mapped_column(Text)
+    symbol: Mapped[str | None] = mapped_column(Text)
+    currency: Mapped[str | None] = mapped_column(Text)
+    price_unit: Mapped[PriceUnit] = mapped_column(str_enum(PriceUnit, "price_unit"))
+    kind: Mapped[SecurityKind | None] = mapped_column(str_enum(SecurityKind, "security_kind"))
+
+
 class _TransactionColumns:
     """Columns shared by committed and staged transactions."""
 

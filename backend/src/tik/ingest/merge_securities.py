@@ -2,16 +2,16 @@
 linked them until now (IBKR's by ISIN, and a TASE number first seen without its ISIN).
 
 Everything pointing at the duplicate moves to the survivor: transactions, staged rows, holdings,
-prices (the survivor's own price wins on a day both have, per source), fund metadata (the
-survivor's figures win; its empty ones are filled from what was entered by hand on the duplicate,
-a fee with its date and link), Funder exposure days (the survivor's own win), fee rows (per
-source: the survivor's own, else the duplicate's, with the log row saying which ticker a Yahoo fee
-came from), Maya price files, classification (the survivor's wins), tags (each portfolio's links
-move), what reports say that an admin decides (`SecurityClaim`) and refresh jobs' lines (the
-survivor's wins where both have the same kind). The survivor
-keeps its own fields and fills what it lacks (symbol, unless it is the ISIN that stood in for one,
-ticker, currency, and where the same currency came from). Securities are shared by portfolios, so
-the move covers every portfolio's rows."""
+what an import's names were matched to, prices (the survivor's own price wins on a day both have,
+per source), fund metadata (the survivor's figures win; its empty ones are filled from what was
+entered by hand on the duplicate, a fee with its date and link), Funder exposure days (the
+survivor's own win), fee rows (per source: the survivor's own, else the duplicate's, with the log
+row saying which ticker a Yahoo fee came from), Maya price files, classification (the survivor's
+wins), tags (each portfolio's links move), what reports say that an admin decides (`SecurityClaim`)
+and refresh jobs' lines (the survivor's wins where both have the same kind). The survivor keeps its
+own fields and fills what it lacks (symbol, unless it is the ISIN that stood in for one, ticker,
+currency, and where the same currency came from). Securities are shared by portfolios, so the move
+covers every portfolio's rows."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from tik.db.models import (
     FundMetadata,
     FundYahooMix,
     HoldingsSnapshot,
+    ImportSecurity,
     Job,
     MarketdataFetch,
     Price,
@@ -305,7 +306,7 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
             "two securities share an ISIN, but an account holds both on the same day: "
             "check the reports"
         )
-    for model in (Transaction, StagedTransaction, HoldingsSnapshot):
+    for model in (Transaction, StagedTransaction, HoldingsSnapshot, ImportSecurity):
         session.execute(update(model).where(model.security_id == old).values(security_id=new))
     kept = {
         (p.date, p.source) for p in session.scalars(select(Price).where(Price.security_id == new))
