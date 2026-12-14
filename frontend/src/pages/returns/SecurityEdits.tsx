@@ -135,6 +135,83 @@ function UndoNoTicker({ securityId }: { securityId: number }) {
   );
 }
 
+/** What to send to keep the ticker as it is: a default stays a default. With a unit that changed,
+ * that is the reset. */
+function sameTicker(security: Security): string | null {
+  return security.ticker_origin === "set" ? security.ticker : null;
+}
+
+/** A ticker's change or reset removes fetched prices for everyone, so it is said and confirmed. */
+function ConfirmTicker({
+  security,
+  question,
+  next,
+  yes,
+  onSaved,
+  onBack,
+}: {
+  security: Security;
+  question: string;
+  next: string | null;
+  yes: string;
+  onSaved: () => void;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation();
+  const { ticker } = useSecurityEdits(security.id);
+  return (
+    <Stack gap={8}>
+      <Note tone="warn" role="alert">
+        {question}
+        {security.ticker !== null &&
+          ` ${t(security.unit_changed ? "security.pricesGo" : "security.pricesGoUnlessSame")}`}
+      </Note>
+      <Box style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <ActionButton
+          primary
+          loading={ticker.isPending}
+          onClick={() => {
+            ticker.mutate(next, { onSuccess: onSaved });
+          }}
+        >
+          {yes}
+        </ActionButton>
+        <ActionButton onClick={onBack}>{t("security.back")}</ActionButton>
+      </Box>
+      {ticker.isError && <ErrorNote error={ticker.error} />}
+    </Stack>
+  );
+}
+
+/** The refresh refuses a ticker whose unit changed until the prices in the old one are dropped. */
+function ResetTicker({ security, onSaved }: { security: Security; onSaved: () => void }) {
+  const { t } = useTranslation();
+  const [confirming, setConfirming] = useState(false);
+  if (confirming)
+    return (
+      <ConfirmTicker
+        security={security}
+        question={t("security.tickerConfirmReset", { from: security.ticker })}
+        next={sameTicker(security)}
+        yes={t("security.confirmReset")}
+        onSaved={onSaved}
+        onBack={() => {
+          setConfirming(false);
+        }}
+      />
+    );
+  return (
+    <ActionButton
+      style={{ alignSelf: "flex-start" }}
+      onClick={() => {
+        setConfirming(true);
+      }}
+    >
+      {t("security.resetTicker")}
+    </ActionButton>
+  );
+}
+
 function TickerForm({
   security,
   onSaved,
@@ -145,12 +222,12 @@ function TickerForm({
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
-  const { ticker } = useSecurityEdits(security.id);
   const [value, setValue] = useState(security.ticker ?? "");
-  // A change removes fetched prices for everyone, so it is said and confirmed first.
   const [confirming, setConfirming] = useState(false);
   const next = value.trim() || null;
   const from = security.ticker;
+  // The server reads a ticker in any case.
+  const unchanged = (next ?? "").toUpperCase() === (from ?? "").toUpperCase();
   const question = !next
     ? t("security.tickerConfirmClear", { from })
     : from
@@ -159,37 +236,23 @@ function TickerForm({
 
   if (confirming)
     return (
-      <Stack gap={8}>
-        <Note tone="warn" role="alert">
-          {question}
-        </Note>
-        <Box style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          <ActionButton
-            primary
-            loading={ticker.isPending}
-            onClick={() => {
-              ticker.mutate(next, { onSuccess: onSaved });
-            }}
-          >
-            {t("security.confirmChange")}
-          </ActionButton>
-          <ActionButton
-            onClick={() => {
-              setConfirming(false);
-            }}
-          >
-            {t("security.back")}
-          </ActionButton>
-        </Box>
-        {ticker.isError && <ErrorNote error={ticker.error} />}
-      </Stack>
+      <ConfirmTicker
+        security={security}
+        question={unchanged ? t("security.tickerConfirmReset", { from }) : question}
+        next={unchanged ? sameTicker(security) : next}
+        yes={t(unchanged ? "security.confirmReset" : "security.confirmChange")}
+        onSaved={onSaved}
+        onBack={() => {
+          setConfirming(false);
+        }}
+      />
     );
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        // The server reads a ticker in any case; an unchanged one has nothing to save.
-        if ((next ?? "").toUpperCase() === (from ?? "").toUpperCase()) onCancel();
+        // An unchanged one has nothing to save, unless it is the reset its changed unit needs.
+        if (unchanged && !(from && security.unit_changed)) onCancel();
         else setConfirming(true);
       }}
     >
@@ -204,7 +267,7 @@ function TickerForm({
           }}
         />
         <Text fz={13} c={token("muted")}>
-          {t("security.tickerNote")}
+          {t(from && security.unit_changed ? "security.tickerNoteReset" : "security.tickerNote")}
         </Text>
         <Box style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <ActionButton primary type="submit">
@@ -455,6 +518,9 @@ export function SecurityEdits({ securityId }: { securityId: number }) {
             </dd>
           </div>
         </dl>
+        {security.unit_changed && security.ticker && (
+          <Note tone="warn">{t("security.unitChanged", { ticker: security.ticker })}</Note>
+        )}
         {security.checked.map((c) => (
           <Note key={`${c.field}-${c.value}`} tone="warn">
             {t(
@@ -531,15 +597,25 @@ export function SecurityEdits({ securityId }: { securityId: number }) {
                 }}
               />
             ) : (
-              <ActionButton
-                style={{ alignSelf: "flex-start" }}
-                onClick={() => {
-                  setEditingTicker(true);
-                  setTickerSaved(false);
-                }}
-              >
-                {t("security.changeTicker")}
-              </ActionButton>
+              <>
+                {security.unit_changed && security.ticker && (
+                  <ResetTicker
+                    security={security}
+                    onSaved={() => {
+                      setTickerSaved(true);
+                    }}
+                  />
+                )}
+                <ActionButton
+                  style={{ alignSelf: "flex-start" }}
+                  onClick={() => {
+                    setEditingTicker(true);
+                    setTickerSaved(false);
+                  }}
+                >
+                  {t("security.changeTicker")}
+                </ActionButton>
+              </>
             )}
             <div role="status">
               {tickerSaved && <Note tone="gain">{t("security.tickerSaved")}</Note>}

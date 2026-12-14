@@ -48,6 +48,7 @@ function fund(over: Partial<Security> = {}): Security {
     ticker: "IS-FF201.TA",
     ticker_origin: "catalog",
     no_ticker: false,
+    unit_changed: false,
     last_price_date: "2026-11-12",
     last_price_sources: ["holdings_report", "yfinance"],
     last_price: "10125",
@@ -232,6 +233,7 @@ describe("the drawer's prices", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Change the ticker from IS-FF201.TA to TLV:IS.FF201X?",
     );
+    expect(screen.getByRole("alert")).toHaveTextContent(s.pricesGoUnlessSame);
     expect(writes).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: s.back }));
     expect(screen.getByRole("textbox", { name: s.tickerLabel })).toHaveValue(" TLV:IS.FF201X ");
@@ -262,9 +264,63 @@ describe("the drawer's prices", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: s.saveTicker }));
     expect(screen.getByRole("alert")).toHaveTextContent("Clear the ticker IS-FF201.TA?");
+    expect(screen.getByRole("alert")).toHaveTextContent(s.pricesGoUnlessSame);
     fireEvent.click(screen.getByRole("button", { name: s.confirmChange }));
     expect(await screen.findByText(s.noTicker)).toBeInTheDocument();
     expect(writes[0]?.body).toEqual({ ticker: null });
+  });
+
+  it.each([
+    ["set", "IS-FF201.TA"],
+    ["catalog", null], // a default stays one
+  ])("reset a ticker (%s) whose unit changed, once confirmed", async (origin, sent) => {
+    securities = [fund({ ticker_origin: origin, unit_changed: true })];
+    renderEdits();
+    fireEvent.click(await screen.findByRole("button", { name: s.resetTicker }));
+    expect(screen.getByText(/IS-FF201.TA now gives this security's prices/)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      `Reset the ticker IS-FF201.TA? ${s.pricesGo}`,
+    );
+    fireEvent.click(screen.getByRole("button", { name: s.back }));
+    expect(writes).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: s.resetTicker }));
+    fireEvent.click(screen.getByRole("button", { name: s.confirmReset }));
+    expect(await screen.findByText(s.tickerSaved)).toBeInTheDocument();
+    expect(writes).toEqual([
+      { method: "PATCH", path: "/api/securities/5", body: { ticker: sent } },
+    ]);
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: s.resetTicker })).toBeNull();
+    });
+  });
+
+  it("reset it by saving the same ticker too, and say prices go with another one", async () => {
+    securities = [fund({ ticker_origin: "set", unit_changed: true })];
+    renderEdits();
+    fireEvent.click(await screen.findByRole("button", { name: s.changeTicker }));
+    expect(screen.getByText(s.tickerNoteReset)).toBeInTheDocument();
+    const type = (value: string) => {
+      fireEvent.change(screen.getByRole("textbox", { name: s.tickerLabel }), { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: s.saveTicker }));
+    };
+    type("");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      `Clear the ticker IS-FF201.TA? ${s.pricesGo}`,
+    );
+    fireEvent.click(screen.getByRole("button", { name: s.back }));
+    type("is-ff201.ta");
+    expect(screen.getByRole("alert")).toHaveTextContent("Reset the ticker IS-FF201.TA?");
+    fireEvent.click(screen.getByRole("button", { name: s.confirmReset }));
+    expect(await screen.findByText(s.tickerSaved)).toBeInTheDocument();
+    expect(writes[0]?.body).toEqual({ ticker: "IS-FF201.TA" });
+  });
+
+  it("tell a viewer about a changed unit, with nothing to press", async () => {
+    role = "view";
+    securities = [fund({ unit_changed: true })];
+    renderEdits();
+    expect(await screen.findByText(/now gives this security's prices/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: s.resetTicker })).toBeNull();
   });
 
   it("ask before setting a first ticker, and say when tik can't use it", async () => {

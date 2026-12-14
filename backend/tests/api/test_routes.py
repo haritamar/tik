@@ -9,6 +9,7 @@ from decimal import Decimal as D
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.api.main import create_app
@@ -179,6 +180,7 @@ def test_securities(
         "symbol": None, "kind": "etf", "currency": "ILS", "currency_source": None,
         "price_unit": "major",
         "ticker": "FUNDER", "ticker_origin": "default", "no_ticker": False,
+        "unit_changed": False,
         "last_price_date": "2025-01-31", "last_price_sources": ["manual"],
         "last_price": "101.5", "last_price_unit": "major", "last_price_currency": "ILS",
         "abroad_prices": None, "checked": [], "overruled_currencies": [],
@@ -461,6 +463,38 @@ def test_the_currency_can_be_picked_and_corrected_until_a_report_states_it(
     session.commit()
     error(client.patch(f"/api/securities/{other.id}", json={"currency": "USD"}), 404,
           "security_not_found")  # fmt: skip
+
+
+def test_a_ticker_whose_unit_changed_is_reset(
+    client: TestClient, book: tuple[Book, Session]
+) -> None:
+    """Sending what is set (nothing, here: FUNDER is its default) drops the fetched prices only."""
+    _, session = book
+    [listed] = client.get("/api/securities").json()
+    url = f"/api/securities/{listed['id']}"
+    session.add(Price(security_id=listed["id"], date=date(2025, 1, 2), source=PriceSource.FUNDER,
+                      close=D(100), currency="ILS", unit=PriceUnit.AGOROT))  # fmt: skip
+    session.commit()
+
+    def fetched() -> int:
+        session.expire_all()
+        return len(session.scalars(select(Price).where(Price.source == PriceSource.FUNDER)).all())
+
+    assert client.patch(url, json={"ticker": None}).json()["unit_changed"] is False
+    assert fetched() == 1
+    security = session.get_one(Security, listed["id"])
+    # Another ticker's closes, from before the default changed: nothing to reset in this one.
+    security.unit_changed, security.priced_ticker = True, "OLD.TA"
+    session.commit()
+    assert client.get("/api/securities").json()[0]["unit_changed"] is False
+    assert client.patch(url, json={"ticker": None}).json()["unit_changed"] is False
+    assert fetched() == 1
+    security.priced_ticker = "FUNDER"
+    session.commit()
+    assert client.get("/api/securities").json()[0]["unit_changed"] is True
+    reset = client.patch(url, json={"ticker": None}).json()
+    assert (reset["unit_changed"], reset["ticker_origin"]) == (False, "default")
+    assert fetched() == 0 and reset["last_price_sources"] == ["manual"]
 
 
 def test_funder_needs_a_security_number(client: TestClient, book: tuple[Book, Session]) -> None:

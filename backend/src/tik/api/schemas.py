@@ -408,6 +408,12 @@ class SecurityOut(Out):
         description="the user said it has no Yahoo ticker, which settles Data's ticker question; "
         "cleared when a ticker is set",
     )
+    unit_changed: bool = Field(
+        False,
+        description="its ticker now gives prices in another unit than the stored ones, so new ones "
+        "are refused until the ticker is reset: send the same ticker (null when `ticker_origin` "
+        'isn\'t "set"), which drops the fetched prices',
+    )
     last_price_date: date | None = Field(
         description="the latest day with a stored price (reports' and trades' prices aside)"
     )

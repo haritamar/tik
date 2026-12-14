@@ -812,9 +812,10 @@ export interface paths {
      * @description Set or clear the ticker, set the currency of a security whose currency is unknown or
      *     was picked by hand (one a report states answers `currency_known`), and answer (or undo) that
      *     it has no Yahoo ticker (old#565; a ticker set clears that answer).
-     *     Prices fetched with the old ticker are dropped (they stay when the symbol in use is still the
-     *     same one); the next market data refresh fetches the new one's. Securities are shared: this
-     *     applies to every portfolio holding it.
+     *     Prices fetched with the old ticker are dropped. They stay when the symbol in use is still the
+     *     same one, unless its unit changed (`unit_changed`): then sending it again is the reset. The
+     *     next market data refresh fetches the new prices. Securities are shared: this applies to every
+     *     portfolio holding it.
      */
     patch: operations["updateSecurity"];
     trace?: never;
@@ -5198,6 +5199,12 @@ export interface components {
        * @default false
        */
       no_ticker: boolean;
+      /**
+       * Unit Changed
+       * @description its ticker now gives prices in another unit than the stored ones, so new ones are refused until the ticker is reset: send the same ticker (null when `ticker_origin` isn't "set"), which drops the fetched prices
+       * @default false
+       */
+      unit_changed: boolean;
       /**
        * Last Price Date
        * @description the latest day with a stored price (reports' and trades' prices aside)
