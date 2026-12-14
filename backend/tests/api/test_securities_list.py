@@ -276,6 +276,7 @@ def _old_list(session: Session, portfolio_id: int, ids: list[int]) -> list[dict[
             else security.currency_source.value,
             "price_unit": security.price_unit.value, "ticker": ticker, "ticker_origin": origin,
             "no_ticker": security.no_ticker,
+            "unit_changed": False,  # no refresh ran
             "last_price_date": last.day.isoformat() if last else None,
             "last_price_sources": [s.value for s in last.sources] if last else [],
             "last_price": str(last.price.close) if last else None,
