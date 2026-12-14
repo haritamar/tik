@@ -3636,6 +3636,96 @@ def test_undoing_a_second_currency_returns_to_the_first_answer(desk: Desk) -> No
     assert desk.number().currency == "ILS"
 
 
+def kind_claim(desk: Desk) -> SecurityClaim:
+    found = claims.find(desk.session, desk.number().id, ClaimField.KIND, "bond")
+    assert found is not None
+    return found
+
+
+def test_a_kind_isnt_asked_once_another_currency_is_accepted(desk: Desk) -> None:
+    """The only report that says bond states the currency that was replaced (#257): its row may be
+    about another security with that number."""
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BOND, account="1")
+    assert desk.open() == [(ClaimField.KIND, "bond")]  # the currency agrees: no question
+    desk.load(desk.second, IN_DOLLARS, account="2")
+    dollars = settle(desk, "USD")
+    assert desk.open() == [] and desk.number().kind is SecurityKind.ETF
+    # As for any report in a currency that an admin decided against.
+    assert claims.overruled_currencies(desk.session, desk.second.id) == {desk.number().id: ["ILS"]}
+    rebuild_changes_nothing(desk)
+    both = {(ClaimField.KIND, "bond"), (ClaimField.CURRENCY, "USD")}
+    claims.undo(desk.session, dollars)
+    desk.session.commit()
+    assert desk.number().currency == "ILS" and set(desk.open()) == both
+    settle(desk, "USD")  # accepted again, with no rebuild in between
+    assert desk.open() == []
+    claims.undo(desk.session, dollars)
+    desk.session.commit()
+    rebuild_changes_nothing(desk)
+    assert set(desk.open()) == both
+    settle(desk, "USD")
+    assert desk.open() == []
+
+
+def test_a_kind_taken_back_isnt_asked_in_a_replaced_currency(desk: Desk) -> None:
+    """The report was read while tik had the kind it says, and the currency (#257)."""
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BOND)
+    kind = desk.answer()
+    desk.load(desk.second, BOND, day=JULY)  # a holdings report of its own
+    desk.load(third(desk), IN_DOLLARS)
+    settle(desk, "USD")
+    claims.undo(desk.session, kind)
+    desk.session.commit()
+    assert desk.number().kind is SecurityKind.ETF and desk.open() == []
+    rebuild_changes_nothing(desk)
+
+
+def test_a_rebuild_remembers_the_currency_of_a_kind_asked_before_it_was_kept(desk: Desk) -> None:
+    """An import from before #257 recorded the kind alone."""
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BOND)
+    shekels = claims.find(desk.session, desk.number().id, ClaimField.CURRENCY, "ILS")
+    desk.session.delete(shekels)
+    desk.session.commit()
+    rebuild_changes_nothing(desk)
+    desk.load(third(desk), IN_DOLLARS)
+    settle(desk, "USD")
+    assert desk.open() == [] and kind_claim(desk).status is ClaimStatus.PENDING
+
+
+@pytest.mark.parametrize("bond", [False, True])
+def test_a_merge_keeps_the_currency_accepted_for_the_duplicate(desk: Desk, bond: bool) -> None:
+    """Also where a bond's import recorded that currency for the one that stays (#257)."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, BY_ISIN)
+    shekels = settle(desk, "ILS")
+    desk.load(third(desk), BY_NUMBER)
+    desk.load(desk.second, replace(BOND if bond else BY_NUMBER, isin=ISIN), account="2")
+    [isin] = [c for c in claims.open_claims(desk.session) if c.field is ClaimField.ISIN]
+    other = claims.merges_with(desk.session, desk.number(), isin)
+    assert other is not None
+    claims.accept(desk.session, isin.id, None, other.id)
+    desk.session.commit()
+    [answer] = claims.answered(desk.session)
+    assert (answer.field, answer.value) == (ClaimField.CURRENCY, "ILS")
+    assert answer.security_id == desk.number().id and (answer.id == shekels) is not bond
+    assert answer.replaced_value is None and answer.newest_security is not None
+    assert desk.open() == ([(ClaimField.KIND, "bond")] if bond else [])
+    rebuild_changes_nothing(desk)
+
+
+def test_a_report_that_assumes_a_bonds_currency_says_nothing_against_another(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(BOND, currency_stated=False))
+    assert claims.find(desk.session, desk.number().id, ClaimField.CURRENCY, "ILS") is None
+    desk.load(third(desk), IN_DOLLARS)
+    settle(desk, "USD")
+    assert desk.open() == [(ClaimField.KIND, "bond")]
+    rebuild_changes_nothing(desk)
+
+
 def rebuilt(desk: Desk, says: SecurityRef) -> None:
     rebuild(desk.session, desk.settings)
 

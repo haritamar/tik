@@ -225,6 +225,11 @@ def says(session: Session, claim: SecurityClaim, import_id: int) -> bool:
     return session.get(SecurityClaimSource, (claim.id, import_id)) is not None
 
 
+def _has_sources(session: Session, claim: SecurityClaim) -> bool:
+    said = select(SecurityClaimSource.import_id).where(SecurityClaimSource.claim_id == claim.id)
+    return session.scalar(said.limit(1)) is not None
+
+
 def imports_on(session: Session, security_id: int, portfolio_id: int) -> list[Import]:
     """The portfolio's imports that have rows of the security, the newest first."""
     rows = (
@@ -650,10 +655,13 @@ def undo(session: Session, claim_id: int) -> None:
             security.currency = claim.replaced_value
             security.currency_source = claim.replaced_source
             security.price_unit = claim.replaced_unit or security.price_unit
-            if claim.replaced_value is not None:  # stored again: nothing to remember about it
+            if claim.replaced_value is not None:  # stored again: nobody is asked about it
                 old = find(session, security.id, ClaimField.CURRENCY, claim.replaced_value)
                 if old is not None and old.status is not ClaimStatus.ACCEPTED:
-                    session.delete(old)
+                    if _has_sources(session, old):  # (the imports that state it still do)
+                        old.status, old.answered_at = ClaimStatus.PENDING, None
+                    else:
+                        session.delete(old)
             for kind in settled_with(session, claim):
                 _take_kind_back(security, kind)
         claim.replaced_value = claim.replaced_source = claim.replaced_unit = None

@@ -26,7 +26,15 @@ from typing import Literal, NamedTuple
 import pytest
 from sqlalchemy import delete, select
 
-from tik.db.enums import ClaimStatus, Institution, PriceUnit, ReportKind, TransactionType
+from tik.db.enums import (
+    ClaimField,
+    ClaimStatus,
+    Institution,
+    PriceUnit,
+    ReportKind,
+    SecurityKind,
+    TransactionType,
+)
 from tik.db.models import (
     HoldingsSnapshot,
     Import,
@@ -50,6 +58,7 @@ from tik.ingest.rebuild import RebuildFailed, rebuild
 from tik.ingest.staging import AlreadyImportedError, ImportError_, ReplacedError
 from tik.ingest.stored_matches import Name as StoredName
 from tik.ingest.stored_matches import name_of
+from tik.marketdata.kinds import DERIVED_KINDS
 
 from .test_claims import BY_ISIN, BY_NUMBER, ISIN, Desk, desk
 
@@ -69,6 +78,8 @@ RULES = {
     6: "two rows of one holdings report are never one security",
     7: "the preview says that a file can't be saved",
     8: "one portfolio never changes what another sees without an admin",
+    # (not a rule of the matching: the plan's "Kind")
+    9: "a waiting kind is a question where a row that says it doesn't state another currency",
 }
 
 # Sequences that break a rule today: which rules, and the issue that fixes it. One that breaks other
@@ -99,6 +110,7 @@ class Name(Printed):
     symbol: str | None = None
     isin: bool = False
     dividend: bool = False  # its transaction is a dividend, which only assumes the currency
+    bond: bool = False  # its holdings row is under the bonds
 
 
 @dataclass(frozen=True, repr=False)
@@ -181,9 +193,9 @@ def _name(r: random.Random, source: Source, what: What) -> Name:
         return Name(currency, r.choice([symbol, symbol, symbol, None]), True, dividend)
     if what == "holdings" and r.random() < 0.3:  # a holdings report that doesn't say the currency
         return Name(None)
-    return Name(
-        currency, r.choice([symbol, None]), what == "holdings" and r.random() < 0.5, dividend
-    )
+    isin = what == "holdings" and r.random() < 0.5
+    bond = what == "holdings" and r.random() < 0.3  # (only a bank's holdings say a kind)
+    return Name(currency, r.choice([symbol, None]), isin, dividend, bond)
 
 
 def ref(source: Source, name: Name) -> SecurityRef:
@@ -191,7 +203,7 @@ def ref(source: Source, name: Name) -> SecurityRef:
         unit = PriceUnit.AGOROT if name.currency == "ILS" else PriceUnit.MAJOR
         return replace(BY_NUMBER, isin=ISIN if name.isin else None, symbol=name.symbol,
                        currency=name.currency, currency_stated=name.currency is not None,
-                       price_unit=unit)  # fmt: skip
+                       price_unit=unit, kind=SecurityKind.BOND if name.bond else None)  # fmt: skip
     if source == "broker":
         return replace(BY_ISIN, symbol=name.symbol, currency=name.currency)
     return replace(BY_ISIN, key=name.symbol or "", isin=None, currency=name.currency,
@@ -321,6 +333,7 @@ class Run:
         after = self.state()
         self.check_moves(before, after)
         self.check_matches()
+        self.check_kinds(after)
         new = [f"rule {n}" for n in self.broken if n not in broken]
         self.log.append(f"{step!r},  # {said}" + (f" (breaks {', '.join(new)})" if new else ""))
 
@@ -478,6 +491,7 @@ class Run:
                 for file in self.files:
                     file.fixed = False  # read again: what is stored is what it says now
             self.check_matches()
+            self.check_kinds(after)
             self.check_filled()
             if not changed:
                 if before != after:
@@ -498,6 +512,39 @@ class Run:
                 continue
             if on.security in after.facts:  # (a merge removes it)
                 self.break_rule(4, f"{key}: security {on.security} -> {now.security}")
+
+    def check_kinds(self, state: State) -> None:
+        """By what was said when the files were saved, of the imports that still have rows."""
+        said: dict[tuple[int, int], set[StoredName]] = {}
+        live = set(state.rows.values())
+        for import_id, name, security_id in self.matches():
+            if On(import_id, security_id) in live:
+                said.setdefault((import_id, security_id), set()).add(name)
+        may, must = set(), set()  # be asked about: the imports' bonds, and those with only bonds
+        for (import_id, security_id), names in said.items():
+            stored = self.session.get_one(Security, security_id).currency
+            fits = {n.kind is SecurityKind.BOND and n.currency in (stored, None) for n in names}
+            if True in fits:
+                may.add(security_id)
+            if fits == {True}:
+                must.add((import_id, security_id))
+        asked = {i for i, what, _ in state.questions if what == "kind"}
+        if wrong := asked - may:
+            self.break_rule(9, f"asked about securities {sorted(wrong)}")
+        for claim in self.session.scalars(
+            select(SecurityClaim).where(
+                SecurityClaim.field == ClaimField.KIND, SecurityClaim.status == ClaimStatus.PENDING
+            )
+        ):
+            kind = self.session.get_one(Security, claim.security_id).kind
+            if kind in DERIVED_KINDS and claim.security_id not in asked:
+                for import_id, security_id in must:
+                    if security_id == claim.security_id and claims.says(
+                        self.session, claim, import_id
+                    ):
+                        self.break_rule(
+                            9, f"import {import_id}: security {security_id} isn't asked"
+                        )
 
     def matches(self) -> Matches:
         rows = self.session.scalars(select(ImportSecurity)).all()

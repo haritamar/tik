@@ -495,7 +495,7 @@ class ImportService:
         self._held: dict[int, bool] = {}  # whether others hold a security, per preview
         self._backed: dict[int, bool] = {}  # whether a report states its currency, per preview
         # What `_record_agreed` has looked at in this import: a file repeats it on every row.
-        self._agreed: set[tuple[int, int, frozenset[tuple[ClaimField, str]]]] = set()
+        self._agreed: set[tuple[object, ...]] = set()
         self._said: dict[int, list[SecurityRef] | None] = {}  # what live files say, per preview
         # TASE numbers the file states in several currencies -> the one it settles, per preview
         self._settles: dict[str, str] = {}
@@ -1708,10 +1708,12 @@ class ImportService:
 
     def _record_agreed(self, security: Security, ref: SecurityRef, import_id: int) -> None:
         """What the report says and tik has by now, where it was a question once: the import says
-        it as much as one that waits, so taking the answer back asks again (#167)."""
-        said = self._said_by(ref).items()
-        agreed = {f: v for f, v in said if v == claims.stored_value(security, f)}
-        key = (import_id, security.id, frozenset(agreed.items()))
+        it as much as one that waits, so taking the answer back asks again (#167). A currency
+        stated with a kind that was a question is kept even where it never was one itself: once
+        another currency is accepted, the kind isn't a question (#257)."""
+        said = self._said_by(ref)
+        agreed = {f: v for f, v in said.items() if v == claims.stored_value(security, f)}
+        key = (import_id, security.id, frozenset(said.items()), frozenset(agreed.items()))
         if key in self._agreed:
             return
         self._agreed.add(key)
@@ -1719,6 +1721,14 @@ class ImportService:
             claims.record(
                 self.session, security.id, claim.field, claim.value, import_id, ref.price_unit
             )
+        kind, currency = said.get(ClaimField.KIND), said.get(ClaimField.CURRENCY)
+        if kind and currency and security.price_unit is not PriceUnit.CRYPTO:
+            asked = claims.find(self.session, security.id, ClaimField.KIND, kind)
+            if asked is not None and claims.says(self.session, asked, import_id):
+                claims.record(
+                    self.session, security.id, ClaimField.CURRENCY, currency, import_id,
+                    ref.price_unit,
+                )  # fmt: skip
 
     @staticmethod
     def _said_by(ref: SecurityRef) -> dict[ClaimField, str]:
