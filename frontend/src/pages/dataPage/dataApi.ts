@@ -169,6 +169,7 @@ export function useAnswerSecurity(question: Schemas["SecurityQuestionOut"]) {
             stored: question.stored,
             merges_with: question.merge?.security_id ?? null,
             settles_kind: question.settles_kind,
+            merges_as: question.merge?.merges_as ?? null,
           },
         }),
       );

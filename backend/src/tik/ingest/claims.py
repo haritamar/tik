@@ -459,6 +459,12 @@ def checked_note(name: str, security_id: int | None, field: ClaimField, value: s
     )
 
 
+def merged_kind(security: Security, other: Security | None) -> SecurityKind | None:
+    """The kind that merging `other` into `security` gives what is known as `other` today: the
+    one that stays, when the two differ (None: they don't, or nothing merges)."""
+    return security.kind if other is not None and other.kind != security.kind else None
+
+
 @dataclass(frozen=True)
 class Moves:
     """What merging moves, in every portfolio."""
@@ -519,12 +525,14 @@ def accept(
     stored: str | None,
     other_id: int | None,
     kind: str | None = None,
+    merges_as: str | None = None,
 ) -> None:
     """Change the shared fact for every holder (MergeConflictError: an account holds both
-    securities on the same day). `kind`: what the admin was told that a currency settles too."""
+    securities on the same day). `kind`: what the admin was told that a currency settles too;
+    `merges_as`: the kind they were told that two securities of different kinds have as one."""
     claim, security, other = _answerable(session, claim_id, stored, other_id)
     also = settles_kind(session, claim)
-    if (also.value if also else None) != kind:
+    if (also.value if also else None) != kind or merged_kind(security, other) != merges_as:
         raise ClaimChangedError
     if claim.field is ClaimField.KIND:
         _accept_kind(security, claim)

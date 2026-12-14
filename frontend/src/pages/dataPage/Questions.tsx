@@ -1352,6 +1352,15 @@ function SecurityFactCard({ item, answer, onAnswer }: CardProps<"security">) {
             })}
           </Text>
         )}
+        {merge && merge.merges_as !== null && (
+          <Text fz={14} fw={600} c={token("warn")}>
+            {t("data.sharedSecurity.mergesAs", {
+              ...values,
+              kind: isolate(factValue("kind", merge.merges_as)),
+              otherKind: isolate(factValue("kind", merge.kind)),
+            })}
+          </Text>
+        )}
         {question.settles_kind !== null && (
           <Text fz={14}>
             {t("data.sharedSecurity.alsoKind", {

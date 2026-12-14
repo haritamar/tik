@@ -146,9 +146,12 @@ class Desk:
         claim = self.claim()
         security = self.session.get_one(Security, claim.security_id)
         other = claims.merges_with(self.session, security, claim)
-        done = claims.accept if accept else claims.keep
-        done(self.session, claim.id, claims.stored_value(security, claim.field),
-             other.id if other else None)  # fmt: skip
+        shown = (self.session, claim.id, claims.stored_value(security, claim.field),
+                 other.id if other else None)  # fmt: skip
+        if accept:
+            claims.accept(*shown, merges_as=claims.merged_kind(security, other))
+        else:
+            claims.keep(*shown)
         self.session.commit()
         return claim.id
 
@@ -941,6 +944,26 @@ def test_two_stored_securities_merge_only_when_accepted(desk: Desk) -> None:
 
 
 REPORT, MANUAL = CurrencySource.REPORT, CurrencySource.MANUAL
+
+
+def test_a_merge_gives_the_kind_it_said_whichever_is_the_bond(desk: Desk) -> None:
+    """The one that stays decides, also when the one that goes is the bond; and an answer that was
+    told another kind is refused."""
+    desk.load(desk.first, replace(BY_ISIN, kind=SecurityKind.BOND))
+    desk.load(desk.second, BOTH)
+    claim, numbered = desk.claim(), desk.number()
+    other = claims.merges_with(desk.session, numbered, claim)
+    assert other is not None and other.kind is SecurityKind.BOND
+    numbered.kind = SecurityKind.ETF
+    desk.session.commit()
+    assert claims.merged_kind(numbered, other) is SecurityKind.ETF
+    for told in (None, "bond", "mutual_fund"):
+        with pytest.raises(claims.ClaimChangedError):
+            claims.accept(desk.session, claim.id, None, other.id, merges_as=told)
+    claims.accept(desk.session, claim.id, None, other.id, merges_as="etf")
+    desk.session.commit()
+    [left] = desk.session.scalars(select(Security))
+    assert (left.id, left.isin, left.kind) == (numbered.id, ISIN, SecurityKind.ETF)
 
 
 @pytest.mark.parametrize(
