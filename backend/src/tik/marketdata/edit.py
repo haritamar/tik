@@ -8,18 +8,17 @@ from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, and_, delete, func, not_, or_, select
+from sqlalchemy import ColumnElement, and_, delete, func, not_, select
 from sqlalchemy.orm import Session
 
-from tik.db.enums import FetchStatus, PriceSource, PriceUnit, SecurityKind, SplitSource
-from tik.db.models import MarketdataFetch, Price, Security, SecuritySplit
+from tik.db.enums import PriceSource, PriceUnit, SecurityKind, SplitSource
+from tik.db.models import Price, Security, SecuritySplit
 from tik.marketdata.catalog import catalog
 from tik.marketdata.funder import FUNDER
 from tik.marketdata.kinds import reclassify
 from tik.marketdata.prices import (
     ADJUSTED_SOURCES,
     PRIORITY,
-    UNIT_CHANGED,
     PriceError,
     in_major,
     ticker_for,
@@ -67,8 +66,9 @@ def ticker_origins(
 def set_ticker(session: Session, security: Security, given: str | None) -> str | None:
     """Set (or clear, with None or blank) the ticker; a Google Finance form is converted. Prices
     fetched with the old ticker are dropped, since they belong to another symbol; when the symbol
-    in use is still the same one they stay (`replace_ticker`). Raises PriceError for a ticker that
-    can't be used. Doesn't commit."""
+    in use is still the same one they stay (`replace_ticker`). When the ticker's unit changed
+    (`Security.unit_changed`), giving what is already set (None when nothing is) is the reset: the
+    prices go. Raises PriceError for a ticker that can't be used. Doesn't commit."""
     given = (given or "").strip()
     ticker = yahoo_ticker(given) if given else None
     if ticker == FUNDER and tase_number(security) is None:
@@ -76,39 +76,9 @@ def set_ticker(session: Session, security: Security, given: str | None) -> str |
     if ticker is not None:
         security.no_ticker = False  # a ticker answers the question the "no ticker" answer settled
     # The same ticker again changes nothing, but for the reset the refresh asks for.
-    if ticker != security.ticker or (
-        ticker is not None and unit_changed(session, security, ticker)
-    ):
+    if ticker != security.ticker or security.unit_changed:
         replace_ticker(session, security, lambda: setattr(security, "ticker", ticker))
     return ticker
-
-
-def unit_changed(session: Session, security: Security, ticker: str) -> bool:
-    """Whether Yahoo's unit for the ticker changed since the security's prices were stored: the
-    refresh refuses its prices until those are dropped (a reset). Read from the fetch log: such a
-    failure with no success after it; other failures (a network error) say nothing. The log is by
-    ticker, so the security's own prices must be in another unit than the one it names."""
-    last = session.scalar(
-        select(MarketdataFetch)
-        .where(
-            MarketdataFetch.source == PriceSource.YFINANCE.value,
-            MarketdataFetch.key == ticker,
-            or_(
-                MarketdataFetch.status != FetchStatus.ERROR,
-                MarketdataFetch.error.contains(UNIT_CHANGED),
-            ),
-        )
-        .order_by(MarketdataFetch.id.desc())
-        .limit(1)
-    )
-    if last is None or last.status is not FetchStatus.ERROR:
-        return False
-    units = session.scalars(
-        select(Price.unit)
-        .where(Price.security_id == security.id, Price.source == PriceSource.YFINANCE)
-        .distinct()
-    )
-    return any(f"{UNIT_CHANGED} {unit};" not in (last.error or "") for unit in units)
 
 
 # What a security's ticker brings: its own closes, and the ones fitted to them.
@@ -135,6 +105,7 @@ def forget_prices(session: Session, security: Security) -> None:
         )
     )
     security.priced_ticker = None
+    security.unit_changed = False
     session.flush()
 
 
@@ -152,10 +123,11 @@ def replace_ticker(
     ticker_before = security.priced_ticker or default_ticker(session, security)
     fee_before = fee_ticker(session, security)
     mix_before = foreign_etf_ticker(session, security)
-    reset = ticker_before is not None and unit_changed(session, security, ticker_before)
     change()
     session.flush()
-    if not keep_prices and (reset or default_ticker(session, security) != ticker_before):
+    if not keep_prices and (
+        security.unit_changed or default_ticker(session, security) != ticker_before
+    ):
         forget_prices(session, security)
     if fee_ticker(session, security) != fee_before:
         forget_yahoo_fees(session, security.id)  # another symbol: not this fund's ratio

@@ -13,8 +13,9 @@ from sqlalchemy.orm import Session
 from tik.cli import main
 from tik.config import Settings
 from tik.db.enums import PriceSource, PriceUnit, SecurityKind, SplitSource
-from tik.db.models import Price, Security, SecuritySplit
+from tik.db.models import HoldingsSnapshot, Price, Security, SecuritySplit
 from tik.db.session import open_database
+from tik.ingest.merge_securities import merge_security
 from tik.marketdata import catalog, edit, prices
 from tik.marketdata.edit import (
     PriceDateError,
@@ -309,18 +310,94 @@ def test_a_bonds_closes_stay_after_another_failure(session: Session) -> None:
     assert stored(session) == OLD_DAYS
 
 
-def test_a_unit_change_resets_only_the_prices_in_the_old_unit(session: Session) -> None:
-    """The fetch log is by ticker: another security of the same ticker failed after this one was
-    reset and fetched again, so this one's prices are fine."""
+def units_of(session: Session, sec: Security) -> list[PriceUnit]:
+    return list(session.scalars(select(Price.unit).where(Price.security_id == sec.id).distinct()))
+
+
+IN_SHEKELS = LatestDay({MARCH_7: D(100)}, "ILS")
+
+
+def test_two_securities_of_one_ticker_are_each_reset(session: Session) -> None:
+    """The one reset first is fetched again, which says nothing about the other's prices."""
     one = priced(session, "2000001", SecurityKind.BOND, ticker="X.TA")
     other = priced(session, "2000002", SecurityKind.BOND, ticker="X.TA")
-    in_shekels = LatestDay({MARCH_7: D(100)}, "ILS")
-    refreshed(session, in_shekels)
-    set_ticker(session, one, "X.TA")
-    refreshed(session, in_shekels)  # `one` is stored in shekels, then `other` fails
-    units = select(Price.unit).distinct()
-    assert list(session.scalars(units.where(Price.security_id == one.id))) == [PriceUnit.MAJOR]
-    set_ticker(session, one, "X.TA")
-    assert list(session.scalars(units.where(Price.security_id == one.id))) == [PriceUnit.MAJOR]
+    refreshed(session, IN_SHEKELS)
+    assert one.unit_changed and other.unit_changed
     set_ticker(session, other, "X.TA")
-    assert list(session.scalars(units.where(Price.security_id == other.id))) == []
+    assert not other.unit_changed and units_of(session, other) == []
+    refreshed(session, IN_SHEKELS)  # `one` fails again, then `other` is stored in shekels
+    assert one.unit_changed and not other.unit_changed
+    set_ticker(session, other, "X.TA")  # its prices are fine: they stay
+    assert units_of(session, other) == [PriceUnit.MAJOR]
+    set_ticker(session, one, "X.TA")  # though the ticker's latest fetch succeeded
+    assert units_of(session, one) == []
+    assert not refreshed(session, IN_SHEKELS).failed
+    assert units_of(session, one) == [PriceUnit.MAJOR]
+
+
+@pytest.mark.usefixtures("listed")
+def test_an_empty_answer_doesnt_end_a_unit_change(session: Session) -> None:
+    bond = priced(session, BOND, SecurityKind.BOND)
+    refreshed(session, IN_SHEKELS)
+    assert not refreshed(session, LatestDay({}, None)).failed  # no closes and no currency
+    assert bond.unit_changed and stored(session) == OLD_DAYS
+    set_ticker(session, bond, "BND-B1.TA")
+    assert stored(session) == {}
+    assert not refreshed(session, IN_SHEKELS).failed
+    # Nor does one begin with it: an undeclared currency of a .TA ticker is read as agorot.
+    assert not refreshed(session, LatestDay({}, None)).failed
+    assert not bond.unit_changed and stored(session) == {MARCH_7: D(100)}
+
+
+@pytest.mark.usefixtures("listed")
+def test_the_old_unit_coming_back_ends_it(session: Session) -> None:
+    bond = priced(session, BOND, SecurityKind.BOND)
+    refreshed(session, IN_SHEKELS)
+    assert not refreshed(session, LatestDay({MARCH_7: D(10010)})).failed
+    assert not bond.unit_changed
+    set_ticker(session, bond, "BND-B1.TA")
+    assert stored(session) == OLD_DAYS | {MARCH_7: D(10010)}
+
+
+@pytest.mark.usefixtures("listed")
+def test_clearing_an_unset_ticker_resets_it_and_keeps_the_default(session: Session) -> None:
+    bond = priced(session, BOND, SecurityKind.BOND)
+    set_ticker(session, bond, None)
+    assert stored(session) == OLD_DAYS  # nothing to reset
+    refreshed(session, IN_SHEKELS)
+    set_ticker(session, bond, None)
+    assert stored(session) == {} and not bond.unit_changed
+    assert edit.ticker_origin(session, bond) == ("BND-B1.TA", "catalog")
+
+
+def test_a_changed_split_refetches_all_in_the_new_unit(session: Session) -> None:
+    """Every close is replaced, so there is nothing left to reset."""
+    share = priced(session, "2000001", SecurityKind.STOCK, ticker="X.TA")
+    refreshed(session, IN_SHEKELS)
+    assert share.unit_changed
+
+    def split(symbol: str, start: date, end: date) -> Quotes:
+        return Quotes({MARCH_5: D(100), MARCH_7: D(100)}, "ILS", {date(2020, 1, 1): D(2)})
+
+    report = RefreshReport()
+    refresh_prices(session, split, MARCH_7, report)
+    session.flush()
+    assert not report.failed
+    assert units_of(session, share) == [PriceUnit.MAJOR] and not share.unit_changed
+
+
+@pytest.mark.parametrize("changed", ["duplicate", "survivor"])
+@pytest.mark.parametrize("ticker", ["X.TA", "Y.TA"])
+def test_a_merge_keeps_a_unit_change_with_its_closes(
+    session: Session, changed: str, ticker: str
+) -> None:
+    survivor = priced(session, "2000001", SecurityKind.BOND, ticker="X.TA")
+    duplicate = priced(session, "2000002", SecurityKind.BOND, ticker=ticker)
+    for row in session.scalars(
+        select(HoldingsSnapshot).where(HoldingsSnapshot.security_id == duplicate.id)
+    ):
+        row.as_of = MARCH_7  # both held on one day can't be merged
+    (duplicate if changed == "duplicate" else survivor).unit_changed = True
+    merge_security(session, duplicate, survivor)
+    # Another ticker's closes go, and their flag with them.
+    assert survivor.unit_changed is (changed == "survivor" or ticker == "X.TA")

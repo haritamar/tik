@@ -330,6 +330,8 @@ def _merge_prices(
         else:
             forget_prices(session, duplicate)
     survivor.priced_ticker = recorded
+    # About the closes that stay: `forget_prices` cleared it for the ones dropped.
+    survivor.unit_changed = survivor.unit_changed or duplicate.unit_changed
     kept = {
         (p.date, p.source) for p in session.scalars(select(Price).where(Price.security_id == new))
     }

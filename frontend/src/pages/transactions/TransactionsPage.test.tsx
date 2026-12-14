@@ -52,6 +52,7 @@ function security(id: number, name: string): SecurityOut {
     ticker: null,
     ticker_origin: null,
     no_ticker: false,
+    unit_changed: false,
     last_price_date: null,
     last_price_sources: [],
     last_price: null,

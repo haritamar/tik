@@ -1147,9 +1147,15 @@ def _refresh_security(
         if security.currency is not None and currency != security.currency:
             raise prices.QuoteMismatch(f"{ticker} is quoted in {currency}, the security in "
                                        f"{security.currency}")  # fmt: skip
-        if any(p.unit is not unit for p in stored.values()):
-            raise prices.QuoteMismatch(f"{ticker}'s {prices.UNIT_CHANGED} {unit}; "
-                                       "reset its ticker")  # fmt: skip
+        if stored and not closes and quotes.currency is None:
+            unit = stored[max(stored)].unit  # an empty answer says nothing about the unit
+        elif stored:
+            # Kept on the security until its prices are dropped or the old unit is back: the fetch
+            # log is by ticker, which another security may share.
+            security.unit_changed = any(p.unit is not unit for p in stored.values())
+            if security.unit_changed:
+                raise prices.QuoteMismatch(f"{ticker}'s unit changed to {unit}; "
+                                           "reset its ticker")  # fmt: skip
         # The report price is in the security's own currency, so it checks the source even
         # when that currency isn't recorded yet (foreign holdings).
         all_closes = {d: p.close for d, p in stored.items()} | closes
@@ -1208,6 +1214,8 @@ def _refresh_security(
             report.about(security, Note("ticker_changed", f"its prices now come from {name}; "
                                         "replaced the earlier ticker's", ticker=name))  # fmt: skip
     security.priced_ticker = in_use
+    if not stored:
+        security.unit_changed = False  # every close is new
     if replace_all:
         # The other listing's prices were fitted to the old closes: derived again afterwards.
         session.execute(delete(Price).where(

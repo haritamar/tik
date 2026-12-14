@@ -197,6 +197,7 @@ def securities_out(
             ticker=ticker,
             ticker_origin=origin,
             no_ticker=security.no_ticker,
+            unit_changed=security.unit_changed,
             last_price_date=last.day if last else None,
             last_price_sources=last.sources if last else [],
             last_price=last.price.close if last else None,
@@ -234,9 +235,10 @@ def update_security(
     """Set or clear the ticker, set the currency of a security whose currency is unknown or
     was picked by hand (one a report states answers `currency_known`), and answer (or undo) that
     it has no Yahoo ticker (old#565; a ticker set clears that answer).
-    Prices fetched with the old ticker are dropped (they stay when the symbol in use is still the
-    same one); the next market data refresh fetches the new one's. Securities are shared: this
-    applies to every portfolio holding it."""
+    Prices fetched with the old ticker are dropped. They stay when the symbol in use is still the
+    same one, unless its unit changed (`unit_changed`): then sending it again is the reset. The
+    next market data refresh fetches the new prices. Securities are shared: this applies to every
+    portfolio holding it."""
     security = _security(session, portfolio, security_id)
     if "currency" in body.model_fields_set and body.currency is not None:
         currency = currency_code(body.currency)
