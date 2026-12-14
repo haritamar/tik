@@ -105,6 +105,7 @@ def _mismatch(security: Security, day: date) -> MayaError:
         f"the fees of {security.name} in this file differ from the fees already stored for "
         f"{day:%d/%m/%Y}",
         "fee_mismatch",
+        security_id=security.id,
         name=security.name,
         day=day.isoformat(),
     )

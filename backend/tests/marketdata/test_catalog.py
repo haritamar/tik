@@ -238,8 +238,14 @@ def test_build_and_write(tmp_path: Path) -> None:
 
 def test_the_hebrew_shares_list(tmp_path: Path) -> None:
     assert read_share_names(shares(tmp_path)) is None
+    other = hebrew_shares(tmp_path)
+    other.write_text(
+        other.read_text(encoding="utf-8").replace("9991041", "9991042"), encoding="utf-8"
+    )
     with pytest.raises(CatalogError, match="1 shares have no Hebrew name, such as 9991041"):
-        build([shares(tmp_path)], lambda *_: {})
+        build([shares(tmp_path), other], lambda *_: {})
+    with pytest.raises(CatalogError, match="Hebrew shares list is missing"):
+        build([israeli_etfs(tmp_path)], lambda *_: {})  # no share named: none may be dropped
     with pytest.raises(CatalogError, match="different days"):
         build([shares(tmp_path), hebrew_shares(tmp_path, day="03/03/2026")], lambda *_: {})
     with pytest.raises(CatalogError, match="unexpected date line"):

@@ -195,7 +195,7 @@ export function PriceSuggestionsSection() {
             {
               file: r.file_name,
               code: r.error.code,
-              detail: failureDetail(r, t),
+              detail: failureDetail(r, t, nameOf),
               details: r.error.details,
             },
           ]

@@ -162,7 +162,7 @@ def test_a_disagreeing_file_fails_and_stores_nothing(session: Session, settings:
     with pytest.raises(MayaError) as e:
         maya.commit(session, settings, bad, oid(session))
     assert e.value.reason == "fee_mismatch"
-    assert e.value.params == {"name": sec.name, "day": "2024-07-02"}
+    assert e.value.params == {"security_id": sec.id, "name": sec.name, "day": "2024-07-02"}
     assert rows(session) == before and session.scalars(select(Price)).all() == prices
     with pytest.raises(MayaError):  # the preview refuses it too
         maya.preview(session, bad, oid(session))

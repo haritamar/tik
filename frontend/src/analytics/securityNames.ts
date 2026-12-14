@@ -13,8 +13,11 @@ interface Named {
   display_names: components["schemas"]["DisplayNamesOut"];
 }
 
+/** Gives the name to show for a security by its id, else the name given with it. */
+export type SecurityNamer = (id: unknown, reported: string) => string;
+
 /** The name to show for a security by its id; `reported` until (or unless) the list has it. */
-export function useSecurityName(): (id: unknown, reported: string) => string {
+export function useSecurityName(): SecurityNamer {
   const { data } = useSecurities();
   return useCallback((id, reported) => data?.find((s) => s.id === id)?.name ?? reported, [data]);
 }

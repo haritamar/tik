@@ -3,7 +3,7 @@ import type { TFunction } from "i18next";
 import { type ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useSecurityName } from "../../analytics/securityNames";
+import { type SecurityNamer, useSecurityName } from "../../analytics/securityNames";
 import { ApiFailure } from "../../api/client";
 import { useNotAdmin } from "../../auth/useMe";
 import { formatDate } from "../../lib/format";
@@ -32,25 +32,33 @@ export function priceFilesOf(results: StagedFile[]): PriceFile[] {
 }
 
 /** What a price file got wrong, in words: the error's reason, with the line it names. */
-export function failureDetail(r: StagedFile, t: TFunction): string | undefined {
+export function failureDetail(
+  r: StagedFile,
+  t: TFunction,
+  nameOf: SecurityNamer,
+): string | undefined {
   if (r.error?.code === "track_invalid") return trackFailureDetail(r, t);
   if (r.error?.code !== "maya_invalid") return undefined;
   const { reason, ...params } = r.error.details;
   const key = typeof reason === "string" ? reason : "other";
   return t(`data.prices.invalid.${key}`, {
     ...params,
+    ...(typeof params.name === "string" && { name: nameOf(params.security_id, params.name) }),
     defaultValue: t("data.prices.invalid.other"),
   });
 }
 
 /** Why saving was refused. The save also checks the file's days before the ones the preview
  * covers, so the answer names the day (or the fees) that disagrees. */
-function refusal(error: unknown, t: TFunction): ReactNode {
+function refusal(error: unknown, t: TFunction, nameOf: SecurityNamer): ReactNode {
   const details = error instanceof ApiFailure ? error.details : {};
   if (errorCode(error) === "price_file_refused") {
-    const { reason, count, day, file, stored, source, name } = details;
+    const { reason, count, day, file, stored, source } = details;
     if (reason === "assumed_currency") return <AssumedCurrency details={details} />;
-    if (reason === "fee_mismatch") return t("data.prices.invalid.fee_mismatch", { name });
+    if (reason === "fee_mismatch") {
+      const name = nameOf(details.security_id, String(details.name));
+      return t("data.prices.invalid.fee_mismatch", { name });
+    }
     if (reason === "mismatch" && typeof day === "string" && typeof source === "string") {
       return t("data.prices.mismatch", {
         count: Number(count),
@@ -99,7 +107,8 @@ export function PriceFileCard({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const name = useSecurityName()(file.security_id, file.name);
+  const nameOf = useSecurityName();
+  const name = nameOf(file.security_id, file.name);
   const commit = useCommitPriceFile(file.key);
   const notAdmin = useNotAdmin(); // shared data: only the operator's admin saves it
   const refused = file.mismatches > 0;
@@ -196,7 +205,7 @@ export function PriceFileCard({
         {!refused && file.new_days === 0 && <Note tone="soft">{t("data.prices.nothingNew")}</Note>}
         {commit.isError && (
           <Note tone="loss" role="alert">
-            {refusal(commit.error, t)}
+            {refusal(commit.error, t, nameOf)}
           </Note>
         )}
         <Box style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>

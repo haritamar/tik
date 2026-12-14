@@ -325,6 +325,12 @@ def _read_mutual(path: Path, rows: list[list[str]]) -> tuple[date, dict[str, Ent
     return latest, out
 
 
+def _english(cell: str) -> str:
+    """An ETF's English name; "" for one with Hebrew in it, garbled in the list itself."""
+    name = plain_name(cell)
+    return "" if re.search("[\u0590-\u05ff]", name) else name
+
+
 def _listing_day(path: Path, rows: list[list[str]], label: str) -> date:
     first = rows[1][0] if len(rows) > 1 and rows[1] else ""
     match = re.fullmatch(label + r" (\d{2}/\d{2}/\d{4})(?: \d{2}:\d{2})?", first.strip())
@@ -352,7 +358,7 @@ def _read_listing(
                 share, fx = _bands(path, i, profile[:1], profile[1:])
                 entry = _clean({
                     "kind": ETF,
-                    "name_en": plain_name(c["Full Name"]),
+                    "name_en": _english(c["Full Name"]),
                     "classification": c["Classification"].strip(),
                     "share_band": share,
                     "fx_band": fx,

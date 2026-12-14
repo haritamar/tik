@@ -337,7 +337,10 @@ def test_bad_hebrew_files(tmp_path: Path) -> None:
 def test_committed_names() -> None:
     funds = fc._body()["funds"].values()
     assert all(e.get("name_he") for e in funds)
-    assert all(("name_en" in e) == (e["kind"] == "etf") for e in funds)
+    assert all(e["kind"] == "etf" for e in funds if "name_en" in e)
+    assert [
+        n for n, e in fc._body()["funds"].items() if e["kind"] == "etf" and "name_en" not in e
+    ] == ["1236744"]  # garbled in the list
 
 
 def test_second_file_of_a_kind(tmp_path: Path) -> None:
@@ -352,3 +355,11 @@ def test_failed_write_leaves_no_file(tmp_path: Path) -> None:
     with pytest.raises(fc.FundCatalogError):
         fc.write(fc.build([bad]), out)
     assert not out.exists()
+
+
+def test_an_english_name_with_hebrew_in_it_is_left_out() -> None:
+    """The list itself has one garbled; the report's name is shown then."""
+    assert fc._english("KSM ETF  (4A) TA-125") == "KSM ETF (4A) TA-125"
+    assert fc._english("IL י( 3,451.81) MTF Sal") == ""
+    names = [e.name_en for e in map(fc.lookup, fc._body()["funds"]) if e]
+    assert not any(n and any("א" <= c <= "ת" for c in n) for n in names)

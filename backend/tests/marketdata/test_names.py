@@ -56,7 +56,8 @@ def test_display_names(number: str | None, reported: str, he: str, en: str) -> N
 
 def test_a_brokers_own_number_is_not_looked_up() -> None:
     assert display_names(security("101", "FOREIGN", "USD")) == DisplayNames("FOREIGN", "FOREIGN")
-    assert display_names(security("101", "x", None)).en == "SAL TA-125"  # unknown: as elsewhere
+    # An unknown currency: a broker's own number can't be told from TASE's.
+    assert display_names(security("101", "VUSA LN", None)) == DisplayNames("VUSA LN", "VUSA LN")
 
 
 def test_shown_as() -> None:

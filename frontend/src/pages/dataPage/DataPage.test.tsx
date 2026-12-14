@@ -4193,7 +4193,18 @@ describe("a fund's price history from Maya", () => {
       { reason: "fee_mismatch", name: "Money fund", day: "2024-02-01" },
       "The fees of Money fund in this file differ",
     ],
+    [
+      { reason: "fee_mismatch", security_id: 77, name: "MNY.FND", day: "2024-02-01" },
+      "The fees of Official money fund in this file differ", // as its card names it
+    ],
   ])("says what disagreed when saving is refused for an earlier day", async (details, text) => {
+    state.securities = [
+      ...state.securities,
+      {
+        ...security(77, "MNY.FND"),
+        display_names: { he: "קרן כספית", en: "Official money fund" },
+      },
+    ];
     state.writes["POST /api/imports"] = () => pricesUpload(priceFile());
     state.writes[`POST /api/imports/prices/${"a".repeat(64)}/commit`] = () => [
       409,

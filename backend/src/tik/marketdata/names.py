@@ -34,7 +34,9 @@ class DisplayNames:
 def display_names(security: Security) -> DisplayNames:
     """The security's name to show in Hebrew and in English."""
     reported = security.name
-    number = tase_number(security)
+    # An unknown currency may hide a broker's own number (a foreign security in Excellence's
+    # holdings report), and a name of another security would mislead whoever answers for it.
+    number = tase_number(security) if security.currency is not None else None
     if number is None:
         return DisplayNames(reported, reported)
     fund = fund_catalog.lookup(number)

@@ -3,6 +3,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { type DragEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useSecurityName } from "../../analytics/securityNames";
 import { isBusy } from "../../api/pendingImports";
 import { formatDate } from "../../lib/format";
 import { PHONE_QUERY } from "../../shell/nav";
@@ -82,9 +83,10 @@ function KeepFile({ errorId, days }: { errorId: number; days: number }) {
 function FailedFile({ imp }: { imp: Import }) {
   const { t } = useTranslation();
   const discard = useDiscardImport(imp.id);
+  const nameOf = useSecurityName();
   const error = imp.error;
   const detail = error
-    ? failureDetail({ file_name: imp.file_name, kind: "report", staged: null, error }, t)
+    ? failureDetail({ file_name: imp.file_name, kind: "report", staged: null, error }, t, nameOf)
     : undefined;
   const keep = keepOf(error?.details);
   return (
@@ -165,6 +167,7 @@ function UploadIcon() {
 
 export function AddReports() {
   const { t } = useTranslation();
+  const nameOf = useSecurityName();
   const phone = useMediaQuery(PHONE_QUERY, false, { getInitialValueInEffect: false });
   const input = useRef<HTMLInputElement>(null);
   const upload = useUpload();
@@ -193,7 +196,7 @@ export function AddReports() {
                   {
                     file: r.file_name,
                     code: r.error.code,
-                    detail: failureDetail(r, t),
+                    detail: failureDetail(r, t, nameOf),
                     details: r.error.details,
                     keep: keepOf(r.error.details),
                   },

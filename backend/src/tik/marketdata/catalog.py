@@ -343,6 +343,8 @@ def build(paths: list[Path], fetch: FetchCloses = yahoo_closes) -> tuple[date, B
     if len(days) != 1:
         raise CatalogError("the files are from different days; download them together")
     as_of = days.pop()
+    if not hebrew:  # else the rebuild would drop every share's name
+        raise CatalogError("the Hebrew shares list is missing: it gives the names tik shows")
     listings = [listing for _, ls in dated for listing in ls]
     share_names = {number: name for _, names in hebrew for number, name in names.items()}
     unnamed = [x.number for x in listings if x.list_name == SHARE and x.number not in share_names]

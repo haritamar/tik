@@ -116,6 +116,16 @@ describe("a security's name", () => {
     expect(within(split).getByText("Beta")).toBeInTheDocument();
   });
 
+  it("says nothing of the report's name when only what can't be seen differs", async () => {
+    const [first] = LISTED.filter((x) => x.id === 10);
+    if (!first) throw new Error("no security 10");
+    const same = { ...first, name: "MTF  סל", display_names: { he: "\u200fMTF סל", en: "x" } };
+    fakeApi(portfolioRoutes({ "/api/securities": [same] }));
+    renderWithProviders(<SecurityEdits securityId={10} />);
+    expect(await screen.findByText("סימול")).toBeInTheDocument();
+    expect(screen.queryByText("השם בדוחות")).not.toBeInTheDocument();
+  });
+
   it("leaves the report's name in its details, only where it differs", async () => {
     const { unmount } = renderWithProviders(<SecurityEdits securityId={10} />);
     expect(await screen.findByText("השם בדוחות")).toBeInTheDocument();
