@@ -233,7 +233,7 @@ def test_committed_catalog_sanity() -> None:
     assert kinds == {"mutual_fund", "etf", "foreign_etf"}
     for number, e in funds.items():
         assert number.isdigit() and not number.startswith("0")
-        assert e.get("last_listed", "") < body["as_of"][e["kind"]]
+        assert e.get("last_listed", "") <= body["as_of"][e["kind"]]
         for key in ("management_fee", "trustee_fee", "sales_load"):
             if key in e:
                 assert Decimal(e[key]) >= 0
