@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.config import Settings
-from tik.db.models import Account, HoldingsSnapshot, Import, QuietPeriod
+from tik.db.models import Account, HoldingsSnapshot, Import, QuietPeriod, counted_accounts
 from tik.importers.base import ReportFile, dmy_date
 from tik.importers.detect import parse_file
 from tik.ingest.raw_store import raw_store
@@ -68,9 +68,7 @@ def suggest_quiet(session: Session, settings: Settings, portfolio_id: int) -> li
     from tik.reconcile.health import account_health  # health imports this module
 
     out: list[QuietSuggestion] = []
-    accounts = session.scalars(
-        select(Account).where(Account.portfolio_id == portfolio_id).order_by(Account.id)
-    )
+    accounts = session.scalars(counted_accounts(portfolio_id))
     for account in accounts:
         h = account_health(session, account)
         # Coverage can list one gap twice (after a segment and before the next).

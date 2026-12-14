@@ -31,7 +31,7 @@ from tik.config import (
     task_runner,
     tasks_in_process,
 )
-from tik.db.enums import PortfolioGroup, ReportCadence, Role, TransferOutcome
+from tik.db.enums import OFFERED_GROUPS, PortfolioGroup, ReportCadence, Role, TransferOutcome
 from tik.db.migrate import migrate
 
 if TYPE_CHECKING:
@@ -1579,7 +1579,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_report.add_argument("--costs", action="store_true", help="also costs per account and year")
     p_report.add_argument("--allocation", action="store_true",
                           help="also value by account, currency and security")  # fmt: skip
-    p_report.add_argument("--group", choices=[g.value for g in PortfolioGroup],
+    p_report.add_argument("--group", choices=[g.value for g in OFFERED_GROUPS],
                           help="only one portfolio group's accounts")  # fmt: skip
     p_report.set_defaults(func=cmd_report)
 
@@ -1589,7 +1589,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_accounts.add_argument("--portfolio", required=True, help="portfolio name")
     p_accounts.add_argument("account", nargs="?", type=int, help="the account's id (see the list)")
     p_accounts.add_argument("--name", help="a new name")
-    p_accounts.add_argument("--group", choices=[*(g.value for g in PortfolioGroup), "default"],
+    p_accounts.add_argument("--group", choices=[*(g.value for g in OFFERED_GROUPS), "default"],
                             help="the total it counts in; 'default' follows its kind")  # fmt: skip
     p_accounts.add_argument("--cadence", choices=[*(c.value for c in ReportCadence), "default"],
                             help="the report expected; 'default' follows its source")  # fmt: skip

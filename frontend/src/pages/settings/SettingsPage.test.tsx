@@ -380,6 +380,17 @@ describe("Settings", () => {
     });
   });
 
+  it("only shows the group of a property, which can't be chosen yet", async () => {
+    state.accounts = state.accounts.map((a) =>
+      a.id === 1
+        ? { ...a, institution: "manual", account_kind: "property", group: "real_estate" }
+        : a,
+    );
+    renderPage();
+    expect(await screen.findByText(s.groups.real_estate)).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Group for Bank" })).not.toBeInTheDocument();
+  });
+
   it("waits while a change is saved", async () => {
     let release = () => {};
     state.hold = new Promise((resolve) => {

@@ -1,13 +1,14 @@
 import { Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
+import type { Group } from "../analytics/queries";
 import { token } from "../theme/theme";
 import { InfoButton } from "./InfoButton";
 
 const GROUPS = ["investments", "retirement"] as const;
 
 /** The one line that says what a portfolio group is (also under Settings' group picker). */
-export function groupHelpKey(group: (typeof GROUPS)[number]): string {
+export function groupHelpKey(group: Group): string {
   return `analytics.groupHelp.${group}`;
 }
 

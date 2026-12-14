@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from tik.analytics.market import Market
 from tik.db.enums import CashModel, TransactionType
-from tik.db.models import Account, Portfolio, Transaction
+from tik.db.models import Account, Portfolio, Transaction, counted_accounts
 from tik.notes import Note
 from tik.reconcile.health import AccountHealth, account_health
 from tik.reconcile.rollback import Movement, net_cash, roll_forward
@@ -466,11 +466,7 @@ def transits(rows: list[Transaction]) -> list[Transit]:
 def load_scope(session: Session, scope: Account | Portfolio | list[Account]) -> list[AccountData]:
     """The accounts of a scope with their health and transactions."""
     if isinstance(scope, Portfolio):
-        accounts = list(
-            session.scalars(
-                select(Account).where(Account.portfolio_id == scope.id).order_by(Account.id)
-            )
-        )
+        accounts = list(session.scalars(counted_accounts(scope.id)))
     elif isinstance(scope, Account):
         accounts = [scope]
     else:

@@ -2188,7 +2188,8 @@ export interface components {
       | "gemel_lehashkaa"
       | "hishtalmut"
       | "crypto"
-      | "pension";
+      | "pension"
+      | "property";
     /** AccountOut */
     AccountOut: {
       /** Id */
@@ -3875,7 +3876,8 @@ export interface components {
      * Institution
      * @enum {string}
      */
-    Institution: "otsar" | "excellence" | "spark" | "kraken" | "phoenix" | "ibkr" | "clal";
+    Institution:
+      "otsar" | "excellence" | "spark" | "kraken" | "phoenix" | "ibkr" | "clal" | "manual";
     /**
      * InvitationOut
      * @description A pending invitation, as the portfolio's members see it: the email and role only, never
@@ -4409,11 +4411,11 @@ export interface components {
     /**
      * PortfolioGroup
      * @description Which total an account counts in: money the user invests, or retirement savings with a
-     *     different horizon (a provident fund, a pension). Defaults from the kind; the user can move
-     *     an account.
+     *     different horizon (a provident fund, a pension), or properties, whose values are estimates.
+     *     Defaults from the kind; the user can move an account.
      * @enum {string}
      */
-    PortfolioGroup: "investments" | "retirement";
+    PortfolioGroup: "investments" | "retirement" | "real_estate";
     /** PortfolioIn */
     PortfolioIn: {
       /** Name */

@@ -7070,7 +7070,8 @@
           "gemel_lehashkaa",
           "hishtalmut",
           "crypto",
-          "pension"
+          "pension",
+          "property"
         ],
         "title": "AccountKind"
       },
@@ -10968,7 +10969,8 @@
           "kraken",
           "phoenix",
           "ibkr",
-          "clal"
+          "clal",
+          "manual"
         ],
         "title": "Institution"
       },
@@ -12263,10 +12265,11 @@
         "type": "string",
         "enum": [
           "investments",
-          "retirement"
+          "retirement",
+          "real_estate"
         ],
         "title": "PortfolioGroup",
-        "description": "Which total an account counts in: money the user invests, or retirement savings with a\ndifferent horizon (a provident fund, a pension). Defaults from the kind; the user can move\nan account."
+        "description": "Which total an account counts in: money the user invests, or retirement savings with a\ndifferent horizon (a provident fund, a pension), or properties, whose values are estimates.\nDefaults from the kind; the user can move an account."
       },
       "PortfolioIn": {
         "properties": {

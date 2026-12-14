@@ -15,10 +15,12 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Select,
     String,
     Text,
     UniqueConstraint,
     false,
+    select,
     text,
     true,
 )
@@ -44,9 +46,11 @@ from tik.db.enums import (
     JobStatus,
     Locale,
     MappingCondition,
+    Occupancy,
     PortfolioGroup,
     PriceSource,
     PriceUnit,
+    PropertyValueKind,
     Region,
     ReportCadence,
     ReportKind,
@@ -292,6 +296,62 @@ class Account(Base):
     @property
     def group(self) -> PortfolioGroup:
         return self.portfolio_group or self.account_kind.default_group
+
+
+def counted_accounts(portfolio_id: int) -> Select[Account]:
+    """The portfolio's accounts that this release works figures, checks and questions out of: all
+    but a property, which only the next release makes and can value (#236). Its rows, read here as
+    an ordinary account's, would count its rent or a renovation as cash."""
+    return (
+        select(Account)
+        .where(Account.portfolio_id == portfolio_id, Account.account_kind != AccountKind.PROPERTY)
+        .order_by(Account.id)
+    )
+
+
+class Property(Base):
+    """The details of a property, which is an account of kind `property`
+    (docs/plan/03-data-model.md, "Properties"): its name and currency are the account's, and its
+    purchase is a dated value. Nothing writes it yet (#236)."""
+
+    __tablename__ = "properties"
+
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    country: Mapped[str] = mapped_column(String(2))  # ISO 3166-1 alpha-2, upper case
+    city: Mapped[str | None] = mapped_column(String(200))
+    street: Mapped[str | None] = mapped_column(String(300))  # with the house number
+    area_sqm: Mapped[Decimal | None] = mapped_column(Money)
+    occupancy: Mapped[Occupancy] = mapped_column(str_enum(Occupancy, "occupancy"))
+    has_mortgage: Mapped[bool | None] = mapped_column(Boolean)  # None: not said
+
+
+class PropertyValue(Base):
+    """What a property was worth on a day, as the user entered it, in the account's currency. The
+    purchase is one of these, at most one per property."""
+
+    __tablename__ = "property_values"
+    __table_args__ = (
+        UniqueConstraint("account_id", "date", "kind"),
+        Index(
+            "uq_property_values_purchase",
+            "account_id",
+            unique=True,
+            sqlite_where=text("kind = 'purchase'"),
+            postgresql_where=text("kind = 'purchase'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("properties.account_id", ondelete="CASCADE"))
+    date: Mapped[date] = mapped_column(Date)
+    # Only the month is known: `date` is its first day, and it is shown as the month.
+    month_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    amount: Mapped[Decimal] = mapped_column(Money)
+    kind: Mapped[PropertyValueKind] = mapped_column(
+        str_enum(PropertyValueKind, "property_value_kind")
+    )
 
 
 class Security(Base):

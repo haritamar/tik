@@ -33,6 +33,7 @@ class Institution(StrEnum):
     PHOENIX = "phoenix"  # הפניקס: pension funds (reports state balances, not units)
     IBKR = "ibkr"  # Interactive Brokers: Flex Query reports (XML)
     CLAL = "clal"  # כלל: pension funds (the same kind of reports as Phoenix's, in visual order)
+    MANUAL = "manual"  # none: an account kept by hand that no institution reports (a property)
 
     @property
     def is_pension(self) -> bool:
@@ -60,11 +61,12 @@ class Institution(StrEnum):
 
 class PortfolioGroup(StrEnum):
     """Which total an account counts in: money the user invests, or retirement savings with a
-    different horizon (a provident fund, a pension). Defaults from the kind; the user can move
-    an account."""
+    different horizon (a provident fund, a pension), or properties, whose values are estimates.
+    Defaults from the kind; the user can move an account."""
 
     INVESTMENTS = "investments"
     RETIREMENT = "retirement"
+    REAL_ESTATE = "real_estate"
 
 
 class AccountKind(StrEnum):
@@ -75,9 +77,12 @@ class AccountKind(StrEnum):
     HISHTALMUT = "hishtalmut"
     CRYPTO = "crypto"
     PENSION = "pension"  # קרן פנסיה: valued by the balances its reports state
+    PROPERTY = "property"  # a home or another property: one per account, with a `properties` row
 
     @property
     def default_group(self) -> PortfolioGroup:
+        if self is AccountKind.PROPERTY:
+            return PortfolioGroup.REAL_ESTATE
         retirement = self in (AccountKind.GEMEL, AccountKind.PENSION)
         return PortfolioGroup.RETIREMENT if retirement else PortfolioGroup.INVESTMENTS
 
@@ -91,6 +96,31 @@ class AccountKind(StrEnum):
             AccountKind.HISHTALMUT,
             AccountKind.PENSION,
         )
+
+
+# What this release reads and nothing writes yet, so that going back to it from the next release
+# works (docs/plan/03-data-model.md, "Properties"): the API and the CLI refuse these (#236).
+NOT_OFFERED: frozenset[StrEnum] = frozenset(
+    {Institution.MANUAL, AccountKind.PROPERTY, PortfolioGroup.REAL_ESTATE}
+)
+OFFERED_GROUPS = tuple(g for g in PortfolioGroup if g not in NOT_OFFERED)
+
+
+class Occupancy(StrEnum):
+    """How a property is used: always stated by the user, never told from its rent rows."""
+
+    RENTED = "rented"
+    LIVED_IN = "lived_in"
+
+
+class PropertyValueKind(StrEnum):
+    """Where a property's dated value came from. The purchase price is the first one, if known."""
+
+    PURCHASE = "purchase"
+    KNOWN_VALUE = "known_value"  # a value the user knows, with no purchase (an inheritance, say)
+    APPRAISAL = "appraisal"
+    COMPARABLE_SALES = "comparable_sales"
+    TAX_ASSESSMENT = "tax_assessment"
 
 
 # Account kinds whose cash is a managed fund's balance, unless the account holds or held a
