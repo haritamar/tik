@@ -2692,6 +2692,8 @@ class ImportService:
         if found is None and not ref.key.isdigit() and (other_listing or not ref.isin):
             found = self._renamed(ref) if other_listing else self._named_alone(ref)
             found = found or self._by_symbol(ref, other_listing)
+        if found is not None and self._taken(found, ref):
+            found = self._by_symbol(ref, True)
         return found
 
     def _matched_to(self, ref: SecurityRef) -> int | None:
@@ -2702,6 +2704,16 @@ class ImportService:
             return self._recorded[name]
         same = {on for n, on in self._recorded.items() if n._replace(kind=name.kind) == name}
         return same.pop() if len(same) == 1 else None
+
+    def _taken(self, found: Security, ref: SecurityRef) -> bool:
+        """During a rebuild: whether another holding of the file is matched to the security, so
+        that one which reads differently now has to be another listing: a day holds one row of a
+        security. (A TASE number is one security, whatever else two rows say.)"""
+        if not self._recorded or not ref.isin or ref.key.isdigit():
+            return False
+        name = stored_matches.name_of(ref)
+        held = {stored_matches.name_of(h) for h in self._holding}
+        return name in held and any(self._recorded.get(h) == found.id for h in held - {name})
 
     def _others_held(self, found: Security, ref: SecurityRef) -> list[SecurityRef]:
         """What else the file being imported holds of this ISIN, in other currencies: two

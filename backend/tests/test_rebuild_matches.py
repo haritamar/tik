@@ -223,6 +223,20 @@ def test_another_kind_is_still_about_the_same_security(desk: Desk) -> None:
     rebuild_changes_nothing(desk)
 
 
+def test_a_row_that_now_reads_as_another_rows_listing_is_one_of_its_own(desk: Desk) -> None:
+    """A day holds one row of a security, and the other row is matched to the one with the ISIN."""
+    desk.load(desk.first, replace(BOTH, currency="USD"), account="1")
+    desk.load(desk.first, RENAMED, ABROAD, account="2", day=JULY)
+    [own] = desk.held(desk.first) - {desk.number().id}
+    desk.said[0] = replace(RENAMED, currency="USD")
+    rebuild(desk.session, desk.settings)
+    [renamed] = desk.held(desk.first) - {desk.number().id}
+    assert renamed != own
+    fund = desk.session.get_one(Security, renamed)
+    assert (fund.symbol, fund.currency, fund.isin) == ("FNDX", "USD", None)
+    rebuild_changes_nothing(desk)
+
+
 # --- answers ------------------------------------------------------------------------------------
 
 

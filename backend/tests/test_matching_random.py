@@ -438,8 +438,18 @@ class Run:
         return f"file of import {file.imports[0]}: {said}"
 
     def fix(self, step: Fix) -> str:
-        # Not a holdings report of two rows: both could then be one listing, which no fix makes.
-        files = [f for f in self.files if f.load.what == "transactions" or len(f.load.names) == 1]
+        # Not one that makes two rows of a holdings report one listing (a bank's number always is).
+        files = [
+            f
+            for f in self.files
+            if f.load.what == "transactions"
+            or len(f.load.names) == 1
+            or (
+                f.load.source == "broker"
+                and (f.load.names[1].currency, f.load.names[1].symbol)
+                != (step.currency, step.symbol)
+            )
+        ]
         if not files:
             return "no file"
         file = files[step.which % len(files)]
