@@ -508,6 +508,44 @@ def test_a_removed_yahoo_split_is_dropped_and_prices_refetched(session: Session)
     assert stored_splits(session) == {date(2024, 1, 2): (D(2), SplitSource.MANUAL)}  # manual kept
 
 
+def test_a_stored_split_stays_when_yahoo_has_no_split_history(session: Session) -> None:
+    etf(session)
+    history = SplitHistory(adjusted_closes(), {SPLIT_DAY: D(100)})
+    refresh_prices(session, history, TODAY, RefreshReport())
+    prices = session.query(Price).count()
+
+    def latest_only(symbol: str, start: date, end: date) -> Quotes:
+        return Quotes({TODAY: max(adjusted_closes().items())[1]}, "ILA", {}, splits_known=False)
+
+    report = RefreshReport()
+    refresh_prices(session, latest_only, TODAY, report)
+    assert not report.failed
+    assert list(stored_splits(session)) == [SPLIT_DAY]
+    assert session.query(Price).count() >= prices  # nothing refetched, nothing lost
+
+
+def test_a_price_during_trading_is_not_kept_when_it_cannot_be_corrected(session: Session) -> None:
+    """Yahoo gives only a bond's latest day: the next refresh can't fetch this one again."""
+    etf(session)
+    day = date(2025, 3, 6)
+
+    def during(symbol: str, start: date, end: date) -> Quotes:
+        return Quotes({day: D("4380")}, "ILA", splits_known=False, unfinished=day)
+
+    def after(symbol: str, start: date, end: date) -> Quotes:
+        return Quotes({day: D("4400")}, "ILA", splits_known=False)
+
+    def stored() -> list[tuple[date, D]]:
+        return [(p.date, p.close) for p in session.scalars(
+            select(Price).where(Price.source == PriceSource.YFINANCE))]  # fmt: skip
+
+    for history, expected in ((during, []), (after, [(day, D("4400"))])):
+        report = RefreshReport()
+        refresh_prices(session, history, day, report)
+        assert not report.failed
+        assert stored() == expected
+
+
 def test_set_ticker_drops_fetched_splits_but_keeps_manual(session: Session) -> None:
     fund = etf(session)
     yahoo, mine = SplitSource.YFINANCE, SplitSource.MANUAL

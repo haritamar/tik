@@ -6,15 +6,18 @@ The CSVs are written here with invented securities and prices, in the shape of T
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal as D
+from importlib import resources
 from pathlib import Path
 
 import pytest
 
 from tik.marketdata.catalog import (
+    Bar,
+    Bars,
     CatalogError,
-    Closes,
     Listing,
     build,
     candidates,
@@ -52,33 +55,35 @@ def israeli_etfs(tmp_path: Path) -> Path:
 
 def shares(tmp_path: Path) -> Path:
     return csv_file(tmp_path, "shares.csv", "Market Data - Shares", SHARES_HEADER, [
-        "GAMMA LTD,GAMA,IL0099910411,Shares,\"1,520.00\",9991041,123",
+        "GAMMA LTD,GAMA,IL0099910411,Shares,\"1,520.00\",\"1,530.00\",1500.00,7000,9991041,123",
     ])  # fmt: skip
 
 
 # The bond files have exactly the shares file's header.
-SHARES_HEADER = "Name,Symbol ,ISIN,Security Type,Last Price (0.01 ILS),Security ID,Issuer No."
+SHARES_HEADER = (
+    "Name,Symbol ,ISIN,Security Type,Last Price (0.01 ILS),High,Low,Volume,Security ID,Issuer No."
+)
 
 
 def government(tmp_path: Path) -> Path:
     title = "Market Data - Government Bonds"
     return csv_file(tmp_path, "gov.csv", title, SHARES_HEADER, [
-        "GOVT 0.5% 0529,GOV0529,IL0099930418, Government Bonds,116.73,9993041,954",
+        "GOVT 0529,GOV0529,IL0099930418, Government Bonds,116.73,116.90,116.70,52000,9993041,954",
         # its ISIN is a foreign one, without the number
-        "GOVT USD 0132,GOVU0132,XS0000000001, Government Bonds,101.50,9993058,954",
+        "GOVT USD 0132,GOVU0132,XS0000000001, Government Bonds,101.50,,,,9993058,954",
     ])  # fmt: skip
 
 
 def corporate(tmp_path: Path, kind: str = "Bonds") -> Path:
     return csv_file(tmp_path, "corp.csv", "Market Data - Corporate Bonds", SHARES_HEADER, [
-        f"GAMMA LTD B1,GAMA.B1,IL0099930665,{kind},98.00,9993066,123",
-        f"GAMMA LTD B2,GAMA.B2,IL0099930749,{kind},,9993074,123",
+        f"GAMMA LTD B1,GAMA.B1,IL0099930665,{kind},98.00,98.40,97.80,\"1,234\",9993066,123",
+        f"GAMMA LTD B2,GAMA.B2,IL0099930749,{kind},,,,,9993074,123",
     ])  # fmt: skip
 
 
 def t_bills(tmp_path: Path) -> Path:
     return csv_file(tmp_path, "bills.csv", "Market Data - T-Bills", SHARES_HEADER, [
-        "TBILL 117,TB117,IL0099930822,Makam,99.80,9993082,891",
+        "TBILL 117,TB117,IL0099930822,Makam,99.80,99.81,99.79,75000,9993082,891",
     ])  # fmt: skip
 
 
@@ -131,19 +136,20 @@ def test_a_bond_file_is_never_read_as_shares(tmp_path: Path) -> None:
     found = {}
     for path in bonds(tmp_path):
         _, listings = read_listings(path)
-        found |= {x.number: (x.list_name, x.last) for x in listings}
+        found |= {x.number: (x.list_name, x.last, x.high, x.low, x.volume) for x in listings}
     assert found == {
-        "9993041": ("bond", D("116.73")),
-        "9993058": ("bond", D("101.50")),  # the number, whatever the ISIN says
-        "9993066": ("bond", D("98.00")),
-        "9993074": ("bond", None),
-        "9993082": ("bond", D("99.80")),
+        "9993041": ("bond", D("116.73"), D("116.90"), D("116.70"), D("52000")),
+        # the number, whatever the ISIN says; it didn't trade
+        "9993058": ("bond", D("101.50"), None, None, None),
+        "9993066": ("bond", D("98.00"), D("98.40"), D("97.80"), D("1234")),
+        "9993074": ("bond", None, None, None, None),
+        "9993082": ("bond", D("99.80"), D("99.81"), D("99.79"), D("75000")),
     }
     with pytest.raises(CatalogError, match="9993066 has the security type 'Shares'"):
         read_listings(corporate(tmp_path, kind="Shares"))
     mixed = csv_file(tmp_path, "mixed.csv", "Market Data - Shares", SHARES_HEADER, [
-        "UNIT-M,UNT,IL0099910411,Participation Unit,10.00,9991041,123",
-        "GAMMA LTD B1,GAMA.B1,IL0099930665,Bonds,98.00,9993066,123",
+        "UNIT-M,UNT,IL0099910411,Participation Unit,10.00,,,,9991041,123",
+        "GAMMA LTD B1,GAMA.B1,IL0099930665,Bonds,98.00,,,,9993066,123",
     ])  # fmt: skip
     with pytest.raises(CatalogError, match="9993066 has the security type 'Bonds'"):
         read_listings(mixed)
@@ -171,6 +177,10 @@ def test_read_listings_rejects_other_files(tmp_path: Path) -> None:
     for title, header in (
         ("Market Data - Shares", f"Name,Security ID,{price},Symbol ,Security Type"),  # no issuer
         ("Market Data - T-Bills", f"Name,Security ID,{price},Symbol ,Issuer No."),  # no type
+        (  # a bond list without the day's volume
+            "Market Data - Corporate Bonds",
+            f"Name,Security ID,{price},High,Low,Symbol ,Security Type,Issuer No.",
+        ),
         ("ETFs & Hi-Tech Funds", f"Name,Security No,{price}"),  # no symbol
         ("Foreign ETFs - Market Data", f"Name,Security No,{price}"),  # no fund manager
     ):
@@ -183,10 +193,10 @@ def test_yahoo_symbol() -> None:
     assert yahoo_symbol(" abra ") == "ABRA.TA"
 
 
-def closes(**last: str) -> Closes:
+def closes(**last: str) -> Bars:
     """Each ticker (underscores for dashes) closed at its price on AS_OF, after an older close."""
     return {
-        k.replace("_", "-") + ".TA": [(date(2026, 2, 26), D("1")), (AS_OF, D(v))]
+        k.replace("_", "-") + ".TA": [Bar(date(2026, 2, 26), D("1")), Bar(AS_OF, D(v))]
         for k, v in last.items()
     }
 
@@ -204,9 +214,61 @@ def test_match_by_symbol() -> None:
 
 
 def test_match_uses_the_last_close_on_or_before_the_date() -> None:
-    later = {"ALF-F1.TA": [(date(2026, 2, 26), D("10")), (date(2026, 3, 3), D("11"))]}
+    later = {"ALF-F1.TA": [Bar(date(2026, 2, 26), D("10")), Bar(date(2026, 3, 3), D("11"))]}
     built = match([Listing("1", "Alpha", D("10"), symbol="ALF.F1")], AS_OF, later)
     assert built.tickers == {"1": "ALF-F1.TA"}
+
+
+# A bond that traded on AS_OF: its closing price is TASE's own, not the last trade.
+BOND = Listing("1", "Bond", D("98.00"), symbol="GAMA.B1", list_name="bond",
+               high=D("98.40"), low=D("97.80"), volume=D("1234"))  # fmt: skip
+DAY = Bar(AS_OF, D("98.40"), D("98.400002"), D("97.800003"), D("1234"))
+
+
+def test_a_traded_bond_is_told_by_its_day_not_by_its_close() -> None:
+    built = match([BOND], AS_OF, {"GAMA-B1.TA": [DAY]})
+    assert built.tickers == {"1": "GAMA-B1.TA"}
+    # a share, whose last price is the last trade, isn't
+    share = replace(BOND, list_name="share")
+    built = match([share], AS_OF, {"GAMA-B1.TA": [DAY]})
+    assert built.tickers == {}
+    assert built.skipped == [(share, "GAMA-B1.TA closed at 98.40, not 98.00")]
+
+
+@pytest.mark.parametrize(
+    "bar",
+    [
+        # another bond, with a near price or even the same one
+        Bar(AS_OF, D("98.01"), D("98.40"), D("97.80"), D("1235")),
+        Bar(AS_OF, D("98.00"), D("98.40"), D("97.80"), D("56000")),
+        Bar(AS_OF, D("98.00"), D("98.41"), D("97.80"), D("1234")),
+        Bar(AS_OF, D("98.00"), D("98.40"), D("97.79"), D("1234")),
+        Bar(AS_OF, D("98.00")),  # nothing to tell the day by
+    ],
+)
+def test_another_bonds_ticker_is_refused(bar: Bar) -> None:
+    built = match([BOND], AS_OF, {"GAMA-B1.TA": [bar]})
+    assert built.tickers == {}
+    assert built.skipped == [(BOND, "GAMA-B1.TA had another high, low or volume that day")]
+
+
+def test_a_bond_traded_on_one_side_only_is_refused() -> None:
+    earlier = DAY._replace(day=date(2026, 2, 26), close=D("98.00"))
+    built = match([BOND], AS_OF, {"GAMA-B1.TA": [earlier]})
+    assert built.skipped == [(BOND, "GAMA-B1.TA has no trades on Yahoo that day")]
+    quiet = replace(BOND, high=None, low=None, volume=None)
+    built = match([quiet], AS_OF, {"GAMA-B1.TA": [DAY._replace(close=D("98.00"))]})
+    assert built.skipped == [(quiet, "GAMA-B1.TA traded on Yahoo that day, not on TASE")]
+
+
+def test_a_bond_without_trades_that_day_needs_the_same_close() -> None:
+    quiet = replace(BOND, high=None, low=None, volume=None)
+    earlier = DAY._replace(day=date(2026, 2, 26), close=D("98.00"))
+    assert match([quiet], AS_OF, {"GAMA-B1.TA": [earlier]}).tickers == {"1": "GAMA-B1.TA"}
+    flat = Bar(AS_OF, D("98.00"), volume=D(0))  # a day without trades isn't trading
+    assert match([quiet], AS_OF, {"GAMA-B1.TA": [flat]}).tickers == {"1": "GAMA-B1.TA"}
+    near = match([quiet], AS_OF, {"GAMA-B1.TA": [earlier._replace(close=D("98.01"))]})
+    assert near.skipped == [(quiet, "GAMA-B1.TA closed at 98.01, not 98.00")]
 
 
 def test_match_foreign_funds_by_price() -> None:
@@ -259,10 +321,12 @@ def test_candidates() -> None:
 def test_build_and_write(tmp_path: Path) -> None:
     requested: list[tuple[int, date, date]] = []
 
-    def fetch(tickers: list[str], start: date, end: date) -> Closes:
+    def fetch(tickers: list[str], start: date, end: date) -> Bars:
         requested.append((len(tickers), start, end))
-        return closes(ALF_F1="1234.50", BTA_F22="987", GAMA="1520", IS_FF201="12340", IN_FF1="4816",
-                      GOV0529="116.73", GOVU0132="101.49")  # fmt: skip
+        found = closes(ALF_F1="1234.50", BTA_F22="987", GAMA="1520", IS_FF201="12340",
+                       IN_FF1="4816")  # fmt: skip
+        traded = Bar(AS_OF, D("116.80"), D("116.9"), D("116.7"), D("52000"))
+        return found | {"GOV0529.TA": [traded], "GOVU0132.TA": [Bar(start, D("101.49"))]}
 
     paths = [israeli_etfs(tmp_path), shares(tmp_path), foreign(tmp_path), hebrew_shares(tmp_path),
              *bonds(tmp_path)]  # fmt: skip
@@ -347,6 +411,12 @@ def test_build_needs_files_from_one_day(tmp_path: Path) -> None:
         build([israeli_etfs(tmp_path), later], lambda *_: {})
 
 
+def test_most_listed_bonds_have_a_ticker() -> None:
+    body = json.loads(resources.files("tik.marketdata").joinpath("tickers.json").read_text("utf-8"))
+    bonds = body["lists"]["bond"]
+    assert sum(n in body["tickers"] for n in bonds) > 0.8 * len(bonds)
+
+
 def test_shipped_catalog() -> None:
     tickers = catalog()
     assert len(tickers) > 1000
@@ -371,7 +441,7 @@ def test_listing_kind() -> None:
     assert listing_kind("1158989") == "foreign_etf"
     assert listing_kind("1142538") == listing_kind("01142538") == "etf"
     assert listing_kind("1157023") == "bond"  # a government bond, with a ticker
-    assert listing_kind("1181239") == "bond"  # one with a foreign ISIN, and no ticker
+    assert listing_kind("1181239") == "bond"  # one with a foreign ISIN
     assert listing_kind("8270118") == "bond"  # a T-bill
     assert listing_kind(None) is None
     assert listing_kind("9999991") is None

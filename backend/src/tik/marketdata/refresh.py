@@ -93,6 +93,12 @@ class Quotes:
     # Yahoo's split events, all of them (not only the range's): the first day at the new terms
     # -> new units per old unit. Yahoo's closes are adjusted for them.
     splits: dict[date, Decimal] = field(default_factory=dict)
+    # False when Yahoo has no history to list the splits from (a bond: only its latest day), so
+    # a split missing from `splits` says nothing.
+    splits_known: bool = True
+    # A day whose trading may not be over, when Yahoo has only the latest days: its close would
+    # never be corrected, since a later request can't give that day again.
+    unfinished: date | None = None
 
 
 # yfinance closes for a symbol between two dates (inclusive)
@@ -134,8 +140,28 @@ def yahoo_has_nothing(e: Exception) -> bool:
     return isinstance(e, missing) or status == 404  # an unknown ticker is a 404
 
 
+# By this hour, in the exchange's time, Yahoo (15-20 minutes late) has the day's last trade: Tel
+# Aviv, London and Xetra stop by about 17:40, New York at 16:00.
+TRADING_OVER = 18
+
+
+def _unfinished(stamps: Iterable[datetime], now: datetime) -> date | None:
+    """The newest of a ticker's days (at midnight in its exchange's time) if it is today there and
+    trading may still go on."""
+    newest = max(stamps, default=None)
+    if newest is None:
+        return None
+    there = now.astimezone(newest.tzinfo)
+    return newest.date() if newest.date() == there.date() and there.hour < TRADING_OVER else None
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
 def yfinance_history(symbol: str, start: date, end: date) -> Quotes:
     import yfinance  # heavy; only the refresh job needs it
+    from yfinance.exceptions import YFInvalidPeriodError
 
     from tik.marketdata import yahoo_http
 
@@ -171,13 +197,21 @@ def yfinance_history(symbol: str, start: date, end: date) -> Quotes:
     # Splits come as a full history, whatever the range: a split before the range still
     # divides the closes in it. Not for currencies and crypto, which don't split.
     splits: dict[date, Decimal] = {}
+    splits_known = True
     if not symbol.endswith(("=X", "-USD")):
         try:
             found = ticker.splits  # a request of its own: without it the closes can't be trusted
+        except YFInvalidPeriodError:
+            # Yahoo has only the last days of it (a bond, or a new listing) and refuses to give
+            # "max". A split in those days would still need the whole list: that fails.
+            if parse_splits(frame.get("Stock Splits", {})):
+                raise
+            found, splits_known = {}, False
         except Exception as e:
             raise yahoo_http.failure_status(client, e, yahoo_http.CHART) from e
         splits = parse_splits(found)
-    return Quotes(closes, _currency(ticker), splits)
+    unfinished = None if splits_known else _unfinished(frame.index, _now())
+    return Quotes(closes, _currency(ticker), splits, splits_known, unfinished)
 
 
 def _currency(ticker: object) -> str | None:  # pragma: no cover - network
@@ -1055,7 +1089,8 @@ def _refresh_security(
             }
             # Yahoo's list is the whole history: a split of its own that it no longer lists goes.
             removed = {d for d, sp in known.items()
-                       if sp.source is SplitSource.YFINANCE and d not in quotes.splits}  # fmt: skip
+                       if sp.source is SplitSource.YFINANCE and d not in quotes.splits
+                       and quotes.splits_known}  # fmt: skip
             if (changed or removed) and stored:
                 # Closes fetched before a split was known aren't adjusted for it, those fetched
                 # after are, and which is which isn't recorded: fetch them all again.
@@ -1067,6 +1102,8 @@ def _refresh_security(
             raise prices.PriceError(f"unexpected {ticker} prices")
         if not closes and not stored:
             raise prices.NoPrices(f"{ticker} returned no prices: check the ticker")
+        if quotes.unfinished is not None:
+            closes.pop(quotes.unfinished, None)
         currency, unit = prices.source_unit(ticker, quotes.currency)
         currency = currency or security.currency
         if currency is None:

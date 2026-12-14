@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal as D
 from pathlib import Path
 from typing import Any
@@ -40,17 +40,17 @@ class Reply:
             raise RuntimeError(f"HTTP {self.status_code}")
 
 
-def good_chart() -> str:
+def good_chart(ranges: tuple[str, ...] = ("1d", "max"), **events: Any) -> str:
     stamps = [1_735_689_600, 1_735_776_000]
     return json.dumps({"chart": {"result": [{
         "meta": {"currency": "USD", "symbol": "X", "exchangeTimezoneName": "America/New_York",
                  "gmtoffset": -18000, "instrumentType": "ETF", "regularMarketTime": stamps[1],
-                 "dataGranularity": "1d", "range": "", "validRanges": ["1d", "max"]},
+                 "dataGranularity": "1d", "range": "", "validRanges": ranges},
         "timestamp": stamps,
         "indicators": {"quote": [{"open": [1, 1], "high": [1, 1], "low": [1, 1],
                                   "close": [10.5, 10.6], "volume": [1, 1]}],
                        "adjclose": [{"adjclose": [10.5, 10.6]}]},
-        "events": {},
+        "events": events,
     }], "error": None}})  # fmt: skip
 
 
@@ -255,6 +255,42 @@ def test_a_failed_splits_request_says_why(
     good = (200, good_chart())
     yahoo["answer"] = [good, good, (status, body)]  # the timezone, the prices, then the splits
     assert reason_of(run("SPLITS")) == reason
+
+
+def test_a_bond_has_prices_though_yahoo_has_no_history_to_list_its_splits_from(
+    yahoo: dict[str, Any],
+) -> None:
+    """Yahoo has only a Tel Aviv bond's latest day, and refuses the whole history ("max")."""
+    yahoo["answer"] = [(200, good_chart(("1d", "5d")))]
+    quotes = yfinance_history("BOND", date(2025, 1, 1), date(2025, 1, 5))
+    assert len(quotes.closes) == 2
+    assert quotes.splits == {} and not quotes.splits_known
+    yahoo["answer"] = [(200, good_chart())]
+    assert yfinance_history("SHARE", date(2025, 1, 1), date(2025, 1, 5)).splits_known
+
+
+@pytest.mark.parametrize(
+    ("now", "unfinished"),
+    [  # the chart's newest day starts at midnight UTC on 02/01/2025: 01/01, 19:00 in New York
+        (datetime(2025, 1, 1, 22, 59, tzinfo=UTC), date(2025, 1, 1)),  # 17:59 there
+        (datetime(2025, 1, 1, 23, 0, tzinfo=UTC), None),  # 18:00: the day is over
+        (datetime(2025, 1, 2, 15, 0, tzinfo=UTC), None),  # the next day, before its first trade
+    ],
+)
+def test_the_only_day_yahoo_has_may_still_be_trading(
+    yahoo: dict[str, Any], monkeypatch: pytest.MonkeyPatch, now: datetime, unfinished: date | None
+) -> None:
+    monkeypatch.setattr("tik.marketdata.refresh._now", lambda: now)
+    yahoo["answer"] = [(200, good_chart(("1d", "5d")))]
+    assert yfinance_history("BOND", date(2025, 1, 1), date(2025, 1, 5)).unfinished == unfinished
+    yahoo["answer"] = [(200, good_chart())]  # asked again next time, so it is stored
+    assert yfinance_history("SHARE", date(2025, 1, 1), date(2025, 1, 5)).unfinished is None
+
+
+def test_a_split_in_the_only_days_yahoo_has_fails(yahoo: dict[str, Any]) -> None:
+    split = {"date": 1_735_776_000, "numerator": 2, "denominator": 1, "splitRatio": "2:1"}
+    yahoo["answer"] = [(200, good_chart(("1d", "5d"), splits={"1735776000": split}))]
+    assert "Period 'max' is invalid" in str(run("NEWSPLIT"))
 
 
 def test_an_error_status_yfinance_read_as_no_prices_is_a_failure(
