@@ -1116,7 +1116,8 @@ def _refresh_security(
             raise prices.QuoteMismatch(f"{ticker} is quoted in {currency}, the security in "
                                        f"{security.currency}")  # fmt: skip
         if any(p.unit is not unit for p in stored.values()):
-            raise prices.QuoteMismatch(f"{ticker}'s unit changed to {unit}; reset its ticker")
+            raise prices.QuoteMismatch(f"{ticker}'s {prices.UNIT_CHANGED} {unit}; "
+                                       "reset its ticker")  # fmt: skip
         # The report price is in the security's own currency, so it checks the source even
         # when that currency isn't recorded yet (foreign holdings).
         all_closes = {d: p.close for d, p in stored.items()} | closes

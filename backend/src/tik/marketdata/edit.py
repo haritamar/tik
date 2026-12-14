@@ -8,23 +8,24 @@ from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, and_, delete, func, not_, select
+from sqlalchemy import ColumnElement, and_, delete, func, not_, or_, select
 from sqlalchemy.orm import Session
 
-from tik.db.enums import PriceSource, PriceUnit, SecurityKind, SplitSource
-from tik.db.models import Price, Security, SecuritySplit
+from tik.db.enums import FetchStatus, PriceSource, PriceUnit, SecurityKind, SplitSource
+from tik.db.models import MarketdataFetch, Price, Security, SecuritySplit
 from tik.marketdata.catalog import catalog
 from tik.marketdata.funder import FUNDER
 from tik.marketdata.kinds import reclassify
 from tik.marketdata.prices import (
     ADJUSTED_SOURCES,
     PRIORITY,
+    UNIT_CHANGED,
     PriceError,
     in_major,
     ticker_for,
     yahoo_ticker,
 )
-from tik.marketdata.report_tickers import report_tickers
+from tik.marketdata.report_tickers import default_ticker, report_tickers
 from tik.marketdata.splits import split_factor
 from tik.marketdata.tase import tase_number
 from tik.marketdata.yahoo_mix import forget_yahoo_mix
@@ -65,7 +66,8 @@ def ticker_origins(
 
 def set_ticker(session: Session, security: Security, given: str | None) -> str | None:
     """Set (or clear, with None or blank) the ticker; a Google Finance form is converted. Prices
-    fetched with the old ticker are dropped, since they belong to another symbol. Raises
+    fetched with the old ticker are dropped, since they belong to another symbol; those that can't
+    be fetched again stay when the symbol in use is still the same one (`replace_ticker`). Raises
     PriceError for a ticker that can't be used. Doesn't commit."""
     given = (given or "").strip()
     ticker = yahoo_ticker(given) if given else None
@@ -73,27 +75,60 @@ def set_ticker(session: Session, security: Security, given: str | None) -> str |
         raise PriceError("Funder prices need a TASE security number (a shekel security's)")
     if ticker is not None:
         security.no_ticker = False  # a ticker answers the question the "no ticker" answer settled
-    if ticker != security.ticker:
+    # The same ticker again changes nothing, but for the reset the refresh asks for.
+    if ticker != security.ticker or (ticker is not None and unit_changed(session, ticker)):
         replace_ticker(session, security, lambda: setattr(security, "ticker", ticker))
     return ticker
+
+
+def unit_changed(session: Session, ticker: str) -> bool:
+    """Whether Yahoo's unit for the ticker changed since its prices were stored: the refresh
+    refuses its prices until they are dropped (a reset). Read from the fetch log: such a failure
+    with no success after it; other failures (a network error) say nothing."""
+    last = session.scalar(
+        select(MarketdataFetch.status)
+        .where(
+            MarketdataFetch.source == PriceSource.YFINANCE.value,
+            MarketdataFetch.key == ticker,
+            or_(
+                MarketdataFetch.status != FetchStatus.ERROR,
+                MarketdataFetch.error.contains(UNIT_CHANGED),
+            ),
+        )
+        .order_by(MarketdataFetch.id.desc())
+        .limit(1)
+    )
+    return last is FetchStatus.ERROR
+
+
+def _only_stored_here(session: Session, security: Security, ticker: str) -> bool:
+    """Whether the ticker's stored prices can't be fetched again: Yahoo has only a bond's latest
+    day, and Funder about a year of a fund's. Not when the unit changed: they block new ones."""
+    if ticker == FUNDER:
+        return True
+    return security.kind is SecurityKind.BOND and not unit_changed(session, ticker)
 
 
 def replace_ticker(session: Session, security: Security, change: Callable[[], None]) -> None:
     """Apply `change` (which changes where the security's ticker comes from) and drop what the
     old symbol brought: fetched prices, Yahoo's splits, and its Yahoo fee and asset mix when the
-    fee or fund ticker changes; then reclassify it. Doesn't commit."""
-    fetched = (Price.security_id == security.id) & Price.source.in_(
-        [PriceSource.YFINANCE, PriceSource.FUNDER]
-    )
-    session.execute(delete(Price).where(fetched))
-    # Splits Yahoo listed for the old symbol; the portfolio's own (manual) ones stay.
-    session.execute(delete(SecuritySplit).where(
-        SecuritySplit.security_id == security.id,
-        SecuritySplit.source == SplitSource.YFINANCE))  # fmt: skip
+    fee or fund ticker changes; then reclassify it. When the symbol in use stays the same (the
+    catalog's, now set by hand), prices that can't be fetched again stay, with the splits they
+    are adjusted for. Doesn't commit."""
+    ticker_before = default_ticker(session, security)
     fee_before = fee_ticker(session, security)
     mix_before = foreign_etf_ticker(session, security)
+    keep = ticker_before is not None and _only_stored_here(session, security, ticker_before)
     change()
     session.flush()
+    if not (keep and default_ticker(session, security) == ticker_before):
+        session.execute(delete(Price).where(
+            Price.security_id == security.id,
+            Price.source.in_([PriceSource.YFINANCE, PriceSource.FUNDER])))  # fmt: skip
+        # Splits Yahoo listed for the old symbol; the portfolio's own (manual) ones stay.
+        session.execute(delete(SecuritySplit).where(
+            SecuritySplit.security_id == security.id,
+            SecuritySplit.source == SplitSource.YFINANCE))  # fmt: skip
     if fee_ticker(session, security) != fee_before:
         forget_yahoo_fees(session, security.id)  # another symbol: not this fund's ratio
     if foreign_etf_ticker(session, security) != mix_before:
