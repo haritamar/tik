@@ -119,8 +119,8 @@ def source_unit(ticker: str, currency: str | None) -> tuple[str | None, PriceUni
 CALIBRATION_TOLERANCE = Decimal("0.05")
 # The same for a bond priced by its catalog ticker: Yahoo has the day's last trade, a report TASE's
 # closing price, and for a thinly traded bond they can be several percent apart. The catalog already
-# checked the ticker by a day's trading. No wider than `splits.MEDIAN_TOLERANCE`, the next check,
-# which would refuse a lone report's price further off anyway.
+# checked the ticker by a day's trading (by its exact close, if it had no trades). No wider than
+# `splits.MEDIAN_TOLERANCE`, the next check, which would refuse a lone report's price further off.
 BOND_TOLERANCE = Decimal("0.10")
 
 

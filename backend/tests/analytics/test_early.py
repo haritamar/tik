@@ -587,7 +587,7 @@ def test_market_data_is_neither_fetched_nor_checked_for_them(w: World) -> None:
     assert first_needed_day(w.session, b) is None
     assert holding_portfolios(w.session, b) == []
     assert _own_prices(w.session, a, w.portfolio.id) == []
-    assert _reference_price(w.session, a, w.portfolio.id) is None
+    assert _reference_price(w.session, a, w.portfolio.id, "A.TA") is None
 
 
 def test_merging_securities_keeps_the_answers(w: World) -> None:
