@@ -2,7 +2,8 @@
 
 The saved rows say it: an import's names are paired with the rows it has just written, or, for an
 import from before the table, with those it still has. So both give the same, and where an import
-that is filled has a record that disagrees with the rows, the rows win.
+that is filled has a record that disagrees with the rows, the rows win (unless they are on a
+security with another number than the name gives).
 
 A rebuild puts each row where its import's record says (#241); new reports don't read it yet
 (#242). See
@@ -20,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.db.enums import PriceUnit, SecurityKind
-from tik.db.models import HoldingsSnapshot, Import, ImportSecurity, Transaction
+from tik.db.models import HoldingsSnapshot, Import, ImportSecurity, Security, Transaction
 from tik.importers.base import ParseResult, SecurityRef
 from tik.ingest import claims
 from tik.ingest.fingerprint import RowIdentity, fingerprints
@@ -152,20 +153,32 @@ def _files(session: Session, ids: list[int]) -> list[Import]:
     return list(session.scalars(files))
 
 
+def _is_another(security: Security, name: Name) -> bool:
+    """Whether the security has another number than the name gives: then an older reading of the
+    file put the rows there (a release without the table rebuilt, after a rollback)."""
+    if name.key.isdigit():
+        return security.tase_number != name.key
+    return None not in (security.isin, name.isin) and security.isin != name.isin
+
+
 def fill(
     session: Session, imp: Import, result: ParseResult, as_saved: Callable[[Name, int], bool]
 ) -> None:
     """Work out an import's records from the rows it still has. A record stands while one of its
-    name's rows is on its security. With some recorded already, a name
-    that isn't recorded is added only when its security isn't either (a release without the table
-    merged two): otherwise the file may read differently since, and what it was matched to then is
-    under its old name. `as_saved`: whether a name may be matched to a security by a row alone; the
-    rules decide about one that the file can't have had when it was saved."""
+    name's rows is on its security, or when they are on one with another number. With
+    some recorded already, a name that isn't recorded is added only when its security isn't either
+    (a release without the table merged two): otherwise the file may read differently since, and
+    what it was matched to then is under its old name. `as_saved`: whether a name may be matched to
+    a security by a row alone; the rules decide about one that the file can't have had when it was
+    saved."""
     matched = _matched(session, imp, result)
     stored = _stored(session, imp.id)
     for name, row in stored.items():
-        if name in matched and row.security_id not in matched[name]:
-            row.security_id = _most(matched[name])
+        ids = matched.get(name)
+        if ids and row.security_id not in ids:
+            security = session.get_one(Security, _most(ids))
+            if not _is_another(security, name):
+                row.security_id = security.id
     known = {row.security_id for row in stored.values()}
     for name, ids in matched.items():
         if name not in stored and _most(ids) not in known and as_saved(name, _most(ids)):

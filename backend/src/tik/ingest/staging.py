@@ -3226,7 +3226,7 @@ class ImportService:
         if numbered:
             named = security.tase_number == name.key
         elif name.isin:
-            named = bare or security.isin == name.isin
+            named = security.isin == name.isin or (bare and self._isin_known(name.isin))
         else:  # (a merge may have left another symbol)
             named = not bare or security.symbol == (name.symbol or name.key)
         if not named:
@@ -3239,6 +3239,14 @@ class ImportService:
             self._unsettled(security, field, value, numbered)
             for field, value in {item for r in refs for item in self._said_by(r).items()}
         )
+
+    def _isin_known(self, isin: str) -> bool:
+        """Whether a security has the ISIN, or had it until an admin took an answer back: only then
+        can a report have been saved on a listing of its own, which has none."""
+        claimed = select(SecurityClaim.id).where(
+            SecurityClaim.field == ClaimField.ISIN, SecurityClaim.value == isin
+        )
+        return not self._isin_free(isin) or self.session.scalar(claimed.limit(1)) is not None
 
     def _asked(self, security: Security, field: ClaimField, value: str) -> bool:
         return claims.find(self.session, security.id, field, value) is not None

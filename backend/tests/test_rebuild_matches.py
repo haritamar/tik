@@ -320,6 +320,47 @@ def test_two_rows_that_both_read_differently_stay_two_listings(desk: Desk) -> No
     rebuild_changes_nothing(desk)
 
 
+def test_a_listing_moves_when_its_isin_was_misread(desk: Desk) -> None:
+    """The listing has no ISIN of its own to say so."""
+    desk.load(desk.second, SHEKELS)
+    desk.load(desk.first, ABROAD)
+    [listing] = desk.held(desk.first)
+    without_matches(desk)
+    desk.said[0] = replace(ABROAD, isin=OTHER_ISIN)
+    rebuild(desk.session, desk.settings)
+    [after] = desk.held(desk.first)
+    assert after != listing
+    assert desk.session.get_one(Security, after).isin == OTHER_ISIN
+    rebuild_changes_nothing(desk)
+
+
+def test_a_kind_that_only_a_fix_reads_comes_to_a_security_matched_by_its_rows(desk: Desk) -> None:
+    desk.load(desk.first, replace(BY_NUMBER, kind=None))
+    number = desk.number()
+    number.kind = SecurityKind.STOCK  # (what tik derives)
+    desk.session.commit()
+    without_matches(desk)
+    desk.said[0] = replace(BY_NUMBER, kind=SecurityKind.BOND)
+    rebuild(desk.session, desk.settings)
+    assert desk.number().kind is SecurityKind.BOND
+    rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("ref", [BY_NUMBER, BY_ISIN])
+def test_a_match_stands_against_rows_on_another_number(desk: Desk, ref: SecurityRef) -> None:
+    """A release without the table, after a rollback, read the file as it did before the fix."""
+    desk.load(desk.first, ref, trades=True)
+    desk.load(desk.second, replace(ref, key="2222222", isin=OTHER_ISIN))
+    row = desk.session.scalars(select(Transaction)).one()
+    right, [wrong] = row.security_id, desk.held(desk.second)
+    assert right != wrong
+    row.security_id = wrong
+    desk.session.commit()
+    rebuild(desk.session, desk.settings)
+    assert desk.session.scalars(select(Transaction.security_id)).all() == [right]
+    rebuild_changes_nothing(desk)
+
+
 # --- answers ------------------------------------------------------------------------------------
 
 
