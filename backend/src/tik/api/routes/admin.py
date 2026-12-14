@@ -220,7 +220,9 @@ def _question(session: Session, claim: SecurityClaim) -> SecurityQuestionOut:
                          display_names=names_out(other),
                          tase_number=other.tase_number,
                          symbol=other.symbol, transactions=moved.transactions,
-                         holdings=moved.holdings, prices=moved.prices)  # fmt: skip
+                         holdings=moved.holdings, prices=moved.prices,
+                         kind=other.kind,
+                         merges_as=claims.merged_kind(security, other))  # fmt: skip
     return SecurityQuestionOut(
         id=claim.id, security_id=security.id, name=security.name,
         display_names=names_out(security),
@@ -256,7 +258,10 @@ def answer_security_question(
     try:
         if body.answer == "accept":
             backup_database(session, settings, "answer")
-            claims.accept(session, claim_id, body.stored, body.merges_with, kind=body.settles_kind)
+            claims.accept(
+                session, claim_id, body.stored, body.merges_with,
+                kind=body.settles_kind, merges_as=body.merges_as,
+            )  # fmt: skip
         else:
             claims.keep(session, claim_id, body.stored, body.merges_with)
     except claims.ClaimClosedError:

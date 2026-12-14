@@ -11488,6 +11488,21 @@
           "prices": {
             "type": "integer",
             "title": "Prices"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecurityKind",
+            "description": "what it is stored as now"
+          },
+          "merges_as": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecurityKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the kind the one security will have, when that isn't `kind`"
           }
         },
         "type": "object",
@@ -11499,7 +11514,9 @@
           "symbol",
           "transactions",
           "holdings",
-          "prices"
+          "prices",
+          "kind",
+          "merges_as"
         ],
         "title": "MergeOut",
         "description": "The security that already has the ISIN: accepting makes the two one, for good."
@@ -13521,6 +13538,17 @@
               }
             ],
             "description": "to accept a currency: the question's `settles_kind`"
+          },
+          "merges_as": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecurityKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "to accept a merge: the `merges_as` of `merge`"
           }
         },
         "type": "object",

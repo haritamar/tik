@@ -253,7 +253,7 @@ def test_what_a_report_says_of_a_shared_security_is_the_admins_question(
     assert found[isin]["merge"] == {
         "security_id": twin_id, "name": "Twin", "tase_number": None, "symbol": None,
         "display_names": {"he": "Twin", "en": "Twin"},
-        "transactions": 1, "holdings": 0, "prices": 0,
+        "transactions": 1, "holdings": 0, "prices": 0, "kind": "etf", "merges_as": None,
     }  # fmt: skip
     for secret in ("secret", "Secret", "Theirs", "4321", "portfolio"):
         assert secret not in resp.text
@@ -313,6 +313,38 @@ def test_a_currency_question_says_the_kind_it_settles(
     assert client.delete(f"{url}/{claim}/answer").status_code == 204
     with db(client).sessions() as s:
         assert s.get_one(Security, fund_id).kind.value == kind
+
+
+def test_a_merge_question_says_the_kind_that_stays_when_the_two_differ(
+    client: TestClient, fake: FakeProvider
+) -> None:
+    """The report's number is a security of its own, a bond; the one with the ISIN is an ETF."""
+    with db(client).sessions() as session:
+        b = Book(session)
+        numbered = b.security("5555555", {})
+        numbered.kind = SecurityKind.BOND
+        twin = Security(isin="IL0011111111", name="Twin", currency="ILS",
+                        price_unit=numbered.price_unit, kind=SecurityKind.ETF)  # fmt: skip
+        theirs = Portfolio(name="Theirs")
+        session.add_all([twin, theirs])
+        session.flush()
+        b.add(b.account, twin, date(2025, 1, 10), TransactionType.BUY, "10", "-1000")
+        claim = _asked(session, b, theirs, numbered, ClaimField.ISIN, "IL0011111111")
+        session.commit()
+        numbered_id, twin_id = numbered.id, twin.id
+    as_admin(client, fake, BOSS)
+    url = "/api/admin/security-questions"
+    [asked] = client.get(url).json()
+    assert (asked["merge"]["kind"], asked["merge"]["merges_as"]) == ("etf", "bond")
+    body = {"answer": "accept", "stored": None, "merges_with": twin_id}
+    error(client.post(f"{url}/{claim}", json=body), 409, "question_changed")  # wasn't told
+    with db(client).sessions() as s:  # nothing was merged
+        assert s.get_one(Security, twin_id).kind is SecurityKind.ETF
+    body["merges_as"] = "bond"
+    assert client.post(f"{url}/{claim}", json=body).status_code == 204
+    with db(client).sessions() as s:
+        assert s.get(Security, twin_id) is None
+        assert s.get_one(Security, numbered_id).kind is SecurityKind.BOND
 
 
 def test_a_currency_the_admin_kept_shows_only_where_the_report_stated_another(

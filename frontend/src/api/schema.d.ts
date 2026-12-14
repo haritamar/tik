@@ -4083,6 +4083,10 @@ export interface components {
       holdings: number;
       /** Prices */
       prices: number;
+      /** @description what it is stored as now */
+      kind: components["schemas"]["SecurityKind"];
+      /** @description the kind the one security will have, when that isn't `kind` */
+      merges_as: components["schemas"]["SecurityKind"] | null;
     };
     /** MessageOut */
     MessageOut: {
@@ -5068,6 +5072,8 @@ export interface components {
       merges_with: number | null;
       /** @description to accept a currency: the question's `settles_kind` */
       settles_kind?: components["schemas"]["SecurityKind"] | null;
+      /** @description to accept a merge: the `merges_as` of `merge` */
+      merges_as?: components["schemas"]["SecurityKind"] | null;
     };
     /**
      * SecurityKind

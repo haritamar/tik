@@ -471,6 +471,10 @@ class MergeOut(Out):
     transactions: int = Field(description="rows that move, in every portfolio")
     holdings: int
     prices: int
+    kind: SecurityKind = Field(description="what it is stored as now")
+    merges_as: SecurityKind | None = Field(
+        description="the kind the one security will have, when that isn't `kind`"
+    )
 
 
 class SecurityQuestionOut(Out):
@@ -505,6 +509,9 @@ class SecurityAnswerIn(In):
     merges_with: int | None = Field(description="the id of `merge`, when the question had one")
     settles_kind: SecurityKind | None = Field(
         None, description="to accept a currency: the question's `settles_kind`"
+    )
+    merges_as: SecurityKind | None = Field(
+        None, description="to accept a merge: the `merges_as` of `merge`"
     )
 
 

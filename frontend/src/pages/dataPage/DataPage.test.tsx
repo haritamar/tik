@@ -3352,6 +3352,8 @@ describe("the Data page", () => {
         transactions: 12,
         holdings: 3,
         prices: 40,
+        kind: "etf" as const,
+        merges_as: null,
       };
       const plain = (text: string | null) => (text ?? "").replace(/[\u2068\u2069]/g, "");
       const url = "/api/admin/security-questions/7";
@@ -3417,6 +3419,7 @@ describe("the Data page", () => {
           "can't be undone. It moves, across all portfolios: transactions 12, holdings 3, stored prices 40",
         );
         expect(card).not.toHaveTextContent(s.currency.anyPortfolio);
+        expect(card).not.toHaveTextContent("Once merged"); // both are of one kind
         fireEvent.click(within(card).getByRole("button", { name: s.sharedSecurity.merge }));
         const done = await within(card).findByRole("status");
         expect(plain(done.textContent)).toBe("Global Fund and Twin Fund are now one security.");
@@ -3460,6 +3463,22 @@ describe("the Data page", () => {
         fireEvent.click(within(card).getByRole("button", { name: /^Use .*USD/ }));
         await within(card).findByRole("status");
         expect(writes("POST")[0]?.body).toMatchObject({ answer: "accept", settles_kind: "bond" });
+      });
+
+      it("says the kind that a merge leaves when the two differ", async () => {
+        admin();
+        asked();
+        const merge = { ...twin, merges_as: "bond" as const };
+        facts = [fact({ field: "isin", stored: null, reported: "IL0011111111", merge })];
+        state.writes[`POST ${url}`] = () => [204, null];
+        renderPage();
+        const card = await screen.findByRole("article", { name: s.sharedSecurity.kind });
+        expect(plain(card.textContent)).toContain(
+          "tik has Global Fund as Bond and Twin Fund as ETF. Once merged, the kind is Bond in every portfolio.",
+        );
+        fireEvent.click(within(card).getByRole("button", { name: s.sharedSecurity.merge }));
+        await within(card).findByRole("status");
+        expect(writes("POST")[0]?.body).toMatchObject({ answer: "accept", merges_as: "bond" });
       });
 
       it("keeps two securities apart", async () => {
