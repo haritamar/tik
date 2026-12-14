@@ -21,7 +21,14 @@ from sqlalchemy import ColumnElement, Exists, and_, exists, func, or_, select, u
 from sqlalchemy.orm import Session, aliased
 
 from tik.access import demo_ids
-from tik.db.enums import ClaimField, ClaimStatus, CurrencySource, PriceUnit, SecurityKind
+from tik.db.enums import (
+    ClaimField,
+    ClaimStatus,
+    CurrencySource,
+    KindSource,
+    PriceUnit,
+    SecurityKind,
+)
 from tik.db.models import (
     Account,
     HoldingsSnapshot,
@@ -520,14 +527,18 @@ def _answerable(
 
 def _accept_kind(security: Security, claim: SecurityClaim, settled_by: int | None = None) -> None:
     claim.replaced_value, claim.settled_by = security.kind.value, settled_by
-    security.kind = SecurityKind(claim.value)
+    answered = security.kind_source is KindSource.MANUAL
+    claim.replaced_source = CurrencySource.MANUAL if answered else None
+    security.kind, security.kind_source = SecurityKind(claim.value), KindSource.REPORT
     claim.status, claim.answered_at = ClaimStatus.ACCEPTED, datetime.now(UTC)
 
 
 def _take_kind_back(security: Security, claim: SecurityClaim) -> None:
     if claim.replaced_value is not None:
         security.kind = SecurityKind(claim.replaced_value)
-    claim.replaced_value = claim.settled_by = None
+        answered = claim.replaced_source is CurrencySource.MANUAL
+        security.kind_source = KindSource.MANUAL if answered else None
+    claim.replaced_value = claim.replaced_source = claim.settled_by = None
     claim.status, claim.answered_at = ClaimStatus.PENDING, None
 
 

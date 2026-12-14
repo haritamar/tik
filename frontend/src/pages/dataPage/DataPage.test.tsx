@@ -56,6 +56,7 @@ interface State {
   tracks: TrackLink[];
   closed: ClosedQuestion[];
   sameFunds: components["schemas"]["SameFundOut"][];
+  kinds: components["schemas"]["KindQuestionOut"][];
   securities: SecurityOut[];
   priceGaps: PriceGap[];
   missing: MissingData[];
@@ -119,7 +120,8 @@ function openCounts(st: State) {
       outs.size +
       st.tracks.filter((t) => t.open).length +
       st.closed.filter((c) => c.open).length +
-      st.sameFunds.length,
+      st.sameFunds.length +
+      st.kinds.filter((k) => k.answer === null).length,
     held_files: st.health.reduce((n, a) => n + a.held_imports, 0),
     stale: st.health.filter((a) => a.stale && a.held_imports === 0).length,
   };
@@ -171,6 +173,7 @@ function serve() {
         "/api/health/tracks": state.tracks,
         "/api/health/closed": state.closed,
         "/api/health/same-funds": state.sameFunds,
+        "/api/health/kinds": state.kinds,
         "/api/securities": state.securities,
         "/api/health/prices": state.priceGaps,
         "/api/health/missing": state.missing,
@@ -240,6 +243,7 @@ beforeEach(() => {
     tracks: [],
     closed: [],
     sameFunds: [],
+    kinds: [],
     securities: [],
     priceGaps: [],
     missing: [],
@@ -1758,6 +1762,130 @@ describe("the Data page", () => {
       const card = await screen.findByRole("article", { name: he.data.sameFund.kind });
       expect(card).toHaveTextContent("הן אותה קרן?");
       expect(card).toHaveTextContent("אקסלנס");
+    });
+  });
+
+  describe("a security that no list has", () => {
+    type Kind = components["schemas"]["KindQuestionOut"];
+    const unknown = (over: Partial<Kind> = {}): Kind => ({
+      security_id: 41,
+      shared: false,
+      answer: null,
+      note: {
+        code: "what_kind",
+        params: { security_id: 41, security_name: "Old paper", number: "1111111" },
+        text: "What is Old paper (security number 1111111)?",
+      },
+      ...over,
+    });
+    const kindCard = () => screen.findByRole("article", { name: s.whatKind.kind });
+
+    it("asks what it is, and the answer can be changed", async () => {
+      state.kinds = [unknown()];
+      state.writes["POST /api/health/kinds"] = () => {
+        state.kinds = [unknown({ answer: "bond" })];
+        return [204, null];
+      };
+      renderPage();
+      const card = await kindCard();
+      expect(card).toHaveTextContent("What is Old paper (security number 1111111)?");
+      expect(card).not.toHaveTextContent(s.whatKind.shared);
+      for (const name of ["Bond", "Mutual fund", "Share", "ETF"]) {
+        expect(within(card).getByRole("button", { name })).toBeInTheDocument();
+      }
+      fireEvent.click(within(card).getByRole("button", { name: s.questions.later }));
+      expect(within(card).getByText(/keeps the question open/)).toBeInTheDocument();
+      expect(writes("POST")).toHaveLength(0);
+      fireEvent.click(within(card).getByRole("button", { name: "Bond" }));
+      expect(await within(card).findByText(/Recorded: .*Old paper.*Bond/)).toBeInTheDocument();
+      expect(writes("POST")[0]?.body).toEqual({
+        security_id: 41,
+        kind: "bond",
+        replaces: null,
+      });
+      // Changing it erases nothing: the answer stays until another is picked.
+      fireEvent.click(within(card).getByRole("button", { name: s.questions.changeAnswer }));
+      expect(within(card).getByText(/tik has it as "Bond"/)).toBeInTheDocument();
+      expect(within(card).queryByRole("button", { name: s.questions.later })).toBeNull();
+      expect(writes("POST")).toHaveLength(1);
+      fireEvent.click(within(card).getByRole("button", { name: "Share" }));
+      expect(await within(card).findByText(/Recorded: .*Old paper.*Share/)).toBeInTheDocument();
+      expect(writes("POST")[1]?.body).toEqual({
+        security_id: 41,
+        kind: "stock",
+        replaces: "bond",
+      });
+    });
+
+    it("says why when the question closed meanwhile", async () => {
+      state.kinds = [unknown()];
+      state.writes["POST /api/health/kinds"] = () => [
+        409,
+        { code: "question_closed", message: "x", details: {} },
+      ];
+      renderPage();
+      const card = await kindCard();
+      fireEvent.click(within(card).getByRole("button", { name: "ETF" }));
+      expect(await within(card).findByRole("alert")).toBeInTheDocument();
+    });
+
+    it("changes the answer that someone else gave meanwhile, after a refusal", async () => {
+      state.kinds = [unknown()];
+      state.writes["POST /api/health/kinds"] = () => {
+        state.kinds = [unknown({ answer: "bond" })];
+        return [204, null];
+      };
+      renderPage();
+      const card = await kindCard();
+      fireEvent.click(within(card).getByRole("button", { name: "Bond" }));
+      fireEvent.click(await within(card).findByRole("button", { name: s.questions.changeAnswer }));
+      state.writes["POST /api/health/kinds"] = () => {
+        state.kinds = [unknown({ answer: "stock" })];
+        return [409, { code: "question_closed", message: "x", details: {} }];
+      };
+      fireEvent.click(within(card).getByRole("button", { name: "ETF" }));
+      expect(await within(card).findByText(/tik has it as "Share"/)).toBeInTheDocument();
+      state.writes["POST /api/health/kinds"] = () => [204, null];
+      fireEvent.click(within(card).getByRole("button", { name: "ETF" }));
+      expect(await within(card).findByText(/Recorded: .*Old paper.*ETF/)).toBeInTheDocument();
+      expect(writes("POST")[2]?.body).toEqual({ security_id: 41, kind: "etf", replaces: "stock" });
+    });
+
+    it("lists an earlier answer, which opens its card again to be changed", async () => {
+      state.kinds = [unknown({ answer: "stock" })];
+      state.writes["POST /api/health/kinds"] = () => {
+        state.kinds = [unknown({ answer: "etf" })];
+        return [204, null];
+      };
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: /earlier answer/i }));
+      const list = screen.getByRole("list", { name: s.answered.title });
+      expect(within(list).getByText(/Recorded: .*Old paper.*Share/)).toBeInTheDocument();
+      fireEvent.click(within(list).getByRole("button", { name: s.questions.changeAnswer }));
+      const card = await kindCard();
+      expect(within(card).getByText(/tik has it as "Share"/)).toBeInTheDocument();
+      fireEvent.click(within(card).getByRole("button", { name: "ETF" }));
+      expect(await within(card).findByText(/Recorded: .*Old paper.*ETF/)).toBeInTheDocument();
+      expect(writes("POST")[0]?.body).toEqual({ security_id: 41, kind: "etf", replaces: "stock" });
+    });
+
+    it("is an administrator's when others hold it, even as a viewer, and else a manager's", async () => {
+      state.portfolios = [{ id: 1, name: "Mine", locale: "en", role: "view" }];
+      state.kinds = [unknown({ shared: true }), unknown({ security_id: 42 })];
+      renderPage();
+      const [shared, own] = await screen.findAllByRole("article", { name: s.whatKind.kind });
+      if (!shared || !own) throw new Error("two cards expected");
+      expect(shared).toHaveTextContent(s.whatKind.shared);
+      expect(within(shared).getByRole("button", { name: "Bond" })).toBeInTheDocument();
+      expect(within(own).queryByRole("button", { name: "Bond" })).toBeNull();
+    });
+
+    it("is worded in Hebrew too", async () => {
+      state.kinds = [unknown()];
+      renderPage("he");
+      const card = await screen.findByRole("article", { name: he.data.whatKind.kind });
+      expect(card).toHaveTextContent("מספר נייר 1111111");
+      expect(within(card).getByRole("button", { name: "אג״ח" })).toBeInTheDocument();
     });
   });
 

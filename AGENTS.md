@@ -170,7 +170,7 @@ Requires uv, Node `^22.22.2`, `^24.15.0` or `>=26` (jsdom 30 and Vitest skip 23/
 | Coverage, start dates, completeness per account | `cd backend && uv run tik health --portfolio NAME` |
 | Fetch new FX rates, CPI and prices (network access, besides `tik fetch`) | `cd backend && uv run tik refresh-market-data` |
 | List / set a security's price ticker (Yahoo or Google form) | `cd backend && uv run tik ticker [KEY TICKER]` |
-| Rebuild the TASE ticker catalog from fresh market.tase.co.il CSV downloads (same day): shares, ETFs and Foreign ETFs in English, and shares in Hebrew too (the names tik shows) | `cd backend && uv run python -m tik.marketdata.catalog FILE.csv ...` |
+| Rebuild the TASE ticker catalog from fresh market.tase.co.il CSV downloads (same day): shares, ETFs, Foreign ETFs, government bonds, corporate bonds and T-bills in English, and shares in Hebrew too (the names tik shows) | `cd backend && uv run python -m tik.marketdata.catalog FILE.csv ...` |
 | Rebuild the fund metadata catalog from three downloads, each in English and in Hebrew (six files, same day): Maya's mutual funds list (Download), market.tase.co.il's ETFs and Foreign ETFs (CSV) | `cd backend && uv run python -m tik.marketdata.fund_catalog FILE.csv ...` |
 | Enter a manual price | `cd backend && uv run tik price KEY DD/MM/YYYY PRICE` |
 | Record (or `--undo`) a stock split Yahoo doesn't list, which `tik health` names | `cd backend && uv run tik split KEY DD/MM/YYYY RATIO [--undo]` |

@@ -1221,6 +1221,35 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/health/kinds": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Kind Question List
+     * @description The portfolio's securities with a TASE number that is in none of TASE's lists and that no
+     *     source prices (a bond that matured, say): what is each? Then the answers given, which can be
+     *     changed. One others hold too is listed for an admin only.
+     */
+    get: operations["listKindQuestions"];
+    put?: never;
+    /**
+     * Answer Kind Question
+     * @description Say what the security is, or change that answer (`replaces`: the one shown). The portfolio's
+     *     own is for its managers; one others hold too is for an admin who has this portfolio, whatever
+     *     their role here. One that isn't asked any more, or was answered otherwise meanwhile, answers
+     *     `question_closed`: nothing is written.
+     */
+    post: operations["answerKindQuestion"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/health/track-files": {
     parameters: {
       query?: never;
@@ -2886,7 +2915,7 @@ export interface components {
       batch?: ("first" | "next") | null;
       /**
        * Seen
-       * @description the `token` of the preview the user approved. Also for a file saved on its own: 409 `preview_changed` when it would now change a security that others hold and that preview didn't say so
+       * @description the `token` of the preview the user approved. Also for a file saved on its own: 409 `preview_changed` when it would now change a security that others hold, or replace a currency or a kind the user picked, and that preview didn't say so
        */
       seen?: string | null;
     };
@@ -4005,6 +4034,33 @@ export interface components {
       /** Query Id */
       query_id?: string | null;
     };
+    /** @enum {string} */
+    KindAnswer: "bond" | "mutual_fund" | "stock" | "etf";
+    /**
+     * KindIn
+     * @description What a security that `listKindQuestions` asks about is.
+     */
+    KindIn: {
+      /** Security Id */
+      security_id: number;
+      kind: components["schemas"]["KindAnswer"];
+      /** @description the answer shown, when this changes it; null for the first one */
+      replaces?: components["schemas"]["KindAnswer"] | null;
+    };
+    /**
+     * KindQuestionOut
+     * @description A TASE security that no list has and no source prices: the question "what is it?", or the
+     *     answer given (`answer`), which can be changed. `shared`: other portfolios hold it too, so
+     *     only an admin is asked and the answer changes it for everyone.
+     */
+    KindQuestionOut: {
+      /** Security Id */
+      security_id: number;
+      /** Shared */
+      shared: boolean;
+      answer: components["schemas"]["SecurityKind"] | null;
+      note: components["schemas"]["NoteOut"];
+    };
     /**
      * Locale
      * @enum {string}
@@ -4228,7 +4284,7 @@ export interface components {
     OpenCountsOut: {
       /**
        * Questions
-       * @description open questions: quiet periods, transfers out, splits, tracks, closed accounts and same-fund pairs (the currency and security questions are an admin's own)
+       * @description open questions: quiet periods, transfers out, splits, tracks, closed accounts, same-fund pairs and securities of unknown kind (the currency and security questions are an admin's own)
        */
       questions: number;
       /**
@@ -8486,6 +8542,72 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["SameFundIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  listKindQuestions: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["KindQuestionOut"][];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  answerKindQuestion: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["KindIn"];
       };
     };
     responses: {

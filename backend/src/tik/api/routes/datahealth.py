@@ -31,6 +31,8 @@ from tik.api.analytics_schemas import (
     EstimateOut,
     FundFeeQuestionOut,
     HistoryCutOut,
+    KindIn,
+    KindQuestionOut,
     MessageOut,
     MissingOut,
     OpenCountsOut,
@@ -93,6 +95,12 @@ from tik.reconcile.fund_questions import (
     yahoo_ticker,
 )
 from tik.reconcile.health import account_health, portfolio_health
+from tik.reconcile.kind_questions import (
+    KindClosedError,
+    KindNotAManagerError,
+    answer_kind,
+    kind_questions,
+)
 from tik.reconcile.price_gaps import price_gaps
 from tik.reconcile.quiet import confirm_quiet, confirmed_quiet, suggest_quiet, undo_quiet
 from tik.reconcile.rebuild_notes import file_notes, manual_coin_notes, same_symbol_notes
@@ -363,6 +371,57 @@ def answer_same_fund(
     except same_fund.QuestionClosedError:
         raise ApiError(409, "question_closed", "this isn't asked any more") from None
     except same_fund.NotAManagerError:
+        raise ApiError(403, "forbidden", "you can view this portfolio but not change it") from None
+    session.commit()
+
+
+@router.get("/kinds", operation_id="listKindQuestions")
+def kind_question_list(
+    session: SessionDep, portfolio: PortfolioDep, user: UserDep
+) -> list[KindQuestionOut]:
+    """The portfolio's securities with a TASE number that is in none of TASE's lists and that no
+    source prices (a bond that matured, say): what is each? Then the answers given, which can be
+    changed. One others hold too is listed for an admin only."""
+    return kinds_check(session, portfolio, user.is_admin)
+
+
+def kinds_check(session: Session, portfolio: Portfolio, is_admin: bool) -> list[KindQuestionOut]:
+    """Stored per portfolio and whether the user is an admin, as the same-fund pairs."""
+
+    def compute() -> list[KindQuestionOut]:
+        return [
+            KindQuestionOut(security_id=q.security_id, shared=q.shared, answer=q.answer,
+                            note=note_out(q.note))
+            for q in kind_questions(session, portfolio.id, is_admin)
+        ]  # fmt: skip
+
+    return _stored(
+        session, portfolio, "kinds", list[KindQuestionOut], compute, {"is_admin": is_admin}
+    )
+
+
+@router.post("/kinds", dependencies=[NoRebuild], operation_id="answerKindQuestion", status_code=204)
+def answer_kind_question(
+    body: KindIn,
+    session: WritableSessionDep,
+    portfolio: MemberPortfolioWritableDep,
+    user: WritableUserDep,
+    settings: SettingsDep,
+) -> None:
+    """Say what the security is, or change that answer (`replaces`: the one shown). The portfolio's
+    own is for its managers; one others hold too is for an admin who has this portfolio, whatever
+    their role here. One that isn't asked any more, or was answered otherwise meanwhile, answers
+    `question_closed`: nothing is written."""
+    can_manage = role_in(session, user, portfolio.id) is Role.MANAGE
+    try:
+        answer_kind(
+            session, portfolio.id, user.is_admin, can_manage, body.security_id,
+            SecurityKind(body.kind), SecurityKind(body.replaces) if body.replaces else None,
+            before=lambda: backup_database(session, settings, "answer"),
+        )  # fmt: skip
+    except KindClosedError:
+        raise ApiError(409, "question_closed", "this isn't asked any more") from None
+    except KindNotAManagerError:
         raise ApiError(403, "forbidden", "you can view this portfolio but not change it") from None
     session.commit()
 
@@ -831,6 +890,7 @@ def open_counts_check(
             accounts_check(session, portfolio), tracks_check(session, portfolio),
             closed_check(session, portfolio), splits_check(session, portfolio),
             same_funds_check(session, portfolio, is_admin),
+            kinds_check(session, portfolio, is_admin),
         ),
         {"is_admin": is_admin},
     )  # fmt: skip
@@ -852,14 +912,16 @@ def count_open(
     closed: list[ClosedOut],
     splits: SplitsOut,
     same_funds: list[SameFundOut],
+    kinds: list[KindQuestionOut],
 ) -> OpenCountsOut:
     """One question per suggested quiet period, per change in units asked about as a split, per
     transfer out waiting for an answer (however many candidates it has), per open track and closed
-    question and per pair asked about as the same fund; held files per account; overdue accounts
-    that hold no file (a held file is counted once, as held)."""
+    question, per pair asked about as the same fund and per security of unknown kind; held files per
+    account; overdue accounts that hold no file (a held file is counted once, as held)."""
     return OpenCountsOut(
         questions=len(quiet) + len(splits.questions) + len(waiting_outflows(transfers))
-        + sum(t.open for t in tracks) + sum(c.open for c in closed) + len(same_funds),
+        + sum(t.open for t in tracks) + sum(c.open for c in closed) + len(same_funds)
+        + sum(k.answer is None for k in kinds),
         held_files=sum(h.held_imports for h in health),
         stale=sum(h.stale and h.held_imports == 0 for h in health),
     )  # fmt: skip

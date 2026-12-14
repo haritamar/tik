@@ -1,21 +1,30 @@
-"""A TASE security's kind, from the fund catalog and from how it is priced.
+"""A TASE security's kind, from the TASE catalogs and from how it is priced.
 
 A security with a TASE number that no report or user classified gets ETF by default. This turns
-that default into the kind the catalogs (or Funder) say: the fund catalog's, else STOCK for a
-number the ticker catalog downloaded from TASE's shares list, else MUTUAL_FUND when it is priced
-from Funder or from a Maya price file (both only have mutual funds). Never decided by the
-security's name, and never money market without the fund catalog. STOCK and MONEY_MARKET are never
-undone without a catalog saying otherwise: a share that drops out of the ticker catalog keeps STOCK
-(it doesn't fall back to ETF or MUTUAL_FUND), while a STOCK that the fund catalog lists, or that
-the ticker catalog lists as an ETF, takes that kind.
+that default into the kind the catalogs (or Funder) say: the fund catalog's, else BOND or STOCK
+for a number the ticker catalog downloaded from TASE's bond or shares lists, else MUTUAL_FUND when
+it is priced from Funder or from a Maya price file (both only have mutual funds). Never decided by
+the security's name, and never money market without the fund catalog. STOCK, BOND and MONEY_MARKET
+are never undone without a catalog saying otherwise: a share that drops out of the ticker catalog
+keeps STOCK (it doesn't fall back to ETF or MUTUAL_FUND), while a STOCK that the fund catalog
+lists, or that the ticker catalog lists as an ETF, takes that kind.
 
-The rule can't tell a kind a report or the user chose from the default: there is no source field
-for the kind, and today no TASE importer sets a default kind but ETF. If one ever sets another
-default kind for a TASE number, it needs that field first. (A stock that IBKR reported by ISIN
-and a TASE report later gives a number to is such a case: the fund catalog may then change it to
-a fund kind; any other stock stays.) Otsar's holdings export sets BOND for the rows under its
-bond headers (old#564): not a default kind, so this rule never changes it. It also replaces
-a default kind stored before (old#586, `ingest/staging.py`).
+A number in no catalog that no source prices is asked about on Data ("What is NAME?",
+`tik.reconcile.kind_questions`); until it is answered it keeps the default.
+
+BOND is one bond held directly: government, corporate or a T-bill (Makam), never a bond fund, which
+is a fund. It counts whole as bonds in the allocation, has no management fee, is priced by its
+catalog ticker or its reports (never Funder), and gets no Maya file. Three things set it: TASE's
+bond lists (this rule), a report that lists it under a bond header (Otsar's holdings export,
+old#564, also over a default kind stored before, old#586, `ingest/staging.py`), and the user's
+answer.
+
+`Security.kind_source` tells them apart. MANUAL (the user's answer) is never changed by this rule.
+A BOND that a report states, or from before that column, isn't either; one from the catalog
+(CATALOG) is, when its number turns out to be a broker's own for a foreign security, or another
+list has it. NULL on any other kind is the default or this rule's. A stock that IBKR reported by
+ISIN and a TASE report later gives a number to has NULL too: the fund catalog may then change it to
+a fund kind; any other stock stays.
 """
 
 from __future__ import annotations
@@ -25,13 +34,14 @@ from collections import Counter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.db.enums import PriceSource, SecurityKind
+from tik.db.enums import KindSource, PriceSource, SecurityKind
 from tik.db.models import Price, Security
 from tik.marketdata import catalog, fund_catalog
 from tik.marketdata.funder import FUNDER
 from tik.marketdata.tase import tase_number
 
-# The kinds a TASE number gets by default; only these are ever changed.
+# The kinds a TASE number gets without a report or an answer; besides a bond from the catalog, only
+# these are ever changed.
 DERIVED_KINDS = (
     SecurityKind.ETF,
     SecurityKind.MUTUAL_FUND,
@@ -69,14 +79,18 @@ def priced_as_a_fund(session: Session, security: Security) -> bool:
 
 def derived_kind(session: Session, security: Security) -> SecurityKind:
     """The kind a security should have; its current kind when nothing says otherwise."""
-    if security.kind not in DERIVED_KINDS:
+    if security.kind_source is KindSource.MANUAL:
+        return security.kind
+    listed_bond = security.kind is SecurityKind.BOND and security.kind_source is KindSource.CATALOG
+    if security.kind not in DERIVED_KINDS and not listed_bond:
         return security.kind
     number = tase_number(security)  # a broker's own number for a foreign security: not looked up
     if number is None:
-        if security.tase_number and security.kind in (SecurityKind.MUTUAL_FUND,
-                                                      SecurityKind.MONEY_MARKET):  # fmt: skip
-            # Only this rule sets these on a numbered security, so on a broker's own number
-            # they came from a TASE fund that shares it (old#567): back to a new one's default.
+        if security.tase_number and (
+            listed_bond or security.kind in (SecurityKind.MUTUAL_FUND, SecurityKind.MONEY_MARKET)
+        ):
+            # Only this rule sets these on a numbered security, so on a broker's own number they
+            # came from a TASE security that shares it (old#567): back to a new one's default.
             # STOCK stays: IBKR sets it, and an Otsar report may later give the stock a number.
             return SecurityKind.ETF
         return security.kind
@@ -86,9 +100,11 @@ def derived_kind(session: Session, security: Security) -> SecurityKind:
     if security.kind is SecurityKind.MONEY_MARKET:
         return security.kind  # only the fund catalog decides it, so only it undoes it
     listing = catalog.listing_kind(number)
+    if listing == catalog.BOND:
+        return SecurityKind.BOND
     if listing == catalog.SHARE:
         return SecurityKind.STOCK  # the fund catalog (above) wins when it lists the number
-    if security.kind is SecurityKind.STOCK:
+    if security.kind is SecurityKind.STOCK or listed_bond:
         if listing in (catalog.ETF, catalog.FOREIGN_ETF):
             return SecurityKind.ETF  # the ticker catalog moved it to a fund list: undone
         return security.kind  # never decided without a catalog, so never undone without one
@@ -104,6 +120,7 @@ def reclassify(session: Session, security: Security) -> tuple[SecurityKind, Secu
     if new is security.kind:
         return None
     old, security.kind = security.kind, new
+    security.kind_source = KindSource.CATALOG if new is SecurityKind.BOND else None
     return old, new
 
 

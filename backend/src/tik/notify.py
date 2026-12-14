@@ -468,6 +468,9 @@ def _waiting(
             add(managers, check(look))
     if asked:
         add(asked, check(waiting.admin_questions))
+    for user_id in sorted(asked):
+        theirs = [p for p, managers in managed.items() if user_id in managers]
+        add([user_id], check(partial(waiting.admin_kinds, portfolio_ids=theirs)))
     return found
 
 
@@ -540,12 +543,14 @@ def _known(
     check that breaks leaves out only what it looks for."""
     with db.sessions() as session:
         portfolios = _managed(session, [user_id]) if portfolio_id is None else [portfolio_id]
-        is_admin = portfolio_id is None and user_id in _admins(session, settings.auth)
+        is_admin = user_id in _admins(session, settings.auth)
     checks: list[Callable[[Session], list[Waiting]]] = [
         partial(waiting.questions, settings=settings, portfolio_id=p) for p in portfolios
     ]
-    if is_admin:
+    if is_admin and portfolio_id is None:
         checks.append(waiting.admin_questions)
+    if is_admin:  # asked only in the portfolios that hold the security
+        checks.append(partial(waiting.admin_kinds, portfolio_ids=list(portfolios)))
     found: list[Waiting] = []
     for check in checks:
         try:

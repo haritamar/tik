@@ -113,6 +113,8 @@ NOT_COVERED: dict[type[enum.StrEnum], str] = {
     enums.ImportStatus: "a file on its way in: every file of the demo is imported",
     enums.JobKind: "jobs are the site's, not a portfolio's",
     enums.JobStatus: "as JobKind",
+    enums.KindSource: "manual is a person's answer about a shared security: the demo has none, and "
+    "its invented securities get their kind from its files",
     enums.Locale: "a user's language",
     enums.MappingCondition: "how tik reads an action: no page shows it",
     enums.NotificationKind: "a user's switches",

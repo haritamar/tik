@@ -39,6 +39,7 @@ from tik.db.enums import (
     CurrencySource,
     ImportStatus,
     Institution,
+    KindSource,
     MappingCondition,
     PriceUnit,
     ReportKind,
@@ -187,13 +188,16 @@ FOR_ALL_NOTES = {
     "securities_merge_for_all",
     "merge_changes_for_all",
 }
+# And those of what a person picked: a commit whose preview didn't say them is shown again.
+UNSEEN_REFUSED = FOR_ALL_NOTES | {"currency_replaced", "kind_replaced"}
 
 # Warnings that say a commit rewrites something stored that the diff doesn't show: rows typed by
-# hand, a currency picked by hand, the next report's restated opening, a fact or a merge that also
-# changes what other portfolios see (an admin's import: committing it confirms that).
+# hand, a currency or a kind picked by hand, the next report's restated opening, a fact or a merge
+# that also changes what other portfolios see (an admin's import: committing it confirms that).
 REPLACING_NOTES = FOR_ALL_NOTES | {
     "corrections_replaced_by_report",
     "currency_replaced",
+    "kind_replaced",
     "next_restated",
     "next_restatement_goes",
 }
@@ -289,11 +293,12 @@ class Preview:
         return ".".join([_digest(content), *sorted({_digest([w.code, w]) for w in self.warnings})])
 
     def changes_unseen(self, token: str) -> bool:
-        """Whether it would change a security for every holder, which the preview with this token
-        didn't say (someone else has imported it since)."""
+        """Whether it would change a security for every holder, or a kind or currency the user
+        picked, which the preview with this token didn't say (someone else has imported it, or
+        the user has answered, since)."""
         seen = set(token.split(".")[1:])
         return any(
-            w.code in FOR_ALL_NOTES and _digest([w.code, w]) not in seen for w in self.warnings
+            w.code in UNSEEN_REFUSED and _digest([w.code, w]) not in seen for w in self.warnings
         )
 
     def still_as_seen(self, token: str) -> bool:
@@ -1662,6 +1667,12 @@ class ImportService:
         about: an assumed one leaves the question of an unknown currency as it is."""
         says_bond = self._says_bond(security, ref)
         bond = self._becomes_bond(security, ref) and self._may_change(security)
+        agrees = (  # what another source said is now a report's: the kind rule leaves it alone
+            ref.kind is SecurityKind.BOND
+            and security.kind is SecurityKind.BOND
+            and not self._currency_waits(security, self._proposals(security, ref))
+            and (security.kind_source is not KindSource.MANUAL or self._may_change(security))
+        )
         for p in self._proposals(security, ref):
             if self._waits(security, p):
                 if import_id and (p.field is not ClaimField.CURRENCY or ref.currency_stated):
@@ -1685,8 +1696,8 @@ class ImportService:
             and (self._may_change(security) or self._only_assumed(security))
         ):  # the same currency, now stated by a report: it can't be picked by hand any more
             security.currency_source = CurrencySource.REPORT
-        if bond:
-            security.kind = SecurityKind.BOND
+        if bond or agrees:
+            security.kind, security.kind_source = SecurityKind.BOND, KindSource.REPORT
         elif says_bond and import_id:
             # Also while the currency waits: accepting that one settles both (#61).
             claims.record(
@@ -1852,6 +1863,24 @@ class ImportService:
                 said.add((security.id, "kind"))
                 preview.warnings.append(
                     self._for_all_note(security, "kind", SecurityKind.BOND.value)
+                )
+            elif (
+                security.kind_source is KindSource.MANUAL
+                and (security.id, "kind") not in said
+                and self._becomes_bond(security, ref)
+                and self._may_change(security)
+            ):
+                said.add((security.id, "kind"))
+                preview.warnings.append(
+                    Note(
+                        "kind_replaced",
+                        f"{security.name}: the report lists it as a bond; replacing the answer "
+                        f"that it is {security.kind.value.replace('_', ' ')}",
+                        security_id=security.id,
+                        security_name=security.name,
+                        stored=security.kind.value,
+                        reported=SecurityKind.BOND.value,
+                    )
                 )
         for security, merged in merges.values():
             for fact, value in (
@@ -2261,7 +2290,9 @@ class ImportService:
             self._lock_changed(self._import(imp_id))
         preview = self.preview(imp_id)
         if seen is not None and preview.changes_unseen(seen):  # known only once they are held
-            raise PreviewChangedError("it now changes a security that others hold")
+            raise PreviewChangedError(
+                "it now changes a security that others hold, or what you picked"
+            )
         if preview.blockers:
             raise ImportError_("can't commit yet: " + "; ".join(preview.blockers))
         imp = self._import(imp_id)
@@ -3542,6 +3573,7 @@ class ImportService:
                 ),
                 price_unit=ref.price_unit,
                 kind=ref.kind or _default_kind(ref.key, is_tase, ref.currency),
+                kind_source=KindSource.REPORT if ref.kind is SecurityKind.BOND else None,
             )
             self.session.add(security)
             self.session.flush()

@@ -10,15 +10,14 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.flows import TRANSFERS, AccountData
 from tik.analytics.known import checked
-from tik.db.enums import PriceSource, SecurityKind
-from tik.db.models import Account, Price, Security
-from tik.marketdata.funder import FUNDER
-from tik.marketdata.prices import PriceError, load_table, ticker_for
+from tik.db.enums import SecurityKind
+from tik.db.models import Account, Security
+from tik.marketdata.kinds import priced_as_a_fund
+from tik.marketdata.prices import PriceError, known_not_a_fund, load_table
 from tik.marketdata.tase import tase_number
 from tik.reconcile.early_reports import early_cuts
 from tik.reconcile.freshness import local_today
@@ -84,19 +83,13 @@ def held_days(data: AccountData, today: date, needed: bool = False) -> dict[int,
 
 
 def priced_like_a_fund(session: Session, security: Security) -> bool:
-    """A mutual fund by kind, or by how it is priced: a TASE security that gets its prices from
-    Funder (the kind is only a default, ETF, until the portfolio or a report says otherwise).
-    Never a bond: Maya has no fund page for it."""
+    """A mutual fund by kind, or by what prices it: its own ticker is Funder, or it has prices from
+    Funder or a Maya file (the kind may still be the default, ETF, until the rule next runs).
+    Never what is known not to be a fund, nor a TASE number only by Funder being its default
+    ticker: that one is asked about (`kind_questions`)."""
     if security.kind in FUND_KINDS:
         return True
-    if security.kind is SecurityKind.BOND:
-        return False
-    if ticker_for(security) == FUNDER:
-        return True
-    stored = select(Price.security_id).where(
-        Price.security_id == security.id, Price.source == PriceSource.FUNDER
-    )
-    return session.scalar(stored.limit(1)) is not None
+    return not known_not_a_fund(security) and priced_as_a_fund(session, security)
 
 
 def takes_price_file(session: Session, security: Security) -> bool:

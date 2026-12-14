@@ -763,6 +763,20 @@ export function useAnswerSameFund() {
   });
 }
 
+/** Say what a security that no list has is, or change that answer (`replaces`: the one shown). */
+export function useAnswerKind() {
+  const { portfolioId } = usePortfolioScope();
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (body: Schemas["KindIn"]) => {
+      const result = await api.POST("/api/health/kinds", { ...forPortfolio(portfolioId), body });
+      if (!result.response.ok) unwrap({ ...result, data: undefined });
+    },
+    // Also after a refusal: the question may have closed meanwhile.
+    onSettled: refresh,
+  });
+}
+
 /** Units no account received: sold, given away, or moved to an account not in tik. */
 export function useRecordOutcome() {
   const { portfolioId } = usePortfolioScope();

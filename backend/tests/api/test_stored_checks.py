@@ -25,6 +25,7 @@ from tik.api.analytics_schemas import (
     ArrivalOut,
     CashPairOut,
     ClosedOut,
+    KindQuestionOut,
     OpenCountsOut,
     PairOut,
     QuietOut,
@@ -36,6 +37,7 @@ from tik.api.analytics_schemas import (
 )
 from tik.api.main import create_app
 from tik.api.routes import datahealth
+from tik.db.enums import SecurityKind
 from tik.db.models import Account, AnalyticsCache
 from tik.ingest import same_fund
 
@@ -49,6 +51,7 @@ CHECKS = {
     "missing": "/api/health/missing",
     "funds": "/api/health/funds",
     "same-funds": "/api/health/same-funds",
+    "kinds": "/api/health/kinds",
     "track-files": "/api/health/track-files",
     "quiet": "/api/health/quiet",
     "quiet-confirmed": "/api/health/quiet/confirmed",
@@ -63,6 +66,7 @@ COMPUTE = {
     "accounts": "_accounts", "prices": "_prices", "missing": "_missing",
     "funds": "_funds", "track-files": "_track_files",
     "quiet": "_quiet", "quiet-confirmed": "confirmed_quiet", "splits": "_splits",
+    "kinds": "kind_questions",
     "transfers": "_transfers", "tracks": "_tracks", "closed": "_closed",
     "open-counts": "count_open",
 }  # fmt: skip
@@ -172,7 +176,7 @@ def test_the_badge_counts_are_one_request_served_from_the_table_after_the_first(
 ) -> None:
     first = client.get(CHECKS["open-counts"]).json()
     counted = ("open-counts", "quiet", "transfers", "accounts", "tracks", "closed", "splits",
-               "same-funds")  # fmt: skip
+               "same-funds", "kinds")  # fmt: skip
     assert cache.counts == Counter(dict.fromkeys(counted, 1))
     assert client.get(CHECKS["open-counts"]).json() == first
     assert cache.counts["open-counts"] == 1  # nothing changed: from the table
@@ -185,7 +189,7 @@ def test_the_badge_counts_are_one_request_served_from_the_table_after_the_first(
     assert first == {
         "questions": len(lists["quiet"]) + len(lists["splits"]["questions"]) + len(outflows)
         + sum(t["open"] for t in lists["tracks"]) + sum(c["open"] for c in lists["closed"])
-        + len(lists["same-funds"]),
+        + len(lists["same-funds"]) + sum(k["answer"] is None for k in lists["kinds"]),
         "held_files": sum(h["held_imports"] for h in lists["accounts"]),
         "stale": sum(h["stale"] and not h["held_imports"] for h in lists["accounts"]),
     }  # fmt: skip
@@ -210,7 +214,8 @@ def test_after_an_answer_the_checks_are_computed_again_and_equal_a_fresh_computa
     assert get(client, "quiet-confirmed") != before["quiet-confirmed"]
     # The quiet period is answered; the arrival it uncovered is asked instead.
     assert len(client.get(CHECKS["transfers"]).json()["arrivals"]) == 1
-    assert client.get(CHECKS["open-counts"]).json()["questions"] == 1
+    unknown = len(client.get(CHECKS["kinds"]).json())  # the books' invented numbers
+    assert client.get(CHECKS["open-counts"]).json()["questions"] == 1 + unknown
 
 
 def test_the_rebuild_notes_are_never_stored(
@@ -272,7 +277,7 @@ def test_count_open_counts_each_transfer_out_once_and_held_files_apart() -> None
     splits = SplitsOut(questions=[], answered=[])
     quiet = [QuietOut.model_construct(), QuietOut.model_construct()]
     health = [_account_health(2, True), _account_health(0, True), _account_health(1, False)]
-    counts = datahealth.count_open(quiet, transfers, health, [], [], splits, [])
+    counts = datahealth.count_open(quiet, transfers, health, [], [], splits, [], [])
     # Two quiet periods and four transfers out (1 to 4); a held account's lateness is held.
     assert counts == OpenCountsOut(questions=6, held_files=3, stale=1)
     tracks = [TrackLinkOut.model_construct(open=o) for o in (True, False, True)]
@@ -281,5 +286,6 @@ def test_count_open_counts_each_transfer_out_once_and_held_files_apart() -> None
         questions=[SplitQuestionOut.model_construct(), SplitQuestionOut.model_construct()]
     )
     same = [mock.sentinel.pair]
-    counts = datahealth.count_open([], none, [], tracks, closed, two_splits, same)  # type: ignore[arg-type]
-    assert counts == OpenCountsOut(questions=2 + 1 + 2 + 1, held_files=0, stale=0)
+    kinds = [KindQuestionOut.model_construct(answer=a) for a in (None, None, SecurityKind.BOND)]
+    counts = datahealth.count_open([], none, [], tracks, closed, two_splits, same, kinds)  # type: ignore[arg-type]
+    assert counts == OpenCountsOut(questions=2 + 1 + 2 + 1 + 2, held_files=0, stale=0)

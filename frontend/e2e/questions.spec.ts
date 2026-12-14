@@ -155,3 +155,38 @@ test("\"exact data only\" starts Home's chart and Returns' period at the transac
   await expect(period.getByRole("button", exact)).toHaveAttribute("aria-pressed", "true");
   await expect(table.getByRole("columnheader", { name: "מאז 01/04/2024" })).toBeVisible();
 });
+
+// The fund's number is invented, so no list has it. Last, as an answer stays: it can only be
+// changed for another, and its security is in this portfolio alone.
+test("what a security is: answer, reload, change the answer", async ({ page }, info) => {
+  test.skip(info.project.name !== "he-light", "edits shared data once per run");
+  const s = he.data.whatKind;
+  const kinds = he.security.kinds;
+  const portfolio = { "X-Tik-Portfolio": String(await oldStatements(page)) };
+  const url = `${origin(PORTS.seeded)}/api/health/kinds`;
+  type Kinds = { security_id: number; answer: string | null }[];
+  const stored = async () =>
+    (await (await page.request.get(url, { headers: portfolio })).json()) as Kinds;
+  const [before] = await stored();
+
+  await page.goto(`${origin(PORTS.seeded)}/#/data`);
+  const card = page.getByRole("article", { name: s.kind });
+  const earlier = page.getByRole("button", { name: /\(\d+\)$/ });
+  const row = page
+    .getByRole("list", { name: he.data.answered.title })
+    .getByRole("listitem")
+    .filter({ hasText: "קרן מתפצלת סינתטית" });
+  if (before?.answer === null) {
+    // (a retry finds the failed attempt's answer instead)
+    await expect(card).toContainText("קרן מתפצלת סינתטית");
+    await card.getByRole("button", { name: kinds.bond, exact: true }).click();
+    await expect(card.getByRole("status")).toContainText(kinds.bond);
+    await page.reload();
+  }
+  await earlier.click();
+  await expect(card).toBeHidden();
+  await row.getByRole("button").click();
+  await card.getByRole("button", { name: kinds.mutual_fund, exact: true }).click();
+  await expect(card.getByRole("status")).toContainText(kinds.mutual_fund);
+  expect((await stored()).map((k) => k.answer)).toEqual(["mutual_fund"]);
+});

@@ -17,8 +17,8 @@ export interface OpenCounts {
    * account whose investment track is asked about, one per emptied account asked about as closed,
    * one per change in units asked about as a split or a trade, and (an administrator only) one per
    * security whose currency is unknown, in any portfolio, and one per thing a report says about a
-   * security that others hold too; and one per pair of entries that look like one fund bought
-   * abroad.
+   * security that others hold too; one per pair of entries that look like one fund bought
+   * abroad; and one per security that no list has ("what is it?").
    */
   questions: number;
   /**
