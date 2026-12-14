@@ -18,6 +18,7 @@ from tik.db.enums import (
     PortfolioGroup,
     Region,
     ReportCadence,
+    SecurityKind,
     Style,
     TransferOutcome,
 )
@@ -726,6 +727,24 @@ class SameFundOut(BaseModel):
     note: NoteOut
 
 
+class KindIn(In):
+    """What a security that `listKindQuestions` asks about is."""
+
+    security_id: Id
+    kind: Literal["bond", "mutual_fund", "stock", "etf"]
+
+
+class KindQuestionOut(BaseModel):
+    """A TASE security that no list has and no source prices: the question "what is it?", or the
+    answer given (`answer`), which can be changed back. `shared`: other portfolios hold it too, so
+    only an admin is asked and the answer changes it for everyone."""
+
+    security_id: int
+    shared: bool
+    answer: SecurityKind | None
+    note: NoteOut
+
+
 class TrackFileSuggestionOut(BaseModel):
     """A pension account with no track data to look its balance through by: what it misses and the
     steps left for it. The links are for the user to open (tik never fetches them)."""
@@ -962,7 +981,8 @@ class OpenCountsOut(BaseModel):
 
     questions: int = Field(
         description="open questions: quiet periods, transfers out, splits, tracks, closed "
-        "accounts and same-fund pairs (the currency and security questions are an admin's own)"
+        "accounts, same-fund pairs and securities of unknown kind (the currency and security "
+        "questions are an admin's own)"
     )
     held_files: int = Field(
         description="files assigned to an account and held for an answer about unknown actions"

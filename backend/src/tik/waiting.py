@@ -21,6 +21,7 @@ from tik.db.enums import ImportStatus
 from tik.db.models import Import, Portfolio, Transaction
 from tik.ingest import claims, same_fund
 from tik.ingest.staging import held_files, staged_since
+from tik.reconcile.kind_questions import shared_open
 
 QUESTION = "question"
 FILE = "file"
@@ -65,6 +66,9 @@ def questions(session: Session, settings: Settings, portfolio_id: int) -> list[W
         found.append((f"transfer:{row.account_id}:{what}:{row.value_date}", row.account_id))
     for f in data.same_funds_check(session, portfolio, False):
         found.append((_fund_key(f.survivor_id, f.duplicate_id), None))
+    for k in data.kinds_check(session, portfolio, False):
+        if k.answer is None:
+            found.append((_kind_key(k.security_id), None))
     return [
         Waiting(QUESTION, key, portfolio_id=portfolio_id, account_id=account_id)
         for key, account_id in _numbered(found)
@@ -73,6 +77,10 @@ def questions(session: Session, settings: Settings, portfolio_id: int) -> list[W
 
 def _fund_key(one: int, other: int) -> str:
     return f"fund:{min(one, other)}:{max(one, other)}"
+
+
+def _kind_key(security_id: int) -> str:
+    return f"kind:{security_id}"
 
 
 def _numbered(found: Iterable[tuple[str, int | None]]) -> list[tuple[str, int | None]]:
@@ -101,6 +109,12 @@ def admin_questions(session: Session) -> list[Waiting]:
             ),
         )
     ]
+
+
+def admin_kinds(session: Session, portfolio_ids: list[int]) -> list[Waiting]:
+    """What an admin is asked in these portfolios only, theirs: what a security is that others hold
+    too. Once, whichever of them it is asked in."""
+    return [Waiting(QUESTION, _kind_key(i)) for i in shared_open(session, portfolio_ids)]
 
 
 def files(session: Session, portfolio_id: int, now: datetime) -> list[Waiting]:

@@ -763,6 +763,35 @@ export function useAnswerSameFund() {
   });
 }
 
+/** Say what a security that no list has is (a bond, a fund, a share, an ETF). */
+export function useAnswerKind() {
+  const { portfolioId } = usePortfolioScope();
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (body: Schemas["KindIn"]) => {
+      const result = await api.POST("/api/health/kinds", { ...forPortfolio(portfolioId), body });
+      if (!result.response.ok) unwrap({ ...result, data: undefined });
+    },
+    // Also after a refusal: the question may have closed meanwhile.
+    onSettled: refresh,
+  });
+}
+
+/** Takes back what a security was said to be: the question returns. */
+export function useUndoKind() {
+  const { portfolioId } = usePortfolioScope();
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (securityId: number) => {
+      const result = await api.DELETE("/api/health/kinds/{security_id}", {
+        params: { ...forPortfolio(portfolioId).params, path: { security_id: securityId } },
+      });
+      if (!result.response.ok) unwrap({ ...result, data: undefined });
+    },
+    onSettled: refresh,
+  });
+}
+
 /** Units no account received: sold, given away, or moved to an account not in tik. */
 export function useRecordOutcome() {
   const { portfolioId } = usePortfolioScope();

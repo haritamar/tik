@@ -4271,6 +4271,177 @@
         }
       }
     },
+    "/api/health/kinds": {
+      "get": {
+        "tags": [
+          "data health"
+        ],
+        "summary": "Kind Question List",
+        "description": "The portfolio's securities with a TASE number that is in none of TASE's lists and that no\nsource prices (a bond that matured, say): what is each? Then the answers given, which can be\nchanged back. One others hold too is listed for an admin only.",
+        "operationId": "listKindQuestions",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/KindQuestionOut"
+                  },
+                  "title": "Response Listkindquestions"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "data health"
+        ],
+        "summary": "Answer Kind Question",
+        "description": "Say what the security is. The portfolio's own is for its managers; one others hold too is\nfor an admin who has this portfolio, whatever their role here. One that isn't asked any more\nanswers `question_closed`: nothing is written.",
+        "operationId": "answerKindQuestion",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KindIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/health/kinds/{security_id}": {
+      "delete": {
+        "tags": [
+          "data health"
+        ],
+        "summary": "Undo Kind Answer",
+        "description": "Take the answer back, by whoever may give it: the question returns.",
+        "operationId": "undoKindAnswer",
+        "parameters": [
+          {
+            "name": "security_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Security Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
     "/api/health/track-files": {
       "get": {
         "tags": [
@@ -11281,6 +11452,67 @@
         "title": "KeysIn",
         "description": "The fields of one source: Kraken's `api_key` and `private_key`, or Interactive Brokers'\n`flex_token` and `query_id`. Checked for shape; never shown back."
       },
+      "KindIn": {
+        "properties": {
+          "security_id": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Security Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "bond",
+              "mutual_fund",
+              "stock",
+              "etf"
+            ],
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "security_id",
+          "kind"
+        ],
+        "title": "KindIn",
+        "description": "What a security that `listKindQuestions` asks about is."
+      },
+      "KindQuestionOut": {
+        "properties": {
+          "security_id": {
+            "type": "integer",
+            "title": "Security Id"
+          },
+          "shared": {
+            "type": "boolean",
+            "title": "Shared"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecurityKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "$ref": "#/components/schemas/NoteOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "security_id",
+          "shared",
+          "answer",
+          "note"
+        ],
+        "title": "KindQuestionOut",
+        "description": "A TASE security that no list has and no source prices: the question \"what is it?\", or the\nanswer given (`answer`), which can be changed back. `shared`: other portfolios hold it too, so\nonly an admin is asked and the answer changes it for everyone."
+      },
       "Locale": {
         "type": "string",
         "enum": [
@@ -11838,7 +12070,7 @@
           "questions": {
             "type": "integer",
             "title": "Questions",
-            "description": "open questions: quiet periods, transfers out, splits, tracks, closed accounts and same-fund pairs (the currency and security questions are an admin's own)"
+            "description": "open questions: quiet periods, transfers out, splits, tracks, closed accounts, same-fund pairs and securities of unknown kind (the currency and security questions are an admin's own)"
           },
           "held_files": {
             "type": "integer",

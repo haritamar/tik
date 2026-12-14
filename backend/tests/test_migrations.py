@@ -1019,6 +1019,35 @@ def test_bond_kind_migration() -> None:
     command.upgrade(cfg, "head")
 
 
+def test_kind_source_migration() -> None:
+    """Securities keep their kind with no source, the previous release (which doesn't name the
+    column) still adds one, only the known sources are taken, and going back keeps the rows."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "b4e7d2a9c613")
+    engine = make_engine(settings.db_url)
+    insert = text(
+        "INSERT INTO securities (name, currency, price_unit, kind, no_ticker)"
+        " VALUES (:n, 'ILS', 'agorot', 'bond', false)"
+    )
+    with engine.begin() as conn:
+        conn.execute(insert, {"n": "before"})
+    command.upgrade(cfg, "c6f1a8d3e527")
+    with engine.begin() as conn:
+        conn.execute(insert, {"n": "after"})
+        stored = conn.execute(text("SELECT kind_source FROM securities")).scalars().all()
+        assert stored == [None, None]
+        conn.execute(text("UPDATE securities SET kind_source = 'manual'"))
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(text("UPDATE securities SET kind_source = 'guess'"))
+    command.downgrade(cfg, "b4e7d2a9c613")
+    with engine.connect() as conn:
+        kinds = conn.execute(text("SELECT kind FROM securities")).scalars().all()
+        assert kinds == ["bond", "bond"]
+    engine.dispose()
+    command.upgrade(cfg, "head")
+
+
 def test_kind_claims_migration() -> None:
     """Claims and their sources survive, "kind" is taken after it only, and going back drops the
     claims about a kind (on both databases)."""

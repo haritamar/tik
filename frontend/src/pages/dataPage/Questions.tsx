@@ -18,6 +18,7 @@ import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatMonth, formatNumber, formatUnits } from "../../lib/format";
 import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { type CurrencyQuestion, useCurrencyQuestions } from "../../portfolio/useCurrencyQuestions";
+import { type KindQuestion, useKindQuestions } from "../../portfolio/useKindQuestions";
 import { useOpenQuestions } from "../../portfolio/useOpenQuestions";
 import { type SameFundQuestion, useSameFundQuestions } from "../../portfolio/useSameFundQuestions";
 import {
@@ -49,6 +50,7 @@ import {
   useAccounts,
   useAccountsHealth,
   useAnswerClosed,
+  useAnswerKind,
   useAnswerSameFund,
   useAnswerSecurity,
   useAnswerSplit,
@@ -67,6 +69,7 @@ import {
   useTrackLinks,
   useTransferSuggestions,
   useUndoClosed,
+  useUndoKind,
   useUndoQuiet,
   useUndoSecurityAnswer,
   useUndoSplit,
@@ -115,7 +118,11 @@ export type QuestionItem =
   | { id: string; kind: "security"; question: SecurityQuestion }
   | { id: string; kind: "track"; link: TrackLink }
   | { id: string; kind: "closed"; closed: ClosedQuestion }
-  | { id: string; kind: "sameFund"; question: SameFundQuestion };
+  | { id: string; kind: "sameFund"; question: SameFundQuestion }
+  | { id: string; kind: "whatKind"; question: KindQuestion };
+
+/** What the question "what is it?" may be answered with, the likeliest first. */
+const SECURITY_KINDS = ["bond", "mutual_fund", "stock", "etf"] as const;
 
 type UnknownAction = NonNullable<Import["preview"]>["unknown_actions"][number];
 
@@ -136,6 +143,8 @@ export type Answer =
       accepted?: boolean;
       /** A same-fund answer: yes (one fund, joined) or no (different funds). */
       sameFund?: boolean;
+      /** What the user said a security is. */
+      securityKind?: (typeof SECURITY_KINDS)[number];
     }
   | { type: "upload" }
   | { type: "later" };
@@ -171,6 +180,11 @@ export function sameFundQuestionId(survivorId: number, duplicateId: number): str
   return `q-samefund-${String(survivorId)}-${String(duplicateId)}`;
 }
 
+/** A "what is it?" card: one per security that no list has. */
+export function kindQuestionId(securityId: number): string {
+  return `q-kind-${String(securityId)}`;
+}
+
 /** Every open question, in a stable order: quiet periods, transfers, held files, currencies. */
 export function questionItems(
   quiet: Quiet[],
@@ -185,6 +199,7 @@ export function questionItems(
   facts: SecurityQuestion[] = [],
   splits: SplitQuestion[] = [],
   sameFunds: SameFundQuestion[] = [],
+  kinds: KindQuestion[] = [],
 ): QuestionItem[] {
   const byOut = new Map<number, Arrival[]>();
   for (const a of arrivals) byOut.set(a.out_id, [...(byOut.get(a.out_id) ?? []), a]);
@@ -240,6 +255,11 @@ export function questionItems(
     ...sameFunds.map((question): QuestionItem => ({
       id: sameFundQuestionId(question.survivor_id, question.duplicate_id),
       kind: "sameFund",
+      question,
+    })),
+    ...kinds.map((question): QuestionItem => ({
+      id: kindQuestionId(question.security_id),
+      kind: "whatKind",
       question,
     })),
     ...tracks
@@ -1762,6 +1782,99 @@ function SameFundCard({ item, answer, onAnswer, canManage }: CardProps<"sameFund
   );
 }
 
+function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind">) {
+  const { t } = useTranslation();
+  const save = useAnswerKind();
+  const undo = useUndoKind();
+  const { question } = item;
+  const nameOf = useSecurityName();
+  const said = question.note.params;
+  // One that others hold too is an administrator's, whatever their role here.
+  const decides = canManage || question.shared;
+  let body: ReactNode;
+  if (answer?.type === "confirmed" && answer.securityKind !== undefined) {
+    body = (
+      <>
+        <Done
+          good
+          pending={undo.isPending}
+          onChange={
+            decides
+              ? () => {
+                  undo.mutate(question.security_id, {
+                    onSuccess: () => {
+                      onAnswer(undefined);
+                    },
+                  });
+                }
+              : undefined
+          }
+        >
+          {t("data.whatKind.done", {
+            security: isolate(nameOf(said.security_id, String(said.security_name ?? ""))),
+            kind: t(`security.kinds.${answer.securityKind}`),
+          })}
+        </Done>
+        <Failed error={undo.error} />
+      </>
+    );
+  } else if (!decides) {
+    body = <ReadOnly />;
+  } else {
+    body = (
+      <>
+        <Buttons>
+          {SECURITY_KINDS.map((kind) => (
+            <ActionButton
+              key={kind}
+              loading={save.isPending && save.variables.kind === kind}
+              disabled={save.isPending}
+              onClick={() => {
+                save.mutate(
+                  { security_id: question.security_id, kind },
+                  {
+                    onSuccess: () => {
+                      onAnswer({ type: "confirmed", securityKind: kind });
+                    },
+                  },
+                );
+              }}
+            >
+              {t(`security.kinds.${kind}`)}
+            </ActionButton>
+          ))}
+          <ActionButton
+            onClick={() => {
+              onAnswer({ type: "later" });
+            }}
+          >
+            {t("data.questions.later")}
+          </ActionButton>
+        </Buttons>
+        {answer?.type === "later" && (
+          <Text fz={13} c={token("muted")}>
+            {t("data.whatKind.laterNote")}
+          </Text>
+        )}
+        <Failed error={save.error} />
+      </>
+    );
+  }
+  return (
+    <QuestionCard
+      id={item.id}
+      kind={t("data.whatKind.kind")}
+      question={<NoteText note={question.note} />}
+      why={[t("data.whatKind.why"), ...(question.shared ? [t("data.whatKind.shared")] : [])].join(
+        " ",
+      )}
+      open={isOpen(answer)}
+    >
+      {body}
+    </QuestionCard>
+  );
+}
+
 function Card(props: {
   item: QuestionItem;
   answer: Answer | undefined;
@@ -1795,6 +1908,8 @@ function Card(props: {
       return <ClosedCard item={item} {...rest} />;
     case "sameFund":
       return <SameFundCard item={item} {...rest} />;
+    case "whatKind":
+      return <WhatKindCard item={item} {...rest} />;
   }
 }
 
@@ -1806,6 +1921,7 @@ function EarlierAnswers({
   tracks,
   closed,
   facts,
+  kinds,
   hidden,
   onUndone,
   lookups,
@@ -1818,6 +1934,7 @@ function EarlierAnswers({
   closed: ClosedQuestion[];
   /** About shared securities: an administrator's, whatever their role in this portfolio. */
   facts: SecurityQuestion[];
+  kinds: KindQuestion[];
   /** Answers not to list: shown on a card above, or just taken back. */
   hidden: Set<string>;
   onUndone: (key: string) => void;
@@ -1833,13 +1950,14 @@ function EarlierAnswers({
   const undoTrack = useUndoTrackLink();
   const undoClosed = useUndoClosed();
   const undoSecurity = useUndoSecurityAnswer();
+  const undoKind = useUndoKind();
   const factValue = useFactValue();
   const nameOf = useSecurityName();
   const shown = useShownName();
   // The row whose answer is being changed: its button waits, and only its error shows.
   const [active, setActive] = useState<{
     key: string;
-    kind: "quiet" | "split" | "transfer" | "track" | "closed" | "security";
+    kind: "quiet" | "split" | "transfer" | "track" | "closed" | "security" | "whatKind";
   } | null>(null);
   const transfers = answered.filter((a) => !hidden.has(transferKey(a.out_id)));
   const quiets = quiet.filter((q) => !hidden.has(quietKey(q)));
@@ -1851,7 +1969,9 @@ function EarlierAnswers({
     (c) => c.answer !== null && !hidden.has(closedKey(c.account_id)),
   );
   const securities = facts.filter((q) => !hidden.has(securityQuestionId(q.id)));
+  const kindAnswers = kinds.filter((q) => !hidden.has(kindQuestionId(q.security_id)));
   const count =
+    kindAnswers.length +
     transfers.length +
     quiets.length +
     splitAnswers.length +
@@ -1862,12 +1982,32 @@ function EarlierAnswers({
   const rows: {
     key: string;
     text: string;
-    kind: "quiet" | "split" | "transfer" | "track" | "closed" | "security";
+    kind: "quiet" | "split" | "transfer" | "track" | "closed" | "security" | "whatKind";
+    /** An administrator's, whatever their role in this portfolio. */
+    shared?: boolean;
     undo: () => void;
   }[] = [
+    ...kindAnswers.map((q) => ({
+      key: kindQuestionId(q.security_id),
+      kind: "whatKind" as const,
+      shared: q.shared,
+      text: t("data.whatKind.done", {
+        security: isolate(nameOf(q.security_id, String(q.note.params.security_name ?? ""))),
+        kind: t(`security.kinds.${String(q.answer)}`),
+      }),
+      undo: () => {
+        setActive({ key: kindQuestionId(q.security_id), kind: "whatKind" });
+        undoKind.mutate(q.security_id, {
+          onSuccess: () => {
+            onUndone(kindQuestionId(q.security_id));
+          },
+        });
+      },
+    })),
     ...securities.map((q) => ({
       key: securityQuestionId(q.id),
       kind: "security" as const,
+      shared: true,
       text: [
         t(
           q.status === "accepted"
@@ -2057,7 +2197,7 @@ function EarlierAnswers({
               }}
             >
               <span style={{ flex: "1 1 240px" }}>{row.text}</span>
-              {(canManage || row.kind === "security") && (
+              {(canManage || row.shared === true) && (
                 <ActionButton
                   variant="subtle"
                   onClick={row.undo}
@@ -2073,7 +2213,9 @@ function EarlierAnswers({
                             ? undoClosed.isPending
                             : row.kind === "security"
                               ? undoSecurity.isPending
-                              : undoTransfer.isPending)
+                              : row.kind === "whatKind"
+                                ? undoKind.isPending
+                                : undoTransfer.isPending)
                   }
                   c={token("link")}
                   td="underline"
@@ -2098,7 +2240,9 @@ function EarlierAnswers({
                   ? undoClosed.error
                   : active.kind === "security"
                     ? undoSecurity.error
-                    : undoTransfer.error)
+                    : active.kind === "whatKind"
+                      ? undoKind.error
+                      : undoTransfer.error)
         }
       />
     </Stack>
@@ -2151,6 +2295,8 @@ function answerKey(item: QuestionItem): string | null {
       return closedKey(item.closed.account_id);
     case "security":
       return securityQuestionId(item.question.id);
+    case "whatKind":
+      return kindQuestionId(item.question.security_id);
     case "action":
     case "currency":
     case "sameFund":
@@ -2175,6 +2321,7 @@ export function QuestionsSection() {
   const tracks = useTrackLinks();
   const closedAccounts = useClosedQuestions();
   const sameFunds = useSameFundQuestions();
+  const kinds = useKindQuestions();
   // The same count as Data's badge in the header (and Home's).
   const open = useOpenQuestions();
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
@@ -2208,6 +2355,7 @@ export function QuestionsSection() {
     facts.questions,
     splits.data?.questions ?? [],
     sameFunds.questions ?? [],
+    kinds.questions ?? [],
   );
   const listed = new Set(items.map((i) => i.id));
   const shown = [...items, ...kept.filter((i) => !listed.has(i.id))];
@@ -2314,6 +2462,7 @@ export function QuestionsSection() {
             tracks={tracks.data ?? []}
             closed={closedAccounts.data ?? []}
             facts={facts.answered}
+            kinds={kinds.answered}
             hidden={hidden}
             onUndone={undo}
             lookups={lookups}

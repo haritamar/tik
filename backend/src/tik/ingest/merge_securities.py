@@ -195,7 +195,7 @@ def _merge_claims(session: Session, old: int, new: int) -> None:
                 and claim.value != kept_kind.value
             ):
                 claim.status, claim.answered_at = ClaimStatus.PENDING, None
-                claim.replaced_value = claim.settled_by = None
+                claim.replaced_value = claim.replaced_source = claim.settled_by = None
             continue
         session.execute(
             update(SecurityClaim)

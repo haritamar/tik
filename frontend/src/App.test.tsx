@@ -418,6 +418,7 @@ describe("Data's question badge", () => {
       expect(paths).not.toContain(`/api/health/${list}`);
     }
     expect(paths).not.toContain("/api/health/same-funds");
+    expect(paths).not.toContain("/api/health/kinds");
   });
 
   it("shows nothing when there are no questions", async () => {

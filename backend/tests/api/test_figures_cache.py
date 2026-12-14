@@ -109,6 +109,7 @@ def drill_downs(
 # The Data checks the warmer stores besides (old#557): the badge's counts store the ones they count.
 WARMED_CHECKS = (
     "open-counts", "quiet", "transfers", "accounts", "tracks", "closed", "splits", "same-funds",
+    "kinds",
     "quiet-confirmed", "prices", "missing", "funds", "track-files",
 )  # fmt: skip
 

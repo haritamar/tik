@@ -10,14 +10,16 @@ file's last price to the agora. A price match must be the only ticker in the fam
 and the only fund matched to it. A ticker that an earlier build checked is kept when this one can't
 check it (Yahoo lacks the day, or the security has left the lists: its history still needs prices),
 unless another security has it now. The catalog keeps the number and the ticker, and which TASE list
-the number came from (`share`, `etf` or `foreign_etf`, told by each file's header), which the
+the number came from (`share`, `bond`, `etf` or `foreign_etf`, told by each file's title), which the
 security kinds use: a TASE share is a stock. The file's `lists` is `{list: [numbers]}`, sorted
-numerically, for the numbers that have a ticker. The shares list is also read from the Hebrew page,
+numerically, for every number in the lists, with a ticker or not; one that has left them since an
+earlier build (a bond that matured) stays. The shares list is also read from the Hebrew page,
 for the names tik shows (`names.py`): `share_names` has the Hebrew name of every share in it, with a
 ticker or not (funds' names are in `fund_catalog.json`).
 
 Rebuild after downloading fresh files (the same day, or Yahoo's closes may differ): the shares in
-both languages, the ETFs and the foreign ETFs in English:
+both languages, the ETFs, the foreign ETFs and the three bond lists (government, corporate, T-bills)
+in English:
     uv run python -m tik.marketdata.catalog FILE.csv [FILE.csv ...]
 """
 
@@ -40,8 +42,26 @@ from tik.text import hebrew_list_name
 
 CATALOG_FILE = "tickers.json"
 
-SHARE, ETF, FOREIGN_ETF = "share", "etf", "foreign_etf"
-LISTS = (SHARE, ETF, FOREIGN_ETF)
+SHARE, BOND, ETF, FOREIGN_ETF = "share", "bond", "etf", "foreign_etf"
+LISTS = (SHARE, BOND, ETF, FOREIGN_ETF)
+
+# The list each download is, by its title line. The bond files have exactly the shares file's
+# header, so nothing else tells them apart.
+TITLES = {
+    "Market Data - Shares": SHARE,
+    "Market Data - Government Bonds": BOND,
+    "Market Data - Corporate Bonds": BOND,
+    "Market Data - T-Bills": BOND,
+    "ETFs & Hi-Tech Funds": ETF,
+    "Foreign ETFs - Market Data": FOREIGN_ETF,
+}
+# What the "Security Type" column of a title may say: a check on the title.
+SECURITY_TYPES = {
+    "Market Data - Shares": ("Shares", "Participation Unit"),
+    "Market Data - Government Bonds": ("Government Bonds",),
+    "Market Data - Corporate Bonds": ("Bonds",),
+    "Market Data - T-Bills": ("Makam",),
+}
 
 # Foreign funds' Yahoo families, by the file's "Fund Mng." column: iShares IS-FF<plc><nn>.TA,
 # Invesco IN-FF<n>.TA.
@@ -62,6 +82,9 @@ VOCABULARY = vocabulary(
         "Security No",
         "Security ID",
         "Issuer No.",
+        "Security Type",
+        *TITLES,
+        *(t for types in SECURITY_TYPES.values() for t in types),
         "Last Price (0.01 ILS)",
         "Symbol",
         "Fund Mng.",
@@ -83,10 +106,10 @@ class CatalogError(LocatedError, RuntimeError):
 class Listing:
     number: str
     name: str
-    last: Decimal  # agorot
+    last: Decimal | None  # agorot; None when the file has no price
     symbol: str | None = None  # TASE symbol, when the file has one
     issuer: str | None = None  # foreign funds' manager
-    list_name: str | None = None  # share | etf | foreign_etf, from the file's header
+    list_name: str | None = None  # one of LISTS, from the file's title
 
 
 @cache
@@ -105,9 +128,9 @@ def _lists() -> dict[str, str]:
 
 
 def listing_kind(number: str | None) -> str | None:
-    """The TASE list (`share`, `etf`, `foreign_etf`) a security number was downloaded from, or
-    None when the catalog doesn't have it."""
-    return _lists().get(number) if number else None
+    """The TASE list (`share`, `bond`, `etf`, `foreign_etf`) a security number was downloaded from
+    (leading zeros ignored), or None when the catalog doesn't have it."""
+    return _lists().get(number.strip().lstrip("0")) if number else None
 
 
 @cache
@@ -137,33 +160,54 @@ def _decimal(cell: str) -> Decimal | None:
     return value if value > 0 else None
 
 
-def _layout(path: Path, header_row: list[str]) -> tuple[str, int, int, int | None, int | None]:
-    """(list name, number column, last price column, symbol column, fund manager column) of a
-    download's header row."""
+@dataclass(frozen=True)
+class _Layout:
+    """Which list a download is, and its columns."""
+
+    list_name: str
+    number: int
+    last: int
+    symbol: int | None
+    issuer: int | None
+    type: int | None
+    types: tuple[str, ...]  # what the type column may say
+
+
+def _layout(path: Path, title: str, header_row: list[str]) -> _Layout:
     header = {name.strip(): i for i, name in enumerate(header_row) if name.strip()}
     number_col = header.get("Security No", header.get("Security ID"))
     last_col = header.get("Last Price (0.01 ILS)")
     if number_col is None or last_col is None:
         raise CatalogError(f"{path.name}: no security number or last price column")
+    list_name = TITLES.get(title)
+    if list_name is None:
+        raise CatalogError(f"{path.name}: not a list tik knows, by its title {title!r}")
     symbol_col, issuer_col = header.get("Symbol"), header.get("Fund Mng.")
-    if symbol_col is None and issuer_col is None:
-        raise CatalogError(f"{path.name}: neither a symbol nor a fund manager column")
-    if issuer_col is not None:
-        list_name = FOREIGN_ETF
-    elif "Security ID" in header and "Issuer No." in header:
-        list_name = SHARE
-    elif "Security No" in header:
-        list_name = ETF
+    type_col = header.get("Security Type")
+    if list_name == FOREIGN_ETF:
+        fits = issuer_col is not None
+    elif list_name == ETF:
+        fits = symbol_col is not None and "Security No" in header
     else:
-        raise CatalogError(f"{path.name}: unknown layout (not shares, ETFs or foreign ETFs)")
-    return list_name, number_col, last_col, symbol_col, issuer_col
+        fits = (
+            symbol_col is not None
+            and type_col is not None
+            and "Security ID" in header
+            and "Issuer No." in header
+        )
+    if not fits:
+        raise CatalogError(f"{path.name}: unknown layout for {title!r}")
+    return _Layout(
+        list_name, number_col, last_col, symbol_col, issuer_col, type_col,
+        SECURITY_TYPES.get(title, ()),
+    )  # fmt: skip
 
 
 def read_listings(path: Path) -> tuple[date, list[Listing]]:
     """A TASE market-data CSV: a title line, "As of DD/MM/YYYY", the header, then one row each."""
     with path.open(encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f))
-    if len(rows) < 3 or not rows[1] or not rows[1][0].startswith("As of "):
+    if len(rows) < 3 or not rows[0] or not rows[1] or not rows[1][0].startswith("As of "):
         raise CatalogError(f"{path.name}: not a TASE market-data download")
     with located(GridLocation(1)):
         try:
@@ -171,25 +215,33 @@ def read_listings(path: Path) -> tuple[date, list[Listing]]:
         except ValueError as e:
             raise CatalogError(f"{path.name}: unexpected date line {rows[1][0]!r}") from e
     with located(GridLocation(2)):
-        list_name, number_col, last_col, symbol_col, issuer_col = _layout(path, rows[2])
+        layout = _layout(path, rows[0][0].strip(), rows[2])
     listings = []
-    for row in rows[3:]:
-        if len(row) <= max(number_col, last_col):
+    for index, row in enumerate(rows[3:], start=3):
+        if len(row) <= max(layout.number, layout.last):
             continue
-        number = row[number_col].strip().lstrip("0")
-        last = _decimal(row[last_col])
-        if not number.isdigit() or last is None:
+        # Never from the ISIN: some government bonds have a foreign one, without the number.
+        number = row[layout.number].strip().lstrip("0")
+        if not number.isdigit():
             continue
-        symbol = row[symbol_col].strip() if symbol_col is not None else ""
-        issuer = row[issuer_col].strip() if issuer_col is not None else ""
+        if layout.types and layout.type is not None:
+            kind = row[layout.type].strip()
+            if kind not in layout.types:
+                with located(GridLocation(index)):
+                    raise CatalogError(
+                        f"{path.name}: {number} has the security type {kind!r}, which a list "
+                        f"titled {rows[0][0].strip()!r} doesn't have"
+                    )
+        symbol = row[layout.symbol].strip() if layout.symbol is not None else ""
+        issuer = row[layout.issuer].strip() if layout.issuer is not None else ""
         listings.append(
             Listing(
                 number=number,
                 name=row[0].strip(),
-                last=last,
+                last=_decimal(row[layout.last]),
                 symbol=symbol or None,
                 issuer=issuer or None,
-                list_name=list_name,
+                list_name=layout.list_name,
             )
         )
     return as_of, listings
@@ -247,7 +299,7 @@ def _last(closes: Closes, ticker: str, as_of: date) -> Decimal | None:
 class Built:
     tickers: dict[str, str]
     skipped: list[tuple[Listing, str]]
-    lists: dict[str, str] = field(default_factory=dict)  # matched number -> its TASE list
+    lists: dict[str, str] = field(default_factory=dict)  # every number -> its TASE list
     share_names: dict[str, str] = field(default_factory=dict)  # every share's Hebrew name
 
 
@@ -262,6 +314,9 @@ def match(listings: Iterable[Listing], as_of: date, closes: Closes) -> Built:
         if listing.number in seen:
             continue
         seen.add(listing.number)
+        if listing.last is None:
+            skipped.append((listing, "no last price to check a ticker with"))
+            continue
         if listing.symbol:
             ticker = yahoo_symbol(listing.symbol)
             last = _last(closes, ticker, as_of)
@@ -290,7 +345,7 @@ def match(listings: Iterable[Listing], as_of: date, closes: Closes) -> Built:
             tickers[matched[0].number] = ticker
     lists: dict[str, str] = {}
     for listing in listings:  # the first listing of a number, as for its ticker
-        if listing.number in tickers and listing.list_name:
+        if listing.list_name:
             lists.setdefault(listing.number, listing.list_name)
     return Built(tickers, skipped, lists)
 
@@ -326,13 +381,14 @@ def yahoo_closes(tickers: list[str], start: date, end: date) -> Closes:  # pragm
 
 
 def keep_earlier(built: Built, tickers: dict[str, str], lists: dict[str, str]) -> Built:
-    """`built` with the earlier catalog's tickers (and their lists) it couldn't check."""
+    """`built` with the earlier catalog's tickers it couldn't check, and the list of each number
+    that has left TASE's (a bond that matured is still a bond)."""
     taken = set(built.tickers.values())
     kept = {n: t for n, t in tickers.items() if n not in built.tickers and t not in taken}
     return replace(
         built,
         tickers=built.tickers | kept,
-        lists=built.lists | {n: lists[n] for n in kept if n in lists},
+        lists=lists | built.lists,
     )
 
 
@@ -347,6 +403,9 @@ def build(paths: list[Path], fetch: FetchCloses = yahoo_closes) -> tuple[date, B
         raise CatalogError("the Hebrew shares list is missing: it gives the names tik shows")
     listings = [listing for _, ls in dated for listing in ls]
     share_names = {number: name for _, names in hebrew for number, name in names.items()}
+    missing = [name for name in LISTS if name not in {x.list_name for x in listings}]
+    if missing:  # else what is new in that list would be of no known kind
+        raise CatalogError(f"these lists are missing: {', '.join(missing)}")
     unnamed = [x.number for x in listings if x.list_name == SHARE and x.number not in share_names]
     if unnamed:
         raise CatalogError(
@@ -383,7 +442,8 @@ def main(argv: list[str]) -> int:  # pragma: no cover - maintainer tool
     out = Path(str(resources.files("tik.marketdata").joinpath(CATALOG_FILE)))
     write(as_of, built, out)
     print(
-        f"{len(built.tickers)} tickers and {len(built.share_names)} share names "
+        f"{len(built.tickers)} tickers, {len(built.lists)} listed securities and "
+        f"{len(built.share_names)} share names "
         f"as of {as_of:%d/%m/%Y}, {len(built.skipped)} skipped, "
         f"{len(built.tickers) - len(checked)} kept -> {out}"
     )

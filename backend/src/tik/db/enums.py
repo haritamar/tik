@@ -163,6 +163,16 @@ class CurrencySource(StrEnum):
     MANUAL = "manual"
 
 
+class KindSource(StrEnum):
+    """Where a security's kind came from, when the kind rule needs to know
+    (`tik.marketdata.kinds`): a report says it, the user answered it, or TASE's bond lists have the
+    number. NULL: the default or the rule's own, which it may change."""
+
+    REPORT = "report"
+    MANUAL = "manual"
+    CATALOG = "catalog"
+
+
 class ClaimField(StrEnum):
     """A shared fact of a security that a report may say (old#335). An ISIN another security has
     means the two are one; a kind is only ever a bond (#61)."""

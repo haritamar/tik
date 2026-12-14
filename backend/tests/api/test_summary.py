@@ -15,6 +15,7 @@ from sqlalchemy import select
 from tik import notify, waiting
 from tik.api.analytics_schemas import (
     ClosedOut,
+    KindQuestionOut,
     PairOut,
     QuietOut,
     SameFundOut,
@@ -28,12 +29,21 @@ from tik.api.main import create_app
 from tik.api.routes import datahealth
 from tik.cli import main
 from tik.config import get_settings
-from tik.db.enums import ImportStatus, NotificationKind, Role, SecurityKind, TransactionType
+from tik.db.enums import (
+    ImportStatus,
+    Institution,
+    NotificationKind,
+    PriceUnit,
+    Role,
+    SecurityKind,
+    TransactionType,
+)
 from tik.db.models import (
     LOCAL_USER_EMAIL,
     Import,
     Membership,
     Notification,
+    Portfolio,
     PushDevice,
     Security,
     StagedTransaction,
@@ -41,6 +51,8 @@ from tik.db.models import (
 )
 from tik.waiting import QUESTION, Waiting
 
+from ..test_same_fund import account as book
+from ..test_same_fund import buy
 from .test_analytics import build
 from .test_auth import db as db_of
 from .test_auth import fake, hosted  # noqa: F401 (fixtures)
@@ -225,6 +237,40 @@ def test_a_pair_others_hold_too_is_an_admins_whatever_their_role(
     b.invite(second, ADMIN)
     accept(b, ADMIN)
     clock.at(8)
+    morning()
+    assert summaries(services, boss, other) == [(FCM, 1, None)]
+
+
+def test_what_a_shared_security_is_waits_for_an_admin_who_has_it(
+    b: Browser,  # noqa: F811
+    services: Services,  # noqa: F811
+    clock: Clock,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only of the portfolios the admin manages, and once; a manager who isn't one isn't told."""
+    boss, other = Phone(FCM), Phone(APPLE)
+    turn_on(b, boss, kinds=["questions"])
+    turn_on(b, other, as_=OTHER, kinds=["questions"])
+    b.enter(MANAGER)
+    pids = [b.portfolio("One"), b.portfolio("Two")]
+    with db_of(b.client).sessions() as s:
+        paper = Security(tase_number="1111111", name="Old paper", currency="ILS",
+                         price_unit=PriceUnit.AGOROT, kind=SecurityKind.ETF)  # fmt: skip
+        s.add(paper)
+        s.flush()
+        for pid in pids:
+            holder = book(s, s.get_one(Portfolio, pid), Institution.OTSAR)
+            buy(s, holder, paper)
+        s.commit()
+    join(b, OTHER, pids[0], Role.MANAGE)
+    monkeypatch.setattr(
+        waiting, "questions", lambda *_, **__: []
+    )  # of the portfolio's own: not here
+    clock.at(8)
+    morning()
+    assert summaries(services, boss, other) == []  # the admin has neither portfolio
+    for pid in pids:
+        join(b, ADMIN, pid, Role.MANAGE)
     morning()
     assert summaries(services, boss, other) == [(FCM, 1, None)]
 
@@ -585,13 +631,17 @@ def test_the_questions_are_those_datas_badge_counts() -> None:
     with TestClient(create_app()) as client:
         build(client, "10/07/2025")  # a quiet period to ask about
         pid = client.get("/api/portfolios").json()[0]["id"]
+        kinds = {f"kind:{k['security_id']}" for k in client.get("/api/health/kinds").json()}
+        assert kinds  # the books' numbers are invented: no list has them
 
         def keys() -> list[str]:
             counted = client.get("/api/health/open-counts").json()["questions"]
             with database(client).sessions() as s:
                 found = waiting.questions(s, get_settings(), pid)
-            assert len(found) == counted == 1
+            assert len(found) == counted == 1 + len(kinds)
             assert {w.portfolio_id for w in found} == {pid}
+            assert kinds <= {w.key for w in found}
+            found = [w for w in found if w.key not in kinds]
             assert found[0].account_id is not None
             return [w.key for w in found]
 
@@ -650,6 +700,10 @@ def test_each_kind_of_question_has_a_key_of_what_it_is_about(
             "same_funds_check": [
                 SameFundOut.model_construct(survivor_id=9, duplicate_id=4, shared=False),
             ],
+            "kinds_check": [
+                KindQuestionOut.model_construct(security_id=5, answer=None),
+                KindQuestionOut.model_construct(security_id=6, answer=SecurityKind.BOND),
+            ],
         }
         for name, answer in checks.items():
             monkeypatch.setattr(datahealth, name, lambda *_, answer=answer: answer)
@@ -663,6 +717,7 @@ def test_each_kind_of_question_has_a_key_of_what_it_is_about(
             (f"transfer:{a}:{security}:{day}", pid, a),
             (f"transfer:{a}:{security}:{day}#2", pid, a),
             ("fund:4:9", pid, None),
+            ("kind:5", pid, None),
         ]
 
 

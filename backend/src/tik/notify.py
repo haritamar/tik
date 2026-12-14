@@ -468,6 +468,9 @@ def _waiting(
             add(managers, check(look))
     if asked:
         add(asked, check(waiting.admin_questions))
+    for user_id in sorted(asked):
+        theirs = [p for p, managers in managed.items() if user_id in managers]
+        add([user_id], check(partial(waiting.admin_kinds, portfolio_ids=theirs)))
     return found
 
 
@@ -546,6 +549,7 @@ def _known(
     ]
     if is_admin:
         checks.append(waiting.admin_questions)
+        checks.append(partial(waiting.admin_kinds, portfolio_ids=list(portfolios)))
     found: list[Waiting] = []
     for check in checks:
         try:

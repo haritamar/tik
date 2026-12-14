@@ -19,7 +19,7 @@ from decimal import Decimal, localcontext
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.db.enums import PriceSource, PriceUnit, SecurityKind, TransactionType
+from tik.db.enums import KindSource, PriceSource, PriceUnit, SecurityKind, TransactionType
 from tik.db.models import Account, HoldingsSnapshot, Price, Security, SecuritySplit, Transaction
 from tik.marketdata.catalog import catalog
 from tik.marketdata.splits import Split, split_factor
@@ -76,19 +76,25 @@ def yahoo_ticker(text: str) -> str:
     return text
 
 
+def known_not_a_fund(security: Security) -> bool:
+    """Whether it is known not to be a mutual fund, so that neither Funder nor Maya has a page for
+    it: a bond or a share (never a default kind), or an ETF because the user said so."""
+    return security.kind in (SecurityKind.BOND, SecurityKind.STOCK) or (
+        security.kind is SecurityKind.ETF and security.kind_source is KindSource.MANUAL
+    )
+
+
 def ticker_for(security: Security) -> str | None:
     """The security's ticker: the one it was given, else `<asset>-USD` for crypto, else for a
-    shekel TASE security the catalog's (ETFs and shares, `tik.marketdata.catalog`) or Funder
-    (Israeli mutual funds; never for a bond, which without a catalog ticker is priced from its
-    reports)."""
+    shekel TASE security the catalog's (ETFs, shares and bonds, `tik.marketdata.catalog`) or Funder
+    (Israeli mutual funds; never for what is known not to be one, which without a catalog ticker
+    is priced from its reports)."""
     if security.ticker:
         return security.ticker
     if security.price_unit is PriceUnit.CRYPTO:
         return f"{security.symbol.split('.')[0]}-USD" if security.symbol else None
     if number := tase_number(security):
-        if security.kind is SecurityKind.BOND:  # never a fund: Funder has no page for it
-            return catalog().get(number)
-        return catalog().get(number, "FUNDER")
+        return catalog().get(number, None if known_not_a_fund(security) else "FUNDER")
     return None
 
 

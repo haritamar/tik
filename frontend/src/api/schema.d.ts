@@ -1221,6 +1221,54 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/health/kinds": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Kind Question List
+     * @description The portfolio's securities with a TASE number that is in none of TASE's lists and that no
+     *     source prices (a bond that matured, say): what is each? Then the answers given, which can be
+     *     changed back. One others hold too is listed for an admin only.
+     */
+    get: operations["listKindQuestions"];
+    put?: never;
+    /**
+     * Answer Kind Question
+     * @description Say what the security is. The portfolio's own is for its managers; one others hold too is
+     *     for an admin who has this portfolio, whatever their role here. One that isn't asked any more
+     *     answers `question_closed`: nothing is written.
+     */
+    post: operations["answerKindQuestion"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/health/kinds/{security_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Undo Kind Answer
+     * @description Take the answer back, by whoever may give it: the question returns.
+     */
+    delete: operations["undoKindAnswer"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/health/track-files": {
     parameters: {
       query?: never;
@@ -4006,6 +4054,33 @@ export interface components {
       query_id?: string | null;
     };
     /**
+     * KindIn
+     * @description What a security that `listKindQuestions` asks about is.
+     */
+    KindIn: {
+      /** Security Id */
+      security_id: number;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "bond" | "mutual_fund" | "stock" | "etf";
+    };
+    /**
+     * KindQuestionOut
+     * @description A TASE security that no list has and no source prices: the question "what is it?", or the
+     *     answer given (`answer`), which can be changed back. `shared`: other portfolios hold it too, so
+     *     only an admin is asked and the answer changes it for everyone.
+     */
+    KindQuestionOut: {
+      /** Security Id */
+      security_id: number;
+      /** Shared */
+      shared: boolean;
+      answer: components["schemas"]["SecurityKind"] | null;
+      note: components["schemas"]["NoteOut"];
+    };
+    /**
      * Locale
      * @enum {string}
      */
@@ -4228,7 +4303,7 @@ export interface components {
     OpenCountsOut: {
       /**
        * Questions
-       * @description open questions: quiet periods, transfers out, splits, tracks, closed accounts and same-fund pairs (the currency and security questions are an admin's own)
+       * @description open questions: quiet periods, transfers out, splits, tracks, closed accounts, same-fund pairs and securities of unknown kind (the currency and security questions are an admin's own)
        */
       questions: number;
       /**
@@ -8488,6 +8563,104 @@ export interface operations {
         "application/json": components["schemas"]["SameFundIn"];
       };
     };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  listKindQuestions: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["KindQuestionOut"][];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  answerKindQuestion: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["KindIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  undoKindAnswer: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        security_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
     responses: {
       /** @description Successful Response */
       204: {

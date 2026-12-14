@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from tik.cli import main
 from tik.config import Settings
-from tik.db.enums import PriceSource, PriceUnit, SecurityKind
+from tik.db.enums import KindSource, PriceSource, PriceUnit, SecurityKind
 from tik.db.migrate import migrate
 from tik.db.models import Portfolio, Price, Security
 from tik.importers.base import SecurityRef
@@ -31,6 +31,7 @@ MONEY_MARKET_NUMBER = "1220227"
 MUTUAL_NUMBER = "5100110"
 ETF_NUMBER = "1142538"
 FOREIGN_ETF_NUMBER = "1158989"
+BOND_NUMBERS = ("1157023", "1181239", "8270118")  # government (one with a foreign ISIN), a T-bill
 SHARE_NUMBER = "103010"  # on the ticker catalog's shares list, not in the fund catalog
 NOT_LISTED = "9999991"  # a mutual fund's number, absent from the catalog (so Funder-priced)
 
@@ -75,6 +76,31 @@ def test_the_rule(session: Session) -> None:
         session, sec(session, str(9999000 + 3), K.MONEY_MARKET, ticker="FUNDER")
     ) is (K.MONEY_MARKET)
     assert derived_kind(session, sec(session, str(9999000 + 4), K.MUTUAL_FUND)) is K.ETF
+
+
+def test_a_listed_bond_is_a_bond(session: Session) -> None:
+    for number in BOND_NUMBERS:
+        bond = sec(session, number)
+        assert reclassify(session, bond) == (K.ETF, K.BOND)
+        assert bond.kind_source is KindSource.CATALOG
+        assert reclassify(session, bond) is None  # stays, the next time too
+
+
+def test_a_listed_bond_moved_to_another_list_follows_it(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bond = sec(session, BOND_NUMBERS[0])
+    reclassify(session, bond)
+    for listing, kind in (("etf", K.ETF), ("share", K.STOCK), (None, K.BOND)):
+        monkeypatch.setattr(catalog, "listing_kind", lambda n, listing=listing: listing)
+        assert derived_kind(session, bond) is kind
+
+
+def test_an_answer_is_never_changed_by_the_rule(session: Session) -> None:
+    for number in (MUTUAL_NUMBER, SHARE_NUMBER, BOND_NUMBERS[0], NOT_LISTED):
+        said = sec(session, number, K.ETF, kind_source=KindSource.MANUAL)
+        assert reclassify(session, said) is None
+        assert said.kind_source is KindSource.MANUAL
 
 
 def test_a_bond_is_never_changed_by_the_rule(session: Session) -> None:

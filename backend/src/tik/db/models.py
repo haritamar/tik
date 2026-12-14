@@ -44,6 +44,7 @@ from tik.db.enums import (
     Institution,
     JobKind,
     JobStatus,
+    KindSource,
     Locale,
     MappingCondition,
     Occupancy,
@@ -380,6 +381,9 @@ class Security(Base):
     )
     price_unit: Mapped[PriceUnit] = mapped_column(str_enum(PriceUnit, "price_unit"))
     kind: Mapped[SecurityKind] = mapped_column(str_enum(SecurityKind, "security_kind"))
+    # Where the kind came from (NULL: the default, or the kind rule's): the rule never changes one
+    # the user answered, nor a bond a report states.
+    kind_source: Mapped[KindSource | None] = mapped_column(str_enum(KindSource, "kind_source"))
     # Where its price comes from: a Yahoo ticker, or "FUNDER" (an Israeli mutual fund, read
     # from Funder by its security number). Set with `tik ticker`.
     ticker: Mapped[str | None] = mapped_column(String(64))
@@ -534,8 +538,8 @@ class SecurityClaim(Base):
     # A currency's price unit in the report (shekels are read in agorot, dollars in dollars): the
     # two change together.
     price_unit: Mapped[PriceUnit | None] = mapped_column(str_enum(PriceUnit, "price_unit"))
-    # What accepting replaced, to change it back: a kind; a currency, its source and its unit;
-    # the ISIN in a symbol's place.
+    # What accepting replaced, to change it back: a kind (its source only when the user had
+    # answered it); a currency, its source and its unit; the ISIN in a symbol's place.
     replaced_value: Mapped[str | None] = mapped_column(String(64))
     replaced_source: Mapped[CurrencySource | None] = mapped_column(
         str_enum(CurrencySource, "currency_source")
