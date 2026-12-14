@@ -557,6 +557,59 @@ def test_a_restated_opening_matches_the_fund_by_its_name(
     assert restated.amount_ccy == D("-199.85")
 
 
+SECOND_FUND = "כלל פנסיה משלימה"
+
+
+def _second_fund(**kwargs: object) -> ReportFile:
+    """A yearly report of Clal's other fund: the same pages, naming its type."""
+    pages = ms.clal_yearly_pages(**kwargs)
+    # The lines are in visual order: the type's letters are reversed.
+    renamed = [[line.replace("מקיפה"[::-1], "משלימה"[::-1]) for line in page] for page in pages]
+    return ReportFile("second.pdf", ms._pdf(renamed))
+
+
+@pytest.mark.parametrize("second_fund_first", [False, True])
+def test_a_second_funds_first_report_asks_which_account(
+    session: Session, settings: Settings, portfolio: Portfolio, second_fund_first: bool
+) -> None:
+    """As for Phoenix: tik asks whose the second fund's first report is, then finds each fund's
+    account by its balances."""
+    svc = service(session, settings, portfolio)
+    first = commit(svc, yearly()).id
+    opening = (D("5000.00"), D("6000.00"), D("7000.00"))
+    imp = svc.stage(_second_fund(opening=opening))
+    preview = svc.preview(imp.id)
+    assert preview.account_name == SECOND_FUND
+    assert preview.matches == []
+    plan = decide(svc, imp.id, preview)
+    assert (plan.decision, plan.match) == (Decision.CHOOSE, None)
+    assert [a.id for a in plan.candidates] == [first]
+    assert imp.account_id is None  # nothing was chosen or made for the user
+    assert [a.id for a in session.scalars(select(Account))] == [first]
+    second = svc.create_account(imp.id, SECOND_FUND).id
+    svc.commit(imp.id)
+
+    moves = ms.CLAL_MOVES[1:]
+    later = [
+        (first, yearly(year=2024, opening=ms.clal_yearly_closing(), moves=moves)),
+        (
+            second,
+            _second_fund(year=2024, opening=ms.clal_yearly_closing(opening=opening), moves=moves),
+        ),
+    ]
+    for account_id, file in reversed(later) if second_fund_first else later:
+        imp = svc.stage(file)
+        preview = svc.preview(imp.id)
+        plan = decide(svc, imp.id, preview)
+        assert plan.decision is Decision.ASSIGN and plan.match is not None
+        assert (plan.match.method, plan.match.account_id) == ("balances", account_id)
+        svc.update(imp.id, account_id=account_id)
+        svc.commit(imp.id)
+    for account in session.scalars(select(Account)):
+        health = account_health(session, account)
+        assert health.status == "ok", health.messages
+
+
 # --- both sides estimated ---------------------------------------------------------------------
 
 
