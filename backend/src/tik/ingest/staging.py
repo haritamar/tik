@@ -3142,6 +3142,8 @@ class ImportService:
         """Work out, for the portfolio's imports that lack it, which security each name in their
         files was matched to (`stored_matches`), before the first use of it. No row moves. A file
         that can't be read now is left without."""
+        # As a commit does: two at once would store a name twice.
+        lock_portfolio(self.session, self.session.get_one(Portfolio, self.portfolio_id))
         for imp in stored_matches.incomplete(self.session, self.portfolio_id):
             result = self._read_before(imp)
             if result is not None:

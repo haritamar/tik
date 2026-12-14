@@ -5,7 +5,7 @@ earlier imports lack when it first reads it (`ingest/stored_matches.py`). The pr
 ignores it: the foreign keys cascade, so a merge or a delete there takes the rows along.
 
 Revision ID: 8706d5aa7d39
-Revises: c6f1d8b3a290
+Revises: d4a7e1c95f38
 Create Date: 2026-12-14 04:07:28.764514
 
 """
@@ -19,7 +19,7 @@ from tik.db.migration_util import add_data_version_triggers
 
 # revision identifiers, used by Alembic.
 revision: str = "8706d5aa7d39"
-down_revision: str | Sequence[str] | None = "c6f1d8b3a290"
+down_revision: str | Sequence[str] | None = "d4a7e1c95f38"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import delete, select, text
 
 from tik.db.enums import PriceUnit
-from tik.db.models import Import, ImportSecurity, Portfolio, Security
+from tik.db.models import Import, ImportSecurity, Portfolio, Security, Transaction
 from tik.demo.delete import delete_portfolio
 from tik.importers.base import SecurityRef
 from tik.ingest.merge_securities import merge_security
@@ -153,6 +153,21 @@ def test_where_the_rows_disagree_they_win(desk: Desk) -> None:
         row.security_id = on["ILS"]
     desk.session.commit()
     assert fill(desk) == expected
+
+
+def test_a_name_with_rows_on_several_securities(desk: Desk) -> None:
+    """It gets the one with the most rows, the oldest of equals."""
+    desk.load(desk.first, USD, USD, USD, USD, ILS, trades=True)
+    [imp] = desk.session.scalars(select(Import.id))
+    on = by_currency(desk)
+    usd, ils = on["USD"], on["ILS"]
+    rows = desk.session.scalars(
+        select(Transaction).where(Transaction.security_id == usd).order_by(Transaction.id)
+    ).all()
+    for moved, security in ((1, usd), (2, min(usd, ils)), (3, ils)):
+        rows[moved - 1].security_id = ils
+        forget(desk)
+        assert fill(desk) == {(imp, name(USD), security), (imp, name(ILS), ils)}
 
 
 def test_a_file_that_reads_differently_now(desk: Desk) -> None:

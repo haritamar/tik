@@ -1,8 +1,8 @@
 """Which security each name in an import's file was matched to (`import_securities`, #213).
 
 The saved rows say it: an import's names are paired with the rows it has just written, or, for an
-import from before the table, with those it still has. So both give the same, and where a record and
-the rows disagree (a release without the table moved them), the rows win.
+import from before the table, with those it still has. So both give the same, and where an import
+that is filled has a record that disagrees with the rows, the rows win.
 
 Nothing reads the records yet (#241 and #242 do). See
 docs/plan/13-storage-backup-and-hosting-readiness.md, "Reports and shared securities".
@@ -118,7 +118,8 @@ def record(session: Session, imp: Import, result: ParseResult) -> None:
 def incomplete(session: Session, portfolio_id: int) -> list[Import]:
     """The portfolio's imports whose rows are on other securities than their records say, or
     that have no records: imports from before the table, and what a release without it wrote. Also
-    one that lost only some names' rows to a later report, which looks the same."""
+    one that lost only some names' rows to a later report, which looks the same. Not one whose rows
+    moved between securities it names already: only its file would tell."""
     recorded: defaultdict[int, set[int]] = defaultdict(set)
     for import_id, security_id in session.execute(
         select(ImportSecurity.import_id, ImportSecurity.security_id)
