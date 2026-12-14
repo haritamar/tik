@@ -2140,6 +2140,7 @@
     "fund_no_fee": "אין נתון על דמי הניהול השנתיים הכוללים של <security>{{security_name}}</security>.",
     "fund_no_ticker": "מהו הסימול של <security>{{security_name}}</security>?",
     "ticker_found": "נמצא הסימול {{ticker}}, ונבדק מול דוח החזקות.",
+    "ticker_changed": "הסימול השתנה ל־{{ticker}}, ולכן המחירים של הסימול הקודם הוחלפו.",
     "found_ticker_dropped": "הסימול {{ticker}} ש־tik מצא הוסר: המחירים שלו לא תואמים לדוחות ההחזקות שלכם. אפשר להגדיר סימול בפרטים של נייר הערך, או לענות על השאלה בדף הנתונים.",
     "other_fund_dropped": "הוסרו מחירים ונתוני קרן שמורים שהיו שייכים לקרן אחרת עם אותו מספר.",
     "what_kind": "מה זה <security>{{security_name}}</security> (מספר נייר {{number}})?",

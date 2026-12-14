@@ -780,6 +780,7 @@ def test_calibration_uses_stored_closes_and_trades(session: Session) -> None:
     # Closes stored before a report arrives are checked against it on the next run.
     session.add(Price(security_id=fund.id, date=date(2025, 3, 10), source=PriceSource.YFINANCE,
                       close=D("5000"), currency="ILS", unit=PriceUnit.AGOROT))  # fmt: skip
+    fund.priced_ticker = "TEVA.TA"
     holding(session, fund, date(2025, 3, 11), "37900")
     report = RefreshReport()
     refresh_prices(session, History({date(2025, 3, 13): D("5010")}), TODAY, report)

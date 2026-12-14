@@ -3,15 +3,15 @@ linked them until now (IBKR's by ISIN, and a TASE number first seen without its 
 
 Everything pointing at the duplicate moves to the survivor: transactions, staged rows, holdings,
 what an import's names were matched to, prices (the survivor's own price wins on a day both have,
-per source), fund metadata (the survivor's figures win; its empty ones are filled from what was
-entered by hand on the duplicate, a fee with its date and link), Funder exposure days (the
-survivor's own win), fee rows (per source: the survivor's own, else the duplicate's, with the log
-row saying which ticker a Yahoo fee came from), Maya price files, classification (the survivor's
-wins), tags (each portfolio's links move), what reports say that an admin decides (`SecurityClaim`)
-and refresh jobs' lines (the survivor's wins where both have the same kind). The survivor keeps its
-own fields and fills what it lacks (symbol, unless it is the ISIN that stood in for one, ticker,
-currency, and where the same currency came from). Securities are shared by portfolios, so the move
-covers every portfolio's rows."""
+per source; none of the duplicate's when they were fetched with another ticker), fund metadata (the
+survivor's figures win; its empty ones are filled from what was entered by hand on the duplicate, a
+fee with its date and link), Funder exposure days (the survivor's own win), fee rows (per source:
+the survivor's own, else the duplicate's, with the log row saying which ticker a Yahoo fee came
+from), Maya price files, classification (the survivor's wins), tags (each portfolio's links move),
+what reports say that an admin decides (`SecurityClaim`) and refresh jobs' lines (the survivor's
+wins where both have the same kind). The survivor keeps its own fields and fills what it lacks
+(symbol, unless it is the ISIN that stood in for one, ticker, currency, and where the same currency
+came from). Securities are shared by portfolios, so the move covers every portfolio's rows."""
 
 from __future__ import annotations
 
@@ -42,7 +42,9 @@ from tik.db.models import (
     StatementChange,
     Transaction,
 )
+from tik.marketdata.edit import TICKER_SOURCES, forget_prices
 from tik.marketdata.refresh import SEPARATE
+from tik.marketdata.report_tickers import default_ticker
 from tik.marketdata.yahoo_mix import MARK as MIX_MARK
 from tik.marketdata.yahoo_ter import MARK
 
@@ -295,6 +297,27 @@ def held_together(session: Session, old: int, new: int) -> bool:
     return bool(days(old) & days(new))
 
 
+def _merge_priced_ticker(session: Session, duplicate: Security, survivor: Security) -> None:
+    """Closes fetched with two tickers are never mixed (#275): the survivor's stay, and the
+    duplicate's go. A security that has none takes the other's, with the ticker they came from."""
+
+    def ticker(security: Security) -> str | None:
+        has_closes = session.scalar(
+            select(Price.date)
+            .where(Price.security_id == security.id, Price.source.in_(TICKER_SOURCES))
+            .limit(1)
+        )
+        if has_closes is None:
+            return None
+        return security.priced_ticker or default_ticker(session, security)
+
+    mine, theirs = ticker(survivor), ticker(duplicate)
+    if mine is None:  # the duplicate's closes move, if it has any
+        survivor.priced_ticker = duplicate.priced_ticker
+    elif theirs is not None and theirs != mine:
+        forget_prices(session, duplicate)
+
+
 def merge_security(session: Session, duplicate: Security, survivor: Security) -> None:
     """Move everything from `duplicate` to `survivor` and delete it (its ISIN goes with it, so
     the caller can then give the survivor that ISIN)."""
@@ -306,6 +329,7 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
             "two securities share an ISIN, but an account holds both on the same day: "
             "check the reports"
         )
+    _merge_priced_ticker(session, duplicate, survivor)  # first: its trades may name its ticker
     for model in (Transaction, StagedTransaction, HoldingsSnapshot, ImportSecurity):
         session.execute(update(model).where(model.security_id == old).values(security_id=new))
     kept = {

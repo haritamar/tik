@@ -1048,6 +1048,31 @@ def test_kind_source_migration() -> None:
     command.upgrade(cfg, "head")
 
 
+def test_priced_ticker_migration() -> None:
+    """Securities keep their rows both ways, with no ticker recorded, and the previous release's
+    insert, which doesn't name the column, still works (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "c6f1a8d3e527")
+    engine = make_engine(settings.db_url)
+    insert = text(
+        "INSERT INTO securities (name, currency, price_unit, kind, no_ticker)"
+        " VALUES (:n, 'ILS', 'agorot', 'bond', false)"
+    )
+    with engine.begin() as conn:
+        conn.execute(insert, {"n": "before"})
+    command.upgrade(cfg, "d3f7b2c9e641")
+    with engine.begin() as conn:
+        conn.execute(insert, {"n": "after"})
+        stored = conn.execute(text("SELECT priced_ticker FROM securities")).scalars().all()
+        assert stored == [None, None]
+    command.downgrade(cfg, "c6f1a8d3e527")
+    with engine.connect() as conn:
+        assert len(conn.execute(text("SELECT id FROM securities")).all()) == 2
+    engine.dispose()
+    command.upgrade(cfg, "head")
+
+
 def test_kind_claims_migration() -> None:
     """Claims and their sources survive, "kind" is taken after it only, and going back drops the
     claims about a kind (on both databases)."""

@@ -24,6 +24,7 @@ from tik.marketdata.edit import (
     set_ticker,
 )
 from tik.marketdata.refresh import Quotes, RefreshReport, refresh_prices
+from tik.marketdata.report_tickers import default_ticker
 
 from .test_prices import History, holding, security, stored
 
@@ -220,6 +221,7 @@ def priced(session: Session, number: str, kind: SecurityKind, ticker: str | None
     holding(session, sec, DAY, None)
     for day, close in OLD_DAYS.items():
         price(session, sec.id, day, source, str(close))
+    sec.priced_ticker = default_ticker(session, sec)
     return sec
 
 

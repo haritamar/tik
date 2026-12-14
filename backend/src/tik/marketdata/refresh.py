@@ -55,6 +55,7 @@ from tik.db.models import (
 )
 from tik.demo.catalog import INVENTED
 from tik.marketdata import cpi, funder, fx, prices, splits
+from tik.marketdata.edit import forget_prices
 from tik.marketdata.failure import MISMATCH, reason_of
 from tik.marketdata.found_tickers import (
     Search,
@@ -1040,6 +1041,23 @@ def _check_unit(
                                 f"report only in {implied}")  # fmt: skip
 
 
+def _other_symbols(
+    session: Session,
+    security: Security,
+    ticker: str,
+    stored: Iterable[date],
+    asked_from: date | None,
+) -> bool:
+    """Whether the security's fetched closes came from another ticker than `ticker`, the one now in
+    use: its default changed by itself (a report named a listing, the catalog has a new symbol).
+    Closes from before `priced_ticker` was recorded are judged by the fetch log: one from before
+    any day this ticker was asked for (`asked_from`) isn't its own."""
+    if security.priced_ticker is not None:
+        return security.priced_ticker != ticker
+    first = min(stored, default=None)
+    return first is not None and (asked_from is None or first < asked_from)
+
+
 def _refresh_security(
     session: Session,
     security: Security,
@@ -1052,7 +1070,8 @@ def _refresh_security(
 ) -> bool:
     """Fetch one security's closes from its source (`ticker` names it in logs and messages).
     `auto`: the source was chosen by default, not set by the user; then a source that doesn't
-    have the security returns False instead of failing."""
+    have the security returns False instead of failing. Closes another ticker brought are replaced
+    as a whole, once this one's pass every check (`_other_symbols`)."""
     first = first_needed_day(session, security)
     assert first is not None  # held securities appear somewhere
     earliest = first - timedelta(days=FX_LOOKBACK_DAYS)
@@ -1070,13 +1089,18 @@ def _refresh_security(
             MarketdataFetch.status != FetchStatus.ERROR)
     )  # fmt: skip
     backfill = asked_from is None or earliest < asked_from
+    in_use = funder.FUNDER if source is PriceSource.FUNDER else ticker
+    moved = _other_symbols(session, security, in_use, stored, asked_from)
+    if moved:
+        stored = {}  # nothing to add to: start over
     if stored and (min(stored) - earliest <= timedelta(days=FX_LOOKBACK_DAYS) or not backfill):
         start = max(stored)
     else:
         start = earliest
     span = (start, today)
     known = {sp.date: sp for sp in session.scalars(select(SecuritySplit).where(
-        SecuritySplit.security_id == security.id))}  # fmt: skip
+        SecuritySplit.security_id == security.id))
+        if not (moved and sp.source is SplitSource.YFINANCE)}  # fmt: skip
     changed: dict[date, Decimal] = {}
     removed: set[date] = set()
     replace_all = False
@@ -1108,6 +1132,14 @@ def _refresh_security(
             raise prices.NoPrices(f"{ticker} returned no prices: check the ticker")
         if quotes.unfinished is not None:
             closes.pop(quotes.unfinished, None)
+        if moved and not closes:
+            # Only a day still trading (a bond): the old closes stay until there is one to keep.
+            # Logged as a failure, so that the ticker doesn't count as asked for.
+            _log(session, source.value, ticker, span, 0, FetchStatus.ERROR,
+                 "only a day still trading")  # fmt: skip
+            report.about(security, Note("prices_new", f"0 new price(s) from {ticker}", count=0,
+                                        provider=PROVIDERS[source]))  # fmt: skip
+            return True
         currency, unit = prices.source_unit(ticker, quotes.currency)
         currency = currency or security.currency
         if currency is None:
@@ -1168,6 +1200,11 @@ def _refresh_security(
             report.about(security, note, FAILURE)
         report.failed = True
         return True
+    if moved:
+        forget_prices(session, security)
+        report.about(security, Note("ticker_changed", f"its ticker is now {ticker}; replaced the "
+                                    "prices of the earlier one", ticker=in_use))  # fmt: skip
+    security.priced_ticker = in_use
     if replace_all:
         # The other listing's prices were fitted to the old closes: derived again afterwards.
         session.execute(delete(Price).where(

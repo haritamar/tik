@@ -111,27 +111,41 @@ def unit_changed(session: Session, security: Security, ticker: str) -> bool:
     return any(f"{UNIT_CHANGED} {unit};" not in (last.error or "") for unit in units)
 
 
+# What a security's ticker brings: its own closes, and the ones fitted to them.
+TICKER_SOURCES = (PriceSource.YFINANCE, PriceSource.FUNDER, PriceSource.OTHER_LISTING)
+
+
+def forget_prices(session: Session, security: Security) -> None:
+    """Drop what the security's ticker brought: its fetched closes and Yahoo's splits. Manual prices
+    and splits, and a Maya file's prices, stay. Doesn't commit."""
+    session.execute(
+        delete(Price).where(Price.security_id == security.id, Price.source.in_(TICKER_SOURCES))
+    )
+    session.execute(
+        delete(SecuritySplit).where(
+            SecuritySplit.security_id == security.id, SecuritySplit.source == SplitSource.YFINANCE
+        )
+    )
+    security.priced_ticker = None
+    session.flush()
+
+
 def replace_ticker(session: Session, security: Security, change: Callable[[], None]) -> None:
     """Apply `change` (which changes where the security's ticker comes from) and drop what the
     old symbol brought: fetched prices, Yahoo's splits, and its Yahoo fee and asset mix when the
-    fee or fund ticker changes; then reclassify it. When the symbol in use stays the same (the
-    catalog's, now set by hand), the prices and splits stay, since the source may not give them
-    again (Yahoo has only a bond's latest day and nothing of a delisted share, Funder about a
+    fee or fund ticker changes; then reclassify it. When the prices came from the symbol now in
+    use (the catalog's, now set by hand), they and the splits stay, since the source may not give
+    them again (Yahoo has only a bond's latest day and nothing of a delisted share, Funder about a
     year), unless its unit changed: they block new ones. Doesn't commit."""
-    ticker_before = default_ticker(session, security)
+    # The symbol the prices came from: a default that changed since the last refresh isn't it.
+    ticker_before = security.priced_ticker or default_ticker(session, security)
     fee_before = fee_ticker(session, security)
     mix_before = foreign_etf_ticker(session, security)
     reset = ticker_before is not None and unit_changed(session, security, ticker_before)
     change()
     session.flush()
     if reset or default_ticker(session, security) != ticker_before:
-        session.execute(delete(Price).where(
-            Price.security_id == security.id,
-            Price.source.in_([PriceSource.YFINANCE, PriceSource.FUNDER])))  # fmt: skip
-        # Splits Yahoo listed for the old symbol; the portfolio's own (manual) ones stay.
-        session.execute(delete(SecuritySplit).where(
-            SecuritySplit.security_id == security.id,
-            SecuritySplit.source == SplitSource.YFINANCE))  # fmt: skip
+        forget_prices(session, security)
     if fee_ticker(session, security) != fee_before:
         forget_yahoo_fees(session, security.id)  # another symbol: not this fund's ratio
     if foreign_etf_ticker(session, security) != mix_before:
