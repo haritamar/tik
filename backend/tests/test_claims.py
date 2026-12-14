@@ -1251,12 +1251,19 @@ BOND = replace(BY_NUMBER, kind=SecurityKind.BOND)
 def test_only_an_admins_import_makes_a_security_others_hold_a_bond(desk: Desk) -> None:
     desk.load(desk.first, BY_NUMBER)
     before = desk.facts()
-    assert codes(desk.load(desk.second, BOND)) == [] and desk.facts() == before
+    preview = desk.load(desk.second, BOND)
+    assert codes(preview) == ["security_checked"] and desk.facts() == before
+    assert (preview.warnings[0].params["field"], preview.warnings[0].params["value"]) == (
+        "kind", "bond"
+    )  # fmt: skip
+    assert desk.open() == desk.open(desk.second) == [(ClaimField.KIND, "bond")]
+    assert desk.open(desk.first) == []
     preview = desk.load(desk.second, BOND, admin=True, day=date(2025, 7, 31))
     assert codes(preview) == ["security_changes_for_all"] and preview.replaces_rows
     assert preview.warnings[0].params["field"] == "kind"
     assert preview.warnings[0].params["value"] == "bond"
     assert desk.number().kind is SecurityKind.BOND
+    assert desk.open() == []
     # Said once: it is a bond now.
     assert codes(desk.load(desk.second, BOND, admin=True, day=date(2025, 8, 31))) == []
 
@@ -1500,6 +1507,7 @@ def test_a_rebuild_makes_a_bond_only_of_what_one_portfolio_holds(desk: Desk, sha
     said[0] = BOND
     rebuild(desk.session, desk.settings)
     assert desk.number().kind is (SecurityKind.ETF if shared else SecurityKind.BOND)
+    assert desk.open() == ([(ClaimField.KIND, "bond")] if shared else [])
     desk.number().kind = SecurityKind.BOND  # as an admin's import sets it
     desk.session.commit()
     rebuild(desk.session, desk.settings)
@@ -1512,6 +1520,61 @@ def test_a_bond_whose_currency_is_not_taken_changes_no_kind(desk: Desk) -> None:
     preview = desk.load(desk.second, replace(BOND, currency="USD"), admin=True)
     assert codes(preview) == ["security_checked"]
     assert desk.number().kind is SecurityKind.ETF and desk.number().currency == "ILS"
+    assert desk.open() == [(ClaimField.CURRENCY, "USD")]  # the kind is part of that question
+
+
+@pytest.mark.parametrize("admin", [False, True])
+def test_a_dollar_bonds_currency_brings_its_kind(desk: Desk, admin: bool) -> None:
+    """An admin's import too: the stated shekels of the other holder are in doubt for both."""
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, replace(BOND, currency="USD"), admin=admin)
+    claims.accept(desk.session, desk.claim().id, "ILS", None, kind="bond")
+    desk.session.commit()
+    assert (desk.number().currency, desk.number().kind) == ("USD", SecurityKind.BOND)
+    assert desk.open() == []
+    assert codes(desk.load(desk.second, replace(BOND, currency="USD"), day=JULY)) == []
+
+
+def test_a_kind_is_still_asked_after_the_merge_it_waited_with(desk: Desk) -> None:
+    desk.load(desk.first, BY_ISIN, account="1")
+    desk.load(desk.first, BY_NUMBER, account="2")
+    preview = desk.load(desk.second, replace(BOND, isin=ISIN))
+    assert codes(preview) == ["security_checked", "security_checked"]
+    asked = {c.field: c for c in claims.open_claims(desk.session)}
+    assert set(asked) == {ClaimField.ISIN, ClaimField.KIND}
+    other = claims.merges_with(desk.session, desk.number(), asked[ClaimField.ISIN])
+    assert other is not None
+    claims.accept(desk.session, asked[ClaimField.ISIN].id, None, other.id)
+    desk.session.commit()
+    assert desk.number().kind is SecurityKind.ETF and desk.open() == [(ClaimField.KIND, "bond")]
+
+
+def test_the_only_holders_waiting_currency_brings_the_kind(desk: Desk) -> None:
+    """No report's rows state the stored currency any more, so an admin is asked (#109)."""
+    fund = dollars_no_rows_state(desk, desk.second)
+    shekels = replace(BOND, currency="ILS")
+    assert codes(desk.load(desk.first, shekels, day=LAST)) == ["security_checked"]
+    claim = desk.claim()
+    assert claim.field is ClaimField.CURRENCY
+    claims.accept(desk.session, claim.id, fund.currency, None, kind="bond")
+    assert (fund.currency, fund.kind) == ("ILS", SecurityKind.BOND)
+
+
+def test_a_kept_kind_isnt_asked_or_said_again(desk: Desk) -> None:
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BOND)
+    claim_id = desk.answer(accept=False)
+    assert codes(desk.load(desk.second, BOND, day=JULY)) == [] and desk.open() == []
+    claims.undo(desk.session, claim_id)
+    assert desk.open() == [(ClaimField.KIND, "bond")]
+
+
+def test_a_bond_of_an_unknown_currency_is_asked_about_by_its_kind(desk: Desk) -> None:
+    """The report only assumes its currency, so that isn't a question that brings the kind."""
+    desk.load(desk.first, replace(BY_NUMBER, currency=None, currency_stated=False))
+    preview = desk.load(desk.second, replace(BOND, currency_stated=False))
+    assert codes(preview) == ["security_checked"]
+    assert desk.open() == [(ClaimField.KIND, "bond")]
 
 
 def calls_it_a_bond(desk: Desk, security: Security) -> None:

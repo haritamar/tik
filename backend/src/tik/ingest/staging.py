@@ -1646,8 +1646,8 @@ class ImportService:
         """What a report says about a stored security: what nobody else is affected by is filled
         in (a currency the user picked, or tik assumed, yields to a stated one: the preview said
         so), the rest is kept as a claim for an admin. Only a stated currency is worth asking
-        about: an assumed one leaves the question of an unknown currency as it is. A kind that
-        waits isn't kept as a claim (#61): the security keeps its default."""
+        about: an assumed one leaves the question of an unknown currency as it is."""
+        says_bond = self._says_bond(security, ref)
         bond = self._becomes_bond(security, ref) and self._may_change(security)
         for p in self._proposals(security, ref):
             if self._waits(security, p):
@@ -1674,6 +1674,11 @@ class ImportService:
             security.currency_source = CurrencySource.REPORT
         if bond:
             security.kind = SecurityKind.BOND
+        elif says_bond and import_id:
+            # Also while the currency waits: accepting that one settles both (#61).
+            claims.record(
+                self.session, security.id, ClaimField.KIND, SecurityKind.BOND.value, import_id
+            )
         if import_id:
             self._record_agreed(security, ref, import_id)
 
@@ -1695,24 +1700,56 @@ class ImportService:
                 self.session, security.id, claim.field, claim.value, import_id, ref.price_unit
             )
 
+    @staticmethod
+    def _says_bond(security: Security, ref: SecurityRef) -> bool:
+        """Whether the report calls a security stored with a default kind a bond."""
+        return ref.kind is SecurityKind.BOND and security.kind in DERIVED_KINDS
+
+    def _bond_note(self, security: Security, ref: SecurityRef) -> Note | None:
+        """That the report's kind waits for an admin. Not while its currency does: that note says
+        so, and the kind is part of that question."""
+        if not self._says_bond(security, ref) or (
+            self._becomes_bond(security, ref) and self._may_change(security)
+        ):
+            return None
+        proposals = self._proposals(security, ref)
+        if ref.currency_stated and self._currency_waits(security, proposals):
+            return None
+        kind = SecurityKind.BOND.value
+        claim = self._kind_claim(security, proposals)
+        if claim is not None and claim.status is not ClaimStatus.PENDING:
+            return None  # answered: nothing in this import depends on it
+        return claims.checked_note(security.name, security.id, ClaimField.KIND, kind)
+
+    def _kind_claim(self, security: Security, proposals: list[Proposal]) -> SecurityClaim | None:
+        """What an admin was asked, or answered, about the security being a bond, or about the one
+        this import merges into it."""
+        merged = self._merging(security, proposals)
+        return self._claim(
+            security, Proposal(ClaimField.KIND, SecurityKind.BOND.value, merged=merged)
+        )
+
+    def _currency_waits(self, security: Security, proposals: list[Proposal]) -> bool:
+        """Whether the report's currency isn't taken: the row may be about another security."""
+        return any(
+            p.field is ClaimField.CURRENCY
+            and (self._conflicts(security, p) or self._waits(security, p))
+            for p in proposals
+        )
+
     def _becomes_bond(self, security: Security, ref: SecurityRef) -> bool:
         """Whether the report says that a security stored with a default kind is a bond (old#586): a
         file that doesn't say so (transactions, statements) may have stored it first. Not when
         the report's currency isn't taken: a broker's own number for a foreign bond may be some
         fund's TASE number, and then the row isn't about what is stored. Nor when an admin kept
         the stored kind, also of a security this import merges into it."""
-        if ref.kind is not SecurityKind.BOND or security.kind not in DERIVED_KINDS:
+        if not self._says_bond(security, ref):
             return False
         proposals = self._proposals(security, ref)
-        merged = self._merging(security, proposals)
-        asked = self._claim(security, Proposal(ClaimField.KIND, ref.kind.value, merged=merged))
+        asked = self._kind_claim(security, proposals)
         if asked is not None and asked.status is ClaimStatus.KEPT:
             return False
-        return not any(
-            p.field is ClaimField.CURRENCY
-            and (self._conflicts(security, p) or self._waits(security, p))
-            for p in proposals
-        )
+        return not self._currency_waits(security, proposals)
 
     def _refs(self, result: ParseResult) -> list[SecurityRef]:
         """Each distinct thing the file says about a security."""
@@ -1769,6 +1806,9 @@ class ImportService:
             merged = self._merging(security, proposals)
             if merged is not None:
                 merges[security.id] = (security, merged)
+            waits = self._bond_note(security, ref)
+            if waits is not None and waits not in preview.warnings:
+                preview.warnings.append(waits)
             if (
                 self._becomes_bond(security, ref)
                 and (security.id, "kind") not in said
