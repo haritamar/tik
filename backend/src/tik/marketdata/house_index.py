@@ -20,6 +20,7 @@ from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tik.db.enums import FetchStatus
@@ -53,6 +54,7 @@ METRO_COLUMNS = 6
 CBS_LAG_MONTHS, CBS_DAY = 4, 15  # August's figure comes on 15 November, September's on 15 December
 FHFA_LAG_DAYS = 50  # a quarter's figures come about eight weeks after its end
 ASK_AGAIN_DAYS = 3  # after an answer with nothing newer: a late release, or a series that ended
+MAX_DROPPED = 4  # stored figures a revision may leave out (an area with too few sales)
 
 
 class HouseIndexError(ValueError):
@@ -156,13 +158,13 @@ def series_in_use(session: Session) -> set[str]:
 
 
 def _asked_lately(session: Session, series: str, today: date) -> bool:
-    """Whether the source answered for the series in the last few days."""
+    """Whether the source answered in the last few days with nothing to add to the series."""
     provider, code = series.split(":")
     found = session.scalar(
         select(func.max(MarketdataFetch.range_to)).where(
             MarketdataFetch.source == provider,
             MarketdataFetch.key == code,
-            MarketdataFetch.status != FetchStatus.ERROR,
+            MarketdataFetch.status == FetchStatus.EMPTY,
         )
     )
     return found is not None and found > today - timedelta(days=ASK_AGAIN_DAYS)
@@ -179,25 +181,22 @@ def due_series(session: Session, today: date) -> list[str]:
     return sorted(
         s
         for s in series_in_use(session)
-        if s not in newest
-        or (
-            next_release(provider_of(s), newest[s]) <= today
-            and not _asked_lately(session, s, today)
-        )
+        if (s not in newest or next_release(provider_of(s), newest[s]) <= today)
+        and not _asked_lately(session, s, today)
     )
 
 
 def store(session: Session, series: str, points: Points) -> int:
     """Replace the stored series by the one just read; how many of its points are newer. One that
-    covers less than what is stored is refused: a cut answer never loses history."""
-    first, last = session.execute(
-        select(func.min(HouseIndexPoint.date), func.max(HouseIndexPoint.date)).where(
-            HouseIndexPoint.series == series
-        )
-    ).one()
+    ends earlier than what is stored, or leaves out more than a few of its figures, is refused: a
+    cut answer never loses history."""
+    stored = set(
+        session.scalars(select(HouseIndexPoint.date).where(HouseIndexPoint.series == series))
+    )
+    last = max(stored, default=None)
     if not points:
         raise HouseIndexError("the series has no figures")
-    if last is not None and (min(points) > first or max(points) < last):
+    if last is not None and (max(points) < last or len(stored - points.keys()) > MAX_DROPPED):
         raise HouseIndexError("the series covers less than what is stored")
     session.execute(delete(HouseIndexPoint).where(HouseIndexPoint.series == series))
     session.add_all(
@@ -224,16 +223,23 @@ def refresh_house_index(
             with session.begin_nested():
                 new = store(session, series, points)
                 session.flush()
-        except Exception as e:
+        except IntegrityError:  # another refresh stored the series since: its figures stay
+            _log(session, provider, code, (min(points), today), 0, FetchStatus.EMPTY)
+            _commit(session, report)
+            return
+        except HouseIndexError as e:  # it answered, so it isn't asked again at once
+            failed(series, e, FetchStatus.EMPTY)
+            return
+        except Exception as e:  # the rest of the refresh goes on
             failed(series, e)
             return
         status = FetchStatus.OK if new else FetchStatus.EMPTY
         _log(session, provider, code, (min(points), today), len(points), status)
         _commit(session, report)
 
-    def failed(series: str, e: Exception) -> None:
+    def failed(series: str, e: Exception, status: FetchStatus = FetchStatus.ERROR) -> None:
         provider, code = series.split(":")
-        _log(session, provider, code, (None, today), 0, FetchStatus.ERROR, _describe(e))
+        _log(session, provider, code, (None, today), 0, status, _describe(e))
         failures.append(e)
         _commit(session, report)
 

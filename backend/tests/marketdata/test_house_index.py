@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 from datetime import UTC, date, datetime
 from decimal import Decimal as D
+from email.message import Message
+from urllib.error import HTTPError
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tik.db.enums import (
@@ -222,10 +225,57 @@ def test_a_fetch_replaces_the_series_with_its_revisions(session: Session) -> Non
 def test_a_cut_answer_never_loses_history(session: Session) -> None:
     whole = {date(2026, 3, 31): D(100), date(2026, 6, 30): D(110)}
     assert store(session, METRO, whole) == 2
-    for points in ({}, {date(2026, 6, 30): D(110)}, {date(2026, 3, 31): D(100)}):
+    for points in ({}, {date(2026, 3, 31): D(100)}):  # no figures; ends earlier
         with pytest.raises(HouseIndexError):
             store(session, METRO, points)
     assert stored(session, METRO) == whole
+    # A revision may leave out a few quarters, but no more.
+    years = {date(2000 + n, 3, 31): D(50 + n) for n in range(27)}
+    store(session, METRO, whole | years)
+    with pytest.raises(HouseIndexError):
+        store(session, METRO, dict(list(years.items())[5:]) | whole)
+    assert len(stored(session, METRO)) == 28
+    store(session, METRO, dict(list(years.items())[4:]) | whole)
+    assert len(stored(session, METRO)) == 24
+
+
+def test_an_answer_with_no_figures_is_not_asked_for_again_at_once(session: Session) -> None:
+    add_property(session, METRO)  # an area that isn't in the file
+    source = Source(fhfa=metro((2026, 2, "9"), code="99980"))
+    for day in (1, 1, 2, 3):
+        refresh_house_index(session, source.get, date(2026, 10, day), Report())
+    assert len(source.urls) == 1
+    assert due_series(session, date(2026, 10, 4)) == [METRO]
+
+
+def test_a_series_another_refresh_stored_first_is_no_failure(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_property(session, METRO)
+
+    def collide(*args: object) -> int:
+        raise IntegrityError("insert", {}, Exception("unique"))
+
+    monkeypatch.setattr("tik.marketdata.house_index.store", collide)
+    report = Report()
+    refresh_house_index(session, Source(fhfa=metro((2026, 2, "9"))).get, TODAY, report)
+    assert report.results == []
+    assert session.scalars(select(MarketdataFetch.status)).all() == [FetchStatus.EMPTY]
+
+
+def test_a_failed_write_keeps_the_series(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    add_property(session, METRO)
+    store(session, METRO, {date(2026, 3, 31): D(100)})
+    session.commit()
+    # After the delete: a figure the database refuses.
+    monkeypatch.setattr(
+        "tik.marketdata.house_index.parse_fhfa",
+        lambda text, wanted: {METRO: {date(2026, 3, 31): D("1e30"), date(2026, 6, 30): D(1)}},
+    )
+    refresh_report = Report()
+    refresh_house_index(session, Source(fhfa="x").get, TODAY, refresh_report)
+    assert [n.code for _, _, n in refresh_report.results] == ["house_index_failed"]
+    assert stored(session, METRO) == {date(2026, 3, 31): D(100)}
 
 
 @pytest.mark.postgres
@@ -243,9 +293,11 @@ def test_a_failure_keeps_what_is_stored_and_names_no_place(session: Session) -> 
     assert note.params == {"reason": "unavailable"}
     assert str(note) == "House prices: an index couldn't be updated"
     assert len(stored(session, NATIONAL)) == 1 and stored(session, TEL_AVIV) == {}
-    statuses = session.scalars(select(MarketdataFetch.status).order_by(MarketdataFetch.id)).all()
-    assert statuses == [FetchStatus.OK, FetchStatus.ERROR, FetchStatus.ERROR]
-    # The whole file unread: the same, for each of its areas; a failure is tried again at once.
+    logged = session.scalars(select(MarketdataFetch).order_by(MarketdataFetch.id)).all()
+    assert [f.status for f in logged] == [FetchStatus.OK, FetchStatus.ERROR, FetchStatus.EMPTY]
+    assert logged[2].error is not None and "no figures" in logged[2].error
+    # The whole file unread: the same, for each of its areas. A failure is tried again at once.
+    session.delete(logged[2])
     broken = Source(_60400=cbs(TEL_AVIV, (2026, 6, 5.5)), fhfa="<html>")
     refresh_house_index(session, broken.get, TODAY, report)
     assert len(report.results) == 2 and report.results[1][2].params == {"reason": "changed"}
@@ -268,6 +320,31 @@ def test_the_refresh_fetches_rates_from_the_first_property_value(session: Sessio
     assert "startperiod=2026-08-31" in source.urls[0]
     rate = session.get(FxRate, ("USD", date(2026, 9, 1), FxSource.BOI))
     assert rate is not None and rate.rate_to_ils == D("3.65")
+
+
+def test_days_before_a_currencys_first_rate_are_asked_for_once(session: Session) -> None:
+    """An old property: neither source has rates that early, which is no news at each refresh."""
+    account = add_property(session, None, currency="USD")
+    session.add(Cpi(period="2026-10", value=D(1), base_period="2024"))
+    session.add(PropertyValue(account_id=account.id, date=date(1965, 5, 1), amount=D(5),
+                              kind=PropertyValueKind.PURCHASE))  # fmt: skip
+    session.add(FxRate(currency="USD", date=TODAY, source=FxSource.BOI, rate_to_ils=D("3.6")))
+    session.add(FxRate(currency="USD", date=date(1977, 11, 1), source=FxSource.BOI,
+                       rate_to_ils=D("1.5")))  # fmt: skip
+    session.flush()
+    missing = HTTPError("u", 404, "Not Found", Message(), None)
+    source = Source(RER_USD_ILS=missing)
+    asked: list[date] = []
+
+    def history(symbol: str, start: date, end: date) -> Quotes:
+        asked.append(start)
+        if len(asked) == 1:
+            raise OSError("down")  # no answer: asked again
+        return Quotes({}, None)
+
+    for _ in range(4):
+        refresh(session, TODAY, source.get, history)
+    assert asked == [date(1965, 4, 21)] * 2 and len(source.urls) == 2
 
 
 @pytest.mark.live

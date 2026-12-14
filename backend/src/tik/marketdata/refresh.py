@@ -2,8 +2,8 @@
 docs/plan/08-market-data.md, "Market data" (caching rules).
 
 Each source is asked only for what is missing since its last stored value. Fetched values are
-final: they are inserted, never overwritten, and a failure stores nothing. Every attempt is
-logged in marketdata_fetches.
+final: they are inserted, never overwritten (but for house-price indices, which are revised:
+`house_index.py`), and a failure stores nothing. Every attempt is logged in marketdata_fetches.
 """
 
 from __future__ import annotations
@@ -309,6 +309,22 @@ def _stored_days(session: Session, currency: str, source: FxSource) -> set[date]
     )
 
 
+def _no_rates_in(session: Session, currency: str, span: tuple[date, date]) -> bool:
+    """Whether both sources already said they have no rates in the span: days before the currency's
+    first published rate (an old property's, say). Asking again at each refresh would only warn."""
+
+    def answers(source: str, key: str) -> list[MarketdataFetch]:
+        return list(session.scalars(
+            select(MarketdataFetch).where(
+                MarketdataFetch.source == source, MarketdataFetch.key == key,
+                MarketdataFetch.range_from == span[0], MarketdataFetch.range_to == span[1])
+        ))  # fmt: skip
+
+    return any("HTTP Error 404" in (f.error or "") for f in answers("boi", currency)) and any(
+        f.status is FetchStatus.EMPTY for f in answers("yfinance", fx.yahoo_symbol(currency))
+    )
+
+
 def _refresh_currency(
     session: Session,
     currency: str,
@@ -327,7 +343,9 @@ def _refresh_currency(
         # Backfill only when the first stored rate is after the first transaction: the lookback
         # days before it may just be a weekend or a holiday with no rate.
         if min(stored) - earliest > timedelta(days=FX_LOOKBACK_DAYS):
-            spans.append((earliest, min(stored) - timedelta(days=1)))
+            before = (earliest, min(stored) - timedelta(days=1))
+            if not _no_rates_in(session, currency, before):
+                spans.append(before)
         if max(stored) < today:
             spans.append((max(stored) + timedelta(days=1), today))
     for span in spans:
