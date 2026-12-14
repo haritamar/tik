@@ -163,7 +163,9 @@ def test_accounts(client: TestClient) -> None:
     assert ira["id"] not in [a["id"] for a in theirs]
 
 
-def test_securities(client: TestClient, book: tuple[Book, Session]) -> None:
+def test_securities(
+    client: TestClient, book: tuple[Book, Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
     b, session = book
     other = Security(tase_number="2222222", name="Someone else's", currency="ILS",
                      price_unit=PriceUnit.MAJOR, kind=SecurityKind.ETF)  # fmt: skip
@@ -192,8 +194,13 @@ def test_securities(client: TestClient, book: tuple[Book, Session]) -> None:
     patched = client.patch(url, json={"ticker": "IS-FF201.TA"}).json()  # the same: they stay
     assert patched["abroad_prices"] == {"first": "2024-12-02", "last": "2024-12-20",
                                         "place": "london"}  # fmt: skip
-    unknown = client.patch(url, json={"ticker": "OTHER.TA"}).json()
+    # A later release no longer knows the listing: the days stay, without a place.
+    with monkeypatch.context() as m:
+        m.setattr("tik.api.routes.securities.other_listings", dict)
+        unknown = client.patch(url, json={"ticker": "IS-FF201.TA"}).json()
     assert unknown["abroad_prices"]["place"] is None
+    # Another ticker: they were converted for the earlier one.
+    assert client.patch(url, json={"ticker": "OTHER.TA"}).json()["abroad_prices"] is None
     client.patch(url, json={"ticker": None})
     set_ = client.patch(url, json={"ticker": "TLV:IS.FF201"}).json()
     assert (set_["ticker"], set_["ticker_origin"]) == ("IS-FF201.TA", "set")
