@@ -181,8 +181,11 @@ def _merge_fees(session: Session, old: int, new: int) -> None:
 def _merge_claims(session: Session, old: int, new: int) -> None:
     """What reports said of the duplicate (old#335) is said of the survivor. A claim both have is
     one, with both's imports; an admin's answer to either stands. Except a kind accepted for the
-    duplicate that the survivor doesn't have: that is asked again."""
-    kept_kind = session.get_one(Security, new).kind
+    duplicate that the survivor doesn't have: that is asked again. A currency accepted for the
+    duplicate stands where it is the one stored after the merge."""
+    survivor = session.get_one(Security, new)
+    kept_kind = survivor.kind
+    currency = merged_currency(session.get_one(Security, old), survivor)
     mine = {
         (c.field, c.value): c
         for c in session.scalars(select(SecurityClaim).where(SecurityClaim.security_id == new))
@@ -217,6 +220,16 @@ def _merge_claims(session: Session, old: int, new: int) -> None:
         )
         if same.status is ClaimStatus.PENDING and claim.status is ClaimStatus.KEPT:
             same.status, same.answered_at = claim.status, claim.answered_at
+        elif (
+            same.status is ClaimStatus.PENDING
+            and claim.status is ClaimStatus.ACCEPTED
+            and claim.field is ClaimField.CURRENCY
+            and claim.value == currency
+        ):  # (an import may only have said it of the survivor, never a question there)
+            same.status, same.answered_at, same.final = claim.status, claim.answered_at, claim.final
+            same.price_unit, same.newest_security = claim.price_unit, claim.newest_security
+            same.replaced_value, same.replaced_source = claim.replaced_value, claim.replaced_source
+            same.replaced_unit = claim.replaced_unit
         session.delete(claim)
     session.flush()
 

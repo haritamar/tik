@@ -3695,6 +3695,27 @@ def test_a_rebuild_remembers_the_currency_of_a_kind_asked_before_it_was_kept(des
     assert desk.open() == [] and kind_claim(desk).status is ClaimStatus.PENDING
 
 
+@pytest.mark.parametrize("bond", [False, True])
+def test_a_merge_keeps_the_currency_accepted_for_the_duplicate(desk: Desk, bond: bool) -> None:
+    """Also where a bond's import recorded that currency for the one that stays (#257)."""
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    desk.load(desk.second, BY_ISIN)
+    shekels = settle(desk, "ILS")
+    desk.load(third(desk), BY_NUMBER)
+    desk.load(desk.second, replace(BOND if bond else BY_NUMBER, isin=ISIN), account="2")
+    [isin] = [c for c in claims.open_claims(desk.session) if c.field is ClaimField.ISIN]
+    other = claims.merges_with(desk.session, desk.number(), isin)
+    assert other is not None
+    claims.accept(desk.session, isin.id, None, other.id)
+    desk.session.commit()
+    [answer] = claims.answered(desk.session)
+    assert (answer.field, answer.value) == (ClaimField.CURRENCY, "ILS")
+    assert answer.security_id == desk.number().id and (answer.id == shekels) is not bond
+    assert answer.replaced_value is None and answer.newest_security is not None
+    assert desk.open() == ([(ClaimField.KIND, "bond")] if bond else [])
+    rebuild_changes_nothing(desk)
+
+
 def test_a_report_that_assumes_a_bonds_currency_says_nothing_against_another(desk: Desk) -> None:
     desk.load(desk.first, BY_NUMBER)
     desk.load(desk.second, replace(BOND, currency_stated=False))

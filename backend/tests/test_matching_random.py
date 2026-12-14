@@ -27,6 +27,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from tik.db.enums import (
+    ClaimField,
     ClaimStatus,
     Institution,
     PriceUnit,
@@ -57,6 +58,7 @@ from tik.ingest.rebuild import RebuildFailed, rebuild
 from tik.ingest.staging import AlreadyImportedError, ImportError_, ReplacedError
 from tik.ingest.stored_matches import Name as StoredName
 from tik.ingest.stored_matches import name_of
+from tik.marketdata.kinds import DERIVED_KINDS
 
 from .test_claims import BY_ISIN, BY_NUMBER, ISIN, Desk, desk
 
@@ -77,7 +79,7 @@ RULES = {
     7: "the preview says that a file can't be saved",
     8: "one portfolio never changes what another sees without an admin",
     # (not a rule of the matching: the plan's "Kind")
-    9: "a kind is asked about only where a row that says it doesn't state another currency",
+    9: "a waiting kind is a question where a row that says it doesn't state another currency",
 }
 
 # Sequences that break a rule today: which rules, and the issue that fixes it. One that breaks other
@@ -512,17 +514,37 @@ class Run:
                 self.break_rule(4, f"{key}: security {on.security} -> {now.security}")
 
     def check_kinds(self, state: State) -> None:
-        saying = {
-            (security_id, name.currency)
-            for _, name, security_id in self.matches()
-            if name.kind is SecurityKind.BOND
-        }
-        for security_id, what, value in sorted(state.questions):
+        """By what was said when the files were saved, of the imports that still have rows."""
+        said: dict[tuple[int, int], set[StoredName]] = {}
+        live = set(state.rows.values())
+        for import_id, name, security_id in self.matches():
+            if On(import_id, security_id) in live:
+                said.setdefault((import_id, security_id), set()).add(name)
+        may, must = set(), set()  # be asked about: the imports' bonds, and those with only bonds
+        for (import_id, security_id), names in said.items():
             stored = self.session.get_one(Security, security_id).currency
-            if what == "kind" and not saying & {
-                (security_id, currency) for currency in (stored, None)
-            }:
-                self.break_rule(9, f"{value} of security {security_id}, in {stored}")
+            fits = {n.kind is SecurityKind.BOND and n.currency in (stored, None) for n in names}
+            if True in fits:
+                may.add(security_id)
+            if fits == {True}:
+                must.add((import_id, security_id))
+        asked = {i for i, what, _ in state.questions if what == "kind"}
+        if wrong := asked - may:
+            self.break_rule(9, f"asked about securities {sorted(wrong)}")
+        for claim in self.session.scalars(
+            select(SecurityClaim).where(
+                SecurityClaim.field == ClaimField.KIND, SecurityClaim.status == ClaimStatus.PENDING
+            )
+        ):
+            kind = self.session.get_one(Security, claim.security_id).kind
+            if kind in DERIVED_KINDS and claim.security_id not in asked:
+                for import_id, security_id in must:
+                    if security_id == claim.security_id and claims.says(
+                        self.session, claim, import_id
+                    ):
+                        self.break_rule(
+                            9, f"import {import_id}: security {security_id} isn't asked"
+                        )
 
     def matches(self) -> Matches:
         rows = self.session.scalars(select(ImportSecurity)).all()
