@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -2709,11 +2710,24 @@ class ImportService:
         """During a rebuild: whether another holding of the file is matched to the security, so
         that one which reads differently now has to be another listing: a day holds one row of a
         security. (A TASE number is one security, whatever else two rows say.)"""
-        if not self._recorded or not ref.isin or ref.key.isdigit():
+        if self.were_on is None or not ref.isin or ref.key.isdigit():
             return False
         name = stored_matches.name_of(ref)
-        held = {stored_matches.name_of(h) for h in self._holding}
-        return name in held and any(self._recorded.get(h) == found.id for h in held - {name})
+        held = {stored_matches.name_of(h): h for h in self._holding}
+        if name not in held:
+            return False
+        before = True  # of two that both read differently, the first one stays
+        for other, h in held.items():
+            if other == name:
+                before = False
+            elif self._matched_to(h) == found.id or (
+                before
+                and h.isin == ref.isin
+                and self._matched_to(h) is None
+                and self._find_security(h) is found
+            ):
+                return True
+        return False
 
     def _others_held(self, found: Security, ref: SecurityRef) -> list[SecurityRef]:
         """What else the file being imported holds of this ISIN, in other currencies: two
@@ -3200,7 +3214,50 @@ class ImportService:
         for imp in of(self.session, self.portfolio_id):
             result = self._read_before(imp)
             if result is not None:
-                stored_matches.fill(self.session, imp, result)
+                stored_matches.fill(self.session, imp, result, partial(self._as_saved, result))
+
+    def _as_saved(self, result: ParseResult, name: stored_matches.Name, security_id: int) -> bool:
+        """Whether a file that names the security so can have been saved on it: it names that one,
+        and each fact it gives is stored or was asked about. Otherwise it reads differently since
+        (a parser fix), and its rows may be on the security that it named before."""
+        security = self.session.get_one(Security, security_id)
+        numbered = name.key.isdigit()
+        bare = security.isin is None and security.tase_number is None  # a listing of its own
+        if numbered:
+            named = security.tase_number == name.key
+        elif name.isin:
+            named = bare or security.isin == name.isin
+        else:  # (a merge may have left another symbol)
+            named = not bare or security.symbol == (name.symbol or name.key)
+        if not named:
+            return False
+        # Another unit is another listing, unless an admin replaced a currency with its unit.
+        if not numbered and name.isin and security.price_unit is not name.price_unit:
+            return self._asked(security, ClaimField.CURRENCY, name.currency or "")
+        refs = [r for r in self._refs(result) if stored_matches.name_of(r) == name]
+        return not any(
+            self._unsettled(security, field, value, numbered)
+            for field, value in {item for r in refs for item in self._said_by(r).items()}
+        )
+
+    def _asked(self, security: Security, field: ClaimField, value: str) -> bool:
+        return claims.find(self.session, security.id, field, value) is not None
+
+    def _unsettled(self, security: Security, field: ClaimField, value: str, numbered: bool) -> bool:
+        """Whether a report that says this of the security would have changed it, or asked an admin
+        (`_proposals`), and neither has happened."""
+        stored = claims.stored_value(security, field)
+        if stored == value or self._asked(security, field, value):
+            return False
+        if field is ClaimField.CURRENCY:
+            return security.price_unit is not PriceUnit.CRYPTO
+        if field is ClaimField.KIND:
+            return security.kind in DERIVED_KINDS
+        # (a missing symbol says nothing: taking an answer back leaves none and asks no one else)
+        if stored is not None or field is ClaimField.SYMBOL:
+            return False
+        # (whether one that has the ISIN could be merged may have changed with a later answer)
+        return numbered and self._isin_free(value)
 
     def _decide_staying(self, imp: Import, result: ParseResult) -> None:
         """Settle `_stays`, `_listing_kept` and `_renamed` for the whole import: its commit deletes

@@ -85,6 +85,7 @@ def test_a_merge_moves_every_portfolios(desk: Desk) -> None:
         (second, name(BY_ISIN), other.id),
     }
     merge_security(desk.session, other, number)
+    number.isin = ISIN
     desk.session.commit()
     expected = {(first, name(BY_NUMBER), number.id), (second, name(BY_ISIN), number.id)}
     assert stored(desk) == expected
@@ -134,6 +135,7 @@ def test_what_a_release_without_the_table_merged_is_worked_out(desk: Desk) -> No
         "UPDATE transactions SET security_id = :new WHERE security_id = :old",
         "DELETE FROM security_claims WHERE security_id = :old",
         "DELETE FROM securities WHERE id = :old",
+        f"UPDATE securities SET isin = '{ISIN}' WHERE id = :new",
     ):
         params = {"new": number, "old": other}
         desk.session.execute(
@@ -158,7 +160,9 @@ def test_where_the_rows_disagree_they_win(desk: Desk) -> None:
 
 def test_a_name_with_rows_on_several_securities(desk: Desk) -> None:
     """It gets the one with the most rows, the oldest of equals."""
-    desk.load(desk.first, USD, USD, USD, USD, ILS, trades=True)
+    assumed = replace(USD, currency_stated=False)
+    shekels = replace(assumed, currency="ILS")
+    desk.load(desk.first, *[assumed] * 4, shekels, trades=True)
     [imp] = desk.session.scalars(select(Import.id))
     on = by_currency(desk)
     usd, ils = on["USD"], on["ILS"]
@@ -168,7 +172,7 @@ def test_a_name_with_rows_on_several_securities(desk: Desk) -> None:
     for moved, security in ((1, usd), (2, min(usd, ils)), (3, ils)):
         rows[moved - 1].security_id = ils
         forget(desk)
-        assert fill(desk) == {(imp, name(USD), security), (imp, name(ILS), ils)}
+        assert fill(desk) == {(imp, name(USD), security), (imp, name(shekels), ils)}
 
 
 def test_a_file_that_reads_differently_now(desk: Desk) -> None:

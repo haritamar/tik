@@ -12,7 +12,7 @@ from sqlalchemy import delete, select
 from tik.db.enums import ClaimField, CurrencySource, PriceUnit, SecurityKind
 from tik.db.models import ImportSecurity, Portfolio, Security, Transaction
 from tik.demo.delete import delete_portfolio
-from tik.importers.base import SecurityRef
+from tik.importers.base import ParseResult, SecurityRef
 from tik.ingest import claims
 from tik.ingest.rebuild import rebuild
 
@@ -29,6 +29,7 @@ from .test_claims import (
     LAST,
     NEXT,
     NO_CURRENCY,
+    OTHER_ISIN,
     RENAMED,
     SHEKELS,
     Desk,
@@ -234,6 +235,88 @@ def test_a_row_that_now_reads_as_another_rows_listing_is_one_of_its_own(desk: De
     assert renamed != own
     fund = desk.session.get_one(Security, renamed)
     assert (fund.symbol, fund.currency, fund.isin) == ("FNDX", "USD", None)
+    rebuild_changes_nothing(desk)
+
+
+def without_matches(desk: Desk) -> None:
+    """As if every report was saved before tik stored what it was matched to."""
+    desk.session.execute(delete(ImportSecurity))
+    desk.session.commit()
+
+
+@pytest.mark.parametrize("stored", [True, False])
+@pytest.mark.parametrize("trades", [True, False])
+@pytest.mark.parametrize(
+    ("was", "now"),
+    [
+        (replace(BY_NUMBER, key="2222222"), BY_NUMBER),
+        (replace(BY_ISIN, isin=OTHER_ISIN, key=OTHER_ISIN), BY_ISIN),
+        (SHEKELS, ABROAD),
+        (SHEKELS, replace(SHEKELS, price_unit=PriceUnit.AGOROT)),
+        (replace(ALONE_FND, key="OLD", symbol="OLD"), ALONE_FND),
+    ],
+)
+def test_a_row_that_was_misread_moves_to_what_its_file_names(
+    desk: Desk, was: SecurityRef, now: SecurityRef, trades: bool, stored: bool
+) -> None:
+    """Also where only the row itself, by its figures or its id, says what it was matched to."""
+    service, imp_id = desk.stage(desk.first, was, trades=trades)
+    [*_, (data, read)] = desk.reports.items()
+
+    def with_ids() -> ParseResult:
+        result = read()
+        for t in result.transactions:
+            t.external_id = "T1"
+        return result
+
+    desk.reports[data] = with_ids
+    service.commit(imp_id)
+    desk.session.commit()
+    [(_, before)] = where(desk)
+    if not stored:
+        without_matches(desk)
+    desk.said[0] = now
+    rebuild(desk.session, desk.settings)
+    [(_, after)] = where(desk)
+    assert after != before
+    security = desk.session.get_one(Security, after)
+    assert security.currency == now.currency and security.price_unit is now.price_unit
+    assert now.key.isdigit() == (security.tase_number is not None)
+    rebuild_changes_nothing(desk)
+
+
+def test_facts_that_a_fix_reads_come_to_a_security_matched_by_its_rows(desk: Desk) -> None:
+    desk.load(desk.first, replace(BY_NUMBER, **NO_CURRENCY))
+    without_matches(desk)
+    desk.said[0] = replace(BOTH, currency="USD", symbol="FND")
+    rebuild(desk.session, desk.settings)
+    fund = desk.number()
+    assert (fund.isin, fund.symbol, fund.currency) == (ISIN, "FND", "USD")
+    rebuild_changes_nothing(desk)
+
+
+def test_a_currency_that_was_only_assumed_before_is_asked_about(desk: Desk) -> None:
+    """Where the stored matches don't say that the report was saved on the security."""
+    desk.load(desk.first, IN_DOLLARS)
+    desk.load(desk.second, replace(BY_NUMBER, currency_stated=False))
+    assert desk.open() == []
+    without_matches(desk)
+    before = desk.facts(), where(desk)
+    desk.said[0] = BY_NUMBER
+    rebuild(desk.session, desk.settings)
+    assert (desk.facts(), where(desk)) == before
+    assert desk.open(desk.second) == [(ClaimField.CURRENCY, "ILS")]
+    rebuild_changes_nothing(desk)
+
+
+def test_two_rows_that_both_read_differently_stay_two_listings(desk: Desk) -> None:
+    desk.load(desk.second, SHEKELS)
+    unnamed = replace(ABROAD, symbol=None, key=ISIN)
+    desk.load(desk.first, unnamed, ABROAD)
+    assert len(desk.held(desk.first)) == 2
+    desk.said[:] = [replace(ref, currency="ILS") for ref in desk.said]
+    rebuild(desk.session, desk.settings)
+    assert len(desk.held(desk.first)) == 2
     rebuild_changes_nothing(desk)
 
 

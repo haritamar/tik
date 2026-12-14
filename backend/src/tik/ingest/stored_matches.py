@@ -12,6 +12,7 @@ docs/plan/13-storage-backup-and-hosting-readiness.md, "Reports and shared securi
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from decimal import Decimal
 from typing import NamedTuple
 
@@ -151,12 +152,15 @@ def _files(session: Session, ids: list[int]) -> list[Import]:
     return list(session.scalars(files))
 
 
-def fill(session: Session, imp: Import, result: ParseResult) -> None:
+def fill(
+    session: Session, imp: Import, result: ParseResult, as_saved: Callable[[Name, int], bool]
+) -> None:
     """Work out an import's records from the rows it still has. A record stands while one of its
     name's rows is on its security. With some recorded already, a name
     that isn't recorded is added only when its security isn't either (a release without the table
     merged two): otherwise the file may read differently since, and what it was matched to then is
-    under its old name."""
+    under its old name. `as_saved`: whether a name may be matched to a security by a row alone; the
+    rules decide about one that the file can't have had when it was saved."""
     matched = _matched(session, imp, result)
     stored = _stored(session, imp.id)
     for name, row in stored.items():
@@ -164,6 +168,6 @@ def fill(session: Session, imp: Import, result: ParseResult) -> None:
             row.security_id = _most(matched[name])
     known = {row.security_id for row in stored.values()}
     for name, ids in matched.items():
-        if name not in stored and _most(ids) not in known:
+        if name not in stored and _most(ids) not in known and as_saved(name, _most(ids)):
             _add(session, imp, name, _most(ids))
     session.flush()
