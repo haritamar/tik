@@ -11,6 +11,7 @@ Reads the DB and the committed catalogs only."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -22,7 +23,6 @@ from tik.db.models import Account, HoldingsSnapshot, Price, Security, Transactio
 from tik.ingest.claims import lock_securities, open_claims, others_hold
 from tik.marketdata import catalog, fund_catalog
 from tik.marketdata.funder import FUNDER
-from tik.marketdata.kinds import reclassify
 from tik.marketdata.tase import tase_number
 from tik.notes import Note
 from tik.reconcile.early_reports import early_cuts, is_early
@@ -36,7 +36,7 @@ SOURCES = (PriceSource.YFINANCE, PriceSource.FUNDER, PriceSource.GSHEET,
 
 
 class KindClosedError(RuntimeError):
-    """It isn't asked (of this user) any more, or there is no answer of theirs to take back."""
+    """It isn't asked (of this user) any more, or has another answer than the one they saw."""
 
 
 class KindNotAManagerError(RuntimeError):
@@ -100,7 +100,7 @@ def _counted_ids(session: Session, portfolio_id: int) -> set[int]:
 
 
 def kind_questions(session: Session, portfolio_id: int, is_admin: bool) -> list[KindQuestion]:
-    """The portfolio's open questions and the answers that can be changed back, by name, as far as
+    """The portfolio's open questions and the answers that can be changed, by name, as far as
     this user is the one who decides. None in the demo: nothing is answered there, and no list has
     its invented securities."""
     if portfolio_id in demo_ids(session):
@@ -123,18 +123,24 @@ def kind_questions(session: Session, portfolio_id: int, is_admin: bool) -> list[
     return sorted(found, key=lambda q: (q.name, q.security_id))
 
 
-def _mine(
+def answer_kind(
     session: Session, portfolio_id: int, is_admin: bool, can_manage: bool, security_id: int,
-    answered: bool,
-) -> Security:  # fmt: skip
-    """The security, held until the transaction ends, when the user decides this now."""
+    kind: SecurityKind, replaces: SecurityKind | None = None,
+    before: Callable[[], object] = lambda: None,
+) -> None:  # fmt: skip
+    """Record what the security is, for everyone who holds it: the first answer, or another one in
+    place of `replaces`, the answer the user was shown. An answer is only ever replaced, never
+    taken back: by then nothing else may say what the security is, nor ask again (a source prices
+    it, say). `before` runs once the user may do it (the backup). Doesn't commit."""
+    if kind not in ANSWERS:
+        raise ValueError(f"not an answer: {kind}")
     lock_securities(session, security_id)
     session.expire_all()
     found = next(
         (
             q
             for q in kind_questions(session, portfolio_id, is_admin)
-            if q.security_id == security_id and (q.answer is not None) is answered
+            if q.security_id == security_id and q.answer is replaces
         ),
         None,
     )
@@ -142,29 +148,9 @@ def _mine(
         raise KindClosedError
     if not found.shared and not can_manage:
         raise KindNotAManagerError
-    return session.get_one(Security, security_id)
-
-
-def answer_kind(
-    session: Session, portfolio_id: int, is_admin: bool, can_manage: bool, security_id: int,
-    kind: SecurityKind,
-) -> None:  # fmt: skip
-    """Record what the security is, for everyone who holds it. Doesn't commit."""
-    if kind not in ANSWERS:
-        raise ValueError(f"not an answer: {kind}")
-    security = _mine(session, portfolio_id, is_admin, can_manage, security_id, answered=False)
+    before()
+    security = session.get_one(Security, security_id)
     security.kind, security.kind_source = kind, KindSource.MANUAL
-    session.flush()
-
-
-def undo_kind(
-    session: Session, portfolio_id: int, is_admin: bool, can_manage: bool, security_id: int
-) -> None:
-    """Take the answer back: the kind is the default or the rule's again, and the question
-    returns while nothing says what the security is. Doesn't commit."""
-    security = _mine(session, portfolio_id, is_admin, can_manage, security_id, answered=True)
-    security.kind, security.kind_source = SecurityKind.ETF, None
-    reclassify(session, security)
     session.flush()
 
 

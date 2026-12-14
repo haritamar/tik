@@ -100,7 +100,6 @@ from tik.reconcile.kind_questions import (
     KindNotAManagerError,
     answer_kind,
     kind_questions,
-    undo_kind,
 )
 from tik.reconcile.price_gaps import price_gaps
 from tik.reconcile.quiet import confirm_quiet, confirmed_quiet, suggest_quiet, undo_quiet
@@ -382,7 +381,7 @@ def kind_question_list(
 ) -> list[KindQuestionOut]:
     """The portfolio's securities with a TASE number that is in none of TASE's lists and that no
     source prices (a bond that matured, say): what is each? Then the answers given, which can be
-    changed back. One others hold too is listed for an admin only."""
+    changed. One others hold too is listed for an admin only."""
     return kinds_check(session, portfolio, user.is_admin)
 
 
@@ -401,15 +400,6 @@ def kinds_check(session: Session, portfolio: Portfolio, is_admin: bool) -> list[
     )
 
 
-def _as_decider(decide: Callable[[], None]) -> None:
-    try:
-        decide()
-    except KindClosedError:
-        raise ApiError(409, "question_closed", "this isn't asked any more") from None
-    except KindNotAManagerError:
-        raise ApiError(403, "forbidden", "you can view this portfolio but not change it") from None
-
-
 @router.post("/kinds", dependencies=[NoRebuild], operation_id="answerKindQuestion", status_code=204)
 def answer_kind_question(
     body: KindIn,
@@ -418,32 +408,21 @@ def answer_kind_question(
     user: WritableUserDep,
     settings: SettingsDep,
 ) -> None:
-    """Say what the security is. The portfolio's own is for its managers; one others hold too is
-    for an admin who has this portfolio, whatever their role here. One that isn't asked any more
-    answers `question_closed`: nothing is written."""
+    """Say what the security is, or change that answer (`replaces`: the one shown). The portfolio's
+    own is for its managers; one others hold too is for an admin who has this portfolio, whatever
+    their role here. One that isn't asked any more, or was answered otherwise meanwhile, answers
+    `question_closed`: nothing is written."""
     can_manage = role_in(session, user, portfolio.id) is Role.MANAGE
-    backup_database(session, settings, "answer")
-    _as_decider(lambda: answer_kind(
-        session, portfolio.id, user.is_admin, can_manage, body.security_id,
-        SecurityKind(body.kind),
-    ))  # fmt: skip
-    session.commit()
-
-
-@router.delete(
-    "/kinds/{security_id}", dependencies=[NoRebuild], operation_id="undoKindAnswer", status_code=204
-)
-def undo_kind_answer(
-    security_id: Id,
-    session: WritableSessionDep,
-    portfolio: MemberPortfolioWritableDep,
-    user: WritableUserDep,
-    settings: SettingsDep,
-) -> None:
-    """Take the answer back, by whoever may give it: the question returns."""
-    can_manage = role_in(session, user, portfolio.id) is Role.MANAGE
-    backup_database(session, settings, "answer")
-    _as_decider(lambda: undo_kind(session, portfolio.id, user.is_admin, can_manage, security_id))
+    try:
+        answer_kind(
+            session, portfolio.id, user.is_admin, can_manage, body.security_id,
+            SecurityKind(body.kind), SecurityKind(body.replaces) if body.replaces else None,
+            before=lambda: backup_database(session, settings, "answer"),
+        )  # fmt: skip
+    except KindClosedError:
+        raise ApiError(409, "question_closed", "this isn't asked any more") from None
+    except KindNotAManagerError:
+        raise ApiError(403, "forbidden", "you can view this portfolio but not change it") from None
     session.commit()
 
 

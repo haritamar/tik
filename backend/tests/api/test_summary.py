@@ -241,11 +241,13 @@ def test_a_pair_others_hold_too_is_an_admins_whatever_their_role(
     assert summaries(services, boss, other) == [(FCM, 1, None)]
 
 
+@pytest.mark.parametrize("invited", [False, True])
 def test_what_a_shared_security_is_waits_for_an_admin_who_has_it(
     b: Browser,  # noqa: F811
     services: Services,  # noqa: F811
     clock: Clock,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
+    invited: bool,
 ) -> None:
     """Only of the portfolios the admin manages, and once; a manager who isn't one isn't told."""
     boss, other = Phone(FCM), Phone(APPLE)
@@ -269,10 +271,15 @@ def test_what_a_shared_security_is_waits_for_an_admin_who_has_it(
     clock.at(8)
     morning()
     assert summaries(services, boss, other) == []  # the admin has neither portfolio
-    for pid in pids:
-        join(b, ADMIN, pid, Role.MANAGE)
+    if invited:  # what was open when they began to manage it isn't news
+        b.enter(MANAGER)
+        b.invite(pids[0], ADMIN)
+        accept(b, ADMIN)
+    else:
+        for pid in pids:
+            join(b, ADMIN, pid, Role.MANAGE)
     morning()
-    assert summaries(services, boss, other) == [(FCM, 1, None)]
+    assert summaries(services, boss, other) == ([] if invited else [(FCM, 1, None)])
 
 
 # ---------------------------------------------------------------------------------------------

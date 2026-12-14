@@ -4,6 +4,7 @@ asks, who is asked, and what the answer does to the kind for good. Reports are b
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal as D
@@ -21,6 +22,7 @@ from tik.db.enums import (
 from tik.db.models import Price, Security
 from tik.ingest import claims
 from tik.ingest.rebuild import rebuild
+from tik.ingest.staging import PreviewChangedError
 from tik.marketdata import catalog, fund_catalog
 from tik.marketdata.kinds import reclassify, reclassify_all
 from tik.marketdata.prices import ticker_for
@@ -31,7 +33,6 @@ from tik.reconcile.kind_questions import (
     kind_questions,
     listed,
     shared_open,
-    undo_kind,
 )
 
 from .test_claims import BOND, BY_NUMBER, DAY, LAST, Desk, codes, desk  # noqa: F401
@@ -46,13 +47,14 @@ def asked(desk: Desk, second: bool = False, admin: bool = False) -> list[tuple[K
     return [(q.answer, q.shared) for q in found]
 
 
-def say(desk: Desk, kind: K, admin: bool = False, manage: bool = True) -> None:  # noqa: F811
-    answer_kind(desk.session, desk.first.id, admin, manage, desk.number().id, kind)
-    desk.session.commit()
-
-
-def take_back(desk: Desk, admin: bool = False, manage: bool = True) -> None:  # noqa: F811
-    undo_kind(desk.session, desk.first.id, admin, manage, desk.number().id)
+def say(
+    desk: Desk,  # noqa: F811
+    kind: K,
+    admin: bool = False,
+    manage: bool = True,
+    replaces: K | None = None,
+) -> None:
+    answer_kind(desk.session, desk.first.id, admin, manage, desk.number().id, kind, replaces)
     desk.session.commit()
 
 
@@ -133,23 +135,43 @@ def test_the_answer_survives_the_rule_a_later_report_and_a_rebuild(desk: Desk, k
     assert ticker_for(desk.number()) == ("FUNDER" if kind is K.MUTUAL_FUND else None)
 
 
-def test_an_answer_can_be_taken_back(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+@pytest.mark.parametrize("since", ["nothing", "priced", "currency", "listed"])
+def test_an_answer_can_always_be_changed(
+    desk: Desk,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    since: str,
+) -> None:
+    """Also when nothing would ask about it any more: a wrong answer is never stuck, and changing
+    it never leaves the security with the default."""
     desk.load(desk.first, BY_NUMBER)
-    with pytest.raises(KindClosedError):
-        take_back(desk)  # nothing was answered
     say(desk, K.STOCK)
-    with pytest.raises(KindClosedError):
-        say(desk, K.BOND)  # answered: changed by taking it back first
-    take_back(desk)
-    assert (desk.number().kind, desk.number().kind_source) == (K.ETF, None)
-    assert asked(desk) == [(None, False)]
-    say(desk, K.STOCK)
-    # A list has it by now: taken back, it is what the list says, and isn't asked again.
-    monkeypatch.setattr(catalog, "_lists", lambda: {"1111111": "bond"})
+    if since == "priced":
+        desk.number().ticker = "X.TA"
+        price(desk, PriceSource.YFINANCE)
+    elif since == "currency":
+        desk.number().currency = "USD"
+    elif since == "listed":
+        monkeypatch.setattr(catalog, "_lists", lambda: {"1111111": "etf"})
+    desk.session.commit()
     assert asked(desk) == [(K.STOCK, False)]
-    take_back(desk)
-    assert (desk.number().kind, desk.number().kind_source) == (K.BOND, KindSource.CATALOG)
-    assert asked(desk) == []
+    for seen in (None, K.ETF):  # not the answer it has: someone else gave another meanwhile
+        with pytest.raises(KindClosedError):
+            say(desk, K.BOND, replaces=seen)
+    assert desk.number().kind is K.STOCK
+    say(desk, K.BOND, replaces=K.STOCK)
+    assert (desk.number().kind, desk.number().kind_source) == (K.BOND, KindSource.MANUAL)
+    assert asked(desk) == [(K.BOND, False)]
+
+
+def test_only_one_who_may_answer_costs_a_backup(desk: Desk) -> None:  # noqa: F811
+    desk.load(desk.first, BY_NUMBER)
+    taken: list[int] = []
+    at = (desk.session, desk.first.id, False)
+    for manage, replaces in ((False, None), (True, K.STOCK), (True, None)):
+        assert taken == []
+        with contextlib.suppress(KindNotAManagerError, KindClosedError):
+            answer_kind(*at, manage, desk.number().id, K.BOND, replaces, lambda: taken.append(1))
+    assert taken == [1] and desk.number().kind is K.BOND
 
 
 def test_only_the_kinds_offered_are_answers(desk: Desk) -> None:  # noqa: F811
@@ -171,9 +193,9 @@ def test_one_that_others_hold_is_an_admins_and_neither_hears_of_the_other(desk: 
     assert asked(desk) == asked(desk, second=True) == []
     assert shared_open(desk.session, [desk.first.id]) == []
     with pytest.raises(KindClosedError):
-        take_back(desk)
-    take_back(desk, admin=True, manage=False)
-    assert desk.number().kind is K.ETF
+        say(desk, K.STOCK, replaces=K.BOND)
+    say(desk, K.STOCK, admin=True, manage=False, replaces=K.BOND)
+    assert desk.number().kind is K.STOCK
 
 
 def test_a_portfolios_own_is_for_its_managers(desk: Desk) -> None:  # noqa: F811
@@ -183,7 +205,7 @@ def test_a_portfolios_own_is_for_its_managers(desk: Desk) -> None:  # noqa: F811
         say(desk, K.BOND, admin=True, manage=False)
     say(desk, K.BOND)
     with pytest.raises(KindNotAManagerError):
-        take_back(desk, manage=False)
+        say(desk, K.STOCK, manage=False, replaces=K.BOND)
 
 
 def test_the_demo_shares_nothing_and_is_asked_nothing(desk: Desk) -> None:  # noqa: F811
@@ -209,6 +231,26 @@ def test_a_bond_report_replaces_an_answer_and_says_so(desk: Desk) -> None:  # no
     desk.session.commit()
     assert (desk.number().kind, desk.number().kind_source) == (K.BOND, KindSource.REPORT)
     assert asked(desk) == []
+
+
+@pytest.mark.parametrize("what", ["kind", "currency"])
+def test_what_was_picked_after_the_preview_is_not_replaced_unseen(desk: Desk, what: str) -> None:  # noqa: F811
+    desk.load(desk.first, replace(BY_NUMBER, currency_stated=what == "kind"))
+    says = BOND if what == "kind" else replace(BY_NUMBER, currency="USD")
+    service, imp_id = desk.stage(desk.first, says, day=JULY)
+    preview = service.preview(imp_id)
+    assert codes(preview) == []
+    if what == "kind":
+        say(desk, K.STOCK)
+    else:
+        desk.number().currency_source = CurrencySource.MANUAL
+        desk.session.commit()
+    with pytest.raises(PreviewChangedError):
+        service.commit(imp_id, seen=preview.token)
+    desk.session.rollback()
+    again = service.preview(imp_id)
+    assert codes(again) == [f"{what}_replaced"]
+    service.commit(imp_id, seen=again.token)
 
 
 def test_a_bond_report_agrees_with_an_answer(desk: Desk) -> None:  # noqa: F811

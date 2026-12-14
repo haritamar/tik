@@ -4277,7 +4277,7 @@
           "data health"
         ],
         "summary": "Kind Question List",
-        "description": "The portfolio's securities with a TASE number that is in none of TASE's lists and that no\nsource prices (a bond that matured, say): what is each? Then the answers given, which can be\nchanged back. One others hold too is listed for an admin only.",
+        "description": "The portfolio's securities with a TASE number that is in none of TASE's lists and that no\nsource prices (a bond that matured, say): what is each? Then the answers given, which can be\nchanged. One others hold too is listed for an admin only.",
         "operationId": "listKindQuestions",
         "parameters": [
           {
@@ -4333,7 +4333,7 @@
           "data health"
         ],
         "summary": "Answer Kind Question",
-        "description": "Say what the security is. The portfolio's own is for its managers; one others hold too is\nfor an admin who has this portfolio, whatever their role here. One that isn't asked any more\nanswers `question_closed`: nothing is written.",
+        "description": "Say what the security is, or change that answer (`replaces`: the one shown). The portfolio's\nown is for its managers; one others hold too is for an admin who has this portfolio, whatever\ntheir role here. One that isn't asked any more, or was answered otherwise meanwhile, answers\n`question_closed`: nothing is written.",
         "operationId": "answerKindQuestion",
         "parameters": [
           {
@@ -4367,64 +4367,6 @@
             }
           }
         },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Client Error"
-          }
-        }
-      }
-    },
-    "/api/health/kinds/{security_id}": {
-      "delete": {
-        "tags": [
-          "data health"
-        ],
-        "summary": "Undo Kind Answer",
-        "description": "Take the answer back, by whoever may give it: the question returns.",
-        "operationId": "undoKindAnswer",
-        "parameters": [
-          {
-            "name": "security_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "maximum": 2147483647,
-              "minimum": 1,
-              "title": "Security Id"
-            }
-          },
-          {
-            "name": "x-tik-portfolio",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "maximum": 2147483647,
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "the portfolio's id",
-              "title": "X-Tik-Portfolio"
-            },
-            "description": "the portfolio's id"
-          }
-        ],
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -11452,6 +11394,15 @@
         "title": "KeysIn",
         "description": "The fields of one source: Kraken's `api_key` and `private_key`, or Interactive Brokers'\n`flex_token` and `query_id`. Checked for shape; never shown back."
       },
+      "KindAnswer": {
+        "type": "string",
+        "enum": [
+          "bond",
+          "mutual_fund",
+          "stock",
+          "etf"
+        ]
+      },
       "KindIn": {
         "properties": {
           "security_id": {
@@ -11461,14 +11412,18 @@
             "title": "Security Id"
           },
           "kind": {
-            "type": "string",
-            "enum": [
-              "bond",
-              "mutual_fund",
-              "stock",
-              "etf"
+            "$ref": "#/components/schemas/KindAnswer"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KindAnswer"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Kind"
+            "description": "the answer shown, when this changes it; null for the first one"
           }
         },
         "type": "object",
@@ -11511,7 +11466,7 @@
           "note"
         ],
         "title": "KindQuestionOut",
-        "description": "A TASE security that no list has and no source prices: the question \"what is it?\", or the\nanswer given (`answer`), which can be changed back. `shared`: other portfolios hold it too, so\nonly an admin is asked and the answer changes it for everyone."
+        "description": "A TASE security that no list has and no source prices: the question \"what is it?\", or the\nanswer given (`answer`), which can be changed. `shared`: other portfolios hold it too, so\nonly an admin is asked and the answer changes it for everyone."
       },
       "Locale": {
         "type": "string",

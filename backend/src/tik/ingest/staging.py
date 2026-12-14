@@ -188,6 +188,8 @@ FOR_ALL_NOTES = {
     "securities_merge_for_all",
     "merge_changes_for_all",
 }
+# And those of what a person picked: a commit whose preview didn't say them is shown again.
+UNSEEN_REFUSED = FOR_ALL_NOTES | {"currency_replaced", "kind_replaced"}
 
 # Warnings that say a commit rewrites something stored that the diff doesn't show: rows typed by
 # hand, a currency or a kind picked by hand, the next report's restated opening, a fact or a merge
@@ -291,11 +293,12 @@ class Preview:
         return ".".join([_digest(content), *sorted({_digest([w.code, w]) for w in self.warnings})])
 
     def changes_unseen(self, token: str) -> bool:
-        """Whether it would change a security for every holder, which the preview with this token
-        didn't say (someone else has imported it since)."""
+        """Whether it would change a security for every holder, or a kind or currency the user
+        picked, which the preview with this token didn't say (someone else has imported it, or
+        the user has answered, since)."""
         seen = set(token.split(".")[1:])
         return any(
-            w.code in FOR_ALL_NOTES and _digest([w.code, w]) not in seen for w in self.warnings
+            w.code in UNSEEN_REFUSED and _digest([w.code, w]) not in seen for w in self.warnings
         )
 
     def still_as_seen(self, token: str) -> bool:
@@ -2287,7 +2290,9 @@ class ImportService:
             self._lock_changed(self._import(imp_id))
         preview = self.preview(imp_id)
         if seen is not None and preview.changes_unseen(seen):  # known only once they are held
-            raise PreviewChangedError("it now changes a security that others hold")
+            raise PreviewChangedError(
+                "it now changes a security that others hold, or what you picked"
+            )
         if preview.blockers:
             raise ImportError_("can't commit yet: " + "; ".join(preview.blockers))
         imp = self._import(imp_id)

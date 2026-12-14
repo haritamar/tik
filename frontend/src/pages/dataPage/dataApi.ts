@@ -763,7 +763,7 @@ export function useAnswerSameFund() {
   });
 }
 
-/** Say what a security that no list has is (a bond, a fund, a share, an ETF). */
+/** Say what a security that no list has is, or change that answer (`replaces`: the one shown). */
 export function useAnswerKind() {
   const { portfolioId } = usePortfolioScope();
   const refresh = useRefresh();
@@ -773,21 +773,6 @@ export function useAnswerKind() {
       if (!result.response.ok) unwrap({ ...result, data: undefined });
     },
     // Also after a refusal: the question may have closed meanwhile.
-    onSettled: refresh,
-  });
-}
-
-/** Takes back what a security was said to be: the question returns. */
-export function useUndoKind() {
-  const { portfolioId } = usePortfolioScope();
-  const refresh = useRefresh();
-  return useMutation({
-    mutationFn: async (securityId: number) => {
-      const result = await api.DELETE("/api/health/kinds/{security_id}", {
-        params: { ...forPortfolio(portfolioId).params, path: { security_id: securityId } },
-      });
-      if (!result.response.ok) unwrap({ ...result, data: undefined });
-    },
     onSettled: refresh,
   });
 }

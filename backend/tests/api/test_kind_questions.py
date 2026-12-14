@@ -41,12 +41,11 @@ def stored(client: TestClient, security_id: int) -> tuple[SecurityKind, KindSour
         return security.kind, security.kind_source
 
 
-def answer(client: TestClient, pid: int, security_id: int, kind: str = "bond") -> Any:
-    return client.post(URL, headers=head(pid), json={"security_id": security_id, "kind": kind})
-
-
-def undo(client: TestClient, pid: int, security_id: int) -> Any:
-    return client.delete(f"{URL}/{security_id}", headers=head(pid))
+def answer(
+    client: TestClient, pid: int, security_id: int, kind: str = "bond", replaces: str | None = None
+) -> Any:
+    body = {"security_id": security_id, "kind": kind, "replaces": replaces}
+    return client.post(URL, headers=head(pid), json=body)
 
 
 def questions(client: TestClient, pid: int) -> int:
@@ -56,7 +55,7 @@ def questions(client: TestClient, pid: int) -> int:
 
 
 @pytest.mark.postgres  # locks the security
-def test_it_is_asked_answered_and_taken_back(local: TestClient) -> None:
+def test_it_is_asked_answered_and_changed(local: TestClient) -> None:
     pid = add_portfolio(local, "Mine")
     sid = hold(local, pid)
     (q,) = local.get(URL, headers=head(pid)).json()
@@ -68,9 +67,8 @@ def test_it_is_asked_answered_and_taken_back(local: TestClient) -> None:
     (q,) = local.get(URL, headers=head(pid)).json()
     assert q["answer"] == "bond" and questions(local, pid) == before - 1
     error(answer(local, pid, sid, "stock"), 409, "question_closed")
-    assert undo(local, pid, sid).status_code == 204
-    assert stored(local, sid) == (SecurityKind.ETF, None)
-    error(undo(local, pid, sid), 409, "question_closed")
+    assert answer(local, pid, sid, "stock", "bond").status_code == 204
+    assert stored(local, sid) == (SecurityKind.STOCK, KindSource.MANUAL)
     for body in ({"security_id": sid, "kind": "cash"}, {"security_id": 0, "kind": "bond"}):
         error(local.post(URL, headers=head(pid), json=body), 422, "invalid_request")
 
@@ -83,12 +81,10 @@ def test_another_portfolios_security_is_neither_shown_nor_answered(
     sid = hold(client, theirs)
     assert client.get(URL, headers=head(mine)).json() == []
     error(answer(client, mine, sid), 409, "question_closed")
-    error(undo(client, mine, sid), 409, "question_closed")
     # As for a security that doesn't exist: nothing says that another portfolio has it.
     assert answer(client, mine, sid).json() == answer(client, mine, 99999).json()
     error(client.get(URL, headers=head(theirs)), 404, "portfolio_not_found")
     error(answer(client, theirs, sid), 404, "portfolio_not_found")
-    error(undo(client, theirs, sid), 404, "portfolio_not_found")
     assert stored(client, sid) == (SecurityKind.ETF, None)
 
 
@@ -116,7 +112,7 @@ def test_one_others_hold_is_asked_of_an_admin_who_has_it(
     assert q["shared"] is True
     assert answer(client, mine, sid, "mutual_fund").status_code == 204  # a viewer, but an admin
     assert stored(client, sid) == (SecurityKind.MUTUAL_FUND, KindSource.MANUAL)
-    assert undo(client, mine, sid).status_code == 204
+    assert answer(client, mine, sid, "bond", "mutual_fund").status_code == 204
 
 
 def test_a_viewer_sees_it_and_cannot_answer(client: TestClient, fake: FakeProvider) -> None:
@@ -128,4 +124,3 @@ def test_a_viewer_sees_it_and_cannot_answer(client: TestClient, fake: FakeProvid
         s.commit()
     assert len(client.get(URL, headers=head(pid)).json()) == 1
     error(answer(client, pid, sid), 403, "forbidden")
-    error(undo(client, pid, sid), 403, "forbidden")

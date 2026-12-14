@@ -69,7 +69,6 @@ import {
   useTrackLinks,
   useTransferSuggestions,
   useUndoClosed,
-  useUndoKind,
   useUndoQuiet,
   useUndoSecurityAnswer,
   useUndoSplit,
@@ -123,6 +122,7 @@ export type QuestionItem =
 
 /** What the question "what is it?" may be answered with, the likeliest first. */
 const SECURITY_KINDS = ["bond", "mutual_fund", "stock", "etf"] as const;
+type SecurityKindAnswer = (typeof SECURITY_KINDS)[number];
 
 type UnknownAction = NonNullable<Import["preview"]>["unknown_actions"][number];
 
@@ -144,7 +144,7 @@ export type Answer =
       /** A same-fund answer: yes (one fund, joined) or no (different funds). */
       sameFund?: boolean;
       /** What the user said a security is. */
-      securityKind?: (typeof SECURITY_KINDS)[number];
+      securityKind?: SecurityKindAnswer;
     }
   | { type: "upload" }
   | { type: "later" };
@@ -1782,41 +1782,35 @@ function SameFundCard({ item, answer, onAnswer, canManage }: CardProps<"sameFund
   );
 }
 
+/** What a security is. An answer is only replaced by another, never taken back: by then nothing
+ * else may say what the security is, and it wouldn't be asked again. */
 function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind">) {
   const { t } = useTranslation();
   const save = useAnswerKind();
-  const undo = useUndoKind();
+  const [changing, setChanging] = useState(false);
   const { question } = item;
   const nameOf = useSecurityName();
   const said = question.note.params;
+  const security = isolate(nameOf(said.security_id, String(said.security_name ?? "")));
   // One that others hold too is an administrator's, whatever their role here.
   const decides = canManage || question.shared;
+  const given = answer?.type === "confirmed" ? answer.securityKind : undefined;
+  const current = given ?? (question.answer as SecurityKindAnswer | null);
   let body: ReactNode;
-  if (answer?.type === "confirmed" && answer.securityKind !== undefined) {
+  if (given !== undefined && !changing) {
     body = (
-      <>
-        <Done
-          good
-          pending={undo.isPending}
-          onChange={
-            decides
-              ? () => {
-                  undo.mutate(question.security_id, {
-                    onSuccess: () => {
-                      onAnswer(undefined);
-                    },
-                  });
-                }
-              : undefined
-          }
-        >
-          {t("data.whatKind.done", {
-            security: isolate(nameOf(said.security_id, String(said.security_name ?? ""))),
-            kind: t(`security.kinds.${answer.securityKind}`),
-          })}
-        </Done>
-        <Failed error={undo.error} />
-      </>
+      <Done
+        good
+        onChange={
+          decides
+            ? () => {
+                setChanging(true);
+              }
+            : undefined
+        }
+      >
+        {t("data.whatKind.done", { security, kind: t(`security.kinds.${given}`) })}
+      </Done>
     );
   } else if (!decides) {
     body = <ReadOnly />;
@@ -1831,9 +1825,10 @@ function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind
               disabled={save.isPending}
               onClick={() => {
                 save.mutate(
-                  { security_id: question.security_id, kind },
+                  { security_id: question.security_id, kind, replaces: current },
                   {
                     onSuccess: () => {
+                      setChanging(false);
                       onAnswer({ type: "confirmed", securityKind: kind });
                     },
                   },
@@ -1843,14 +1838,21 @@ function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind
               {t(`security.kinds.${kind}`)}
             </ActionButton>
           ))}
-          <ActionButton
-            onClick={() => {
-              onAnswer({ type: "later" });
-            }}
-          >
-            {t("data.questions.later")}
-          </ActionButton>
+          {current === null && (
+            <ActionButton
+              onClick={() => {
+                onAnswer({ type: "later" });
+              }}
+            >
+              {t("data.questions.later")}
+            </ActionButton>
+          )}
         </Buttons>
+        {current !== null && (
+          <Text fz={13} c={token("muted")}>
+            {t("data.whatKind.current", { kind: t(`security.kinds.${current}`) })}
+          </Text>
+        )}
         {answer?.type === "later" && (
           <Text fz={13} c={token("muted")}>
             {t("data.whatKind.laterNote")}
@@ -1950,14 +1952,13 @@ function EarlierAnswers({
   const undoTrack = useUndoTrackLink();
   const undoClosed = useUndoClosed();
   const undoSecurity = useUndoSecurityAnswer();
-  const undoKind = useUndoKind();
   const factValue = useFactValue();
   const nameOf = useSecurityName();
   const shown = useShownName();
   // The row whose answer is being changed: its button waits, and only its error shows.
   const [active, setActive] = useState<{
     key: string;
-    kind: "quiet" | "split" | "transfer" | "track" | "closed" | "security" | "whatKind";
+    kind: "quiet" | "split" | "transfer" | "track" | "closed" | "security";
   } | null>(null);
   const transfers = answered.filter((a) => !hidden.has(transferKey(a.out_id)));
   const quiets = quiet.filter((q) => !hidden.has(quietKey(q)));
@@ -1996,12 +1997,8 @@ function EarlierAnswers({
         kind: t(`security.kinds.${String(q.answer)}`),
       }),
       undo: () => {
-        setActive({ key: kindQuestionId(q.security_id), kind: "whatKind" });
-        undoKind.mutate(q.security_id, {
-          onSuccess: () => {
-            onUndone(kindQuestionId(q.security_id));
-          },
-        });
+        // Nothing is undone: its card opens, and the answer stays until another is picked.
+        onUndone(kindQuestionId(q.security_id));
       },
     })),
     ...securities.map((q) => ({
@@ -2213,9 +2210,7 @@ function EarlierAnswers({
                             ? undoClosed.isPending
                             : row.kind === "security"
                               ? undoSecurity.isPending
-                              : row.kind === "whatKind"
-                                ? undoKind.isPending
-                                : undoTransfer.isPending)
+                              : undoTransfer.isPending)
                   }
                   c={token("link")}
                   td="underline"
@@ -2240,9 +2235,7 @@ function EarlierAnswers({
                   ? undoClosed.error
                   : active.kind === "security"
                     ? undoSecurity.error
-                    : active.kind === "whatKind"
-                      ? undoKind.error
-                      : undoTransfer.error)
+                    : undoTransfer.error)
         }
       />
     </Stack>
@@ -2355,7 +2348,11 @@ export function QuestionsSection() {
     facts.questions,
     splits.data?.questions ?? [],
     sameFunds.questions ?? [],
-    kinds.questions ?? [],
+    // An answer being changed is a card again, from the earlier ones below.
+    [
+      ...(kinds.questions ?? []),
+      ...kinds.answered.filter((q) => undone.has(kindQuestionId(q.security_id))),
+    ],
   );
   const listed = new Set(items.map((i) => i.id));
   const shown = [...items, ...kept.filter((i) => !listed.has(i.id))];

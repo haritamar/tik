@@ -727,16 +727,22 @@ class SameFundOut(BaseModel):
     note: NoteOut
 
 
+type KindAnswer = Literal["bond", "mutual_fund", "stock", "etf"]
+
+
 class KindIn(In):
     """What a security that `listKindQuestions` asks about is."""
 
     security_id: Id
-    kind: Literal["bond", "mutual_fund", "stock", "etf"]
+    kind: KindAnswer
+    replaces: KindAnswer | None = Field(
+        default=None, description="the answer shown, when this changes it; null for the first one"
+    )
 
 
 class KindQuestionOut(BaseModel):
     """A TASE security that no list has and no source prices: the question "what is it?", or the
-    answer given (`answer`), which can be changed back. `shared`: other portfolios hold it too, so
+    answer given (`answer`), which can be changed. `shared`: other portfolios hold it too, so
     only an admin is asked and the answer changes it for everyone."""
 
     security_id: int

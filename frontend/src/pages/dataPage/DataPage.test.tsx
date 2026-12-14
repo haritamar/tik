@@ -1786,10 +1786,6 @@ describe("the Data page", () => {
         state.kinds = [unknown({ answer: "bond" })];
         return [204, null];
       };
-      state.writes["DELETE /api/health/kinds/41"] = () => {
-        state.kinds = [unknown()];
-        return [204, null];
-      };
       renderPage();
       const card = await kindCard();
       expect(card).toHaveTextContent("What is Old paper (security number 1111111)?");
@@ -1802,10 +1798,23 @@ describe("the Data page", () => {
       expect(writes("POST")).toHaveLength(0);
       fireEvent.click(within(card).getByRole("button", { name: "Bond" }));
       expect(await within(card).findByText(/Recorded: .*Old paper.*Bond/)).toBeInTheDocument();
-      expect(writes("POST")[0]?.body).toEqual({ security_id: 41, kind: "bond" });
+      expect(writes("POST")[0]?.body).toEqual({
+        security_id: 41,
+        kind: "bond",
+        replaces: null,
+      });
+      // Changing it erases nothing: the answer stays until another is picked.
       fireEvent.click(within(card).getByRole("button", { name: s.questions.changeAnswer }));
-      expect(await within(card).findByRole("button", { name: "Share" })).toBeInTheDocument();
-      expect(writes("DELETE")).toHaveLength(1);
+      expect(within(card).getByText(/tik has it as "Bond"/)).toBeInTheDocument();
+      expect(within(card).queryByRole("button", { name: s.questions.later })).toBeNull();
+      expect(writes("POST")).toHaveLength(1);
+      fireEvent.click(within(card).getByRole("button", { name: "Share" }));
+      expect(await within(card).findByText(/Recorded: .*Old paper.*Share/)).toBeInTheDocument();
+      expect(writes("POST")[1]?.body).toEqual({
+        security_id: 41,
+        kind: "stock",
+        replaces: "bond",
+      });
     });
 
     it("says why when the question closed meanwhile", async () => {
@@ -1820,10 +1829,10 @@ describe("the Data page", () => {
       expect(await within(card).findByRole("alert")).toBeInTheDocument();
     });
 
-    it("lists an earlier answer, which brings the question back when changed", async () => {
+    it("lists an earlier answer, which opens its card again to be changed", async () => {
       state.kinds = [unknown({ answer: "stock" })];
-      state.writes["DELETE /api/health/kinds/41"] = () => {
-        state.kinds = [unknown()];
+      state.writes["POST /api/health/kinds"] = () => {
+        state.kinds = [unknown({ answer: "etf" })];
         return [204, null];
       };
       renderPage();
@@ -1831,8 +1840,11 @@ describe("the Data page", () => {
       const list = screen.getByRole("list", { name: s.answered.title });
       expect(within(list).getByText(/Recorded: .*Old paper.*Share/)).toBeInTheDocument();
       fireEvent.click(within(list).getByRole("button", { name: s.questions.changeAnswer }));
-      expect(await kindCard()).toBeInTheDocument();
-      expect(writes("DELETE")).toHaveLength(1);
+      const card = await kindCard();
+      expect(within(card).getByText(/tik has it as "Share"/)).toBeInTheDocument();
+      fireEvent.click(within(card).getByRole("button", { name: "ETF" }));
+      expect(await within(card).findByText(/Recorded: .*Old paper.*ETF/)).toBeInTheDocument();
+      expect(writes("POST")[0]?.body).toEqual({ security_id: 41, kind: "etf", replaces: "stock" });
     });
 
     it("is an administrator's when others hold it, even as a viewer, and else a manager's", async () => {
