@@ -408,6 +408,49 @@ def test_later_reports_match_by_stated_balances(
     assert health.status == "ok", health.messages
 
 
+SECOND_FUND = "הפניקס פנסיה משלימה"
+SECOND_OPENING = (D("15000.00"), D("20000.00"), D("15000.00"))
+SECOND_CLOSING = D("134832")  # the same year as the first fund's, from 50,000 instead of 100,000
+
+
+@pytest.mark.parametrize("second_fund_first", [False, True])
+def test_a_second_funds_first_report_asks_which_account(
+    session: Session, settings: Settings, portfolio: Portfolio, second_fund_first: bool
+) -> None:
+    """Two funds at one company: nothing in the second one's first report says whose it is, so tik
+    asks. Once each has its account, their next reports find them by balance."""
+    svc = service(session, settings, portfolio)
+    first = commit_yearly(svc, yearly(), date(2024, 5, 1)).account_id
+    pages = _edit(ms.phoenix_yearly_pages(opening=SECOND_OPENING), ms.PHX_FUND, SECOND_FUND)
+    imp = svc.stage(ReportFile("second.pdf", ms._pdf(pages)))
+    preview = svc.preview(imp.id)
+    assert preview.account_name == SECOND_FUND
+    assert preview.matches == []
+    plan = decide(svc, imp.id, preview)
+    assert (plan.decision, plan.match) == (Decision.CHOOSE, None)
+    assert [a.id for a in plan.candidates] == [first]
+    assert imp.account_id is None  # nothing was chosen or made for the user
+    assert [a.id for a in session.scalars(select(Account))] == [first]
+    second = svc.create_account(imp.id, SECOND_FUND).id
+    svc.commit(imp.id)
+
+    later = [
+        (first, quarterly()),
+        (second, quarterly(fund="משלימה", opening=SECOND_CLOSING)),
+    ]
+    for account_id, file in reversed(later) if second_fund_first else later:
+        imp = svc.stage(file)
+        preview = svc.preview(imp.id)
+        plan = decide(svc, imp.id, preview)
+        assert plan.decision is Decision.ASSIGN and plan.match is not None
+        assert (plan.match.method, plan.match.account_id) == ("balances", account_id)
+        svc.update(imp.id, account_id=account_id)
+        svc.commit(imp.id)
+    for account in session.scalars(select(Account)):
+        health = account_health(session, account)
+        assert health.status == "ok", health.messages
+
+
 def test_health_names_a_jump_between_reports(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:
