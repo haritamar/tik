@@ -1994,6 +1994,7 @@
     "no_rate": "There is no {{currency}} exchange rate near the day it's needed.",
     "no_cpi": "There is no inflation data for this period.",
     "cpi_failed": "Couldn't fetch the consumer price index (CPI). What was stored is unchanged.",
+    "house_index_failed": "Couldn't update a house-price index. What was stored is unchanged.",
     "cpi_new_one": "{{count}} new month of the consumer price index (CPI), up to {{up_to}}.",
     "cpi_new_other": "{{count}} new months of the consumer price index (CPI).",
     "fx_boi_failed": "Couldn't fetch {{currency}} exchange rates from the Bank of Israel, so another source was tried.",

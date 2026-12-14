@@ -325,6 +325,9 @@ class Property(Base):
     area_sqm: Mapped[Decimal | None] = mapped_column(Money)
     occupancy: Mapped[Occupancy] = mapped_column(str_enum(Occupancy, "occupancy"))
     has_mortgage: Mapped[bool | None] = mapped_column(Boolean)  # None: not said
+    # The house-price index that carries its value, e.g. "cbs:60400" (`tik.marketdata.house_index`);
+    # None: no index, so the value stays flat.
+    index_series: Mapped[str | None] = mapped_column(String(32))
 
 
 class PropertyValue(Base):
@@ -961,6 +964,18 @@ class Cpi(Base):
     value: Mapped[Decimal] = mapped_column(Money)
     base_period: Mapped[str] = mapped_column(String(7))
     published_on: Mapped[date | None] = mapped_column(Date)
+
+
+class HouseIndexPoint(Base):
+    """One figure of a house-price index (`tik.marketdata.house_index`): a series is stored whole,
+    and only when a property uses it."""
+
+    __tablename__ = "house_index"
+
+    series: Mapped[str] = mapped_column(String(32), primary_key=True)  # "cbs:60400", "fhfa:12420"
+    # The last day of the month or quarter the figure is published under.
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    value: Mapped[Decimal] = mapped_column(Money)
 
 
 class ActionMapping(Base):

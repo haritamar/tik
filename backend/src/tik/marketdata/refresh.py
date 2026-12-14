@@ -48,6 +48,7 @@ from tik.db.models import (
     MarketdataFetch,
     Price,
     PriceFile,
+    PropertyValue,
     Security,
     SecuritySplit,
     Transaction,
@@ -62,6 +63,7 @@ from tik.marketdata.found_tickers import (
     is_found,
     yahoo_search,
 )
+from tik.marketdata.house_index import refresh_house_index
 from tik.marketdata.kinds import reclassify
 from tik.marketdata.other_listings import PLACES, OtherListing, other_listings, tracks
 from tik.marketdata.report_tickers import default_ticker
@@ -445,6 +447,7 @@ def refresh(
     _commit(session, report)
     refresh_cpi(session, get, today, report)
     _commit(session, report)  # don't hold the write lock through the FX requests
+    refresh_house_index(session, get, today, report)
     # From the first transaction, or the day before the earliest account start: an opening
     # position's price may be converted from a listing abroad at that day's rate.
     account_start = session.scalar(
@@ -460,6 +463,7 @@ def refresh(
             select(func.min(HoldingsSnapshot.as_of)).where(is_early(early_cuts(session)))
         ),
         account_start - timedelta(days=1) if account_start else None,
+        session.scalar(select(func.min(PropertyValue.date))),  # a property has no rows or files
     ]
     first = min((d for d in starts if d is not None), default=None)
     if first is not None:
