@@ -840,15 +840,17 @@ def test_a_pr_refused_once_is_read_again_and_one_still_missing_is_counted(
 
 @pytest.mark.parametrize(
     ("until", "start"),
-    [
-        (ago(hours=12.5), 12.5),  # where the last numbers stopped
-        (ago(hours=40), 12),  # not believable: when the issue was opened
-        (ago(hours=1), 12),
+    [  # a number is hours ago: the time itself would be in the test's id, and differ per worker
+        (12.5, 12.5),  # where the last numbers stopped
+        (40, 12),  # not believable: when the issue was opened
+        (1, 12),
         ("soon", 12),
         (None, 12),
     ],
 )
 def test_the_period_starts_where_the_last_numbers_stopped(until: Any, start: float) -> None:
+    if isinstance(until, int | float):
+        until = ago(hours=until)
     body = f"<!-- tik-retro-data {json.dumps({'until': until})} -->"
     last = issue(50, "retro", created=ago(hours=12), body=body)
     assert retro.period_start([last], NOW) == NOW - timedelta(hours=start)
