@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from tik.config import Settings
 from tik.db.enums import ImportStatus
 from tik.db.models import Import, Portfolio, Transaction
-from tik.ingest import claims
+from tik.ingest import claims, same_fund
 from tik.ingest.staging import held_files, staged_since
 
 QUESTION = "question"
@@ -39,9 +39,7 @@ class Waiting:
     account_id: int | None = None
 
 
-def questions(
-    session: Session, settings: Settings, portfolio_id: int, *, is_admin: bool
-) -> list[Waiting]:
+def questions(session: Session, settings: Settings, portfolio_id: int) -> list[Waiting]:
     """The questions Data asks about the portfolio, but for its files' (`files`) and those only an
     admin answers (`admin_questions`): one per question `count_open` counts."""
     # Not at the top: the API imports `tik.notify`, which imports this module.
@@ -65,16 +63,16 @@ def questions(
     for row in session.scalars(rows):
         what = row.security_id or row.currency
         found.append((f"transfer:{row.account_id}:{what}:{row.value_date}", row.account_id))
-    out = [
+    for f in data.same_funds_check(session, portfolio, False):
+        found.append((_fund_key(f.survivor_id, f.duplicate_id), None))
+    return [
         Waiting(QUESTION, key, portfolio_id=portfolio_id, account_id=account_id)
         for key, account_id in _numbered(found)
     ]
-    for f in data.same_funds_check(session, portfolio, is_admin):
-        one, other = sorted((f.survivor_id, f.duplicate_id))
-        # One that others hold too is asked in every portfolio of an admin's.
-        own = None if f.shared else portfolio_id
-        out.append(Waiting(QUESTION, f"fund:{one}:{other}", portfolio_id=own))
-    return out
+
+
+def _fund_key(one: int, other: int) -> str:
+    return f"fund:{min(one, other)}:{max(one, other)}"
 
 
 def _numbered(found: Iterable[tuple[str, int | None]]) -> list[tuple[str, int | None]]:
@@ -89,7 +87,7 @@ def _numbered(found: Iterable[tuple[str, int | None]]) -> list[tuple[str, int | 
 
 def admin_questions(session: Session) -> list[Waiting]:
     """What an admin is asked in any portfolio: what reports say about securities that others hold
-    too, and the currency of one that has none."""
+    too, the currency of one that has none, and pairs others hold too that look like one fund."""
     from tik.api.routes import admin
 
     return [
@@ -97,6 +95,10 @@ def admin_questions(session: Session) -> list[Waiting]:
         for key in (
             *(f"claim:{q.id}" for q in claims.open_claims(session)),
             *(f"currency:{s.id}" for s in admin.currency_questions(session)),
+            *(
+                _fund_key(f.survivor_id, f.duplicate_id)
+                for f in same_fund.asked(session, None, is_admin=True)
+            ),
         )
     ]
 

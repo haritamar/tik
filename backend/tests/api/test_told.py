@@ -628,6 +628,37 @@ def test_one_persons_error_doesnt_stop_the_others(
     assert codes(services, first, second) == [(APPLE, "summary")]
 
 
+def test_one_invitations_error_doesnt_stop_the_others(
+    b: Browser,  # noqa: F811
+    services: Services,  # noqa: F811
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    theirs, mine = Phone(FCM), Phone(APPLE)
+    turn_on(b, theirs, as_=OTHER, kinds=["invitations"])
+    turn_on(b, mine, as_=MANAGER, kinds=["invitations"])
+    clock.at(23)
+    b.invite(b.portfolio("One"), OTHER)
+    accept(b, OTHER)
+    b.enter(MANAGER)
+    b.invite(b.portfolio("Two"), OTHER)
+    clock.at(8, day=TOMORROW + timedelta(days=1))
+    real = notify._tell_one
+
+    def fail(*args: Any) -> bool:
+        if args[4] == notify.INVITED:
+            raise RuntimeError("invented")
+        return real(*args)
+
+    with monkeypatch.context() as m:
+        m.setattr(notify, "_tell_one", fail)
+        assert main(["job", "scheduled-notifications"]) == 1
+    assert codes(services, mine) == [(APPLE, "invitation_accepted")]
+    monkeypatch.setenv("TIK_ALLOWED_EMAILS", MANAGER)  # the other may no longer sign in
+    morning()
+    assert services.sent == []
+
+
 def test_a_record_of_it_doesnt_keep_the_account(b: Browser, clock: Clock) -> None:  # noqa: F811
     turn_on(b, Phone(FCM), as_=MANAGER, kinds=["report_due"])
     always_on(b)

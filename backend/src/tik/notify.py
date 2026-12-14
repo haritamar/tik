@@ -448,15 +448,14 @@ def _waiting(
             if on:
                 wants[device.user_id] |= on
         managed = _managed(session, wants)
-        admins = _admins(session, settings.auth) & set(wants)
-        asked = {u for u in admins if NotificationKind.QUESTIONS in wants[u]}
+        admins = _admins(session, settings.auth)
+        asked = {u for u in admins if NotificationKind.QUESTIONS in wants.get(u, ())}
         asked = _admin_anywhere(session, asked)
-    # By its key: a question that is asked in several portfolios is one.
-    found: dict[int, dict[tuple[str, str], Waiting]] = defaultdict(dict)
+    found: dict[int, list[Waiting]] = defaultdict(list)
 
     def add(user_ids: Iterable[int], items: list[Waiting]) -> None:
         for user_id in user_ids:
-            found[user_id].update({(w.code, w.key): w for w in items})
+            found[user_id] += items
 
     for portfolio_id, managers in managed.items():
         kinds = set().union(*(wants[u] for u in managers))
@@ -464,20 +463,12 @@ def _waiting(
             add(managers, check(partial(_due, portfolio_id=portfolio_id, now=now)))
         if kinds - {NotificationKind.REPORT_DUE}:
             add(managers, check(partial(waiting.files, portfolio_id=portfolio_id, now=now)))
-        for is_admin in (False, True):
-            who = [
-                u
-                for u in managers
-                if NotificationKind.QUESTIONS in wants[u] and (u in admins) == is_admin
-            ]
-            if who:
-                add(who, check(partial(
-                    waiting.questions, settings=settings, portfolio_id=portfolio_id,
-                    is_admin=is_admin,
-                )))  # fmt: skip
+        if NotificationKind.QUESTIONS in kinds:
+            look = partial(waiting.questions, settings=settings, portfolio_id=portfolio_id)
+            add(managers, check(look))
     if asked:
         add(asked, check(waiting.admin_questions))
-    return {user_id: list(items.values()) for user_id, items in found.items()}
+    return found
 
 
 def _summarise(
@@ -545,17 +536,23 @@ def _known(
     db: Database, settings: Settings, user_id: int, at: datetime, sent_at: datetime | None,
     portfolio_id: int | None = None,
 ) -> None:  # fmt: skip
-    """Record the questions that are open now (in one portfolio: its own) as first seen then."""
+    """Record the questions that are open now (in one portfolio: its own) as first seen then. A
+    check that breaks leaves out only what it looks for."""
     with db.sessions() as session:
-        is_admin = user_id in _admins(session, settings.auth)
         portfolios = _managed(session, [user_id]) if portfolio_id is None else [portfolio_id]
-        found = [
-            w
-            for p in portfolios
-            for w in waiting.questions(session, settings, p, is_admin=is_admin)
-        ]
-        if is_admin and portfolio_id is None:
-            found += waiting.admin_questions(session)
+        is_admin = portfolio_id is None and user_id in _admins(session, settings.auth)
+    checks: list[Callable[[Session], list[Waiting]]] = [
+        partial(waiting.questions, settings=settings, portfolio_id=p) for p in portfolios
+    ]
+    if is_admin:
+        checks.append(waiting.admin_questions)
+    found: list[Waiting] = []
+    for check in checks:
+        try:
+            with db.sessions() as session:
+                found += check(session)
+        except Exception as e:
+            log.warning("couldn't note a portfolio's open questions: %s", type(e).__name__)
     with db.sessions() as session:
         for w in sorted(found, key=lambda w: w.key):
             _record(session, _event(user_id, w, at), sent_at)

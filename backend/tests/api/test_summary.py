@@ -26,9 +26,11 @@ from tik.api.analytics_schemas import (
 )
 from tik.api.main import create_app
 from tik.api.routes import datahealth
+from tik.cli import main
 from tik.config import get_settings
 from tik.db.enums import ImportStatus, NotificationKind, Role, SecurityKind, TransactionType
 from tik.db.models import (
+    LOCAL_USER_EMAIL,
     Import,
     Membership,
     Notification,
@@ -54,6 +56,7 @@ from .test_notifications import (  # noqa: F401
 )
 from .test_people import ADMIN, MANAGER, Browser
 from .test_routes import database
+from .test_same_fund import shared as shared_fund
 from .test_told import (  # noqa: F401
     LATE,
     OTHER,
@@ -93,7 +96,7 @@ def asks(monkeypatch: pytest.MonkeyPatch) -> Asks:
     """The questions open in each portfolio; under None, those only an admin answers."""
     open_: Asks = {}
 
-    def questions(_s: Any, settings: Any, portfolio_id: int, *, is_admin: bool) -> list[Waiting]:
+    def questions(_s: Any, settings: Any, portfolio_id: int) -> list[Waiting]:
         return [Waiting(QUESTION, k, None, portfolio_id) for k in open_.get(portfolio_id, [])]
 
     monkeypatch.setattr(waiting, "questions", questions)
@@ -142,6 +145,7 @@ def at(day: date, hour: int) -> datetime:
 # One summary, only when something is new
 
 
+@pytest.mark.postgres
 def test_one_summary_of_everything_that_waits(
     b: Browser,  # noqa: F811
     services: Services,  # noqa: F811
@@ -203,27 +207,26 @@ def test_viewers_and_strangers_get_nothing_and_each_manager_their_own(
     assert summaries(services, boss) == [(boss.address, 1, None)]
 
 
-def test_a_question_asked_in_two_portfolios_counts_once(
+def test_a_pair_others_hold_too_is_an_admins_whatever_their_role(
     b: Browser,  # noqa: F811
     services: Services,  # noqa: F811
     clock: Clock,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    phone = Phone(FCM)
-    turn_on(b, phone, kinds=["questions"])
-    admins = []
-
-    def questions(_s: Any, settings: Any, portfolio_id: int, *, is_admin: bool) -> list[Waiting]:
-        admins.append(is_admin)
-        own = Waiting(QUESTION, "quiet:1", None, portfolio_id)
-        return [Waiting(QUESTION, "fund:1:2"), *([own] if portfolio_id == one else [])]
-
-    one, _ = b.portfolio("One"), b.portfolio("Two")
-    monkeypatch.setattr(waiting, "questions", questions)
+    """A question of the admin's in every portfolio: once, and not lost by joining another."""
+    boss, other = Phone(FCM), Phone(APPLE)
+    turn_on(b, boss, kinds=["questions"])
+    turn_on(b, other, as_=OTHER, kinds=["questions"])
+    b.enter(MANAGER)
+    own = b.portfolio("Own")
+    join(b, ADMIN, own, Role.VIEW)
+    join(b, OTHER, own, Role.MANAGE)
+    shared_fund(b.client)  # two other portfolios
+    second = b.portfolio("Second")
+    b.invite(second, ADMIN)
+    accept(b, ADMIN)
     clock.at(8)
     morning()
-    assert summaries(services, phone) == [(FCM, 2, one)]  # the shared one is there too
-    assert admins == [True, True]
+    assert summaries(services, boss, other) == [(FCM, 1, None)]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -302,7 +305,7 @@ def test_another_device_turned_on_takes_nothing_from_the_first(
     assert summaries(services, first, second) == [(FCM, 1, pid)]
 
 
-@pytest.mark.parametrize("how", ["invited", "role"])
+@pytest.mark.parametrize("how", ["invited", "role", "cli"])
 def test_a_portfolio_just_joined_isnt_news(
     b: Browser,  # noqa: F811
     services: Services,  # noqa: F811
@@ -315,8 +318,14 @@ def test_a_portfolio_just_joined_isnt_news(
     b.enter(MANAGER)
     pid = b.portfolio()
     asks[pid] = ["old"]
-    b.invite(pid, OTHER, "manage" if how == "invited" else "view")
-    accept(b, OTHER)
+    if how == "cli":
+        add = ["members", "add", OTHER, "--portfolio", "Family", "--role", "manage"]
+        # The command looks for the portfolio among the local user's.
+        join(b, LOCAL_USER_EMAIL, pid, Role.MANAGE)
+        assert main(add) == 0
+    else:
+        b.invite(pid, OTHER, "manage" if how == "invited" else "view")
+        accept(b, OTHER)
     if how == "role":
         b.enter(MANAGER)
         members = b.client.get(f"/api/portfolios/{pid}/members").json()
@@ -328,7 +337,7 @@ def test_a_portfolio_just_joined_isnt_news(
         assert b.client.patch(url, json={"role": "manage"}).status_code == 204
     clock.at(8)
     morning()
-    if how == "invited":
+    if how != "role":
         assert services.sent == []
         asks[pid] = ["old", "new"]
         morning()
@@ -351,6 +360,31 @@ def test_a_bug_in_the_questions_fails_neither_a_switch_nor_an_acceptance(
     b.invite(pid, OTHER)
     accept(b, OTHER)
     assert len(b.client.get("/api/portfolios").json()) == 1
+
+
+def test_a_portfolio_that_breaks_doesnt_make_the_others_questions_news(
+    b: Browser,  # noqa: F811
+    services: Services,  # noqa: F811
+    clock: Clock,  # noqa: F811
+    asks: Asks,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    b.enter(MANAGER)
+    bad, good = b.portfolio("Bad"), b.portfolio("Good")
+    asks[good] = ["old"]
+    real = waiting.questions
+
+    def questions(session: Any, settings: Any, portfolio_id: int) -> list[Waiting]:
+        if portfolio_id == bad:
+            raise RuntimeError("invented")
+        return real(session, settings, portfolio_id)
+
+    with monkeypatch.context() as m:
+        m.setattr(waiting, "questions", questions)
+        turn_on(b, Phone(FCM), as_=MANAGER, kinds=["questions"])
+    clock.at(8)
+    morning()
+    assert services.sent == []
 
 
 def test_a_check_that_breaks_leaves_the_rest_of_the_summary(
@@ -546,6 +580,7 @@ def test_a_file_waiting_for_approval_doesnt_hide_that_a_report_is_due(
 # Which questions
 
 
+@pytest.mark.postgres  # where the checks are stored
 def test_the_questions_are_those_datas_badge_counts() -> None:
     with TestClient(create_app()) as client:
         build(client, "10/07/2025")  # a quiet period to ask about
@@ -554,7 +589,7 @@ def test_the_questions_are_those_datas_badge_counts() -> None:
         def keys() -> list[str]:
             counted = client.get("/api/health/open-counts").json()["questions"]
             with database(client).sessions() as s:
-                found = waiting.questions(s, get_settings(), pid, is_admin=True)
+                found = waiting.questions(s, get_settings(), pid)
             assert len(found) == counted == 1
             assert {w.portfolio_id for w in found} == {pid}
             assert found[0].account_id is not None
@@ -613,14 +648,13 @@ def test_each_kind_of_question_has_a_key_of_what_it_is_about(
                 answered=[],
             ),
             "same_funds_check": [
-                SameFundOut.model_construct(survivor_id=9, duplicate_id=4, shared=True),
-                SameFundOut.model_construct(survivor_id=5, duplicate_id=6, shared=False),
+                SameFundOut.model_construct(survivor_id=9, duplicate_id=4, shared=False),
             ],
         }
         for name, answer in checks.items():
             monkeypatch.setattr(datahealth, name, lambda *_, answer=answer: answer)
         with database(client).sessions() as s:
-            found = waiting.questions(s, get_settings(), pid, is_admin=True)
+            found = waiting.questions(s, get_settings(), pid)
         assert [(w.key, w.portfolio_id, w.account_id) for w in found] == [
             ("quiet:7:2025-01-01", pid, 7),
             ("split:7:3:2025-01-01:2025-02-01", pid, 7),
@@ -628,8 +662,7 @@ def test_each_kind_of_question_has_a_key_of_what_it_is_about(
             ("closed:7:2025-02-01", pid, 7),
             (f"transfer:{a}:{security}:{day}", pid, a),
             (f"transfer:{a}:{security}:{day}#2", pid, a),
-            ("fund:4:9", None, None),  # others hold it too: asked in any portfolio
-            ("fund:5:6", pid, None),
+            ("fund:4:9", pid, None),
         ]
 
 
