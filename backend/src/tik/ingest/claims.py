@@ -13,10 +13,11 @@ or learning the fact another way ends the question with nothing to clean up.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import ColumnElement, Exists, and_, delete, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, Exists, and_, exists, func, or_, select, update
 from sqlalchemy.orm import Session, aliased
 
 from tik.access import demo_ids
@@ -274,9 +275,20 @@ def rows_on(
     return found
 
 
-def forget_import(session: Session, import_id: int) -> None:
-    """Before an import is committed (again): what it says now is recorded as it commits."""
-    session.execute(delete(SecurityClaimSource).where(SecurityClaimSource.import_id == import_id))
+def forget_import(
+    session: Session, import_id: int, *, but: Collection[tuple[int, ClaimField, str]] = ()
+) -> None:
+    """Before an import is committed (again): what it says now is recorded as it commits. `but`:
+    what a rebuild knows that it still says (the security, the field and the value)."""
+    said = session.execute(
+        select(SecurityClaimSource, SecurityClaim)
+        .join(SecurityClaim, SecurityClaim.id == SecurityClaimSource.claim_id)
+        .where(SecurityClaimSource.import_id == import_id)
+    ).all()
+    for source, claim in said:
+        if (claim.security_id, claim.field, claim.value) not in but:
+            session.delete(source)
+    session.flush()
 
 
 def _asks(session: Session, claim: SecurityClaim) -> bool:

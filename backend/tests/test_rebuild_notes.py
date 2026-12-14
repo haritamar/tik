@@ -14,7 +14,16 @@ from sqlalchemy.orm import Session
 from tik.cli import main
 from tik.config import Settings
 from tik.db.enums import CurrencySource, ImportStatus, PriceSource, PriceUnit
-from tik.db.models import Account, Import, Portfolio, Price, PriceFile, Security, Transaction
+from tik.db.models import (
+    Account,
+    HoldingsSnapshot,
+    Import,
+    Portfolio,
+    Price,
+    PriceFile,
+    Security,
+    Transaction,
+)
 from tik.db.session import open_database
 from tik.importers.base import ReportFile
 from tik.ingest.raw_store import sha256_hex
@@ -121,6 +130,17 @@ def test_pairs_the_import_would_not_merge_are_not_listed(built: Settings) -> Non
         newer.currency = "ILS"
         assert same_symbol_pairs(s, pid) == [(older, newer)]
         newer.currency = None
+        assert same_symbol_pairs(s, pid) == [(older, newer)]
+        # An account with both on one day keeps them apart: a day has one row of a security.
+        row = s.scalars(select(Transaction).where(Transaction.security_id == newer.id)).one()
+        with s.begin_nested() as both:
+            for security in (older, newer):
+                s.add(HoldingsSnapshot(account_id=row.account_id, import_id=row.import_id,
+                                       as_of=row.value_date, security_id=security.id,
+                                       quantity=D(1), price_unit=PriceUnit.MAJOR))  # fmt: skip
+            s.flush()
+            assert same_symbol_pairs(s, pid) == []
+            both.rollback()
         assert same_symbol_pairs(s, pid) == [(older, newer)]
         # A security with no rows in the portfolio isn't listed, nor one with a number.
         other = Portfolio(name="Other")

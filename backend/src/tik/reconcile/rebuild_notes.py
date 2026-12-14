@@ -11,6 +11,7 @@ from tik.config import Settings
 from tik.db.enums import CurrencySource, PriceUnit
 from tik.db.models import Account, HoldingsSnapshot, Import, Security, Transaction
 from tik.importers.manual import MANUAL_PREFIX
+from tik.ingest.merge_securities import held_together
 from tik.marketdata.price_files import PriceFileIssue, price_file_issues
 from tik.notes import Note
 from tik.reconcile.followups import account_label
@@ -103,7 +104,8 @@ def _would_merge(older: Security, newer: Security) -> bool:
 
 def same_symbol_pairs(session: Session, portfolio_id: int) -> list[tuple[Security, Security]]:
     """(older, newer) pairs of securities the portfolio holds rows of, with neither a TASE number
-    nor an ISIN and the same symbol, that a rebuild would merge into the older one."""
+    nor an ISIN and the same symbol, that a rebuild would merge into the older one. Not two that
+    an account holds on one day: a day has one row of a security."""
     held = securities_with_rows(session, portfolio_id)
     by_symbol: dict[str, list[Security]] = {}
     for s in session.scalars(
@@ -120,7 +122,14 @@ def same_symbol_pairs(session: Session, portfolio_id: int) -> list[tuple[Securit
     pairs = []
     for same in by_symbol.values():
         for i, newer in enumerate(same):
-            older = next((o for o in same[:i] if _would_merge(o, newer)), None)
+            older = next(
+                (
+                    o
+                    for o in same[:i]
+                    if _would_merge(o, newer) and not held_together(session, o.id, newer.id)
+                ),
+                None,
+            )
             if older is not None:
                 pairs.append((older, newer))
     return pairs
