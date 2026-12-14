@@ -1,6 +1,6 @@
 ---
 name: find-provider-data
-description: Find public data that fills a gap broker reports leave (fund fees, exposure, classification, old prices, pension and gemel track returns and asset mixes) - which file, where to download it, its quirks, and whether tik may fetch it automatically. Use when a phase needs fund or track metadata, when a security or account has no fee, exposure or class, or when adding a new provider.
+description: Find public data that fills a gap broker reports leave (fund fees, exposure, classification, old prices, pension and gemel track returns and asset mixes, house-price indices) - which file, where to download it, its quirks, and whether tik may fetch it automatically. Use when a phase needs fund or track metadata, when a security or account has no fee, exposure or class, or when adding a new provider.
 ---
 
 # Find provider data
@@ -47,6 +47,8 @@ would help, Data suggests it.
 | Gemel tracks' asset mix | Capital Market Authority | gemelnet.cma.gov.il (an older site) | Not found yet | A self-directed gemel IRA holds securities and needs no track mix. |
 | A manager's own quarterly disclosures (full holdings, asset mix per track) | The fund manager (e.g. Phoenix: fnx.co.il, "דוחות, השקעות והצבעות") | The manager's site | Varies | A fallback when the regulator's files lack something. Phoenix's pages load their lists by script. |
 | Stale or historical asset lists | data.gov.il "רשימות נכסים" | data.gov.il/he/organizations/cma | - | Stop in 2010 and 2017; not useful for current mixes. |
+| House prices in Israel, national and by district (what carries a property's value, #27) | Central Bureau of Statistics (CBS), dwelling price index | api.cbs.gov.il/index/data/price?id=CODE&format=json: 40010 national, 60000 Jerusalem, 60100 North, 60200 Haifa, 60300 Center, 60400 Tel Aviv, 60500 South | Yes, by the refresh job (the public API the CPI comes from, no key; checked 14/12/2026) | Monthly, published on the 15th, three months after the month a figure is labelled by; a figure covers two months (August is August and September) and the latest ones are revised. National from 1994-01 (1993 = 100); districts only from 2017-10, where each starts at the national value. Judea and Samaria has none. `marketdata/house_index.py`. |
+| House prices in the United States by metropolitan area | Federal Housing Finance Agency (FHFA), all-transactions index | fhfa.gov/hpi/download/quarterly_datasets/hpi_at_metro.csv | Yes, by the refresh job (a US government download; robots.txt allows the path, but no address with a query; checked 14/12/2026) | Quarterly, about eight weeks after the quarter's end; the whole history is revised each time. No header: name, area number, year, quarter, index (1995 Q1 = 100), standard error in brackets; a dash is no figure. One file of about 410 areas, 4 MB. The largest areas appear by their divisions, each with its own number. FRED (fred.stlouisfed.org, series ATNHPIUS + number + Q) carries the same figures one by one. |
 | Paid alternative to Maya | TASE Data Hub API | TASE | Yes, with a key | The free tier covers fund metadata only. Ask the maintainer before using it. |
 
 ## Adding a source

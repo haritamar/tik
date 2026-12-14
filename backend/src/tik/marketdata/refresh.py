@@ -2,8 +2,8 @@
 docs/plan/08-market-data.md, "Market data" (caching rules).
 
 Each source is asked only for what is missing since its last stored value. Fetched values are
-final: they are inserted, never overwritten, and a failure stores nothing. Every attempt is
-logged in marketdata_fetches.
+final: they are inserted, never overwritten (but for house-price indices, which are revised:
+`house_index.py`), and a failure stores nothing. Every attempt is logged in marketdata_fetches.
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ from tik.db.models import (
     MarketdataFetch,
     Price,
     PriceFile,
+    PropertyValue,
     Security,
     SecuritySplit,
     Transaction,
@@ -62,6 +63,7 @@ from tik.marketdata.found_tickers import (
     is_found,
     yahoo_search,
 )
+from tik.marketdata.house_index import refresh_house_index
 from tik.marketdata.kinds import reclassify
 from tik.marketdata.other_listings import PLACES, OtherListing, other_listings, tracks
 from tik.marketdata.report_tickers import default_ticker
@@ -307,6 +309,24 @@ def _stored_days(session: Session, currency: str, source: FxSource) -> set[date]
     )
 
 
+def _no_rates_in(session: Session, currency: str, span: tuple[date, date]) -> bool:
+    """Whether both sources already said they have no rates in the span: days before the currency's
+    first published rate (an old property's, say). Asking again at each refresh would only warn."""
+
+    def answers(source: str, key: str) -> list[MarketdataFetch]:
+        return list(session.scalars(
+            select(MarketdataFetch).where(
+                MarketdataFetch.source == source, MarketdataFetch.key == key,
+                MarketdataFetch.range_from == span[0], MarketdataFetch.range_to == span[1])
+        ))  # fmt: skip
+
+    # Yahoo answers 400 for a range before a symbol's first price.
+    return any("HTTP Error 404" in (f.error or "") for f in answers("boi", currency)) and any(
+        f.status is FetchStatus.EMPTY or "HTTP Error 400" in (f.error or "")
+        for f in answers("yfinance", fx.yahoo_symbol(currency))
+    )
+
+
 def _refresh_currency(
     session: Session,
     currency: str,
@@ -325,7 +345,9 @@ def _refresh_currency(
         # Backfill only when the first stored rate is after the first transaction: the lookback
         # days before it may just be a weekend or a holiday with no rate.
         if min(stored) - earliest > timedelta(days=FX_LOOKBACK_DAYS):
-            spans.append((earliest, min(stored) - timedelta(days=1)))
+            before = (earliest, min(stored) - timedelta(days=1))
+            if not _no_rates_in(session, currency, before):
+                spans.append(before)
         if max(stored) < today:
             spans.append((max(stored) + timedelta(days=1), today))
     for span in spans:
@@ -445,6 +467,7 @@ def refresh(
     _commit(session, report)
     refresh_cpi(session, get, today, report)
     _commit(session, report)  # don't hold the write lock through the FX requests
+    refresh_house_index(session, get, today, report)
     # From the first transaction, or the day before the earliest account start: an opening
     # position's price may be converted from a listing abroad at that day's rate.
     account_start = session.scalar(
@@ -460,6 +483,7 @@ def refresh(
             select(func.min(HoldingsSnapshot.as_of)).where(is_early(early_cuts(session)))
         ),
         account_start - timedelta(days=1) if account_start else None,
+        session.scalar(select(func.min(PropertyValue.date))),  # a property has no rows or files
     ]
     first = min((d for d in starts if d is not None), default=None)
     if first is not None:
