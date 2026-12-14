@@ -508,6 +508,22 @@ def test_a_removed_yahoo_split_is_dropped_and_prices_refetched(session: Session)
     assert stored_splits(session) == {date(2024, 1, 2): (D(2), SplitSource.MANUAL)}  # manual kept
 
 
+def test_a_stored_split_stays_when_yahoo_has_no_split_history(session: Session) -> None:
+    etf(session)
+    history = SplitHistory(adjusted_closes(), {SPLIT_DAY: D(100)})
+    refresh_prices(session, history, TODAY, RefreshReport())
+    prices = session.query(Price).count()
+
+    def latest_only(symbol: str, start: date, end: date) -> Quotes:
+        return Quotes({TODAY: max(adjusted_closes().items())[1]}, "ILA", {}, splits_known=False)
+
+    report = RefreshReport()
+    refresh_prices(session, latest_only, TODAY, report)
+    assert not report.failed
+    assert list(stored_splits(session)) == [SPLIT_DAY]
+    assert session.query(Price).count() >= prices  # nothing refetched, nothing lost
+
+
 def test_set_ticker_drops_fetched_splits_but_keeps_manual(session: Session) -> None:
     fund = etf(session)
     yahoo, mine = SplitSource.YFINANCE, SplitSource.MANUAL

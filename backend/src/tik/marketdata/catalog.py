@@ -5,21 +5,26 @@ Yahoo has Tel Aviv securities by symbol, not by number. TASE's market-data downl
 (market.tase.co.il, English, "Download" as CSV) list the number with the TASE symbol for Israeli
 ETFs and shares (`KSM.F247` -> `KSM-F247.TA`); the foreign funds (iShares, Invesco) have no
 symbol, so they are matched to a ticker in the issuer's Yahoo family (`IS-FF201.TA`) by price.
-Every entry is checked against Yahoo: its last close on or before the file's date equals the
-file's last price to the agora. A price match must be the only ticker in the family at that price,
-and the only fund matched to it. A ticker that an earlier build checked is kept when this one can't
-check it (Yahoo lacks the day, or the security has left the lists: its history still needs prices),
-unless another security has it now. The catalog keeps the number and the ticker, and which TASE list
-the number came from (`share`, `bond`, `etf` or `foreign_etf`, told by each file's title), which the
-security kinds use: a TASE share is a stock. The file's `lists` is `{list: [numbers]}`, sorted
-numerically, for every number in the lists, with a ticker or not; one that has left them since an
-earlier build (a bond that matured) stays. The shares list is also read from the Hebrew page,
-for the names tik shows (`names.py`): `share_names` has the Hebrew name of every share in it, with a
-ticker or not (funds' names are in `fund_catalog.json`).
+Every share and fund is checked against Yahoo: its last close on or before the file's date equals
+the file's last price to the agora. A price match must be the only ticker in the family at that
+price, and the only fund matched to it. A bond's close can't be the check: Yahoo's is the day's last
+trade, TASE's last price is its own closing price, and for about half of the bonds the two differ. A
+bond that traded on the file's date is told by its day instead: Yahoo's bar of that date must have
+the file's high, low and volume, exactly. One that didn't trade has only its close.
 
-Rebuild after downloading fresh files (the same day, or Yahoo's closes may differ): the shares in
-both languages, the ETFs, the foreign ETFs and the three bond lists (government, corporate, T-bills)
-in English:
+A ticker that an earlier build checked is kept when this one can't check it (Yahoo lacks the day, or
+the security has left the lists: its history still needs prices), unless another security has it
+now. The catalog keeps the number and the ticker, and which TASE list the number came from (`share`,
+`bond`, `etf` or `foreign_etf`, told by each file's title), which the security kinds use: a TASE
+share is a stock. The file's `lists` is `{list: [numbers]}`, sorted numerically, for every number in
+the lists, with a ticker or not; one that has left them since an earlier build (a bond that matured)
+stays. The shares list is also read from the Hebrew page, for the names tik shows (`names.py`):
+`share_names` has the Hebrew name of every share in it, with a ticker or not (funds' names are in
+`fund_catalog.json`).
+
+Rebuild after downloading fresh files (the same day, before the next day's trading: Yahoo keeps only
+a bond's latest day): the shares in both languages, the ETFs, the foreign ETFs and the three bond
+lists (government, corporate, T-bills) in English:
     uv run python -m tik.marketdata.catalog FILE.csv [FILE.csv ...]
 """
 
@@ -35,6 +40,7 @@ from decimal import Decimal, InvalidOperation
 from functools import cache
 from importlib import resources
 from pathlib import Path
+from typing import NamedTuple
 
 from tik.diagnostics import GridLocation, vocabulary
 from tik.importers.base import LocatedError, located
@@ -70,9 +76,20 @@ FAMILIES: dict[str, tuple[str, ...]] = {
     "INVESCO": tuple(f"IN-FF{n}.TA" for n in range(1, 41)),
 }
 
-# A ticker's closes, oldest first, on or before the file's date (in agorot, as Yahoo gives them).
-Closes = dict[str, list[tuple[date, Decimal]]]
-FetchCloses = Callable[[list[str], date, date], Closes]
+
+class Bar(NamedTuple):
+    """One day of a ticker on Yahoo, in agorot."""
+
+    day: date
+    close: Decimal
+    high: Decimal | None = None
+    low: Decimal | None = None
+    volume: Decimal | None = None
+
+
+# A ticker's days, oldest first.
+Bars = dict[str, list[Bar]]
+FetchBars = Callable[[list[str], date, date], Bars]
 
 
 # The labels of a TASE market-data download, for masking its excerpt.
@@ -86,6 +103,9 @@ VOCABULARY = vocabulary(
         *TITLES,
         *(t for types in SECURITY_TYPES.values() for t in types),
         "Last Price (0.01 ILS)",
+        "High",
+        "Low",
+        "Volume",
         "Symbol",
         "Fund Mng.",
         "נכון ל-",
@@ -110,6 +130,10 @@ class Listing:
     symbol: str | None = None  # TASE symbol, when the file has one
     issuer: str | None = None  # foreign funds' manager
     list_name: str | None = None  # one of LISTS, from the file's title
+    # A bond's trading on the file's date: None when it didn't trade.
+    high: Decimal | None = None
+    low: Decimal | None = None
+    volume: Decimal | None = None
 
 
 @cache
@@ -171,6 +195,7 @@ class _Layout:
     issuer: int | None
     type: int | None
     types: tuple[str, ...]  # what the type column may say
+    day: tuple[int, int, int] | None = None  # a bond list's high, low and volume
 
 
 def _layout(path: Path, title: str, header_row: list[str]) -> _Layout:
@@ -195,11 +220,18 @@ def _layout(path: Path, title: str, header_row: list[str]) -> _Layout:
             and "Security ID" in header
             and "Issuer No." in header
         )
+    day = None
+    if list_name == BOND:
+        high, low, volume = header.get("High"), header.get("Low"), header.get("Volume")
+        if high is None or low is None or volume is None:
+            fits = False
+        else:
+            day = (high, low, volume)
     if not fits:
         raise CatalogError(f"{path.name}: unknown layout for {title!r}")
     return _Layout(
         list_name, number_col, last_col, symbol_col, issuer_col, type_col,
-        SECURITY_TYPES.get(title, ()),
+        SECURITY_TYPES.get(title, ()), day,
     )  # fmt: skip
 
 
@@ -218,7 +250,7 @@ def read_listings(path: Path) -> tuple[date, list[Listing]]:
         layout = _layout(path, rows[0][0].strip(), rows[2])
     listings = []
     for index, row in enumerate(rows[3:], start=3):
-        if len(row) <= max(layout.number, layout.last):
+        if len(row) <= max(layout.number, layout.last, *(layout.day or ())):
             continue
         # Never from the ISIN: some government bonds have a foreign one, without the number.
         number = row[layout.number].strip().lstrip("0")
@@ -234,6 +266,7 @@ def read_listings(path: Path) -> tuple[date, list[Listing]]:
                     )
         symbol = row[layout.symbol].strip() if layout.symbol is not None else ""
         issuer = row[layout.issuer].strip() if layout.issuer is not None else ""
+        high, low, volume = (_decimal(row[i]) for i in layout.day) if layout.day else (None,) * 3
         listings.append(
             Listing(
                 number=number,
@@ -242,6 +275,9 @@ def read_listings(path: Path) -> tuple[date, list[Listing]]:
                 symbol=symbol or None,
                 issuer=issuer or None,
                 list_name=layout.list_name,
+                high=high,
+                low=low,
+                volume=volume,
             )
         )
     return as_of, listings
@@ -290,9 +326,38 @@ def _cents(value: Decimal) -> Decimal:
     return value.quantize(Decimal("0.01"))
 
 
-def _last(closes: Closes, ticker: str, as_of: date) -> Decimal | None:
-    on_or_before = [c for d, c in closes.get(ticker, []) if d <= as_of]
-    return _cents(on_or_before[-1]) if on_or_before else None
+def _last_bar(bars: Bars, ticker: str, as_of: date) -> Bar | None:
+    on_or_before = [bar for bar in bars.get(ticker, []) if bar.day <= as_of]
+    return on_or_before[-1] if on_or_before else None
+
+
+def _last(bars: Bars, ticker: str, as_of: date) -> Decimal | None:
+    bar = _last_bar(bars, ticker, as_of)
+    return _cents(bar.close) if bar else None
+
+
+def _refusal(listing: Listing, ticker: str, bars: Bars, as_of: date) -> str | None:
+    """Why `ticker`, the listing's own symbol, isn't its ticker; None when it is."""
+    assert listing.last is not None
+    bar = _last_bar(bars, ticker, as_of)
+    if bar is None:
+        return f"{ticker} not on Yahoo"
+    if listing.list_name == BOND and (listing.volume is not None or bar.day == as_of):
+        if listing.volume is None:
+            return f"{ticker} traded on Yahoo that day, not on TASE"
+        if bar.day != as_of:
+            return f"{ticker} has no trades on Yahoo that day"
+        ours = (listing.high, listing.low, listing.volume)
+        theirs = (bar.high, bar.low, bar.volume)
+        if any(
+            a is None or b is None or _cents(a) != _cents(b)
+            for a, b in zip(ours, theirs, strict=True)
+        ):
+            return f"{ticker} had another high, low or volume that day"
+        return None
+    if (close := _cents(bar.close)) != _cents(listing.last):
+        return f"{ticker} closed at {close}, not {listing.last}"
+    return None
 
 
 @dataclass(frozen=True)
@@ -303,7 +368,7 @@ class Built:
     share_names: dict[str, str] = field(default_factory=dict)  # every share's Hebrew name
 
 
-def match(listings: Iterable[Listing], as_of: date, closes: Closes) -> Built:
+def match(listings: Iterable[Listing], as_of: date, bars: Bars) -> Built:
     """Each listing's verified ticker; the rest with the reason they were left out."""
     tickers: dict[str, str] = {}
     skipped: list[tuple[Listing, str]] = []
@@ -319,11 +384,8 @@ def match(listings: Iterable[Listing], as_of: date, closes: Closes) -> Built:
             continue
         if listing.symbol:
             ticker = yahoo_symbol(listing.symbol)
-            last = _last(closes, ticker, as_of)
-            if last is None:
-                skipped.append((listing, f"{ticker} not on Yahoo"))
-            elif last != _cents(listing.last):
-                skipped.append((listing, f"{ticker} closed at {last}, not {listing.last}"))
+            if refusal := _refusal(listing, ticker, bars, as_of):
+                skipped.append((listing, refusal))
             else:
                 tickers[listing.number] = ticker
             continue
@@ -331,7 +393,7 @@ def match(listings: Iterable[Listing], as_of: date, closes: Closes) -> Built:
         if not family:
             skipped.append((listing, f"no Yahoo family for {listing.issuer or 'this issuer'}"))
             continue
-        hits = [t for t in family if _last(closes, t, as_of) == _cents(listing.last)]
+        hits = [t for t in family if _last(bars, t, as_of) == _cents(listing.last)]
         if len(hits) != 1:
             skipped.append((listing, f"{len(hits)} tickers close at {listing.last}"))
             continue
@@ -357,26 +419,34 @@ def candidates(listings: Iterable[Listing]) -> list[str]:
     return sorted(out)
 
 
-def yahoo_closes(tickers: list[str], start: date, end: date) -> Closes:  # pragma: no cover
+def _number(value: float) -> Decimal | None:  # pragma: no cover - only yahoo_bars reads it
+    return Decimal(str(value)) if value == value else None  # NaN is no figure
+
+
+def yahoo_bars(tickers: list[str], start: date, end: date) -> Bars:  # pragma: no cover
     import logging
     import warnings
 
     import yfinance
 
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)  # each missing candidate is logged
-    out: Closes = {}
+    out: Bars = {}
     for i in range(0, len(tickers), 200):
         batch = tickers[i : i + 200]
         with warnings.catch_warnings():  # yfinance's own pandas deprecations
             warnings.simplefilter("ignore")
             frame = yfinance.download(
                 batch, start=start, end=end + timedelta(days=1), auto_adjust=False,
-                progress=False, threads=True,
-            )["Close"]  # fmt: skip
+                progress=False, threads=True, group_by="ticker",
+            )  # fmt: skip
         for ticker in batch:
             if ticker in frame:
-                series = frame[ticker].dropna()
-                out[ticker] = [(d.date(), Decimal(str(v))) for d, v in series.items()]
+                days = frame[ticker].dropna(subset=["Close"])
+                out[ticker] = [
+                    Bar(stamp.date(), Decimal(str(row["Close"])), _number(row["High"]),
+                        _number(row["Low"]), _number(row["Volume"]))
+                    for stamp, row in days.iterrows()
+                ]  # fmt: skip
     return out
 
 
@@ -392,7 +462,7 @@ def keep_earlier(built: Built, tickers: dict[str, str], lists: dict[str, str]) -
     )
 
 
-def build(paths: list[Path], fetch: FetchCloses = yahoo_closes) -> tuple[date, Built]:
+def build(paths: list[Path], fetch: FetchBars = yahoo_bars) -> tuple[date, Built]:
     hebrew = [found for p in paths if (found := read_share_names(p)) is not None]
     dated = [read_listings(p) for p in paths if read_share_names(p) is None]
     days = {as_of for as_of, _ in dated} | {as_of for as_of, _ in hebrew}
@@ -412,8 +482,8 @@ def build(paths: list[Path], fetch: FetchCloses = yahoo_closes) -> tuple[date, B
             f"{len(unnamed)} shares have no Hebrew name, such as {unnamed[0]}: the shares list is "
             "needed in both languages, from the same day"
         )
-    closes = fetch(candidates(listings), as_of - timedelta(days=10), as_of)
-    return as_of, replace(match(listings, as_of, closes), share_names=share_names)
+    bars = fetch(candidates(listings), as_of - timedelta(days=10), as_of)
+    return as_of, replace(match(listings, as_of, bars), share_names=share_names)
 
 
 def write(as_of: date, built: Built, out: Path) -> None:
