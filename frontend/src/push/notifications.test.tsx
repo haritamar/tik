@@ -18,7 +18,7 @@ const w = en.notifications;
 const KEY = "AQID"; // bytes 1, 2, 3
 const KEYS = { p256dh: "invented-key", auth: "invented-auth" };
 
-const ANYONE = ["report_due", "invitations"];
+const ANYONE = ["report_due", "questions", "files_waiting", "invitations"];
 
 interface DeviceBody {
   address: string;

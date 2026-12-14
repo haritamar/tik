@@ -42,7 +42,7 @@ test("a request waiting for an admin, and the waiting page, on a phone", async (
     route.fulfill({
       json: {
         public_key: "AQID",
-        kinds: ["report_due", "invitations", "approvals", "updates_failing"],
+        kinds: Object.keys(s.notifications.kinds),
       },
     }),
   );
@@ -62,7 +62,7 @@ test("a request waiting for an admin, and the waiting page, on a phone", async (
   await expect(card.getByText(email)).toBeVisible();
   // The switches, with a browser that hasn't been asked (a headless one may count as blocked).
   const notifications = page.getByRole("region", { name: s.notifications.title, exact: true });
-  await expect(notifications.getByRole("switch")).toHaveCount(4);
+  await expect(notifications.getByRole("switch")).toHaveCount(6);
   for (const { label, about } of Object.values(s.notifications.kinds)) {
     await expect(notifications.getByRole("switch", { name: label, exact: true })).not.toBeChecked();
     await expect(notifications.getByText(about)).toBeVisible();

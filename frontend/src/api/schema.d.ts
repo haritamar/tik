@@ -4201,7 +4201,13 @@ export interface components {
      * @description What a user may be told on a device, each with a switch (old#357, old#360; `tik.notify`).
      * @enum {string}
      */
-    NotificationKind: "report_due" | "invitations" | "approvals" | "updates_failing";
+    NotificationKind:
+      | "report_due"
+      | "questions"
+      | "files_waiting"
+      | "invitations"
+      | "approvals"
+      | "updates_failing";
     /** NotificationsOut */
     NotificationsOut: {
       /**

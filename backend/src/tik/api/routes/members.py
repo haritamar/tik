@@ -95,8 +95,12 @@ def update_member(
     portfolio: PathPortfolioManagedDep,
     session: WritableSessionDep,
     user: WritableUserDep,
+    settings: SettingsDep,
+    db: DatabaseDep,
 ) -> Response:
     with _locked(session, user, portfolio):
+        member = session.get(User, user_id)
+        managed = member is not None and access.still_manages(session, member, portfolio)
         try:
             found = access.set_role(session, portfolio=portfolio, user_id=user_id, role=body.role)
         except access.LastManagerError:
@@ -104,6 +108,8 @@ def update_member(
         if not found:
             raise _no_member(user_id)
         session.commit()
+    if body.role is Role.MANAGE and not managed:  # saved, and no lock held
+        notify.became_manager(db, settings, user_id, portfolio.id)
     return Response(status_code=204)
 
 
@@ -249,6 +255,8 @@ def accept_invitation(
     session.commit()
     if told is not None:  # saved, and no lock held
         notify.after_acceptance(db, settings, told)
+    if role is Role.MANAGE:
+        notify.became_manager(db, settings, user.id, portfolio.id)
     return portfolio_out(portfolio, role)
 
 

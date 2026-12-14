@@ -211,7 +211,7 @@ def test_only_todays_admins_are_told(
     assert services.sent == []
     # No longer an admin, they can still turn it off.
     b.enter(ADMIN)
-    assert b.client.get(BASE).json()["kinds"] == ["report_due", "invitations"]
+    assert "approvals" not in b.client.get(BASE).json()["kinds"]
     assert b.client.post(f"{DEVICE}/remove", json={"address": FCM}).status_code == 204
     assert devices(b) == []
 
@@ -392,10 +392,11 @@ def test_who_may_ask(b: Browser) -> None:
     error(b.client.get(BASE), 401, "signed_out")
     error(b.client.post(f"{DEVICE}/status", json={"address": FCM}), 401, "signed_out")
     b.enter(ADMIN)
-    every = ["report_due", "invitations", "approvals", "updates_failing"]
+    anyones = ["report_due", "questions", "files_waiting", "invitations"]
+    every = [*anyones, "approvals", "updates_failing"]
     assert b.client.get(BASE).json()["kinds"] == every
     b.enter(MANAGER)
-    assert b.client.get(BASE).json()["kinds"] == ["report_due", "invitations"]
+    assert b.client.get(BASE).json()["kinds"] == anyones
     # A page from before the kinds sends none, and means approvals.
     error(b.client.post(DEVICE, json=Phone(FCM).body), 403, "admin_only")
     for admins in ("approvals", "updates_failing"):
@@ -421,14 +422,14 @@ def test_each_kind_has_its_own_switch(b: Browser) -> None:
     error(switch("report_due", True), 404, "device_not_found")
     assert b.client.post(DEVICE, json=Phone(FCM).body).status_code == 204
     assert kinds() == ["approvals"]
-    for kind in ("updates_failing", "report_due", "invitations"):
+    for kind in ("updates_failing", "files_waiting", "report_due", "questions", "invitations"):
         assert switch(kind, True).status_code == 204
-    assert kinds() == ["report_due", "invitations", "approvals", "updates_failing"]
+    assert kinds() == b.client.get(BASE).json()["kinds"]
     before = since()
     assert switch("report_due", True).status_code == 204 and since() == before  # on already
-    for kind in ("approvals", "report_due"):
+    for kind in ("approvals", "report_due", "questions"):
         assert switch(kind, False).status_code == 204
-    assert kinds() == ["invitations", "updates_failing"]
+    assert kinds() == ["files_waiting", "invitations", "updates_failing"]
     b.enter(MANAGER)  # not theirs
     error(switch("invitations", False), 404, "device_not_found")
     error(switch("approvals", True), 403, "admin_only")

@@ -5,8 +5,9 @@ sends it.
 - Someone waits for an admin's approval (`tik.people`): the admins, at once.
 - Someone is invited to a portfolio: they, if they may sign in already. Someone accepted: whoever
   invited them, while they manage the portfolio. At once in the day, otherwise in the morning.
-- A report is due (`tik.reconcile.freshness`): the portfolio's managers, in the morning, one
-  notification for all of a person's accounts.
+- Something new waits for them in a portfolio they manage: a report is due
+  (`tik.reconcile.freshness`), a question or a file (`tik.waiting`). In the morning, one summary
+  with how many things wait, not one for each.
 - The daily refresh failed three days in a row: the admins, in the morning, once until it works.
 
 Only those who turned the kind on before it happened, and may sign in now. Each event is told a
@@ -31,7 +32,7 @@ from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from tik import people, push
+from tik import people, push, waiting
 from tik.config import AuthConfig, Settings
 from tik.db.enums import JobKind, JobStatus, NotificationKind, Role
 from tik.db.models import Invitation, Job, Membership, Notification, PushDevice, User
@@ -40,20 +41,27 @@ from tik.importers.kraken import LOCAL_TZ
 from tik.ingest.staging import waiting_imports
 from tik.reconcile.freshness import account_freshness
 from tik.reconcile.health import portfolio_health
+from tik.waiting import Waiting
 
 log = logging.getLogger(__name__)
 
 # What is sent, each with its words in frontend/public/sw.js.
 APPROVAL_WAITING = "approval_waiting"
-REPORT_DUE = "report_due"
+SUMMARY = "summary"
 UPDATES_FAILING = "updates_failing"
 INVITED = "invited"
 INVITATION_ACCEPTED = "invitation_accepted"
 KIND = {
-    REPORT_DUE: NotificationKind.REPORT_DUE,
     UPDATES_FAILING: NotificationKind.UPDATES_FAILING,
     INVITED: NotificationKind.INVITATIONS,
     INVITATION_ACCEPTED: NotificationKind.INVITATIONS,
+}
+# What the summary counts, each recorded as told by its own code.
+REPORT_DUE = "report_due"
+SUMMARY_KIND = {
+    REPORT_DUE: NotificationKind.REPORT_DUE,
+    waiting.QUESTION: NotificationKind.QUESTIONS,
+    waiting.FILE: NotificationKind.FILES_WAITING,
 }
 
 FIRST_HOUR, LAST_HOUR = 8, 21  # sent from 08:00 until 21:00, Israel time
@@ -73,6 +81,10 @@ class Event:
     at: datetime  # when it happened: only a switch that was on by then counts
     portfolio_id: int | None = None
     account_id: int | None = None
+
+
+# Runs one of the morning's checks: one that breaks finds nothing, and fails the job.
+type Check = Callable[[Callable[[Session], list[Waiting]]], list[Waiting]]
 
 
 def _now() -> datetime:
@@ -134,12 +146,38 @@ def _tell(
 
 
 def _portfolio(code: str, events: list[Event]) -> int | None:
-    """The portfolio a tap opens: the one all the events are in. None for an invitation, whose
-    portfolio the person can't open yet."""
+    """The portfolio a tap opens: the one all the events are in (but for questions asked in any).
+    None for an invitation, whose portfolio the person can't open yet."""
     if code == INVITED:
         return None
-    ids = {e.portfolio_id for e in events}
+    ids = {e.portfolio_id for e in events} - {None}
     return ids.pop() if len(ids) == 1 else None
+
+
+def _reader(session: Session, auth: AuthConfig, user_id: int) -> User | None:
+    """The person, if they may sign in now."""
+    user = session.get(User, user_id)
+    if user is None or user.is_local or not people.is_allowed(session, auth, user.email):
+        return None
+    return user
+
+
+def _untell(db: Database, events: list[Event]) -> None:
+    """No push service took them: for the next morning."""
+    if not events:
+        return
+    with db.sessions() as session:
+        for e in events:
+            session.execute(
+                update(Notification)
+                .where(
+                    Notification.user_id == e.user_id,
+                    Notification.code == e.code,
+                    Notification.key == e.key,
+                )
+                .values(sent_at=None)
+            )
+        session.commit()
 
 
 def _tell_one(
@@ -157,8 +195,8 @@ def _tell_one(
     It is recorded as sent before it is, and no longer when no push service took it. So one cut off
     in between (the instance stopped) isn't tried again: told at most once, never twice."""
     with db.sessions() as session:
-        user = session.get(User, user_id)
-        if user is None or user.is_local or not people.is_allowed(session, auth, user.email):
+        user = _reader(session, auth, user_id)
+        if user is None:
             return False
         since = push.SINCE[KIND[code]]
         found = session.execute(
@@ -181,17 +219,7 @@ def _tell_one(
         return False
     if push.deliver(db, key, auth, devices, code):
         return True
-    with db.sessions() as session:  # for the next morning
-        session.execute(
-            update(Notification)
-            .where(
-                Notification.user_id == user_id,
-                Notification.code == code,
-                Notification.key.in_([e.key for e in new]),
-            )
-            .values(sent_at=None)
-        )
-        session.commit()
+    _untell(db, new)
     return False
 
 
@@ -364,55 +392,210 @@ def _accepted(session: Session, now: datetime, *, only: Event | None = None) -> 
 
 
 # ---------------------------------------------------------------------------------------------
-# The morning's checks
+# The morning's summary: what waits for a person
 
 
-def _due_portfolios(session: Session) -> list[int]:
-    """The portfolios with a manager who wants to know when a report is due."""
-    return list(
-        session.scalars(
-            select(Membership.portfolio_id)
-            .join(PushDevice, PushDevice.user_id == Membership.user_id)
-            .where(Membership.role == Role.MANAGE, PushDevice.report_due_since.is_not(None))
-            .distinct()
-            .order_by(Membership.portfolio_id)
-        )
-    )
-
-
-def _due(session: Session, portfolio_id: int, now: datetime) -> list[Event]:
-    """The portfolio's accounts whose next report is past its due day, for each of its managers:
-    once per missing period. One with a file that waits for an answer isn't told, nor one with no
-    data at all, which has no due day. It happened when the due day ended."""
+def _due(session: Session, portfolio_id: int, now: datetime) -> list[Waiting]:
+    """The portfolio's accounts whose next report is past its due day: once per missing period. Not
+    one with a file that waits for an answer, which is counted as that, nor one with no data at all,
+    which has no due day. It happened when the due day ended."""
     today = now.astimezone(LOCAL_TZ).date()
     held = waiting_imports(session, portfolio_id)
     found = []
     for health in portfolio_health(session, portfolio_id):
         f = account_freshness(health, today)
-        if not f.stale or f.due_by is None or held.get(health.account.id):
+        account_id = health.account.id
+        if not f.stale or f.due_by is None or held.get(account_id):
             continue
-        late = datetime.combine(f.due_by + timedelta(days=1), clock(), LOCAL_TZ)
-        if late > now - STILL_NEWS:
-            found.append((health.account.id, f.due_through, late.astimezone(UTC)))
-    if not found:
-        return []
-    managers = session.scalars(
-        select(Membership.user_id).where(
-            Membership.portfolio_id == portfolio_id, Membership.role == Role.MANAGE
-        )
-    ).all()
-    return [
-        Event(
-            user_id,
-            REPORT_DUE,
-            f"{account_id}:{through}",
-            late,
-            portfolio_id=portfolio_id,
-            account_id=account_id,
-        )
-        for user_id in managers
-        for account_id, through, late in found
-    ]
+        late = datetime.combine(f.due_by + timedelta(days=1), clock(), LOCAL_TZ).astimezone(UTC)
+        key = f"{account_id}:{f.due_through}"
+        found.append(Waiting(REPORT_DUE, key, late, portfolio_id, account_id))
+    return found
+
+
+def _admins(session: Session, auth: AuthConfig) -> set[int]:
+    """Who is an admin now by the operator's settings."""
+    return set(session.scalars(select(User.id).where(User.email.in_(auth.admin_emails))))
+
+
+def _managed(session: Session, user_ids: Iterable[int]) -> dict[int, list[int]]:
+    """The portfolios these people manage, each with which of them do."""
+    out: dict[int, list[int]] = defaultdict(list)
+    for portfolio_id, user_id in session.execute(
+        select(Membership.portfolio_id, Membership.user_id)
+        .where(Membership.role == Role.MANAGE, Membership.user_id.in_(user_ids))
+        .order_by(Membership.portfolio_id, Membership.user_id)
+    ):
+        out[portfolio_id].append(user_id)
+    return out
+
+
+def _admin_anywhere(session: Session, user_ids: Iterable[int]) -> set[int]:
+    """Of these admins, those with a portfolio to open: the questions only an admin answers are on
+    its Data, whatever their role there."""
+    return set(session.scalars(select(Membership.user_id).where(Membership.user_id.in_(user_ids))))
+
+
+def _waiting(
+    db: Database, settings: Settings, now: datetime, check: Check
+) -> dict[int, list[Waiting]]:
+    """What waits for each person with a switch of the summary on, of the kinds they have on
+    anywhere. A check that breaks leaves out only what it looks for."""
+    wants: dict[int, set[NotificationKind]] = defaultdict(set)
+    with db.sessions() as session:
+        for device in session.scalars(select(PushDevice)):
+            on = {k for k in SUMMARY_KIND.values() if getattr(device, push.SINCE[k].key)}
+            if on:
+                wants[device.user_id] |= on
+        managed = _managed(session, wants)
+        admins = _admins(session, settings.auth) & set(wants)
+        asked = {u for u in admins if NotificationKind.QUESTIONS in wants[u]}
+        asked = _admin_anywhere(session, asked)
+    # By its key: a question that is asked in several portfolios is one.
+    found: dict[int, dict[tuple[str, str], Waiting]] = defaultdict(dict)
+
+    def add(user_ids: Iterable[int], items: list[Waiting]) -> None:
+        for user_id in user_ids:
+            found[user_id].update({(w.code, w.key): w for w in items})
+
+    for portfolio_id, managers in managed.items():
+        kinds = set().union(*(wants[u] for u in managers))
+        if NotificationKind.REPORT_DUE in kinds:
+            add(managers, check(partial(_due, portfolio_id=portfolio_id, now=now)))
+        if kinds - {NotificationKind.REPORT_DUE}:
+            add(managers, check(partial(waiting.files, portfolio_id=portfolio_id, now=now)))
+        for is_admin in (False, True):
+            who = [
+                u
+                for u in managers
+                if NotificationKind.QUESTIONS in wants[u] and (u in admins) == is_admin
+            ]
+            if who:
+                add(who, check(partial(
+                    waiting.questions, settings=settings, portfolio_id=portfolio_id,
+                    is_admin=is_admin,
+                )))  # fmt: skip
+    if asked:
+        add(asked, check(waiting.admin_questions))
+    return {user_id: list(items.values()) for user_id, items in found.items()}
+
+
+def _summarise(
+    db: Database,
+    key: ec.EllipticCurvePrivateKey,
+    auth: AuthConfig,
+    user_id: int,
+    items: list[Waiting],
+    now: datetime,
+) -> bool:
+    """One notification with how many things wait, to each of the person's devices with something
+    new for its switches: it happened after the switch was turned on, in the last days, and wasn't
+    told yet. It counts everything that waits for that device's switches, as Data does, not only
+    what is new. Whether it was sent and taken."""
+    with db.sessions() as session:
+        user = _reader(session, auth, user_id)
+        if user is None:
+            return False
+        # A question has no time of its own: it is as old as when it was first seen.
+        seen = {
+            n.key: n.created_at
+            for n in session.scalars(
+                select(Notification).where(
+                    Notification.user_id == user_id, Notification.code == waiting.QUESTION
+                )
+            )
+        }
+        events = [_event(user_id, w, w.at or seen.get(w.key, now)) for w in items]
+        events.sort(key=lambda e: (e.code, e.key))  # so two runs never wait for each other
+        told: list[tuple[push.Device, list[Event]]] = []
+        recorded: dict[Event, bool] = {}
+        rows = select(PushDevice).where(PushDevice.user_id == user_id).order_by(PushDevice.id)
+        devices = [
+            (d, {c: getattr(d, push.SINCE[k].key) for c, k in SUMMARY_KIND.items()})
+            for d in session.scalars(rows)
+        ]
+        for e in events:
+            if e.at > now - STILL_NEWS and any(
+                on[e.code] and on[e.code] < e.at for _, on in devices
+            ):
+                recorded[e] = _record(session, e, now)
+        for d, on in devices:
+            mine = [e for e in events if on[e.code]]
+            if new := [e for e in mine if recorded.get(e) and on[e.code] < e.at]:
+                about = _portfolio(SUMMARY, mine)
+                device = push.Device(
+                    d.address, d.p256dh, d.auth, user.locale, about, count=len(mine)
+                )
+                told.append((device, new))
+        session.commit()
+    if not told:
+        return False
+    taken = push.deliver(db, key, auth, [device for device, _ in told], SUMMARY)
+    # What reached none of the devices it was for is told again the next morning.
+    reached = {e for device, new in told if device.address in taken for e in new}
+    _untell(db, [e for e, sent in recorded.items() if sent and e not in reached])
+    return bool(taken)
+
+
+def _event(user_id: int, w: Waiting, at: datetime) -> Event:
+    return Event(user_id, w.code, w.key, at, portfolio_id=w.portfolio_id, account_id=w.account_id)
+
+
+def _known(
+    db: Database, settings: Settings, user_id: int, at: datetime, sent_at: datetime | None,
+    portfolio_id: int | None = None,
+) -> None:  # fmt: skip
+    """Record the questions that are open now (in one portfolio: its own) as first seen then."""
+    with db.sessions() as session:
+        is_admin = user_id in _admins(session, settings.auth)
+        portfolios = _managed(session, [user_id]) if portfolio_id is None else [portfolio_id]
+        found = [
+            w
+            for p in portfolios
+            for w in waiting.questions(session, settings, p, is_admin=is_admin)
+        ]
+        if is_admin and portfolio_id is None:
+            found += waiting.admin_questions(session)
+    with db.sessions() as session:
+        for w in sorted(found, key=lambda w: w.key):
+            _record(session, _event(user_id, w, at), sent_at)
+        session.commit()
+
+
+def questions_turned_on(db: Database, settings: Settings, user_id: int, address: str) -> None:
+    """After "Questions for you" was turned on on a device: the questions open by then aren't news
+    to it, though they may be to another of the person's devices. Never raises."""
+    try:
+        with db.sessions() as session:
+            since = session.scalar(
+                select(PushDevice.questions_since).where(
+                    PushDevice.user_id == user_id, PushDevice.address == address
+                )
+            )
+        if since is not None:
+            _known(db, settings, user_id, since, None)
+    except Exception as e:
+        log.warning("couldn't note the open questions: %s", type(e).__name__)
+
+
+def became_manager(db: Database, settings: Settings, user_id: int, portfolio_id: int) -> None:
+    """After someone began to manage a portfolio that was there before: its open questions aren't
+    news. Never raises."""
+    try:
+        with db.sessions() as session:
+            on = select(PushDevice.id).where(
+                PushDevice.user_id == user_id, PushDevice.questions_since.is_not(None)
+            )
+            if session.scalar(on.limit(1)) is None:
+                return
+        now = _now()
+        _known(db, settings, user_id, now, now, portfolio_id)
+    except Exception as e:
+        log.warning("couldn't note the open questions: %s", type(e).__name__)
+
+
+# ---------------------------------------------------------------------------------------------
+# The morning's checks
 
 
 def _refresh_worked(job: Job) -> bool:
@@ -447,7 +630,7 @@ def _failing(session: Session, auth: AuthConfig) -> list[Event]:
     if len(days) < FAILING_DAYS:
         return []
     since = list(days.values())[FAILING_DAYS - 1]
-    admins = session.scalars(select(User.id).where(User.email.in_(auth.admin_emails)))
+    admins = _admins(session, auth)
     return [Event(user_id, UPDATES_FAILING, str(failed[0].id), since) for user_id in admins]
 
 
@@ -460,7 +643,7 @@ def morning(db: Database, settings: Settings) -> tuple[int, bool]:
         return 0, True
     ok = True
 
-    def events(check: Callable[[Session], list[Event]]) -> list[Event]:
+    def run[T](check: Callable[[Session], list[T]]) -> list[T]:
         nonlocal ok
         try:
             with db.sessions() as session:
@@ -470,13 +653,15 @@ def morning(db: Database, settings: Settings) -> tuple[int, bool]:
             ok = False
             return []
 
-    with db.sessions() as session:
-        portfolios = _due_portfolios(session)
-    found: list[Event] = []
-    for portfolio_id in portfolios:
-        found += events(partial(_due, portfolio_id=portfolio_id, now=now))
-    found += events(lambda s: _failing(s, settings.auth))
-    found += events(lambda s: _invited(s, now))
-    found += events(lambda s: _accepted(s, now))
+    waits = _waiting(db, settings, now, run)
+    found = run(lambda s: _failing(s, settings.auth))
+    found += run(lambda s: _invited(s, now))
+    found += run(lambda s: _accepted(s, now))
     sent, told = _tell(db, key, settings.auth, found, now)
+    for user_id, items in sorted(waits.items()):
+        try:
+            sent += _summarise(db, key, settings.auth, user_id, items, now)
+        except Exception as e:  # as in `_tell`
+            log.error("couldn't send a notification (%s): %s", SUMMARY, type(e).__name__)
+            ok = False
     return sent, ok and told

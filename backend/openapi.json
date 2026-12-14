@@ -9077,7 +9077,7 @@
               "$ref": "#/components/schemas/NotificationKind"
             },
             "type": "array",
-            "maxItems": 4,
+            "maxItems": 6,
             "minItems": 1,
             "title": "Kinds",
             "description": "what to tell this device; every other kind is off",
@@ -11794,6 +11794,8 @@
         "type": "string",
         "enum": [
           "report_due",
+          "questions",
+          "files_waiting",
           "invitations",
           "approvals",
           "updates_failing"

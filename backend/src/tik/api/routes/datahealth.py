@@ -836,6 +836,14 @@ def open_counts_check(
     )  # fmt: skip
 
 
+def waiting_outflows(transfers: TransfersOut) -> set[int]:
+    """The transfers out waiting for an answer, however many candidates each has."""
+    return {
+        *(p.out_id for p in transfers.pairs), *(p.out_id for p in transfers.cash_pairs),
+        *(a.out_id for a in transfers.arrivals), *(u.out_id for u in transfers.unmatched),
+    }  # fmt: skip
+
+
 def count_open(
     quiet: list[QuietOut],
     transfers: TransfersOut,
@@ -849,12 +857,8 @@ def count_open(
     transfer out waiting for an answer (however many candidates it has), per open track and closed
     question and per pair asked about as the same fund; held files per account; overdue accounts
     that hold no file (a held file is counted once, as held)."""
-    outflows = {
-        *(p.out_id for p in transfers.pairs), *(p.out_id for p in transfers.cash_pairs),
-        *(a.out_id for a in transfers.arrivals), *(u.out_id for u in transfers.unmatched),
-    }  # fmt: skip
     return OpenCountsOut(
-        questions=len(quiet) + len(splits.questions) + len(outflows)
+        questions=len(quiet) + len(splits.questions) + len(waiting_outflows(transfers))
         + sum(t.open for t in tracks) + sum(c.open for c in closed) + len(same_funds),
         held_files=sum(h.held_imports for h in health),
         stale=sum(h.stale and h.held_imports == 0 for h in health),

@@ -10,8 +10,9 @@ from collections.abc import Collection
 
 from fastapi import APIRouter, Depends, Response
 
-from tik import push
+from tik import notify, push
 from tik.api.deps import (
+    DatabaseDep,
     SessionDep,
     SettingsDep,
     UserDep,
@@ -54,7 +55,11 @@ def get_notifications(settings: SettingsDep, user: UserDep) -> NotificationsOut:
 
 @router.post("/device", operation_id="addDevice", status_code=204)
 def add_device(
-    body: DeviceIn, session: WritableSessionDep, user: WritableUserDep, settings: SettingsDep
+    body: DeviceIn,
+    session: WritableSessionDep,
+    user: WritableUserDep,
+    settings: SettingsDep,
+    db: DatabaseDep,
 ) -> Response:
     """Send the signed-in user's notifications of these kinds to this browser."""
     _check_kinds(user, body.kinds)
@@ -74,19 +79,28 @@ def add_device(
             422, "unknown_push_service", "that isn't the address of a known push service"
         ) from None
     session.commit()
+    if NotificationKind.QUESTIONS in body.kinds:
+        notify.questions_turned_on(db, settings, user.id, body.address)
     return Response(status_code=204)
 
 
 @router.post("/device/kind", operation_id="setDeviceKind", status_code=204)
 def set_device_kind(
-    body: DeviceKindIn, session: WritableSessionDep, user: WritableUserDep
+    body: DeviceKindIn,
+    session: WritableSessionDep,
+    user: WritableUserDep,
+    settings: SettingsDep,
+    db: DatabaseDep,
 ) -> Response:
     """Turn one kind on or off on this browser, which has others on."""
     if body.on:
         _check_kinds(user, [body.kind])
+    was_on = body.kind in (push.device_kinds(session, user, body.address) or ())
     if not push.set_kind(session, user, body.address, body.kind, body.on):
         raise ApiError(404, "device_not_found", "notifications aren't on in this browser")
     session.commit()
+    if body.kind is NotificationKind.QUESTIONS and body.on and not was_on:
+        notify.questions_turned_on(db, settings, user.id, body.address)
     return Response(status_code=204)
 
 
