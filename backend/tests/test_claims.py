@@ -1126,6 +1126,9 @@ def test_an_answer_about_the_duplicate_settles_the_same_question_about_the_other
     assert desk.open() == [(ClaimField.CURRENCY, "USD")]
     preview = desk.load(desk.first, replace(BOTH, currency="USD"), day=NEXT, admin=True)
     assert codes(preview) == ["securities_merge_for_all", "currency_kept", "merge_changes_for_all"]
+    merge, _, gains = preview.warnings  # each names both securities, with their ids
+    assert all(isinstance(n.params["other_id"], int) for n in (merge, gains))
+    assert merge.params["other_id"] != merge.params["security_id"]
     assert preview.warnings[-1].params["value"] == "ILS"  # the number had no currency
     assert desk.number().currency == "ILS" and desk.open() == []
 

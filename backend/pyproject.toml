@@ -66,6 +66,8 @@ allowed-confusables = ["ן", "ט", "י", "ו"]  # Hebrew letters in report label
 # The normalizer exists to handle look-alike quote marks.
 "src/tik/text.py" = ["RUF001"]
 "tests/test_text.py" = ["RUF001"]
+# The Hebrew headers of TASE's lists.
+"src/tik/marketdata/fund_catalog.py" = ["RUF001"]
 # The masked form of a word is its length in angle quotes.
 "tests/api/test_feedback.py" = ["RUF001"]
 "tests/test_feedback_masking.py" = ["RUF001"]

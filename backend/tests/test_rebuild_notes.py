@@ -75,7 +75,8 @@ def test_a_same_symbol_pair_is_listed_and_the_rebuild_counts_the_merge(
         (note,) = same_symbol_notes(s, pid)
         assert note.code == "same_symbol_merge"
         assert note.params == {"security_id": older.id, "security_name": older.name,
-                               "other_name": newer.name, "symbol": "ZZZ"}  # fmt: skip
+                               "other_id": newer.id, "other_name": newer.name,
+                               "symbol": "ZZZ"}  # fmt: skip
         assert "merge them into one" in str(note)
         s.commit()
     db.close()

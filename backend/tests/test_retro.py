@@ -847,6 +847,8 @@ def test_a_pr_refused_once_is_read_again_and_one_still_missing_is_counted(
         ("soon", 12),
         (None, 12),
     ],
+    # Fixed ids: one made from the time differs between xdist's workers, which then run nothing.
+    ids=["the last numbers", "too old", "after the issue", "unreadable", "none"],
 )
 def test_the_period_starts_where_the_last_numbers_stopped(until: Any, start: float) -> None:
     if isinstance(until, int | float):

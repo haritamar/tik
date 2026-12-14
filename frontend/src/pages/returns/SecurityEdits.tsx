@@ -46,6 +46,16 @@ export function hundredthsToMajor(text: string): string {
   return minor ? `${major}.${minor}` : major;
 }
 
+/** Whether two names differ in nothing a reader sees (direction marks and spacing aside). */
+function looksSame(one: string, other: string): boolean {
+  const seen = (name: string) =>
+    name
+      .replace(/\p{Cf}/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  return seen(one) === seen(other);
+}
+
 /** How a price reads in its unit: "10,125 agorot", "₪101.25", "$12.50". */
 function usePriceText() {
   const { t } = useTranslation();
@@ -385,6 +395,14 @@ export function SecurityEdits({ securityId }: { securityId: number }) {
     body = (
       <Stack gap={14}>
         <dl style={{ margin: 0, display: "flex", flexDirection: "column", gap: 8, fontSize: 14 }}>
+          {!looksSame(security.report_name, security.name) && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px" }}>
+              <dt style={{ color: token("muted") }}>{t("security.reportName")}</dt>
+              <dd style={{ margin: 0 }}>
+                <bdi>{security.report_name}</bdi>
+              </dd>
+            </div>
+          )}
           <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px" }}>
             <dt style={{ color: token("muted") }}>{t("security.kind")}</dt>
             <dd style={{ margin: 0 }}>{t(`security.kinds.${security.kind}`)}</dd>

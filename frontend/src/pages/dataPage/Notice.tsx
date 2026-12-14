@@ -2,6 +2,7 @@ import { Drawer, UnstyledButton } from "@mantine/core";
 import { type KeyboardEvent, type ReactElement, type ReactNode, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
+import { useSecurityName } from "../../analytics/securityNames";
 import type { components } from "../../api/schema";
 import { useNotAdmin } from "../../auth/useMe";
 import { useLanguage } from "../../i18n/LanguageProvider";
@@ -46,9 +47,12 @@ export function trimZeros(value: string): string {
 export function useNoteValues(params: NoteData["params"]): Record<string, string | number> {
   const { t } = useTranslation();
   const { language } = useLanguage();
+  const nameOf = useSecurityName();
   return Object.fromEntries(
     Object.entries(params).map(([key, value]): [string, string | number] => {
       if (typeof value !== "string") return [key, value];
+      if (key === "security_name") return [key, nameOf(params.security_id, value)];
+      if (key === "other_name") return [key, nameOf(params.other_id, value)];
       if (ISO_DATE.test(value)) return [key, formatDate(value)];
       if (key === "amount") return [key, formatMoney(value, "ILS", language, { amount: "single" })];
       if (key === "value" && params.field === "kind")

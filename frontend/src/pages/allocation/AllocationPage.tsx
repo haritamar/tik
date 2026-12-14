@@ -596,11 +596,13 @@ function SplitCard({
   allocation,
   dim,
   names,
+  securityNames,
   iras,
 }: {
   allocation: AllocationOut;
   dim: Dim;
   names: ReadonlyMap<number, string>;
+  securityNames: ReadonlyMap<number, string>;
   /** The accounts run as an IRA. */
   iras: ReadonlySet<number>;
 }) {
@@ -615,7 +617,7 @@ function SplitCard({
         : dim === "style"
           ? dimSlices(allocation.by_style, "style", format)
           : dim === "manager"
-            ? dimSlices(allocation.by_manager, "manager", format)
+            ? dimSlices(allocation.by_manager, "manager", format, securityNames)
             : slicesOf(allocation, dim, names, iras, {
                 money: (v) => formatMoney(v, allocation.currency, language),
                 percent: (v) => formatPercent(v, language),
@@ -781,7 +783,13 @@ function AllocationContent() {
         accounts={accounts.data ?? []}
       />
       <Group gap={20} align="stretch" wrap="wrap">
-        <SplitCard allocation={data} dim={dim} names={names} iras={iras} />
+        <SplitCard
+          allocation={data}
+          dim={dim}
+          names={names}
+          securityNames={securityNames}
+          iras={iras}
+        />
         <Stack gap={20} style={{ flex: "1 1 300px" }}>
           <ExposureCard allocation={data} names={names} />
           <StocksCard allocation={data} names={names} iras={iras} />

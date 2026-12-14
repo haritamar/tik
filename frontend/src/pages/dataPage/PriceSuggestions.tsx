@@ -2,6 +2,7 @@ import { Anchor, Box, Stack, Text, Title } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useSecurityName } from "../../analytics/securityNames";
 import { formatDate } from "../../lib/format";
 import { token } from "../../theme/theme";
 import {
@@ -52,10 +53,11 @@ function Suggestion({
   onResults: (results: StagedFile[]) => void;
 }) {
   const { t } = useTranslation();
+  const name = useSecurityName()(gap.security_id, gap.name);
   return (
     <Box
       component="article"
-      aria-label={gap.name}
+      aria-label={name}
       style={{
         minWidth: 0,
         background: token("card"),
@@ -67,7 +69,7 @@ function Suggestion({
       <Stack gap={10}>
         <Text fz={15} lh={1.5}>
           {t(gap.missing > 0 ? "data.prices.missing" : "data.prices.suggestion", {
-            name: gap.name,
+            name,
             number: gap.tase_number,
             count: gap.missing > 0 ? gap.missing : gap.days,
             from: monthYear(gap.missing_first ?? gap.first),
@@ -107,10 +109,7 @@ function Suggestion({
           >
             {t("data.prices.open", { number: gap.tase_number })}
           </Anchor>
-          <PriceUploadButton
-            label={t("data.prices.upload", { name: gap.name })}
-            onResults={onResults}
-          />
+          <PriceUploadButton label={t("data.prices.upload", { name })} onResults={onResults} />
         </Box>
       </Stack>
     </Box>
@@ -181,6 +180,7 @@ export function PriceSuggestionsSection() {
   const { t } = useTranslation();
   const { canManage } = usePortfolioScope();
   const gaps = usePriceGaps();
+  const nameOf = useSecurityName();
   const [groups, setGroups] = useState<Group[]>([]);
   const [seq, setSeq] = useState(0);
 
@@ -195,7 +195,7 @@ export function PriceSuggestionsSection() {
             {
               file: r.file_name,
               code: r.error.code,
-              detail: failureDetail(r, t),
+              detail: failureDetail(r, t, nameOf),
               details: r.error.details,
             },
           ]
@@ -248,10 +248,10 @@ export function PriceSuggestionsSection() {
                   onResults(gap.security_id, gap.name, results);
                 }}
               />,
-              ...(group ? [shown(group, gap, gap.name)] : []),
+              ...(group ? [shown(group, gap, nameOf(gap.security_id, gap.name))] : []),
             ];
           }),
-          ...orphans.map((g) => shown(g, undefined, g.name)),
+          ...orphans.map((g) => shown(g, undefined, nameOf(g.id, g.name))),
         ]}
       </Stack>
     </Box>

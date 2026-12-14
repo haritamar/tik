@@ -138,7 +138,10 @@ def test_currency_questions_of_every_portfolio_go_to_the_admin(
         names = {tid: traded.name, hid: held.name}
     url = "/api/admin/currency-questions"
     # Once each, with the name and nothing about the portfolio; not the unused one, nor cash.
-    assert client.get(url).json() == [{"security_id": i, "name": names[i]} for i in (tid, hid)]
+    assert client.get(url).json() == [
+        {"security_id": i, "name": names[i], "display_names": {"he": names[i], "en": names[i]}}
+        for i in (tid, hid)
+    ]
 
     error(client.post(f"{url}/{tid}", json={"currency": "XYZ"}), 422, "bad_currency")
     error(client.post(f"{url}/99999", json={"currency": "USD"}), 404, "security_not_found")
@@ -243,11 +246,13 @@ def test_what_a_report_says_of_a_shared_security_is_the_admins_question(
     assert list(found) == [cur, isin, unknown]
     assert found[cur] == {
         "id": cur, "security_id": fund_id, "name": "S5555555", "tase_number": "5555555",
+        "display_names": {"he": "S5555555", "en": "S5555555"},
         "isin": None, "symbol": None, "field": "currency", "stored": "ILS", "reported": "USD",
         "merge": None, "status": "pending", "previous": None, "settles_kind": None,
     }  # fmt: skip
     assert found[isin]["merge"] == {
         "security_id": twin_id, "name": "Twin", "tase_number": None, "symbol": None,
+        "display_names": {"he": "Twin", "en": "Twin"},
         "transactions": 1, "holdings": 0, "prices": 0,
     }  # fmt: skip
     for secret in ("secret", "Secret", "Theirs", "4321", "portfolio"):

@@ -13,6 +13,7 @@ import {
   STYLES,
   TAGGABLE_CLASSES,
 } from "../../analytics/classes";
+import { useSecurityName } from "../../analytics/securityNames";
 import { api, unwrap } from "../../api/client";
 import { forPortfolio, portfolioKey } from "../../api/keys";
 import type { components } from "../../api/schema";
@@ -104,12 +105,22 @@ function SourceText({
 function Summary({ details }: { details: Details }) {
   const { t } = useTranslation();
   const { language } = useLanguage();
+  const nameOf = useSecurityName();
   const e = details.effective;
   // The API's `pct` is already percent points: worded as it is, never divided here.
   const classes = classText(e.classes, t, (c) => `${formatNumber(c.pct, language, 0)}%`);
   const managerName = e.manager.institution
     ? managerLabel({ key: `institution:${e.manager.institution}`, name: null }, t)
-    : managerLabel({ key: e.manager.kind, name: e.manager.name }, t);
+    : managerLabel(
+        {
+          key: e.manager.kind,
+          name:
+            e.manager.kind === "direct"
+              ? nameOf(details.security_id, e.manager.name ?? "")
+              : e.manager.name,
+        },
+        t,
+      );
   return (
     <dl style={{ margin: 0, display: "flex", flexDirection: "column", gap: 8, fontSize: 14 }}>
       <Row label={t("classification.fieldClass")}>

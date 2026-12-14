@@ -60,7 +60,7 @@ describe("a chart that starts later than the return beside it", () => {
       account: "Broker A",
       date: "2026-08-01",
       security_id: 12,
-      security_name: "Fund Z",
+      security_name: "A share",
     },
     text: "x",
   };
@@ -80,7 +80,7 @@ describe("a chart that starts later than the return beside it", () => {
         "התשואה על הכסף נספרת מ־10/03/2025, אבל הגרף רק מ־01/08/2026",
       );
     });
-    expect(note()).toHaveTextContent("Broker A: ההיסטוריה שלו נספרת מ־01/08/2026, כי לFund Z");
+    expect(note()).toHaveTextContent("Broker A: ההיסטוריה שלו נספרת מ־01/08/2026, כי לA share");
   });
 
   it("says when the return's first days are estimated from statements", async () => {

@@ -1619,6 +1619,7 @@
     "shared": "Securities are shared by every portfolio in tik: a change here changes this security for everyone who holds it.",
     "adminOnly": "Only the administrator can change a security's details for everyone.",
     "managerOnly": "A manager of this portfolio can change the ticker or enter a price.",
+    "reportName": "Name in the reports",
     "ticker": "Ticker",
     "noTicker": "None: prices come from reports and nearby trades",
     "noYahooTicker": "None: you said it has no Yahoo ticker, so prices come from reports and nearby trades",

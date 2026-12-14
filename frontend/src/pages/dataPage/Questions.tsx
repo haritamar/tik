@@ -12,6 +12,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { type ReactNode, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
+import { useSecurityName, useShownName } from "../../analytics/securityNames";
 import { useMe } from "../../auth/useMe";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatMonth, formatNumber, formatUnits } from "../../lib/format";
@@ -557,6 +558,7 @@ function SplitCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"sp
   const account = accountName(lookups, s.account_id);
   // More units after: bought; fewer: sold (quantities, compared as numbers).
   const bought = Number(s.units_after) > Number(s.units_before);
+  const name = useSecurityName()(s.security_id, s.security_name);
   const dates = { start: formatDate(s.start), end: formatDate(s.end) };
   const answerWith = (split: boolean) => {
     send.mutate(
@@ -595,7 +597,7 @@ function SplitCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"sp
               : undefined
           }
         >
-          {t(`data.splits.${key}`, { security: s.security_name, account, ...dates })}
+          {t(`data.splits.${key}`, { security: name, account, ...dates })}
         </Done>
         <Failed error={undo.error} />
       </>
@@ -637,7 +639,7 @@ function SplitCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"sp
           t={t}
           i18nKey="data.splits.question"
           values={{
-            security_name: s.security_name,
+            security_name: name,
             account,
             ...dates,
             before: formatUnits(s.units_before, language),
@@ -1224,7 +1226,7 @@ function CurrencyCard({ item, answer, onAnswer }: CardProps<"currency">) {
   const { t } = useTranslation();
   const hosted = useMe().data?.is_local === false;
   const [changing, setChanging] = useState(false);
-  const name = item.security.name;
+  const name = useShownName()(item.security);
   let body: ReactNode;
   const picked = answer?.type === "confirmed" ? answer.currency : undefined;
   if (picked !== undefined && !changing) {
@@ -1284,7 +1286,8 @@ function SecurityFactCard({ item, answer, onAnswer }: CardProps<"security">) {
   const undo = useUndoSecurityAnswer();
   const { merge } = question;
   const field = t(`securityFields.${question.field}`);
-  const name = isolate(question.name);
+  const shown = useShownName();
+  const name = isolate(shown(question));
   const factValue = useFactValue();
   const decide = (choice: "accept" | "keep") => () => {
     save.mutate(choice, {
@@ -1296,7 +1299,7 @@ function SecurityFactCard({ item, answer, onAnswer }: CardProps<"security">) {
   const said = answer?.type === "confirmed" ? answer.accepted : undefined;
   const values = {
     security: name,
-    other: isolate(merge?.name ?? ""),
+    other: merge ? isolate(shown(merge)) : isolate(""),
     field,
     reported: isolate(factValue(question.field, question.reported)),
     stored: question.stored === null ? "" : isolate(factValue(question.field, question.stored)),
@@ -1672,9 +1675,11 @@ function SameFundCard({ item, answer, onAnswer, canManage }: CardProps<"sameFund
   const { t } = useTranslation();
   const save = useAnswerSameFund();
   const { question } = item;
+  const nameOf = useSecurityName();
+  const said = question.note.params;
   const names = {
-    security: isolate(String(question.note.params.security_name ?? "")),
-    other: isolate(String(question.note.params.other_name ?? "")),
+    security: isolate(nameOf(said.security_id, String(said.security_name ?? ""))),
+    other: isolate(nameOf(said.other_id, String(said.other_name ?? ""))),
   };
   const send = (same: boolean) => {
     save.mutate(
@@ -1820,6 +1825,8 @@ function EarlierAnswers({
   const undoClosed = useUndoClosed();
   const undoSecurity = useUndoSecurityAnswer();
   const factValue = useFactValue();
+  const nameOf = useSecurityName();
+  const shown = useShownName();
   // The row whose answer is being changed: its button waits, and only its error shows.
   const [active, setActive] = useState<{
     key: string;
@@ -1860,7 +1867,7 @@ function EarlierAnswers({
               ? "data.sharedSecurity.refused"
               : "data.sharedSecurity.kept",
           {
-            security: isolate(q.name),
+            security: isolate(shown(q)),
             field: t(`securityFields.${q.field}`),
             reported: isolate(factValue(q.field, q.reported)),
             stored: isolate(factValue(q.field, q.stored ?? "")),
@@ -1943,7 +1950,7 @@ function EarlierAnswers({
       key: splitKey(s),
       kind: "split" as const,
       text: t(s.split ? "data.answered.splitYes" : "data.answered.splitNo", {
-        security: isolate(s.security_name),
+        security: isolate(nameOf(s.security_id, s.security_name)),
         account: accountName(lookups, s.account_id),
         start: formatDate(s.start),
         end: formatDate(s.end),

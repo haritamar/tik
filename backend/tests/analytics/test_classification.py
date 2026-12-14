@@ -477,6 +477,9 @@ def test_each_direct_share_is_its_own_manager_group(session: Session) -> None:
     assert [(s.name, s.value) for s in cl.by_manager([a, b])] == [
         ("Alpha Ltd", D(1000)), ("Beta Ltd", D(500))]  # fmt: skip
     assert a.manager.key != b.manager.key
+    ids = {s.name: s.security_id for s in cl.by_manager([a, b, of(session, None)])}
+    assert ids.pop(None) is None  # cash; each share has its id, to be named as shown
+    assert None not in ids.values() and ids["Alpha Ltd"] != ids["Beta Ltd"]
 
 
 def test_market_cap_funds_are_broad_unless_a_size_bet() -> None:

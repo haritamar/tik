@@ -33,7 +33,7 @@ from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
 from tik.api.launch import launch
 from tik.api.routes.marketdata import _running, claim_job, job_out
-from tik.api.routes.securities import currency_code, portfolio_security_ids
+from tik.api.routes.securities import currency_code, names_out, portfolio_security_ids
 from tik.api.schemas import (
     CurrencyAnswerIn,
     CurrencyQuestionOut,
@@ -161,7 +161,7 @@ def list_currency_questions(session: SessionDep) -> list[CurrencyQuestionOut]:
     # One whose currency a report states is asked about as that (`listSecurityQuestions`).
     stated = {c.security_id for c in claims.open_claims(session) if c.field is ClaimField.CURRENCY}
     return [
-        CurrencyQuestionOut(security_id=s.id, name=s.name)
+        CurrencyQuestionOut(security_id=s.id, name=s.name, display_names=names_out(s))
         for s in securities_without_currency(session)
         if s.id not in stated
     ]
@@ -216,11 +216,14 @@ def _question(session: Session, claim: SecurityClaim) -> SecurityQuestionOut:
     merge = None
     if other is not None:
         moved = claims.moves(session, other)
-        merge = MergeOut(security_id=other.id, name=other.name, tase_number=other.tase_number,
+        merge = MergeOut(security_id=other.id, name=other.name,
+                         display_names=names_out(other),
+                         tase_number=other.tase_number,
                          symbol=other.symbol, transactions=moved.transactions,
                          holdings=moved.holdings, prices=moved.prices)  # fmt: skip
     return SecurityQuestionOut(
         id=claim.id, security_id=security.id, name=security.name,
+        display_names=names_out(security),
         tase_number=security.tase_number, isin=security.isin, symbol=security.symbol,
         field=claim.field, stored=claims.stored_value(security, claim.field),
         reported=claim.value, merge=merge, status=claim.status, previous=claim.replaced_value,

@@ -19,9 +19,12 @@ from tik.marketdata.catalog import (
     build,
     candidates,
     catalog,
+    keep_earlier,
     listing_kind,
     match,
     read_listings,
+    read_share_names,
+    share_name,
     write,
     yahoo_symbol,
 )
@@ -52,6 +55,19 @@ def shares(tmp_path: Path) -> Path:
     return csv_file(tmp_path, "shares.csv", "Market Data - Shares", header, [
         "GAMMA LTD,GAMA,IL0099910411,\"1,520.00\",9991041,123",
     ])  # fmt: skip
+
+
+HEBREW_HEADER = "שם,סימול ,מס' ני''ע,סוג ני''ע,מספר מנפיק"
+
+
+HEBREW_SHARES = ("גמא   א,גמא,9991041, מניות,123", "בלי מחיר,ב,9991058,,1", "סהכ")
+
+
+def hebrew_shares(tmp_path: Path, header: str = HEBREW_HEADER, day: str = "02/03/2026") -> Path:
+    path = tmp_path / "shares_he.csv"
+    lines = [f"{BOM}נתוני מסחר - מניות,,,", f"נכון ל- {day}", header, *HEBREW_SHARES]
+    path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+    return path
 
 
 def foreign(tmp_path: Path) -> Path:
@@ -188,7 +204,7 @@ def test_build_and_write(tmp_path: Path) -> None:
         requested.append((len(tickers), start, end))
         return closes(ALF_F1="1234.50", BTA_F22="987", GAMA="1520", IS_FF201="12340", IN_FF1="4816")
 
-    paths = [israeli_etfs(tmp_path), shares(tmp_path), foreign(tmp_path)]
+    paths = [israeli_etfs(tmp_path), shares(tmp_path), foreign(tmp_path), hebrew_shares(tmp_path)]
     as_of, built = build(paths, fetch)
     assert as_of == AS_OF
     # 3 symbols, 180 iShares and 40 Invesco candidates, from 10 days before the files' date
@@ -208,7 +224,7 @@ def test_build_and_write(tmp_path: Path) -> None:
         "9992007": "foreign_etf",
         "9992015": "foreign_etf",
     }
-    write(as_of, built.tickers, built.lists, out)
+    write(as_of, built, out)
     body = json.loads(out.read_text(encoding="utf-8"))
     assert body["as_of"] == "2026-03-02"
     assert list(body["tickers"]) == ["9990011", "9990029", "9991041", "9992007", "9992015"]
@@ -217,6 +233,39 @@ def test_build_and_write(tmp_path: Path) -> None:
         "etf": ["9990011", "9990029"],
         "foreign_etf": ["9992007", "9992015"],
     }
+    assert body["share_names"] == {"9991041": "גמא א", "9991058": "בלי מחיר"}
+
+
+def test_the_hebrew_shares_list(tmp_path: Path) -> None:
+    assert read_share_names(shares(tmp_path)) is None
+    other = hebrew_shares(tmp_path)
+    other.write_text(
+        other.read_text(encoding="utf-8").replace("9991041", "9991042"), encoding="utf-8"
+    )
+    with pytest.raises(CatalogError, match="1 shares have no Hebrew name, such as 9991041"):
+        build([shares(tmp_path), other], lambda *_: {})
+    with pytest.raises(CatalogError, match="Hebrew shares list is missing"):
+        build([israeli_etfs(tmp_path)], lambda *_: {})  # no share named: none may be dropped
+    with pytest.raises(CatalogError, match="different days"):
+        build([shares(tmp_path), hebrew_shares(tmp_path, day="03/03/2026")], lambda *_: {})
+    with pytest.raises(CatalogError, match="unexpected date line"):
+        read_share_names(hebrew_shares(tmp_path, day="2026-03-02"))
+    with pytest.raises(CatalogError, match="unknown layout of the Hebrew shares list"):
+        read_share_names(hebrew_shares(tmp_path, header="שם,מספר"))
+
+
+def test_an_earlier_ticker_is_kept_when_it_cannot_be_checked() -> None:
+    share = Listing("1", "S", D("5"), symbol="SHR", list_name="share")
+    built = match([share], AS_OF, closes(SHR="5"))
+    earlier = {"1": "OLD.TA", "2": "GONE.TA", "3": "SHR.TA", "4": "PLN.TA"}
+    kept = keep_earlier(built, earlier, {"1": "etf", "2": "etf", "3": "share"})
+    assert kept.tickers == {"1": "SHR.TA", "2": "GONE.TA", "4": "PLN.TA"}  # 3's is another's now
+    assert kept.lists == {"1": "share", "2": "etf"}
+
+
+def test_share_name() -> None:
+    assert share_name("0230011") == share_name("230011") == "בזק"
+    assert share_name("1158989") is None  # a fund
 
 
 def test_build_needs_files_from_one_day(tmp_path: Path) -> None:

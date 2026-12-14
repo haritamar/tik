@@ -34,6 +34,7 @@ from tik.api.schemas import (
     ClassificationManualOut,
     ClassificationOut,
     ClassPartOut,
+    DisplayNamesOut,
     FundDetailsOut,
     FundFigureOut,
     FundManualIn,
@@ -69,6 +70,7 @@ from tik.marketdata.edit import (
     set_ticker,
     ticker_origins,
 )
+from tik.marketdata.names import display_names
 from tik.marketdata.other_listings import other_listings
 from tik.marketdata.prices import PRIORITY, PriceError
 from tik.marketdata.refresh import first_needed_days
@@ -150,6 +152,10 @@ def _abroad_spans(session: Session, needed: Mapping[int, date]) -> dict[int, tup
     return {i: (first, last) for i, first, last in rows if first is not None and last is not None}
 
 
+def names_out(security: Security) -> DisplayNamesOut:
+    return DisplayNamesOut.model_validate(display_names(security))
+
+
 def securities_out(
     session: Session,
     portfolio: Portfolio,
@@ -180,6 +186,7 @@ def securities_out(
         out.append(SecurityOut(
             id=security.id,
             name=security.name,
+            display_names=names_out(security),
             tase_number=security.tase_number,
             isin=security.isin,
             symbol=security.symbol,

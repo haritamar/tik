@@ -2,11 +2,12 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setCurrentPortfolio } from "../../api/client";
+import type { components } from "../../api/schema";
 import { createQueryClient, Providers } from "../../app/Providers";
 import en from "../../i18n/en.json";
 import { media } from "../../setupTests";
 import { PortfolioSwitcher } from "../../shell/controls";
-import type { Import, Security } from "../dataPage/dataApi";
+import type { Import } from "../dataPage/dataApi";
 import { account, staged } from "../dataPage/testFixtures";
 import { tx, txPage } from "./testFixtures";
 import { TransactionsPage } from "./TransactionsPage";
@@ -15,12 +16,13 @@ import type { TransactionPage } from "./txApi";
 // The Transactions page against a stubbed API (in English, so the strings read as the
 // locale file).
 
+type SecurityOut = components["schemas"]["SecurityOut"];
 const s = en.transactions;
 
 interface State {
   portfolios: { id: number; name: string; locale: "he" | "en"; role: "manage" | "view" }[];
   accounts: ReturnType<typeof account>[];
-  securities: Security[];
+  securities: SecurityOut[];
   imports: Import[];
   page: (query: URLSearchParams) => TransactionPage | [number, unknown];
 }
@@ -35,10 +37,11 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function security(id: number, name: string): Security {
+function security(id: number, name: string): SecurityOut {
   return {
     id,
     name,
+    display_names: { he: name, en: name },
     tase_number: null,
     isin: null,
     symbol: null,

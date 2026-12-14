@@ -7,6 +7,7 @@ goes through `normalize_text` first.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 _WHITESPACE = re.compile(r"\s+")
 # Every character `normalize_text` turns into a plain space (what `\s` matches, besides the
@@ -44,6 +45,29 @@ _TRACK_AMPERSAND = re.compile(r"(?<=[^\W\d_])1;(?=[^\W\d_])")
 def track_label(name: str) -> str:
     """A pension or gemel track's name as shown and compared; the stored one is the file's."""
     return _TRACK_AMPERSAND.sub("&", name)
+
+
+def plain_name(name: str) -> str:
+    """A security's name for comparing: normalized, without the invisible direction marks that
+    TASE's Hebrew names carry (they are for showing only)."""
+    return normalize_text("".join(c for c in name if unicodedata.category(c) != "Cf"))
+
+
+RIGHT_TO_LEFT_MARK = "\u200f"
+
+
+def hebrew_list_name(cell: str) -> str:
+    """A name in one of TASE's or Maya's Hebrew lists, normalized as tik keeps and shows it. These
+    names are typed to read well only in a right-to-left line ("(S&P 500 (4D" shows as a closed
+    pair of brackets there), and some carry marks for it, which stay. One that starts with a
+    Latin word gets a mark at its start, so it keeps that direction wherever it is isolated
+    (`<bdi>` takes the direction of the first letter)."""
+    name = re.sub(f"{RIGHT_TO_LEFT_MARK}+", RIGHT_TO_LEFT_MARK, normalize_text(cell))
+    letters = [d for c in name if (d := unicodedata.bidirectional(c)) in ("L", "R", "AL")]
+    plain = plain_name(name)
+    if not any(unicodedata.bidirectional(c) == "R" for c in plain):
+        return plain  # no Hebrew in it
+    return name if letters[0] == "R" else RIGHT_TO_LEFT_MARK + name
 
 
 def normalize_text(value: str) -> str:

@@ -134,6 +134,7 @@ def same_symbol_notes(session: Session, portfolio_id: int) -> list[Note]:
             f"({older.symbol}). A rebuild will merge them into one, with the older one's "
             "currency and prices.",
             **_security_params(older),
+            other_id=newer.id,
             other_name=newer.name,
             symbol=older.symbol,
         )

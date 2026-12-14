@@ -762,7 +762,7 @@ describe("Returns", () => {
       account: "Broker A",
       date: "2025-03-10",
       security_id: 12,
-      security_name: "Fund Z",
+      security_name: "A share",
     },
     text: "English",
   };
@@ -779,10 +779,10 @@ describe("Returns", () => {
     renderWithProviders(<ReturnsPage />);
     expect(await screen.findByText(/שני נתונים לא חושבו/)).toBeInTheDocument();
     const caveats = document.querySelector("[data-fb='caveats']");
-    expect(caveats).toHaveTextContent("Broker A: ההיסטוריה שלו נספרת מ־10/03/2025, כי לFund Z");
+    expect(caveats).toHaveTextContent("Broker A: ההיסטוריה שלו נספרת מ־10/03/2025, כי לA share");
     expect(caveats).toHaveTextContent("Pension B: ההיסטוריה שלו נספרת מ־01/02/2025");
     expect(caveats).not.toHaveTextContent("English");
-    expect(screen.getByRole("button", { name: "Fund Z" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "A share" })).toBeInTheDocument();
   });
 
   it("names what is missing also when no return could be computed", async () => {
@@ -793,7 +793,7 @@ describe("Returns", () => {
     );
     renderWithProviders(<ReturnsPage />);
     expect(await screen.findByText(/מה שחסר מפורט למטה/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Fund Z" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "A share" })).toBeInTheDocument();
   });
 
   it("says a transfer across a year end left its exchange-rate change out of both years", async () => {
@@ -831,8 +831,8 @@ describe("Returns", () => {
           problems: [
             {
               code: "no_price",
-              params: { security_id: 12, security_name: "Fund Z" },
-              text: "Fund Z: no price on or shortly before 2023-12-31",
+              params: { security_id: 12, security_name: "A share" },
+              text: "A share: no price on or shortly before 2023-12-31",
             },
           ],
           left_out: [2],
@@ -854,7 +854,7 @@ describe("Returns", () => {
     expect(alert).toHaveTextContent("הסך הכול לא כולל את");
     expect(alert).toHaveTextContent(ACCOUNTS[1]?.display_name ?? "");
     // In words, with the security's name (a button to its details), not the server's English.
-    expect(screen.getByRole("button", { name: "Fund Z" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "A share" })).toBeInTheDocument();
     expect(screen.queryByText(/no price on or shortly before/)).toBeNull();
     expect(screen.getByText(/נייר אחד/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "הצגת פרטים" }));
@@ -1001,7 +1001,12 @@ describe("Returns", () => {
     }
 
     it("lists held securities, hides past ones behind a control and remembers it in the URL", async () => {
-      fakeApi(portfolioRoutes({ "/api/analytics/returns": rowsFor({ 10: true, 11: false }) }));
+      fakeApi(
+        portfolioRoutes({
+          "/api/securities": [],
+          "/api/analytics/returns": rowsFor({ 10: true, 11: false }),
+        }),
+      );
       renderWithProviders(<ReturnsPage />);
       const table = await openAccount("Broker A");
       expect(await within(table).findByRole("button", { name: "Sec 10" })).toBeInTheDocument();
@@ -1024,14 +1029,24 @@ describe("Returns", () => {
 
     it("starts with past holdings shown when the link says so", async () => {
       visit("?past=1");
-      fakeApi(portfolioRoutes({ "/api/analytics/returns": rowsFor({ 10: true, 11: false }) }));
+      fakeApi(
+        portfolioRoutes({
+          "/api/securities": [],
+          "/api/analytics/returns": rowsFor({ 10: true, 11: false }),
+        }),
+      );
       renderWithProviders(<ReturnsPage />);
       const table = await openAccount("Broker A");
       expect(await within(table).findByRole("button", { name: "Sec 11" })).toBeInTheDocument();
     });
 
     it("shows a closed account's securities all, with no control", async () => {
-      fakeApi(portfolioRoutes({ "/api/analytics/returns": rowsFor({ 13: false, 14: false }) }));
+      fakeApi(
+        portfolioRoutes({
+          "/api/securities": [],
+          "/api/analytics/returns": rowsFor({ 13: false, 14: false }),
+        }),
+      );
       renderWithProviders(<ReturnsPage />);
       const table = await openAccount("Pension B");
       expect(await within(table).findByRole("button", { name: "Sec 13" })).toBeInTheDocument();

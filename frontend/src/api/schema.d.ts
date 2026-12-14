@@ -3068,6 +3068,7 @@ export interface components {
       security_id: number;
       /** Name */
       name: string;
+      display_names: components["schemas"]["DisplayNamesOut"];
     };
     /**
      * CurrencySource
@@ -3179,6 +3180,11 @@ export interface components {
        * @description a manager's name as first seen
        */
       name: string | null;
+      /**
+       * Security Id
+       * @description a share or bond held directly (its own slice): the security, to name it as the UI does
+       */
+      security_id: number | null;
       /** Value */
       value: string;
       /**
@@ -3186,6 +3192,17 @@ export interface components {
        * @description of the exposure
        */
       share: number | null;
+    };
+    /**
+     * DisplayNamesOut
+     * @description The name to show for a security in each of the UI's languages: its official name in TASE's
+     *     lists where they have one in that language, else the report's (`tik/marketdata/names.py`).
+     */
+    DisplayNamesOut: {
+      /** He */
+      he: string;
+      /** En */
+      en: string;
     };
     /**
      * ErrorItemOut
@@ -4050,6 +4067,7 @@ export interface components {
       security_id: number;
       /** Name */
       name: string;
+      display_names: components["schemas"]["DisplayNamesOut"];
       /** Tase Number */
       tase_number: string | null;
       /** Symbol */
@@ -5058,8 +5076,12 @@ export interface components {
     SecurityOut: {
       /** Id */
       id: number;
-      /** Name */
+      /**
+       * Name
+       * @description as the broker's report names it
+       */
       name: string;
+      display_names: components["schemas"]["DisplayNamesOut"];
       /** Tase Number */
       tase_number: string | null;
       /** Isin */
@@ -5157,6 +5179,7 @@ export interface components {
       security_id: number;
       /** Name */
       name: string;
+      display_names: components["schemas"]["DisplayNamesOut"];
       /** Tase Number */
       tase_number: string | null;
       /** Isin */
