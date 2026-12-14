@@ -320,9 +320,7 @@ def _merge_prices(
     mixed (#275): those of the ticker in use after the merge stay, else the survivor's. Called once
     everything that decides that ticker has moved."""
     old, new = duplicate.id, survivor.id
-    recorded = survivor.priced_ticker or (
-        duplicate.priced_ticker if mine.ticker == theirs.ticker else None
-    )
+    recorded = survivor.priced_ticker  # empty: the next refresh judges its closes by the fetch log
     if theirs.any and not mine.any:
         recorded = duplicate.priced_ticker
     elif theirs.any and theirs.ticker != mine.ticker:

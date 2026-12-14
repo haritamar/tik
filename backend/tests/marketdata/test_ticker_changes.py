@@ -269,6 +269,15 @@ def test_a_merge_doesnt_mix_in_closes_of_an_unknown_ticker(session: Session) -> 
     assert survivor.priced_ticker is None
 
 
+def test_a_merge_doesnt_vouch_for_unrecorded_closes(session: Session) -> None:
+    """The survivor's default is the duplicate's ticker now, but its closes may be older than that:
+    left for the next refresh to judge."""
+    survivor, duplicate = pair(session, "X.L", "NEWX.L")
+    survivor.name, survivor.priced_ticker = "NEWX LN", None
+    merge_security(session, duplicate, survivor)
+    assert len(stored(session, survivor)) == 2 and survivor.priced_ticker is None
+
+
 def test_a_refused_found_ticker_leaves_another_tickers_closes(session: Session) -> None:
     fund = found(session)
     fund.name = "NEWX LN"
