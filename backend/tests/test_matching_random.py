@@ -388,7 +388,8 @@ class Run:
                      other.id if other else None)  # fmt: skip
             if step.accept:
                 also = claims.settles_kind(session, claim)
-                claims.accept(*shown, also.value if also else None)
+                claims.accept(*shown, also.value if also else None,
+                              merges_as=claims.merged_kind(security, other))  # fmt: skip
             else:
                 claims.keep(*shown)
             return session.get_one(SecurityClaim, claim_id)
