@@ -2048,6 +2048,7 @@
     "fund_no_fee": "No fee figure for <security>{{security_name}}</security>.",
     "fund_no_ticker": "What is <security>{{security_name}}</security>'s ticker?",
     "ticker_found": "Found its ticker {{ticker}} and checked it against a holdings report.",
+    "ticker_changed": "Its prices now come from {{ticker}}, so the prices of its earlier ticker were replaced.",
     "found_ticker_dropped": "Dropped the ticker {{ticker}} that tik had found: its prices don't match your holdings reports. Set its ticker in its details, or answer the question on the Data page.",
     "other_fund_dropped": "Removed stored prices and fund figures that belonged to another fund with the same number.",
     "what_kind": "What is <security>{{security_name}}</security> (security number {{number}})?",

@@ -128,7 +128,11 @@ def drop_found_ticker(session: Session, security: Security, today: date) -> None
 
     symbol = security.found_ticker
     assert symbol is not None  # called once `is_found` said so
-    replace_ticker(session, security, lambda: setattr(security, "found_ticker", None))
+    # Closes another ticker brought (one a report named for a while) aren't what was refused.
+    others = security.priced_ticker not in (None, symbol)
+    replace_ticker(
+        session, security, lambda: setattr(security, "found_ticker", None), keep_prices=others
+    )
     _log(session, REFUSED, _refused_key(security, symbol), (today, today), 0, FetchStatus.ERROR,
          "its prices don't match the reports")  # fmt: skip
 

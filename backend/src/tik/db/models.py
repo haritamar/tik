@@ -391,6 +391,10 @@ class Security(Base):
     # A Yahoo ticker the refresh job found (by ISIN or Otsar's symbol) and verified against holdings
     # report prices (old#547). A default: below a report's ticker, and the user's own `ticker` wins.
     found_ticker: Mapped[str | None] = mapped_column(String(64))
+    # The ticker its stored Yahoo or Funder closes and Yahoo splits were fetched with: a default can
+    # change by itself, and the closes of two symbols are never mixed (#275). NULL: none were
+    # fetched, or not since this column exists.
+    priced_ticker: Mapped[str | None] = mapped_column(String(64))
     # The user said it has no Yahoo ticker (old#565): Data's ticker question for it is settled.
     # Shared like the ticker; undone from its drawer, and cleared when a ticker is set.
     no_ticker: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())

@@ -524,6 +524,9 @@ def test_a_tase_number_and_its_isin_merge_when_a_report_links_them(
     assert ibkr is not None and ibkr.id != tase_id
     ibkr_id = ibkr.id
     ibkr.ticker = "TSTX.L"
+    tase = session.get(Security, tase_id)
+    assert tase is not None
+    tase.priced_ticker = ibkr.priced_ticker = "TSTX.L"  # closes of two tickers never mix
     day, other_day = date(2025, 6, 30), date(2025, 6, 27)
     session.add_all([
         Price(security_id=tase_id, date=day, source=PriceSource.YFINANCE, close=D(1),
