@@ -812,8 +812,9 @@ export interface paths {
      * @description Set or clear the ticker, set the currency of a security whose currency is unknown or
      *     was picked by hand (one a report states answers `currency_known`), and answer (or undo) that
      *     it has no Yahoo ticker (old#565; a ticker set clears that answer).
-     *     Prices fetched with the old ticker are dropped; the next market data refresh fetches the new
-     *     one's. Securities are shared: this applies to every portfolio holding it.
+     *     Prices fetched with the old ticker are dropped (they stay when the symbol in use is still the
+     *     same one); the next market data refresh fetches the new one's. Securities are shared: this
+     *     applies to every portfolio holding it.
      */
     patch: operations["updateSecurity"];
     trace?: never;

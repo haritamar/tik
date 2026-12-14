@@ -263,10 +263,11 @@ def test_a_bonds_closes_go_with_another_symbol(session: Session) -> None:
 
 
 @pytest.mark.usefixtures("listed")
-def test_a_shares_closes_are_fetched_again(session: Session) -> None:
+def test_a_shares_closes_stay_too(session: Session) -> None:
+    """Yahoo may no longer have them: the share was delisted."""
     share = priced(session, SHARE, SecurityKind.STOCK)
     set_ticker(session, share, "SHR.TA")
-    assert stored(session) == {}
+    assert stored(session) == OLD_DAYS
 
 
 @pytest.mark.usefixtures("listed")
@@ -304,3 +305,20 @@ def test_a_bonds_closes_stay_after_another_failure(session: Session) -> None:
     assert refreshed(session, LatestDay(TimeoutError("timed out"))).failed
     set_ticker(session, bond, "BND-B1.TA")
     assert stored(session) == OLD_DAYS
+
+
+def test_a_unit_change_resets_only_the_prices_in_the_old_unit(session: Session) -> None:
+    """The fetch log is by ticker: another security of the same ticker failed after this one was
+    reset and fetched again, so this one's prices are fine."""
+    one = priced(session, "2000001", SecurityKind.BOND, ticker="X.TA")
+    other = priced(session, "2000002", SecurityKind.BOND, ticker="X.TA")
+    in_shekels = LatestDay({MARCH_7: D(100)}, "ILS")
+    refreshed(session, in_shekels)
+    set_ticker(session, one, "X.TA")
+    refreshed(session, in_shekels)  # `one` is stored in shekels, then `other` fails
+    units = select(Price.unit).distinct()
+    assert list(session.scalars(units.where(Price.security_id == one.id))) == [PriceUnit.MAJOR]
+    set_ticker(session, one, "X.TA")
+    assert list(session.scalars(units.where(Price.security_id == one.id))) == [PriceUnit.MAJOR]
+    set_ticker(session, other, "X.TA")
+    assert list(session.scalars(units.where(Price.security_id == other.id))) == []
