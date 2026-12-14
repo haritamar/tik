@@ -16,8 +16,8 @@ from sqlalchemy import func, select
 
 from tik.api.main import create_app
 from tik.config import get_settings
-from tik.db.enums import ErrorKind, Institution, JobKind, JobStatus
-from tik.db.models import ErrorLog, Import, Job, Transaction
+from tik.db.enums import ClaimStatus, ErrorKind, Institution, JobKind, JobStatus
+from tik.db.models import ErrorLog, Import, Job, Security, SecurityClaim, Transaction
 from tik.ingest import ibkr_api, kraken_api, runs
 from tik.ingest.fetch import (
     KEY_NAMES,
@@ -317,6 +317,28 @@ def test_a_save_that_cannot_happen_leaves_the_file_waiting(
             assert [e.kind for e in errors] == [ErrorKind.IMPORT_COMMIT] * logged
             assert "secret" not in str([(e.code, e.context, e.trace) for e in errors])
     assert transactions(client) == before
+
+
+def test_a_save_has_no_admins_rights_over_a_shared_security(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The local user is an admin, but nobody has seen the report: what it says of a security
+    another portfolio holds waits for an admin's answer."""
+    other = client.post("/api/portfolios", json={"name": "Eli"}).json()["id"]
+    mine = {"X-Tik-Portfolio": str(client.get("/api/portfolios").json()[0]["id"])}
+    prime(client, "ibkr", **mine)
+    prime(client, "ibkr", **{"X-Tik-Portfolio": str(other)})
+    with database(client).sessions() as session:
+        session.scalars(select(Security).where(Security.isin == ms.IBKR_ISIN)).one().currency = None
+        session.commit()
+    report = ibkr_until("20250710", extra=100)
+    fake_fetch(monkeypatch, (ibkr_api.file_name(report), report))
+    assert run(client, "ibkr", **mine)["saved"] is True
+    with database(client).sessions() as session:
+        security = session.scalars(select(Security).where(Security.isin == ms.IBKR_ISIN)).one()
+        assert security.currency is None
+        [claim] = session.scalars(select(SecurityClaim))
+        assert (claim.security_id, claim.status) == (security.id, ClaimStatus.PENDING)
 
 
 def test_whoever_no_longer_manages_the_portfolio_saves_nothing(

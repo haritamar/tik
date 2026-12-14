@@ -162,6 +162,12 @@ export function revealStaged(settled: () => boolean, tries = 40): void {
   }
 }
 
+/** What a fetch that worked did: saved the report, left it to confirm, or found nothing new. */
+export function fetchedKey(job: { import_id: number | null; saved: boolean }) {
+  if (job.saved) return "data.fetch.saved";
+  return job.import_id === null ? "data.fetch.nothingNew" : "data.fetch.done";
+}
+
 /**
  * Why a fetch failed, in words: keys that are missing (locally the variables to set, hosted a
  * pointer to Settings), keys that can't be read, or the broker's own message (English).

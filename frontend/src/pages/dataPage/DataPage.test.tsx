@@ -3220,6 +3220,18 @@ describe("the Data page", () => {
         expect(await screen.findByText(s.fetch.done)).toBeInTheDocument();
       });
 
+      it("says so when the account was connected elsewhere and the report is saved", async () => {
+        state.fetchSources = [KRAKEN];
+        state.writes["POST /api/imports/fetch/kraken"] = () => [
+          200,
+          job({ id: 4, kind: "fetch_kraken", import_id: 5, saved: true }),
+        ];
+        renderPage();
+        fireEvent.click(await screen.findByRole("button", { name: "Connect Kraken" }));
+        expect(await screen.findByText(s.fetch.saved)).toBeInTheDocument();
+        expect(scrolled).not.toHaveBeenCalled();
+      });
+
       it("waits while a file of that source is staged for confirmation", async () => {
         state.fetchSources = [KRAKEN];
         state.imports = [staged({ id: 5, institution: "kraken" })];

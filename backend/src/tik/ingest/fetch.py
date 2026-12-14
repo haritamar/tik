@@ -97,7 +97,7 @@ def save_if_ready(
 ) -> Preview | None:
     """Save a fetched report that only adds to what is stored, as an approved one is saved: under
     the portfolio's lock, previewed live, after a backup. None, with nothing written, when it
-    `auto_saves` not or isn't ready (`not_ready`): it stays staged, for the portfolio to confirm.
+    isn't one to save alone (`auto_saves`) or isn't ready (`not_ready`): it stays staged.
     The caller has committed the staged file, and commits this or rolls it back."""
     session = service.session
     session.flush()

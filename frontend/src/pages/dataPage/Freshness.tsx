@@ -30,6 +30,7 @@ import { actionQuestionId, currencyQuestionId, securityQuestionId } from "./Ques
 import {
   ActionButton,
   errorCode,
+  fetchedKey,
   FetchFailure,
   Note,
   Panel,
@@ -240,8 +241,7 @@ function FetchNow({ row }: { row: FreshnessRow }) {
   const failed = fetch.finished && job?.status === "failed";
   let message: string | null = null;
   if (fetch.finished && job?.status === "succeeded") {
-    if (job.saved) message = t("data.fetch.saved");
-    else message = job.import_id === null ? t("data.fetch.nothingNew") : t("data.fetch.done");
+    message = t(fetchedKey(job));
   }
   return (
     <Stack gap={6} align="flex-start">
