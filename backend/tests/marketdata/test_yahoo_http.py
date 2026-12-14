@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal as D
 from pathlib import Path
 from typing import Any
@@ -267,6 +267,24 @@ def test_a_bond_has_prices_though_yahoo_has_no_history_to_list_its_splits_from(
     assert quotes.splits == {} and not quotes.splits_known
     yahoo["answer"] = [(200, good_chart())]
     assert yfinance_history("SHARE", date(2025, 1, 1), date(2025, 1, 5)).splits_known
+
+
+@pytest.mark.parametrize(
+    ("now", "unfinished"),
+    [  # the chart's newest day starts at midnight UTC on 02/01/2025: 01/01, 19:00 in New York
+        (datetime(2025, 1, 1, 22, 59, tzinfo=UTC), date(2025, 1, 1)),  # 17:59 there
+        (datetime(2025, 1, 1, 23, 0, tzinfo=UTC), None),  # 18:00: the day is over
+        (datetime(2025, 1, 2, 15, 0, tzinfo=UTC), None),  # the next day, before its first trade
+    ],
+)
+def test_the_only_day_yahoo_has_may_still_be_trading(
+    yahoo: dict[str, Any], monkeypatch: pytest.MonkeyPatch, now: datetime, unfinished: date | None
+) -> None:
+    monkeypatch.setattr("tik.marketdata.refresh._now", lambda: now)
+    yahoo["answer"] = [(200, good_chart(("1d", "5d")))]
+    assert yfinance_history("BOND", date(2025, 1, 1), date(2025, 1, 5)).unfinished == unfinished
+    yahoo["answer"] = [(200, good_chart())]  # asked again next time, so it is stored
+    assert yfinance_history("SHARE", date(2025, 1, 1), date(2025, 1, 5)).unfinished is None
 
 
 def test_a_split_in_the_only_days_yahoo_has_fails(yahoo: dict[str, Any]) -> None:

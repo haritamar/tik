@@ -265,6 +265,8 @@ def test_a_bond_without_trades_that_day_needs_the_same_close() -> None:
     quiet = replace(BOND, high=None, low=None, volume=None)
     earlier = DAY._replace(day=date(2026, 2, 26), close=D("98.00"))
     assert match([quiet], AS_OF, {"GAMA-B1.TA": [earlier]}).tickers == {"1": "GAMA-B1.TA"}
+    flat = Bar(AS_OF, D("98.00"), volume=D(0))  # a day without trades isn't trading
+    assert match([quiet], AS_OF, {"GAMA-B1.TA": [flat]}).tickers == {"1": "GAMA-B1.TA"}
     near = match([quiet], AS_OF, {"GAMA-B1.TA": [earlier._replace(close=D("98.01"))]})
     assert near.skipped == [(quiet, "GAMA-B1.TA closed at 98.01, not 98.00")]
 

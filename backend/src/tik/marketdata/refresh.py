@@ -96,6 +96,9 @@ class Quotes:
     # False when Yahoo has no history to list the splits from (a bond: only its latest day), so
     # a split missing from `splits` says nothing.
     splits_known: bool = True
+    # A day whose trading may not be over, when Yahoo has only the latest days: its close would
+    # never be corrected, since a later request can't give that day again.
+    unfinished: date | None = None
 
 
 # yfinance closes for a symbol between two dates (inclusive)
@@ -135,6 +138,25 @@ def yahoo_has_nothing(e: Exception) -> bool:
     missing = (yfe.YFPricesMissingError, yfe.YFTzMissingError, yfe.YFTickerMissingError)
     status = getattr(getattr(e, "response", None), "status_code", None)
     return isinstance(e, missing) or status == 404  # an unknown ticker is a 404
+
+
+# By this hour, in the exchange's time, Yahoo (15-20 minutes late) has the day's last trade: Tel
+# Aviv, London and Xetra stop by about 17:40, New York at 16:00.
+TRADING_OVER = 18
+
+
+def _unfinished(stamps: Iterable[datetime], now: datetime) -> date | None:
+    """The newest of a ticker's days (at midnight in its exchange's time) if it is today there and
+    trading may still go on."""
+    newest = max(stamps, default=None)
+    if newest is None:
+        return None
+    there = now.astimezone(newest.tzinfo)
+    return newest.date() if newest.date() == there.date() and there.hour < TRADING_OVER else None
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 def yfinance_history(symbol: str, start: date, end: date) -> Quotes:
@@ -188,7 +210,8 @@ def yfinance_history(symbol: str, start: date, end: date) -> Quotes:
         except Exception as e:
             raise yahoo_http.failure_status(client, e, yahoo_http.CHART) from e
         splits = parse_splits(found)
-    return Quotes(closes, _currency(ticker), splits, splits_known)
+    unfinished = None if splits_known else _unfinished(frame.index, _now())
+    return Quotes(closes, _currency(ticker), splits, splits_known, unfinished)
 
 
 def _currency(ticker: object) -> str | None:  # pragma: no cover - network
@@ -1079,6 +1102,8 @@ def _refresh_security(
             raise prices.PriceError(f"unexpected {ticker} prices")
         if not closes and not stored:
             raise prices.NoPrices(f"{ticker} returned no prices: check the ticker")
+        if quotes.unfinished is not None:
+            closes.pop(quotes.unfinished, None)
         currency, unit = prices.source_unit(ticker, quotes.currency)
         currency = currency or security.currency
         if currency is None:

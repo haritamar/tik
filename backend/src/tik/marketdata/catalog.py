@@ -342,10 +342,11 @@ def _refusal(listing: Listing, ticker: str, bars: Bars, as_of: date) -> str | No
     bar = _last_bar(bars, ticker, as_of)
     if bar is None:
         return f"{ticker} not on Yahoo"
-    if listing.list_name == BOND and (listing.volume is not None or bar.day == as_of):
+    traded = bar.day == as_of and bar.volume != 0
+    if listing.list_name == BOND and (listing.volume is not None or traded):
         if listing.volume is None:
             return f"{ticker} traded on Yahoo that day, not on TASE"
-        if bar.day != as_of:
+        if not traded:
             return f"{ticker} has no trades on Yahoo that day"
         ours = (listing.high, listing.low, listing.volume)
         theirs = (bar.high, bar.low, bar.volume)
