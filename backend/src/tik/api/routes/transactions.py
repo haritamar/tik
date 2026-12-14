@@ -301,13 +301,15 @@ def list_transactions(
     # during the request can only make a cached entry look older than it is.
     version = version_of(settings.db_url, session)
     accounts = {a.id: a for a in session.scalars(counted_accounts(portfolio.id))}
-    if account_id is not None and account_id not in accounts:
-        raise not_found("account", account_id)
+    if account_id is not None:
+        chosen = session.get(Account, account_id)
+        if chosen is None or chosen.portfolio_id != portfolio.id:
+            raise not_found("account", account_id)
     if date_from and date_to and date_from > date_to:
         raise ApiError(422, "bad_range", "from is after to")
-    where: list[ColumnElement[bool]] = [
-        Transaction.account_id.in_([account_id] if account_id else list(accounts))
-    ]
+    # A property's account is the portfolio's and has no row here: an empty page.
+    listed = [i for i in accounts if account_id is None or i == account_id]
+    where: list[ColumnElement[bool]] = [Transaction.account_id.in_(listed)]
     if security_id is not None:
         where.append(Transaction.security_id == security_id)
     if types:

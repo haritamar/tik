@@ -293,6 +293,8 @@ def test_a_property_made_by_the_next_release_changes_no_total(
     for path in ("/api/health/open-counts", "/api/health/missing", "/api/analytics/value-series",
                  f"/api/analytics/returns?by=security&account_id={home}"):  # fmt: skip
         assert client.get(path).status_code == 200, path
+    chosen = client.get(f"/api/transactions?account_id={home}")  # the page's filter lists it
+    assert chosen.status_code == 200 and chosen.json()["total"] == 0
     warm(database(client))  # computes the figures of every group there is an account in
 
 
