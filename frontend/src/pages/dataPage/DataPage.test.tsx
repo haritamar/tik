@@ -3397,6 +3397,7 @@ describe("the Data page", () => {
           stored: "ILS",
           merges_with: null,
           settles_kind: null,
+          merges_as: null,
         });
         expect(await screen.findByText(s.questions.noneOpen)).toBeInTheDocument();
         fireEvent.click(within(card).getByRole("button", { name: s.questions.changeAnswer }));
