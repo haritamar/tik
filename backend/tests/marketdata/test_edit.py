@@ -1,5 +1,5 @@
-"""Manual prices: the guard against a price in the wrong unit, and the dates allowed, in the
-module the CLI and the API share."""
+"""Manual prices: the guard against a price in the wrong unit, and the dates allowed, and which
+prices setting a ticker drops, in the module the CLI and the API share."""
 
 from __future__ import annotations
 
@@ -12,18 +12,20 @@ from sqlalchemy.orm import Session
 
 from tik.cli import main
 from tik.config import Settings
-from tik.db.enums import PriceSource, PriceUnit
-from tik.db.models import Price
+from tik.db.enums import PriceSource, PriceUnit, SecurityKind, SplitSource
+from tik.db.models import Price, Security, SecuritySplit
 from tik.db.session import open_database
-from tik.marketdata import edit
+from tik.marketdata import catalog, edit, prices
 from tik.marketdata.edit import (
     PriceDateError,
     UnitMismatchError,
     nearest_price,
     set_manual_price,
+    set_ticker,
 )
+from tik.marketdata.refresh import Quotes, RefreshReport, refresh_prices
 
-from .test_prices import holding, security
+from .test_prices import History, holding, security, stored
 
 DAY = date(2025, 3, 6)
 
@@ -193,3 +195,130 @@ def test_the_unit_check_is_skipped_with_no_price_in_the_currency(session: Sessio
     price(session, fund.id, date(2025, 3, 5), PriceSource.YFINANCE, "30", PriceUnit.MAJOR, "USD")
     assert nearest_price(session, fund, DAY, currency="ILS") is None
     assert set_manual_price(session, fund, DAY, D("5")).close == 5
+
+
+# --- Setting the ticker already in use (#271) ---
+
+MARCH_4, MARCH_5, MARCH_7 = date(2025, 3, 4), date(2025, 3, 5), date(2025, 3, 7)
+BOND, SHARE, FUND = "1000001", "1000002", "1000003"
+OLD_DAYS = {MARCH_4: D(9990), MARCH_5: D(10000)}
+
+
+@pytest.fixture
+def listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A catalog with one bond and one share."""
+    tickers = {BOND: "BND-B1.TA", SHARE: "SHR.TA"}
+    monkeypatch.setattr(prices, "catalog", lambda: tickers)
+    monkeypatch.setattr(edit, "catalog", lambda: tickers)
+    monkeypatch.setattr(catalog, "_lists", lambda: {BOND: catalog.BOND, SHARE: catalog.SHARE})
+
+
+def priced(session: Session, number: str, kind: SecurityKind, ticker: str | None = None,
+           source: PriceSource = PriceSource.YFINANCE) -> Security:  # fmt: skip
+    """A held security with a close on each of two old days."""
+    sec = security(tase_number=number, kind=kind, ticker=ticker)
+    holding(session, sec, DAY, None)
+    for day, close in OLD_DAYS.items():
+        price(session, sec.id, day, source, str(close))
+    return sec
+
+
+def refreshed(session: Session, history: History) -> RefreshReport:
+    report = RefreshReport()
+    refresh_prices(session, history, MARCH_7, report)
+    session.flush()
+    return report
+
+
+class LatestDay(History):
+    """Yahoo for a bond: its latest day only, and no split list."""
+
+    def __call__(self, symbol: str, start: date, end: date) -> Quotes:
+        quotes = super().__call__(symbol, start, end)
+        return Quotes(quotes.closes, quotes.currency, splits_known=False)
+
+
+@pytest.mark.usefixtures("listed")
+@pytest.mark.parametrize("typed", ["BND-B1.TA", "bnd-b1.ta", "TLV:BND.B1"])
+def test_a_bonds_closes_stay_when_its_own_ticker_is_typed(session: Session, typed: str) -> None:
+    bond = priced(session, BOND, SecurityKind.BOND)
+    session.add(SecuritySplit(security_id=bond.id, date=MARCH_5, ratio=D(2),
+                              source=SplitSource.YFINANCE))  # fmt: skip
+    assert set_ticker(session, bond, typed) == "BND-B1.TA"
+    assert bond.ticker == "BND-B1.TA"
+    assert stored(session) == OLD_DAYS
+    assert session.get(SecuritySplit, (bond.id, MARCH_5)) is not None  # its closes are adjusted
+    # The next refresh adds its day to them.
+    assert not refreshed(session, LatestDay({MARCH_7: D(10010)})).failed
+    assert stored(session) == OLD_DAYS | {MARCH_7: D(10010)}
+    set_ticker(session, bond, None)  # clearing it falls back to the catalog's: the same symbol
+    assert len(stored(session)) == 3
+
+
+@pytest.mark.usefixtures("listed")
+def test_a_bonds_closes_go_with_another_symbol(session: Session) -> None:
+    bond = priced(session, BOND, SecurityKind.BOND)
+    set_ticker(session, bond, "OTHER.TA")
+    assert stored(session) == {}
+
+
+@pytest.mark.usefixtures("listed")
+def test_a_shares_closes_stay_too(session: Session) -> None:
+    """Yahoo may no longer have them: the share was delisted."""
+    share = priced(session, SHARE, SecurityKind.STOCK)
+    set_ticker(session, share, "SHR.TA")
+    assert stored(session) == OLD_DAYS
+
+
+@pytest.mark.usefixtures("listed")
+def test_a_funders_old_prices_stay(session: Session) -> None:
+    """Funder has about a year of prices: the ones gathered before that can't be fetched again."""
+    fund = priced(session, FUND, SecurityKind.MUTUAL_FUND, source=PriceSource.FUNDER)
+    assert edit.ticker_origin(session, fund) == ("FUNDER", "default")
+    set_ticker(session, fund, "funder")
+    assert fund.ticker == "FUNDER"
+    assert stored(session) == OLD_DAYS
+
+
+@pytest.mark.usefixtures("listed")
+@pytest.mark.parametrize("own", [None, "BND-B1.TA"])
+def test_typing_the_ticker_again_resets_a_bond_whose_unit_changed(
+    session: Session, own: str | None
+) -> None:
+    bond = priced(session, BOND, SecurityKind.BOND, ticker=own)
+    in_shekels = LatestDay({MARCH_7: D(100)}, "ILS")
+    failed = refreshed(session, in_shekels)
+    assert failed.failed and "unit changed to major; reset its ticker" in failed.lines[0]
+    refreshed(session, LatestDay(TimeoutError("timed out")))  # a later failure of another kind
+    assert stored(session) == OLD_DAYS
+    set_ticker(session, bond, "BND-B1.TA")
+    assert stored(session) == {}
+    assert not refreshed(session, in_shekels).failed
+    assert stored(session) == {MARCH_7: D(100)}
+    set_ticker(session, bond, None)  # the reset is over: the symbol's new closes stay
+    assert stored(session) == {MARCH_7: D(100)}
+
+
+@pytest.mark.usefixtures("listed")
+def test_a_bonds_closes_stay_after_another_failure(session: Session) -> None:
+    bond = priced(session, BOND, SecurityKind.BOND)
+    assert refreshed(session, LatestDay(TimeoutError("timed out"))).failed
+    set_ticker(session, bond, "BND-B1.TA")
+    assert stored(session) == OLD_DAYS
+
+
+def test_a_unit_change_resets_only_the_prices_in_the_old_unit(session: Session) -> None:
+    """The fetch log is by ticker: another security of the same ticker failed after this one was
+    reset and fetched again, so this one's prices are fine."""
+    one = priced(session, "2000001", SecurityKind.BOND, ticker="X.TA")
+    other = priced(session, "2000002", SecurityKind.BOND, ticker="X.TA")
+    in_shekels = LatestDay({MARCH_7: D(100)}, "ILS")
+    refreshed(session, in_shekels)
+    set_ticker(session, one, "X.TA")
+    refreshed(session, in_shekels)  # `one` is stored in shekels, then `other` fails
+    units = select(Price.unit).distinct()
+    assert list(session.scalars(units.where(Price.security_id == one.id))) == [PriceUnit.MAJOR]
+    set_ticker(session, one, "X.TA")
+    assert list(session.scalars(units.where(Price.security_id == one.id))) == [PriceUnit.MAJOR]
+    set_ticker(session, other, "X.TA")
+    assert list(session.scalars(units.where(Price.security_id == other.id))) == []

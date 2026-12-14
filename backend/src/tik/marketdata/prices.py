@@ -58,6 +58,10 @@ class QuoteMismatch(PriceError):
     """The source quotes the security in another currency or unit than tik holds for it."""
 
 
+# In the error the refresh logs when a ticker's unit changed; `edit.unit_changed` looks for it.
+UNIT_CHANGED = "unit changed to"
+
+
 def yahoo_ticker(text: str) -> str:
     """A Yahoo ticker from either a Yahoo ticker or a Google Finance one (`EXCHANGE:SYMBOL`), or
     "FUNDER" for an Israeli mutual fund priced from Funder."""
