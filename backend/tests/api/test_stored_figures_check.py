@@ -1,0 +1,112 @@
+"""The suite's own check that a stored figure equals a fresh computation (`no_stored_figures` in
+`tests/conftest.py`, the `stored_figures` mark): a change another request commits while it compares
+isn't reported, an outdated figure is (#252). The order of the commits is made here on purpose."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from tik.api import figures_cache
+from tik.api.main import create_app
+from tik.db.enums import PortfolioGroup, PriceUnit, SecurityKind
+from tik.db.models import Account, AnalyticsCache, Security
+
+from .test_analytics import build
+from .test_routes import database
+
+pytestmark = [pytest.mark.postgres_only, pytest.mark.stored_figures]
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    with TestClient(create_app()) as c:
+        yield c
+
+
+@pytest.fixture
+def move(client: TestClient) -> Callable[[PortfolioGroup], None]:
+    """Puts an account in a group, as another request would: the summary shows it."""
+    account: int = build(client, "30/06/2025")[1].id
+
+    def to(group: PortfolioGroup) -> None:
+        with database(client).sessions() as session:
+            session.get_one(Account, account).portfolio_group = group
+            session.commit()
+
+    to(PortfolioGroup.INVESTMENTS)
+    return to
+
+
+def unrelated() -> Security:
+    """A row that moves the data version and changes no figure."""
+    return Security(name="x", kind=SecurityKind.STOCK, currency="USD", price_unit=PriceUnit.MAJOR)
+
+
+def summary(client: TestClient) -> bytes:
+    resp = client.get("/api/analytics/summary", params={"end": "2025-06-30"})
+    assert resp.status_code == 200, resp.text
+    return resp.content
+
+
+def test_a_change_committed_between_the_two_answers_is_not_reported(
+    client: TestClient,
+    move: Callable[[PortfolioGroup], None],
+    monkeypatch: pytest.MonkeyPatch,
+    no_stored_figures: list[str],
+) -> None:
+    before = summary(client)
+    with database(client).sessions() as session:
+        session.add(unrelated())  # a new version, so the next request stores its answer
+        session.commit()
+    real, stored = figures_cache._store, list[str]()
+
+    def store_then_change(*args: Any) -> None:
+        real(*args)
+        stored.append(args[2][0])  # the version it was computed under
+        if len(stored) == 1:
+            move(PortfolioGroup.RETIREMENT)  # after the stored answer, before the fresh one
+
+    monkeypatch.setattr(figures_cache, "_store", store_then_change)
+    after = summary(client)
+    assert len(stored) == 2 and stored[0] != stored[1]  # the app computed again by itself
+    assert after != before
+    assert summary(client) == after and len(stored) == 2  # and serves the new figure from then on
+    assert no_stored_figures == []
+
+
+@pytest.mark.parametrize("written_meanwhile", [False, True])
+def test_an_outdated_figure_is_reported(
+    client: TestClient,
+    move: Callable[[PortfolioGroup], None],
+    monkeypatch: pytest.MonkeyPatch,
+    no_stored_figures: list[str],
+    written_meanwhile: bool,
+) -> None:
+    """Also when something else is written during the first comparison."""
+    before = summary(client)
+    move(PortfolioGroup.RETIREMENT)
+    real, lookups = figures_cache._lookup, list[str | None]()
+
+    def of_any_version(engine: Any, key: Any, stamps: Any, model: Any) -> Any:
+        with database(client).sessions() as session:
+            version = session.scalar(
+                select(AnalyticsCache.data_version).where(
+                    AnalyticsCache.endpoint == key[1], AnalyticsCache.params == key[2]
+                )
+            )
+            lookups.append(version)
+            if written_meanwhile and len(lookups) == 1:
+                session.add(unrelated())
+                session.commit()
+        return real(engine, key, (version, *stamps[1:]), model)
+
+    monkeypatch.setattr(figures_cache, "_lookup", of_any_version)
+    assert summary(client) == before
+    assert len(lookups) == (2 if written_meanwhile else 1)
+    assert len(no_stored_figures) == 1 and no_stored_figures[0].startswith("summary ")
+    no_stored_figures.clear()  # reported, as it should be: this test passes

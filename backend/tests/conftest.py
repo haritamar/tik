@@ -285,28 +285,36 @@ def postgres_db(
             _pg_drop(name)
 
 
+# How often a stored figure is compared again when a write was committed during the comparison; one
+# that still differs after the last is reported, so a check that never settles isn't passed over.
+CHECK_TRIES = 10
+
+
 @pytest.fixture(autouse=True)
 def no_stored_figures(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[None]:
+) -> Iterator[list[str]]:
     """The analytics figures are stored on Postgres (`tik.api.figures_cache`): off by default, so
     a test that replaces a computation or reads the figures after a write that bypasses the
     database's counter isn't served a stored answer. `tests/api/test_figures_cache.py` turns it
     on with a controlled token; a test marked `stored_figures` keeps the real one (on, on
     Postgres) and checks every response, the Data checks' too (old#557), against a fresh
-    computation (old#541). The warming when
-    the app starts (old#549) is off for every test: it would race the test's own writes;
+    computation (old#541). A change another request commits between the two makes them differ
+    though each was right when it was read (#252): when they differ and the data version moved
+    meanwhile, both are taken again, so only a difference with no write in between is reported.
+    Yields the figures found outdated; the test fails when it ends if there are any. The warming
+    when the app starts (old#549) is off for every test: it would race the test's own writes;
     `tests/api/test_figures_cache.py` turns it on where it tests it."""
     monkeypatch.setattr("tik.api.main._warm_at_start", lambda app: None)
+    stale: list[str] = []  # the warmer logs an exception and goes on: collected, failed below
     if not request.node.get_closest_marker("stored_figures"):
         monkeypatch.setattr("tik.api.figures_cache.token", lambda session: None)
-        yield
+        yield stale
         return
     from tik.api import figures_cache, warming
     from tik.api.routes import analytics, datahealth
 
     real = figures_cache.cached
-    stale: list[str] = []  # the warmer logs an exception and goes on: collected, failed below
 
     def checked(
         session: Session,
@@ -316,12 +324,18 @@ def no_stored_figures(
         model: Any,
         compute: Callable[[], Any],
     ) -> Any:
-        served = real(session, portfolio_id, endpoint, params, model, compute)
-        fresh = compute()
-        session.rollback()  # as `cached` leaves it: nothing the check read is kept
         adapter = figures_cache._adapter(model)
-        if adapter.dump_json(served) != adapter.dump_json(fresh):
-            stale.append(f"{endpoint} {figures_cache.normalised(params)}")
+        for _ in range(CHECK_TRIES):
+            before = figures_cache.token(session)
+            served = real(session, portfolio_id, endpoint, params, model, compute)
+            fresh = compute()
+            after = figures_cache.token(session)
+            session.rollback()  # as `cached` leaves it: nothing the check read is kept
+            if adapter.dump_json(served) == adapter.dump_json(fresh):
+                return served
+            if before == after:
+                break  # nothing was written meanwhile: the answer is outdated
+        stale.append(f"{endpoint} {figures_cache.normalised(params)}")
         return served
 
     def warm_now(self: warming.Warmer, portfolio_id: int) -> None:
@@ -331,7 +345,7 @@ def no_stored_figures(
     monkeypatch.setattr(analytics, "cached", checked)
     monkeypatch.setattr(datahealth, "cached", checked)
     monkeypatch.setattr(warming.Warmer, "ask", warm_now)
-    yield
+    yield stale
     assert not stale, f"stored figures differ from a fresh computation: {stale}"
 
 
