@@ -706,6 +706,64 @@ def test_a_declared_unit_the_report_contradicts_fails(session: Session) -> None:
     assert stored(session) == {}
 
 
+BOND = {"tase_number": "1109495", "name": "Bond", "kind": SecurityKind.BOND}
+BOND_TICKER = "PLAZ-B1.TA"  # the catalog's, from TASE's corporate bonds list
+
+
+@pytest.mark.parametrize("close", ["10670", "9330", "11000", "9000"])
+def test_a_thinly_traded_bonds_last_trade_is_no_wrong_ticker(session: Session, close: str) -> None:
+    """Yahoo has a bond's last trade, the report TASE's closing price: several percent apart."""
+    bond = security(**BOND)
+    assert ticker_for(bond) == BOND_TICKER
+    holding(session, bond, date(2025, 3, 6), "10000")
+    report = RefreshReport()
+    refresh_prices(session, History({date(2025, 3, 6): D(close)}), TODAY, report)
+    assert not report.failed, report.lines
+    assert stored(session) == {date(2025, 3, 6): D(close)}
+    # The next days aren't lost either, though the report stays the latest.
+    refresh_prices(session, History({date(2025, 3, 10): D("10650")}), TODAY, report)
+    assert not report.failed, report.lines
+    assert stored(session) == {date(2025, 3, 6): D(close), date(2025, 3, 10): D("10650")}
+
+
+@pytest.mark.parametrize(
+    ("close", "currency", "message"),
+    [
+        ("106.7", "ILA", "match the report only in major"),  # shekels declared as agorot
+        ("10670", "ILS", "match the report only in agorot"),  # agorot declared as shekels
+        ("1067000", "ILA", "wrong ticker?"),
+        ("11100", "ILA", "wrong ticker?"),  # 11% off
+        ("8900", "ILA", "wrong ticker?"),
+    ],
+)
+def test_a_bonds_unit_error_still_fails(
+    session: Session, close: str, currency: str, message: str
+) -> None:
+    holding(session, security(**BOND), date(2025, 3, 6), "10000")
+    report = RefreshReport()
+    refresh_prices(session, History({date(2025, 3, 6): D(close)}, currency), TODAY, report)
+    assert report.failed and message in report.lines[0]
+    assert stored(session) == {}
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        BOND | {"ticker": "PLAZ-B2.TA"},  # a ticker the catalog didn't check for this bond
+        {"kind": SecurityKind.BOND},  # not on a bond list, whatever its kind says
+        {},
+    ],
+)
+def test_only_a_bonds_catalog_ticker_gets_the_wider_limit(
+    session: Session, kw: dict[str, object]
+) -> None:
+    holding(session, security(**kw), date(2025, 3, 6), "10000")
+    report = RefreshReport()
+    refresh_prices(session, History({date(2025, 3, 6): D("10670")}), TODAY, report)
+    assert report.failed and "+6.7% off the holdings report: wrong ticker?" in report.lines[0]
+    assert stored(session) == {}
+
+
 def test_calibration_uses_stored_closes_and_trades(session: Session) -> None:
     fund = security(ticker="TEVA.TA")
     holding(session, fund, date(2025, 3, 6), None)  # no report price: a trade is the reference

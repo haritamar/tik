@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from tik.db.enums import KindSource, PriceSource, PriceUnit, SecurityKind, TransactionType
 from tik.db.models import Account, HoldingsSnapshot, Price, Security, SecuritySplit, Transaction
-from tik.marketdata.catalog import catalog
+from tik.marketdata.catalog import BOND, catalog, listing_kind
 from tik.marketdata.splits import Split, split_factor
 from tik.marketdata.tase import tase_number
 from tik.reconcile.early_reports import Cut, early_cuts
@@ -117,6 +117,19 @@ def source_unit(ticker: str, currency: str | None) -> tuple[str | None, PriceUni
 # How far a source close may be from a report price on (about) the same day and still be the
 # same security: a couple of days of market moves.
 CALIBRATION_TOLERANCE = Decimal("0.05")
+# The same for a bond priced by its catalog ticker: Yahoo has the day's last trade, a report TASE's
+# closing price, and for a thinly traded bond they can be several percent apart. The catalog already
+# checked the ticker by a day's trading. No wider than `splits.MEDIAN_TOLERANCE`, the next check,
+# which would refuse a lone report's price further off anyway.
+BOND_TOLERANCE = Decimal("0.10")
+
+
+def report_tolerance(security: Security, ticker: str) -> Decimal:
+    """How far `ticker`'s close may be from the security's holdings report price."""
+    number = tase_number(security)
+    if number and listing_kind(number) == BOND and catalog().get(number) == ticker:
+        return BOND_TOLERANCE
+    return CALIBRATION_TOLERANCE
 
 
 def calibrate(

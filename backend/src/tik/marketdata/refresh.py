@@ -983,9 +983,11 @@ def holding_portfolios(session: Session, security: Security) -> list[int]:
     return sorted(ids - demo_ids(session))
 
 
-def _reference_price(session: Session, security: Security, portfolio_id: int) -> Reference | None:
-    """The price to check a source against: the latest positive holdings report price, else
-    the latest trade price, from the portfolio's own accounts only."""
+def _reference_price(
+    session: Session, security: Security, portfolio_id: int, ticker: str
+) -> Reference | None:
+    """The price to check a source (`ticker`) against: the latest positive holdings report
+    price, else the latest trade price, from the portfolio's own accounts only."""
     own = _own_accounts(portfolio_id)
     for snapshot in session.scalars(
         select(HoldingsSnapshot)
@@ -999,7 +1001,8 @@ def _reference_price(session: Session, security: Security, portfolio_id: int) ->
     ):
         if snapshot.price:
             unit = snapshot.price_unit or security.price_unit
-            return snapshot.as_of, snapshot.price, unit, prices.CALIBRATION_TOLERANCE
+            tolerance = prices.report_tolerance(security, ticker)
+            return snapshot.as_of, snapshot.price, unit, tolerance
     trade = session.scalars(
         select(Transaction)
         .where(Transaction.security_id == security.id, Transaction.price.is_not(None),
@@ -1016,6 +1019,7 @@ def _check_unit(
     session: Session,
     security: Security,
     portfolio_id: int,
+    ticker: str,
     closes: dict[date, Decimal],
     unit: PriceUnit,
 ) -> None:
@@ -1023,7 +1027,7 @@ def _check_unit(
     the source's close (stored or just fetched) within a few days before it. Raises when the
     ticker looks wrong or the declared unit disagrees with the prices: a unit must never change
     between runs. Nothing to compare passes."""
-    reference = _reference_price(session, security, portfolio_id)
+    reference = _reference_price(session, security, portfolio_id, ticker)
     if reference is None:
         return
     day, price, reference_unit, tolerance = reference
@@ -1121,7 +1125,7 @@ def _refresh_security(
         all_splits += list(changed.items())
         traded = {d: c * splits.split_factor(d, all_splits) for d, c in all_closes.items()}
         odd_days, disagreeing = _check_portfolios(
-            session, security, source, unit, traded, all_closes, all_splits
+            session, security, ticker, source, unit, traded, all_closes, all_splits
         )
     except Exception as e:  # logged; existing prices stay
         _log(session, source.value, ticker, span, 0, FetchStatus.ERROR, _describe(e))
@@ -1245,6 +1249,7 @@ class PortfolioRefusal(Exception):
 def _check_portfolios(
     session: Session,
     security: Security,
+    ticker: str,
     source: PriceSource,
     unit: PriceUnit,
     traded: dict[date, Decimal],
@@ -1260,7 +1265,7 @@ def _check_portfolios(
     errors: dict[int, Exception] = {}
     for portfolio_id in holding_portfolios(session, security):
         try:
-            _check_unit(session, security, portfolio_id, traded, unit)
+            _check_unit(session, security, portfolio_id, ticker, traded, unit)
             if source is PriceSource.YFINANCE and unit is not PriceUnit.CRYPTO:
                 own = _own_prices(session, security, portfolio_id)
                 if splits.check_against_own_prices(all_closes, unit, all_splits, own):
