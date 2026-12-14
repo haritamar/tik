@@ -18,7 +18,11 @@ Latin abbreviations). Not prices, yields or trading data. A blank fee is unknown
 The Hebrew lists give the names only; each must be of the same day and the same securities as its
 English one, so a rebuild can't drop the names.
 
-Rebuild after downloading fresh files (the same day):
+A fund that no list has any more (merged, closed) keeps its earlier entry, since a portfolio may
+hold it or have held it, with `last_listed`: the date of the last list that had it. One that comes
+back takes its new entry.
+
+Rebuild after downloading fresh files (the same day, all six):
     uv run python -m tik.marketdata.fund_catalog FILE.csv [FILE.csv ...]
 """
 
@@ -142,6 +146,7 @@ class FundEntry:
     rates_as_of: date | None = None  # mutual funds: the date of the fund's own rates
     name_he: str | None = None  # full for an ETF; cut at 25 characters for the other two kinds
     name_en: str | None = None  # ETFs only
+    last_listed: date | None = None  # set when no list has it any more: the last one's date
 
 
 def _load() -> dict[str, Any]:
@@ -163,6 +168,7 @@ def _dec(entry: Entry, key: str) -> Decimal | None:
 def _entry(number: str, raw: Entry) -> FundEntry:
     commission = raw.get("distribution_commission")
     rates = raw.get("rates_as_of")
+    last_listed = raw.get("last_listed")
     return FundEntry(
         number=number,
         kind=raw["kind"],
@@ -184,6 +190,7 @@ def _entry(number: str, raw: Entry) -> FundEntry:
         rates_as_of=date.fromisoformat(rates) if rates else None,
         name_he=raw.get("name_he"),
         name_en=raw.get("name_en"),
+        last_listed=date.fromisoformat(last_listed) if last_listed else None,
     )
 
 
@@ -196,13 +203,16 @@ def lookup(number: str) -> FundEntry | None:
 
 @cache
 def _foreign_by_isin() -> dict[str, str | None]:
-    """ISIN -> the number of the one Foreign ETFs entry with it (None: more than one has it)."""
-    out: dict[str, str | None] = {}
+    """ISIN -> the number of the one Foreign ETFs entry with it (None: more than one has it).
+    An entry that left the list counts only for an ISIN the list no longer has."""
+    listed: dict[str, str | None] = {}
+    left: dict[str, str | None] = {}
     for number, raw in _body()["funds"].items():
         isin = (raw.get("isin") or "").strip().upper()
         if raw["kind"] == FOREIGN_ETF and isin:
+            out = left if raw.get("last_listed") else listed
             out[isin] = None if isin in out else number
-    return out
+    return left | listed
 
 
 def foreign_etf_by_isin(isin: str | None) -> FundEntry | None:
@@ -216,6 +226,11 @@ def foreign_etf_by_isin(isin: str | None) -> FundEntry | None:
 def as_of() -> dict[str, date]:
     """Each source's date, by kind."""
     return {k: date.fromisoformat(v) for k, v in _body()["as_of"].items()}
+
+
+def entry_date(entry: FundEntry) -> date | None:
+    """The date of the list the entry's facts come from: its kind's, or the last that had it."""
+    return entry.last_listed or as_of().get(entry.kind)
 
 
 # --- reading the downloads ---
@@ -482,6 +497,23 @@ def build(paths: list[Path]) -> dict[str, Any]:
     return {"as_of": dates, "funds": funds}
 
 
+def keep_earlier(body: dict[str, Any], earlier: dict[str, Any]) -> dict[str, Any]:
+    """`body` with the earlier catalog's entries that no list has any more, each with the date of
+    the last list that had it (`last_listed`)."""
+    for kind, day in earlier["as_of"].items():
+        # Else every fund of that list, or each new one since, would look like it left.
+        if kind not in body["as_of"]:
+            raise FundCatalogError(f"the {kind} files are missing: a rebuild needs all the lists")
+        if body["as_of"][kind] < day:
+            raise FundCatalogError(f"the {kind} files are older than the catalog ({day})")
+    left = {
+        number: {"last_listed": earlier["as_of"][entry["kind"]], **entry}
+        for number, entry in earlier["funds"].items()
+        if number not in body["funds"]
+    }
+    return {**body, "funds": body["funds"] | left}
+
+
 def render(body: dict[str, Any]) -> str:
     """Deterministic text: numbers in numeric order, keys sorted."""
     funds = {
@@ -503,13 +535,14 @@ def main(argv: list[str]) -> int:  # pragma: no cover - maintainer tool
     if not argv:
         print(__doc__)
         return 2
-    body = build([Path(a) for a in argv])
+    body = keep_earlier(build([Path(a) for a in argv]), _body())
     out = Path(str(resources.files("tik.marketdata").joinpath(CATALOG_FILE)))
     write(body, out)
     kinds: dict[str, int] = {}
     for entry in body["funds"].values():
         kinds[entry["kind"]] = kinds.get(entry["kind"], 0) + 1
-    print(f"{len(body['funds'])} funds {kinds} -> {out}")
+    left = sum("last_listed" in entry for entry in body["funds"].values())
+    print(f"{len(body['funds'])} funds {kinds}, {left} of them no longer listed -> {out}")
     return 0
 
 

@@ -620,6 +620,11 @@ def test_a_money_market_fund_is_money_market_whole_even_with_funder_bonds(
         "107", class_major="Money Market Fund", class_main="FX Money Market with Corporate"
     )
     assert of(session, sec(session, "107", SecurityKind.MONEY_MARKET)).region is Region.ABROAD
+    # Dated by its list, or by the last one that had it.
+    assert h.as_of == CATALOG_DATES["mutual_fund"]
+    funds["108"] = entry("108", last_listed=date(2026, 9, 1))
+    left = of(session, sec(session, "108", SecurityKind.MONEY_MARKET))
+    assert left.as_of == date(2026, 9, 1)
     # A money market fund the catalog doesn't list: still money, region unknown.
     bare = of(session, sec(session, None, SecurityKind.MONEY_MARKET))
     assert bare.parts == {AssetClass.MONEY_MARKET: D(1000)} and bare.region is Region.UNCLASSIFIED

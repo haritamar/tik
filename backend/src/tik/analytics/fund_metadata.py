@@ -6,7 +6,8 @@ kinds (ETF, mutual fund, money market) get figures.
 
 `Figure.as_of` is the manual row's `as_of`, the Funder row's date, the date of the Maya stretch's
 last covered day (`date_to`), or the catalog's date for its kind (`tase_list`, `classification`,
-`band`; a mutual fund's `tase_list` fee is dated by its own `rates_as_of` where the list has it);
+`band`; for a fund that left TASE's lists, the last list that had it; a mutual fund's `tase_list`
+fee is dated by its own `rates_as_of` where the list has it);
 None where there is none (a manual row without a date, the kind default). A Funder figure may be
 dated after the day asked for (the earliest-after rule): callers must not assume as_of <= day.
 
@@ -187,12 +188,6 @@ class FundFacts:
     def __init__(self, session: Session) -> None:
         self.session = session
         self._facts: dict[int, _Facts | None] = {}
-        self._as_of: dict[str, date] | None = None
-
-    def _catalog_date(self, kind: str) -> date | None:
-        if self._as_of is None:
-            self._as_of = fund_catalog.as_of()
-        return self._as_of.get(kind)
 
     def _load(self, security_id: int) -> _Facts | None:
         if security_id in self._facts:
@@ -262,7 +257,7 @@ class FundFacts:
             # Crypto and commodity funds: their TASE class wins over the share band (which
             # reads 85% for them): 0% stocks, estimated (decided with the maintainer, 28/11/2026).
             assert entry is not None
-            return _figure(0, Basis.CLASSIFICATION, self._catalog_date(entry.kind),
+            return _figure(0, Basis.CLASSIFICATION, fund_catalog.entry_date(entry),
                            entry.class_major or entry.classification)  # fmt: skip
         if _leveraged(entry):
             return None
@@ -270,11 +265,11 @@ class FundFacts:
             if entry.kind in (fund_catalog.ETF, fund_catalog.FOREIGN_ETF) and (
                 (pct := _classified_equity(entry.classification)) is not None
             ):
-                return _figure(pct, Basis.CLASSIFICATION, self._catalog_date(entry.kind),
+                return _figure(pct, Basis.CLASSIFICATION, fund_catalog.entry_date(entry),
                                entry.classification)  # fmt: skip
             band = entry.share_band
             if band in SHARE_MIDPOINTS:
-                return _figure(SHARE_MIDPOINTS[band], Basis.BAND, self._catalog_date(entry.kind),
+                return _figure(SHARE_MIDPOINTS[band], Basis.BAND, fund_catalog.entry_date(entry),
                                band)  # fmt: skip
         if f.kind is SecurityKind.MONEY_MARKET:
             return _figure(0, Basis.KIND_DEFAULT)
@@ -301,7 +296,7 @@ class FundFacts:
         entry = f.class_entry
         if entry is None or _leveraged(entry) or entry.fx_band not in FX_MIDPOINTS:
             return None
-        return _figure(FX_MIDPOINTS[entry.fx_band], Basis.BAND, self._catalog_date(entry.kind),
+        return _figure(FX_MIDPOINTS[entry.fx_band], Basis.BAND, fund_catalog.entry_date(entry),
                        entry.fx_band)  # fmt: skip
 
     def bonds(self, security_id: int, day: date) -> Figure | None:
@@ -394,7 +389,7 @@ class FundFacts:
                 if row.mgmt_fee_pct is not None:
                     return _figure(row.mgmt_fee_pct, Basis.YAHOO, row.date_to)
             return None
-        asof = self._catalog_date(entry.kind)
+        asof = fund_catalog.entry_date(entry)
         if entry.kind == fund_catalog.MUTUAL_FUND:
             if entry.management_fee is not None and entry.trustee_fee is not None:
                 # Dated by the fund's own rates where the list gives them, not by the download.

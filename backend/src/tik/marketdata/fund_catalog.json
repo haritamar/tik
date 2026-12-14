@@ -364,6 +364,22 @@
    "share_band": "0",
    "underlying_asset": "Tel Bond-Composite"
   },
+  "1144054": {
+   "classification": "Foreign Shares - FX-Hedged Geographical Stocks",
+   "distribution_commission": "exempt",
+   "features": [
+    "Unlimited, foreign securities",
+    "Tracking fund, by investment policy"
+   ],
+   "fx_band": "A",
+   "isin": "IL0011440547",
+   "kind": "etf",
+   "last_listed": "2026-11-27",
+   "management_fee": "0.800",
+   "sales_load": "0.000",
+   "share_band": "4",
+   "underlying_asset": "Cac 40 - NTR"
+  },
   "1144104": {
    "classification": "Foreign Shares - FX Geographical Stocks",
    "distribution_commission": "exempt",
@@ -1331,6 +1347,23 @@
    "sales_load": "0.000",
    "share_band": "0",
    "underlying_asset": "Tel Bond Yields CPI Linked"
+  },
+  "1145283": {
+   "classification": "Foreign Shares - FX Geographical Stocks",
+   "distribution_commission": "exempt",
+   "features": [
+    "Unlimited, foreign securities",
+    "Tracking fund, by investment policy",
+    "International investments fund – main currency  Pound Sterling"
+   ],
+   "fx_band": "D",
+   "isin": "IL0011452831",
+   "kind": "etf",
+   "last_listed": "2026-11-27",
+   "management_fee": "0.650",
+   "sales_load": "0.000",
+   "share_band": "4",
+   "underlying_asset": "Multiple Assets"
   },
   "1145309": {
    "classification": "Foreign Shares - FX-Hedged Geographical Stocks",
@@ -6207,6 +6240,23 @@
    "share_band": "4",
    "underlying_asset": "Multiple Assets"
   },
+  "1171586": {
+   "classification": "Foreign Shares - FX Stocks by Sector Abroad",
+   "distribution_commission": "exempt",
+   "features": [
+    "Unlimited, foreign securities",
+    "Tracking fund, by investment policy",
+    "Kosher Fund"
+   ],
+   "fx_band": "D",
+   "isin": "IL0011715864",
+   "kind": "etf",
+   "last_listed": "2026-11-27",
+   "management_fee": "0.100",
+   "sales_load": "0.000",
+   "share_band": "4",
+   "underlying_asset": "Bluestar China Internet Software INDEX"
+  },
   "1171594": {
    "classification": "Israeli bonds - Corporate and Convertibles",
    "distribution_commission": "exempt",
@@ -9994,6 +10044,25 @@
    "trustee_fee": "0.0400",
    "underlying_asset": "Bloomberg U.S. AGG 1-3 Year Total Return Value Unhedged"
   },
+  "5103726": {
+   "class_main": "Foreign Fund of Funds",
+   "class_major": "Fund of Funds",
+   "distribution_commission": "0.35",
+   "features": [
+    "Unlimited, foreign securities",
+    "International investments fund – main currency - US Dollar",
+    "International investments fund – tax exempt for foreign residents"
+   ],
+   "fx_band": "D",
+   "kind": "mutual_fund",
+   "last_listed": "2026-11-26",
+   "management_fee": "0.750",
+   "manager": "KSM",
+   "rates_as_of": "2026-11-25",
+   "share_band": "2",
+   "trustee_fee": "0.0400",
+   "underlying_asset": "The Bloomberg Global Aggregate Bond Index,MSCI AC WORLD INDEX - NTR,Dollar"
+  },
   "5103759": {
    "class_main": "Geographical stocks",
    "class_major": "Foreign Shares",
@@ -12041,6 +12110,24 @@
    "share_band": "0",
    "trustee_fee": "0.0400",
    "underlying_asset": "Tel Bond-CPI Linked,Tel Bond-Shekel"
+  },
+  "5110150": {
+   "class_main": "Corporate and Convertibles with Equity",
+   "class_major": "Israeli bonds - Corporate and Convertibles",
+   "class_secondary": "Corporate and Convertibles - With Equity No Exclamation Mark",
+   "distribution_commission": "0.35",
+   "features": [
+    "International investments fund – main currency - US Dollar"
+   ],
+   "fx_band": "D",
+   "kind": "mutual_fund",
+   "last_listed": "2026-11-26",
+   "management_fee": "1.320",
+   "manager": "HAREL",
+   "rates_as_of": "2026-11-26",
+   "share_band": "1",
+   "trustee_fee": "0.0400",
+   "underlying_asset": "Other,S&P 500 - NTR,Dollar"
   },
   "5110176": {
    "class_main": "Israeli Bond, General - Max. Exposure over 30% Equity",
@@ -20727,6 +20814,21 @@
    "trustee_fee": "0.0400",
    "underlying_asset": "Tel Bond-Shekel 1-3,Tel Bond-CPI Linked 1-3,Tel Gov - Shekel 0-2"
   },
+  "5124706": {
+   "class_main": "Corporate and Convertibles - No Equity",
+   "class_major": "Israeli bonds - Corporate and Convertibles",
+   "class_secondary": "Corporate and Convertibles - No Equity With Exclamation Mark",
+   "distribution_commission": "0.35",
+   "fx_band": "D",
+   "kind": "mutual_fund",
+   "last_listed": "2026-11-26",
+   "management_fee": "0.720",
+   "manager": "HAREL",
+   "rates_as_of": "2026-11-26",
+   "share_band": "0",
+   "trustee_fee": "0.0400",
+   "underlying_asset": "Other,Dollar"
+  },
   "5124730": {
    "class_main": "FX Geographical Stocks",
    "class_major": "Foreign Shares",
@@ -25430,6 +25532,25 @@
    "trustee_fee": "0.0300",
    "underlying_asset": "Tel Bond-Shekel 3-5"
   },
+  "5130141": {
+   "class_main": "FX-Hedged Geographical Stocks",
+   "class_major": "Foreign Shares",
+   "class_secondary": "Asia and the Pacific - emerging markets",
+   "distribution_commission": "exempt",
+   "features": [
+    "Unlimited, foreign securities",
+    "Tracking fund, by investment policy"
+   ],
+   "fx_band": "A",
+   "kind": "mutual_fund",
+   "last_listed": "2026-11-26",
+   "management_fee": "0.800",
+   "manager": "MEITAV",
+   "rates_as_of": "2026-11-25",
+   "share_band": "4",
+   "trustee_fee": "0.0300",
+   "underlying_asset": "NASDAQ Golden Dragon China"
+  },
   "5130158": {
    "class_main": "index-linked corporate bond",
    "class_major": "Israeli bonds - Corporate and Convertibles",
@@ -28477,6 +28598,25 @@
    "trustee_fee": "0.0400",
    "underlying_asset": "All-Bond Composite,TA-125,MSCI AC WORLD INDEX - RT - NTR,Dollar"
   },
+  "5133038": {
+   "class_main": "FX-Hedged Stocks by Sector Abroad",
+   "class_major": "Foreign Shares",
+   "class_secondary": "Technology",
+   "distribution_commission": "exempt",
+   "features": [
+    "Unlimited, foreign securities",
+    "Tracking fund, by investment policy"
+   ],
+   "fx_band": "D",
+   "kind": "mutual_fund",
+   "last_listed": "2026-11-26",
+   "management_fee": "0.500",
+   "manager": "MIGDAL",
+   "rates_as_of": "2026-11-25",
+   "share_band": "4",
+   "trustee_fee": "0.0300",
+   "underlying_asset": "אינדקס הייטק ישראלי בחו\"ל"
+  },
   "5133061": {
    "class_main": "FX-Hedged Geographical Stocks",
    "class_major": "Foreign Shares",
@@ -29251,6 +29391,25 @@
    "share_band": "2",
    "trustee_fee": "0.0400",
    "underlying_asset": "All-Bond Composite,TA-125"
+  },
+  "5133897": {
+   "class_main": "FX-Hedged Stocks by Sector Abroad",
+   "class_major": "Foreign Shares",
+   "class_secondary": "REIT &  Real Estate",
+   "distribution_commission": "exempt",
+   "features": [
+    "Unlimited, foreign securities",
+    "Tracking fund, by investment policy"
+   ],
+   "fx_band": "A",
+   "kind": "mutual_fund",
+   "last_listed": "2026-11-26",
+   "management_fee": "0.500",
+   "manager": "MIGDAL",
+   "rates_as_of": "2026-11-25",
+   "share_band": "4",
+   "trustee_fee": "0.0300",
+   "underlying_asset": "אינדקס נדל\"ן למגורים ארה\"ב Top10"
   },
   "5133905": {
    "class_main": "corporate bond",
@@ -36640,6 +36799,26 @@
    "trustee_fee": "0.0230",
    "underlying_asset": "MSCI AC WORLD INDEX - NTR,Dollar"
   },
+  "5139613": {
+   "class_main": "FX Geographical Stocks",
+   "class_major": "Foreign Shares",
+   "class_secondary": "America - developed markets",
+   "distribution_commission": "exempt",
+   "features": [
+    "Unlimited, foreign securities",
+    "Tracking fund, by investment policy",
+    "International investments fund – main currency - US Dollar"
+   ],
+   "fx_band": "D",
+   "kind": "mutual_fund",
+   "last_listed": "2026-11-26",
+   "management_fee": "0.750",
+   "manager": "KSM",
+   "rates_as_of": "2026-11-25",
+   "share_band": "4",
+   "trustee_fee": "0.0300",
+   "underlying_asset": "Cboe S&P 500 15% Buffer DEC IC,Dollar"
+  },
   "5139621": {
    "class_main": "Israeli Bond, General - Max. Exposure over 30% Equity",
    "class_major": "Israeli Bonds - General",
@@ -38662,6 +38841,27 @@
    "trustee_fee": "0.0250",
    "underlying_asset": "אינדקס לפדיון 2029 (מתגלגל כל 4 שנים)"
   },
+  "5141007": {
+   "class_main": "FX Geographical Stocks",
+   "class_major": "Foreign Shares",
+   "class_secondary": "America - developed markets",
+   "distribution_commission": "exempt",
+   "features": [
+    "Unlimited, foreign securities",
+    "Tracking fund, by investment policy",
+    "Fund units denominated in dollars",
+    "International investments fund – main currency - US Dollar"
+   ],
+   "fx_band": "D",
+   "kind": "mutual_fund",
+   "last_listed": "2026-11-26",
+   "management_fee": "0.800",
+   "manager": "MIGDAL",
+   "rates_as_of": "2026-11-25",
+   "share_band": "4",
+   "trustee_fee": "0.0300",
+   "underlying_asset": "Bloomberg US Analyst Recommendations Index"
+  },
   "5141031": {
    "class_main": "Stocks, General",
    "class_major": "Israeli Shares",
@@ -39051,6 +39251,24 @@
    "share_band": "1",
    "trustee_fee": "0.0300",
    "underlying_asset": "Tel Gov - CPI Linked,TA-125"
+  },
+  "5141262": {
+   "class_main": "FX Hedged Global Stocks",
+   "class_major": "Foreign Shares",
+   "distribution_commission": "exempt",
+   "features": [
+    "Unlimited, foreign securities",
+    "Tracking fund, by investment policy"
+   ],
+   "fx_band": "A",
+   "kind": "mutual_fund",
+   "last_listed": "2026-11-26",
+   "management_fee": "0.500",
+   "manager": "MIGDAL",
+   "rates_as_of": "2026-11-25",
+   "share_band": "4",
+   "trustee_fee": "0.0300",
+   "underlying_asset": "Indxx Top 10 US-Israel Banks"
   },
   "5141270": {
    "class_main": "Israeli Bonds - General - No Equity",
