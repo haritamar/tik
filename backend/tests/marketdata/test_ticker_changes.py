@@ -244,3 +244,45 @@ def test_merging_two_securities_never_mixes_two_tickers(
     merge_security(session, duplicate, survivor)
     assert stored(session, survivor) == kept
     assert survivor.priced_ticker == ticker
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_merge_keeps_the_closes_of_the_ticker_in_use_after_it(
+    session: Session, recorded: bool
+) -> None:
+    """The duplicate's ticker was set by the user, so it outranks the survivor's found one."""
+    survivor, duplicate = pair(session, "X.L", "Y.L")
+    survivor.found_ticker, duplicate.ticker = "X.L", "Y.L"
+    if not recorded:  # closes from before the ticker was recorded: their defaults stand in
+        survivor.priced_ticker = duplicate.priced_ticker = None
+    merge_security(session, duplicate, survivor)
+    assert survivor.ticker == "Y.L"
+    assert stored(session, survivor) == {OLD_DAYS[1]: D(101)}
+    assert survivor.priced_ticker == ("Y.L" if recorded else None)
+
+
+def test_a_merge_doesnt_mix_in_closes_of_an_unknown_ticker(session: Session) -> None:
+    survivor, duplicate = pair(session, "A.L", "B.L")
+    survivor.priced_ticker = None  # from before it was recorded, and it has no ticker now
+    merge_security(session, duplicate, survivor)
+    assert stored(session, survivor) == {OLD_DAYS[0]: D(100)}
+    assert survivor.priced_ticker is None
+
+
+def test_a_refused_found_ticker_leaves_another_tickers_closes(session: Session) -> None:
+    fund = found(session)
+    fund.name = "NEWX LN"
+    refresh(session, Yahoo(NEWX_L=NEW))
+    before = stored(session, fund)
+    fund.name = "Fund"  # no report names a ticker now: the found one is in use again
+    report = refresh(session, Yahoo(OLD_L=closes("250", OLD_DAYS)))
+    assert codes(report) == ["found_ticker_dropped"] and fund.found_ticker is None
+    assert stored(session, fund) == before
+
+
+def test_no_note_when_there_was_nothing_to_replace(session: Session) -> None:
+    fund = security(tase_number=None, symbol="F", name="NEWX LN", currency="USD",
+                    price_unit=PriceUnit.MAJOR, priced_ticker="OLD.L")  # fmt: skip
+    holding(session, fund, REPORT_DAY, "100").price_unit = PriceUnit.MAJOR
+    assert codes(refresh(session, Yahoo(NEWX_L=NEW))) == ["prices_new"]
+    assert fund.priced_ticker == "NEWX.L"

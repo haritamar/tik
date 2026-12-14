@@ -115,6 +115,14 @@ def unit_changed(session: Session, security: Security, ticker: str) -> bool:
 TICKER_SOURCES = (PriceSource.YFINANCE, PriceSource.FUNDER, PriceSource.OTHER_LISTING)
 
 
+def has_fetched_prices(session: Session, security: Security) -> bool:
+    """Whether any close its ticker brought is stored."""
+    found = select(Price.date).where(
+        Price.security_id == security.id, Price.source.in_(TICKER_SOURCES)
+    )
+    return session.scalar(found.limit(1)) is not None
+
+
 def forget_prices(session: Session, security: Security) -> None:
     """Drop what the security's ticker brought: its fetched closes and Yahoo's splits. Manual prices
     and splits, and a Maya file's prices, stay. Doesn't commit."""
@@ -130,13 +138,16 @@ def forget_prices(session: Session, security: Security) -> None:
     session.flush()
 
 
-def replace_ticker(session: Session, security: Security, change: Callable[[], None]) -> None:
+def replace_ticker(
+    session: Session, security: Security, change: Callable[[], None], *, keep_prices: bool = False
+) -> None:
     """Apply `change` (which changes where the security's ticker comes from) and drop what the
     old symbol brought: fetched prices, Yahoo's splits, and its Yahoo fee and asset mix when the
     fee or fund ticker changes; then reclassify it. When the prices came from the symbol now in
     use (the catalog's, now set by hand), they and the splits stay, since the source may not give
     them again (Yahoo has only a bond's latest day and nothing of a delisted share, Funder about a
-    year), unless its unit changed: they block new ones. Doesn't commit."""
+    year), unless its unit changed: they block new ones. `keep_prices`: they stay
+    whatever the symbol. Doesn't commit."""
     # The symbol the prices came from: a default that changed since the last refresh isn't it.
     ticker_before = security.priced_ticker or default_ticker(session, security)
     fee_before = fee_ticker(session, security)
@@ -144,7 +155,7 @@ def replace_ticker(session: Session, security: Security, change: Callable[[], No
     reset = ticker_before is not None and unit_changed(session, security, ticker_before)
     change()
     session.flush()
-    if reset or default_ticker(session, security) != ticker_before:
+    if not keep_prices and (reset or default_ticker(session, security) != ticker_before):
         forget_prices(session, security)
     if fee_ticker(session, security) != fee_before:
         forget_yahoo_fees(session, security.id)  # another symbol: not this fund's ratio

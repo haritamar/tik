@@ -55,7 +55,7 @@ from tik.db.models import (
 )
 from tik.demo.catalog import INVENTED
 from tik.marketdata import cpi, funder, fx, prices, splits
-from tik.marketdata.edit import forget_prices
+from tik.marketdata.edit import forget_prices, has_fetched_prices
 from tik.marketdata.failure import MISMATCH, reason_of
 from tik.marketdata.found_tickers import (
     Search,
@@ -1201,9 +1201,12 @@ def _refresh_security(
         report.failed = True
         return True
     if moved:
+        had_prices = has_fetched_prices(session, security)
         forget_prices(session, security)
-        report.about(security, Note("ticker_changed", f"its ticker is now {ticker}; replaced the "
-                                    "prices of the earlier one", ticker=in_use))  # fmt: skip
+        if had_prices:
+            name = "Funder" if source is PriceSource.FUNDER else ticker
+            report.about(security, Note("ticker_changed", f"its prices now come from {name}; "
+                                        "replaced the earlier ticker's", ticker=name))  # fmt: skip
     security.priced_ticker = in_use
     if replace_all:
         # The other listing's prices were fitted to the old closes: derived again afterwards.

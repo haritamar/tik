@@ -3,18 +3,20 @@ linked them until now (IBKR's by ISIN, and a TASE number first seen without its 
 
 Everything pointing at the duplicate moves to the survivor: transactions, staged rows, holdings,
 what an import's names were matched to, prices (the survivor's own price wins on a day both have,
-per source; none of the duplicate's when they were fetched with another ticker), fund metadata (the
-survivor's figures win; its empty ones are filled from what was entered by hand on the duplicate, a
-fee with its date and link), Funder exposure days (the survivor's own win), fee rows (per source:
-the survivor's own, else the duplicate's, with the log row saying which ticker a Yahoo fee came
-from), Maya price files, classification (the survivor's wins), tags (each portfolio's links move),
-what reports say that an admin decides (`SecurityClaim`) and refresh jobs' lines (the survivor's
-wins where both have the same kind). The survivor keeps its own fields and fills what it lacks
-(symbol, unless it is the ISIN that stood in for one, ticker, currency, and where the same currency
-came from). Securities are shared by portfolios, so the move covers every portfolio's rows."""
+per source; of closes fetched with two tickers, only those of the one in use after the merge), fund
+metadata (the survivor's figures win; its empty ones are filled from what was entered by hand on the
+duplicate, a fee with its date and link), Funder exposure days (the survivor's own win), fee rows
+(per source: the survivor's own, else the duplicate's, with the log row saying which ticker a Yahoo
+fee came from), Maya price files, classification (the survivor's wins), tags (each portfolio's links
+move), what reports say that an admin decides (`SecurityClaim`) and refresh jobs' lines (the
+survivor's wins where both have the same kind). The survivor keeps its own fields and fills what it
+lacks (symbol, unless it is the ISIN that stood in for one, ticker, currency, and where the same
+currency came from). Securities are shared by portfolios, so the move covers every
+portfolio's rows."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import delete, select, update
@@ -42,7 +44,7 @@ from tik.db.models import (
     StatementChange,
     Transaction,
 )
-from tik.marketdata.edit import TICKER_SOURCES, forget_prices
+from tik.marketdata.edit import forget_prices, has_fetched_prices
 from tik.marketdata.refresh import SEPARATE
 from tik.marketdata.report_tickers import default_ticker
 from tik.marketdata.yahoo_mix import MARK as MIX_MARK
@@ -297,25 +299,61 @@ def held_together(session: Session, old: int, new: int) -> bool:
     return bool(days(old) & days(new))
 
 
-def _merge_priced_ticker(session: Session, duplicate: Security, survivor: Security) -> None:
-    """Closes fetched with two tickers are never mixed (#275): the survivor's stay, and the
-    duplicate's go. A security that has none takes the other's, with the ticker they came from."""
+@dataclass(frozen=True)
+class _Fetched:
+    """A security's fetched closes before a merge: whether it has any, and their ticker, if known
+    (its default stands in for closes from before `priced_ticker` was recorded)."""
 
-    def ticker(security: Security) -> str | None:
-        has_closes = session.scalar(
-            select(Price.date)
-            .where(Price.security_id == security.id, Price.source.in_(TICKER_SOURCES))
-            .limit(1)
-        )
-        if has_closes is None:
-            return None
-        return security.priced_ticker or default_ticker(session, security)
+    any: bool
+    ticker: str | None
 
-    mine, theirs = ticker(survivor), ticker(duplicate)
-    if mine is None:  # the duplicate's closes move, if it has any
-        survivor.priced_ticker = duplicate.priced_ticker
-    elif theirs is not None and theirs != mine:
-        forget_prices(session, duplicate)
+
+def _fetched(session: Session, security: Security) -> _Fetched:
+    ticker = security.priced_ticker or default_ticker(session, security)
+    return _Fetched(has_fetched_prices(session, security), ticker)
+
+
+def _merge_prices(
+    session: Session, duplicate: Security, survivor: Security, theirs: _Fetched, mine: _Fetched
+) -> None:
+    """Prices and splits move, the survivor's own winning. Closes fetched with two tickers are never
+    mixed (#275): those of the ticker in use after the merge stay, else the survivor's. Called once
+    everything that decides that ticker has moved."""
+    old, new = duplicate.id, survivor.id
+    recorded = survivor.priced_ticker or (
+        duplicate.priced_ticker if mine.ticker == theirs.ticker else None
+    )
+    if theirs.any and not mine.any:
+        recorded = duplicate.priced_ticker
+    elif theirs.any and theirs.ticker != mine.ticker:
+        if theirs.ticker is not None and theirs.ticker == default_ticker(session, survivor):
+            recorded = duplicate.priced_ticker
+            forget_prices(session, survivor)
+        else:
+            forget_prices(session, duplicate)
+    survivor.priced_ticker = recorded
+    kept = {
+        (p.date, p.source) for p in session.scalars(select(Price).where(Price.security_id == new))
+    }
+    for price in session.scalars(select(Price).where(Price.security_id == old)).all():
+        if (price.date, price.source) in kept:
+            session.delete(price)
+        else:
+            price.security_id = new
+    # Splits are per security and day: the survivor keeps its own, except that the portfolio's
+    # manual one wins over a fetched one.
+    have = {sp.date: sp for sp in session.scalars(
+        select(SecuritySplit).where(SecuritySplit.security_id == new))}  # fmt: skip
+    for split in session.scalars(select(SecuritySplit).where(SecuritySplit.security_id == old)):
+        own = have.get(split.date)
+        if own is None:
+            split.security_id = new
+        elif own.source is not SplitSource.MANUAL and split.source is SplitSource.MANUAL:
+            own.ratio, own.source = split.ratio, split.source
+            session.delete(split)
+        else:
+            session.delete(split)
+    session.flush()
 
 
 def merge_security(session: Session, duplicate: Security, survivor: Security) -> None:
@@ -329,17 +367,9 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
             "two securities share an ISIN, but an account holds both on the same day: "
             "check the reports"
         )
-    _merge_priced_ticker(session, duplicate, survivor)  # first: its trades may name its ticker
+    theirs, mine = _fetched(session, duplicate), _fetched(session, survivor)
     for model in (Transaction, StagedTransaction, HoldingsSnapshot, ImportSecurity):
         session.execute(update(model).where(model.security_id == old).values(security_id=new))
-    kept = {
-        (p.date, p.source) for p in session.scalars(select(Price).where(Price.security_id == new))
-    }
-    for price in session.scalars(select(Price).where(Price.security_id == old)).all():
-        if (price.date, price.source) in kept:
-            session.delete(price)
-        else:
-            price.security_id = new
     # The answers about changes between old statements; one given for both keeps the survivor's.
     answered = {
         (c.account_id, c.start, c.end)
@@ -352,19 +382,6 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
             session.delete(change)
         else:
             change.security_id = new
-    # Splits are per security and day: the survivor keeps its own, except that the portfolio's
-    # manual one wins over a fetched one.
-    have = {sp.date: sp for sp in session.scalars(
-        select(SecuritySplit).where(SecuritySplit.security_id == new))}  # fmt: skip
-    for split in session.scalars(select(SecuritySplit).where(SecuritySplit.security_id == old)):
-        mine = have.get(split.date)
-        if mine is None:
-            split.security_id = new
-        elif mine.source is not SplitSource.MANUAL and split.source is SplitSource.MANUAL:
-            mine.ratio, mine.source = split.ratio, split.source
-            session.delete(split)
-        else:
-            session.delete(split)
     session.flush()
     _merge_fund_metadata(session, old, new)
     session.execute(update(PriceFile).where(PriceFile.security_id == old).values(security_id=new))
@@ -413,5 +430,6 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
         and duplicate.currency_source is not None
     ):  # the same currency, better known: stated by a report, or picked where it was assumed
         survivor.currency_source = duplicate.currency_source
+    _merge_prices(session, duplicate, survivor, theirs, mine)
     session.delete(duplicate)
     session.flush()
