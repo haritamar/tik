@@ -492,3 +492,21 @@ def test_a_mutual_funds_list_fee_is_dated_by_its_own_rates(
     catalog["100"] = entry("100", management_fee=D("0.9"), trustee_fee=D("0.05"),
                            rates_as_of=date(2026, 6, 30))  # fmt: skip
     assert fee(session, a) == (D("0.95"), Basis.TASE_LIST, False, date(2026, 6, 30))
+
+
+def test_a_fund_that_left_the_lists_is_dated_by_its_last_one(
+    session: Session, catalog: dict[str, FundEntry]
+) -> None:
+    last = date(2026, 9, 1)
+    sid = sec(session, "100", SecurityKind.ETF)
+    catalog["100"] = entry("100", "etf", share_band="3", fx_band="A", management_fee=D("0.7"),
+                           last_listed=last)  # fmt: skip
+    facts = FundFacts(session)
+    for figure in (facts.equity(sid, DAY), facts.fx(sid, DAY), facts.fee(sid, DAY)):
+        assert figure is not None and figure.as_of == last
+    # A mutual fund's fee keeps the date of the fund's own rates.
+    mutual = sec(session, "200")
+    catalog["200"] = entry("200", management_fee=D("0.5"), trustee_fee=D("0.1"),
+                           rates_as_of=date(2026, 8, 30), last_listed=last)  # fmt: skip
+    fee = FundFacts(session).fee(mutual, DAY)
+    assert fee is not None and fee.as_of == date(2026, 8, 30)

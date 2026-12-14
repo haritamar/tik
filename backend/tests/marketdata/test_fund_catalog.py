@@ -147,6 +147,81 @@ def test_lookup_round_trip(monkeypatch: pytest.MonkeyPatch, body: dict) -> None:
         fc._body.cache_clear()
 
 
+DATES = {"mutual_fund": "2026-11-01", "etf": "2026-11-02", "foreign_etf": "2026-11-03"}
+
+
+def _use(monkeypatch: pytest.MonkeyPatch, body: dict) -> None:
+    monkeypatch.setattr(fc, "_body", lambda: json.loads(fc.render(body)))
+    fc._foreign_by_isin.cache_clear()
+
+
+def test_a_fund_that_left_the_lists_keeps_its_entry_and_its_date(
+    monkeypatch: pytest.MonkeyPatch, body: dict
+) -> None:
+    earlier = {
+        "as_of": DATES,
+        "funds": {
+            "9000099": {
+                "kind": "mutual_fund",
+                "management_fee": "0.5",
+                "rates_as_of": "2026-10-30",
+            },
+            "9100099": {"kind": "etf", "management_fee": "0.7", "name_he": "סל שנסגר"},
+            # Left before the earlier catalog was built: it keeps the date it already had.
+            "9200099": {"kind": "foreign_etf", "last_listed": "2026-09-01"},
+            # Still listed, with other facts now; one of them had left and came back.
+            "9100001": {"kind": "etf", "management_fee": "9.9"},
+            "9000001": {"kind": "mutual_fund", "last_listed": "2026-09-01"},
+        },
+    }
+    kept = fc.keep_earlier(body, earlier)
+    assert kept["as_of"] == body["as_of"]
+    assert {n: e for n, e in kept["funds"].items() if n in body["funds"]} == body["funds"]
+    assert {n: e for n, e in kept["funds"].items() if n not in body["funds"]} == {
+        "9000099": {**earlier["funds"]["9000099"], "last_listed": "2026-11-01"},
+        "9100099": {**earlier["funds"]["9100099"], "last_listed": "2026-11-02"},
+        "9200099": earlier["funds"]["9200099"],
+    }
+    assert fc.keep_earlier(body, kept) == kept  # the same files again change nothing
+
+    _use(monkeypatch, kept)
+    left, listed = fc.lookup("9100099"), fc.lookup("9100001")
+    assert left and listed and left.management_fee == Decimal("0.7")
+    assert left.last_listed == fc.entry_date(left) == date(2026, 11, 2)
+    assert listed.last_listed is None and fc.entry_date(listed) == date(2026, 11, 27)
+
+
+def test_keeping_earlier_entries_needs_every_list_and_none_older(body: dict) -> None:
+    """Else the funds of a list that wasn't given would all look like they left."""
+    earlier = {"as_of": DATES, "funds": {}}
+    no_etfs = fc.build([p for p in FILES if "tase_etfs" not in p.name])
+    with pytest.raises(fc.FundCatalogError, match="the etf files are missing"):
+        fc.keep_earlier(no_etfs, earlier)
+    newer = {"as_of": {**DATES, "foreign_etf": "2026-11-28"}, "funds": {}}
+    with pytest.raises(fc.FundCatalogError, match="foreign_etf files are older than the catalog"):
+        fc.keep_earlier(body, newer)
+
+
+def test_by_isin_a_listed_fund_wins_over_one_that_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    def foreign(isin: str, left: bool = False) -> dict[str, str]:
+        entry = {"kind": "foreign_etf", "isin": isin}
+        return entry | ({"last_listed": "2026-09-01"} if left else {})
+
+    funds = {
+        "1": foreign("IE00LISTED", left=True), "2": foreign("IE00LISTED"),
+        "3": foreign("IE00LISTED", left=True), "4": foreign("IE00LEFT", left=True),
+        "5": foreign("IE00TWICE"), "6": foreign("IE00TWICE"), "7": foreign("IE00TWICE", left=True),
+    }  # fmt: skip
+    _use(monkeypatch, {"as_of": DATES, "funds": funds})
+    try:
+        found = {i: fc.foreign_etf_by_isin(f"IE00{i}") for i in ("LISTED", "LEFT", "TWICE")}
+        assert {i: e and e.number for i, e in found.items()} == {
+            "LISTED": "2", "LEFT": "4", "TWICE": None,
+        }  # fmt: skip
+    finally:
+        fc._foreign_by_isin.cache_clear()
+
+
 def test_committed_catalog_sanity() -> None:
     body = fc._body()
     assert set(body["as_of"]) == {"mutual_fund", "etf", "foreign_etf"}
@@ -158,6 +233,7 @@ def test_committed_catalog_sanity() -> None:
     assert kinds == {"mutual_fund", "etf", "foreign_etf"}
     for number, e in funds.items():
         assert number.isdigit() and not number.startswith("0")
+        assert e.get("last_listed", "") < body["as_of"][e["kind"]]
         for key in ("management_fee", "trustee_fee", "sales_load"):
             if key in e:
                 assert Decimal(e[key]) >= 0
@@ -336,10 +412,13 @@ def test_bad_hebrew_files(tmp_path: Path) -> None:
 
 def test_committed_names() -> None:
     funds = fc._body()["funds"].values()
-    assert all(e.get("name_he") for e in funds)
+    # Those that left the lists before the catalog had names have none.
+    assert all(e.get("name_he") or "last_listed" in e for e in funds)
     assert all(e["kind"] == "etf" for e in funds if "name_en" in e)
     assert [
-        n for n, e in fc._body()["funds"].items() if e["kind"] == "etf" and "name_en" not in e
+        n
+        for n, e in fc._body()["funds"].items()
+        if e["kind"] == "etf" and "name_en" not in e and "last_listed" not in e
     ] == ["1236744"]  # garbled in the list
 
 

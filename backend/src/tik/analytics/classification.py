@@ -520,7 +520,7 @@ class Classifier:
                 manager = etf_manager(entry.number) or manager
         c = Source.CATALOG if entry is not None else Source.NONE
         if sec.kind is SecurityKind.MONEY_MARKET:  # decided: the whole value, no look-through
-            as_of = fund_catalog.as_of().get(entry.kind) if entry else None
+            as_of = fund_catalog.entry_date(entry) if entry else None
             return Resolved(sec.kind, {AssetClass.MONEY_MARKET: HUNDRED}, region, style, manager,
                             False, c, c, c, c, False, as_of)  # fmt: skip
         split = self.facts.split(sec.id, day)
