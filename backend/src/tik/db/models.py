@@ -277,6 +277,9 @@ class Account(Base):
     report_cadence: Mapped[ReportCadence | None] = mapped_column(
         str_enum(ReportCadence, "report_cadence")
     )
+    # Whether a report tik fetched for it is saved without a click when it only adds rows
+    # (`tik.ingest.fetch.save_if_ready`). Means nothing for a source without an API.
+    auto_save_fetches: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
     # A pension account's linked track (reconcile/track_link.py). `pension_track_answered_at`
     # set means answered: with no track it says "none of these". The basis is the word set of

@@ -3,6 +3,7 @@ import {
   Box,
   NativeSelect,
   Stack,
+  Switch,
   Text,
   TextInput,
   UnstyledButton,
@@ -430,6 +431,27 @@ function AccountRow({ account, canManage }: { account: Account; canManage: boole
           </LinkButton>
         )}
       </Box>
+
+      {account.auto_save_fetches !== null &&
+        (canManage ? (
+          <Switch
+            label={t("settings.autoSave")}
+            aria-label={t("settings.autoSaveLabel", { name })}
+            description={t("settings.autoSaveNote")}
+            checked={account.auto_save_fetches}
+            disabled={busy}
+            onChange={(e) => {
+              save({ auto_save_fetches: e.currentTarget.checked });
+            }}
+          />
+        ) : (
+          <span style={{ fontSize: 14 }}>
+            {t("settings.autoSave")}:{" "}
+            <strong style={{ fontWeight: 600 }}>
+              {t(account.auto_save_fetches ? "settings.autoSaveOn" : "settings.autoSaveOff")}
+            </strong>
+          </span>
+        ))}
 
       {update.isError && (
         <Note tone="loss" role="alert">

@@ -314,13 +314,17 @@ def cmd_manual_template(args: argparse.Namespace) -> int:
 
 def _account_settings(session: Session, account: Account) -> str:
     """Its group and expected report, each marked when it follows the default."""
+    from tik.ingest.fetch import has_api
     from tik.reconcile.cadence import expected_cadence
 
     group = account.group.value + (" (default)" if account.portfolio_group is None else "")
     cadence = expected_cadence(session, account).value
     if account.report_cadence is None:
         cadence += " (detected)"
-    return f"{group}, report {cadence}"
+    if not has_api(account.institution):
+        return f"{group}, report {cadence}"
+    saving = "saved automatically" if account.auto_save_fetches else "confirmed by hand"
+    return f"{group}, report {cadence}, fetched reports {saving}"
 
 
 def cmd_accounts(args: argparse.Namespace) -> int:
@@ -328,6 +332,7 @@ def cmd_accounts(args: argparse.Namespace) -> int:
 
     from tik.access import find_portfolio, local_user
     from tik.db.models import Account
+    from tik.ingest.fetch import has_api
     from tik.reconcile.followups import account_label
 
     db = _writable_database("change accounts")
@@ -340,7 +345,7 @@ def cmd_accounts(args: argparse.Namespace) -> int:
                 print(f"no portfolio named {args.portfolio!r}")
                 return 1
             if args.account is None:
-                if args.name is not None or args.group or args.cadence:
+                if args.name is not None or args.group or args.cadence or args.auto_save:
                     print("name the account to change (its id, from the list)")
                     return 1
                 for a in session.scalars(
@@ -365,6 +370,12 @@ def cmd_accounts(args: argparse.Namespace) -> int:
                 account.report_cadence = (
                     None if args.cadence == "default" else ReportCadence(args.cadence)
                 )
+            if args.auto_save:
+                if not has_api(account.institution):
+                    print("tik doesn't fetch this account's reports: --auto-save is for an account "
+                          "fetched from its broker")  # fmt: skip
+                    return 1
+                account.auto_save_fetches = args.auto_save == "on"
             session.commit()
             settings = _account_settings(session, account)
             print(f"[{account.id}] {account_label(session, account)}: {settings}")
@@ -1052,9 +1063,11 @@ def cmd_job_scheduled_imports(_args: argparse.Namespace) -> int:
 def cmd_job_scheduled_fetches(_args: argparse.Namespace) -> int:
     """The weekly fetches (Cloud Scheduler, hosted): for every user with saved keys and every
     portfolio they manage with an account fetched from the source, one fetch job as the app
-    would start it, run here one after another. It only stages: the user confirms on Data. A
-    fetch that is busy, or any while a rebuild runs, is skipped. Exits non-zero only when tik
-    itself failed (not for keys or a broker's outage: those are on the job rows)."""
+    would start it, run here one after another. A report that only adds rows is saved; any
+    other waits on Data for the user to confirm. A fetch that is busy, or any while a rebuild
+    runs, is skipped. Exits non-zero only when tik itself failed (not for keys or a broker's
+    outage: those are on the job rows)."""
+    from tik.api import import_queue
     from tik.api.errors import ApiError
     from tik.api.routes.fetches import claim_fetch, run_fetch, scheduled_targets
     from tik.db.models import User
@@ -1087,6 +1100,8 @@ def cmd_job_scheduled_fetches(_args: argparse.Namespace) -> int:
         print(f"{len(targets)} scheduled fetch(es) considered")
         return 1 if failed else 0
     finally:
+        for thread in import_queue.running_threads():  # the previews a save left due, if read here
+            thread.join()
         db.close()
 
 
@@ -1584,7 +1599,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_report.set_defaults(func=cmd_report)
 
     p_accounts = sub.add_parser(
-        "accounts", help="list accounts, rename one, or set its group or expected report"
+        "accounts", help="list accounts, rename one, or change its settings"
     )
     p_accounts.add_argument("--portfolio", required=True, help="portfolio name")
     p_accounts.add_argument("account", nargs="?", type=int, help="the account's id (see the list)")
@@ -1593,6 +1608,9 @@ def build_parser() -> argparse.ArgumentParser:
                             help="the total it counts in; 'default' follows its kind")  # fmt: skip
     p_accounts.add_argument("--cadence", choices=[*(c.value for c in ReportCadence), "default"],
                             help="the report expected; 'default' follows its source")  # fmt: skip
+    p_accounts.add_argument("--auto-save", choices=["on", "off"],
+                            help="for an account tik fetches: save a fetched report that only "
+                            "adds rows without asking (on unless set to off)")  # fmt: skip
     p_accounts.set_defaults(func=cmd_accounts)
 
     p_members = sub.add_parser(

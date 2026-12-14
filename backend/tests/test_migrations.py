@@ -1218,3 +1218,30 @@ def test_user_oidc_identity_migration() -> None:
         assert set(subs.scalars()) == {"sub-a", "sub-b", "sub-c"}
     engine.dispose()
     command.upgrade(cfg, "head")
+
+
+@pytest.mark.postgres
+def test_accounts_there_are_save_their_fetches_and_the_previous_release_still_adds_some() -> None:
+    """The switch is on for the accounts there are and for one the previous release adds, which
+    never names the column; going back drops only it (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "8706d5aa7d39")
+    engine = make_engine(settings.db_url)
+    insert = text(
+        "INSERT INTO accounts (portfolio_id, institution, display_name, account_kind, cash_model,"
+        " base_currency) VALUES (:o, 'kraken', :n, 'crypto', 'inside', 'USD')"
+    )
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO portfolios (name, locale) VALUES ('o', 'he')"))
+        portfolio_id = conn.execute(text("SELECT id FROM portfolios")).scalar_one()
+        conn.execute(insert, {"o": portfolio_id, "n": "before"})
+    command.upgrade(cfg, "a9d3f5c8e271")
+    with engine.begin() as conn:
+        conn.execute(insert, {"o": portfolio_id, "n": "previous release"})
+        saves = conn.execute(text("SELECT auto_save_fetches FROM accounts")).scalars().all()
+    assert [bool(s) for s in saves] == [True, True]
+    command.downgrade(cfg, "8706d5aa7d39")
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM accounts")).scalar_one() == 2
+    engine.dispose()

@@ -2114,7 +2114,7 @@
           "imports"
         ],
         "summary": "Start Fetch",
-        "description": "Fetch the source's full report and stage it as an import (poll the job at\n`getJob`; its `import_id` is the staged import).\nOne fetch per source at a time (hosted: per user).",
+        "description": "Fetch the source's full report and stage it as an import (poll the job at `getJob`; its\n`import_id` is the import). When it only adds rows to an account connected before, whose\n`auto_save_fetches` is on, it is saved at once (`saved`); otherwise it waits to be confirmed.\nOne fetch per source at a time (hosted: per user).",
         "operationId": "fetchReport",
         "parameters": [
           {
@@ -7134,6 +7134,18 @@
             "type": "boolean",
             "title": "Fetchable",
             "description": "a report tik fetched is already imported here"
+          },
+          "auto_save_fetches": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Save Fetches",
+            "description": "whether a fetched report that only adds rows is saved without a click; null for an account whose source has no API"
           }
         },
         "type": "object",
@@ -7150,7 +7162,8 @@
           "group_is_default",
           "cadence",
           "cadence_is_default",
-          "fetchable"
+          "fetchable",
+          "auto_save_fetches"
         ],
         "title": "AccountOut"
       },
@@ -7190,6 +7203,18 @@
               }
             ],
             "description": "the report expected; null follows the account's source"
+          },
+          "auto_save_fetches": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Save Fetches",
+            "description": "save fetched reports that only add rows without a click; null returns it to the default (on). Only for an account whose source has an API (422 `not_fetched`)"
           }
         },
         "type": "object",
@@ -11086,7 +11111,13 @@
               }
             ],
             "title": "Import Id",
-            "description": "a fetch's staged import, once it has one"
+            "description": "a fetch's import, once it has one"
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "description": "a fetch's report was saved at once: nothing to confirm",
+            "default": false
           },
           "error_code": {
             "anyOf": [

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from tik.db.enums import ImportStatus, ReportKind
 from tik.db.models import Import, ImportRun
+from tik.ingest.staging import Preview
 
 # Codes of a file not saved, besides the ones a refused commit has (`import_blocked`,
 # `needs_answer`, `would_replace_rows`, `confirm_removals`, `preview_changed`,
@@ -26,6 +27,26 @@ NOT_FOUND = "import_not_found"  # not a file of this portfolio
 NOT_STAGED = "import_not_staged"  # discarded or already saved, or not read yet
 COMMIT_FAILED = "commit_failed"  # something unexpected: it is in the error log
 NOT_ALLOWED = "not_allowed"  # the user who approved no longer manages the portfolio
+
+
+def to_confirm(imp: Import) -> bool:
+    """Whether its dates are tik's suggestion, for the user to confirm (not a blocker)."""
+    summary = imp.summary_json or {}
+    if imp.report_kind is ReportKind.HOLDINGS:
+        return summary.get("as_of_source") == "file"
+    return summary.get("period_source") == "suggested"
+
+
+def not_ready(imp: Import, preview: Preview) -> tuple[str, str] | None:
+    """Why a file can't be approved together with others (an error code and its message), or
+    None: it has nothing left to ask and removes or rewrites nothing already saved."""
+    if preview.blockers:
+        return "import_blocked", "; ".join(preview.blockers)
+    if to_confirm(imp):
+        return "needs_answer", "the dates are to be confirmed first"
+    if preview.replaces_rows:
+        return "would_replace_rows", "saving it would remove or rewrite something already saved"
+    return None
 
 
 def saving_order(imports: Iterable[Import]) -> list[Import]:

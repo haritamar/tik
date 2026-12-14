@@ -98,8 +98,15 @@ def test_accounts(client: TestClient) -> None:
         "account_kind": "crypto", "is_ira": False, "cash_model": "inside", "base_currency": "USD",
         "group": "investments", "group_is_default": True, "cadence": "on_fetch",
         "cadence_is_default": True,
-        "fetchable": False,
+        "fetchable": False, "auto_save_fetches": True,
     }  # fmt: skip
+    coins_url = f"/api/accounts/{coins['id']}"
+    off = client.patch(coins_url, headers=portfolio, json={"auto_save_fetches": False}).json()
+    assert off["auto_save_fetches"] is False
+    renamed = client.patch(coins_url, headers=portfolio, json={"display_name": "Coins"}).json()
+    assert renamed["auto_save_fetches"] is False  # only what was sent changes
+    on = client.patch(coins_url, headers=portfolio, json={"auto_save_fetches": None}).json()
+    assert on["auto_save_fetches"] is True  # the default
     spark = {"institution": "spark", "display_name": "IRA"}
     error(client.post("/api/accounts", headers=portfolio, json=spark), 422, "account_kind_required")
     wrong = {"institution": "kraken", "display_name": "X", "account_kind": "gemel"}
@@ -109,6 +116,15 @@ def test_accounts(client: TestClient) -> None:
     gemel = spark | {"account_kind": "gemel", "external_account_no": " 77 "}
     ira = client.post("/api/accounts", headers=portfolio, json=gemel).json()
     assert ira["group"] == "retirement" and ira["external_account_no"] == "77"
+    assert ira["auto_save_fetches"] is None  # tik doesn't fetch Spark's reports
+    switch = client.patch(
+        f"/api/accounts/{ira['id']}",
+        headers=portfolio,
+        json={"auto_save_fetches": False, "display_name": "No"},
+    )
+    error(switch, 422, "not_fetched")
+    listed = client.get("/api/accounts", headers=portfolio).json()
+    assert "No" not in [a["display_name"] for a in listed]  # nothing of it is kept
     # The number is taken within the portfolio; another portfolio's answers as if it were free.
     study = spark | {"account_kind": "hishtalmut", "external_account_no": "77"}
     resp = client.post("/api/accounts", headers=portfolio, json=study)

@@ -1,11 +1,12 @@
 """Fetching Kraken / Interactive Brokers from the app: a background job that stages the
-report like an upload, never commits, and says what is wrong when it can't. No network: the
-fetch itself is replaced."""
+report like an upload, saves it when it only adds rows to an account connected before, and says
+what is wrong when it can't. No network: the fetch itself is replaced."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -15,17 +16,19 @@ from sqlalchemy import func, select
 
 from tik.api.main import create_app
 from tik.config import get_settings
-from tik.db.enums import Institution, JobKind, JobStatus
-from tik.db.models import Import, Job, Transaction
-from tik.ingest import ibkr_api, kraken_api
+from tik.db.enums import ErrorKind, Institution, JobKind, JobStatus
+from tik.db.models import ErrorLog, Import, Job, Transaction
+from tik.ingest import ibkr_api, kraken_api, runs
 from tik.ingest.fetch import (
     KEY_NAMES,
     FetchError,
     MissingKeysError,
     fetch_report,
     fetchable,
+    save_if_ready,
     was_fetched,
 )
+from tik.ingest.staging import ImportError_, ImportService
 
 from ..synthetic import make_synthetic as ms
 from .test_routes import database, error
@@ -97,10 +100,10 @@ def run(client: TestClient, source: str = "ibkr", **headers: str) -> dict[str, A
 
 
 @pytest.mark.postgres
-def test_a_fetch_stages_the_report_and_commits_nothing(
+def test_with_the_switch_off_a_fetch_stages_the_report_and_commits_nothing(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    prime(client, "kraken")
+    switch(client, prime(client, "kraken"), False)
     with database(client).sessions() as session:
         before = session.scalar(select(func.count()).select_from(Transaction))
     calls = fake_fetch(monkeypatch, (KRAKEN_LATER, KRAKEN_ALL))
@@ -109,6 +112,7 @@ def test_a_fetch_stages_the_report_and_commits_nothing(
     assert (started.json()["kind"], started.json()["status"]) == ("fetch_kraken", "pending")
     job = client.get(f"/api/marketdata/jobs/{started.json()['id']}").json()
     assert (job["status"], job["error"], job["lines"]) == ("succeeded", None, ["fetching..."])
+    assert job["saved"] is False
     assert calls == ["kraken"] and job["import_id"] is not None
     imp = client.get(f"/api/imports/{job['import_id']}").json()
     assert imp["status"] == "staged" and imp["file_name"] == KRAKEN_LATER
@@ -134,6 +138,213 @@ def test_a_fetch_stages_the_report_and_commits_nothing(
     assert later["import_id"] is not None
     preview = client.get(f"/api/imports/{later['import_id']}").json()["preview"]
     assert any(w["code"] == "no_new_rows" for w in preview["warnings"])
+
+
+def switch(client: TestClient, account_id: int, on: bool) -> None:
+    done = client.patch(f"/api/accounts/{account_id}", json={"auto_save_fetches": on})
+    assert done.status_code == 200 and done.json()["auto_save_fetches"] is on
+
+
+def status(client: TestClient, job: dict[str, Any]) -> str:
+    assert job["status"] == "succeeded", job
+    return str(client.get(f"/api/imports/{job['import_id']}").json()["status"])
+
+
+def transactions(client: TestClient) -> int:
+    with database(client).sessions() as session:
+        return session.scalar(select(func.count()).select_from(Transaction)) or 0
+
+
+@pytest.mark.postgres
+def test_a_fetch_that_only_adds_rows_is_saved_at_once(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account = prime(client, "kraken")
+    before = transactions(client)
+    with database(client).sessions() as session:
+        sqlite = session.get_bind().dialect.name == "sqlite"
+    backups = get_settings().data_dir / "backups"
+    taken = len(list(backups.glob("tik-*.db")))
+    fake_fetch(monkeypatch, (KRAKEN_LATER, KRAKEN_ALL))
+    job = run(client, "kraken")
+    assert (job["status"], job["saved"], job["error"]) == ("succeeded", True, None)
+    assert job["lines"][-1].startswith("saved")
+    assert status(client, job) == "committed" and transactions(client) == before + 1
+    assert len(list(backups.glob("tik-*.db"))) == taken + (1 if sqlite else 0)
+    assert client.get("/api/imports/pending").json()["imports"] == []  # nothing waits
+    history = {i["id"]: i["status"] for i in client.get("/api/imports").json()}
+    assert history[job["import_id"]] == "committed"
+
+    # Nothing new in a later period: saved as the no-op import that moves coverage on.
+    fake_fetch(monkeypatch, ("kraken-spot-ledgers-2025-01-01-2025-08-01.csv", KRAKEN_ALL))
+    later = run(client, "kraken")
+    assert later["saved"] and status(client, later) == "committed"
+    assert transactions(client) == before + 1
+    [health] = client.get("/api/health/accounts").json()
+    assert (health["account_id"], health["data_as_of"]) == (account, "2025-08-01")
+    # The very same report again: nothing to save.
+    again = run(client, "kraken")
+    assert (again["import_id"], again["saved"]) == (None, False)
+
+
+def ibkr_until(day: str, extra: int = 0, price: str = "111.5", start: str = "20250601") -> bytes:
+    """The primed IBKR report, fetched again with a period ending on `day` and `extra` dollars
+    deposited since."""
+    deposit = {**ms.IBKR_CASH[0], "currency": "USD", "amount": str(extra),
+               "dateTime": day, "reportDate": day, "settleDate": day,
+               "transactionID": "9000009"}  # fmt: skip
+    usd = {**ms.IBKR_CASH_REPORT[2], "endingCash": f"{291 + extra}.26"}
+    report = ms.ibkr_flex_xml(
+        cash=[*ms.IBKR_CASH, *([deposit] if extra else [])],
+        positions=[{**ms.IBKR_POSITIONS[0], "reportDate": day, "markPrice": price,
+                    "positionValue": str(Decimal(price) * 20)}],
+        cash_report=[*ms.IBKR_CASH_REPORT[:2], usd],
+        period=(start, day),
+    )  # fmt: skip
+    return report.replace(b"20250701;080000", b"20250801;080000")  # when IBKR generated it
+
+
+@pytest.mark.postgres
+def test_a_repeat_ibkr_fetch_is_saved_until_it_rewrites_something(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each fetch is a new file that holds the rows already saved and writes its snapshot again:
+    identical values don't count as rewritten, a changed price or row does."""
+    prime(client, "ibkr")
+    rows = transactions(client)
+
+    def fetched(report: bytes) -> dict[str, Any]:
+        fake_fetch(monkeypatch, (ibkr_api.file_name(report), report))
+        return run(client, "ibkr")
+
+    same = ibkr_until("20250630")
+    assert same != REPORT
+    job = fetched(same)
+    assert job["saved"] and status(client, job) == "committed"
+    assert transactions(client) == rows
+
+    later = fetched(ibkr_until("20250710", extra=100, price="112"))
+    assert later["saved"] and transactions(client) == rows + 1
+
+    # The last day again, with another price: what is saved for it would be replaced.
+    repriced = fetched(ibkr_until("20250710", extra=100, price="113"))
+    assert not repriced["saved"] and status(client, repriced) == "staged"
+    client.delete(f"/api/imports/{repriced['import_id']}")
+
+    # A row of the past revised by the broker: never without the user.
+    revised = ibkr_until("20250711", extra=150)
+    settles = b'reportDate="%s" settleDate'
+    revised = revised.replace(settles % b"20250711", settles % b"20250710")
+    job = fetched(revised)
+    assert not job["saved"] and status(client, job) == "staged"
+    preview = client.get(f"/api/imports/{job['import_id']}").json()["preview"]
+    assert preview["ready"] is False and preview["diff"]["changed"] == 1
+    assert transactions(client) == rows + 1
+
+
+def test_a_first_connection_is_never_saved_by_itself(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_keys(monkeypatch, "ibkr")
+    fake_fetch(monkeypatch, (NAME, REPORT))
+    job = run(client, "ibkr")
+    assert not job["saved"] and status(client, job) == "staged"
+    assert client.get(f"/api/imports/{job['import_id']}").json()["preview"]["ready"] is True
+
+
+def test_an_account_filled_only_from_files_waits_for_the_first_fetch(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The account exists and the fetch only adds to it, but no fetched report was saved into it."""
+    up = client.post("/api/imports", files=[("files", (KRAKEN_FIRST, KRAKEN_LESS))])
+    imp = settle_one(client, up.json()[0])["staged"]
+    assert client.post(f"/api/imports/{imp['id']}/commit", json={}).status_code == 200
+    set_keys(monkeypatch, "kraken")
+    fake_fetch(monkeypatch, (KRAKEN_LATER, KRAKEN_ALL))
+    job = run(client, "kraken")
+    assert not job["saved"] and status(client, job) == "staged"
+    assert client.get(f"/api/imports/{job['import_id']}").json()["account_id"] == imp["account_id"]
+
+
+def test_an_upload_waiting_with_the_same_bytes_is_not_saved(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prime(client, "kraken")
+    up = client.post("/api/imports", files=[("files", (KRAKEN_LATER, KRAKEN_ALL))])
+    waiting = settle_one(client, up.json()[0])["staged"]
+    assert waiting["preview"]["ready"] is True
+    fake_fetch(monkeypatch, (KRAKEN_LATER, KRAKEN_ALL))
+    job = run(client, "kraken")
+    assert job["import_id"] == waiting["id"] and not job["saved"]
+    assert status(client, job) == "staged"
+
+
+def test_a_fetched_copy_left_waiting_is_saved_by_a_later_fetch(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account = prime(client, "kraken")
+    switch(client, account, False)
+    fake_fetch(monkeypatch, (KRAKEN_LATER, KRAKEN_ALL))
+    first = run(client, "kraken")
+    assert not first["saved"]
+    switch(client, account, True)
+    second = run(client, "kraken")
+    assert second["import_id"] == first["import_id"] and second["saved"]
+    assert status(client, second) == "committed"
+
+
+def test_a_save_that_cannot_happen_leaves_the_file_waiting(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fetch still succeeds. Something unexpected is in the error log; a refusal isn't."""
+    prime(client, "kraken")
+    before = transactions(client)
+    fake_fetch(monkeypatch, (KRAKEN_LATER, KRAKEN_ALL))
+
+    def refused(*_: object, **__: object) -> None:
+        raise ImportError_("it changed")
+
+    def broken(*_: object, **__: object) -> None:
+        raise RuntimeError("secret detail")
+
+    for failing, logged in ((refused, 0), (broken, 1)):
+        with monkeypatch.context() as m:
+            m.setattr(ImportService, "commit", failing)
+            job = run(client, "kraken")
+        assert not job["saved"] and status(client, job) == "staged"
+        with database(client).sessions() as session:
+            errors = session.scalars(select(ErrorLog)).all()
+            assert [e.kind for e in errors] == [ErrorKind.IMPORT_COMMIT] * logged
+            assert "secret" not in str([(e.code, e.context, e.trace) for e in errors])
+    assert transactions(client) == before
+
+
+def test_whoever_no_longer_manages_the_portfolio_saves_nothing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prime(client, "kraken")
+    fake_fetch(monkeypatch, (KRAKEN_LATER, KRAKEN_ALL))
+    monkeypatch.setattr("tik.api.routes.fetches.still_manages", lambda *_: False)
+    job = run(client, "kraken")
+    assert not job["saved"] and status(client, job) == "staged"
+
+
+def test_a_fetched_file_in_a_run_is_the_workers(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Approved a moment before the fetch found it waiting: the run saves it, not the fetch."""
+    account = prime(client, "kraken")
+    switch(client, account, False)
+    fake_fetch(monkeypatch, (KRAKEN_LATER, KRAKEN_ALL))
+    waiting = run(client, "kraken")["import_id"]
+    switch(client, account, True)
+    with database(client).sessions() as session:
+        portfolio_id = session.get_one(Import, waiting).portfolio_id
+        runs.start_run(session, portfolio_id, None, [(waiting, "seen")])
+        session.commit()
+        service = ImportService(session, get_settings(), portfolio_id)
+        assert save_if_ready(service, waiting) is None
+        session.rollback()
 
 
 def test_a_fetch_needs_an_account_tik_fetched_before(

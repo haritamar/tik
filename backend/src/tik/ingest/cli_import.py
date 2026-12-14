@@ -36,6 +36,8 @@ from tik.ingest.assign import (
     drop_created_account,
     needs_kind,
 )
+from tik.ingest.fetch import auto_saves, save_if_ready
+from tik.ingest.runs import not_ready
 from tik.ingest.staging import (
     AlreadyImportedError,
     ImportError_,
@@ -148,23 +150,16 @@ def _one(service: ImportService, file: ReportFile, options: Options, ask: Ask, o
         if preview.blockers:
             raise Stop("; ".join(preview.blockers))
         _show(preview, out)
-        if options.assume_yes and preview.diff is not None and preview.diff.warning:
-            raise Stop("too many existing rows would be removed; review without --yes")
-        if not (options.assume_yes or _yes(ask("Commit? [y/N] "))):
-            raise Stop("not approved")
-        # Persist the staged import first, so the pre-commit backup never waits on a large
-        # pending write.
-        service.session.commit()
-        try:
-            committed = service.commit(imp.id)
-        except Exception:
-            service.session.rollback()  # nothing of the commit is written
-            try:
-                _discard(service, imp)
-                service.session.commit()
-            except Exception:  # pragma: no cover - don't let cleanup hide the real error
+        committed = None
+        if auto_saves(service.session, imp) and not_ready(imp, preview) is None:
+            service.session.commit()
+            committed = _saving(service, imp, lambda: save_if_ready(service, imp.id))
+            if committed is None:  # pragma: no cover - the app changed something just now
                 service.session.rollback()
-            raise
+            else:
+                out("only adds to what was there: saved automatically")
+        if committed is None:
+            committed = _approved(service, imp, preview, options, ask)
         out("committed")
         if committed.redated:
             out(
@@ -174,6 +169,34 @@ def _one(service: ImportService, file: ReportFile, options: Options, ask: Ask, o
         return True
     except Stop:
         _discard(service, imp)
+        raise
+
+
+def _approved(
+    service: ImportService, imp: Import, preview: Preview, options: Options, ask: Ask
+) -> Preview:
+    """Ask, then save."""
+    if options.assume_yes and preview.diff is not None and preview.diff.warning:
+        raise Stop("too many existing rows would be removed; review without --yes")
+    if not (options.assume_yes or _yes(ask("Commit? [y/N] "))):
+        raise Stop("not approved")
+    # Persist the staged import first, so the pre-commit backup never waits on a large
+    # pending write.
+    service.session.commit()
+    return _saving(service, imp, lambda: service.commit(imp.id))
+
+
+def _saving[T](service: ImportService, imp: Import, save: Callable[[], T]) -> T:
+    """Run the save; one that fails is rolled back and its file discarded."""
+    try:
+        return save()
+    except Exception:
+        service.session.rollback()  # nothing of the commit is written
+        try:
+            _discard(service, imp)
+            service.session.commit()
+        except Exception:  # pragma: no cover - don't let cleanup hide the real error
+            service.session.rollback()
         raise
 
 

@@ -434,3 +434,50 @@ def test_an_account_is_fetchable_only_by_the_user_whose_keys_fetched_it(
     client.delete("/api/me/keys/kraken")
     assert client.post("/api/imports/fetch/kraken").json()["code"] == "not_fetchable"
     assert seen == [KRAKEN]  # B's keys never reached the broker
+
+
+def test_the_weekly_job_saves_a_ready_report_of_a_connected_account(
+    client: TestClient, me: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hosted: the first fetch waits for the user; the weekly one that only adds rows is saved,
+    and one by another manager's keys never is."""
+    from tik.api.routes import fetches
+    from tik.db.models import Account, Import
+    from tik.ingest.fetch import auto_saves
+
+    fake_fetch(monkeypatch)
+    client.put("/api/me/keys/kraken", json=KRAKEN)
+    first = job_of(client, client.post("/api/imports/fetch/kraken"))
+    assert first["saved"] is False
+    client.post(f"/api/imports/{first['import_id']}/commit", json={})
+
+    later = NAME.replace("2025-06-30", "2025-07-31")
+    assert later != NAME
+    monkeypatch.setattr(
+        "tik.api.routes.fetches.fetch_report",
+        lambda source, say=print, keys=None: (later, ms.kraken_csv().encode()),
+    )
+    db = database(client)
+
+    def weekly() -> tuple[Import, bool]:
+        with db.sessions() as session:
+            [(user, portfolio_id, source)] = fetches.scheduled_targets(session)
+            job_id = fetches.claim_fetch(session, source, user, portfolio_id)[0].id
+        fetches.run_fetch(db, get_settings(), job_id, source)
+        with db.sessions() as session:
+            job = client.get(f"/api/marketdata/jobs/{job_id}").json()
+            return session.get_one(Import, job["import_id"]), job["saved"]
+
+    with db.sessions() as session:
+        session.scalars(select(Account)).one().auto_save_fetches = False
+        session.commit()
+    imp, saved = weekly()
+    assert (imp.status.value, saved) == ("staged", False)
+    with db.sessions() as session:
+        session.scalars(select(Account)).one().auto_save_fetches = True
+        session.commit()
+        waiting = session.get_one(Import, imp.id)
+        assert auto_saves(session, waiting, me.id)
+        assert not auto_saves(session, waiting, me.id + 1) and not auto_saves(session, waiting)
+    imp, saved = weekly()
+    assert (imp.status.value, saved) == ("committed", True)

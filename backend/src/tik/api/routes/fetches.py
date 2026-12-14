@@ -1,6 +1,7 @@
-"""Fetch an account's history through its broker's API from the app: the job `tik fetch` runs,
-but it stops after staging. The report appears among the portfolio's staged imports with its usual
-preview, and the user confirms it there; nothing is committed here."""
+"""Fetch an account's history through its broker's API from the app: the job `tik fetch` runs. The
+report is staged like an upload, then saved at once when it only adds rows to an account connected
+before (`tik.ingest.fetch.save_if_ready`). Any other waits among the portfolio's staged imports
+with its usual preview, and the user confirms it there."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik import user_keys
+from tik.access import lock_portfolio, still_manages
 from tik.api.deps import (
     PortfolioDep,
     SessionDep,
@@ -25,6 +27,7 @@ from tik.api.deps import (
 )
 from tik.api.errors import ApiError
 from tik.api.guard import NoRebuild
+from tik.api.import_queue import kick_if_work
 from tik.api.launch import launch
 from tik.api.previews import auto_steps, build_preview, store_preview_on
 from tik.api.routes.marketdata import _running, claim_job, job_out
@@ -33,7 +36,7 @@ from tik.api.schemas import FetchSourceOut, JobOut
 from tik.api.warming import warm
 from tik.config import Settings
 from tik.db.enums import ErrorKind, ImportStatus, Institution, JobKind, JobStatus, Role
-from tik.db.models import Account, Import, Job, Membership, User
+from tik.db.models import Account, Import, Job, Membership, Portfolio, User
 from tik.db.session import Database
 from tik.errorlog import classify_import_failure, record_error
 from tik.importers.base import ParseError, ReportFile
@@ -48,6 +51,7 @@ from tik.ingest.fetch import (
     fetch_report,
     fetchable,
     may_fetch_hosted,
+    save_if_ready,
     was_fetched,
 )
 from tik.ingest.raw_store import unreadable_store
@@ -98,8 +102,53 @@ def _stage(
         return imp.id
 
 
+def _save(
+    db: Database,
+    settings: Settings,
+    portfolio_id: int,
+    import_id: int,
+    user_id: int | None,
+    keys_of: int | None,
+) -> bool:
+    """Save the staged report if it is ready (`save_if_ready`), for the user who started the fetch
+    while they still manage the portfolio, and with no admin's rights: nobody has seen it.
+    `keys_of`: hosted, whose keys fetched it. Whether it was saved; whatever stops it leaves the
+    file staged and the fetch a success."""
+    with db.sessions() as session:
+        try:
+            portfolio = session.get_one(Portfolio, portfolio_id)
+            lock_portfolio(session, portfolio)
+            session.expire_all()
+            user = session.get(User, user_id) if user_id is not None else None
+            if user is None or not still_manages(session, user, portfolio):
+                session.rollback()
+                return False
+            service = ImportService(session, settings, portfolio_id)
+            saved = save_if_ready(service, import_id, keys_of) is not None
+            if saved:
+                session.commit()
+            else:
+                session.rollback()
+            return saved
+        except ImportError_:  # it no longer fits, or changes more than it did: the user's to see
+            session.rollback()
+            return False
+        except Exception as e:
+            session.rollback()
+            log.error("couldn't save a fetched report (%s)", type(e).__name__)  # may carry data
+            imp = session.get(Import, import_id)
+            record_error(
+                session, kind=ErrorKind.IMPORT_COMMIT, stage="commit", exc=e,
+                user_id=user_id, portfolio_id=portfolio_id,
+                institution=imp.institution.value if imp and imp.institution else None,
+                report_kind=imp.report_kind.value if imp and imp.report_kind else None,
+            )  # fmt: skip
+            return False
+
+
 def run_fetch(db: Database, settings: Settings, job_id: int, source: str) -> None:
-    """The job itself, after the response: its outcome (and the staged import) on the row."""
+    """The job itself, after the response: its outcome (and the import) on the row."""
+    saved = False
     try:
         with db.sessions() as session:
             job = session.get_one(Job, job_id)
@@ -124,13 +173,16 @@ def run_fetch(db: Database, settings: Settings, job_id: int, source: str) -> Non
                         raise MissingKeysError(source, "add your keys in Settings", hosted=True)
                 name, data = fetch_report(source, lines.append, keys=keys)
                 fetched = ReportFile(name, data)
+                keys_of = user_id if result.get("stored_keys") else None
                 import_id = _stage(
-                    db, settings, result["portfolio_id"], name, data, source,
-                    user_id if result.get("stored_keys") else None,
-                )  # fmt: skip
+                    db, settings, result["portfolio_id"], name, data, source, keys_of
+                )
+                result["import_id"] = import_id
                 if import_id is None:
                     lines.append("nothing new: this report is already imported")
-                result["import_id"] = import_id
+                elif _save(db, settings, result["portfolio_id"], import_id, user_id, keys_of):
+                    saved = result["saved"] = True
+                    lines.append("saved: it only adds to what was there")
             except user_keys.KeysError as e:  # the saved keys can't be read (never a key)
                 error, result["code"] = str(e), "keys_unreadable"
             except MissingKeysError as e:
@@ -167,6 +219,8 @@ def run_fetch(db: Database, settings: Settings, job_id: int, source: str) -> Non
         log.exception("couldn't record the fetch job's outcome")
     finally:
         _running.discard(job_id)
+    if saved:  # it changed what the other staged files would do
+        kick_if_work(None, db, settings)
     warm(db, settings=settings)  # the job row is final
 
 
@@ -303,8 +357,9 @@ def start_fetch(
     tasks: BackgroundTasks,
     response: Response,
 ) -> JobOut:
-    """Fetch the source's full report and stage it as an import (poll the job at
-    `getJob`; its `import_id` is the staged import).
+    """Fetch the source's full report and stage it as an import (poll the job at `getJob`; its
+    `import_id` is the import). When it only adds rows to an account connected before, whose
+    `auto_save_fetches` is on, it is saved at once (`saved`); otherwise it waits to be confirmed.
     One fetch per source at a time (hosted: per user)."""
     current, created = claim_fetch(session, source, user, portfolio.id)
     if created:

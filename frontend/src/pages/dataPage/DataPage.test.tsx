@@ -2756,6 +2756,7 @@ describe("the Data page", () => {
       import_id: null,
       error_code: null,
       error_names: [],
+      saved: false,
       ...over,
     });
     let scrolled = vi.fn();
@@ -3108,6 +3109,19 @@ describe("the Data page", () => {
       expect(await screen.findByText(s.fetch.done)).toBeInTheDocument();
       expect(scrolled).toHaveBeenCalled();
       expect(writes("POST")[0]?.path).toBe("/api/imports/fetch/kraken");
+    });
+
+    it("says when a fetched report was saved at once, with nothing to confirm", async () => {
+      fetchState("kraken");
+      state.writes["POST /api/imports/fetch/kraken"] = () => [
+        200,
+        job({ id: 4, kind: "fetch_kraken", import_id: 5, saved: true }),
+      ];
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "Fetch Coins now" }));
+      expect(await screen.findByText(s.fetch.saved)).toBeInTheDocument();
+      expect(screen.queryByText(s.fetch.done)).toBeNull();
+      expect(scrolled).not.toHaveBeenCalled();
     });
 
     it("says when a fetch finds nothing new", async () => {

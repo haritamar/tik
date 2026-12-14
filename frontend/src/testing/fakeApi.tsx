@@ -122,6 +122,7 @@ export const ACCOUNTS: S["AccountOut"][] = [
     cadence: "monthly",
     cadence_is_default: true,
     fetchable: false,
+    auto_save_fetches: null,
   },
   {
     id: 2,
@@ -137,6 +138,7 @@ export const ACCOUNTS: S["AccountOut"][] = [
     cadence: "quarterly",
     cadence_is_default: true,
     fetchable: false,
+    auto_save_fetches: null,
   },
 ];
 

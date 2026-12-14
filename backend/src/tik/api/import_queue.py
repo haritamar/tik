@@ -38,7 +38,6 @@ from tik.api.previews import (
     auto_steps,
     build_preview,
     failure_error,
-    not_ready,
     previewed,
     store_preview_on,
     unchecked_preview,
@@ -60,6 +59,7 @@ from tik.file_codes import FileCode
 from tik.importers.base import ReportFile
 from tik.ingest import queue, runs
 from tik.ingest.raw_store import raw_store
+from tik.ingest.runs import not_ready
 from tik.ingest.staging import (
     ImportError_,
     ImportService,

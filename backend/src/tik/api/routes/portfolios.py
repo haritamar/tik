@@ -38,7 +38,7 @@ from tik.api.schemas import (
 )
 from tik.db.enums import Role
 from tik.db.models import Account, Portfolio, User
-from tik.ingest.fetch import fetchable, may_fetch_hosted
+from tik.ingest.fetch import fetchable, has_api, may_fetch_hosted
 from tik.ingest.queue import mark_previews_due
 from tik.ingest.staging import ACCOUNT_DEFAULTS
 from tik.reconcile.cadence import expected_cadence
@@ -102,6 +102,7 @@ def _account_out(
         cadence=expected_cadence(session, account),
         cadence_is_default=account.report_cadence is None,
         fetchable=can_fetch,
+        auto_save_fetches=account.auto_save_fetches if has_api(account.institution) else None,
     )
 
 
@@ -232,6 +233,11 @@ def update_account(
         account.portfolio_group = body.portfolio_group
     if "report_cadence" in body.model_fields_set:
         account.report_cadence = body.report_cadence
+    if "auto_save_fetches" in body.model_fields_set:
+        if not has_api(account.institution):
+            session.rollback()
+            raise ApiError(422, "not_fetched", "this account's reports aren't fetched by tik")
+        account.auto_save_fetches = body.auto_save_fetches is not False
     session.commit()
     kick_if_work(tasks, db, settings)
     return account_out(session, account, user)

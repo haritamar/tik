@@ -765,8 +765,9 @@ export interface paths {
     put?: never;
     /**
      * Start Fetch
-     * @description Fetch the source's full report and stage it as an import (poll the job at
-     *     `getJob`; its `import_id` is the staged import).
+     * @description Fetch the source's full report and stage it as an import (poll the job at `getJob`; its
+     *     `import_id` is the import). When it only adds rows to an account connected before, whose
+     *     `auto_save_fetches` is on, it is saved at once (`saved`); otherwise it waits to be confirmed.
      *     One fetch per source at a time (hosted: per user).
      */
     post: operations["fetchReport"];
@@ -2223,6 +2224,11 @@ export interface components {
        * @description a report tik fetched is already imported here
        */
       fetchable: boolean;
+      /**
+       * Auto Save Fetches
+       * @description whether a fetched report that only adds rows is saved without a click; null for an account whose source has no API
+       */
+      auto_save_fetches: boolean | null;
     };
     /** AccountPatch */
     AccountPatch: {
@@ -2232,6 +2238,11 @@ export interface components {
       portfolio_group?: components["schemas"]["PortfolioGroup"] | null;
       /** @description the report expected; null follows the account's source */
       report_cadence?: components["schemas"]["ReportCadence"] | null;
+      /**
+       * Auto Save Fetches
+       * @description save fetched reports that only add rows without a click; null returns it to the default (on). Only for an account whose source has an API (422 `not_fetched`)
+       */
+      auto_save_fetches?: boolean | null;
     };
     /**
      * AccountQuestionOut
@@ -3924,9 +3935,15 @@ export interface components {
       error: string | null;
       /**
        * Import Id
-       * @description a fetch's staged import, once it has one
+       * @description a fetch's import, once it has one
        */
       import_id: number | null;
+      /**
+       * Saved
+       * @description a fetch's report was saved at once: nothing to confirm
+       * @default false
+       */
+      saved: boolean;
       /**
        * Error Code
        * @description a fetch's failure, as a code ('keys_missing')
