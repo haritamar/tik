@@ -63,11 +63,18 @@ def ticker_origins(
     return found
 
 
+def needs_reset(security: Security, ticker: str | None) -> bool:
+    """Whether `ticker`, the one in use, gives prices in another unit than the stored ones, which
+    came from it: the refresh refuses them until it is reset. Closes another ticker brought (a
+    default that changed since) aren't in its way: the refresh replaces them once its own pass."""
+    return ticker is not None and security.unit_changed and security.priced_ticker in (None, ticker)
+
+
 def set_ticker(session: Session, security: Security, given: str | None) -> str | None:
     """Set (or clear, with None or blank) the ticker; a Google Finance form is converted. Prices
     fetched with the old ticker are dropped, since they belong to another symbol; when the symbol
     in use is still the same one they stay (`replace_ticker`). When the ticker's unit changed
-    (`Security.unit_changed`), giving what is already set (None when nothing is) is the reset: the
+    (`needs_reset`), giving what is already set (None when nothing is) is the reset: the
     prices go. Raises PriceError for a ticker that can't be used. Doesn't commit."""
     given = (given or "").strip()
     ticker = yahoo_ticker(given) if given else None
@@ -76,7 +83,7 @@ def set_ticker(session: Session, security: Security, given: str | None) -> str |
     if ticker is not None:
         security.no_ticker = False  # a ticker answers the question the "no ticker" answer settled
     # The same ticker again changes nothing, but for the reset the refresh asks for.
-    if ticker != security.ticker or security.unit_changed:
+    if ticker != security.ticker or needs_reset(security, default_ticker(session, security)):
         replace_ticker(session, security, lambda: setattr(security, "ticker", ticker))
     return ticker
 
@@ -123,11 +130,10 @@ def replace_ticker(
     ticker_before = security.priced_ticker or default_ticker(session, security)
     fee_before = fee_ticker(session, security)
     mix_before = foreign_etf_ticker(session, security)
+    reset = needs_reset(security, default_ticker(session, security))
     change()
     session.flush()
-    if not keep_prices and (
-        security.unit_changed or default_ticker(session, security) != ticker_before
-    ):
+    if not keep_prices and (reset or default_ticker(session, security) != ticker_before):
         forget_prices(session, security)
     if fee_ticker(session, security) != fee_before:
         forget_yahoo_fees(session, security.id)  # another symbol: not this fund's ratio

@@ -395,8 +395,8 @@ class Security(Base):
     # change by itself, and the closes of two symbols are never mixed (#275). NULL: none were
     # fetched, or not since this column exists.
     priced_ticker: Mapped[str | None] = mapped_column(String(64))
-    # Its ticker now gives prices in another unit than the stored ones, so the refresh refuses them
-    # until the ticker is reset (#274): giving the same ticker again then drops the stored ones.
+    # `priced_ticker` now gives prices in another unit than the stored ones, so the refresh refuses
+    # them until the ticker is reset (#274, `edit.needs_reset`).
     unit_changed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # The user said it has no Yahoo ticker (old#565): Data's ticker question for it is settled.
     # Shared like the ticker; undone from its drawer, and cleared when a ticker is set.

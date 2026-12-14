@@ -698,7 +698,7 @@
         "mismatch": "The prices that came back don't match the prices in your own reports and trades, so they weren't saved.",
         "no_prices": "The source has no prices under the tickers tik uses.",
         "other": "Something went wrong that tik doesn't recognise.",
-        "wrong_quote": "The source quotes it in another currency or unit than tik holds for it, so its prices weren't saved. If only the unit changed, the ticker can be reset in the security's details."
+        "wrong_quote": "The source quotes it in another currency or unit than tik holds for it, so its prices weren't saved. If only the unit changed, resetting the ticker in the security's details fixes it."
       },
       "advice": {
         "retry": "Try again later.",

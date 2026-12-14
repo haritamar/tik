@@ -1154,6 +1154,7 @@ def _refresh_security(
             # log is by ticker, which another security may share.
             security.unit_changed = any(p.unit is not unit for p in stored.values())
             if security.unit_changed:
+                security.priced_ticker = in_use  # whose unit it is
                 raise prices.QuoteMismatch(f"{ticker}'s unit changed to {unit}; "
                                            "reset its ticker")  # fmt: skip
         # The report price is in the security's own currency, so it checks the source even

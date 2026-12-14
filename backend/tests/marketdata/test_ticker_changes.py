@@ -194,6 +194,27 @@ def test_a_rebuilt_catalog_has_a_new_symbol(
     assert stored(session, bond) == {TODAY: D(10010)}
 
 
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_unit_change_is_about_the_ticker_that_brought_the_closes(
+    session: Session, bond: Security, monkeypatch: pytest.MonkeyPatch, recorded: bool
+) -> None:
+    """The new default ticker gave nothing yet: it has no unit to reset, and the closes stay."""
+    if not recorded:
+        bond.priced_ticker = None
+    in_shekels = closes("100", [TODAY], "ILS", splits_known=False)
+    assert refresh(session, Yahoo(BND_TA=in_shekels)).failed
+    assert edit.needs_reset(bond, "BND.TA")
+    catalog_has(monkeypatch, "BND2.TA")
+    assert refresh(session, Yahoo(BND2_TA=TimeoutError("timed out"))).failed
+    assert not edit.needs_reset(bond, "BND2.TA")
+    set_ticker(session, bond, None)
+    set_ticker(session, bond, "BND.TA")  # back to the old one: its closes, still to reset
+    assert list(stored(session, bond)) == OLD_DAYS[1:]
+    assert edit.needs_reset(bond, "BND.TA")
+    set_ticker(session, bond, "BND.TA")
+    assert stored(session, bond) == {} and not bond.unit_changed
+
+
 def test_closes_from_before_their_ticker_was_recorded(session: Session) -> None:
     """Judged by the fetch log: the new symbol was asked for, but only from the old one's last
     day on, so the closes before it aren't its own."""
