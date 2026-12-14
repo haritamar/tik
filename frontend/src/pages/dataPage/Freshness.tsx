@@ -30,6 +30,7 @@ import { actionQuestionId, currencyQuestionId, securityQuestionId } from "./Ques
 import {
   ActionButton,
   errorCode,
+  fetchedKey,
   FetchFailure,
   Note,
   Panel,
@@ -227,18 +228,20 @@ function NextStep({
   return button;
 }
 
-/** "Fetch now" for an account whose source has an API: fetch, stage, then show the preview. */
+/** "Fetch now" for an account whose source has an API: fetch, then show the preview of a report
+ * that waits for approval (one that only adds rows is saved already). */
 function FetchNow({ row }: { row: FreshnessRow }) {
   const { t } = useTranslation();
   const institution = row.account.institution as FetchSource;
   const fetch = useFetchReport(institution, (job: Job) => {
-    if (job.status === "succeeded" && job.import_id !== null) revealImport(job.import_id);
+    if (job.status === "succeeded" && job.import_id !== null && !job.saved)
+      revealImport(job.import_id);
   });
   const job = fetch.job;
   const failed = fetch.finished && job?.status === "failed";
   let message: string | null = null;
   if (fetch.finished && job?.status === "succeeded") {
-    message = job.import_id === null ? t("data.fetch.nothingNew") : t("data.fetch.done");
+    message = t(fetchedKey(job));
   }
   return (
     <Stack gap={6} align="flex-start">

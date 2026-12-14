@@ -5,6 +5,7 @@ scheduled-fetches` claiming a job for each manager's fetchable portfolio. No net
 from __future__ import annotations
 
 import base64
+import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
@@ -14,6 +15,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
 
 from tik import storage, user_keys
+from tik.api import import_queue
 from tik.api.errors import ApiError
 from tik.api.routes import fetches, marketdata
 from tik.cli import main
@@ -253,6 +255,40 @@ def test_scheduled_fetches_exit_code(
     fetchable_in.add((p1, "kraken"))
     run_recorder(monkeypatch, {"code": code})
     assert main(["job", "scheduled-fetches"]) == exit_code
+
+
+def test_scheduled_fetches_wait_for_the_previews_a_save_left_due(
+    db: Database,
+    hosted: None,
+    fetchable_in: set[tuple[int, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On a server that runs tasks in its own process a save starts the import worker here: the
+    command doesn't close the database under it."""
+    with db.sessions() as s:
+        (p1,) = portfolios(s, 1)
+        make_user(s, "a@x", {p1: Role.MANAGE}, ("kraken",))
+        s.commit()
+    fetchable_in.add((p1, "kraken"))
+    closing = threading.Event()
+    done: list[bool] = []
+
+    def fetch(_db: Database, _settings: Any, _job_id: int, _source: str) -> None:
+        closing.clear()  # opening the database closed another
+        worker = threading.Thread(target=lambda: done.append(closing.wait(0.3)))
+        import_queue._threads.append(worker)
+        worker.start()
+
+    monkeypatch.setattr(fetches, "run_fetch", fetch)
+    close = Database.close
+
+    def closed(self: Database) -> None:
+        closing.set()
+        close(self)
+
+    monkeypatch.setattr(Database, "close", closed)
+    main(["job", "scheduled-fetches"])
+    assert done == [False]  # it ended before the database was closed
 
 
 def test_scheduled_fetches_refuse_locally(db: Database, capsys: pytest.CaptureFixture[str]) -> None:

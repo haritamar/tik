@@ -265,6 +265,7 @@ def _job_out(
     return JobOut(id=job.id, kind=job.kind, status=status, created_at=job.created_at,
                   started_at=job.started_at, finished_at=job.finished_at, lines=shown,
                   results=results, error=error, import_id=result.get("import_id"),
+                  saved=bool(result.get("saved")),
                   error_code=code, error_names=result.get("names", []),
                   rebuild=result.get("rebuild"),
                   problems=result.get("problems", []))  # fmt: skip

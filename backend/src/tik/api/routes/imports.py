@@ -44,7 +44,6 @@ from tik.api.previews import (
     create_account,
     file_failed,
     import_out,
-    not_ready,
     previewed,
     run_out,
     store_preview_on,
@@ -82,6 +81,7 @@ from tik.importers.base import ParseError, ReportFile
 from tik.ingest import runs
 from tik.ingest.assign import drop_created_account
 from tik.ingest.raw_store import raw_store, sha256_hex
+from tik.ingest.runs import not_ready
 from tik.ingest.staging import (
     CREATED_ACCOUNT,
     RAW_RESTORED,

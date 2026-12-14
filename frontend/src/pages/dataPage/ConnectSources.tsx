@@ -9,13 +9,14 @@ import {
   usePortfolioScope,
   useStagedImports,
 } from "./dataApi";
-import { ActionButton, errorCode, FetchFailure, Note, revealImport } from "./ui";
+import { ActionButton, errorCode, fetchedKey, FetchFailure, Note, revealImport } from "./ui";
 
 /** "Connect Kraken": the first fetch of a source, started from the app; it stages like an upload. */
 function Connect({ source }: { source: FetchSource }) {
   const { t } = useTranslation();
   const fetch = useFetchReport(source, (job: Job) => {
-    if (job.status === "succeeded" && job.import_id !== null) revealImport(job.import_id);
+    if (job.status === "succeeded" && job.import_id !== null && !job.saved)
+      revealImport(job.import_id);
   });
   const job = fetch.job;
   const name = t(`data.institutions.${source}`);
@@ -27,7 +28,7 @@ function Connect({ source }: { source: FetchSource }) {
       </ActionButton>
       {fetch.finished && job?.status === "succeeded" && (
         <Note tone="gain" role="status">
-          {job.import_id === null ? t("data.fetch.nothingNew") : t("data.fetch.done")}
+          {t(fetchedKey(job))}
         </Note>
       )}
       {fetch.startError !== null && (

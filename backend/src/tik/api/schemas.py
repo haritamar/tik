@@ -330,6 +330,10 @@ class AccountOut(Out):
     )
     cadence_is_default: bool = Field(description="detected from the source, not set")
     fetchable: bool = Field(description="a report tik fetched is already imported here")
+    auto_save_fetches: bool | None = Field(
+        description="whether a fetched report that only adds rows is saved without a click; "
+        "null for an account whose source has no API"
+    )
 
 
 class AccountIn(In):
@@ -350,6 +354,11 @@ class AccountPatch(In):
     )
     report_cadence: ReportCadence | None = Field(
         None, description="the report expected; null follows the account's source"
+    )
+    auto_save_fetches: bool | None = Field(
+        None,
+        description="save fetched reports that only add rows without a click; null returns it to "
+        "the default (on). Only for an account whose source has an API (422 `not_fetched`)",
     )
 
 
@@ -1222,7 +1231,10 @@ class JobOut(BaseModel):
         " securities",
     )
     error: str | None
-    import_id: int | None = Field(description="a fetch's staged import, once it has one")
+    import_id: int | None = Field(description="a fetch's import, once it has one")
+    saved: bool = Field(
+        default=False, description="a fetch's report was saved at once: nothing to confirm"
+    )
     error_code: str | None = Field(description="a fetch's failure, as a code ('keys_missing')")
     error_names: list[str] = Field(description="the environment variables a fetch needs")
     problems: list[RebuildProblemOut] = Field(

@@ -21,7 +21,7 @@ from tik.analytics.report import (
     returns_by_year,
 )
 from tik.cli import main
-from tik.db.enums import AccountKind, FxSource, ReportCadence, TransactionType
+from tik.db.enums import AccountKind, FxSource, Institution, ReportCadence, TransactionType
 from tik.db.models import Account, FundMetadata, FxRate, Portfolio
 from tik.ingest.staging import ImportService
 from tik.marketdata import fund_catalog
@@ -312,6 +312,18 @@ def test_accounts_command(
     assert main(["accounts", "--portfolio", name, str(otsar.id), "--cadence", "default"]) == 0
     assert capsys.readouterr().out.strip().endswith("report monthly (detected)")
     assert main(["accounts", "--portfolio", name, "--cadence", "monthly"]) == 1  # which account?
+    assert main(["accounts", "--portfolio", name, "--auto-save", "off"]) == 1
+    capsys.readouterr()
+    assert main(["accounts", "--portfolio", name, str(otsar.id), "--auto-save", "off"]) == 1
+    assert "doesn't fetch this account's reports" in capsys.readouterr().out
+    otsar.institution = Institution.KRAKEN
+    session.commit()
+    assert main(["accounts", "--portfolio", name, str(otsar.id), "--auto-save", "off"]) == 0
+    assert capsys.readouterr().out.strip().endswith("fetched reports confirmed by hand")
+    assert main(["accounts", "--portfolio", name, str(otsar.id), "--auto-save", "on"]) == 0
+    assert capsys.readouterr().out.strip().endswith("fetched reports saved automatically")
+    otsar.institution = Institution.OTSAR
+    session.commit()
     assert main(["accounts", "--portfolio", name]) == 0
     out = capsys.readouterr().out
     assert "Otsar (otsar" in out and "(default)" in out

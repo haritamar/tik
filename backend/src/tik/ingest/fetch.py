@@ -13,12 +13,13 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.access import role_in
+from tik.access import lock_portfolio, role_in
 from tik.config import REPO_ROOT
 from tik.db.enums import ImportStatus, Institution, Role
-from tik.db.models import Import, User
+from tik.db.models import Account, Import, Portfolio, User
 from tik.ingest.kraken_api import read_env
-from tik.ingest.staging import FETCHED, FETCHED_BY
+from tik.ingest.runs import not_ready
+from tik.ingest.staging import FETCHED, FETCHED_BY, ImportService, Preview
 from tik.user_keys import stored
 
 SOURCES = ("kraken", "ibkr")
@@ -67,6 +68,50 @@ def fetchable(
         and (user_id is None or (summary or {}).get(FETCHED_BY) == user_id)
         for name, summary in rows
     )
+
+
+def has_api(institution: Institution) -> bool:
+    """Whether tik fetches the institution's reports itself, through its API."""
+    return institution.value in SOURCES
+
+
+def auto_saves(session: Session, imp: Import, user_id: int | None = None) -> bool:
+    """Whether a staged file may be saved without a click: a report tik fetched (with this user's
+    keys, hosted), for an account whose switch is on and that such a report was saved into
+    before. So never an upload, nor an account's first connection, which picks the account."""
+    summary = imp.summary_json or {}
+    if imp.institution is None or summary.get(FETCHED) != imp.institution.value:
+        return False
+    if summary.get(FETCHED_BY) != user_id or imp.account_id is None:
+        return False
+    account = session.get(Account, imp.account_id)
+    return (
+        account is not None
+        and account.auto_save_fetches
+        and fetchable(session, account.id, imp.institution, user_id)
+    )
+
+
+def save_if_ready(
+    service: ImportService, import_id: int, user_id: int | None = None
+) -> Preview | None:
+    """Save a fetched report that only adds to what is stored, as an approved one is saved: under
+    the portfolio's lock, previewed live, after a backup. None, with nothing written, when it
+    isn't one to save alone (`auto_saves`) or isn't ready (`not_ready`): it stays staged.
+    The caller has committed the staged file, and commits this or rolls it back."""
+    session = service.session
+    session.flush()
+    lock_portfolio(session, session.get_one(Portfolio, service.portfolio_id))
+    session.expire_all()  # what was read before the lock may have changed since
+    imp = session.get(Import, import_id)
+    if imp is None or imp.status is not ImportStatus.STAGED or imp.commit_run_id is not None:
+        return None  # saved, discarded or approved meanwhile
+    if not auto_saves(session, imp, user_id):
+        return None
+    preview = service.preview(import_id)
+    if not_ready(imp, preview) is not None:
+        return None
+    return service.commit(import_id, seen=preview.token)
 
 
 def configured(source: str, env_file: Path | None = None) -> bool:

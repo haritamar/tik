@@ -171,6 +171,34 @@ def test_fetch_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     assert main(["fetch", "kraken", "--portfolio", "Portfolio", "--yes"]) == 0  # nothing new: no-op
     assert "already imported" in capsys.readouterr().out
 
+    # A new entry: only adds rows to the account connected above, so nothing is asked.
+    def no_question(question: str) -> str:
+        raise AssertionError(f"asked: {question}")
+
+    monkeypatch.setattr("builtins.input", no_question)
+    newest = max(float(e["time"]) for e in ENTRIES.values())
+    reward = {**ENTRIES["L4"], "refid": "R90", "time": newest + 60, "amount": "7.0000",
+              "balance": "7.0000"}  # fmt: skip
+    grown = {**ENTRIES, "L90": reward}
+    monkeypatch.setattr(
+        kraken_api, "signed_post",
+        lambda key, secret: lambda path, data: {"result": {"count": len(grown), "ledger": grown}},
+    )  # fmt: skip
+    assert main(["fetch", "kraken", "--portfolio", "Portfolio"]) == 0
+    assert "saved automatically" in capsys.readouterr().out
+
+    # With the switch off it asks, and a refusal saves nothing.
+    assert main(["accounts", "--portfolio", "Portfolio", "1", "--auto-save", "off"]) == 0
+    grown["L91"] = {**reward, "refid": "R91", "time": newest + 120, "balance": "14.0000"}
+    asked: list[str] = []
+    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or "n")
+    assert main(["fetch", "kraken", "--portfolio", "Portfolio"]) == 1
+    assert asked == ["Commit? [y/N] "]
+    db = open_database(get_settings())
+    with db.sessions() as s:
+        assert s.scalar(select(func.count()).select_from(Transaction)) == 8
+    db.close()
+
     def failing(env: Path) -> tuple[str, str]:
         raise KrakenApiError("set KRAKEN_API_KEY")
 

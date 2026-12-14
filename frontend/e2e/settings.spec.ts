@@ -6,7 +6,8 @@ import { portfolioName } from "./portfolio";
 import { ownUser } from "./user";
 
 // Settings through the real backend, on the import server (it writes): a portfolio with one
-// account, renamed, moved to another group and given another expected report.
+// account, renamed, moved to another group and given another expected report, and one tik fetches,
+// whose reports it stops saving by themselves.
 
 const BASE = origin(PORTS.import);
 
@@ -27,6 +28,11 @@ test("settings: display, an account's edits and the app's own settings", async (
     data: { institution: "excellence", display_name: "Broker" },
   });
   expect(made.ok()).toBe(true);
+  const fetched = await page.request.post("/api/accounts", {
+    headers,
+    data: { institution: "kraken", display_name: "Coins" },
+  });
+  expect(fetched.ok()).toBe(true);
   await page.addInitScript((id) => {
     localStorage.setItem("tik-portfolio", id);
     localStorage.setItem("tik-language", "en");
@@ -59,18 +65,30 @@ test("settings: display, an account's edits and the app's own settings", async (
   // The group and the expected report are both set by hand now.
   await expect(page.getByText(s.cadenceSet)).toHaveCount(2);
 
+  // Only the account tik fetches has the switch, on until someone turns it off.
+  const autoSave = page.getByRole("switch", {
+    name: s.autoSaveLabel.replace("{{name}}", "Coins"),
+  });
+  await expect(autoSave).toBeChecked();
+  await autoSave.click();
+  await expect(autoSave).not.toBeChecked();
+  await expect(autoSave).toBeEnabled(); // the save is done
+
   // Saved on the server.
   const accounts = (await (await page.request.get("/api/accounts", { headers })).json()) as {
     display_name: string;
     group: string;
     cadence: string;
+    auto_save_fetches: boolean | null;
   }[];
   expect(accounts).toEqual([
     expect.objectContaining({
       display_name: "Long-term broker",
       group: "retirement",
       cadence: "quarterly",
+      auto_save_fetches: null,
     }),
+    expect.objectContaining({ display_name: "Coins", auto_save_fetches: false }),
   ]);
 
   await expect(page.getByText(s.cpiConventions.known)).toBeVisible();

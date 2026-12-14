@@ -187,6 +187,7 @@ function rebuildOut(status: string, over: Record<string, unknown> = {}) {
     import_id: null,
     error_code: null,
     error_names: [],
+    saved: false,
     rebuild: null,
     ...over,
   };
@@ -204,6 +205,7 @@ function patched(a: Account, body: Record<string, unknown>): Account {
     out.cadence = (body.report_cadence as Account["cadence"] | null) ?? "monthly";
     out.cadence_is_default = body.report_cadence === null;
   }
+  if ("auto_save_fetches" in body) out.auto_save_fetches = body.auto_save_fetches as boolean;
   return out;
 }
 
@@ -240,7 +242,12 @@ beforeEach(() => {
     portfolios: [{ id: 1, name: "Mine", locale: "en", role: "manage" }],
     accounts: [
       account(1, { display_name: "Bank" }),
-      account(2, { display_name: "Crypto", institution: "kraken", cadence: "on_fetch" }),
+      account(2, {
+        display_name: "Crypto",
+        institution: "kraken",
+        cadence: "on_fetch",
+        auto_save_fetches: true,
+      }),
     ],
     locale: "en",
     fail: new Set(),
@@ -321,6 +328,28 @@ describe("Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rename Savings" }));
     fireEvent.click(screen.getByRole("button", { name: s.cancel }));
     expect(patches).toHaveLength(1);
+  });
+
+  it("switches saving fetched reports automatically, for an account tik fetches only", async () => {
+    renderPage();
+    const toggle = await screen.findByRole("switch", {
+      name: "Save fetched reports for Crypto automatically when they only add rows",
+    });
+    expect(screen.getAllByRole("switch", { name: /Save fetched reports/ })).toHaveLength(1);
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(toggle).not.toBeChecked();
+    });
+    expect(patches).toEqual([{ path: "/api/accounts/2", body: { auto_save_fetches: false } }]);
+  });
+
+  it("shows a viewer whether fetched reports are saved automatically, with no switch", async () => {
+    state.portfolios = [{ id: 1, name: "Mine", locale: "en", role: "view" }];
+    renderPage();
+    const line = await screen.findByText(s.autoSave, { exact: false });
+    expect(line).toHaveTextContent(`${s.autoSave}: ${s.autoSaveOn}`);
+    expect(screen.queryByRole("switch", { name: /Save fetched reports/ })).toBeNull();
   });
 
   it("sets the expected report by hand and back to detected", async () => {

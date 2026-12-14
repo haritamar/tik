@@ -42,6 +42,7 @@ from tik.importers.workbook import WorkbookError
 from tik.ingest.assign import Decision, decide, default_name, needs_kind
 from tik.ingest.fingerprint import RowIdentity
 from tik.ingest.raw_store import UNREADABLE_DAYS, sha256_hex, unreadable_store
+from tik.ingest.runs import not_ready
 from tik.ingest.staging import (
     AlreadyImportedError,
     AlreadyWaitingError,
@@ -142,26 +143,6 @@ def question(service: ImportService, imp: Import, preview: Preview) -> AccountQu
         needs_kind=needs_kind(preview.institution),
         default_name=default_name(preview.institution, None, preview.account_name),
     )
-
-
-def to_confirm(imp: Import) -> bool:
-    """Whether its dates are tik's suggestion, for the user to confirm (not a blocker)."""
-    summary = imp.summary_json or {}
-    if imp.report_kind is ReportKind.HOLDINGS:
-        return summary.get("as_of_source") == "file"
-    return summary.get("period_source") == "suggested"
-
-
-def not_ready(imp: Import, preview: Preview) -> tuple[str, str] | None:
-    """Why a file can't be approved together with others (an error code and its message), or
-    None: it has nothing left to ask and removes or rewrites nothing already saved."""
-    if preview.blockers:
-        return "import_blocked", "; ".join(preview.blockers)
-    if to_confirm(imp):
-        return "needs_answer", "the dates are to be confirmed first"
-    if preview.replaces_rows:
-        return "would_replace_rows", "saving it would remove or rewrite something already saved"
-    return None
 
 
 def previewed(service: ImportService, imp: Import) -> Preview:

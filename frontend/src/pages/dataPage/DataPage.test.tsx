@@ -2756,6 +2756,7 @@ describe("the Data page", () => {
       import_id: null,
       error_code: null,
       error_names: [],
+      saved: false,
       ...over,
     });
     let scrolled = vi.fn();
@@ -3110,6 +3111,19 @@ describe("the Data page", () => {
       expect(writes("POST")[0]?.path).toBe("/api/imports/fetch/kraken");
     });
 
+    it("says when a fetched report was saved at once, with nothing to confirm", async () => {
+      fetchState("kraken");
+      state.writes["POST /api/imports/fetch/kraken"] = () => [
+        200,
+        job({ id: 4, kind: "fetch_kraken", import_id: 5, saved: true }),
+      ];
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "Fetch Coins now" }));
+      expect(await screen.findByText(s.fetch.saved)).toBeInTheDocument();
+      expect(screen.queryByText(s.fetch.done)).toBeNull();
+      expect(scrolled).not.toHaveBeenCalled();
+    });
+
     it("says when a fetch finds nothing new", async () => {
       fetchState("ibkr");
       state.writes["POST /api/imports/fetch/ibkr"] = () => [
@@ -3204,6 +3218,18 @@ describe("the Data page", () => {
         await screen.findByRole("article", { name: "report.xlsx" }, { timeout: 5000 });
         expect(writes("POST")[0]?.path).toBe("/api/imports/fetch/kraken");
         expect(await screen.findByText(s.fetch.done)).toBeInTheDocument();
+      });
+
+      it("says so when the account was connected elsewhere and the report is saved", async () => {
+        state.fetchSources = [KRAKEN];
+        state.writes["POST /api/imports/fetch/kraken"] = () => [
+          200,
+          job({ id: 4, kind: "fetch_kraken", import_id: 5, saved: true }),
+        ];
+        renderPage();
+        fireEvent.click(await screen.findByRole("button", { name: "Connect Kraken" }));
+        expect(await screen.findByText(s.fetch.saved)).toBeInTheDocument();
+        expect(scrolled).not.toHaveBeenCalled();
       });
 
       it("waits while a file of that source is staged for confirmation", async () => {
