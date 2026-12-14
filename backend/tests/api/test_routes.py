@@ -482,7 +482,14 @@ def test_a_ticker_whose_unit_changed_is_reset(
 
     assert client.patch(url, json={"ticker": None}).json()["unit_changed"] is False
     assert fetched() == 1
-    session.get_one(Security, listed["id"]).unit_changed = True
+    security = session.get_one(Security, listed["id"])
+    # Another ticker's closes, from before the default changed: nothing to reset in this one.
+    security.unit_changed, security.priced_ticker = True, "OLD.TA"
+    session.commit()
+    assert client.get("/api/securities").json()[0]["unit_changed"] is False
+    assert client.patch(url, json={"ticker": None}).json()["unit_changed"] is False
+    assert fetched() == 1
+    security.priced_ticker = "FUNDER"
     session.commit()
     assert client.get("/api/securities").json()[0]["unit_changed"] is True
     reset = client.patch(url, json={"ticker": None}).json()
