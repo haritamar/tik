@@ -71,7 +71,7 @@ from tik.importers.manual import VERSION as HISTORY_VERSION
 from tik.importers.mapping import MappingRule, classify_row, matches, unknown_actions
 from tik.importers.phoenix import RESTATED, TRACK_REPORTS
 from tik.importers.workbook import WorkbookError
-from tik.ingest import account_match, claims
+from tik.ingest import account_match, claims, stored_matches
 from tik.ingest.estimates import MATCHED, dated_rows, match_estimated_dates
 from tik.ingest.fingerprint import CASH_KEY, RowIdentity, fingerprints
 from tik.ingest.merge_securities import (
@@ -2301,6 +2301,7 @@ class ImportService:
                 )
         if result.report_kind is ReportKind.HOLDINGS or _has_snapshot(result):
             self._write_snapshot(imp, result)
+        stored_matches.record(self.session, imp, result)
         self.session.execute(delete(StagedTransaction).where(StagedTransaction.import_id == imp.id))
         imp.status = ImportStatus.COMMITTED
         # The balances as committed: a restated opening depends on reports committed since staging.
@@ -3136,6 +3137,17 @@ class ImportService:
             except Exception:  # missing, or no parser reads it any more
                 self._by_isin[imp.id] = None
         return self._by_isin[imp.id]
+
+    def fill_matches(self) -> None:
+        """Work out, for the portfolio's imports that lack it, which security each name in their
+        files was matched to (`stored_matches`), before the first use of it. No row moves. A file
+        that can't be read now is left without."""
+        # As a commit does: two at once would store a name twice.
+        lock_portfolio(self.session, self.session.get_one(Portfolio, self.portfolio_id))
+        for imp in stored_matches.incomplete(self.session, self.portfolio_id):
+            result = self._read_before(imp)
+            if result is not None:
+                stored_matches.fill(self.session, imp, result)
 
     def _decide_staying(self, imp: Import, result: ParseResult) -> None:
         """Settle `_stays`, `_listing_kept` and `_renamed` for the whole import: its commit deletes

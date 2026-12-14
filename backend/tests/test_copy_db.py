@@ -189,6 +189,7 @@ def test_copies_every_table_exactly(
     expected = source_counts(source)
     assert target_counts() == expected
     assert expected["transactions"] > 0 and expected["portfolios"] == 2
+    assert expected["import_securities"] > 0
     assert expected["users"] == 1 and expected["action_mappings"] > 0
 
     # Counts only: no name, amount, rate or date from the data.

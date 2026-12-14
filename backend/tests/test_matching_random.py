@@ -24,12 +24,13 @@ from decimal import Decimal as D
 from typing import Literal, NamedTuple
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from tik.db.enums import ClaimStatus, Institution, PriceUnit, ReportKind, TransactionType
 from tik.db.models import (
     HoldingsSnapshot,
     Import,
+    ImportSecurity,
     Portfolio,
     Security,
     SecurityClaim,
@@ -47,6 +48,8 @@ from tik.ingest import claims
 from tik.ingest.merge_securities import MergeConflictError
 from tik.ingest.rebuild import RebuildFailed, rebuild
 from tik.ingest.staging import AlreadyImportedError, ImportError_, ReplacedError
+from tik.ingest.stored_matches import Name as StoredName
+from tik.ingest.stored_matches import name_of
 
 from .test_claims import BY_ISIN, BY_NUMBER, ISIN, Desk, desk
 
@@ -279,6 +282,9 @@ class State:
         return {on.security for on in self.rows.values() if self.owners[on.import_id] == owner}
 
 
+Matches = set[tuple[int, StoredName, int]]  # an import, a name in its file, and the security
+
+
 class Run:
     """One sequence: what it did, and the rules it broke, each with the first case."""
 
@@ -287,6 +293,7 @@ class Run:
         self.files: list[File] = []
         self.log: list[str] = []
         self.broken: dict[int, str] = {}
+        self.unrecorded = ""  # the first case of stored matches that aren't what the rows say
 
     def break_rule(self, rule: int, how: str) -> None:
         self.broken.setdefault(rule, how)
@@ -325,7 +332,9 @@ class Run:
                 said = self.again(step, before)
             case Fix():
                 said = self.fix(step)
-        self.check_moves(before, self.state())
+        after = self.state()
+        self.check_moves(before, after)
+        self.check_matches()
         new = [f"rule {n}" for n in self.broken if n not in broken]
         self.log.append(f"{step!r},  # {said}" + (f" (breaks {', '.join(new)})" if new else ""))
 
@@ -456,6 +465,7 @@ class Run:
         return f"file of import {file.imports[0]}: was {old}"
 
     def rebuild(self) -> None:
+        self.check_filled()
         for nth in ("first", "second"):
             before = self.state()
             changed = (
@@ -468,6 +478,11 @@ class Run:
                 self.break_rule(2, f"the {nth} rebuild: {e}")
                 return
             after = self.state()
+            if nth == "first":
+                for file in self.files:
+                    file.fixed = False  # read again: what is stored is what it says now
+            self.check_matches()
+            self.check_filled()
             if not changed:
                 if before != after:
                     self.break_rule(1, f"the {nth} rebuild: {_difference(before, after)}")
@@ -488,9 +503,66 @@ class Run:
             if on.security in after.facts:  # (a merge removes it)
                 self.break_rule(4, f"{key}: security {on.security} -> {now.security}")
 
+    def matches(self) -> Matches:
+        rows = self.session.scalars(select(ImportSecurity)).all()
+        found = {(row.import_id, name_of(row), row.security_id) for row in rows}
+        if len({(i, name) for i, name, _ in found}) != len(rows):
+            self.unrecorded = self.unrecorded or "a name is stored twice"
+        return found
+
+    def said(self) -> Matches:
+        """What the saved rows of each file that still reads the same say."""
+        s, found = self.session, set()
+        rows = [
+            *((t.import_id, t.file_row_index, t.security_id)
+              for t in s.scalars(select(Transaction))),
+            # (a file's holdings differ in quantity: `File.read`)
+            *((h.import_id, int(h.quantity) - 10, h.security_id)
+              for h in s.scalars(select(HoldingsSnapshot))),
+        ]  # fmt: skip
+        unfixed = {i: f.load for f in self.files if not f.fixed for i in f.imports}
+        for import_id, nth, security_id in rows:
+            if import_id in unfixed:
+                load = unfixed[import_id]
+                assert nth is not None and security_id is not None
+                found.add((import_id, name_of(ref(load.source, load.names[nth])), security_id))
+        return found
+
+    def unfixed(self, matches: Matches) -> Matches:
+        fixed = {i for f in self.files if f.fixed for i in f.imports}
+        return {m for m in matches if m[0] not in fixed}
+
+    def check_matches(self) -> None:
+        """What is stored is what the saved rows say. A name without rows (a later file replaced
+        them) keeps what it had."""
+        said, stored = self.said(), self.unfixed(self.matches())
+        names = {m[:2] for m in said}
+        if wrong := said ^ {m for m in stored if m[:2] in names}:
+            self.unrecorded = self.unrecorded or f"not as the rows say: {sorted(wrong, key=str)}"
+
+    def check_filled(self) -> None:
+        """Worked out again from the rows, the stored matches are the same, and no row moves."""
+        before, stored, said = self.state(), self.matches(), self.said()
+
+        def fill() -> Matches:
+            for portfolio in (self.desk.first, self.desk.second):
+                self.desk.service(portfolio).fill_matches()
+            if self.state() != before:
+                self.unrecorded = self.unrecorded or "working them out moved rows"
+            return self.matches()
+
+        if (again := fill()) != stored:
+            self.unrecorded = self.unrecorded or f"filled in: {sorted(again ^ stored, key=str)}"
+        self.session.execute(delete(ImportSecurity))
+        if (again := self.unfixed(fill())) != said:
+            self.unrecorded = self.unrecorded or f"worked out: {sorted(again ^ said, key=str)}"
+        self.session.rollback()
+
     def __str__(self) -> str:
         steps = "\n".join(f"    {line}" for line in self.log)
         rules = "\n".join(f"Rule {n}, {RULES[n]}:\n  {how}" for n, how in self.broken.items())
+        if self.unrecorded:
+            rules = "\n".join(filter(None, [rules, f"Stored matches: {self.unrecorded}"]))
         return f"[\n{steps}\n]\n{rules or 'No rule is broken.'}"
 
 
@@ -517,7 +589,7 @@ def run(desk: Desk, steps: Sequence[Step]) -> Run:
 def test_a_random_sequence_keeps_the_rules(desk: Desk, seed: int) -> None:
     done = run(desk, sequence(seed))
     known, issue = KNOWN.get(seed, (set(), ""))
-    if set(done.broken) != known:
+    if set(done.broken) != known or done.unrecorded:
         expected = f"Known to break {sorted(known)} ({issue}).\n" if known else ""
         pytest.fail(f"sequence {seed}:\n{expected}{done}", pytrace=False)
 
