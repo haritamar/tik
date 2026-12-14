@@ -1,6 +1,7 @@
 """Which security each name in an import's file was matched to (#240): kept right by a commit, a
 merge, a replaced import and a deleted portfolio, and worked out from the saved rows where it is
-missing. Nothing reads it yet. The random sequences (`test_matching_random.py`) check it too."""
+missing. What a rebuild does with it is in `test_rebuild_matches.py`. The random
+sequences (`test_matching_random.py`) check both."""
 
 from __future__ import annotations
 

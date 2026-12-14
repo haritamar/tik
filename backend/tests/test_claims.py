@@ -57,7 +57,7 @@ from tik.importers.manual import MANUAL_PREFIX
 from tik.ingest import claims
 from tik.ingest.account_match import match_holdings
 from tik.ingest.merge_securities import MergeConflictError, merge_security
-from tik.ingest.rebuild import RebuildFailed, rebuild
+from tik.ingest.rebuild import rebuild
 from tik.ingest.staging import ImportError_, ImportService, Preview, PreviewChangedError
 from tik.marketdata.edit import set_manual_price
 from tik.marketdata.refresh import RefreshReport, drop_other_funds_rows
@@ -614,16 +614,14 @@ def test_a_try_that_fails_for_another_reason_says_nothing(
 ) -> None:
     service, imp_id = desk.stage(desk.first, EUNL, IWDA)
     facts = desk.facts()
-    holders = service.holders = {7: {1}}
 
     def fail(*args: object) -> None:
         service._held[7] = True
-        holders[7].add(2)
         raise error
 
     monkeypatch.setattr(service, "_write_snapshot", fail)
     assert service.preview(imp_id).conflicts == [] and desk.facts() == facts
-    assert service.holders is holders and holders == {7: {1}} and 7 not in service._held
+    assert 7 not in service._held
 
 
 def test_the_preview_leaves_nothing_of_what_it_tries(desk: Desk) -> None:
@@ -726,17 +724,6 @@ def test_a_report_that_cant_be_read_may_state_the_currency(
 
     monkeypatch.setattr(service.raw, "get", get)
     assert [c.code for c in service.preview(imp_id).conflicts] == ["currency_conflict"]
-
-
-def test_a_rebuild_that_reads_another_currency_still_stops(desk: Desk) -> None:
-    """Its rows are deleted first, which isn't the same as nothing stating the currency."""
-    desk.load(desk.first, IN_DOLLARS)
-    said = desk.said
-    desk.load(desk.first, IN_DOLLARS, day=NEXT)
-    said[0] = BY_NUMBER  # a parser fix reads the first file in shekels
-    with pytest.raises(RebuildFailed, match="states ILS"):
-        rebuild(desk.session, desk.settings)
-    assert desk.number().currency == "USD" and desk.open() == []
 
 
 def test_the_importers_value_while_a_currency_is_checked_and_after(desk: Desk) -> None:
@@ -1762,7 +1749,7 @@ def test_a_symbol_kept_out_of_the_duplicate_isnt_announced_by_the_import_that_me
 
 @pytest.mark.parametrize("source", [REPORT, MANUAL, None])
 @pytest.mark.parametrize("shared", [True, False])
-def test_a_bond_in_an_assumed_currency_is_one_at_the_import_as_after_a_rebuild(
+def test_a_bond_in_an_assumed_currency_is_one_at_the_import_and_after_a_rebuild(
     desk: Desk, shared: bool, source: CurrencySource | None
 ) -> None:
     """The admin kept that currency out of the duplicate, whose own the merge fills in: the
@@ -1777,11 +1764,7 @@ def test_a_bond_in_an_assumed_currency_is_one_at_the_import_as_after_a_rebuild(
     assert codes(preview) == (merges if shared else [])
     fund = desk.number()
     assert (fund.kind, fund.currency, fund.currency_source) == (SecurityKind.BOND, "ILS", source)
-    fund.kind = SecurityKind.ETF  # as if not taken: what the rebuild makes of the same files
-    desk.session.commit()
-    if not shared:  # (a rebuild isn't an admin's import)
-        rebuild(desk.session, desk.settings)
-        assert desk.number().kind is SecurityKind.BOND
+    rebuild_changes_nothing(desk)
 
 
 def test_a_currency_accepted_for_the_duplicate_comes_with_the_merge(desk: Desk) -> None:
@@ -1993,15 +1976,6 @@ def test_a_rebuild_asks_about_what_only_a_parser_fix_says(desk: Desk) -> None:
     rebuild(desk.session, desk.settings)
     assert desk.facts() == before
     assert set(desk.open(desk.second)) == {(ClaimField.ISIN, ISIN), (ClaimField.CURRENCY, "USD")}
-
-
-def test_a_rebuild_merges_what_one_portfolio_alone_holds(desk: Desk) -> None:
-    desk.load(desk.first, BY_ISIN, account="1")
-    desk.load(desk.first, BY_NUMBER, account="2")
-    desk.said[0] = replace(BOTH, symbol="FND")
-    rebuild(desk.session, desk.settings)
-    [only] = desk.session.scalars(select(Security)).all()
-    assert (only.isin, only.symbol) == (ISIN, "FND") and rows_of(desk, only) == 2
 
 
 def test_a_merge_takes_the_duplicates_claims(desk: Desk) -> None:
@@ -2396,9 +2370,7 @@ def test_dividends_dont_block_the_only_holders_dollar_shares(desk: Desk) -> None
     assert number.currency == "ILS" and {s for _, s in where(desk)} == {number.id}
     assert desk.load(desk.second, ABROAD, account="88").conflicts == []
     assert len(securities_of(desk, desk.second)) == 2
-    rebuild(desk.session, desk.settings)
-    assert [s for _, s in where(desk)].count(number.id) == 2  # the bank's
-    rebuild_changes_nothing(desk)
+    rebuild_changes_nothing(desk)  # the dividend too
 
 
 def test_dividends_stay_once_nobody_elses_report_has_the_security(desk: Desk) -> None:
@@ -2433,12 +2405,10 @@ def test_a_file_with_both_listings_keeps_them_apart_beside_a_dividend(
     both = desk.load(desk.second, *rows, day=JULY, trades=trades, account="88")
     assert both.conflicts == []
     [own] = securities_of(desk, desk.second) - {shared}
-    for _ in range(2):  # the dividend joins the dollars
-        rebuild(desk.session, desk.settings)
-        assert [s for _, s in where(desk)].count(own) == 2
+    rebuild_changes_nothing(desk)  # the dividend stays on the one with the ISIN
     desk.load(desk.second, *rows, day=LAST, account="88")
     desk.load(desk.second, ABROAD, day=date(2025, 9, 30), account="88")
-    assert [s for _, s in where(desk)].count(own) == 4
+    assert [s for _, s in where(desk)].count(own) == 3
     rebuild_changes_nothing(desk)
 
 
@@ -2686,8 +2656,6 @@ def test_another_holder_doesnt_move_the_reports_on_a_listing(desk: Desk) -> None
     desk.load(desk.first, BY_ISIN)
     desk.load(desk.second, ABROAD, day=JULY, account="88")
     assert rows_of(desk, desk.session.get_one(Security, own)) == 2 and desk.open() == []
-    rebuild(desk.session, desk.settings)
-    assert [s for _, s in where(desk)].count(own) == 3  # the dividend too
     rebuild_changes_nothing(desk)
 
 
@@ -2713,7 +2681,7 @@ def test_another_price_unit_is_another_listing_where_nobody_was_asked(desk: Desk
     rebuild_changes_nothing(desk)
 
 
-def test_a_rebuild_brings_an_account_split_before_together(
+def test_a_rebuild_leaves_an_account_split_before_as_it_is(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     security = dollars_beside_shekels(desk, BY_ISIN, kept=True)
@@ -2721,8 +2689,7 @@ def test_a_rebuild_brings_an_account_split_before_together(
         before.setattr(ImportService, "_is_on", lambda *_: False)
         desk.load(desk.second, ABROAD)
     assert desk.held(desk.second).isdisjoint({security.id})
-    rebuild(desk.session, desk.settings)
-    assert {s for _, s in where(desk)} == {security.id}
+    rebuild_changes_nothing(desk)
 
 
 def listing_beside_dollars(desk: Desk) -> tuple[Portfolio, int, int]:
@@ -3483,21 +3450,19 @@ def test_a_file_that_names_the_symbol_alone_too_keeps_both(desk: Desk) -> None:
     rebuild_changes_nothing(desk)
 
 
-def test_a_rebuild_brings_rows_split_by_an_answer_taken_back_together(
+def test_a_rebuild_leaves_rows_split_by_an_answer_taken_back_as_they_are(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    other, own, dollars = listing_beside_dollars(desk)
+    other, _, dollars = listing_beside_dollars(desk)
     take_back(desk, dollars)
     with monkeypatch.context() as before:
         before.setattr(ImportService, "_is_on_own", lambda *_, **__: False)
         desk.load(other, SHEKELS, day=JULY)
     assert len(securities_of(desk, other)) == 2
-    rebuild(desk.session, desk.settings)
-    assert securities_of(desk, other) == {own}
     rebuild_changes_nothing(desk)
 
 
-def test_rows_on_the_one_with_the_isin_first_bring_the_listings_there(desk: Desk) -> None:
+def test_rows_on_the_one_with_the_isin_first_leave_the_listings(desk: Desk) -> None:
     """The portfolio's older rows by that ISIN are on the security that has it."""
     other = third(desk)
     desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
@@ -3510,9 +3475,8 @@ def test_rows_on_the_one_with_the_isin_first_bring_the_listings_there(desk: Desk
     for row in desk.session.scalars(select(HoldingsSnapshot).where(HoldingsSnapshot.as_of == JULY)):
         row.security_id = own.id  # as an earlier version could leave them
     desk.session.commit()
-    assert len(securities_of(desk, other)) == 2
-    rebuild(desk.session, desk.settings)
-    assert securities_of(desk, other) == {shared}
+    assert securities_of(desk, other) == {own.id, shared}
+    rebuild_changes_nothing(desk)
 
 
 def test_rows_that_name_the_symbol_alone_dont_move_a_report_by_isin(desk: Desk) -> None:

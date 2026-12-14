@@ -3,14 +3,15 @@
 In place, in one transaction after one backup, all portfolios at once (securities are shared):
 the transactions, holdings and reported cash, derived arrivals and Maya prices are deleted, each
 committed import is read again from its raw file (reusing its `Import` row: its id, account,
-period, row dates and refresh links), and the user's answers come back onto the rows that match
+period, row dates and refresh links) with each row on the security its stored matches say
+(`ingest/stored_matches.py`), and the user's answers come back onto the rows that match
 them. Answers are carried by `(account_id, fingerprint)`, never by transaction id (ids change):
 confirmed pairs (securities and cash), derived arrivals, transfer outcomes (and "not a
 transfer"). One that no longer matches (the row is gone, or its units, type or dates changed with
 the parser) is dropped and counted, and its question returns on Data. Quiet periods, accounts,
 securities, action mappings, manual prices, FX, CPI, splits and jobs are kept as they are
 (none refers to a transaction id), and so are the admin's answers about what reports say of shared
-securities (`ingest/claims.py`): each import says again what it says now.
+securities (`ingest/claims.py`): each import goes on saying what its file still says.
 
 Known limit: imports replay in id order, which is the order they were staged in; a held file
 committed after a later one (an unknown action answered late) replays first. See
@@ -52,12 +53,16 @@ from tik.db.models import (
     FundFee,
     HoldingsSnapshot,
     Import,
+    ImportSecurity,
     Job,
     Portfolio,
     Price,
+    Security,
+    SecurityClassification,
     StagedTransaction,
     Transaction,
 )
+from tik.importers.manual import MANUAL_PREFIX
 from tik.ingest.claims import holders, rows_on
 from tik.ingest.estimates import match_estimated_dates
 from tik.ingest.queue import mark_all_previews_due
@@ -69,7 +74,7 @@ from tik.marketdata.price_files import (
     replay_price_files,
 )
 from tik.reconcile.raw_audit import raw_audit
-from tik.reconcile.rebuild_notes import securities_with_rows
+from tik.reconcile.rebuild_notes import manual_coin_rows, same_symbol_pairs, securities_with_rows
 from tik.reconcile.track_estimate import DERIVED_PARSERS, derive_track_estimates
 from tik.reconcile.transfers import (
     DERIVED_ARRIVAL,
@@ -489,6 +494,36 @@ def _replay_all(
         waiting = later
 
 
+def _match_again(session: Session, settings: Settings, portfolio_ids: set[int]) -> None:
+    """Before the rows go: every import's stored matches, which say where its rows go back to, as
+    the rows say now. Without those that the two repairs Data Health announces
+    (`reconcile/rebuild_notes.py`) are about: the rules decide again about these names."""
+    for portfolio_id in sorted(portfolio_ids):
+        ImportService(session, settings, portfolio_id).fill_matches(every=True)
+        coins = [coin.id for coin, _ in manual_coin_rows(session, portfolio_id)]
+        twins = [newer.id for _, newer in same_symbol_pairs(session, portfolio_id)]
+        theirs = select(Import.id).where(Import.portfolio_id == portfolio_id)
+        manual = theirs.where(Import.parser_version.startswith(MANUAL_PREFIX))
+        for ids, of in ((coins, manual), (twins, theirs)):
+            session.execute(
+                delete(ImportSecurity)
+                .where(ImportSecurity.security_id.in_(ids), ImportSecurity.import_id.in_(of))
+                .execution_options(synchronize_session=False)
+            )
+    session.expire_all()
+
+
+def _remove_empty(session: Session, created: set[int]) -> None:
+    """Remove the securities that this rebuild stored for a file whose rows a later one replaced.
+    Nobody else knows them yet: only the rebuild's own records and questions are about them."""
+    empty = created - securities_with_rows(session)
+    session.execute(
+        delete(SecurityClassification).where(SecurityClassification.security_id.in_(empty))
+    )
+    session.execute(delete(Security).where(Security.id.in_(empty)))
+    session.expire_all()
+
+
 def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
     answers = _capture(session)
     imports = list(
@@ -506,8 +541,10 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
     # Who holds what can't be read from the rows while they are replayed: a file read differently
     # now still changes no shared fact of a security another portfolio holds (old#335).
     held_before = holders(session)
-    # A report that names a security by its ISIN stays on it, whatever was accepted since (#161).
+    # A name that a file didn't have before a parser fix stays with the import's other rows (#161).
     were_on = rows_on(session)
+    _match_again(session, settings, {i.portfolio_id for i in imports})
+    stored = set(session.scalars(select(Security.id)))
     _delete_imported(session)
     held_ids = _hold_ids(session, floor)
     # Each import sees only what was committed before it, as when it was first imported: the
@@ -541,6 +578,7 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
         derive_unreported(session, portfolio_id)
         derive_track_estimates(session, portfolio_id)
         match_estimated_dates(session, portfolio_id)
+    _remove_empty(session, set(session.scalars(select(Security.id))) - stored)
     # Every staged file's stored preview was computed from what the rebuild has just rewritten.
     mark_all_previews_due(session)
     session.flush()

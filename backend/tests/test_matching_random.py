@@ -7,7 +7,7 @@ change to the matching, run thousands by hand (one to two minutes per 1,000 on 8
 
     TIK_MATCHING_SEQUENCES=3000 uv run pytest -q -n auto tests/test_matching_random.py
 
-Until #241, about 4% of those after the first 200 break rule 1 or 2: compare with `main`.
+Rule 5 is #242's: until then about one in several thousand breaks it, after the first 200.
 
 A failing sequence is printed as steps that can be pasted into an ordinary test:
 `assert run(desk, [...]).broken == {}`. Take steps out while it still fails; a step doesn't depend
@@ -75,21 +75,7 @@ RULES = {
 # rules, or none, fails, so fixing a sequence takes it off this list. Add none: a change to the
 # matching that breaks another sequence isn't done. A change to what `sequence` draws makes
 # every seed another sequence: then work the list out again on the code as it was.
-KNOWN: dict[int, tuple[set[int], str]] = {
-    # A parser fix changes the currency that the only holder's file states.
-    48: ({2}, "#241"),
-    93: ({2}, "#241"),
-    # Rows named by their symbol alone (manual history) go to a new security, as the security
-    # they are on took facts from a later report, or the rebuild leaves that new security empty.
-    71: ({1}, "#241"),
-    99: ({1}, "#241"),
-    116: ({1}, "#241"),
-    151: ({1}, "#241"),
-    165: ({1}, "#241"),
-    180: ({1}, "#241"),
-    # An accepted currency makes a report that was saved before it ask about the ISIN.
-    139: ({1}, "#241"),
-}
+KNOWN: dict[int, tuple[set[int], str]] = {}
 
 Source = Literal["bank", "broker", "manual"]
 What = Literal["transactions", "holdings", "both"]

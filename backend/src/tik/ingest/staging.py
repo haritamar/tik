@@ -508,6 +508,8 @@ class ImportService:
         self._rows: dict[int, set[claims.RowOn]] | None = None
         self._bare: list[Security] = []
         self._with_rows: list[Import] = []  # those imports, the newest first
+        # During a rebuild: the security of each name in that import's file (`stored_matches`)
+        self._recorded: dict[stored_matches.Name, int] = {}
         # The committed files `_had_rows` read. Never cleared: files don't change.
         self._by_isin: dict[int, ParseResult | None] = {}
 
@@ -1581,13 +1583,16 @@ class ImportService:
         for a listing of its own whoever holds it), or an admin was asked and something else is
         stored, or the currency stored is one that only a report with no rows left stated: the
         only holder has no such file to check, or the same file settles another currency: there
-        is no other report to check either."""
+        is no other report to check either. A rebuild never merges two securities, and no
+        contradiction stops it: the file was saved, and only reads differently now (#241)."""
         if p.second:
             return True
         claim = self._claim(security, p)
         if claim is not None and claim.status is not ClaimStatus.PENDING:
             return True
         conflict = self._conflicts(security, p)
+        if self.were_on is not None and (conflict or p.other is not None):
+            return True
         if conflict and claim is not None:
             return True
         shared = self._others_hold(security) or (p.other is not None and self._others_hold(p.other))
@@ -1692,12 +1697,8 @@ class ImportService:
     def _record_agreed(self, security: Security, ref: SecurityRef, import_id: int) -> None:
         """What the report says and tik has by now, where it was a question once: the import says
         it as much as one that waits, so taking the answer back asks again (#167)."""
-        said = {ClaimField.ISIN: ref.isin, ClaimField.SYMBOL: ref.symbol}
-        if ref.currency_stated:
-            said[ClaimField.CURRENCY] = ref.currency
-        if ref.kind is SecurityKind.BOND:  # the only kind a report is asked about
-            said[ClaimField.KIND] = ref.kind.value
-        agreed = {f: v for f, v in said.items() if v and v == claims.stored_value(security, f)}
+        said = self._said_by(ref).items()
+        agreed = {f: v for f, v in said if v == claims.stored_value(security, f)}
         key = (import_id, security.id, frozenset(agreed.items()))
         if key in self._agreed:
             return
@@ -1706,6 +1707,28 @@ class ImportService:
             claims.record(
                 self.session, security.id, claim.field, claim.value, import_id, ref.price_unit
             )
+
+    @staticmethod
+    def _said_by(ref: SecurityRef) -> dict[ClaimField, str]:
+        """The facts a report gives of a security that an admin may be asked about."""
+        said = {
+            ClaimField.ISIN: ref.isin,
+            ClaimField.SYMBOL: ref.symbol,
+            ClaimField.CURRENCY: ref.currency if ref.currency_stated else None,
+            # the only kind a report is asked about
+            ClaimField.KIND: ref.kind.value if ref.kind is SecurityKind.BOND else None,
+        }
+        return {field: value for field, value in said.items() if value}
+
+    def _still_said(self, result: ParseResult) -> set[tuple[int, ClaimField, str]]:
+        """What the import said of the securities it is matched to and still says: a rebuild asks
+        about it, or not, as before (nothing is recorded outside one)."""
+        return {
+            (on, field, value)
+            for ref in self._refs(result)
+            if (on := self._recorded.get(stored_matches.name_of(ref))) is not None
+            for field, value in self._said_by(ref).items()
+        }
 
     @staticmethod
     def _says_bond(security: Security, ref: SecurityRef) -> bool:
@@ -1778,6 +1801,8 @@ class ImportService:
         merges: dict[int, tuple[Security, Security]] = {}
         taken: set[tuple[int, ClaimField]] = set()  # what the report gives, also over the merge's
         for ref in self._refs(result):
+            if stored_matches.name_of(ref) in self._recorded:
+                continue  # a rebuild changes nothing about it
             security = self._find_security(ref)
             if security is None:
                 if self._is_second(ref) and (ref.key, ref.currency) not in said:
@@ -1870,8 +1895,6 @@ class ImportService:
         d = preview.diff
         written = [*d.changed, *d.refreshed, *d.unchanged] if d else []
         held, backed, kept_on = dict(self._held), dict(self._backed), dict(self._kept_on)
-        holders = {k: set(v) for k, v in (self.holders or {}).items()}
-        were_on = {k: set(v) for k, v in (self.were_on or {}).items()}
         rows_now = {k: set(v) for k, v in self._rows.items()} if self._rows is not None else None
         twice = None
         trial = self.session.begin_nested()
@@ -1894,11 +1917,6 @@ class ImportService:
             self.session.expire_all()  # also what the trial's bulk updates changed
             self._held, self._backed, self._kept_on = held, backed, kept_on
             self._rows = rows_now
-            if self.holders is not None:  # a rebuild's portfolios share it
-                self.holders.clear()
-                self.holders.update(holders)
-            if self.were_on is not None:
-                self.were_on.update(were_on)
         if twice is None:
             return []
         # A security only the trial stored is gone: its id is nobody's, or soon another's.
@@ -2257,7 +2275,7 @@ class ImportService:
             if account is not None and account.opened_at is None:
                 account.opened_at = result.opened
         dated_before = dated_rows(self.session, self.portfolio_id)
-        claims.forget_import(self.session, imp.id)
+        claims.forget_import(self.session, imp.id, but=self._still_said(result))
         self._agreed.clear()
         if result.report_kind is ReportKind.TRANSACTIONS:
             assert preview.diff is not None
@@ -2320,6 +2338,7 @@ class ImportService:
         self._kept_on.clear()
         self._importing = None
         self._named = []
+        self._recorded = {}
         self._rows = None
         self._restate_next(imp)
         if nested:
@@ -2647,7 +2666,11 @@ class ImportService:
         alone stay on a listing that got an ISIN since (`_named_alone`). One stored by its ISIN that
         others hold doesn't get its TASE number from this report: the number is its own security
         meanwhile, so all the portfolio's rows with that number stay together, and an admin is
-        asked whether the two are one."""
+        asked whether the two are one. A rebuild doesn't decide again: a name goes where the
+        import's stored matches say, and only one that the file didn't have is looked for."""
+        recorded = self._matched_to(ref)
+        if recorded is not None:
+            return self.session.get_one(Security, recorded)
         found = None
         if ref.key.isdigit():
             found = self.session.scalar(select(Security).where(Security.tase_number == ref.key))
@@ -2670,6 +2693,15 @@ class ImportService:
             found = self._renamed(ref) if other_listing else self._named_alone(ref)
             found = found or self._by_symbol(ref, other_listing)
         return found
+
+    def _matched_to(self, ref: SecurityRef) -> int | None:
+        """During a rebuild: the security that the import's stored matches have for the name. One
+        that only says another kind now (a parser fix) is still about the same security."""
+        name = stored_matches.name_of(ref)
+        if name in self._recorded:
+            return self._recorded[name]
+        same = {on for n, on in self._recorded.items() if n._replace(kind=name.kind) == name}
+        return same.pop() if len(same) == 1 else None
 
     def _others_held(self, found: Security, ref: SecurityRef) -> list[SecurityRef]:
         """What else the file being imported holds of this ISIN, in other currencies: two
@@ -3145,24 +3177,29 @@ class ImportService:
                 self._by_isin[imp.id] = None
         return self._by_isin[imp.id]
 
-    def fill_matches(self) -> None:
-        """Work out, for the portfolio's imports that lack it, which security each name in their
-        files was matched to (`stored_matches`), before the first use of it. No row moves. A file
-        that can't be read now is left without."""
+    def fill_matches(self, *, every: bool = False) -> None:
+        """Work out, for the portfolio's imports that lack it (or for `every` one: a rebuild reads
+        them all anyway), which security each name in their files was matched to
+        (`stored_matches`), before the first use of it. No row moves. A file that can't be read
+        now is left as it is."""
         # As a commit does: two at once would store a name twice.
         lock_portfolio(self.session, self.session.get_one(Portfolio, self.portfolio_id))
-        for imp in stored_matches.incomplete(self.session, self.portfolio_id):
+        of = stored_matches.with_rows if every else stored_matches.incomplete
+        for imp in of(self.session, self.portfolio_id):
             result = self._read_before(imp)
             if result is not None:
                 stored_matches.fill(self.session, imp, result)
 
     def _decide_staying(self, imp: Import, result: ParseResult) -> None:
         """Settle `_stays`, `_listing_kept` and `_renamed` for the whole import: its commit deletes
-        what they are read from."""
+        what they are read from. In a rebuild, only for what its stored matches don't name."""
         self._staying.clear()
         self._kept_on.clear()
         self._importing = imp.id
         self._named = self._refs(result)
+        self._recorded = (
+            {} if self.were_on is None else stored_matches.recorded(self.session, imp.id)
+        )
         self._rows = None
         self._named_in = {}
         self._holding = [h.security for h in result.holdings]
@@ -3170,6 +3207,8 @@ class ImportService:
             if ref.isin and not ref.key.isdigit():
                 self._named_in.setdefault(ref.isin, set()).add(ref.currency)
         for ref in self._named:
+            if stored_matches.name_of(ref) in self._recorded:
+                continue
             self._named_alone(ref)
             if ref.isin and not ref.key.isdigit():
                 found = self.session.scalar(select(Security).where(Security.isin == ref.isin))
@@ -3398,9 +3437,7 @@ class ImportService:
             self._agreed.clear()  # the duplicate's claims are this one's now
             if old in self._backed:  # what the preview decided holds for the one that stays
                 self._backed[security.id] = self._backed.pop(old)
-            if self.holders is not None:
-                self.holders.setdefault(security.id, set()).update(self.holders.pop(old, set()))
-            for on in [*(self.were_on or {}).values(), *(self._rows or {}).values()]:
+            for on in (self._rows or {}).values():
                 moved_rows = {row for row in on if row[0] == old}
                 on -= moved_rows
                 on |= {(security.id, currency) for _, currency in moved_rows}
@@ -3411,6 +3448,10 @@ class ImportService:
             return None
         is_tase = ref.key.isdigit()
         security = self._find_security(ref)
+        if security is not None and stored_matches.name_of(ref) in self._recorded:
+            if import_id:  # a rebuild: what the file says was taken, or asked about, already
+                self._record_agreed(security, ref, import_id)
+            return security.id
         if security is None:
             security = Security(
                 tase_number=ref.key if is_tase else None,

@@ -4,7 +4,8 @@ The saved rows say it: an import's names are paired with the rows it has just wr
 import from before the table, with those it still has. So both give the same, and where an import
 that is filled has a record that disagrees with the rows, the rows win.
 
-Nothing reads the records yet (#241 and #242 do). See
+A rebuild puts each row where its import's record says (#241); new reports don't read it yet
+(#242). See
 docs/plan/13-storage-backup-and-hosting-readiness.md, "Reports and shared securities".
 """
 
@@ -47,10 +48,18 @@ def _stored(session: Session, import_id: int) -> dict[Name, ImportSecurity]:
     return {name_of(row): row for row in found}
 
 
-def _matched(session: Session, imp: Import, result: ParseResult) -> dict[Name, int]:
-    """The security that the import's saved rows of each name are on. A name without a row of the
-    import (a later report replaced them) isn't there. One with rows on several securities has the
-    one with the most, the oldest of equals."""
+def recorded(session: Session, import_id: int) -> dict[Name, int]:
+    return {name: row.security_id for name, row in _stored(session, import_id).items()}
+
+
+def _most(ids: Counter[int]) -> int:
+    """The security with the most rows of a name, the oldest of equals."""
+    return min(ids, key=lambda i: (-ids[i], i))
+
+
+def _matched(session: Session, imp: Import, result: ParseResult) -> dict[Name, Counter[int]]:
+    """The securities that the import's saved rows of each name are on, with how many. A name
+    without a row of the import (a later report replaced them) isn't there."""
     assert imp.account_id is not None
     on: defaultdict[Name, Counter[int]] = defaultdict(Counter)
     traded = {
@@ -88,7 +97,7 @@ def _matched(session: Session, imp: Import, result: ParseResult) -> dict[Name, i
         if len(ids) == len(names):
             for name, security_id in zip(names, ids, strict=True):
                 on[name][security_id] += 1
-    return {name: min(ids, key=lambda i: (-ids[i], i)) for name, ids in on.items()}
+    return dict(on)
 
 
 def _add(session: Session, imp: Import, name: Name, security_id: int) -> None:
@@ -107,11 +116,11 @@ def record(session: Session, imp: Import, result: ParseResult) -> None:
     for name, row in stored.items():
         if name not in read:
             session.delete(row)
-    for name, security_id in matched.items():
+    for name, ids in matched.items():
         if name in stored:
-            stored[name].security_id = security_id
+            stored[name].security_id = _most(ids)
         else:
-            _add(session, imp, name, security_id)
+            _add(session, imp, name, _most(ids))
     session.flush()
 
 
@@ -120,31 +129,41 @@ def incomplete(session: Session, portfolio_id: int) -> list[Import]:
     that have no records: imports from before the table, and what a release without it wrote. Also
     one that lost only some names' rows to a later report, which looks the same. Not one whose rows
     moved between securities it names already: only its file would tell."""
-    recorded: defaultdict[int, set[int]] = defaultdict(set)
+    known: defaultdict[int, set[int]] = defaultdict(set)
     for import_id, security_id in session.execute(
         select(ImportSecurity.import_id, ImportSecurity.security_id)
         .join(Import, Import.id == ImportSecurity.import_id)
         .where(Import.portfolio_id == portfolio_id)
     ):
-        recorded[import_id].add(security_id)
+        known[import_id].add(security_id)
     rows = claims.rows_on(session, portfolio_id=portfolio_id)
-    ids = [i for i, on in rows.items() if {s for s, _ in on} != recorded[i]]
+    return _files(session, [i for i, on in rows.items() if {s for s, _ in on} != known[i]])
+
+
+def with_rows(session: Session, portfolio_id: int) -> list[Import]:
+    """The portfolio's imports that have rows of a security."""
+    return _files(session, list(claims.rows_on(session, portfolio_id=portfolio_id)))
+
+
+def _files(session: Session, ids: list[int]) -> list[Import]:
     # (What tik derives itself has no file, so it names nothing.)
     files = select(Import).where(Import.id.in_(ids), Import.raw_path != "").order_by(Import.id)
     return list(session.scalars(files))
 
 
 def fill(session: Session, imp: Import, result: ParseResult) -> None:
-    """Work out an import's records from the rows it still has. With some recorded already, a name
+    """Work out an import's records from the rows it still has. A record stands while one of its
+    name's rows is on its security. With some recorded already, a name
     that isn't recorded is added only when its security isn't either (a release without the table
     merged two): otherwise the file may read differently since, and what it was matched to then is
     under its old name."""
     matched = _matched(session, imp, result)
     stored = _stored(session, imp.id)
     for name, row in stored.items():
-        row.security_id = matched.get(name, row.security_id)
+        if name in matched and row.security_id not in matched[name]:
+            row.security_id = _most(matched[name])
     known = {row.security_id for row in stored.values()}
-    for name, security_id in matched.items():
-        if name not in stored and security_id not in known:
-            _add(session, imp, name, security_id)
+    for name, ids in matched.items():
+        if name not in stored and _most(ids) not in known:
+            _add(session, imp, name, _most(ids))
     session.flush()
