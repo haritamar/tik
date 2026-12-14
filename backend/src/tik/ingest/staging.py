@@ -364,8 +364,13 @@ def _as_parsed(row: StagedTransaction) -> ParsedTransaction:
 
 
 def waiting_imports(session: Session, portfolio_id: int) -> dict[int, int]:
-    """Per account, the staged files waiting for an answer: an action no rule knows now. Stored
-    rows stay UNKNOWN until their file is staged again, so each is looked up again: a later
+    """Per account, how many staged files wait for an answer (`held_files`)."""
+    return dict(Counter(held_files(session, portfolio_id).values()))
+
+
+def held_files(session: Session, portfolio_id: int) -> dict[int, int]:
+    """The staged files waiting for an answer, each with its account: an action no rule knows now.
+    Stored rows stay UNKNOWN until their file is staged again, so each is looked up again: a later
     release's seed rows, or an answer given for another file, may know it by now."""
     unknown = session.execute(
         select(Import, StagedTransaction)
@@ -378,13 +383,15 @@ def waiting_imports(session: Session, portfolio_id: int) -> dict[int, int]:
         )
     ).all()
     rules = mapping_rules(session, portfolio_id) if unknown else []
-    waiting = {
+    return {
         imp.id: imp.account_id
         for imp, row in unknown
-        if imp.institution is None
-        or classify_row(rules, imp.institution, _as_parsed(row)) is TransactionType.UNKNOWN
+        if imp.account_id is not None
+        and (
+            imp.institution is None
+            or classify_row(rules, imp.institution, _as_parsed(row)) is TransactionType.UNKNOWN
+        )
     }
-    return dict(Counter(a for a in waiting.values() if a is not None))
 
 
 class PeriodBasis(StrEnum):
@@ -2603,7 +2610,7 @@ class ImportService:
         )
         stale: list[int] = []
         for imp in list(staged):
-            if _staged_since(imp) < now - STALE_AFTER:
+            if staged_since(imp) < now - STALE_AFTER:
                 try:
                     self.discard(imp.id)
                 except ImportError_:  # saved or discarded meanwhile
@@ -2614,7 +2621,7 @@ class ImportService:
                 Import.portfolio_id == self.portfolio_id, Import.status == ImportStatus.FAILED
             )
         )
-        gone = [imp for imp in failed if _staged_since(imp) < now - STALE_AFTER]
+        gone = [imp for imp in failed if staged_since(imp) < now - STALE_AFTER]
         for imp in gone:
             imp.status = ImportStatus.DISCARDED
             self.session.flush()
@@ -3505,7 +3512,7 @@ def _running_balance(result: ParseResult) -> list[Step] | None:
     return steps or None
 
 
-def _staged_since(imp: Import) -> datetime:
+def staged_since(imp: Import) -> datetime:
     """When the 7 days before a stale discard started: the answer to a held file's last unknown
     action, else when the file became ready (staged or failed; the upload for a file from before
     the queue)."""

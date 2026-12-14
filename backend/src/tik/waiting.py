@@ -1,0 +1,132 @@
+"""What waits for a person, for the morning's summary (`tik.notify`;
+docs/plan/13-storage-backup-and-hosting-readiness.md, "Notifications on a device"): the questions
+Data asks and the files that wait on it. Counted like Data's badge, from the same checks.
+
+Each has a key that stays the same while it waits: of what it is about (an account, a day), not of a
+transaction's id, which a rebuild changes. Missing prices and fund metadata aren't here: more files
+are never required, so those may stay open for good."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tik.config import Settings
+from tik.db.enums import ImportStatus
+from tik.db.models import Import, Portfolio, Transaction
+from tik.ingest import claims, same_fund
+from tik.ingest.staging import held_files, staged_since
+
+QUESTION = "question"
+FILE = "file"
+
+# A staged file counts once it has waited about a day, so one that is dealt with at once never does.
+# Less than 24 hours: what was added yesterday morning counts this morning, not the next.
+FILE_WAITS = timedelta(hours=20)
+
+
+@dataclass(frozen=True)
+class Waiting:
+    code: str
+    key: str  # what it is, within the code
+    at: datetime | None = None  # since when it waits; None: nothing says (a question)
+    portfolio_id: int | None = None  # None: it is asked in any portfolio
+    account_id: int | None = None
+
+
+def questions(session: Session, settings: Settings, portfolio_id: int) -> list[Waiting]:
+    """The questions Data asks about the portfolio, but for its files' (`files`) and those only an
+    admin answers (`admin_questions`): one per question `count_open` counts."""
+    # Not at the top: the API imports `tik.notify`, which imports this module.
+    from tik.api.routes import datahealth as data
+
+    portfolio = session.get_one(Portfolio, portfolio_id)
+    found: list[tuple[str, int | None]] = []
+    for q in data.quiet_check(session, portfolio, settings):
+        # Not its end, which a later holdings report moves: the same gap.
+        found.append((f"quiet:{q.account_id}:{q.start}", q.account_id))
+    for s in data.splits_check(session, portfolio).questions:
+        found.append((f"split:{s.account_id}:{s.security_id}:{s.start}:{s.end}", s.account_id))
+    for t in data.tracks_check(session, portfolio):
+        if t.open:
+            found.append((f"track:{t.account_id}:{t.report_year}", t.account_id))
+    for c in data.closed_check(session, portfolio):
+        if c.open:
+            found.append((f"closed:{c.account_id}:{c.data_as_of}", c.account_id))
+    sent = data.waiting_outflows(data.transfers_check(session, portfolio))
+    rows = select(Transaction).where(Transaction.id.in_(sent)).order_by(Transaction.id)
+    for row in session.scalars(rows):
+        what = row.security_id or row.currency
+        found.append((f"transfer:{row.account_id}:{what}:{row.value_date}", row.account_id))
+    for f in data.same_funds_check(session, portfolio, False):
+        found.append((_fund_key(f.survivor_id, f.duplicate_id), None))
+    return [
+        Waiting(QUESTION, key, portfolio_id=portfolio_id, account_id=account_id)
+        for key, account_id in _numbered(found)
+    ]
+
+
+def _fund_key(one: int, other: int) -> str:
+    return f"fund:{min(one, other)}:{max(one, other)}"
+
+
+def _numbered(found: Iterable[tuple[str, int | None]]) -> list[tuple[str, int | None]]:
+    """Keys that are the same (two transfers of one security on one day) told apart by a number."""
+    seen: Counter[str] = Counter()
+    out = []
+    for key, account_id in found:
+        seen[key] += 1
+        out.append((key if seen[key] == 1 else f"{key}#{seen[key]}", account_id))
+    return out
+
+
+def admin_questions(session: Session) -> list[Waiting]:
+    """What an admin is asked in any portfolio: what reports say about securities that others hold
+    too, the currency of one that has none, and pairs others hold too that look like one fund."""
+    from tik.api.routes import admin
+
+    return [
+        Waiting(QUESTION, key)
+        for key in (
+            *(f"claim:{q.id}" for q in claims.open_claims(session)),
+            *(f"currency:{s.id}" for s in admin.currency_questions(session)),
+            *(
+                _fund_key(f.survivor_id, f.duplicate_id)
+                for f in same_fund.asked(session, None, is_admin=True)
+            ),
+        )
+    ]
+
+
+def files(session: Session, portfolio_id: int, now: datetime) -> list[Waiting]:
+    """The portfolio's staged files that have waited about a day (but for one that is approved and
+    being saved), and those that couldn't be read. One that waits for an action's type is a question
+    on Data, and so here; once that is answered, it is a file that waits to be saved."""
+    held = held_files(session, portfolio_id)
+    found = session.scalars(
+        select(Import)
+        .where(
+            Import.portfolio_id == portfolio_id,
+            Import.status.in_((ImportStatus.STAGED, ImportStatus.FAILED)),
+            Import.commit_run_id.is_(None),
+        )
+        .order_by(Import.id)
+    )
+    out = []
+    for imp in found:
+        at, code = staged_since(imp), FILE
+        if imp.status is ImportStatus.STAGED:
+            at += FILE_WAITS
+            # As Data counts them: one with no account yet, by its preview.
+            asks = (imp.preview_json or {}).get("unknown_actions")
+            if imp.id in held or (imp.account_id is None and asks):
+                code = QUESTION
+        if at <= now:
+            key = f"{'labels' if code == QUESTION else 'import'}:{imp.id}"
+            out.append(Waiting(code, key, at, portfolio_id, imp.account_id))
+    return out

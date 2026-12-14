@@ -155,15 +155,19 @@ def start_rebuild(
     return job_out(session, current, portfolio_security_ids(session, portfolio), portfolio.id)
 
 
+def currency_questions(session: Session) -> list[Security]:
+    """The securities an admin is asked the currency of."""
+    # One whose currency a report states is asked about as that (`listSecurityQuestions`).
+    stated = {c.security_id for c in claims.open_claims(session) if c.field is ClaimField.CURRENCY}
+    return [s for s in securities_without_currency(session) if s.id not in stated]
+
+
 @router.get("/currency-questions", dependencies=[AdminOnly], operation_id="listCurrencyQuestions")
 def list_currency_questions(session: SessionDep) -> list[CurrencyQuestionOut]:
     """Securities whose currency is unknown, in any portfolio: by name, without saying whose."""
-    # One whose currency a report states is asked about as that (`listSecurityQuestions`).
-    stated = {c.security_id for c in claims.open_claims(session) if c.field is ClaimField.CURRENCY}
     return [
         CurrencyQuestionOut(security_id=s.id, name=s.name, display_names=names_out(s))
-        for s in securities_without_currency(session)
-        if s.id not in stated
+        for s in currency_questions(session)
     ]
 
 

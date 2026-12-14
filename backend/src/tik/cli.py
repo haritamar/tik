@@ -434,7 +434,7 @@ def _unlink_members(args: argparse.Namespace) -> int:
 
 
 def cmd_members(args: argparse.Namespace) -> int:
-    from tik import access, people
+    from tik import access, notify, people
 
     if args.action == "unlink":
         return _unlink_members(args)
@@ -470,8 +470,11 @@ def cmd_members(args: argparse.Namespace) -> int:
                 print(f"{args.email!r} is not an email address")
                 return 1
             if args.action == "add":
+                managed = (email, Role.MANAGE) in [
+                    (u.email, role) for u, role in access.members(session, portfolio)
+                ]
                 try:
-                    access.add_member(
+                    member = access.add_member(
                         session, email=email, portfolio=portfolio, role=Role(args.role)
                     )
                 except access.LocalUserError:
@@ -481,6 +484,8 @@ def cmd_members(args: argparse.Namespace) -> int:
                     print(f"{email} is the only manager of {args.portfolio}; add another first")
                     return 1
                 session.commit()
+                if args.role == Role.MANAGE and not managed:
+                    notify.became_manager(db, get_settings(), member.id, portfolio.id)
                 auth = get_settings().auth
                 listed = auth.allowed_emails or auth.admin_emails
                 if listed and not people.is_allowed(session, auth, email):

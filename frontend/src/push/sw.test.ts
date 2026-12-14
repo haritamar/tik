@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createI18n } from "../i18n";
 import en from "../i18n/en.json";
 import he from "../i18n/he.json";
 
@@ -67,14 +68,18 @@ describe("the service worker", () => {
     const [lang, words, dir] = c;
     const pages = {
       approval_waiting: "/#/settings",
-      report_due: "/#/data",
       updates_failing: "/#/data",
       invited: "/#/",
       invitation_accepted: "/#/settings",
     };
-    const { other, ...told } = words.notifications.words;
+    const { other } = words.notifications.words;
+    const told = Object.fromEntries(
+      Object.entries(words.notifications.words).filter(
+        ([code]) => code !== "other" && !code.startsWith("summary_"),
+      ),
+    );
     expect(Object.keys(told).sort()).toEqual(Object.keys(pages).sort());
-    for (const code of Object.keys(pages) as (keyof typeof pages)[]) {
+    for (const [code, page] of Object.entries(pages)) {
       await push({ code, lang });
       expect(shown.mock.lastCall?.[0]).toBe(told[code]);
       expect(shown.mock.lastCall?.[1]).toMatchObject({
@@ -82,7 +87,16 @@ describe("the service worker", () => {
         dir,
         tag: code,
         renotify: true,
-        data: { page: pages[code] },
+        data: { page },
+      });
+    }
+    const { t } = createI18n(lang);
+    for (const count of [1, 2, 3, 10, 11, 20, 100]) {
+      await push({ code: "summary", lang, count });
+      expect(shown.mock.lastCall?.[0]).toBe(t("notifications.words.summary", { count }));
+      expect(shown.mock.lastCall?.[1]).toMatchObject({
+        tag: "summary",
+        data: { page: "/#/data" },
       });
     }
     await push({ code: "from_a_newer_version", lang });
@@ -93,7 +107,9 @@ describe("the service worker", () => {
   it("shows something also for a message it can't read", async () => {
     await fire("push", { data: null });
     await push({ code: "toString", lang: "constructor" });
+    await push({ code: "summary", lang: "he" });
     expect(shown.mock.calls.map(([title]) => title)).toEqual([
+      he.notifications.words.other,
       he.notifications.words.other,
       he.notifications.words.other,
     ]);
@@ -125,9 +141,9 @@ describe("the service worker", () => {
     });
 
     it("says which portfolio it is about, also in a new window", async () => {
-      await push({ code: "report_due", lang: "en", portfolio: 7 });
+      await push({ code: "summary", lang: "en", count: 3, portfolio: 7 });
       const [title, { data }] = shown.mock.lastCall ?? ["", {}];
-      expect(title).toBe(en.notifications.words.report_due); // the text doesn't
+      expect(title).toBe("tik has 3 things waiting for you"); // the text doesn't
       await tap(data);
       expect(openWindow).toHaveBeenCalledWith("/#/data?portfolio=7");
       const open = tab();
@@ -137,7 +153,7 @@ describe("the service worker", () => {
     });
 
     it("names no portfolio when the message doesn't", async () => {
-      await push({ code: "report_due", lang: "en" });
+      await push({ code: "summary", lang: "en", count: 1 });
       await tap(shown.mock.lastCall?.[1].data);
       expect(openWindow).toHaveBeenCalledWith("/#/data");
     });

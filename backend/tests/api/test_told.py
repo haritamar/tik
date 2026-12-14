@@ -79,8 +79,9 @@ def told(services: Services, *phones: Phone) -> list[tuple[str, str, int | None]
     found = []
     for address, body, _ in services.sent:
         message = by[address].read(body)
-        # Nothing but a code, a language and maybe a portfolio's id: no name, email or amount.
-        assert set(message) - {"portfolio"} == {"code", "lang"}
+        # Nothing but a code, a language and maybe a portfolio's id and a count: no name or amount.
+        assert set(message) - {"portfolio", "count"} == {"code", "lang"}
+        assert ("count" in message) == (message["code"] == "summary")
         found.append((address, message["code"], message.get("portfolio")))
     services.sent.clear()
     return sorted(found, key=lambda f: f[:2])
@@ -391,7 +392,7 @@ def test_a_due_report_is_told_to_the_managers_once(
     clock.at(8, day=LATE)
     morning()
     # One each, for all of their accounts in all of their portfolios.
-    expected = [(manager.address, "report_due"), (second.address, "report_due")]
+    expected = [(manager.address, "summary"), (second.address, "summary")]
     assert codes(services, manager, second) == expected
     morning()
     clock.at(8, day=LATE + timedelta(days=1))
@@ -421,11 +422,11 @@ def test_a_tap_opens_the_portfolio_when_it_is_all_in_one(
     account(b, two, "3", through=date(2026, 10, 31))
     clock.at(8, day=LATE)
     morning()
-    assert told(services, both, one_only) == [(FCM, "report_due", one), (APPLE, "report_due", one)]
+    assert told(services, both, one_only) == [(FCM, "summary", one), (APPLE, "summary", one)]
     account(b, one, "4", through=date(2026, 10, 31))
     clock.at(8, day=date(2026, 12, 11))  # November's, in both
     morning()
-    assert told(services, both, one_only) == [(FCM, "report_due", None), (APPLE, "report_due", one)]
+    assert told(services, both, one_only) == [(FCM, "summary", None), (APPLE, "summary", one)]
 
 
 def test_each_device_opens_the_portfolio_of_what_it_is_told(
@@ -478,7 +479,7 @@ def test_the_demo_is_never_told_about(
     assert services.sent == []
     account(b, own, "2")
     morning()
-    assert codes(services, other) == [(APPLE, "report_due")]
+    assert codes(services, other) == [(APPLE, "summary")]
 
 
 def test_what_isnt_told_as_due(b: Browser, services: Services, clock: Clock) -> None:  # noqa: F811
@@ -511,7 +512,7 @@ def test_what_isnt_told_as_due(b: Browser, services: Services, clock: Clock) -> 
         s.get_one(Import, waiting).status = ImportStatus.DISCARDED
         s.commit()
     morning()
-    assert codes(services, phone) == [(FCM, "report_due")]
+    assert codes(services, phone) == [(FCM, "summary")]
 
 
 @pytest.mark.parametrize(
@@ -566,11 +567,11 @@ def test_a_missed_morning_and_a_failed_one_are_made_up_for(
     services.answers = {FCM: 503}
     clock.at(8, day=LATE + timedelta(days=1))
     morning()
-    assert codes(services, phone) == [(FCM, "report_due")]
+    assert codes(services, phone) == [(FCM, "summary")]
     services.answers = {}
     clock.at(8, day=LATE + timedelta(days=2))
     morning()
-    assert codes(services, phone) == [(FCM, "report_due")]
+    assert codes(services, phone) == [(FCM, "summary")]
     morning()
     assert services.sent == []
 
@@ -610,20 +611,52 @@ def test_one_persons_error_doesnt_stop_the_others(
     turn_on(b, second, as_=MANAGER, kinds=["report_due"])
     account(b, b.portfolio("Two"), "2")
     always_on(b)
-    real = notify._tell
+    real = notify._waiting
 
     def deleted_meanwhile(*args: Any) -> Any:
+        found = real(*args)
         with db_of(b.client).sessions() as s:
             s.delete(s.scalars(select(Import).where(Import.account_id == gone)).one())
             s.flush()
             s.delete(s.get_one(Account, gone))
             s.commit()
-        return real(*args)
+        return found
 
-    monkeypatch.setattr(notify, "_tell", deleted_meanwhile)
+    monkeypatch.setattr(notify, "_waiting", deleted_meanwhile)
     clock.at(8, day=LATE)
     assert main(["job", "scheduled-notifications"]) == 1
-    assert codes(services, first, second) == [(APPLE, "report_due")]
+    assert codes(services, first, second) == [(APPLE, "summary")]
+
+
+def test_one_invitations_error_doesnt_stop_the_others(
+    b: Browser,  # noqa: F811
+    services: Services,  # noqa: F811
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    theirs, mine = Phone(FCM), Phone(APPLE)
+    turn_on(b, theirs, as_=OTHER, kinds=["invitations"])
+    turn_on(b, mine, as_=MANAGER, kinds=["invitations"])
+    clock.at(23)
+    b.invite(b.portfolio("One"), OTHER)
+    accept(b, OTHER)
+    b.enter(MANAGER)
+    b.invite(b.portfolio("Two"), OTHER)
+    clock.at(8, day=TOMORROW + timedelta(days=1))
+    real = notify._tell_one
+
+    def fail(*args: Any) -> bool:
+        if args[4] == notify.INVITED:
+            raise RuntimeError("invented")
+        return real(*args)
+
+    with monkeypatch.context() as m:
+        m.setattr(notify, "_tell_one", fail)
+        assert main(["job", "scheduled-notifications"]) == 1
+    assert codes(services, mine) == [(APPLE, "invitation_accepted")]
+    monkeypatch.setenv("TIK_ALLOWED_EMAILS", MANAGER)  # the other may no longer sign in
+    morning()
+    assert services.sent == []
 
 
 def test_a_record_of_it_doesnt_keep_the_account(b: Browser, clock: Clock) -> None:  # noqa: F811
@@ -756,7 +789,7 @@ def test_a_failed_refresh_doesnt_stop_the_due_check(
     refreshed(db_of(b.client), LATE)
     clock.at(8, day=LATE)
     morning()
-    assert codes(services, phone) == [(FCM, "report_due")]
+    assert codes(services, phone) == [(FCM, "summary")]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -805,4 +838,4 @@ def test_without_a_key_the_job_does_nothing(
 
 
 def test_every_code_has_a_kind() -> None:
-    assert set(notify.KIND.values()) == set(push.SINCE)
+    assert {*notify.KIND.values(), *notify.SUMMARY_KIND.values()} == set(push.SINCE)

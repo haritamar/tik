@@ -319,7 +319,10 @@ class FxSource(StrEnum):
 class NotificationKind(StrEnum):
     """What a user may be told on a device, each with a switch (old#357, old#360; `tik.notify`)."""
 
+    # These three are told together, as one summary in the morning.
     REPORT_DUE = "report_due"
+    QUESTIONS = "questions"
+    FILES_WAITING = "files_waiting"
     INVITATIONS = "invitations"
     APPROVALS = "approvals"  # admins only, as the next
     UPDATES_FAILING = "updates_failing"

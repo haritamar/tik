@@ -2266,11 +2266,19 @@
   },
   "notifications": {
     "title": "Notifications on this device",
-    "note": "tik can tell you on this device, also while it is closed. A notification never shows a name or an amount.",
+    "note": "tik can tell you on this device, also while it is closed. Reports, questions and files come together, at most once a day, in the morning. A notification never shows a name or an amount.",
     "kinds": {
       "report_due": {
         "label": "A report is due",
         "about": "In portfolios you manage, when an account's next report is late"
+      },
+      "questions": {
+        "label": "Questions for you",
+        "about": "In portfolios you manage, when there's a new question on the Data page"
+      },
+      "files_waiting": {
+        "label": "Files waiting",
+        "about": "In portfolios you manage, when a file has waited about a day to be saved, or couldn't be read"
       },
       "invitations": {
         "label": "Invitations",
@@ -2291,7 +2299,8 @@
     "failed": "That didn't work. Try again in a moment.",
     "words": {
       "approval_waiting": "Someone is waiting for your approval in tik",
-      "report_due": "It's time to update your reports in tik",
+      "summary_one": "tik has {{count}} thing waiting for you",
+      "summary_other": "tik has {{count}} things waiting for you",
       "updates_failing": "tik's automatic updates keep failing",
       "invited": "You were invited to a portfolio in tik",
       "invitation_accepted": "Your invitation in tik was accepted",

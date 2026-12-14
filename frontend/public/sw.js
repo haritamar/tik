@@ -1,13 +1,15 @@
 // tik's service worker, for notifications only (old#357). It answers no requests and keeps no files,
 // so the app loads and updates as it does without it. A message from the server is a code, the
-// reader's language and, when it is about one portfolio, its id. The words are here, and equal to
-// `notifications.words` in the locale files (src/push/sw.test.ts checks it). They show on a lock
-// screen: never a name, an email or a number.
+// reader's language and, when it is about one portfolio, its id; the morning's summary also has how
+// many things wait. The words are here, and equal to `notifications.words` in the locale files
+// (src/push/sw.test.ts checks it). They show on a lock screen: never a name, an email or an amount.
 
 const WORDS = {
   he: {
     approval_waiting: "מישהו ממתין לאישור שלכם ב־tik",
-    report_due: "הגיע הזמן לעדכן דוחות ב־tik",
+    summary_one: "דבר אחד ממתין לכם ב־tik",
+    summary_two: "שני דברים ממתינים לכם ב־tik",
+    summary_other: "{{count}} דברים ממתינים לכם ב־tik",
     updates_failing: "העדכונים האוטומטיים של tik נכשלים שוב ושוב",
     invited: "הוזמנתם לתיק ב־tik",
     invitation_accepted: "מישהו הצטרף לתיק ב־tik בעקבות הזמנה ששלחתם",
@@ -15,7 +17,8 @@ const WORDS = {
   },
   en: {
     approval_waiting: "Someone is waiting for your approval in tik",
-    report_due: "It's time to update your reports in tik",
+    summary_one: "tik has {{count}} thing waiting for you",
+    summary_other: "tik has {{count}} things waiting for you",
     updates_failing: "tik's automatic updates keep failing",
     invited: "You were invited to a portfolio in tik",
     invitation_accepted: "Your invitation in tik was accepted",
@@ -26,7 +29,7 @@ const WORDS = {
 /** Where a tap leads. People and the members are in Settings; an invitation is above every page. */
 const PAGES = {
   approval_waiting: "/#/settings",
-  report_due: "/#/data",
+  summary: "/#/data",
   updates_failing: "/#/data",
   invited: "/#/",
   invitation_accepted: "/#/settings",
@@ -48,14 +51,23 @@ function read(data) {
   }
 }
 
+/** The words for a code, in the form its count takes (as i18next picks it). */
+function say(lang, code, count) {
+  const words = WORDS[lang];
+  if (code !== "summary") return words[code];
+  if (!Number.isInteger(count)) return words.other;
+  const form = `summary_${new Intl.PluralRules(lang).select(count)}`;
+  return (words[form] ?? words.summary_other).replace("{{count}}", count);
+}
+
 const windows = () => self.clients.matchAll({ type: "window", includeUncontrolled: true });
 
 // Every message shows a notification, also one this version doesn't know: browsers require it.
 self.addEventListener("push", (event) => {
-  const { code, lang: asked, portfolio } = read(event.data);
+  const { code, lang: asked, portfolio, count } = read(event.data);
   const lang = Object.hasOwn(WORDS, asked) ? asked : "he";
   const known = Object.hasOwn(PAGES, code);
-  const shown = self.registration.showNotification(WORDS[lang][known ? code : "other"], {
+  const shown = self.registration.showNotification(say(lang, known ? code : "other", count), {
     lang,
     dir: lang === "he" ? "rtl" : "ltr",
     icon: "/icon-192.png",

@@ -187,13 +187,16 @@ class PushDevice(Base):
     report_due_since: Mapped[datetime | None] = mapped_column(UTCDateTime)
     invitations_since: Mapped[datetime | None] = mapped_column(UTCDateTime)
     updates_failing_since: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    questions_since: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    files_waiting_since: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class Notification(Base):
     """Something a user is told once on their devices (old#360; `tik.notify`): the row is what keeps
-    a second run from telling it again. `sent_at` NULL: it waits for the morning, or couldn't be
-    sent. The key names the event within its code: an account's missing period, an invitation, a run
-    of failures."""
+    a second run from telling it again. `sent_at` NULL: it waits for the morning, couldn't be
+    sent, or was there before the switch was turned on (a question, which has no time of its own:
+    `created_at` is when it was first seen). The key names the event within its code: an account's
+    missing period, a question, a file, an invitation, a run of failures."""
 
     __tablename__ = "notifications"
     __table_args__ = (UniqueConstraint("user_id", "code", "key"),)

@@ -2,9 +2,9 @@
 docs/plan/13-storage-backup-and-hosting-readiness.md, "Notifications on a device"). Who is told
 what, and when, is `tik.notify`.
 
-What is sent is a code, the reader's language and at most the id of the portfolio it is about,
-encrypted for the device; its service worker (`frontend/public/sw.js`) has the words, and they name
-nobody.
+What is sent is a code, the reader's language and at most the id of the portfolio it is about and
+how many things it counts, encrypted for the device; its service worker (`frontend/public/sw.js`)
+has the words, and they name nobody.
 
 The protocol, with `cryptography` and PyJWT instead of one more dependency: the message is encrypted
 to the device's keys (RFC 8291, one `aes128gcm` record of RFC 8188), and the request is signed
@@ -121,6 +121,8 @@ def is_push_address(address: str) -> bool:
 # When each kind was turned on; approvals are only on or off.
 SINCE = {
     NotificationKind.REPORT_DUE: PushDevice.report_due_since,
+    NotificationKind.QUESTIONS: PushDevice.questions_since,
+    NotificationKind.FILES_WAITING: PushDevice.files_waiting_since,
     NotificationKind.INVITATIONS: PushDevice.invitations_since,
     NotificationKind.UPDATES_FAILING: PushDevice.updates_failing_since,
 }
@@ -209,14 +211,16 @@ def remove_devices_of(session: Session, user_id: int) -> None:
 
 @dataclass(frozen=True)
 class Device:
-    """A row of `push_devices` with its user's language, apart from the database session, and the
-    portfolio a tap on the notification opens (None: the one last open there)."""
+    """A row of `push_devices` with its user's language, apart from the database session, the
+    portfolio a tap on the notification opens (None: the one last open there), and how many things
+    it says wait (only the morning's summary does)."""
 
     address: str
     p256dh: str
     auth: str
     locale: Locale
     portfolio_id: int | None = None
+    count: int | None = None
 
 
 def _hkdf(secret: bytes, *, salt: bytes, info: bytes, length: int) -> bytes:
@@ -283,6 +287,8 @@ def _send(
         told: dict[str, str | int] = {"code": code, "lang": device.locale.value}
         if device.portfolio_id is not None:
             told["portfolio"] = device.portfolio_id
+        if device.count is not None:
+            told["count"] = device.count
         message = json.dumps(told).encode()
         status = post(
             device.address,
@@ -311,15 +317,16 @@ def deliver(
     auth: AuthConfig,
     devices: list[Device],
     code: str,
-) -> bool:
-    """Send to every device, and forget those the push service says are gone. Whether a push
-    service took it for any of them; never raises."""
-    taken = False
+) -> set[str]:
+    """Send to every device, and forget those the push service says are gone. The addresses of those
+    whose push service took it; never raises."""
+    taken: set[str] = set()
     try:
         with ThreadPoolExecutor(max_workers=MAX_AT_ONCE) as pool:
             statuses = list(pool.map(lambda d: _send(key, auth, d, code), devices))
-        taken = any(s is not None and 200 <= s < 300 for s in statuses)
-        gone = [d.address for d, s in zip(devices, statuses, strict=True) if s in GONE]
+        answers = list(zip(devices, statuses, strict=True))
+        taken = {d.address for d, s in answers if s is not None and 200 <= s < 300}
+        gone = [d.address for d, s in answers if s in GONE]
         if gone:
             with db.sessions() as session:
                 session.execute(delete(PushDevice).where(PushDevice.address.in_(gone)))

@@ -136,11 +136,11 @@ def candidates(
     return found
 
 
-def asked(session: Session, portfolio_id: int, is_admin: bool) -> list[SameFund]:
+def asked(session: Session, portfolio_id: int | None, is_admin: bool) -> list[SameFund]:
     """What the user is asked: the portfolio's own pairs that nobody else holds (unless it
     answered no), and, for an admin, the pairs others hold too, in any portfolio (unless an admin
-    answered no). A pair is listed once."""
-    ids = [portfolio_id]
+    answered no). A pair is listed once. With no portfolio: only the pairs others hold too."""
+    ids = [] if portfolio_id is None else [portfolio_id]
     if is_admin:
         ids += [i for i in session.scalars(select(Portfolio.id).order_by(Portfolio.id))
                 if i != portfolio_id]  # fmt: skip
