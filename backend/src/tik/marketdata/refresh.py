@@ -320,8 +320,10 @@ def _no_rates_in(session: Session, currency: str, span: tuple[date, date]) -> bo
                 MarketdataFetch.range_from == span[0], MarketdataFetch.range_to == span[1])
         ))  # fmt: skip
 
+    # Yahoo answers 400 for a range before a symbol's first price.
     return any("HTTP Error 404" in (f.error or "") for f in answers("boi", currency)) and any(
-        f.status is FetchStatus.EMPTY for f in answers("yfinance", fx.yahoo_symbol(currency))
+        f.status is FetchStatus.EMPTY or "HTTP Error 400" in (f.error or "")
+        for f in answers("yfinance", fx.yahoo_symbol(currency))
     )
 
 

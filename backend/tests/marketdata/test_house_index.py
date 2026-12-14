@@ -9,7 +9,7 @@ from email.message import Message
 from urllib.error import HTTPError
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import Engine, event, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -47,6 +47,7 @@ from tik.marketdata.house_index import (
 )
 from tik.marketdata.refresh import Quotes, refresh, refresh_house_index
 from tik.marketdata.refresh import RefreshReport as Report
+from tik.marketdata.yahoo_http import HttpStatusError
 
 from .test_fx import boi
 
@@ -263,6 +264,33 @@ def test_a_series_another_refresh_stored_first_is_no_failure(
     assert session.scalars(select(MarketdataFetch.status)).all() == [FetchStatus.EMPTY]
 
 
+@pytest.mark.postgres_only
+def test_two_refreshes_storing_one_series_at_once(session: Session) -> None:
+    """The other one commits between this one's delete and its insert: no failure, one series."""
+    add_property(session, METRO)
+    session.commit()
+    engine = session.get_bind()
+    assert isinstance(engine, Engine)
+    raced: list[str] = []
+
+    def race(conn: object, cursor: object, statement: str, *rest: object) -> None:
+        if statement.startswith("DELETE FROM house_index") and not raced:
+            raced.append(statement)
+            with Session(engine) as other:
+                other.add(HouseIndexPoint(series=METRO, date=date(2026, 6, 30), value=D(9)))
+                other.commit()
+
+    event.listen(engine, "after_cursor_execute", race)
+    try:
+        report = Report()
+        refresh_house_index(session, Source(fhfa=metro((2026, 2, "9"))).get, TODAY, report)
+    finally:
+        event.remove(engine, "after_cursor_execute", race)
+    assert raced and report.results == []
+    assert stored(session, METRO) == {date(2026, 6, 30): D(9)}
+    assert session.scalars(select(MarketdataFetch.status)).all() == [FetchStatus.EMPTY]
+
+
 def test_a_failed_write_keeps_the_series(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     add_property(session, METRO)
     store(session, METRO, {date(2026, 3, 31): D(100)})
@@ -322,7 +350,10 @@ def test_the_refresh_fetches_rates_from_the_first_property_value(session: Sessio
     assert rate is not None and rate.rate_to_ils == D("3.65")
 
 
-def test_days_before_a_currencys_first_rate_are_asked_for_once(session: Session) -> None:
+@pytest.mark.parametrize("nothing", [Quotes({}, None), HttpStatusError(400)])
+def test_days_before_a_currencys_first_rate_are_asked_for_once(
+    session: Session, nothing: Quotes | HttpStatusError
+) -> None:
     """An old property: neither source has rates that early, which is no news at each refresh."""
     account = add_property(session, None, currency="USD")
     session.add(Cpi(period="2026-10", value=D(1), base_period="2024"))
@@ -340,7 +371,9 @@ def test_days_before_a_currencys_first_rate_are_asked_for_once(session: Session)
         asked.append(start)
         if len(asked) == 1:
             raise OSError("down")  # no answer: asked again
-        return Quotes({}, None)
+        if isinstance(nothing, HttpStatusError):  # what Yahoo answers before its first price
+            raise nothing
+        return nothing
 
     for _ in range(4):
         refresh(session, TODAY, source.get, history)
