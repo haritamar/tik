@@ -1829,6 +1829,28 @@ describe("the Data page", () => {
       expect(await within(card).findByRole("alert")).toBeInTheDocument();
     });
 
+    it("changes the answer that someone else gave meanwhile, after a refusal", async () => {
+      state.kinds = [unknown()];
+      state.writes["POST /api/health/kinds"] = () => {
+        state.kinds = [unknown({ answer: "bond" })];
+        return [204, null];
+      };
+      renderPage();
+      const card = await kindCard();
+      fireEvent.click(within(card).getByRole("button", { name: "Bond" }));
+      fireEvent.click(await within(card).findByRole("button", { name: s.questions.changeAnswer }));
+      state.writes["POST /api/health/kinds"] = () => {
+        state.kinds = [unknown({ answer: "stock" })];
+        return [409, { code: "question_closed", message: "x", details: {} }];
+      };
+      fireEvent.click(within(card).getByRole("button", { name: "ETF" }));
+      expect(await within(card).findByText(/tik has it as "Share"/)).toBeInTheDocument();
+      state.writes["POST /api/health/kinds"] = () => [204, null];
+      fireEvent.click(within(card).getByRole("button", { name: "ETF" }));
+      expect(await within(card).findByText(/Recorded: .*Old paper.*ETF/)).toBeInTheDocument();
+      expect(writes("POST")[2]?.body).toEqual({ security_id: 41, kind: "etf", replaces: "stock" });
+    });
+
     it("lists an earlier answer, which opens its card again to be changed", async () => {
       state.kinds = [unknown({ answer: "stock" })];
       state.writes["POST /api/health/kinds"] = () => {

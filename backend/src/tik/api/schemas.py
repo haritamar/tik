@@ -1173,7 +1173,8 @@ class CommitIn(In):
         max_length=20_000,
         description="the `token` of the preview the user approved. Also for "
         "a file saved on its own: 409 `preview_changed` when it would now change a security that "
-        "others hold and that preview didn't say so",
+        "others hold, or replace a currency or a kind the user picked, and that preview didn't "
+        "say so",
     )
 
     @model_validator(mode="after")

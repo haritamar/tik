@@ -1795,7 +1795,11 @@ function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind
   // One that others hold too is an administrator's, whatever their role here.
   const decides = canManage || question.shared;
   const given = answer?.type === "confirmed" ? answer.securityKind : undefined;
-  const current = given ?? (question.answer as SecurityKindAnswer | null);
+  // After a refusal, the answer that someone else gave meanwhile, read again: not this card's.
+  const latest = useKindQuestions().answered.find((q) => q.security_id === question.security_id);
+  const current = (
+    save.isError && latest ? latest.answer : (given ?? question.answer)
+  ) as SecurityKindAnswer | null;
   let body: ReactNode;
   if (given !== undefined && !changing) {
     body = (

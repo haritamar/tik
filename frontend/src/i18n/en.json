@@ -236,7 +236,7 @@
       "track_file_conflict": "Another request is saving this file. Check the list and try again.",
       "needs_answer": "It still needs your answer: see its steps.",
       "would_replace_rows": "It would replace data already saved. Check what it changes, then save it on its own.",
-      "preview_changed": "What the file does has changed since you looked at it, because something else was saved. Check it again, then save it.",
+      "preview_changed": "What the file does has changed since you looked at it, because something else was saved or answered. Check it again, then save it.",
       "question_closed": "This isn't asked any more. The list has been refreshed.",
       "question_changed": "The question changed since it was shown. Look at it again.",
       "merge_conflict": "An account holds both securities on the same day, so they can't be merged. They may really be different.",
