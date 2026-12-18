@@ -136,6 +136,9 @@ def test_an_adjusted_opening_is_the_statements_opening() -> None:
     result = parse(report(**ms.PHX_POLICY_ADJUSTED))  # its deposits' total row is split, too
     assert result.statement is not None
     assert result.statement.opening == D("43816.60") + D(1900)
+    assert result.statement.printed_opening == D("43816.60")
+    plain = parse(report()).statement
+    assert plain is not None and plain.printed_opening is None
     assert RESTATED not in {t.raw_action for t in result.transactions}  # staging books it
     assert total(result, T.FUND_RETURN) == D("-901.90") and not result.warnings
 

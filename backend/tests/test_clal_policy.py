@@ -255,6 +255,9 @@ def test_a_year_that_restates_its_opening_states_the_adjusted_one() -> None:
     # Opens at zero, the adjustment brings back 200.70: the statement opens there (staging books
     # the difference from the previous closing), and the adjustment row isn't a movement.
     assert (result.statement.opening, result.statement.closing) == (D("200.70"), D("192.70"))
+    assert result.statement.printed_opening == 0
+    first = parse(yearly()).statement
+    assert first is not None and first.printed_opening is None
     assert RESTATED not in {t.raw_action for t in result.transactions}
     assert {t.type for t in result.transactions} == {T.FEE_MGMT, T.FUND_RETURN}
     assert not result.warnings
