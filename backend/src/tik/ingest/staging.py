@@ -42,6 +42,7 @@ from tik.db.enums import (
     KindSource,
     MappingCondition,
     PriceUnit,
+    PropertyItem,
     ReportKind,
     SecurityKind,
     TransactionType,
@@ -869,6 +870,34 @@ class ImportService(Matching):
             )
         return out
 
+    def _costs_replaced(self, account: Account, result: ParseResult) -> Note | None:
+        """That the file's costs of buying will count instead of those typed with the property,
+        unless a saved row already does. (A row in another currency is a conflict of its own.)"""
+        costs = [
+            r.amount_ccy
+            for r in result.transactions
+            if r.property_item is PropertyItem.PURCHASE_COSTS
+            and r.currency == account.base_currency
+        ]
+        if not costs:
+            return None
+        saved = self.session.scalars(
+            select(Transaction).where(Transaction.account_id == account.id)
+        ).all()
+        home = load_home(self.session, account, saved)
+        if home is None or not home.purchase_costs:
+            return None
+        amount = sum(costs, Decimal(0))
+        return Note(
+            "property_costs_replaced",
+            f"this file's costs of buying, {amount:,.2f} {account.base_currency}, will count "
+            f"instead of the {home.purchase_costs:,.2f} {account.base_currency} entered with the "
+            "property. If the file doesn't list them all, add the missing ones to it",
+            amount=amount,
+            typed_amount=home.purchase_costs,
+            currency=account.base_currency,
+        )
+
     def _manager_owed(
         self, account: Account, result: ParseResult, d: Diff[Transaction, ParsedTransaction]
     ) -> Note | None:
@@ -1307,6 +1336,8 @@ class ImportService(Matching):
                     )
                 if account is not None and account.account_kind is AccountKind.PROPERTY:
                     preview.conflicts += self._property_conflicts(account, result)
+                    if (replaced := self._costs_replaced(account, result)) is not None:
+                        preview.warnings.append(replaced)
                 if imp.parser_version == CORRECTION_VERSION:
                     blocked = len(preview.conflicts)
                     for report in _live_reports(self.session, imp.account_id):

@@ -254,6 +254,32 @@ def test_a_payout_of_more_than_came_in_is_said(client: TestClient) -> None:
     assert imp["preview"]["ready"]
 
 
+def test_costs_that_replace_the_typed_ones_are_said(client: TestClient) -> None:
+    """Only while the typed ones count: not once a saved row states the costs."""
+
+    def said(*rows: str, home: str = "Home", covers: str = YEARS) -> list[dict[str, Any]]:
+        data = rows_file(*rows, home=home, covers=covers)
+        imp = staged(upload(client, **{f"{home}.csv": data})[f"{home}.csv"])
+        assert client.delete(f"/api/imports/{imp['id']}").status_code == 204
+        return [n for n in imp["preview"]["warnings"] if n["code"] == "property_costs_replaced"]
+
+    add(client, first_value=BOUGHT, purchase_costs="50000")
+    add(client, name="Untyped", first_value=BOUGHT)
+    lawyer = "01/01/2023,purchase_costs,owner,ILS,8000,lawyer,"
+    agent = "02/01/2023,purchase_costs,owner,ILS,1500.50,agent,"
+    [note] = said(lawyer, agent)
+    params = note["params"]
+    assert (D(params["amount"]), D(params["typed_amount"])) == (D("9500.50"), 50000)
+    assert params["currency"] == "ILS"
+    assert "9,500.50 ILS" in note["text"] and "50,000.00 ILS" in note["text"]
+    assert said("01/02/2023,rent,owner,ILS,100,,") == []
+    assert said(lawyer, home="Untyped") == []
+    assert said(lawyer.replace("ILS", "USD")) == []  # can't be saved, which a conflict says
+
+    save(client, lawyer, covers="01/01/2023,01/01/2023")
+    assert said(agent, covers="02/01/2023,31/12/2023") == []
+
+
 def test_a_file_again_replaces_its_period(client: TestClient) -> None:
     home = add(client)["account_id"]
     rows = ("02/01/2023,rent,owner,ILS,100,,", "02/02/2023,rent,owner,ILS,100,,")

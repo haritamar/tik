@@ -1991,6 +1991,7 @@
     "corrections_need_reports": "Corrections go inside the account's official reports. Rows before them belong in a manual history file.",
     "property_currency": "This property's amounts are all in {{currency}}. Convert the amounts in rows {{rows}}.",
     "property_rows_early": "The property is known from {{start}}, and rows {{rows}} are from before that day. Remove them, or correct the day the property is known from.",
+    "property_costs_replaced": "This file lists costs of buying of {{amount}}. They will count instead of the {{typed_amount}} you entered with the property. If the file doesn't list all the costs, add the missing ones to it.",
     "property_cash_negative": "By {{day}}, {{amount}} more had left the cash the property's manager holds than had come in. Check that no rent or deposit is missing. If the manager paid in advance for you, all is well.",
     "corrections_replaced_by_report_one": "A row entered by hand on {{first}} falls inside this report. The report's own figures replace it.",
     "corrections_replaced_by_report_other": "{{count}} rows entered by hand between {{first}} and {{last}} fall inside this report. The report's own figures replace them.",
