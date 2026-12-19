@@ -211,6 +211,7 @@ describe("auth", () => {
         expect(screen.getByText(words.privacy.sections[id].body)).toBeInTheDocument();
       }
       expect(screen.getByText(words.privacy.sections.data.stored)).toBeInTheDocument();
+      expect(screen.getByText(words.privacy.sections.sharing.address)).toBeInTheDocument();
     });
 
     it("names the provider people sign in with", async () => {

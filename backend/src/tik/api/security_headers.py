@@ -12,8 +12,8 @@ script in `frontend/index.html` no longer matches its hash). Where each source i
   No `'unsafe-inline'`, no `'unsafe-eval'`.
 - `style-src 'self' 'unsafe-inline'`: Mantine sets inline styles (style attributes and
   injected rules), and `index.html` has the first screen's own `<style>`.
-- `img-src 'self' data:`: the logo and icons are files; `data:` is for an SVG or image a
-  library inlines.
+- `img-src 'self' data: https://tile.openstreetmap.org`: the logo and icons are files; `data:` is
+  for an SVG or image a library inlines; the map of a property is OpenStreetMap's tiles (#34).
 - `connect-src 'self' https://storage.googleapis.com`: the API is the same origin; a hosted
   upload too big for a request goes with `fetch` PUT straight to a signed Cloud Storage URL
   (`storage.signed_upload_url`, the `storage.googleapis.com` host of any bucket: no bucket is
@@ -41,7 +41,7 @@ _DIRECTIVES = (
     "default-src 'self'",
     f"script-src 'self' '{INLINE_SCRIPT_HASH}'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: https://tile.openstreetmap.org",
     "connect-src 'self' https://storage.googleapis.com",
     "worker-src 'self'",
     "manifest-src 'self'",

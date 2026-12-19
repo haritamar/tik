@@ -48,6 +48,7 @@ export function PrivacyPage() {
               </>
             )}
             <Text>{t(`privacy.sections.${id}.body`, provider)}</Text>
+            {id === "sharing" && <Text>{t("privacy.sections.sharing.address")}</Text>}
           </Stack>
         ))}
       </Stack>

@@ -7070,6 +7070,144 @@
         }
       }
     },
+    "/api/properties/{account_id}/address": {
+      "post": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Check Address",
+        "description": "Have the address looked up, if it wasn't or the lookup failed; an address already looked up\nisn't asked for again. Error: address_incomplete (422: it needs a street and a city).",
+        "operationId": "checkPropertyAddress",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Answer Address",
+        "description": "Whether the suggested address is the property's. Error: address_changed (409: this isn't\nwhat is suggested now).",
+        "operationId": "answerPropertyAddress",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressAnswerIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
     "/api/properties/{account_id}/values": {
       "post": {
         "tags": [
@@ -8009,6 +8147,38 @@
         ],
         "title": "AccountQuestionOut",
         "description": "What to ask about the account, when tik couldn't decide alone."
+      },
+      "AddressAnswerIn": {
+        "properties": {
+          "matched": {
+            "type": "string",
+            "maxLength": 600,
+            "title": "Matched",
+            "description": "the suggested address the user was asked of"
+          },
+          "correct": {
+            "type": "boolean",
+            "title": "Correct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "matched",
+          "correct"
+        ],
+        "title": "AddressAnswerIn"
+      },
+      "AddressCheck": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "suggested",
+          "confirmed",
+          "not_found",
+          "failed"
+        ],
+        "title": "AddressCheck",
+        "description": "How far the lookup of a property's address got (`tik.marketdata.geocode`). None: it wasn't\nlooked up."
       },
       "AllocationOut": {
         "properties": {
@@ -14409,6 +14579,64 @@
         "title": "PropertyItem",
         "description": "What a row of a property is (docs/plan/05-parsers/07-manual-history.md, \"A property's rows\"):\nthe words its type has no room for. Its `TransactionType` says how it counts."
       },
+      "PropertyLocationOut": {
+        "properties": {
+          "check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AddressCheck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how far the lookup of the address got; null: it wasn't looked up"
+          },
+          "matched": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched",
+            "description": "the address found; suggested: ask whether it is it"
+          },
+          "latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitude",
+            "description": "only once the address is confirmed"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitude"
+          }
+        },
+        "type": "object",
+        "required": [
+          "check",
+          "matched",
+          "latitude",
+          "longitude"
+        ],
+        "title": "PropertyLocationOut"
+      },
       "PropertyOut": {
         "properties": {
           "account_id": {
@@ -14498,6 +14726,9 @@
             "title": "Purchase Costs",
             "description": "as typed with the purchase; a file's rows of them count instead"
           },
+          "location": {
+            "$ref": "#/components/schemas/PropertyLocationOut"
+          },
           "values": {
             "items": {
               "$ref": "#/components/schemas/PropertyValueOut"
@@ -14531,6 +14762,7 @@
           "has_mortgage",
           "index_series",
           "purchase_costs",
+          "location",
           "values",
           "estimate"
         ],

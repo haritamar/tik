@@ -99,6 +99,7 @@ NO_DEMO_VALUE = {
 }
 
 NOT_COVERED: dict[type[enum.StrEnum], str] = {
+    enums.AddressCheck: "the demo is never looked up: its homes have a confirmed address",
     enums.CashSource: "where a balance came from: no page shows it",
     enums.ClaimField: "an admin's question about a shared security, which the demo never raises",
     enums.ClaimStatus: "as ClaimField",

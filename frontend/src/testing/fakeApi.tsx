@@ -760,6 +760,7 @@ export const FLAT: S["PropertyOut"] = {
   has_mortgage: false,
   index_series: "cbs:1",
   purchase_costs: "30000",
+  location: { check: null, matched: null, latitude: null, longitude: null },
   values: [
     { id: 1, date: "2022-03-01", month_only: true, amount: "900000", kind: "purchase" },
     { id: 2, date: "2026-05-20", month_only: false, amount: "1100000", kind: "appraisal" },

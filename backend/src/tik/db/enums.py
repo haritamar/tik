@@ -110,6 +110,17 @@ class Occupancy(StrEnum):
     LIVED_IN = "lived_in"
 
 
+class AddressCheck(StrEnum):
+    """How far the lookup of a property's address got (`tik.marketdata.geocode`). None: it wasn't
+    looked up."""
+
+    WAITING = "waiting"
+    SUGGESTED = "suggested"  # found an address that reads differently: the user is asked
+    CONFIRMED = "confirmed"
+    NOT_FOUND = "not_found"  # nothing found, or the user said that it is another place
+    FAILED = "failed"  # no answer: it can be asked again
+
+
 class PropertyValueKind(StrEnum):
     """Where a property's dated value came from. The purchase price is the first one, if known."""
 

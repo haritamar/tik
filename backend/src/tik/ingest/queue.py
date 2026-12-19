@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from tik.db.enums import FeedbackStatus, ImportStatus, Institution
 from tik.db.models import ErrorLog, Import, ImportRun
 from tik.ingest.raw_store import RawStore
+from tik.marketdata.geocode import has_waiting
 
 SHA_LENGTH = 64
 # A preview marked due is recomputed once its mark is this old: a run of commits (approving many
@@ -211,7 +212,8 @@ def store_preview(
 
 def has_work(session: Session, now: datetime | None = None, skip: Collection[int] = ()) -> bool:
     """Whether a worker has anything to do: a run of approved files, a queued file, one a dead
-    worker holds, or a due preview (not one of `skip`, which this run could not compute)."""
+    worker holds, a due preview (not one of `skip`, which this run could not compute), or an address
+    to look up."""
     now = now or datetime.now(UTC)
     stale = and_(
         Import.status == ImportStatus.PROCESSING,
@@ -228,7 +230,7 @@ def has_work(session: Session, now: datetime | None = None, skip: Collection[int
     return (
         session.scalar(select(ImportRun.id).where(ImportRun.finished_at.is_(None)).limit(1))
         is not None
-    )
+    ) or has_waiting(session)
 
 
 def raw_wanted(session: Session, imp: Import, *, errors_keep: bool = False) -> bool:
