@@ -409,9 +409,9 @@ def _percent(text: str | None, code: str, low: Decimal, high: Decimal) -> Decima
     return value
 
 
-def fund_details(session: Session, security: Security) -> FundDetailsOut:
+def fund_details(session: Session, portfolio: Portfolio, security: Security) -> FundDetailsOut:
     day = local_today()
-    facts = FundFacts(session)
+    facts = FundFacts(session, portfolio.id)
     row = session.get(FundMetadata, security.id)
     manual = None
     if row is not None and row.is_manual:
@@ -443,7 +443,7 @@ def get_fund_details(
     basis (manual, the issuer, Funder, Yahoo, Maya fee history, TASE list, band, classification or
     the default for its kind) and whether it is an estimate. A figure no source has is null:
     unknown, never 0. Only for the fund kinds (otherwise 422 not_a_fund)."""
-    return fund_details(session, _fund(session, portfolio, security_id))
+    return fund_details(session, portfolio, _fund(session, portfolio, security_id))
 
 
 @router.put(
@@ -496,7 +496,7 @@ def set_fund_details(
             session.rollback()
             if attempt == 2:
                 raise
-    return fund_details(session, security)
+    return fund_details(session, portfolio, security)
 
 
 @router.delete(
@@ -513,7 +513,7 @@ def clear_fund_details(
     if row is not None and row.is_manual:
         session.delete(row)
         session.commit()
-    return fund_details(session, security)
+    return fund_details(session, portfolio, security)
 
 
 # Classification: what tik derives for a security and the user's tag over it. Securities are
@@ -541,9 +541,11 @@ def _classification_out(res: Resolved) -> ClassificationOut:
     )
 
 
-def classification_details(session: Session, security: Security) -> ClassificationDetailsOut:
+def classification_details(
+    session: Session, portfolio: Portfolio, security: Security
+) -> ClassificationDetailsOut:
     day = local_today()
-    classifier = Classifier(session)
+    classifier = Classifier(session, FundFacts(session, portfolio.id))
     derived = classifier.derived(security.id, day)
     row = classifier.manual(security.id)
     manual = None
@@ -575,7 +577,7 @@ def get_classification(
     """A security's asset class (as parts: a fund is looked through), region, style and manager,
     as tik derives them, the user's tag where there is one, and the result (the tag wins per
     dimension). A 404 when the portfolio doesn't hold the security."""
-    return classification_details(session, _security(session, portfolio, security_id))
+    return classification_details(session, portfolio, _security(session, portfolio, security_id))
 
 
 @router.put(
@@ -616,7 +618,7 @@ def set_classification(
         if row is not None:
             session.delete(row)
             session.commit()
-        return classification_details(session, security)
+        return classification_details(session, portfolio, security)
     for attempt in (1, 2):  # another request may insert the row between the look and the save
         row = session.get(SecurityClassification, security.id)
         if row is None:
@@ -635,4 +637,4 @@ def set_classification(
             session.rollback()
             if attempt == 2:
                 raise
-    return classification_details(session, security)
+    return classification_details(session, portfolio, security)

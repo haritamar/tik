@@ -16,7 +16,8 @@ after it, null cells skipped, used as is), catalog classification (ETFs only), T
 midpoint, kind default (money market 0). FX: manual, Funder, FX band midpoint. Bonds: manual,
 then Funder (#280).
 Leveraged and reverse funds get no estimate (only manual or Funder). A fund bought abroad (no
-entry by number) takes the classification facts of the one Foreign ETFs entry with its ISIN
+entry by number) takes the classification facts of the one Foreign ETFs entry with its ISIN (its
+own, else the one the portfolio's import records state, `FundFacts.isin`)
 (`class_entry`: equity, FX band, asset class; ISIN only, never a name; nothing else of the entry,
 so fees, kind, prices and identity stay as for any fund bought abroad). Below that, for an ETF
 with no entry at all, Yahoo's asset mix (`FundYahooMix`, old#261): stocks = its stockPosition, bonds
@@ -48,6 +49,7 @@ from tik.db.enums import AssetClass, FeeSource, SecurityKind
 from tik.db.models import FundExposure, FundFee, FundMetadata, FundYahooMix, Security
 from tik.marketdata import fee_listings, fund_catalog
 from tik.marketdata.fund_catalog import FundEntry
+from tik.marketdata.stated_isin import isin_of
 from tik.marketdata.tase import tase_number
 
 
@@ -185,11 +187,18 @@ class _Facts:
 
 
 class FundFacts:
-    """Per security, loaded once on first use (Costs asks per day over years)."""
+    """Per security, loaded once on first use (Costs asks per day over years). `portfolio_id`:
+    whose figures these are, so whose import records may state an ISIN (None: none's, as in the
+    refresh job, which works for every portfolio)."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, portfolio_id: int | None = None) -> None:
         self.session = session
+        self._portfolios = () if portfolio_id is None else (portfolio_id,)
         self._facts: dict[int, _Facts | None] = {}
+
+    def isin(self, security: Security) -> str | None:
+        """The security's ISIN, its own or else the one the portfolio's records state."""
+        return isin_of(self.session, security, self._portfolios)
 
     def _load(self, security_id: int) -> _Facts | None:
         if security_id in self._facts:
@@ -214,7 +223,7 @@ class FundFacts:
                            yahoo)  # fmt: skip
             facts.class_entry = entry
             if entry is None:  # no number, or one TASE's lists don't have (a broker's own)
-                facts.class_entry = fund_catalog.foreign_etf_by_isin(sec.isin)
+                facts.class_entry = fund_catalog.foreign_etf_by_isin(self.isin(sec))
             if entry is None and sec.kind is SecurityKind.ETF:
                 facts.yahoo_mix = list(self.session.scalars(
                     select(FundYahooMix).where(FundYahooMix.security_id == security_id)

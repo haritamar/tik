@@ -83,7 +83,7 @@ def held_security_ids(session: Session, portfolio_id: int, today: date) -> set[i
 
 
 def fee_questions(session: Session, portfolio_id: int, today: date) -> list[FundFeeQuestion]:
-    facts = FundFacts(session)
+    facts = FundFacts(session, portfolio_id)
     out = []
     for security_id in held_security_ids(session, portfolio_id, today):
         security = session.get(Security, security_id)
