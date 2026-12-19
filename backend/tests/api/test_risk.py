@@ -70,10 +70,11 @@ def test_risk_figures_of_each_scope(client: TestClient) -> None:
         (home, "risk_property")]  # fmt: skip
     assert all(r["risk"] is None for r in out["rows"])  # calendar years have none
     plain = client.get("/api/analytics/returns", params=params | {"by": "security"}).json()
+    (row,) = plain["rows"]
+    assert row["security_id"] == security and row["risk"] == figures
     yearly = client.get("/api/analytics/returns",
                         params=params | {"by": "security", "yearly": True}).json()  # fmt: skip
-    for (row,) in (plain["rows"], yearly["all_time"]):
-        assert row["security_id"] == security and row["risk"] == figures
+    assert yearly["all_time"][0]["risk"] is None  # the page reads them from the other answer
     late = client.get("/api/analytics/returns", params=params | {"start": "2024-02-01"}).json()
     assert {r["risk"]["why"]["code"] for r in late["all_time"] if r["account_id"] != home} == {
         "risk_too_short"}  # fmt: skip

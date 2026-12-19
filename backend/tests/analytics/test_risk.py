@@ -5,6 +5,7 @@ One outside account that buys 10 X on 01/01/2024, T, and two whole years of mont
 
 from __future__ import annotations
 
+import statistics
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal as D
@@ -191,7 +192,9 @@ def test_a_month_bought_on_its_first_day_counts() -> None:
     }
     found = Growth(BEGIN, date(2024, 4, 30), BEGIN, D("1.331"), marks)
     flows = [Flow(date(2024, 2, 1), D(-5), "BUY", 1), Flow(date(2024, 4, 2), D(-5), "BUY", 1)]
-    assert monthly_returns(found, BEGIN, flows) == {date(2024, 2, 29): pytest.approx(0.1)}
+    assert monthly_returns(found, BEGIN, flows, {date(2024, 2, 1): D(5)}) == {
+        date(2024, 2, 29): pytest.approx(0.1)
+    }
 
 
 def test_a_scope_with_no_return_or_no_value_says_why(session: Session) -> None:
@@ -233,6 +236,49 @@ def test_an_account_whose_gain_comes_in_one_sum_is_left_out(session: Session) ->
         t.raw_json = {"estimate": TRACK_ESTIMATE}
     tracked = period_risk(mine, market, date.min, END)
     assert tracked is not None and tracked.nominal is not None
+
+
+def test_a_late_fee_does_not_make_a_month_whole(session: Session) -> None:
+    """Sold out in January 2024, a fee on 1 February, bought again on the 15th: February isn't a
+    whole month."""
+    b, x = book_of(session, EVEN)
+    for day in (date(2024, 2, 14), date(2024, 2, 15)):
+        session.add(Price(security_id=x.id, date=day, source=PriceSource.MANUAL,
+                          close=D(100), currency="ILS", unit=PriceUnit.MAJOR))  # fmt: skip
+    b.add(b.account, x, ENDS[0], SELL, "-10", "1030")
+    b.add(b.account, None, date(2024, 2, 1), TransactionType.FEE_ACCOUNT, None, "-1")
+    b.add(b.account, x, date(2024, 2, 15), BUY, "10", "-1000")
+    risk = risk_of(b)
+    assert risk.why is not None and risk.why.code == "risk_too_short"
+    assert risk.why.params["months"] == 22  # without January (sold on its last day) and February
+
+
+def test_a_total_with_an_account_valued_to_an_earlier_day(session: Session) -> None:
+    """Its money leaves on its last day: the other account's months alone follow."""
+    b, _ = book_of(session, EVEN)
+    flat = b.add_account("Flat")
+    y = b.security("1100002", dict.fromkeys([BEGIN, *ENDS], D(100)))
+    b.add(flat, y, BEGIN, BUY, "10", "-1000")
+    loaded = b.loaded()
+    (early,) = [d for d in loaded if d.account.id == flat.id]
+    early.health.valued_to = ENDS[11]
+    market = Market(session, b.portfolio.id)
+    risk = period_risk(loaded, market, date.min, END)
+    assert risk is not None and risk.nominal is not None and risk.months == 24
+    # Half of the money doesn't move in 2024, then all that is left does.
+    level, expected = D(100), []
+    for i, r in enumerate(EVEN):
+        expected.append(float(level * r / (level + 100) if i < 12 else r))
+        level *= 1 + r
+    assert risk.nominal.volatility == pytest.approx(statistics.stdev(expected) * 12**0.5)
+
+
+def test_a_fall_within_the_first_month_names_its_days(session: Session) -> None:
+    b, _ = book_of(session, [D("-0.2"), *[D("0.01")] * 23])
+    risk = risk_of(b)
+    assert risk.nominal is not None
+    assert (risk.nominal.fall.peak, risk.nominal.fall.trough) == (BEGIN, ENDS[0])
+    assert "(01/01/2024 to 31/01/2024)" in risk_text(risk)
 
 
 def test_nothing_in_the_period(session: Session) -> None:

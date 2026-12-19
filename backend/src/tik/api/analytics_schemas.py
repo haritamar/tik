@@ -284,7 +284,9 @@ class MovesOut(BaseModel):
         description="the standard deviation of the monthly returns, a year (times the root of 12)"
     )
     fall: float = Field(description="the largest fall from a high to a later low, 0 or below")
-    peak: date | None = Field(description="the day of that high (a month's end); None: no fall")
+    peak: date | None = Field(
+        description="the day of that high (a month's end, or the period's first); None: no fall"
+    )
     trough: date | None = Field(description="the day of that low")
 
     @classmethod

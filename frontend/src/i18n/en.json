@@ -1233,6 +1233,7 @@
         "USD": "Compared with 3-month US Treasury bills"
       },
       "basis": "From {{months}} whole months of returns, since {{date}}.",
+      "basis_real": "From {{months}} whole months of returns after inflation, since {{date}}.",
       "without": "Without {{names}}:",
       "short": {
         "tooShort": "Under 24 months",

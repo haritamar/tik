@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -108,10 +108,13 @@ def _no_monthly(d: AccountData, start: date, end: date) -> Note | None:
     return None
 
 
-def monthly_returns(found: Growth, first: date, flows: Iterable[Flow]) -> dict[date, float]:
+def monthly_returns(
+    found: Growth, first: date, flows: Iterable[Flow], values: Mapping[date, Decimal]
+) -> dict[date, float]:
     """The return of each whole month with something held at both its ends, by the month's last
-    day. A month that began with nothing held counts when money came in on its first day."""
-    opened = {f.day for f in flows if f.kind != "closing" and f.amount < 0}
+    day. A month that began with nothing held counts when money came in on its first day and
+    stayed (a late fee after a full sale doesn't). `values`: the scope's, on each flow day."""
+    opened = {f.day for f in flows if f.kind != "closing" and f.amount < 0 and values.get(f.day)}
     out: dict[date, float] = {}
     level, invested = Decimal(1), False
     for day, mark in sorted(found.marks.items()):
@@ -227,7 +230,7 @@ def _risk(
     if found is None or not usable(found):
         said = "it has no time-weighted return (nothing was invested, or its value was below zero)"
         return Risk(first, end, why=Note("risk_no_return", said), left_out=left_out)
-    returns = monthly_returns(found, first, flows)
+    returns = monthly_returns(found, first, flows, values)
     if len(returns) < MIN_MONTHS:
         n = len(returns)
         return Risk(first, end, n, why=_too_short(n), left_out=left_out)
@@ -237,7 +240,7 @@ def _risk(
         try:
             deflated = growth(True)
             if deflated is not None and usable(deflated):
-                real = moves(deflated, monthly_returns(deflated, first, flows))
+                real = moves(deflated, monthly_returns(deflated, first, flows, values))
         except MarketError as e:
             no_real = e.note
     ratio = sharpe(returns, market, currency)

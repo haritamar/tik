@@ -591,7 +591,9 @@ def _moves(m: Moves) -> str:
     fall = m.fall
     when = ""
     if fall.peak is not None and fall.trough is not None:
-        when = f" ({fall.peak:%m/%Y} to {fall.trough:%m/%Y})"
+        same = (fall.peak.year, fall.peak.month) == (fall.trough.year, fall.trough.month)
+        form = "%d/%m/%Y" if same else "%m/%Y"
+        when = f" ({fall.peak:{form}} to {fall.trough:{form}})"
     return f"volatility {m.volatility:.2%} a year, worst fall {fall.rate:.2%}{when}"
 
 

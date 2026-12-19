@@ -516,6 +516,8 @@ export function YearTable({
       <SecurityDrawer
         security={drawer}
         lens={lens}
+        real={real}
+        start={start}
         accountName={drawer ? (names.get(drawer.accountId) ?? "") : ""}
         onClose={() => {
           onSecurity(null);

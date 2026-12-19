@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PeriodOut } from "../../analytics/rates";
@@ -16,6 +16,7 @@ import { ReturnsPage } from "./ReturnsPage";
 import { RiskCells, RiskFigures, RiskLine } from "./Risk";
 
 type RiskOut = components["schemas"]["RiskOut"];
+type ReturnsOut = components["schemas"]["ReturnsOut"];
 
 const note = (code: string, params: Record<string, string | number> = {}) => ({
   code,
@@ -93,6 +94,7 @@ describe("The risk figures", () => {
     expect(card("volatility")).toHaveTextContent("13.1%");
     expect(card("fall")).toHaveTextContent("From 02/2024 to 09/2024");
     expect(card("sharpe")).toHaveTextContent("0.46");
+    expect(screen.getByText(/whole months of returns after inflation/)).toBeVisible();
     unmount();
     show({}, false, "USD");
     expect(card("sharpe")).toHaveTextContent("Compared with 3-month US Treasury bills");
@@ -148,6 +150,27 @@ describe("The risk figures", () => {
     show(none("risk_gain_in_one_sum", left));
     expect(said()).toHaveLength(2);
     expect(document.querySelector('[data-fb="risk-why"]')).toBeNull();
+  });
+
+  it.each([1, 2])("names the %i left out beside why the others have none", (count) => {
+    window.localStorage.setItem("tik-language", "en");
+    const left = [
+      { account_id: 1, why: note("risk_gain_in_one_sum") },
+      { account_id: 2, why: note("risk_gain_in_one_sum") },
+    ].slice(0, count);
+    show(none("risk_too_short", left));
+    expect(document.querySelector('[data-fb="risk-why"]')).toHaveTextContent("here there are 12");
+    expect(document.querySelector('[data-fb="risk-left-out"]')).toHaveTextContent(
+      count === 1 ? "Without Pension A:" : "Without Pension A, Pension B:",
+    );
+  });
+
+  it("names the days of a fall within one month", () => {
+    window.localStorage.setItem("tik-language", "en");
+    show({
+      nominal: { volatility: 0.1, fall: -0.2, peak: "2024-01-01", trough: "2024-01-31" },
+    });
+    expect(card("fall")).toHaveTextContent("From 01/01/2024 to 31/01/2024");
   });
 
   it("gives the reason once for an account on its own", () => {
@@ -226,5 +249,31 @@ describe("The risk figures", () => {
     const table = await screen.findByRole("region", { name: "By account and year" });
     expect(screen.getByRole("heading", { name: "How bumpy the way was" })).toBeInTheDocument();
     expect(within(table).getAllByText("0.46").length).toBeGreaterThan(0);
+  });
+
+  it("shows in a security's drawer what its row shows, for the page's period and mode", async () => {
+    window.localStorage.setItem("tik-language", "en");
+    window.history.replaceState(null, "", "/?period=3y");
+    const routes = portfolioRoutes();
+    const base = routes["/api/analytics/returns"];
+    fakeApi({
+      ...routes,
+      "/api/analytics/returns": (url: URL) => {
+        const found = (base as (url: URL) => ReturnsOut)(url);
+        if (url.searchParams.get("by") !== "security" || url.searchParams.get("yearly"))
+          return found;
+        const risk = url.searchParams.get("start") ? RISK : { ...RISK, months: 99 };
+        return { ...found, rows: found.rows.map((r) => ({ ...r, risk })) };
+      },
+    });
+    renderWithProviders(<ReturnsPage />);
+    const table = await screen.findByRole("region", { name: "By account and year" });
+    fireEvent.click(screen.getByRole("button", { name: "Real" }));
+    fireEvent.click(await within(table).findByRole("button", { name: "Open Broker A" }));
+    fireEvent.click(await within(table).findByRole("button", { name: "World ETF" }));
+    const drawer = await screen.findByRole("dialog");
+    expect(await within(drawer).findByText("13.1%")).toBeInTheDocument(); // the real one
+    expect(within(drawer).getByText(/From 36 whole months of returns after/)).toBeInTheDocument();
+    window.history.replaceState(null, "", "/");
   });
 });

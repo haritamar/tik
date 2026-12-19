@@ -715,15 +715,13 @@ def _compute_returns(
                 continue
             if whole is None:  # pragma: no cover - a held security's scope starts by `end`
                 continue
-            moved = risk(loaded, security_id)
-            if yearly:  # each year in rows, the whole history in all_time
+            if yearly:  # each year in rows, the whole history in all_time (no risk: not shown)
                 rows += [shown(r, f"{name} {r.start.year}", account_id, security_id,
                                 None, is_held) for r in years]  # fmt: skip
-                all_time.append(
-                    shown(whole, name, account_id, security_id, None, is_held, None, moved)
-                )
+                all_time.append(shown(whole, name, account_id, security_id, None, is_held))
             else:
-                rows.append(shown(whole, name, account_id, security_id, None, is_held, None, moved))
+                rows.append(shown(whole, name, account_id, security_id, None, is_held, None,
+                                  risk(loaded, security_id)))  # fmt: skip
     stale_accounts, rests_on = _valued_earlier(loaded, market, end, currency, by == "year")
     return ReturnsOut(by=by, end=end, rows=rows, all_time=all_time, problems=problems,
                       year_end_transfers=year_end, left_out=sorted(left_out),

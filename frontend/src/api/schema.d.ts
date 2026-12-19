@@ -4859,7 +4859,7 @@ export interface components {
       fall: number;
       /**
        * Peak
-       * @description the day of that high (a month's end); None: no fall
+       * @description the day of that high (a month's end, or the period's first); None: no fall
        */
       peak: string | null;
       /**

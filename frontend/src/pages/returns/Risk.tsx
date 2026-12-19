@@ -28,6 +28,12 @@ interface Figure {
   months: { peak: string; trough: string } | null;
 }
 
+/** The months of a fall; its days when both are in one month (a fall in the first month). */
+function fallDays(peak: string, trough: string) {
+  const format = formatMonth(peak) === formatMonth(trough) ? formatDate : formatMonth;
+  return { peak: format(peak), trough: format(trough) };
+}
+
 /** The three figures of a row as the page shows them, nominal or real. */
 function figuresOf(risk: RiskOut, real: boolean, language: Language): Figure[] {
   const moves = real ? risk.real : risk.nominal;
@@ -43,10 +49,7 @@ function figuresOf(risk: RiskOut, real: boolean, language: Language): Figure[] {
       kind: "fall",
       value: moves ? formatPercent(moves.fall, language) : null,
       why,
-      months:
-        moves?.peak && moves.trough
-          ? { peak: formatMonth(moves.peak), trough: formatMonth(moves.trough) }
-          : null,
+      months: moves?.peak && moves.trough ? fallDays(moves.peak, moves.trough) : null,
     },
     {
       kind: "sharpe",
@@ -102,7 +105,10 @@ export function RiskFigures({
   const names = new Map(accounts.map((a) => [a.id, a.display_name]));
   // The accounts with the same reason are named together.
   const reasons = new Map<string, { why: NoteData; names: string[] }>();
-  if (risk.left_out.length > 1 || risk.nominal) {
+  // No figures because every account is left out: one such account's reason says it all. Else the
+  // reason is about the accounts that count, and those left out are named beside it.
+  const allLeftOut = risk.left_out.some((left) => left.why.code === risk.why?.code);
+  if (!allLeftOut || risk.left_out.length > 1) {
     for (const left of risk.left_out) {
       const found = reasons.get(left.why.code) ?? { why: left.why, names: [] };
       found.names.push(names.get(left.account_id) ?? String(left.account_id));
@@ -114,7 +120,7 @@ export function RiskFigures({
     <Stack gap={10}>
       <CardTitle>{t("returns.risk.title")}</CardTitle>
       {risk.why ? (
-        reasons.size === 0 && (
+        (!allLeftOut || reasons.size === 0) && (
           <Text fz={14} c={token("muted")} data-fb="risk-why">
             <NoteText note={risk.why} />
           </Text>
@@ -159,7 +165,11 @@ export function RiskFigures({
           </Group>
           {risk.start && (
             <Text fz={13} c={token("muted")}>
-              {t("returns.risk.basis", { months: risk.months, date: formatDate(risk.start) })}
+              {t("returns.risk.basis", {
+                months: risk.months,
+                date: formatDate(risk.start),
+                ...(real ? { context: "real" } : {}),
+              })}
             </Text>
           )}
         </>
