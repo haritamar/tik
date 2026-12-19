@@ -34,6 +34,23 @@ describe("NoteText", () => {
     ).toBeInTheDocument();
   });
 
+  it("writes both amounts of replaced costs of buying in the property's currency", () => {
+    renderWithProviders(
+      <NoteText
+        note={{
+          code: "property_costs_replaced",
+          params: { amount: "8000", typed_amount: "50000.00", currency: "USD" },
+          text: "x",
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        /costs of buying in this file come to \$8,000\.00\..*instead of the \$50,000\.00 you entered/,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("picks the plural form by count, and the wording by direction", () => {
     renderWithProviders(
       <>

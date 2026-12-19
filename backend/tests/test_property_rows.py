@@ -12,8 +12,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from tik.api.import_queue import refresh_due
 from tik.api.main import create_app
 from tik.cli import main
+from tik.config import get_settings
 from tik.db.enums import FxSource, Institution, PropertyItem, TransactionType
 from tik.db.models import FxRate
 from tik.importers.base import ParsedTransaction, ParseError, ReportFile
@@ -252,6 +254,57 @@ def test_a_payout_of_more_than_came_in_is_said(client: TestClient) -> None:
     [owed] = [n for n in imp["preview"]["warnings"] if n["code"] == "property_cash_negative"]
     assert (owed["params"]["day"], D(owed["params"]["amount"])) == ("2024-01-02", 30)
     assert imp["preview"]["ready"]
+
+
+def test_costs_that_replace_the_typed_ones_are_said(client: TestClient) -> None:
+    """Only while the typed ones count: not once a saved row states the costs."""
+
+    def said(*rows: str, home: str = "Home", covers: str = YEARS) -> list[dict[str, Any]]:
+        data = rows_file(*rows, home=home, covers=covers)
+        imp = staged(upload(client, **{f"{home}.csv": data})[f"{home}.csv"])
+        assert client.delete(f"/api/imports/{imp['id']}").status_code == 204
+        return [n for n in imp["preview"]["warnings"] if n["code"] == "property_costs_replaced"]
+
+    add(client, first_value=BOUGHT, purchase_costs="50000")
+    add(client, name="Untyped", first_value=BOUGHT)
+    lawyer = "01/01/2023,purchase_costs,owner,ILS,8000,lawyer,"
+    agent = "02/01/2023,purchase_costs,owner,ILS,1500.50,agent,"
+    [note] = said(lawyer, agent)
+    params = note["params"]
+    assert (D(params["amount"]), D(params["typed_amount"])) == (D("9500.50"), 50000)
+    assert params["currency"] == "ILS"
+    assert "9,500.50 ILS" in note["text"] and "50,000.00 ILS" in note["text"]
+    assert said("01/02/2023,rent,owner,ILS,100,,") == []
+    assert said(lawyer, home="Untyped") == []
+    assert said(lawyer.replace("ILS", "USD")) == []  # can't be saved, which a conflict says
+
+    save(client, lawyer, covers="01/01/2023,01/01/2023")
+    assert said(agent, covers="02/01/2023,31/12/2023") == []
+
+
+def test_a_waiting_file_follows_the_typed_costs(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The worker would recompute the previews in the background: here the test does, in its turn.
+    monkeypatch.setattr("tik.api.routes.properties.kick_if_work", lambda *_a: None)
+    home = add(client, first_value=BOUGHT)["account_id"]
+    data = rows_file("01/01/2023,purchase_costs,owner,ILS,8000,lawyer,")
+    waits = staged(upload(client, **{"h.csv": data})["h.csv"])["id"]
+
+    def typed() -> list[D]:
+        skipped: set[int] = set()
+        while refresh_due(database(client), get_settings(), skipped):
+            pass
+        assert not skipped
+        warnings = client.get(f"/api/imports/{waits}").json()["preview"]["warnings"]
+        return [D(n["params"]["typed_amount"]) for n in warnings
+                if n["code"] == "property_costs_replaced"]  # fmt: skip
+
+    assert typed() == []
+    for costs, said in (("50000", [D(50000)]), ("60000", [D(60000)]), (None, [])):
+        changed = client.patch(f"/api/properties/{home}", json={"purchase_costs": costs})
+        assert changed.status_code == 200, changed.text
+        assert typed() == said
 
 
 def test_a_file_again_replaces_its_period(client: TestClient) -> None:

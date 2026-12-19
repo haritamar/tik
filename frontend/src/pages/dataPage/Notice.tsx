@@ -59,7 +59,7 @@ export function useNoteValues(params: NoteData["params"]): Record<string, string
       if (key === "security_name") return [key, nameOf(params.security_id, value)];
       if (key === "other_name") return [key, nameOf(params.other_id, value)];
       if (ISO_DATE.test(value)) return [key, formatDate(value)];
-      if (key === "amount")
+      if (key === "amount" || key === "typed_amount")
         return [key, formatMoney(value, noteCurrency(params), language, { amount: "single" })];
       if (key === "value" && params.field === "kind")
         return [key, t(`security.kinds.${value}`, { defaultValue: value })];

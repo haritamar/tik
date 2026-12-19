@@ -274,6 +274,8 @@ def update_property(
             mark_previews_due(session, account.portfolio_id, accounts=[account.id])
         if "purchase_costs" in given:
             set_purchase_costs(session, details, _costs(body.purchase_costs))
+            # A waiting file's preview says which typed costs its own will replace.
+            mark_previews_due(session, account.portfolio_id, accounts=[account.id])
         if "index_series" in given:
             details.index_series = check_index(details.country, body.index_series)
         elif "city" in given and body.city != details.city and details.country == "IL":
