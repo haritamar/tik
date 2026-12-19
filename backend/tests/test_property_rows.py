@@ -12,8 +12,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from tik.api.import_queue import refresh_due
 from tik.api.main import create_app
 from tik.cli import main
+from tik.config import get_settings
 from tik.db.enums import FxSource, Institution, PropertyItem, TransactionType
 from tik.db.models import FxRate
 from tik.importers.base import ParsedTransaction, ParseError, ReportFile
@@ -280,12 +282,20 @@ def test_costs_that_replace_the_typed_ones_are_said(client: TestClient) -> None:
     assert said(agent, covers="02/01/2023,31/12/2023") == []
 
 
-def test_a_waiting_file_follows_the_typed_costs(client: TestClient) -> None:
+def test_a_waiting_file_follows_the_typed_costs(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The worker would recompute the previews in the background: here the test does, in its turn.
+    monkeypatch.setattr("tik.api.routes.properties.kick_if_work", lambda *_a: None)
     home = add(client, first_value=BOUGHT)["account_id"]
     data = rows_file("01/01/2023,purchase_costs,owner,ILS,8000,lawyer,")
     waits = staged(upload(client, **{"h.csv": data})["h.csv"])["id"]
 
     def typed() -> list[D]:
+        skipped: set[int] = set()
+        while refresh_due(database(client), get_settings(), skipped):
+            pass
+        assert not skipped
         warnings = client.get(f"/api/imports/{waits}").json()["preview"]["warnings"]
         return [D(n["params"]["typed_amount"]) for n in warnings
                 if n["code"] == "property_costs_replaced"]  # fmt: skip
