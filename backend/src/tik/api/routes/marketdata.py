@@ -539,10 +539,12 @@ def start_refresh(
 
 def visible(job: Job, portfolio: Portfolio, user: User) -> bool:
     """A refresh covers everyone's securities (job_out filters its lines); a fetch is its
-    portfolio's alone; a rebuild covers every portfolio, and only an admin sees it."""
+    portfolio's alone; a rebuild covers every portfolio, and only an admin sees it, also
+    in the portfolio it was started from."""
+    if job.kind is JobKind.REBUILD:
+        return user.is_admin
     return (
         job.kind is JobKind.MARKETDATA_REFRESH
-        or (job.kind is JobKind.REBUILD and user.is_admin)
         or (job.result_json or {}).get("portfolio_id") == portfolio.id
     )
 

@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from tik import user_keys
 from tik.api.main import create_app
-from tik.config import Settings, get_settings
+from tik.config import AuthConfig, Settings, get_settings
 from tik.db.enums import Role
 from tik.db.models import Membership, User, UserSecret
 
@@ -46,6 +46,9 @@ def encryption_key(monkeypatch: pytest.MonkeyPatch) -> str:
 def client() -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
         yield c
+
+
+ALLOWED = AuthConfig(allowed_emails=frozenset({"a@example.com", "b@example.com"}))
 
 
 @pytest.fixture
@@ -419,7 +422,7 @@ def test_an_account_is_fetchable_only_by_the_user_whose_keys_fetched_it(
         user_keys.save(session, get_settings(), b, "kraken", other)
         session.commit()
         b_id = b.id
-        targets = [(u.id, p, s) for u, p, s in scheduled_targets(session)]
+        targets = [(u.id, p, s) for u, p, s in scheduled_targets(session, ALLOWED)]
     assert targets == [(me.id, portfolio, "kraken")]  # not B's keys on A's account
 
     def identify(session: Any, request: Any = None) -> User:
@@ -461,7 +464,7 @@ def test_the_weekly_job_saves_a_ready_report_of_a_connected_account(
 
     def weekly() -> tuple[Import, bool]:
         with db.sessions() as session:
-            [(user, portfolio_id, source)] = fetches.scheduled_targets(session)
+            [(user, portfolio_id, source)] = fetches.scheduled_targets(session, ALLOWED)
             job_id = fetches.claim_fetch(session, source, user, portfolio_id)[0].id
         fetches.run_fetch(db, get_settings(), job_id, source)
         with db.sessions() as session:
