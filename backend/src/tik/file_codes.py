@@ -32,3 +32,4 @@ class FileCode(StrEnum):
     MAYA_INVALID = "maya_invalid"
     TRACK_INVALID = "track_invalid"
     POLICY_QUARTERLY_NOT_READ = "policy_quarterly_not_read"
+    PROPERTY_NOT_ADDED = "property_not_added"  # a property's file, with no property to take it

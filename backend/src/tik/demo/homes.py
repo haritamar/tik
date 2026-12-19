@@ -1,0 +1,78 @@
+"""The demo's two homes: when each is known from, and what came in and went out (#28), in the same
+files a user fills in. A manager rents the flat out, so its rent waits in the manager's cash until
+the next payout; the home its owner lives in has only costs."""
+
+from __future__ import annotations
+
+import csv
+import io
+from datetime import date, timedelta
+from decimal import Decimal as D
+
+from tik.db.enums import PropertyItem
+from tik.demo.ledger import Clock, Demo, DemoFile, add_months, cents, first_month
+from tik.importers.manual import MANAGER, OWNER, PROPERTY_COLUMNS, TITLE
+
+HOME, FLAT = "דירת מגורים", "דירה להשקעה"
+RENT, FEE = D(3600), D("0.08")
+Item = PropertyItem
+Row = tuple[date, PropertyItem, str, D, str]  # day, what it is, through whom, amount, source
+
+
+def home_since(today: date) -> date:
+    return add_months(first_month(today), 3)
+
+
+def flat_since(today: date) -> date:
+    return add_months(home_since(today), 6)
+
+
+def _file(name: str, home: str, start: date, today: date, rows: list[Row]) -> DemoFile:
+    out = io.StringIO()
+    write = csv.writer(out, lineterminator="\n").writerow
+    write([TITLE, 1])
+    write(["property", home])
+    write(["covers", f"{start:%d/%m/%Y}", f"{today:%d/%m/%Y}"])
+    write([])
+    write(PROPERTY_COLUMNS)
+    for day, item, through, amount, source in sorted(rows, key=lambda r: r[0]):
+        if day <= today:
+            write([f"{day:%d/%m/%Y}", item, through, "ILS", amount, source, ""])
+    return DemoFile(name, out.getvalue().encode("utf-8-sig"), home)
+
+
+def homes(demo: Demo, clock: Clock) -> None:
+    today = clock.today
+    start = home_since(today)
+    lived: list[Row] = [
+        (start, Item.PURCHASE_COSTS, OWNER, D(38500), "חשבון עורך דין ומס רכישה"),
+        (start + timedelta(days=95), Item.OTHER_COST, OWNER, D(640), "חשבון ועד הבית"),
+    ]
+    start = flat_since(today)
+    flat: list[Row] = [
+        (start, Item.DEPOSIT, MANAGER, D(1000), "הסכם ניהול"),
+        (start + timedelta(days=210), Item.REPAIR, MANAGER, D(780), "דוח חברת הניהול"),
+        (start + timedelta(days=400), Item.IMPROVEMENT, OWNER, D(24000), "חשבון קבלן"),
+        (start + timedelta(days=410), Item.PROPERTY_TAX, OWNER, D(520), "חשבון ארנונה"),
+    ]
+    months = (today.year - start.year) * 12 + today.month - start.month
+    for n in range(months + 1):
+        day = add_months(start, n)
+        if n % 12 == 1:
+            lived.append((day, Item.INSURANCE, OWNER, D(1450), "פוליסת ביטוח דירה"))
+            flat.append((day, Item.INSURANCE, OWNER, D(890), "פוליסת ביטוח דירה"))
+            flat.append((day, Item.ACCOUNTING, OWNER, D(600), "חשבון רואה חשבון"))
+        if n == 13:
+            continue  # between two tenants
+        rent = RENT + 100 * (n // 12)
+        fee = cents(rent * FEE)
+        source = f"דוח חברת הניהול {day:%m/%Y}"
+        flat += [
+            (day, Item.RENT, MANAGER, rent, source),
+            (day, Item.MANAGEMENT_FEE, MANAGER, fee, source),
+            (day + timedelta(days=9), Item.WITHDRAWAL, MANAGER, rent - fee, source),
+        ]
+    demo.home_files = [
+        _file("home-costs.csv", HOME, home_since(today), today, lived),
+        _file("flat-rent.csv", FLAT, start, today, flat),
+    ]

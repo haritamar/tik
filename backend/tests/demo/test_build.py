@@ -105,6 +105,7 @@ def bank_only(today: date, book: Book) -> Demo:
         demo,
         accounts=[a for a in demo.accounts if a.key == "bank"],
         files=[f for f in demo.files if f.account == "bank"],
+        home_files=[],
         arrivals=[],
         quiet=[],
         closed=[],

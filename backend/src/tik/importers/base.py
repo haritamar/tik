@@ -25,7 +25,14 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal, Protocol
 
-from tik.db.enums import Institution, PriceUnit, ReportKind, SecurityKind, TransactionType
+from tik.db.enums import (
+    Institution,
+    PriceUnit,
+    PropertyItem,
+    ReportKind,
+    SecurityKind,
+    TransactionType,
+)
 from tik.importers.safezip import SafeZip, UnsafeZipError
 from tik.importers.workbook import (
     MAX_EXPONENT,
@@ -155,6 +162,8 @@ class ParsedTransaction:
     external_id: str | None = None
     group_ref: str | None = None
     type: TransactionType = TransactionType.UNKNOWN
+    property_item: PropertyItem | None = None  # a property's row (see `db.models`)
+    outside_cash: bool = False
     # The report gives only a period for this row (a pension's yearly transfer total), not its
     # day: value_date is a placeholder, and the portfolio is asked for the date before committing.
     date_range: tuple[date, date] | None = None

@@ -16,6 +16,7 @@ from datetime import date, timedelta
 
 from tik.demo import catalog
 from tik.demo.brokers import bank, broker, coins, dollars_account, provident_funds, study_fund
+from tik.demo.homes import homes
 from tik.demo.ledger import CENT, Book, Clock, Demo
 from tik.demo.savings import both_policies, old_pension, pension
 from tik.demo.writers import feeds
@@ -32,6 +33,7 @@ def generate(today: date, book: Book) -> Demo:
     coins(demo, clock, book)
     pension(demo, clock, old_pension(demo, clock))
     both_policies(demo, clock)
+    homes(demo, clock)
     demo.tags = {  # they overlap, as a person's do
         "טווח ארוך": (catalog.SP500, catalog.WORLD, catalog.VT, catalog.TA125),
         "ישראל": (catalog.TA125, catalog.SHARE, catalog.BONDS, catalog.BOND),

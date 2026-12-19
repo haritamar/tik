@@ -5,7 +5,9 @@ docs/plan/10-analytics.md, "A property's value" (#27).
 2. After it, the last one is carried by the property's house-price index: value x index(day) /
    index(the value's day), where index(day) is the latest figure dated on or before the day.
 3. Where there is no index, the value stays flat.
-4. A renovation (a deposit into the property) raises the value by the same amount on its day.
+4. A renovation (a row of the kind `improvement`) raises the value by the same amount on its day.
+
+Rent a manager holds until it is paid out is cash of the account beside this value (`cash_moved`).
 
 All amounts are in the property's own currency.
 """
@@ -24,12 +26,13 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.db.enums import Occupancy, PropertyValueKind, TransactionType
+from tik.db.enums import Occupancy, PropertyItem, PropertyValueKind, TransactionType
 from tik.db.models import Account, HouseIndexPoint, Property, PropertyValue, Transaction
 from tik.marketdata.house_index import ISRAELI, NATIONAL, Points
 
 if TYPE_CHECKING:
     from tik.analytics.flows import AccountData
+    from tik.importers.base import ParsedTransaction
 
 ZERO = Decimal(0)
 CENT = Decimal("0.01")
@@ -43,6 +46,9 @@ ORDER = (
     PropertyValueKind.KNOWN_VALUE,
     PropertyValueKind.TAX_ASSESSMENT,
 )
+
+# Money put into the property itself: it never passes through the cash a manager holds.
+INTO_PROPERTY = {PropertyItem.IMPROVEMENT, PropertyItem.PURCHASE_COSTS}
 
 # The range beside the value: a fixed band, as neither publisher gives one home's spread around
 # its index. It widens with each whole year since the last entered value.
@@ -239,11 +245,18 @@ def property_estimates(loaded: Iterable[AccountData], day: date) -> list[Propert
     ]
 
 
-def first_day(entered: Iterable[Entered]) -> date:
+def cash_moved(t: Transaction | ParsedTransaction) -> Decimal:
+    """What a row of a property moves in the cash a manager holds for the owner: nothing when the
+    owner paid or was paid directly, or put the money into the property itself."""
+    direct = t.property_item in INTO_PROPERTY and t.type is TransactionType.CASH_DEPOSIT
+    return ZERO if t.outside_cash or direct else t.amount_ccy
+
+
+def first_day(entered: Iterable[Entered | PropertyValue]) -> date:
     """The purchase, or without one the first value."""
-    found = list(entered)
-    bought = [e.day for e in found if e.kind is PropertyValueKind.PURCHASE]
-    return min(bought or [e.day for e in found])
+    found = [(e.kind, e.day if isinstance(e, Entered) else e.date) for e in entered]
+    bought = [day for kind, day in found if kind is PropertyValueKind.PURCHASE]
+    return min(bought or [day for _, day in found])
 
 
 def load_home(session: Session, account: Account, rows: Iterable[Transaction] = ()) -> Home | None:
@@ -271,8 +284,8 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
             stored[p.series][p.date] = p.value
     renovations: dict[date, Decimal] = defaultdict(Decimal)
     for t in rows:
-        if t.type is TransactionType.CASH_DEPOSIT and t.currency == account.base_currency:
-            renovations[t.value_date] += t.amount_ccy
+        if t.property_item is PropertyItem.IMPROVEMENT:
+            renovations[t.value_date] += abs(t.amount_ccy)  # paid from a manager's cash: negative
     return Home(account.base_currency, details.country, details.occupancy is Occupancy.LIVED_IN,
                 entered, tuple(index_figures(details.index_series, stored)),
                 dict(renovations), details.index_series is not None)  # fmt: skip
