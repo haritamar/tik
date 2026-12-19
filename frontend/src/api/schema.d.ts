@@ -910,7 +910,7 @@ export interface paths {
      * Set Fund Details
      * @description Save the manual entry (replacing the earlier one): the fund's total yearly fee (for an
      *     Israeli mutual fund, management plus trustee; stored in `ter_pct`, which the resolver reads as
-     *     the whole fee), equity and FX exposure, the source link and its date. A blank field is no
+     *     the whole fee), equity, FX and bond exposure, the source link and its date. A blank field is no
      *     manual figure, so the next source answers for it. Securities are shared: every portfolio
      *     holding the fund sees it.
      */
@@ -3616,6 +3616,18 @@ export interface components {
       detail: string | null;
     };
     /**
+     * FundHoldingsOut
+     * @description What tik knows a fund holds today (#280): the user's own asset class, and the stock and bond
+     *     figures with their basis, as the drawer's fund details read them. All null: nothing is known,
+     *     so the fund counts as unclassified.
+     */
+    FundHoldingsOut: {
+      /** @description the class the user set, if any */
+      asset_class: components["schemas"]["AssetClass"] | null;
+      stocks: components["schemas"]["FundFigureOut"] | null;
+      bonds: components["schemas"]["FundFigureOut"] | null;
+    };
+    /**
      * FundManualIn
      * @description The manual entry. A field left out or null is no figure (never 0). Percent points, as
      *     decimal strings: fee 0 to 10, exposures -300 to 300 (leverage may pass 100).
@@ -3630,6 +3642,8 @@ export interface components {
       equity_exposure_pct?: string | null;
       /** Fx Exposure Pct */
       fx_exposure_pct?: string | null;
+      /** Bond Exposure Pct */
+      bond_exposure_pct?: string | null;
       /**
        * Source Url
        * @description http or https only
@@ -3652,6 +3666,8 @@ export interface components {
       equity_exposure_pct: string | null;
       /** Fx Exposure Pct */
       fx_exposure_pct: string | null;
+      /** Bond Exposure Pct */
+      bond_exposure_pct: string | null;
       /** Source Url */
       source_url: string | null;
       /** As Of */
@@ -4062,7 +4078,7 @@ export interface components {
       query_id?: string | null;
     };
     /** @enum {string} */
-    KindAnswer: "bond" | "mutual_fund" | "stock" | "etf";
+    KindAnswer: "bond" | "mutual_fund" | "money_market" | "stock" | "etf";
     /**
      * KindIn
      * @description What a security that `listKindQuestions` asks about is.
@@ -4078,7 +4094,8 @@ export interface components {
      * KindQuestionOut
      * @description A TASE security that no list has and no source prices: the question "what is it?", or the
      *     answer given (`answer`), which can be changed. `shared`: other portfolios hold it too, so
-     *     only an admin is asked and the answer changes it for everyone.
+     *     only an admin is asked and the answer changes it for everyone. `holdings`: for one answered
+     *     "mutual fund", what tik knows it holds (not a question: nothing waits on it); else null.
      */
     KindQuestionOut: {
       /** Security Id */
@@ -4087,6 +4104,7 @@ export interface components {
       shared: boolean;
       answer: components["schemas"]["SecurityKind"] | null;
       note: components["schemas"]["NoteOut"];
+      holdings?: components["schemas"]["FundHoldingsOut"] | null;
     };
     /**
      * Locale

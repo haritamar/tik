@@ -4,10 +4,10 @@ A security with a TASE number that no report or user classified gets ETF by defa
 that default into the kind the catalogs (or Funder) say: the fund catalog's, else BOND or STOCK
 for a number the ticker catalog downloaded from TASE's bond or shares lists, else MUTUAL_FUND when
 it is priced from Funder or from a Maya price file (both only have mutual funds). Never decided by
-the security's name, and never money market without the fund catalog. STOCK, BOND and MONEY_MARKET
-are never undone without a catalog saying otherwise: a share that drops out of the ticker catalog
-keeps STOCK (it doesn't fall back to ETF or MUTUAL_FUND), while a STOCK that the fund catalog
-lists, or that the ticker catalog lists as an ETF, takes that kind.
+the security's name, and never money market without the fund catalog or the user's answer. STOCK,
+BOND and MONEY_MARKET are never undone without a catalog saying otherwise: a share that drops out
+of the ticker catalog keeps STOCK (it doesn't fall back to ETF or MUTUAL_FUND), while a STOCK that
+the fund catalog lists, or that the ticker catalog lists as an ETF, takes that kind.
 
 A number in no catalog that no source prices is asked about on Data ("What is NAME?",
 `tik.reconcile.kind_questions`); until it is answered it keeps the default.

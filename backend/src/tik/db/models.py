@@ -411,6 +411,7 @@ class FundMetadata(Base):
     ter_pct: Mapped[Decimal | None] = mapped_column(Money)
     equity_exposure_pct: Mapped[Decimal | None] = mapped_column(Money)
     fx_exposure_pct: Mapped[Decimal | None] = mapped_column(Money)
+    bond_exposure_pct: Mapped[Decimal | None] = mapped_column(Money)  # manual only (#280)
     source: Mapped[str | None] = mapped_column(String(200))
     source_url: Mapped[str | None] = mapped_column(String(1000))
     as_of: Mapped[date | None] = mapped_column(Date)

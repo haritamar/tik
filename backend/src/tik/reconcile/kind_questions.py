@@ -5,8 +5,10 @@ asks "What is NAME?" instead of keeping a default fund kind in silence.
 The portfolio is asked only about securities it has rows of. A security is shared, so its managers
 answer while no other portfolio has rows of it; once one does, only an admin is asked, and still
 only in a portfolio that has rows of it (docs/plan/13-storage-backup-and-hosting-readiness.md,
-"Reports and shared securities"). The answer is the security's kind with the source MANUAL, which
-the kind rule never changes (`tik.marketdata.kinds`); no import says it, so a rebuild keeps it.
+"Reports and shared securities"). The answer (bond, mutual fund, money market, share or ETF) is the
+security's kind with the source MANUAL, which the kind rule never changes (`tik.marketdata.kinds`);
+no import says it, so a rebuild keeps it. A money market answer counts the whole value as money
+market and has its prices' gaps judged as a money market fund's, as one the fund catalog lists.
 Reads the DB and the committed catalogs only."""
 
 from __future__ import annotations
@@ -27,8 +29,10 @@ from tik.marketdata.tase import tase_number
 from tik.notes import Note
 from tik.reconcile.early_reports import early_cuts, is_early
 
-# What the user may say it is. Not money market: only the fund catalog says that of a fund.
-ANSWERS = (SecurityKind.BOND, SecurityKind.MUTUAL_FUND, SecurityKind.STOCK, SecurityKind.ETF)
+# What the user may say it is. Money market too (#280): a fixed-term money market fund leaves
+# TASE's list when it ends, and as a mutual fund it would count whole as unclassified.
+ANSWERS = (SecurityKind.BOND, SecurityKind.MUTUAL_FUND, SecurityKind.MONEY_MARKET,
+           SecurityKind.STOCK, SecurityKind.ETF)  # fmt: skip
 DEFAULTS = (SecurityKind.ETF, SecurityKind.MUTUAL_FUND)  # what it has while nothing says
 # Prices some source gave for it: not a report's, a trade's or one entered by hand.
 SOURCES = (PriceSource.YFINANCE, PriceSource.FUNDER, PriceSource.GSHEET,

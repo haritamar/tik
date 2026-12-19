@@ -12,7 +12,7 @@ from tik.analytics.classification import Source
 from tik.analytics.flows import View
 from tik.analytics.known import Outdated
 from tik.analytics.missing import Fix
-from tik.api.schemas import Id, In, ManagerOut, Money, NoteOut, Notes, note_out
+from tik.api.schemas import FundFigureOut, Id, In, ManagerOut, Money, NoteOut, Notes, note_out
 from tik.db.enums import (
     AssetClass,
     PortfolioGroup,
@@ -744,7 +744,7 @@ class SameFundOut(BaseModel):
     note: NoteOut
 
 
-type KindAnswer = Literal["bond", "mutual_fund", "stock", "etf"]
+type KindAnswer = Literal["bond", "mutual_fund", "money_market", "stock", "etf"]
 
 
 class KindIn(In):
@@ -757,15 +757,27 @@ class KindIn(In):
     )
 
 
+class FundHoldingsOut(BaseModel):
+    """What tik knows a fund holds today (#280): the user's own asset class, and the stock and bond
+    figures with their basis, as the drawer's fund details read them. All null: nothing is known,
+    so the fund counts as unclassified."""
+
+    asset_class: AssetClass | None = Field(description="the class the user set, if any")
+    stocks: FundFigureOut | None
+    bonds: FundFigureOut | None
+
+
 class KindQuestionOut(BaseModel):
     """A TASE security that no list has and no source prices: the question "what is it?", or the
     answer given (`answer`), which can be changed. `shared`: other portfolios hold it too, so
-    only an admin is asked and the answer changes it for everyone."""
+    only an admin is asked and the answer changes it for everyone. `holdings`: for one answered
+    "mutual fund", what tik knows it holds (not a question: nothing waits on it); else null."""
 
     security_id: int
     shared: bool
     answer: SecurityKind | None
     note: NoteOut
+    holdings: FundHoldingsOut | None = None
 
 
 class TrackFileSuggestionOut(BaseModel):

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from tik import access
 from tik.analytics.classification import Classifier, Resolved, Source
-from tik.analytics.fund_metadata import FUND_KINDS, Figure, FundFacts
+from tik.analytics.fund_metadata import FUND_KINDS, FundFacts
 from tik.api.deps import (
     AdminOnly,
     PortfolioDep,
@@ -36,7 +36,6 @@ from tik.api.schemas import (
     ClassPartOut,
     DisplayNamesOut,
     FundDetailsOut,
-    FundFigureOut,
     FundManualIn,
     FundManualOut,
     Id,
@@ -48,6 +47,7 @@ from tik.api.schemas import (
     SecurityPatch,
     SplitIn,
     SplitOut,
+    figure_out,
 )
 from tik.db.enums import AssetClass, CurrencySource, PriceSource, Region, SecurityKind, Style
 from tik.db.models import (
@@ -409,13 +409,6 @@ def _percent(text: str | None, code: str, low: Decimal, high: Decimal) -> Decima
     return value
 
 
-def _figure_out(figure: Figure | None) -> FundFigureOut | None:
-    if figure is None:
-        return None
-    return FundFigureOut(pct=figure.pct, basis=figure.basis, estimated=figure.estimated,
-                         as_of=figure.as_of, detail=figure.detail)  # fmt: skip
-
-
 def fund_details(session: Session, security: Security) -> FundDetailsOut:
     day = local_today()
     facts = FundFacts(session)
@@ -426,6 +419,7 @@ def fund_details(session: Session, security: Security) -> FundDetailsOut:
             fee_pct=row.ter_pct if row.ter_pct is not None else row.mgmt_fee_pct,
             equity_exposure_pct=row.equity_exposure_pct,
             fx_exposure_pct=row.fx_exposure_pct,
+            bond_exposure_pct=row.bond_exposure_pct,
             source_url=row.source_url,
             as_of=row.as_of,
         )
@@ -433,10 +427,10 @@ def fund_details(session: Session, security: Security) -> FundDetailsOut:
         security_id=security.id,
         kind=security.kind,
         day=day,
-        fee=_figure_out(facts.fee(security.id, day)),
-        equity=_figure_out(facts.equity(security.id, day)),
-        fx=_figure_out(facts.fx(security.id, day)),
-        bonds=_figure_out(facts.bonds(security.id, day)),
+        fee=figure_out(facts.fee(security.id, day)),
+        equity=figure_out(facts.equity(security.id, day)),
+        fx=figure_out(facts.fx(security.id, day)),
+        bonds=figure_out(facts.bonds(security.id, day)),
         manual=manual,
     )
 
@@ -465,13 +459,14 @@ def set_fund_details(
 ) -> FundDetailsOut:
     """Save the manual entry (replacing the earlier one): the fund's total yearly fee (for an
     Israeli mutual fund, management plus trustee; stored in `ter_pct`, which the resolver reads as
-    the whole fee), equity and FX exposure, the source link and its date. A blank field is no
+    the whole fee), equity, FX and bond exposure, the source link and its date. A blank field is no
     manual figure, so the next source answers for it. Securities are shared: every portfolio
     holding the fund sees it."""
     security = _fund(session, portfolio, security_id)
     fee = _percent(body.fee_pct, "bad_fee", Decimal(0), FEE_MAX)
     equity = _percent(body.equity_exposure_pct, "bad_exposure", -EXPOSURE_LIMIT, EXPOSURE_LIMIT)
     fx = _percent(body.fx_exposure_pct, "bad_exposure", -EXPOSURE_LIMIT, EXPOSURE_LIMIT)
+    bonds = _percent(body.bond_exposure_pct, "bad_exposure", -EXPOSURE_LIMIT, EXPOSURE_LIMIT)
     url = (body.source_url or "").strip() or None
     if url is not None:
         parts = urlsplit(url)
@@ -479,7 +474,7 @@ def set_fund_details(
             raise ApiError(422, "bad_url", "the source link must start with http:// or https://")
     if body.as_of is not None and body.as_of > local_today():
         raise ApiError(422, "future_date", "the date is in the future")
-    if fee is None and equity is None and fx is None:
+    if fee is None and equity is None and fx is None and bonds is None:
         raise ApiError(422, "empty_entry", "enter at least one figure, or clear the entry")
     for attempt in (1, 2):  # another request may insert the row between the look and the save
         row = session.get(FundMetadata, security.id)
@@ -490,6 +485,7 @@ def set_fund_details(
         row.ter_pct = fee
         row.equity_exposure_pct = equity
         row.fx_exposure_pct = fx
+        row.bond_exposure_pct = bonds
         row.source_url = url
         row.as_of = body.as_of
         row.is_manual = True

@@ -13,13 +13,15 @@ dated after the day asked for (the earliest-after rule): callers must not assume
 
 Equity, first figure wins: manual, Funder (latest row on or before the day, else the earliest
 after it, null cells skipped, used as is), catalog classification (ETFs only), TASE share band
-midpoint, kind default (money market 0). FX: manual, Funder, FX band midpoint. Bonds: Funder only.
+midpoint, kind default (money market 0). FX: manual, Funder, FX band midpoint. Bonds: manual,
+then Funder (#280).
 Leveraged and reverse funds get no estimate (only manual or Funder). A fund bought abroad (no
 entry by number) takes the classification facts of the one Foreign ETFs entry with its ISIN
 (`class_entry`: equity, FX band, asset class; ISIN only, never a name; nothing else of the entry,
 so fees, kind, prices and identity stay as for any fund bought abroad). Below that, for an ETF
 with no entry at all, Yahoo's asset mix (`FundYahooMix`, old#261): stocks = its stockPosition, bonds
-= bondPosition, cash to money market, the rest unclassified; an estimate, the latest on or before
+= bondPosition (a manual bond figure wins over it), cash to money market, the rest unclassified;
+an estimate, the latest on or before
 the day, else the earliest after it. Order of sources: manual, Funder, catalog by number, catalog
 by ISIN, Yahoo, unknown. Fee (percent points a year):
 manual (`ter_pct`, else `mgmt_fee_pct`), the Maya stretch covering the day (management + trustee,
@@ -300,12 +302,18 @@ class FundFacts:
                        entry.fx_band)  # fmt: skip
 
     def bonds(self, security_id: int, day: date) -> Figure | None:
+        """The bond exposure: the manual figure, else Funder's (#280); nothing estimates it."""
         f = self._load(security_id)
-        return None if f is None else self._funder(f, "bond_exposure_pct", day)
+        if f is None:
+            return None
+        if f.manual is not None and f.manual.bond_exposure_pct is not None:
+            return _figure(f.manual.bond_exposure_pct, Basis.MANUAL, f.manual.as_of)
+        return self._funder(f, "bond_exposure_pct", day)
 
     def split(self, security_id: int, day: date) -> AssetSplit | None:
         """A mixed fund's split: stocks = exactly what `equity()` returns (whatever its basis, so
-        every consumer agrees), bonds = Funder's bond figure (unknown counts 0 here), and the
+        every consumer agrees), bonds = what `bonds()` returns, the manual figure, else Funder's
+        (unknown counts 0 here), and the
         rest (100 minus both, never negative) goes to the TASE classification's main asset class
         (bonds, money market, commodities, crypto), else to unclassified: a shares fund's rest too,
         so that stocks agree with the stock share everywhere. When equity + bonds exceed 100
@@ -335,16 +343,22 @@ class FundFacts:
                           parts[AssetClass.COMMODITIES], parts[AssetClass.CRYPTO])  # fmt: skip
 
     def _yahoo_split(self, f: _Facts, eq: Figure, day: date) -> AssetSplit:
-        """Yahoo's mix as a split: stocks = `eq` (stockPosition), bonds = bondPosition (a missing
-        key counts 0 here and leaves the basis None), cash = money market, the rest unclassified.
-        Always an estimate. The mix is the same row `eq` came from."""
+        """Yahoo's mix as a split: stocks = `eq` (stockPosition), bonds = the manual bond figure,
+        else bondPosition (a missing key counts 0 here and leaves the basis None), cash = money
+        market, the rest unclassified. Always an estimate. The mix is the same row `eq` came
+        from."""
         mix = self._yahoo(f, day)
         assert mix is not None
-        bonds = mix.bond_pct if mix.bond_pct is not None else Decimal(0)
+        manual = f.manual.bond_exposure_pct if f.manual is not None else None
+        bonds_basis: Basis | None = Basis.YAHOO if mix.bond_pct is not None else None
+        bond_pct = mix.bond_pct
+        if manual is not None:
+            bond_pct, bonds_basis = manual, Basis.MANUAL
+        bonds = bond_pct if bond_pct is not None else Decimal(0)
         cash = mix.cash_pct if mix.cash_pct is not None else Decimal(0)
         rest = max(Decimal(0), 100 - eq.pct - bonds - cash)
         return AssetSplit(eq.pct, bonds, cash, rest, mix.date, True, Basis.YAHOO,
-                          Basis.YAHOO if mix.bond_pct is not None else None)  # fmt: skip
+                          bonds_basis)  # fmt: skip
 
     def fee(self, security_id: int, day: date) -> Figure | None:
         f = self._load(security_id)

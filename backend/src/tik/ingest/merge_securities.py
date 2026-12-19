@@ -110,7 +110,10 @@ def _merge_fund_metadata(session: Session, old: int, new: int) -> None:
         # The fee is one figure in two columns (`ter_pct`, else `mgmt_fee_pct`): never mixed.
         no_fee = mine.ter_pct is None and mine.mgmt_fee_pct is None
         takes_fee = no_fee and (theirs.ter_pct is not None or theirs.mgmt_fee_pct is not None)
-        empty = no_fee and mine.equity_exposure_pct is None and mine.fx_exposure_pct is None
+        empty = no_fee and all(
+            v is None
+            for v in (mine.equity_exposure_pct, mine.fx_exposure_pct, mine.bond_exposure_pct)
+        )
         if takes_fee:
             mine.ter_pct, mine.mgmt_fee_pct = theirs.ter_pct, theirs.mgmt_fee_pct
         if takes_fee or empty:
@@ -120,6 +123,8 @@ def _merge_fund_metadata(session: Session, old: int, new: int) -> None:
             mine.equity_exposure_pct = theirs.equity_exposure_pct
         if mine.fx_exposure_pct is None:
             mine.fx_exposure_pct = theirs.fx_exposure_pct
+        if mine.bond_exposure_pct is None:
+            mine.bond_exposure_pct = theirs.bond_exposure_pct
     session.delete(theirs)
     session.flush()
 

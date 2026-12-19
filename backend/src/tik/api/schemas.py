@@ -21,7 +21,7 @@ from pydantic import (
 )
 
 from tik.analytics.classification import ManagerKind, Source
-from tik.analytics.fund_metadata import Basis
+from tik.analytics.fund_metadata import Basis, Figure
 from tik.api.errors import ErrorOut
 from tik.db.enums import (
     NOT_OFFERED,
@@ -553,12 +553,20 @@ class FundFigureOut(BaseModel):
     detail: str | None = Field(description="the TASE band or classification it came from")
 
 
+def figure_out(figure: Figure | None) -> FundFigureOut | None:
+    if figure is None:
+        return None
+    return FundFigureOut(pct=figure.pct, basis=figure.basis, estimated=figure.estimated,
+                         as_of=figure.as_of, detail=figure.detail)  # fmt: skip
+
+
 class FundManualOut(BaseModel):
     """The entry typed by hand. A null field has no manual figure."""
 
     fee_pct: Money | None = Field(description="the total yearly fee (stored in `ter_pct`)")
     equity_exposure_pct: Money | None
     fx_exposure_pct: Money | None
+    bond_exposure_pct: Money | None
     source_url: str | None
     as_of: date | None
 
@@ -666,6 +674,7 @@ class FundManualIn(In):
     fee_pct: PercentText = Field(None, description="the total yearly fee")
     equity_exposure_pct: PercentText = None
     fx_exposure_pct: PercentText = None
+    bond_exposure_pct: PercentText = None
     source_url: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=1000)] = (
         Field(None, description="http or https only")
     )
