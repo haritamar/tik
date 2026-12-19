@@ -156,13 +156,16 @@ def test_each_total_is_checked(was: str, now: str, said: str) -> None:
         parsed(placed_pdf([pieces]))
 
 
-def test_a_negative_month_fails() -> None:
-    loan = replace(ONE, months=(D("-100.00"), D("5100.00"), *ONE.months[2:]))
-    with pytest.raises(ParseError):
-        parsed(ms.mortgage_pdf(loan))
-
-
-def test_a_negative_part_fails() -> None:
-    loan = replace(ONE, principal=D("18020.00"), late_interest=D("-20.00"))
-    with pytest.raises(ParseError):
-        parsed(ms.mortgage_pdf(loan))
+@pytest.mark.parametrize(("was", "balance"), [("2,500.00", "2,500.00"), ("59.50", "18,000.00")])
+def test_a_negative_amount_fails(was: str, balance: str) -> None:
+    """Also where the totals still add up: what a negative month or part means isn't known."""
+    [page] = ReportFile("m.pdf", ms.mortgage_pdf(ONE)).pdf_pieces
+    pieces = [(p.x, p.y, p.text) for p in page]
+    at = next(n for n, p in enumerate(pieces) if p[2] == was)
+    other = next(n for n, p in enumerate(pieces) if n != at and p[2] == balance)
+    moved = D(was.replace(",", "")) + 100
+    for n, change in ((at, -moved), (other, moved)):
+        value = D(pieces[n][2].replace(",", "")) + change
+        pieces[n] = (*pieces[n][:2], f"{value:,.2f}")
+    with pytest.raises(ParseError, match="negative amount"):
+        parsed(placed_pdf([pieces]))

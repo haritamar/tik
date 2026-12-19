@@ -112,6 +112,12 @@ def test_a_loan_begun_in_the_first_statements_year_is_known_from_its_end() -> No
     assert (m.known_from, m.moves, owed(m, "2023-12-31")) == (date(2024, 1, 1), (), [92000])
 
 
+def test_a_loan_not_paid_yet_on_the_first_statement_may_have_just_begun() -> None:
+    m = known(loan(2023, "200000", "0"), loan(2024, "188000", "12000"))
+    assert (m.known_from, m.moves) == (date(2024, 1, 1), ())
+    assert owed(m, "2023-12-31", "2024-12-31") == [200000, 188000]
+
+
 def test_a_loan_that_ended_in_the_first_statements_year_says_nothing_before() -> None:
     old, new = (
         loan(2023, "0", "4000", range(1, 5)),
@@ -143,6 +149,18 @@ def test_two_new_loans_are_each_dated_by_their_own_payments() -> None:
     )
     assert m.moves == ((date(2023, 2, 15), D(40000)), (date(2023, 10, 15), D(200000)))
     assert owed(m, "2023-03-01", "2023-10-14", "2023-10-15") == [100000, 93000, 292000]
+
+
+def test_a_new_loan_replaces_one_that_was_paid_until_then() -> None:
+    """The old loan is paid until October: March's new loan went to the owner."""
+    m = known(
+        loan(2022, "510000", "12000"),
+        loan(2023, "0", "10000", range(1, 11)),
+        loan(2023, "90000", "10000", range(3, 13), number="2"),
+        loan(2023, "498000", "2000", (11, 12), number="3"),
+    )
+    assert m.moves == ((date(2023, 2, 15), D(100000)),)
+    assert owed(m, "2023-02-15", "2023-12-31") == [608000, 588000]
 
 
 def test_a_like_for_like_refinance_moves_nothing() -> None:

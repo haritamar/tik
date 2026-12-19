@@ -156,7 +156,7 @@ def _opens_exactly(loan: LoanOfYear, start: date, bought: bool) -> bool:
         return False
     if bought and _for_purchase(loan, start):
         return True
-    return loan.first_month in (None, 1) and not loan.linked
+    return loan.first_month == 1 and not loan.linked
 
 
 def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> Mortgage | None:
@@ -206,11 +206,13 @@ def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> 
                     opening += before
                 pay(loan, before)
         else:
+            # New loans: the day each was paid out, and what of it repaid no other loan.
             fresh = sorted(
                 (_drawn_on(loan), loan.number, loan.principal_before)
                 for loan in loans if loan.number not in previous
             )  # fmt: skip
-            replaced = ZERO  # owed on loans that something besides their payments repaid
+            left = [amount for _, _, amount in fresh]
+            ended: list[tuple[date, Decimal]] = []  # last paid, and owed but not repaid by payments
             added = ZERO
             for loan in loans:
                 if (old := previous.pop(loan.number, None)) is None:
@@ -222,16 +224,24 @@ def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> 
                 elif not loan.owed:  # paid off: its indexation too
                     besides = min(ZERO, loan.repaid_all - old.owed)
                 pay(loan, old.owed + besides)
-                replaced += max(-besides, ZERO)
+                if besides < 0:
+                    ended.append((max(loan.payments, default=date.min), -besides))
                 added += max(besides, ZERO)
-            replaced += sum((old.owed for old in previous.values()), ZERO)  # no longer listed
-            # New loans repay those first, the earliest first. What is left came from the owner.
+            ended += [(date.min, old.owed) for old in previous.values()]  # no longer listed
+            # A loan still being paid wasn't replaced yet, so new loans paid out after its last
+            # payment repay it first, the earliest first; then the others, the latest first.
+            unpaid = ZERO
+            for last_paid, amount in sorted(ended):
+                after = [n for n, f in enumerate(fresh) if f[0] >= last_paid]
+                for n in [*after, *reversed(range(len(fresh) - len(after)))]:
+                    used = min(amount, left[n])
+                    left[n] -= used
+                    amount -= used
+                unpaid += amount
+            for (drawn, _, _), amount in zip(fresh, left, strict=True):
+                _move(drawn, amount, changes, moves)
             day = fresh[0][0] if fresh else date(year, 6, 30)
-            for drawn, _, amount in fresh:
-                used = min(replaced, amount)
-                replaced -= used
-                _move(drawn, amount - used, changes, moves)
-            _move(day, added - replaced, changes, moves)
+            _move(day, added - unpaid, changes, moves)  # what no new loan repaid, the owner did
         previous = {loan.number: loan for loan in loans}
 
     steps, owed = [], opening
