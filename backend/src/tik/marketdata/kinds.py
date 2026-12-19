@@ -16,7 +16,7 @@ BOND is one bond held directly: government, corporate or a T-bill (Makam), never
 is a fund. It counts whole as bonds in the allocation, has no management fee, is priced by its
 catalog ticker or its reports (never Funder), and gets no Maya file. Three things set it: TASE's
 bond lists (this rule), a report that lists it under a bond header (Otsar's holdings export,
-old#564, also over a default kind stored before, old#586, `ingest/staging.py`), and the user's
+old#564, also over a default kind stored before, old#586, `ingest/matching.py`), and the user's
 answer.
 
 `Security.kind_source` tells them apart. MANUAL (the user's answer) is never changed by this rule.

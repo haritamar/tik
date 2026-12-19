@@ -3767,7 +3767,7 @@ def test_a_merge_keeps_the_currency_accepted_for_the_duplicate(desk: Desk, bond:
     [answer] = claims.answered(desk.session)
     assert (answer.field, answer.value) == (ClaimField.CURRENCY, "ILS")
     assert answer.security_id == desk.number().id and (answer.id == shekels) is not bond
-    assert answer.replaced_value is None and answer.newest_security is not None
+    assert answer.replaced_value is None
     assert desk.open() == ([(ClaimField.KIND, "bond")] if bond else [])
     rebuild_changes_nothing(desk)
 

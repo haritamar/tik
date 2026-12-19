@@ -64,7 +64,7 @@ A portfolio of invented data that can be shown to anyone, with meaningful number
 
 Securities and prices are shared, so the demo's reports could otherwise change what others see:
 
-- It isn't counted among a security's holders, its reports record no claims about one, and an admin's answer can still be undone after the demo's reports found a security by it (`ingest/claims.py`, `ingest/staging.py`).
+- It isn't counted among a security's holders, its reports record no claims about one, and an admin's answer can still be undone after the demo's reports found a security by it (`ingest/claims.py`, `ingest/matching.py`).
 - Its trades and reports never judge a price source (`marketdata/refresh.py`), since they may be at stand-in prices. For the same reason its report prices never confirm a ticker tik found (`marketdata/found_tickers.py`).
 - Its trades name a security's ticker only while no real portfolio's trades name one (`marketdata/report_tickers.py`). The demo's own securities need that to be priced, and the ticker is the real one.
 - Its securities are never listed among those an admin is asked about for being without a currency.
