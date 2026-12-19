@@ -19,7 +19,9 @@ gap itself, labelled as an estimate, when the gap is at most 12 months:
   the jump ends at the printed opening, and the adjustment is a row of its own at the gap's last
   day, money in or out like any restated opening (ingest/staging.py, `_restate`), never return.
   It is the report's own figure, so it isn't labelled as an estimate. One cash correction
-  of exactly its amount, typed inside the gap, already books it, so it isn't booked again.
+  of exactly its amount, typed inside the gap, already books it, so it isn't booked again; when
+  it is the only row typed, the gap's deposits are still estimated. Health says when a typed row
+  was taken for the adjustment, and when the adjustment is booked beside typed rows.
 
 The rows are derived, like `ingest/estimates.py`'s dates: recomputed after every commit and on a
 rebuild from the reports the account then holds, so the order of imports doesn't matter, and they
@@ -78,6 +80,8 @@ class Gap:
     jump: Decimal  # this report's opening (as printed) less the previous report's closing
     deposits: Decimal  # the estimated deposits (zero with the owner's)
     adjustment: Decimal = Decimal(0)  # what this report's restated opening adds to the printed one
+    # The day and amount of the user's row that books the adjustment (which is then zero here).
+    typed: tuple[date, Decimal] | None = None
 
     def summary(self) -> dict[str, Any]:
         out = {
@@ -90,6 +94,9 @@ class Gap:
         }
         if self.adjustment:
             out["adjustment"] = format(self.adjustment, "f")
+        if self.typed:
+            day, amount = self.typed
+            out["typed"] = {"date": day.isoformat(), "amount": format(amount, "f")}
         return out
 
 
@@ -152,12 +159,12 @@ def _corrections(session: Session, account_id: int, start: date, end: date) -> l
     )
 
 
-def _typed(adjustment: Decimal, own: list[Transaction]) -> bool:
-    """Whether the user typed the adjustment in by hand: one row of money in or out of exactly its
-    amount. Several such rows are regular deposits, not the adjustment."""
+def _typed(adjustment: Decimal, own: list[Transaction]) -> Transaction | None:
+    """The row in which the user typed the adjustment by hand: the only one of money in or out of
+    exactly its amount. Several such rows are regular deposits, not the adjustment."""
     cash = (TransactionType.CASH_DEPOSIT, TransactionType.CASH_WITHDRAWAL)
     same = [t for t in own if t.type in cash and t.amount_ccy == adjustment]
-    return bool(adjustment) and len(same) == 1
+    return same[0] if adjustment and len(same) == 1 else None
 
 
 def find_gaps(session: Session, account: Account) -> list[Gap]:
@@ -179,12 +186,15 @@ def find_gaps(session: Session, account: Account) -> list[Gap]:
             opening = Decimal(after.get("printed_opening") or updated)
             adjustment = updated - opening
             typed = _typed(adjustment, own)
+            only_typed = typed is not None and len(own) == 1
+            untouched = abs(closing) <= slack and min(abs(opening), abs(updated)) <= slack
             if adjustment and own:
                 # Rows typed before an adjustment say the fund wasn't empty, so the gap is estimated
                 # around them, unless the only one is the adjustment itself.
-                empty = typed and len(own) == 1 and max(abs(closing), abs(opening)) <= slack
+                empty = only_typed and max(abs(closing), abs(opening)) <= slack
             else:
-                empty = abs(closing) <= slack and min(abs(opening), abs(updated)) <= slack
+                empty = untouched
+            by_hand = (typed.value_date, adjustment) if typed else None
             if typed or (empty and abs(updated) <= slack):
                 # The user's row already books the adjustment, or it only takes the fund back to
                 # empty: the gap ends at the updated opening.
@@ -192,15 +202,19 @@ def find_gaps(session: Session, account: Account) -> list[Gap]:
             jump = opening - closing
             if start <= end and empty:
                 # The fund was empty at both ends: no deposits, no gains, at any length.
-                gaps.append(Gap(account.id, start, end, EMPTY, Decimal(0), Decimal(0), adjustment))
+                gaps.append(
+                    Gap(account.id, start, end, EMPTY, Decimal(0), Decimal(0), adjustment, by_hand)
+                )
             elif start <= end and len(months) <= MAX_MONTHS:
-                if own:
+                # The adjustment says nothing of the gap's deposits: typed alone, they are estimated
+                # as if nothing was typed (so none where the gap would then be empty).
+                if own and not (only_typed and not untouched):
                     basis, deposits = OWNER, Decimal(0)
                 else:
                     per_month = _deposits_per_month(session, previous)
                     basis = AVERAGE
                     deposits = (per_month * len(months)).quantize(CENT, ROUND_HALF_EVEN)
-                gaps.append(Gap(account.id, start, end, basis, jump, deposits, adjustment))
+                gaps.append(Gap(account.id, start, end, basis, jump, deposits, adjustment, by_hand))
         if previous is None or (report.period_to or date.min) > (previous.period_to or date.min):
             previous = report
     return gaps
@@ -325,6 +339,8 @@ class DerivedGap:
     end: date
     basis: str
     amount: Decimal  # the estimated return (the rest of the jump)
+    adjustment: Decimal = Decimal(0)  # the restated opening booked at the gap's end
+    typed: tuple[date, Decimal] | None = None  # the user's row taken for the adjustment instead
 
 
 def derived_gaps(session: Session, account_id: int) -> list[DerivedGap]:
@@ -343,12 +359,15 @@ def derived_gaps(session: Session, account_id: int) -> list[DerivedGap]:
                 Transaction.import_id == imp.id, Transaction.raw_action == UNREPORTED_RETURN
             )
         )
+        typed = s.get("typed")
         out.append(
             DerivedGap(
                 date.fromisoformat(s["start"]),
                 date.fromisoformat(s["end"]),
                 str(s["basis"]),
                 ret if ret is not None else Decimal(0),
+                Decimal(s.get("adjustment", 0)),
+                (date.fromisoformat(typed["date"]), Decimal(typed["amount"])) if typed else None,
             )
         )
     return sorted(out, key=lambda g: g.start)

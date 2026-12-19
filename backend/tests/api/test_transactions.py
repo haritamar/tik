@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from tik.db.enums import CashModel, FxSource, PortfolioGroup, TransactionType
-from tik.db.models import FxRate, Portfolio, Transaction
+from tik.db.models import FxRate, Import, Portfolio, Transaction
+from tik.reconcile.unreported import UNREPORTED_PARSER
 
 from ..analytics.helpers import Book
 from .test_routes import client, database, error
@@ -93,6 +94,17 @@ def test_what_each_row_counts_as(client: TestClient, books: tuple[Book, Session]
     small = page(client, page_size=1, external=True)
     assert len(small["items"]) == 1 and small["total"] == 3
     assert small["totals"]["into"] == "2000.5"
+
+
+def test_a_row_tik_derived_names_no_file(client: TestClient, books: tuple[Book, Session]) -> None:
+    b, session = books
+    t = row(b, b.broker, T.CASH_DEPOSIT, "70")  # type: ignore[attr-defined]
+    imp = session.get(Import, t.import_id)
+    assert imp is not None
+    imp.parser_version = UNREPORTED_PARSER
+    session.commit()
+    (item,) = page(client)["items"]
+    assert item["file_name"] is None
 
 
 def test_search_finds_a_security_by_either_name(

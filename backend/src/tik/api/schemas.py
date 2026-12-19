@@ -761,7 +761,9 @@ class TransactionOut(Out):
         description="a paired row whose two sides are in different portfolio groups: from which "
         "group the money or units went to which (each group counts its side as money in or out)",
     )
-    file_name: str = Field(description="the file the row was imported from")
+    file_name: str | None = Field(
+        description="the file the row was imported from; null for a row tik derived itself"
+    )
     estimate: Literal["unreported", "track"] | None = Field(
         description="a row tik estimated: for a period no report covers, or for the months after "
         "a pension's latest report from its linked track; null for a reported row"

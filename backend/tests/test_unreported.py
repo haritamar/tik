@@ -542,6 +542,7 @@ ADJUSTED_2025 = (date(2024, 12, 31), T.CASH_DEPOSIT, D("200.70"))
         (["200.70", "100"], [], "-100.00"),
         # Regular deposits that happen to equal it: none is the adjustment.
         (["200.70", "200.70"], [ADJUSTED_2025], "-401.40"),
+        (["200", "0.70"], [ADJUSTED_2025], "-200.70"),  # split in two: booked beside them
     ],
 )
 def test_deposits_typed_in_a_gap_that_ends_with_an_adjustment(
@@ -561,24 +562,43 @@ def test_deposits_typed_in_a_gap_that_ends_with_an_adjustment(
         [(UNREPORTED_RETURN, D(gain))] if gain else []
     )
     health = account_health(session, account)
-    assert [m.code for m in health.messages] == [
-        "unreported_period_gain_estimated" if gain else "account_empty_between"
-    ]
+    gap, told = health.messages
+    assert gap.code == ("unreported_period_gain_estimated" if gain else "account_empty_between")
+    # What tik took the rows for is said, so the user can correct them.
+    if booked:
+        assert (told.code, told.params) == ("adjustment_beside_typed", {
+            "start": "2024-01-01", "end": "2024-12-31", "amount": "200.70", "direction": "in",
+        })  # fmt: skip
+    else:
+        assert (told.code, told.params) == (
+            "adjustment_typed", {"date": "2024-12-30", "amount": "200.70", "direction": "in"},
+        )  # fmt: skip
+    assert {m.level for m in health.messages} == {"warning"}
 
 
 def test_a_typed_adjustment_in_a_fund_with_money_is_booked_once(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:
+    """Typed alone, the adjustment leaves the estimate as it is with nothing typed."""
     a, b, c = phoenix_closing()
-    files = [
-        phoenix(2023, ms.PHX_OPENING),
-        phoenix(2025, (a + D(90000), b, c), ms.PHX_ADJUSTMENT),
-        correction(f"30/12/2024,deposit,,,,,ILS,{PHX_ADDED},,,", institution="phoenix"),
-    ]
-    account = commit_all(service(session, settings, portfolio), files)
+    svc = service(session, settings, portfolio)
+    account = commit_all(
+        svc,
+        [phoenix(2023, ms.PHX_OPENING), phoenix(2025, (a + D(90000), b, c), ms.PHX_ADJUSTMENT)],
+    )
+    untyped = [(t.raw_action, t.value_date, t.amount_ccy) for t in estimated(session)]
+    assert len(untyped) == 13 and sum(amount for *_, amount in untyped) == D(90000)
+    assert len(restated(session)) == 1
+    codes = [m.code for m in account_health(session, account).messages]
+    assert codes == ["unreported_period_estimated"]  # nothing typed: nothing to settle
+
+    typed = correction(f"30/12/2024,deposit,,,,,ILS,{PHX_ADDED},,,", institution="phoenix")
+    commit(svc, typed, account)
     assert restated(session) == []
-    assert [t.amount_ccy for t in estimated(session)] == [D(90000)]
-    assert account_health(session, account).status == "warning"
+    assert [(t.raw_action, t.value_date, t.amount_ccy) for t in estimated(session)] == untyped
+    health = account_health(session, account)
+    assert health.status == "warning"
+    assert [m.code for m in health.messages] == ["unreported_period_estimated", "adjustment_typed"]
 
 
 def adjusted_back_to_zero(missing: int = 1) -> list[ReportFile]:
@@ -609,8 +629,26 @@ def test_rows_typed_before_an_adjustment_back_to_zero(
     account = commit_all(service(session, settings, portfolio), files)
     assert restated(session) == booked
     assert [t.amount_ccy for t in estimated(session)] == [D(gain)]
-    codes = [m.code for m in account_health(session, account).messages]
-    assert codes == ["unreported_period_gain_estimated"]
+    gap, told = account_health(session, account).messages
+    assert gap.code == "unreported_period_gain_estimated"
+    assert told.code == ("adjustment_beside_typed" if booked else "adjustment_typed")
+    assert D(str(told.params["amount"])) == D(200) and told.params["direction"] == "out"
+
+
+def test_an_adjustment_back_to_zero_typed_alone_estimates_no_deposits(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """With nothing typed the gap is empty, so the typed row doesn't start an average of the
+    deposits from before the fund was emptied."""
+    _, second = adjusted_back_to_zero()
+    emptied = ReportFile("a.pdf", ms.policy_yearly_pdf(
+        year=2023, opening=ms.policy_yearly_closing(), close_out=True,
+        moves=[ms.POLICY_MOVES[1], ms.POLICY_MOVES[2], ms.POLICY_MOVES[4]]))  # fmt: skip
+    files = [emptied, second, correction("30/12/2024,withdrawal,,,,,ILS,200,,,")]
+    commit_all(service(session, settings, portfolio), files)
+    assert [(t.raw_action, t.amount_ccy) for t in estimated(session)] == [
+        (UNREPORTED_RETURN, D(200))
+    ]
 
 
 def test_the_adjustment_typed_after_a_long_empty_gap_keeps_the_history(
@@ -620,7 +658,7 @@ def test_the_adjustment_typed_after_a_long_empty_gap_keeps_the_history(
     account = commit_all(service(session, settings, portfolio), files)
     assert restated(session) == []
     health = account_health(session, account)
-    assert [m.code for m in health.messages] == ["account_empty_between"]
+    assert [m.code for m in health.messages] == ["account_empty_between", "adjustment_typed"]
     assert len(health.coverage.segments) == 1
 
 

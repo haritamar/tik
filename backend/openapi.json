@@ -17574,9 +17574,16 @@
             "description": "a paired row whose two sides are in different portfolio groups: from which group the money or units went to which (each group counts its side as money in or out)"
           },
           "file_name": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "File Name",
-            "description": "the file the row was imported from"
+            "description": "the file the row was imported from; null for a row tik derived itself"
           },
           "estimate": {
             "anyOf": [

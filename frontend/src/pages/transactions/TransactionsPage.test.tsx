@@ -208,6 +208,14 @@ describe("the Transactions page", () => {
     expect(last().get("page_size")).toBe("50");
   });
 
+  it("shows no file for a row tik derived itself", async () => {
+    state.page = () => txPage([tx(1, { type: "CASH_DEPOSIT", file_name: null })]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /^Open details/ }));
+    expect(screen.getByText(s.detail.official)).toBeInTheDocument();
+    expect(screen.queryByText(s.detail.file)).toBeNull();
+  });
+
   it("opens a row to the raw row and how it counts", async () => {
     renderPage();
     const toggle = await screen.findByRole("button", {
