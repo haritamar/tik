@@ -11,6 +11,7 @@ import {
   failure,
   fakeApi,
   portfolioRoutes,
+  PROPERTY,
   renderWithProviders,
   requests,
 } from "../../testing/fakeApi";
@@ -221,6 +222,54 @@ describe("Allocation", () => {
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
+  it("names a property by its account, and says what its value rests on", async () => {
+    const holding = {
+      ...ALLOCATION.holdings[1],
+      account_id: 2,
+      is_property: true,
+      currency: "ILS",
+      value: "1200000",
+    };
+    fakeApi(
+      portfolioRoutes({
+        "/api/accounts": ACCOUNTS.map((a) =>
+          a.id === 2
+            ? { ...a, display_name: "Home", account_kind: "property", group: "real_estate" }
+            : a,
+        ),
+        "/api/analytics/allocation": {
+          ...ALLOCATION,
+          holdings: [holding],
+          properties: [PROPERTY],
+          concentration: {
+            ...ALLOCATION.concentration,
+            lines: [
+              {
+                key: "property:2",
+                security_id: null,
+                account_id: 2,
+                manager: null,
+                value: "1200000",
+                share: 0.9,
+              },
+            ],
+            over: ["property:2"],
+          },
+        },
+      }),
+    );
+    renderWithProviders(<AllocationPage />);
+    const card = await screen.findByRole("region", { name: "ריכוזיות" });
+    expect(card).toHaveTextContent("Home");
+    expect(card).toHaveTextContent(he.allocation.concOverProperty);
+    const table = screen.getByRole("region", { name: he.allocation.tableTitle });
+    expect(within(table).getByText("Home")).toBeInTheDocument();
+    expect(within(table).getByText("נכס")).toBeInTheDocument();
+    expect(within(table).queryByText(/מזומן \(/)).not.toBeInTheDocument();
+    expect(screen.getByText(/מדד מחירי הדירות הארצי של/)).toHaveTextContent("09/2026");
+    expect(screen.getByRole("button", { name: 'נדל"ן' })).toBeInTheDocument();
+  });
+
   it("names a manager line, and notes none when the line is under a quarter", async () => {
     const conc = ALLOCATION.concentration;
     fakeApi(
@@ -233,11 +282,19 @@ describe("Allocation", () => {
               {
                 key: "manager:acme funds",
                 security_id: null,
+                account_id: null,
                 manager: "Acme Funds",
                 value: "10",
                 share: 0.3,
               },
-              { key: "security:11", security_id: 11, manager: null, value: "10", share: 0.1 },
+              {
+                key: "security:11",
+                security_id: 11,
+                account_id: null,
+                manager: null,
+                value: "10",
+                share: 0.1,
+              },
             ],
             over: ["manager:acme funds"],
           },

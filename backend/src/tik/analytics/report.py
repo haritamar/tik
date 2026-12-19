@@ -35,6 +35,7 @@ from tik.analytics.known import (
     Outdated,
     checked,
     estimated_history,
+    fit_homes,
     has_begun,
     history_notes,
     outdated,
@@ -393,7 +394,7 @@ BASIS_SAID = {
     ValueBasis.NATIONAL_INDEX: "estimated from the national index",
     ValueBasis.AREA_INDEX: "estimated from the area's index",
     ValueBasis.AWAITING_INDEX: "held flat until its index is fetched",
-    ValueBasis.FLAT: "held flat, with no index",
+    ValueBasis.FLAT: "held flat, as no index covers it",
 }
 KIND_SAID = {
     PropertyValueKind.PURCHASE: "the purchase price",
@@ -596,14 +597,17 @@ def costs_lines(
     only to an earlier day is named in the periods after it."""
     out = [f"Costs in {currency} (the share isn't annualized for a partial year; fund fees are "
            f"estimated, inside the funds' prices):"]  # fmt: skip
+    loaded, without = fit_homes(loaded, market, end, currency)
+    out += [f"skipped {note}" for _, note in without]
+    others = [*(others or []), *(account for account, _ in without)]
     facts = FundFacts(market.session)
     kept: list[AccountData] = []
     left: list[LeftOut] = [
         e
-        for a in others or []
+        for a in others
         if (e := left_out_entry(market.session, AccountData.load(market.session, a), end))
     ]
-    names = {a.id: a.display_name for a in others or []}
+    names = {a.id: a.display_name for a in others}
     for d in loaded:  # known only to an earlier day: its costs since are missing
         if (entry := unknown_after(market.session, d, end)) is not None:
             left.append(entry)

@@ -5,15 +5,16 @@ import { Trans, useTranslation } from "react-i18next";
 
 import { Approximate } from "../../analytics/Approximate";
 import { EstimatedFoot } from "../../analytics/EstimatedFoot";
+import { PropertyNotes } from "../../analytics/PropertyNotes";
 import {
   type AccountOut,
   type CostsOut,
-  type Group as PortfolioGroup,
   type Scope,
   useAccounts,
   useCosts,
   useSecurities,
 } from "../../analytics/queries";
+import { groupsIn, type ScopeChoice } from "../../analytics/scopes";
 import { MOST_NAMES, type NameItem, NameList, ValueNotice } from "../../analytics/ValueNotice";
 import { BarChart, type BarGroup } from "../../charts/BarChart";
 import { Legend } from "../../charts/ChartTooltip";
@@ -35,7 +36,6 @@ import { ProblemList, Problems } from "../Problems";
 export const COST_TYPES = ["account_fees", "trading", "crypto", "fund_fees"] as const;
 export type CostType = (typeof COST_TYPES)[number];
 type Unit = "ils" | "pct";
-type ScopeChoice = "all" | PortfolioGroup;
 type YearRow = CostsOut["rows"][number];
 type Sum = NonNullable<CostsOut["to_date"]>;
 type Figure = YearRow | Sum;
@@ -635,7 +635,7 @@ function CostsContent() {
     <Group gap={10} wrap="wrap" data-fb="filters">
       <Segmented
         label={t("costs.scope")}
-        options={(["all", "investments", "retirement"] as const).map((s) => ({
+        options={(["all", ...groupsIn(accounts.data, scopeChoice)] as const).map((s) => ({
           value: s,
           label: t(`returns.scopes.${s}`),
         }))}
@@ -688,6 +688,7 @@ function CostsContent() {
         <CostTable costs={costs.data} unit={unit} accounts={accounts.data ?? []} />
         <Approximate entries={costs.data.approximate} />
         <EstimatedFoot estimates={costs.data.estimates} />
+        <PropertyNotes properties={costs.data.properties} />
         <Problems problems={costs.data.problems} />
       </>
     );

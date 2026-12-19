@@ -51,7 +51,10 @@ export function dataAsOf(health: AccountHealth | undefined): string | null {
 }
 
 function holdingRows(allocation: AllocationOut | undefined, accountId: number): BreakdownRow[] {
-  const holdings = (allocation?.holdings ?? []).filter((h) => h.account_id === accountId);
+  // A property is its account's one holding: its row says it all.
+  const holdings = (allocation?.holdings ?? []).filter(
+    (h) => h.account_id === accountId && !h.is_property,
+  );
   // Largest first; values are compared by their weight (a float), never as money.
   return [...holdings]
     .sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0))

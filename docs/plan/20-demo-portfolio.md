@@ -1,6 +1,6 @@
 ## Demo portfolio
 
-A portfolio of invented data that can be shown to anyone, with meaningful numbers on every page (#46). `tik demo build` makes it (`backend/src/tik/demo/`): it writes an invented saver's broker reports, about five years of them ending today, and imports them through the real import pipeline, as a user would. Nothing is written to the database as rows directly, so the demo also shows what tik really does with such files.
+A portfolio of invented data that can be shown to anyone, with meaningful numbers on every page (#46). `tik demo build` makes it (`backend/src/tik/demo/`): it writes an invented saver's broker reports, about five years of them ending today, and imports them through the real import pipeline, as a user would. The two homes, which no report has, are added with the app's own code. Nothing is written to the database as rows directly, so the demo also shows what tik really does with such files.
 
 ### What it holds
 
@@ -15,10 +15,10 @@ A portfolio of invented data that can be shown to anyone, with meaningful number
 | Phoenix and Clal pension funds | A yearly report per year that has one, the newest quarterly one (Phoenix) | An old fund that moved into the new one and was answered as closed |
 | Phoenix and Clal policies | A yearly report per year that has one | A policy that still gets deposits, and one that doesn't |
 | Maya | One price file | The price history of an invented mutual fund |
+| Two homes | None: added as a user adds one (`tik/properties.py`) | One its owner lives in, bought in a month and appraised since; one rented out, known from a value. Their values follow the public index once the refresh has it, and stay flat before |
 
 - **The answers a user would give** are given: the transfer from the bank to Excellence, the money that moved between the pension funds, Excellence's quiet days, and the old pension fund being closed. Two things are left open so that Data and Data Health have something to show: units that left the bank and arrived nowhere, and Spark's missing statements.
 - **Three tags**, made with the app's own code and overlapping, so Returns has its table by tag.
-- **No asset class "real estate":** only a person's tag on a security gives it, and that is shared by every portfolio. The coverage test names it with that reason.
 - **Real public securities, invented holdings (decided with the maintainer, 11/12/2026).** Broad index ETFs, bond and treasury-bill ETFs, Bitcoin and Ether (and since #130 a gold ETF, a money market fund and a large share), so the charts follow real markets and the normal refresh keeps their prices. Quantities, amounts, accounts and the employer are invented; only public names appear. **The foreign funds are ones listed in dollars only.** A fund that also trades in other currencies has one ISIN for all its listings, and tik keeps an ISIN on one security, so the demo would take it from a user's holding of another listing.
 - **The mutual fund is invented too**, because a Maya file's prices are stored for every portfolio. Its number fails the check digit every real TASE number has, so no real holding can ever meet it. Each build replaces its stored prices whole. No catalog lists it, so tik first takes it for an ETF, the default; its Maya file makes it a mutual fund (docs/plan/09, "A security's kind").
 - **The bond is invented for a like reason:** the bank's holdings report is what says a security is a bond, and a kind is shared. Its number fails the check digit too, and its price comes only from the demo's own reports, as a bond's does.

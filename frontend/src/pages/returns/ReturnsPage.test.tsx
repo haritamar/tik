@@ -11,6 +11,7 @@ import {
   fakeApi,
   period,
   portfolioRoutes,
+  PROPERTY,
   renderWithProviders,
   requests,
   ret,
@@ -74,6 +75,16 @@ describe("Returns", () => {
       .map((h) => h.textContent);
     expect(heads).toEqual(["חשבון", "כל התקופה", "2026*", "2025*"]);
     expect(within(table).getByText("עד 30/09/2026")).toBeInTheDocument();
+  });
+
+  it("says why a home its owner lives in has no return", async () => {
+    visit("?scope=real_estate");
+    const none = { ...RETURNS, rows: [], all_time: [], properties: [PROPERTY] };
+    fakeApi(portfolioRoutes({ "/api/analytics/returns": none }));
+    renderWithProviders(<ReturnsPage />);
+    expect(await screen.findByText(/לדירת מגורים לא מוצגת תשואה/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: 'נדל"ן' })).toHaveAttribute("aria-pressed", "true");
+    expect(requests.some((r) => r.searchParams.get("group") === "real_estate")).toBe(true);
   });
 
   it("explains TWR and XIRR behind an info button, with the response's numbers", async () => {

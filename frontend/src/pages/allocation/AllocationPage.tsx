@@ -14,17 +14,18 @@ import {
 import { type Estimate, EstimatedFoot } from "../../analytics/EstimatedFoot";
 import { EstimatedNote } from "../../analytics/EstimatedHistory";
 import { IraBadge } from "../../analytics/IraBadge";
+import { PropertyNotes } from "../../analytics/PropertyNotes";
 import {
   type AccountOut,
   type AllocationOut,
   DEFAULT_LENS,
-  type Group as PortfolioGroup,
   type Scope,
   useAccounts,
   useAllocation,
   useSecurities,
   useSummary,
 } from "../../analytics/queries";
+import { groupsIn, scopeOf } from "../../analytics/scopes";
 import { ValueNotice } from "../../analytics/ValueNotice";
 import { Donut, type DonutSlice } from "../../charts/Donut";
 import { seriesColor } from "../../charts/palette";
@@ -53,8 +54,6 @@ import { SecurityDrawer } from "../returns/SecurityDrawer";
 export const DIMS = ["class", "fx", "currency", "account", "region", "style", "manager"] as const;
 export type Dim = (typeof DIMS)[number];
 type SimpleDim = "currency" | "account";
-
-type ScopeChoice = "all" | PortfolioGroup;
 
 type Holding = AllocationOut["holdings"][number];
 
@@ -275,6 +274,7 @@ function HoldingsTable({
   const price = (h: Holding) =>
     h.price === null ? "—" : formatPrice(h.price, h.currency, language);
   const nameOf = (h: Holding) => {
+    if (h.is_property) return accounts.get(h.account_id)?.display_name ?? String(h.account_id);
     if (isFundBalance(h)) return t("allocation.fundBalance");
     return h.security_id === null
       ? t("analytics.cash", { currency: h.currency })
@@ -299,7 +299,9 @@ function HoldingsTable({
     const estimate = estimates.get(h.account_id);
     return (
       <span style={{ fontSize: 13, color: token("muted") }}>
-        <Isolated>{accounts.get(h.account_id)?.display_name}</Isolated>
+        <Isolated>
+          {h.is_property ? t("analytics.kinds.property") : accounts.get(h.account_id)?.display_name}
+        </Isolated>
         {held && (
           <span style={{ color: token("warn") }}>
             {" † "}
@@ -484,11 +486,14 @@ function NamesGate({ state, children }: { state: NamesState; children: ReactNode
 
 function ConcentrationCard({
   allocation,
+  accountNames,
   securityNames,
   namesState,
   onOpen,
 }: {
   allocation: AllocationOut;
+  /** The accounts' names: a property is named by its account. */
+  accountNames: ReadonlyMap<number, string>;
   securityNames: ReadonlyMap<number, string>;
   namesState: NamesState;
   onOpen: (securityId: number) => void;
@@ -520,7 +525,11 @@ function ConcentrationCard({
             {lines.map((line) => {
               const id = line.security_id;
               const name =
-                id === null ? (line.manager ?? line.key) : (securityNames.get(id) ?? String(id));
+                line.account_id !== null
+                  ? (accountNames.get(line.account_id) ?? String(line.account_id))
+                  : id === null
+                    ? (line.manager ?? line.key)
+                    : (securityNames.get(id) ?? String(id));
               return (
                 <li key={line.key}>
                   <Group justify="space-between" wrap="nowrap" gap={12}>
@@ -547,7 +556,11 @@ function ConcentrationCard({
                   </Group>
                   {over.includes(line.key) && (
                     <Text fz={13} c={token("warn")}>
-                      {id === null ? t("allocation.concOverManager") : t("allocation.concOver")}
+                      {line.account_id !== null
+                        ? t("allocation.concOverProperty")
+                        : id === null
+                          ? t("allocation.concOverManager")
+                          : t("allocation.concOver")}
                     </Text>
                   )}
                 </li>
@@ -753,9 +766,7 @@ function AllocationContent() {
   // The group lives in the URL (?scope=investments|retirement; absent or unknown = all), like
   // Returns; every request on the page takes it, so no figure is of another group.
   const [params, setParams] = useSearchParams();
-  const scopeParam = params.get("scope");
-  const scopeChoice: ScopeChoice =
-    scopeParam === "investments" || scopeParam === "retirement" ? scopeParam : "all";
+  const scopeChoice = scopeOf(params.get("scope"));
   const scope: Scope = scopeChoice === "all" ? {} : { group: scopeChoice };
   const allocation = useAllocation(DEFAULT_LENS.currency, scope);
   const accounts = useAccounts();
@@ -780,7 +791,7 @@ function AllocationContent() {
     <Group gap={10} wrap="wrap" data-fb="scope">
       <Segmented
         label={t("returns.scope")}
-        options={(["all", "investments", "retirement"] as const).map((s) => ({
+        options={(["all", ...groupsIn(accounts.data, scopeChoice)] as const).map((s) => ({
           value: s,
           label: t(`returns.scopes.${s}`),
         }))}
@@ -873,6 +884,7 @@ function AllocationContent() {
           <StocksCard allocation={data} names={names} iras={iras} />
           <ConcentrationCard
             allocation={data}
+            accountNames={names}
             securityNames={securityNames}
             namesState={namesState}
             onOpen={openSecurity}
@@ -887,6 +899,7 @@ function AllocationContent() {
       </Group>
       <Approximate entries={data.approximate} />
       <EstimatedFoot estimates={data.estimates} />
+      <PropertyNotes properties={data.properties} />
       <EstimatedNote history={data.estimated_history} />
       <Problems problems={data.problems} />
       <HoldingsTable

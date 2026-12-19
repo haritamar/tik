@@ -6,8 +6,8 @@ import { useTranslation } from "react-i18next";
 import { Approximate } from "../../analytics/Approximate";
 import { yearsBefore } from "../../analytics/dates";
 import { EstimatedMark, inScope, latestExactFrom } from "../../analytics/EstimatedHistory";
+import { PropertyNotes } from "../../analytics/PropertyNotes";
 import {
-  type Group as PortfolioGroup,
   type Lens,
   type ReturnsOut,
   type Scope,
@@ -18,6 +18,7 @@ import {
 } from "../../analytics/queries";
 import { isIsoDay } from "../../analytics/range";
 import { bestYear, formatRate, rateColor, type ReturnOut, yearOf } from "../../analytics/rates";
+import { groupsIn, scopeOf } from "../../analytics/scopes";
 import { ValueNotice } from "../../analytics/ValueNotice";
 import { barAxis } from "../../charts/barAxis";
 import { BarChart, type BarGroup, useMeasured } from "../../charts/BarChart";
@@ -56,7 +57,6 @@ import { accountTable, lastYears, measure, scopeRows, spanFromParams, yearLabel 
 import { TagTable } from "./TagTable";
 import { YearTable } from "./YearTable";
 
-type ScopeChoice = "all" | PortfolioGroup;
 const CURRENCIES = ["ILS", "USD"] as const;
 const VIEWS: readonly View[] = ["net", "pre_tax", "gross_of_fees"];
 
@@ -361,6 +361,7 @@ function Growth({ lens, scope, end }: { lens: Lens; scope: Scope; end: string })
       title={t("returns.growth")}
       chartLabel={t("returns.growthLabel")}
       keys={GROWTH_KEYS}
+      propertyNotes={false}
     />
   );
 }
@@ -475,9 +476,7 @@ function ReturnsContent() {
   // The scope lives in the URL (?scope=investments, ?account=3), so a link can open Returns
   // for a group or an account; the chart's range params and the open security share the query.
   const [params, setParams] = useSearchParams();
-  const scopeParam = params.get("scope");
-  const scopeChoice: ScopeChoice =
-    scopeParam === "investments" || scopeParam === "retirement" ? scopeParam : "all";
+  const scopeChoice = scopeOf(params.get("scope"));
   const accountParam = Number(params.get("account"));
   const accountId = Number.isInteger(accountParam) && accountParam > 0 ? accountParam : null;
   const changeParams = (change: (next: URLSearchParams) => void) => {
@@ -564,7 +563,7 @@ function ReturnsContent() {
       </Stack>
       <Segmented
         label={t("returns.scope")}
-        options={(["all", "investments", "retirement"] as const).map((s) => ({
+        options={(["all", ...groupsIn(accounts.data, scopeChoice)] as const).map((s) => ({
           value: s,
           label: t(`returns.scopes.${s}`),
         }))}
@@ -629,15 +628,24 @@ function ReturnsContent() {
   } else if (returns.isError) {
     body = <ErrorState retry={() => void returns.refetch()} />;
   } else if (returns.data.rows.length === 0) {
+    // Only homes their owner lives in: there is a value, and by choice no return.
+    const livedIn = returns.data.properties.some((p) => p.lived_in);
     const why = returns.data.problems.length + returns.data.outdated.length > 0;
     body = (
       <>
         <Card fb="empty">
-          <EmptyState action={{ href: "#/data", label: t("analytics.toData") }}>
-            {why ? t("returns.emptyProblems") : t("returns.empty")}
+          <EmptyState
+            {...(livedIn && !why
+              ? {}
+              : { action: { href: "#/data", label: t("analytics.toData") } })}
+          >
+            {why
+              ? t("returns.emptyProblems")
+              : t(livedIn ? "returns.emptyLivedIn" : "returns.empty")}
           </EmptyState>
         </Card>
         {why && <Caveats returns={returns.data} accounts={accounts.data ?? []} />}
+        <PropertyNotes properties={returns.data.properties} />
       </>
     );
   } else {
@@ -671,6 +679,7 @@ function ReturnsContent() {
             </>
           )}
           <Caveats returns={data} accounts={accounts.data ?? []} />
+          <PropertyNotes properties={data.properties} />
           <YearTable
             returns={data}
             real={real}

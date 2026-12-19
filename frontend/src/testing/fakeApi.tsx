@@ -157,6 +157,22 @@ export const OUTDATED: S["OutdatedOut"] = {
   without_report: false,
 };
 
+/** A property bought in a month, carried by the national index, whose owner lives in it. */
+export const PROPERTY: S["PropertyEstimateOut"] = {
+  account_id: 2,
+  currency: "ILS",
+  value: "1200000",
+  low: "1104000",
+  high: "1296000",
+  basis: "national_index",
+  index_day: "2026-09-30",
+  checked_day: "2023-03-01",
+  checked_kind: "purchase",
+  checked_month_only: true,
+  has_purchase: true,
+  lived_in: true,
+};
+
 export const SUMMARY: S["SummaryOut"] = {
   properties: [],
   estimated_history: [],

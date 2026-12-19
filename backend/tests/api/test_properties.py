@@ -226,7 +226,9 @@ def test_a_property_abroad_is_converted_with_the_stored_rates(client: TestClient
     assert dollars["total"]["value"] == "230000.00"
 
 
-def test_a_property_abroad_without_the_old_rates(client: TestClient) -> None:
+def test_a_property_abroad_without_the_old_rates(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Bought before its currency's first stored rate: it counts from the first day that has one,
     at what it was worth then."""
     with database(client).sessions() as session:
@@ -240,6 +242,9 @@ def test_a_property_abroad_without_the_old_rates(client: TestClient) -> None:
     assert years["left_out"] == [] and get(client, "returns", by="tag", end="2024-01-05")["tags"]
     [year] = get(client, "costs", end="2024-01-05")["totals"]
     assert D(year["average_value"]) == 800000 and year["share"] == 0
+    main(["report", "--portfolio", "Dana", "--costs", "--end", "05/01/2024"])
+    costs = capsys.readouterr().out.split("Costs in ILS")[1]
+    assert "2024" in costs and "2023" not in costs  # the same years as the API's
     early = get(client, "summary", end="2023-06-30")
     assert early["total"] is None and early["problems"]  # said, not counted as nothing
 
@@ -250,6 +255,21 @@ def test_one_property_without_a_rate_leaves_the_others_in_the_tag_table(client: 
     found = get(client, "returns", by="tag", end="2024-01-05")
     assert [(r["kind"], r["value"]) for r in found["tags"]] == [("property", "1000000.00")]
     assert len(found["problems"]) == 1
+
+
+def test_costs_leave_out_a_property_without_any_rate(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add(client)
+    abroad = add(client, name="Abroad", country="US")["account_id"]  # no dollar rate is stored
+    found = get(client, "costs", end="2024-12-31")
+    assert found["left_out"] == [abroad] and "Abroad" in found["problems"][0]["text"]
+    # The rest is still valued; a share is of everything, so there is none while one is left out.
+    for year in found["totals"]:
+        assert D(year["average_value"]) == 1000000 and year["share"] is None
+        assert year["accounts_left_out"] == [abroad]
+    assert main(["report", "--portfolio", "Dana", "--costs", "--end", "31/12/2024"]) == 1
+    assert "skipped Abroad" in capsys.readouterr().out
 
 
 def test_rows_of_a_file_keep_a_property(client: TestClient) -> None:

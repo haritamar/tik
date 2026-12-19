@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from tik.api.routes.tags import create_tag, set_security_tags
 from tik.api.schemas import TagIn, TagsIn
 from tik.config import Settings
-from tik.db.enums import PriceSource, SecurityKind
+from tik.db.enums import Occupancy, PriceSource, PropertyValueKind, SecurityKind
 from tik.db.models import (
     Account,
     FundFee,
@@ -37,7 +37,7 @@ from tik.demo import standins
 from tik.demo.catalog import FUND, HOLDINGS, INVENTED, Holding
 from tik.demo.delete import delete_portfolio, note_raw_file
 from tik.demo.generate import generate
-from tik.demo.ledger import Demo, DemoFile, first_month
+from tik.demo.ledger import Demo, DemoFile, add_months, first_month
 from tik.importers.base import ReportFile
 from tik.ingest.claims import others_hold
 from tik.ingest.raw_store import sha256_hex
@@ -50,6 +50,7 @@ from tik.marketdata.prices import (
     PriceTable,
 )
 from tik.marketdata.splits import split_factor
+from tik.properties import Value, add_property, index_of, set_value
 from tik.reconcile.closed import answer_closed
 from tik.reconcile.freshness import data_as_of
 from tik.reconcile.health import account_health
@@ -287,6 +288,27 @@ def _tag(session: Session, demo: Demo, portfolio: Portfolio) -> None:
         set_security_tags(security.id, TagsIn(tag_ids=ids), session, portfolio)
 
 
+def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
+    """Two invented homes, added with the app's own code: one its owner lives in, whose purchase
+    is known by its month and which was appraised since, and one rented out, known from a value."""
+    bought, seen = add_months(first_month(today), 3), add_months(today, -14)
+    home = add_property(
+        session, portfolio, name="דירת מגורים", country="IL", city="Haifa",
+        occupancy=Occupancy.LIVED_IN, has_mortgage=True, area_sqm=Decimal(92), today=today,
+        index_series=index_of("IL", "Haifa"),
+        first=Value(bought, Decimal(1_850_000), PropertyValueKind.PURCHASE, month_only=True),
+    )  # fmt: skip
+    appraisal = Value(seen, Decimal(2_100_000), PropertyValueKind.APPRAISAL)
+    set_value(session, home, appraisal, today)
+    add_property(
+        session, portfolio, name="דירה להשקעה", country="IL", city="Be'er Sheva",
+        occupancy=Occupancy.RENTED, has_mortgage=False, area_sqm=Decimal(64), today=today,
+        index_series=index_of("IL", "Be'er Sheva"),
+        first=Value(add_months(bought, 6), Decimal(890_000), PropertyValueKind.KNOWN_VALUE),
+    )  # fmt: skip
+    session.commit()
+
+
 def _check(session: Session, ids: dict[str, int]) -> None:
     """The reports agree with each other: no gap between an account's transactions, and its holdings
     report is exactly what they leave (units tik had to place before the first one would be a
@@ -452,6 +474,7 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
                 _answer(session, settings, demo, portfolio_id, ids, today)
                 _check(session, ids)
                 _tag(session, demo, portfolio)
+                _add_homes(session, portfolio, today)
                 _import_fund_prices(session, settings, demo, portfolio_id)
                 check_lock()
                 check_ours()  # and it isn't deleted until the swap commits

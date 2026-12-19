@@ -1089,7 +1089,8 @@
     "scopes": {
       "all": "Whole portfolio",
       "investments": "Liquid investments",
-      "retirement": "Retirement savings"
+      "retirement": "Retirement savings",
+      "real_estate": "Real estate"
     },
     "account": "Account",
     "anyAccount": "All accounts",
@@ -1167,7 +1168,8 @@
       "colYear": "Year",
       "held": "Held now in {{account}}: {{units}} units at {{price}} each."
     },
-    "toDate": "{{year}} to {{date}}"
+    "toDate": "{{year}} to {{date}}",
+    "emptyLivedIn": "No return is shown for a home you live in: the rent it saves isn't recorded."
   },
   "transactions": {
     "title": "Transactions",
@@ -1311,7 +1313,7 @@
     },
     "autoNote": "Auto follows your device's setting.",
     "accounts": "Accounts",
-    "accountsNote": "Accounts come from your reports. Here you can rename one, choose whether it counts as liquid investments or retirement savings, and say how often a new report is expected. This is portfolio data: everyone who can open the portfolio sees the change.",
+    "accountsNote": "Accounts come from your reports, or are ones you added yourself. Here you can rename one, choose the group it counts in, and say how often a new report is expected. This is portfolio data: everyone who can open the portfolio sees the change.",
     "viewerNote": "You can view this portfolio. A manager of it can change these settings.",
     "noAccounts": "No accounts yet. They're created from your reports on the Data page.",
     "toData": "Go to the Data page",
@@ -1861,7 +1863,8 @@
     "classEstimated": "Estimated",
     "classInfoLabel": "Why the asset classes are estimated",
     "classInfo": "Part of the split rests on an estimate: a fund's latest known mix of holdings, or a figure from its category, rather than its exact holdings today. A pension track counts by its published stock exposure, so cash it keeps against futures shows as stocks. A class can read above 100% when a fund or a track has more exposure than its own value; the leverage line balances it.",
-    "manualBadge": "Manual"
+    "manualBadge": "Manual",
+    "concOverProperty": "More than a quarter of what you own is in this one property."
   },
   "past": {
     "show": "Show past holdings ({{n}})",
@@ -2211,7 +2214,9 @@
       "security_not_found": "This portfolio doesn't hold this security.",
       "tags_conflict": "The tags changed at the same time. Try again."
     },
-    "noneHeld": "None of the tagged securities is held in this scope."
+    "noneHeld": "None of the tagged securities is held in this scope.",
+    "property": "Properties",
+    "propertyNote": "Properties: the return of one that isn't lived in is in the table of accounts."
   },
   "signin": {
     "title": "Sign in to tik",
@@ -2356,5 +2361,28 @@
     "currency": "currency",
     "tase_number": "TASE number",
     "kind": "kind"
+  },
+  "property": {
+    "title": "Estimated property values",
+    "basis": {
+      "entered": "A value entered for this day.",
+      "district_index": "Estimated from the district house-price index of {{month}}.",
+      "national_index": "Estimated from the national house-price index of {{month}}.",
+      "area_index": "Estimated from the area's house-price index of {{month}}.",
+      "flat": "Kept at the last value entered, as no house-price index carries it.",
+      "awaiting_index": "Kept at the last value entered until its house-price index arrives with the next update of market data."
+    },
+    "checked": "Last checked against {{kind}}, {{day}}.",
+    "kinds": {
+      "purchase": "the purchase price",
+      "known_value": "a known value",
+      "appraisal": "an appraisal",
+      "comparable_sales": "comparable sales",
+      "tax_assessment": "a tax assessment"
+    },
+    "range": "Likely between {{low}} and {{high}}.",
+    "noPurchase": "No purchase history, so its return starts at its first value.",
+    "noPurchaseLivedIn": "No purchase history.",
+    "livedIn": "A home you live in counts in the value, not in the returns."
   }
 }
