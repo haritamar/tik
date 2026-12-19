@@ -323,6 +323,18 @@ def test_fx_a_bank_of_israel_outage_before_the_first_rate_still_warns(session: S
     assert codes == [("warning", "fx_boi_failed"), ("info", "fx_new")]
 
 
+def test_fx_yahoo_rates_before_the_first_published_one_are_kept_and_told(session: Session) -> None:
+    add_usd_transaction(session, day=date(2024, 6, 3))
+    add_first_rate(session)
+    day = date(2024, 12, 30)
+    src = Sources(not_found("boi"), {day: D("3.6")})
+    report = refresh(session, TODAY, src.get, src.history)
+    assert not report.failed
+    codes = [(lv, n.code) for _, lv, n in report.results if n.code.startswith("fx_")]
+    assert codes == [("warning", "fx_boi_failed"), ("info", "fx_new")]
+    assert session.get(FxRate, ("USD", day, FxSource.YFINANCE)) is not None
+
+
 def test_fx_a_currency_with_no_rates_at_all_still_fails(session: Session) -> None:
     add_usd_transaction(session)  # nothing stored: the 404 can mean an unpublished series
     src = Sources(not_found("boi"), HttpStatusError(400))
