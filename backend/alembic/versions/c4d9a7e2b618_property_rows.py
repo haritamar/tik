@@ -46,4 +46,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     for table in TABLES:
         op.drop_column(table, "outside_cash")
-        op.drop_column(table, "property_item")
+        # Its check with it: once a later migration has widened it, SQLite holds it on the table,
+        # and can't drop a column that one names.
+        with op.batch_alter_table(table) as batch_op:
+            batch_op.drop_constraint(op.f(f"ck_{table}_property_item"), type_="check")
+            batch_op.drop_column("property_item")
