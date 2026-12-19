@@ -2073,6 +2073,33 @@ export interface paths {
     patch: operations["updateProperty"];
     trace?: never;
   };
+  "/api/properties/{account_id}/address": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Answer Address
+     * @description Whether the suggested address is the property's. Error: address_changed (409: this isn't
+     *     what is suggested now).
+     */
+    put: operations["answerPropertyAddress"];
+    /**
+     * Check Address
+     * @description Have the address looked up, if it wasn't or the lookup failed; an address already looked up
+     *     isn't asked for again. Errors: address_incomplete (422: it needs a street and a city),
+     *     address_lookup_off (409: TIK_ADDRESS_LOOKUP=0).
+     */
+    post: operations["checkPropertyAddress"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/properties/{account_id}/values": {
     parameters: {
       query?: never;
@@ -2450,6 +2477,23 @@ export interface components {
       /** Default Name */
       default_name: string;
     };
+    /** AddressAnswerIn */
+    AddressAnswerIn: {
+      /**
+       * Matched
+       * @description the suggested address the user was asked of
+       */
+      matched: string;
+      /** Correct */
+      correct: boolean;
+    };
+    /**
+     * AddressCheck
+     * @description How far the lookup of a property's address got (`tik.marketdata.geocode`). None: it wasn't
+     *     looked up.
+     * @enum {string}
+     */
+    AddressCheck: "waiting" | "suggested" | "confirmed" | "not_found" | "failed";
     /** AllocationOut */
     AllocationOut: {
       /**
@@ -5267,6 +5311,23 @@ export interface components {
       | "withdrawal"
       | "deposit"
       | "mortgage_payment";
+    /** PropertyLocationOut */
+    PropertyLocationOut: {
+      /** @description how far the lookup of the address got; null: it wasn't looked up */
+      check: components["schemas"]["AddressCheck"] | null;
+      /**
+       * Matched
+       * @description the address found; suggested: ask whether it is it
+       */
+      matched: string | null;
+      /**
+       * Latitude
+       * @description only once the address is confirmed
+       */
+      latitude: number | null;
+      /** Longitude */
+      longitude: number | null;
+    };
     /** PropertyOut */
     PropertyOut: {
       /**
@@ -5296,6 +5357,7 @@ export interface components {
        * @description as typed with the purchase; a file's rows of them count instead
        */
       purchase_costs: string | null;
+      location: components["schemas"]["PropertyLocationOut"];
       /**
        * Values
        * @description the entered ones, the oldest first
@@ -10942,6 +11004,78 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PropertyOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  answerPropertyAddress: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        account_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AddressAnswerIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PropertyOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  checkPropertyAddress: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        account_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
         headers: {
           [name: string]: unknown;
         };

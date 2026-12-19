@@ -16,6 +16,10 @@ them one by one, each as `commit_import` with `batch` would, taking turns with t
 recomputes any preview (a run's commits mark the other previews due, which are recomputed once,
 after it).
 
+With nothing else to do it looks up the address of a property that waits for it, one at a time
+(`tik.marketdata.geocode`, #34): a worker of its own kind would be a job the previous release
+can't read.
+
 The page reads the rows (`GET /imports/pending`); nothing computes a preview on a read."""
 
 from __future__ import annotations
@@ -67,6 +71,7 @@ from tik.ingest.staging import (
     PreviewChangedError,
     ReplacedError,
 )
+from tik.marketdata.geocode import check_next
 
 log = logging.getLogger(__name__)
 
@@ -183,8 +188,8 @@ def _step(
 ) -> bool:
     """One unit of work: put back what a dead worker held, then one file of a run of approved
     files or one queued file (they take turns while both wait, so a long run never holds up other
-    portfolios' uploads), else one due preview. `run_turn`: whether the last step was a run's.
-    Whether it did anything."""
+    portfolios' uploads), else one due preview, else one property's address. `run_turn`: whether
+    the last step was a run's. Whether it did anything."""
     last_was_run = bool(run_turn and run_turn[0])
     with db.sessions() as session:
         queue.requeue_stale(session)
@@ -201,7 +206,7 @@ def _step(
     if taken is not None:
         process(db, settings, taken)
         return True
-    return refresh_due(db, settings, skipped)
+    return refresh_due(db, settings, skipped) or check_next(db, settings)
 
 
 def _finish(

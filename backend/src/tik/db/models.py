@@ -13,6 +13,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Date,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -32,6 +33,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from tik.db.base import Base, str_enum
 from tik.db.enums import (
     AccountKind,
+    AddressCheck,
     AssetClass,
     CashModel,
     CashSource,
@@ -342,6 +344,14 @@ class Property(Base):
     # The costs of buying it, as typed with its purchase. They count only while no row of a file
     # states them (`analytics.property_value.load_home`); None: not said.
     purchase_costs: Mapped[Decimal | None] = mapped_column(Money)
+    # Where it is, as the lookup of its street and city found it (`tik.marketdata.geocode`). The
+    # address as typed stays; the point counts only once confirmed.
+    address_check: Mapped[AddressCheck | None] = mapped_column(
+        str_enum(AddressCheck, "address_check")
+    )
+    matched_address: Mapped[str | None] = mapped_column(String(600))
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
 
 
 class PropertyValue(Base):

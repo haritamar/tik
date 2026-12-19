@@ -21,6 +21,9 @@ export function useProperties() {
     queryKey: portfolioKey(portfolioId, "properties"),
     enabled: portfolioId !== null,
     queryFn: async () => unwrap(await api.GET("/api/properties", forPortfolio(portfolioId))),
+    // An address is looked up in the background, usually within seconds.
+    refetchInterval: (query) =>
+      query.state.data?.some((p) => p.location.check === "waiting") ? 3000 : false,
   });
 }
 
@@ -109,6 +112,29 @@ export function useDeleteValue(id: number) {
     unwrap(
       await api.DELETE("/api/properties/{account_id}/values/{value_id}", {
         params: { ...params, path: { account_id: id, value_id: valueId } },
+      }),
+    ),
+  );
+}
+
+/** Has the address looked up. */
+export function useCheckAddress(id: number) {
+  return usePropertyChange<null>(async ({ params }) =>
+    unwrap(
+      await api.POST("/api/properties/{account_id}/address", {
+        params: { ...params, path: { account_id: id } },
+      }),
+    ),
+  );
+}
+
+/** Says whether the suggested address is the property's. */
+export function useAnswerAddress(id: number) {
+  return usePropertyChange(async ({ params }, body: S["AddressAnswerIn"]) =>
+    unwrap(
+      await api.PUT("/api/properties/{account_id}/address", {
+        params: { ...params, path: { account_id: id } },
+        body,
       }),
     ),
   );

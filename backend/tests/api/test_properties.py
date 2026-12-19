@@ -145,6 +145,12 @@ def test_a_property_is_its_portfolios_own(client: TestClient) -> None:
         client.patch(f"/api/properties/{home}", json={"street": "X"}, headers=headers),
         client.delete(f"/api/properties/{home}", headers=headers),
         client.post(f"/api/properties/{home}/values", json=body()["first_value"], headers=headers),
+        client.post(f"/api/properties/{home}/address", headers=headers),
+        client.put(
+            f"/api/properties/{home}/address",
+            json={"matched": "X", "correct": True},
+            headers=headers,
+        ),
     ):
         error(call, 404, "property_not_found")
 

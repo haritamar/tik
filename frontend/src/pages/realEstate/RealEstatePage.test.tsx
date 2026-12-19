@@ -49,7 +49,8 @@ function serve(
           headers: { "Content-Type": "application/json" },
         });
       if (request.method !== "GET") {
-        const body: unknown = request.method === "DELETE" ? null : await request.json();
+        const text = await request.text();
+        const body: unknown = text === "" ? null : JSON.parse(text);
         sent.push({ method: request.method, path, body });
         const code = codes.shift();
         return code
@@ -481,6 +482,83 @@ describe("a property's values", () => {
     await waitFor(() => {
       expect(sent[2]).toMatchObject({ method: "DELETE", path: "/api/properties/5/values/2" });
     });
+  });
+});
+
+describe("where a property is", () => {
+  const at = (check: Property["location"]["check"], over: Partial<Property> = {}): Property => ({
+    ...FLAT,
+    location: {
+      check,
+      matched: check === "suggested" || check === "confirmed" ? "Sample Street 1, Haifa" : null,
+      latitude: check === "confirmed" ? 32.5 : null,
+      longitude: check === "confirmed" ? 35.25 : null,
+    },
+    ...over,
+  });
+
+  it("shows a checked address on a credited map", async () => {
+    serve([at("confirmed")], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    const map = await screen.findByRole("region", { name: "Map of The flat" });
+    expect(within(map).getByRole("link", { name: "OpenStreetMap" })).toBeInTheDocument();
+    expect(within(map).getByRole("button", { name: "Zoom in" })).toBeInTheDocument();
+    const tile = map.querySelector("img");
+    expect(tile?.src).toMatch(/^https:\/\/tile\.openstreetmap\.org\/16\//);
+    expect(tile?.referrerPolicy).toBe("strict-origin-when-cross-origin");
+    expect(screen.getByText(/On the map:/)).toHaveTextContent("On the map: Sample Street 1, Haifa");
+  });
+
+  it("asks whether the address found is the one", async () => {
+    serve([at("suggested")], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    expect(await screen.findByText(/Did you mean/)).toHaveTextContent(
+      "Did you mean Sample Street 1, Haifa?",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Yes, that's it" }));
+    await waitFor(() => {
+      expect(sent).toEqual([
+        {
+          method: "PUT",
+          path: "/api/properties/5/address",
+          body: { matched: "Sample Street 1, Haifa", correct: true },
+        },
+      ]);
+    });
+  });
+
+  it.each([
+    [null, "This address isn't checked", "Check the address"],
+    ["failed", "the lookup didn't work", "Try again"],
+  ] as const)("has an address looked up (%s)", async (state, text, action) => {
+    serve([at(state)], [FLAT_FIGURES], { change: ["address_incomplete"] });
+    renderWithProviders(<RealEstatePage />);
+    expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("needs a street and a city");
+    expect(sent[0]).toMatchObject({ method: "POST", path: "/api/properties/5/address" });
+  });
+
+  it.each([
+    ["not_found", {}, "no match was found", "Correct the address"],
+    [null, { street: null }, "needs a street and a city", "Add the address"],
+  ] as const)(
+    "opens the form for an address to correct (%s)",
+    async (state, over, text, action) => {
+      serve([at(state, over)], [FLAT_FIGURES]);
+      renderWithProviders(<RealEstatePage />);
+      expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: action }));
+      expect(await screen.findByRole("dialog", { name: "Edit property" })).toBeInTheDocument();
+    },
+  );
+
+  it("says that a lookup is under way, and offers a viewer nothing", async () => {
+    serve([at("waiting"), at("suggested", { account_id: 6 })], [FLAT_FIGURES], { role: "view" });
+    renderWithProviders(<RealEstatePage />);
+    expect(await screen.findByText("Looking up the address...")).toBeInTheDocument();
+    expect(screen.getByText(/This address isn't checked/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Check|Yes/ })).toBeNull();
   });
 });
 

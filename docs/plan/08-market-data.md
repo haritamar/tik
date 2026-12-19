@@ -70,6 +70,16 @@ They carry a property's value between the days it is known (`marketdata/house_in
 - **When:** CBS on the 15th, three months after the month the figure is labelled by (August's on 15 November); FHFA about eight weeks after the quarter. A series is asked for when its next figure should be out (or nothing of it is stored); after an answer with nothing to add (nothing newer, no figures, or a refused one) it isn't asked for again for three days.
 - **A failure** is one warning that names no series (`house_index_failed`), since every portfolio reads the refresh's general lines, and it doesn't fail the refresh. The fetch log has the detail.
 
+**Looking an address up (#34)**
+
+Where a property is, for the map in its card (`marketdata/geocode.py`). It isn't market data and no figure uses it.
+
+- **Who is asked:** OpenStreetMap's Nominatim for Israel (a structured search: street, city, `countrycodes=il`), and the US Census Bureau's geocoder for the United States (one line, so the city is typed with its state). One request per address, under tik's own name, holding the street and the city and nothing else.
+- **When:** after a property is added or its street or city changes, and when a manager asks for an address that wasn't looked up or whose lookup failed. Never in a request handler, and never by itself for properties from before this. An address that was answered isn't asked for again until it changes.
+- **What runs it:** the import queue's worker, once no file or preview is left (`import_queue._step`). It runs one at a time across processes, hosted too, and its sweep picks up what a lost worker left. A job kind of its own would be a value the previous release can't read in `jobs`. After each request it waits 1.1 seconds while it still holds the job, so all of tik stays under Nominatim's limit of one a second.
+- **Nominatim's rules** (https://operations.osmfoundation.org/policies/nominatim/, read 19/12/2026) allow a search that a person's action starts, with an identifying User-Agent, results kept, credit shown, no autocomplete, and a way to stop: `TIK_ADDRESS_LOOKUP=0`, with which no address is looked up, and the card's button says that it is turned off. Its robots.txt keeps crawlers off the search; this is use of the API as the policy describes.
+- **The outcome** is `properties.address_check`: `waiting`, `suggested` (the match reads differently: the user is asked "Did you mean ...?"), `confirmed` (said yes, or the match reads the same), `not_found` (no match, only the town matched, or said no), `failed` (no answer in 10 seconds, or one tik can't read; nothing retries it). The address as typed never changes; `matched_address`, `latitude` and `longitude` hold the match. An answer for an address edited meanwhile is dropped. Logs name only the type of an error.
+
 **Consumer price index**
 
 - **Source:** Central Bureau of Statistics (CBS) API, free, no key. General CPI, code 120010.

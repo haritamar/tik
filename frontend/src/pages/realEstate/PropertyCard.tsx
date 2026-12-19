@@ -9,6 +9,7 @@ import { Isolated } from "../../lib/Isolated";
 import { token } from "../../theme/theme";
 import { Card, CardTitle } from "../common";
 import { ActionButton } from "../dataPage/ui";
+import { Location } from "./Location";
 import { isSome, type Property, type PropertyFigures, startOf } from "./realEstateApi";
 import { YearsTable } from "./YearsTable";
 
@@ -183,6 +184,7 @@ export function PropertyCard({
             )}
           </Stat>
         )}
+        {open && <Location property={property} canManage={canManage} onEdit={onEdit} />}
       </Group>
       {open && livedIn && <Line>{t("realEstate.livedIn")}</Line>}
       {open && figures && (

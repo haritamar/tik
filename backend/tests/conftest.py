@@ -248,6 +248,7 @@ def isolated_env(
     for name in (*local, "TIK_TASK_RUNNER", "TIK_TASK_JOB", "TIK_STORAGE", "TIK_RAW_BUCKET"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TIK_AUTO_REFRESH", "0")  # no refresh at app start (the network)
+    monkeypatch.setenv("TIK_ADDRESS_LOOKUP", "0")  # nor a property's address looked up
     # This machine's lock ID: not ~/.config, and outside tmp_path (tests list its files).
     machine = tmp_path_factory.mktemp("machine") / "machine-id"
     monkeypatch.setenv("TIK_MACHINE_ID_FILE", str(machine))

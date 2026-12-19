@@ -27,6 +27,8 @@ TIK_BACKUP_DB_URL, TIK_BACKUP_BUCKET   the nightly dump job (`tik backup`): the 
 TIK_DB_READ_ONLY  "1" opens the database read-only (on Postgres, every transaction is read-only in
                 the server): `python -m tik.hosted_read` (old#581). Default: off.
 TIK_AUTO_REFRESH  "0" turns off the market data refresh at app start. Default: on.
+TIK_ADDRESS_LOOKUP  "0" turns off looking up a property's address at OpenStreetMap or the US
+                Census Bureau after it is saved. Default: on.
 TIK_MODE        "local" (default: the app on one's own computer) or "server" (an app other people
                 can reach; the image sets it). Server mode refuses to start unless TIK_AUTH asks
                 for sign-in and TIK_PUBLIC_URL is https. In local mode `tik serve` refuses to listen
@@ -329,6 +331,8 @@ class Settings:
     # Refresh market data in the background when the app starts, if the last refresh is old.
     # Off for a Settings built by hand (tests); `get_settings` reads TIK_AUTO_REFRESH.
     auto_refresh: bool = False
+    # Look up a property's address outside tik. Off as `auto_refresh` is.
+    address_lookup: bool = False
     auth: AuthConfig = AuthConfig()
     # Hosted: the bucket that holds report files, and the key that encrypts users' API keys
     # (never shown, not even in a repr).
@@ -449,7 +453,9 @@ def get_settings() -> Settings:
     db_url = os.environ.get("TIK_DB_URL") or sqlite_url(data_dir / "tik.db")
     raw_store = Path(os.environ.get("TIK_RAW_STORE", str(data_dir / "raw"))).resolve()
     auto = os.environ.get("TIK_AUTO_REFRESH", "1").strip().lower() not in _OFF
+    lookup = os.environ.get("TIK_ADDRESS_LOOKUP", "1").strip().lower() not in _OFF
     return Settings(
+        address_lookup=lookup,
         data_dir=data_dir,
         db_url=db_url,
         raw_store=raw_store,

@@ -2297,7 +2297,8 @@
       },
       "sharing": {
         "title": "Sharing",
-        "body": "Nothing is sold or shared with anyone. A portfolio is visible only to the people it was shared with."
+        "body": "Nothing is sold. A portfolio is visible only to the people it was shared with.",
+        "address": "To show a property on a map, tik sends its street and city to OpenStreetMap, or in the United States to the Census Bureau. Your browser then loads the map's pictures from OpenStreetMap, which can see your internet address and the area shown. They are never told whose property it is or what it is worth."
       },
       "operator": {
         "title": "Who can see it",
@@ -2503,6 +2504,25 @@
       "valueOf": "Enter a value for {{name}}",
       "editOf": "Edit the details of {{name}}"
     },
+    "location": {
+      "map": "Map of {{name}}",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "found": "On the map: <address/>",
+      "credit": "© OpenStreetMap contributors",
+      "incomplete": "To see it on a map, the address needs a street and a city.",
+      "addAddress": "Add the address",
+      "unchecked": "This address isn't checked, so there is no map.",
+      "check": "Check the address",
+      "waiting": "Looking up the address...",
+      "suggested": "Did you mean <address/>?",
+      "yes": "Yes, that's it",
+      "no": "No",
+      "not_found": "The address isn't checked: no match was found for it.",
+      "fix": "Correct the address",
+      "failed": "The address isn't checked: the lookup didn't work.",
+      "retry": "Try again"
+    },
     "form": {
       "addTitle": "Add property",
       "editTitle": "Edit property",
@@ -2528,12 +2548,12 @@
       "optional": "Optional details",
       "city": "City",
       "cityHint": "Chooses the house-price index that carries the value between the days you enter one.",
-      "cityHintUs": "Shown with the property's name.",
+      "cityHintUs": "With the state, for example: Austin, TX. The map needs it.",
       "area": "Metropolitan area",
       "areaHint": "Chooses the house-price index that carries the value between the days you enter one.",
       "areaNone": "None: the value stays as entered",
       "street": "Street and house number",
-      "streetHint": "Shown with the property's name.",
+      "streetHint": "For the map. The street and the city are looked up with OpenStreetMap, or in the United States with the Census Bureau.",
       "sqm": "Area in square metres",
       "sqmHint": "Helps compare it with homes sold nearby.",
       "costs": "Costs of buying ({{currency}})",
@@ -2566,6 +2586,9 @@
       },
       "failed": "It wasn't saved. Try again.",
       "errors": {
+        "address_changed": "The address changed meanwhile. Look at it again.",
+        "address_lookup_off": "Looking addresses up is turned off here.",
+        "address_incomplete": "The address needs a street and a city.",
         "unknown_city": "tik doesn't know this city. Check its spelling, or use the national index.",
         "unknown_index": "There is no such house-price index. Choose another.",
         "bad_amount": "An amount isn't valid. It must be positive, with at most two decimals.",

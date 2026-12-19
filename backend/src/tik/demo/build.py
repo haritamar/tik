@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from tik.api.routes.tags import create_tag, set_security_tags
 from tik.api.schemas import TagIn, TagsIn
 from tik.config import Settings
-from tik.db.enums import Occupancy, PriceSource, PropertyValueKind, SecurityKind
+from tik.db.enums import AddressCheck, Occupancy, PriceSource, PropertyValueKind, SecurityKind
 from tik.db.models import (
     Account,
     FundFee,
@@ -31,6 +31,7 @@ from tik.db.models import (
     Import,
     Portfolio,
     Price,
+    Property,
     Security,
     SecuritySplit,
 )
@@ -306,6 +307,14 @@ def _tag(session: Session, demo: Demo, portfolio: Portfolio) -> None:
         set_security_tags(security.id, TagsIn(tag_ids=ids), session, portfolio)
 
 
+def _place(home: Property, latitude: float, longitude: float) -> None:
+    """An invented address with a point in the middle of its town, for the map: never looked up."""
+    home.street = "Example Street 1"
+    home.address_check = AddressCheck.CONFIRMED
+    home.matched_address = f"{home.street}, {home.city}"
+    home.latitude, home.longitude = latitude, longitude
+
+
 def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
     """Two invented homes, added with the app's own code: one its owner lives in, whose purchase
     is known by its month and which was appraised since, and one rented out, with the costs of
@@ -319,6 +328,7 @@ def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
     )  # fmt: skip
     appraisal = Value(seen, Decimal(2_100_000), PropertyValueKind.APPRAISAL)
     set_value(session, home, appraisal, today)
+    _place(home, 32.8115, 34.9986)
     flat = add_property(
         session, portfolio, name=FLAT, country="IL", city="Be'er Sheva",
         occupancy=Occupancy.RENTED, has_mortgage=False, area_sqm=Decimal(64), today=today,
@@ -326,6 +336,7 @@ def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
         first=Value(flat_since(today), Decimal(890_000), PropertyValueKind.PURCHASE),
     )  # fmt: skip
     set_purchase_costs(session, flat, Decimal(31_500))
+    _place(flat, 31.2439, 34.7939)
     session.commit()
 
 

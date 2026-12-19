@@ -10,7 +10,7 @@ from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -32,11 +32,13 @@ from tik.api.figures_cache import cached
 from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
 from tik.api.property_schemas import (
+    AddressAnswerIn,
     IndexAreaOut,
     PlacesOut,
     PropertiesFiguresOut,
     PropertyFiguresOut,
     PropertyIn,
+    PropertyLocationOut,
     PropertyOut,
     PropertyPatch,
     PropertyPeriodOut,
@@ -45,8 +47,10 @@ from tik.api.property_schemas import (
     TownOut,
 )
 from tik.api.schemas import Id
+from tik.db.enums import AddressCheck
 from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
 from tik.ingest.queue import mark_previews_due
+from tik.marketdata.geocode import ask
 from tik.marketdata.house_index import FHFA, ISRAELI, NATIONAL
 from tik.marketdata.house_places import places, series_of_town
 from tik.properties import (
@@ -113,6 +117,15 @@ def _value(session: Session, details: Property, value_id: int) -> PropertyValue:
     return value
 
 
+def _location(details: Property) -> PropertyLocationOut:
+    sure = details.address_check is AddressCheck.CONFIRMED
+    return PropertyLocationOut(
+        check=details.address_check, matched=details.matched_address,
+        latitude=details.latitude if sure else None,
+        longitude=details.longitude if sure else None,
+    )  # fmt: skip
+
+
 def _out(session: Session, details: Property) -> PropertyOut:
     account = session.get_one(Account, details.account_id)
     rows = session.scalars(select(Transaction).where(Transaction.account_id == account.id))
@@ -123,7 +136,7 @@ def _out(session: Session, details: Property) -> PropertyOut:
         currency=account.base_currency, city=details.city, street=details.street,
         area_sqm=details.area_sqm, occupancy=details.occupancy,
         has_mortgage=details.has_mortgage, index_series=details.index_series,
-        purchase_costs=details.purchase_costs,
+        purchase_costs=details.purchase_costs, location=_location(details),
         values=[PropertyValueOut.model_validate(v) for v in values_of(session, account.id)],
         estimate=None if found is None else PropertyEstimateOut.of(found),
     )  # fmt: skip
@@ -234,6 +247,7 @@ def create_property(
             set_value(session, details, _given(body.current_value), local_today())
     except PropertyError as e:
         raise _refused(e) from e
+    ask(details)
     mark_previews_due(session, portfolio.id, accountless=True)  # one more to choose from
     _save(session)
     preview_again()
@@ -275,9 +289,12 @@ def update_property(
         if body.occupancy is None:
             raise ApiError(422, "occupancy_required", "say whether it is rented or lived in")
         details.occupancy = body.occupancy
+    address = (details.street, details.city)
     for field in ("city", "street", "has_mortgage"):
         if field in given:
             setattr(details, field, getattr(body, field))
+    if (details.street, details.city) != address:
+        ask(details)
     if body.name is not None and body.name != account.display_name:
         account.display_name = body.name
         mark_previews_due(session, account.portfolio_id, accountless=True)  # they list its name
@@ -306,6 +323,66 @@ def remove_property(
         raise ApiError(409, "property_changed", "it changed at the same time: try again") from e
     _save(session)
     preview_again()
+
+
+@router.post(
+    "/properties/{account_id}/address",
+    dependencies=[NoRebuild],
+    status_code=202,
+    operation_id="checkPropertyAddress",
+)
+def check_address(
+    session: WritableSessionDep,
+    details: WritablePropertyDep,
+    settings: SettingsDep,
+    preview_again: PreviewAgainDep,
+) -> PropertyOut:
+    """Have the address looked up, if it wasn't or the lookup failed; an address already looked up
+    isn't asked for again. Errors: address_incomplete (422: it needs a street and a city),
+    address_lookup_off (409: TIK_ADDRESS_LOOKUP=0)."""
+    if not settings.address_lookup:
+        raise ApiError(409, "address_lookup_off", "looking addresses up is turned off")
+    if details.address_check in (None, AddressCheck.FAILED) and not ask(details):
+        raise ApiError(422, "address_incomplete", "the address needs a street and a city")
+    _save(session)
+    preview_again()
+    return _out(session, details)
+
+
+@router.put(
+    "/properties/{account_id}/address",
+    dependencies=[NoRebuild],
+    operation_id="answerPropertyAddress",
+)
+def answer_address(
+    body: AddressAnswerIn, session: WritableSessionDep, details: WritablePropertyDep
+) -> PropertyOut:
+    """Whether the suggested address is the property's. Error: address_changed (409: this isn't
+    what is suggested now)."""
+    values: dict[str, object] = {"address_check": AddressCheck.CONFIRMED}
+    if not body.correct:
+        values = {"address_check": AddressCheck.NOT_FOUND, "matched_address": None,
+                  "latitude": None, "longitude": None}  # fmt: skip
+    # One statement that looks and writes: an edit of the address may come in at any moment.
+    done = session.scalar(
+        update(Property)
+        .where(
+            Property.account_id == details.account_id,
+            Property.address_check == AddressCheck.SUGGESTED,
+            Property.matched_address == body.matched,
+            Property.street.is_not_distinct_from(details.street),
+            Property.city.is_not_distinct_from(details.city),
+        )
+        .values(**values)
+        .returning(Property.account_id)
+        .execution_options(synchronize_session=False)
+    )
+    if done is None:
+        session.rollback()
+        raise ApiError(409, "address_changed", "the address or its check changed: look again")
+    _save(session)
+    session.refresh(details)
+    return _out(session, details)
 
 
 @router.post(

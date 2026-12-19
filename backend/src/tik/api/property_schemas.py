@@ -9,7 +9,7 @@ from pydantic import Field, StringConstraints
 
 from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
 from tik.api.schemas import In, Money, MoneyText, Name, Out
-from tik.db.enums import Occupancy, PropertyValueKind
+from tik.db.enums import AddressCheck, Occupancy, PropertyValueKind
 
 City = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Street = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
@@ -83,6 +83,20 @@ class PropertyPatch(In):
     index_series: str | None = Field(None, max_length=32)
 
 
+class PropertyLocationOut(Out):
+    check: AddressCheck | None = Field(
+        description="how far the lookup of the address got; null: it wasn't looked up"
+    )
+    matched: str | None = Field(description="the address found; suggested: ask whether it is it")
+    latitude: float | None = Field(description="only once the address is confirmed")
+    longitude: float | None
+
+
+class AddressAnswerIn(In):
+    matched: str = Field(max_length=600, description="the suggested address the user was asked of")
+    correct: bool
+
+
 class PropertyOut(Out):
     account_id: int = Field(description="the property is this account; its id names it here")
     name: str
@@ -97,6 +111,7 @@ class PropertyOut(Out):
     purchase_costs: Money | None = Field(
         description="as typed with the purchase; a file's rows of them count instead"
     )
+    location: PropertyLocationOut
     values: list[PropertyValueOut] = Field(description="the entered ones, the oldest first")
     estimate: PropertyEstimateOut | None = Field(description="what it is worth today")
 
