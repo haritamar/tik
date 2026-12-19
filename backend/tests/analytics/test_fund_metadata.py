@@ -249,6 +249,19 @@ def test_fx_funder_and_foreign_etf_without_band(
     assert got is not None and (got.pct, got.basis, got.as_of) == (D(77), Basis.FUNDER, DAY)
 
 
+def test_bonds_manual_then_funder(session: Session, catalog: dict[str, FundEntry]) -> None:
+    sid = sec(session, "101")
+    funder(session, sid, DAY, bond="40")
+    manual(session, sid, bond_exposure_pct=D(70), as_of=date(2025, 1, 1))
+    got = FundFacts(session).bonds(sid, DAY)
+    assert got is not None
+    assert (got.pct, got.basis, got.estimated, got.as_of) == (D(70), Basis.MANUAL, False,
+                                                              date(2025, 1, 1))  # fmt: skip
+    other = sec(session, "102")
+    manual(session, other, bond_exposure_pct=D(70), is_manual=False)  # not the user's: ignored
+    assert FundFacts(session).bonds(other, DAY) is None
+
+
 def test_bonds_funder_only(session: Session, catalog: dict[str, FundEntry]) -> None:
     sid = sec(session, "100")
     assert FundFacts(session).bonds(sid, DAY) is None
@@ -352,6 +365,32 @@ def test_split_blank_bond_and_bands(session: Session, catalog: dict[str, FundEnt
     funder(session, a, date(2025, 6, 20), bond="10")
     got = split(session, a, date(2025, 6, 25))
     assert got is not None and got.as_of == date(2025, 6, 20)
+
+
+def test_split_manual_stocks_and_bonds(session: Session, catalog: dict[str, FundEntry]) -> None:
+    """#280: 30 stocks and 70 bonds typed by hand split 30/70 with nothing unclassified, and the
+    manual bond figure wins over Funder's."""
+    a, b = sec(session, "100"), sec(session, "101")
+    manual(session, a, equity_exposure_pct=D(30), bond_exposure_pct=D(70))
+    got = split(session, a)
+    assert parts(got) == (D(30), D(70), D(0), D(0))
+    assert got is not None and (got.equity_basis, got.bonds_basis) == (Basis.MANUAL, Basis.MANUAL)
+    assert not got.estimated
+    funder(session, b, DAY, eq="50", bond="45")
+    manual(session, b, equity_exposure_pct=D(30), bond_exposure_pct=D(70))
+    assert parts(split(session, b)) == (D(30), D(70), D(0), D(0))
+
+
+def test_split_manual_bonds_only(session: Session, catalog: dict[str, FundEntry]) -> None:
+    """A bond figure alone leaves stocks unknown, so there is no split; with Funder's equity the
+    manual bonds join it."""
+    sid = sec(session, "100")
+    manual(session, sid, bond_exposure_pct=D(70))
+    assert split(session, sid) is None
+    funder(session, sid, DAY, eq="20", bond="10")
+    got = split(session, sid)
+    assert parts(got) == (D(20), D(70), D(0), D(10))
+    assert got is not None and (got.equity_basis, got.bonds_basis) == (Basis.FUNDER, Basis.MANUAL)
 
 
 def test_split_manual_equity_and_non_funds(session: Session, catalog: dict[str, FundEntry]) -> None:

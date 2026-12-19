@@ -170,6 +170,25 @@ def test_the_survivors_own_exposure_wins_also_when_it_is_zero(session: Session) 
     assert label(row) == MINE
 
 
+def test_a_manual_bond_figure_fills_the_survivors_empty_one_and_its_own_wins(
+    session: Session,
+) -> None:
+    """#280: as the other manual figures (old#407)."""
+    row = merged(session, {"ter_pct": D("0.4"), **MINE}, {"bond_exposure_pct": D(70), **THEIRS})
+    assert (row.ter_pct, row.bond_exposure_pct) == (D("0.4"), D(70)) and label(row) == MINE
+    session.query(FundMetadata).delete()
+    row = merged(session, {"bond_exposure_pct": D(0), **MINE}, {"bond_exposure_pct": D(70)})
+    assert row.bond_exposure_pct == D(0) and label(row) == MINE
+
+
+def test_a_bond_figure_alone_keeps_the_survivors_date_and_link(session: Session) -> None:
+    """A survivor whose entry is only a bond figure is not empty: its date and link stay."""
+    row = merged(session, {"bond_exposure_pct": D(70), **MINE}, {"equity_exposure_pct": D(30),
+                                                                 **THEIRS})  # fmt: skip
+    assert (row.equity_exposure_pct, row.bond_exposure_pct) == (D(30), D(70))
+    assert label(row) == MINE
+
+
 def test_a_fee_moves_with_its_date_and_link(session: Session) -> None:
     row = merged(session, {"equity_exposure_pct": D(100), **MINE}, {"ter_pct": D("0.3"), **THEIRS})
     assert (row.ter_pct, row.equity_exposure_pct) == (D("0.3"), D(100))

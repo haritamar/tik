@@ -419,7 +419,14 @@ function PriceForm({ security, currency }: { security: Security; currency: strin
 }
 
 /** The security's ticker and latest price; a manager can change the ticker or enter a price. */
-export function SecurityEdits({ securityId }: { securityId: number }) {
+export function SecurityEdits({
+  securityId,
+  section,
+}: {
+  securityId: number;
+  /** Open scrolled to (and focused on) this part, once it shows. */
+  section?: "fund" | undefined;
+}) {
   const { t } = useTranslation();
   const { language } = useLanguage();
   const { canManage } = usePortfolioScope();
@@ -650,7 +657,7 @@ export function SecurityEdits({ securityId }: { securityId: number }) {
         {body}
       </Stack>
       {security && FUND_KINDS.includes(security.kind) && (
-        <FundDetails securityId={security.id} kind={security.kind} />
+        <FundDetails securityId={security.id} kind={security.kind} reveal={section === "fund"} />
       )}
       {security && <ClassificationSection securityId={security.id} />}
       {security && <TagsSection securityId={security.id} />}

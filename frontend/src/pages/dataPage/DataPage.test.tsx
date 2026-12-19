@@ -176,6 +176,16 @@ function serve() {
         "/api/health/same-funds": state.sameFunds,
         "/api/health/kinds": state.kinds,
         "/api/securities": state.securities,
+        "/api/securities/41/fund": {
+          security_id: 41,
+          kind: "mutual_fund",
+          day: "2026-11-28",
+          fee: null,
+          equity: null,
+          fx: null,
+          bonds: null,
+          manual: null,
+        },
         "/api/health/prices": state.priceGaps,
         "/api/health/missing": state.missing,
         "/api/health/rebuild": state.rebuildNotes,
@@ -1791,7 +1801,7 @@ describe("the Data page", () => {
       const card = await kindCard();
       expect(card).toHaveTextContent("What is Old paper (security number 1111111)?");
       expect(card).not.toHaveTextContent(s.whatKind.shared);
-      for (const name of ["Bond", "Mutual fund", "Share", "ETF"]) {
+      for (const name of ["Bond", "Mutual fund", "Money market fund", "Share", "ETF"]) {
         expect(within(card).getByRole("button", { name })).toBeInTheDocument();
       }
       fireEvent.click(within(card).getByRole("button", { name: s.questions.later }));
@@ -1815,6 +1825,142 @@ describe("the Data page", () => {
         security_id: 41,
         kind: "stock",
         replaces: "bond",
+      });
+    });
+
+    it("answers money market with its own kind", async () => {
+      state.kinds = [unknown()];
+      state.writes["POST /api/health/kinds"] = () => {
+        state.kinds = [unknown({ answer: "money_market" })];
+        return [204, null];
+      };
+      renderPage();
+      const card = await kindCard();
+      fireEvent.click(within(card).getByRole("button", { name: "Money market fund" }));
+      expect(
+        await within(card).findByText(/Recorded: .*Old paper.*Money market fund/),
+      ).toBeInTheDocument();
+      expect(writes("POST")[0]?.body).toEqual({
+        security_id: 41,
+        kind: "money_market",
+        replaces: null,
+      });
+    });
+
+    describe("what a mutual fund holds", () => {
+      const fig = (
+        pct: string,
+        basis: components["schemas"]["FundFigureOut"]["basis"],
+        estimated = false,
+      ) => ({
+        pct,
+        basis,
+        estimated,
+        as_of: null,
+        detail: null,
+      });
+      const holds = (
+        over: Partial<NonNullable<Kind["holdings"]>> = {},
+      ): NonNullable<Kind["holdings"]> => ({
+        asset_class: null,
+        stocks: null,
+        bonds: null,
+        ...over,
+      });
+      const earlier = async () => {
+        fireEvent.click(await screen.findByRole("button", { name: /earlier answer/i }));
+        return screen.getByRole("list", { name: s.answered.title });
+      };
+
+      it("says it is unclassified when nothing is known, and links to the fund details", async () => {
+        state.securities = [{ ...security(41, "Old paper"), kind: "mutual_fund" }];
+        state.kinds = [unknown({ answer: "mutual_fund", holdings: holds() })];
+        renderPage();
+        const list = await earlier();
+        expect(
+          within(list).getByText(s.whatKind.holdingsUnknown, { exact: false }),
+        ).toBeInTheDocument();
+        // Not a question: nothing opens and the open count stays zero.
+        expect(screen.queryByRole("article", { name: s.whatKind.kind })).toBeNull();
+        fireEvent.click(within(list).getByRole("button", { name: s.whatKind.holdingsTell }));
+        const drawer = await screen.findByRole("dialog");
+        expect(await within(drawer).findByText(en.fund.title)).toBeInTheDocument();
+        await waitFor(() => {
+          expect(drawer.querySelector('[data-fb="fund-section"]')).toHaveFocus();
+        });
+      });
+
+      it("shows the figures with where they come from, once when the source is shared", async () => {
+        state.kinds = [
+          unknown({
+            answer: "mutual_fund",
+            holdings: holds({ stocks: fig("30", "manual"), bonds: fig("70", "manual") }),
+          }),
+        ];
+        renderPage();
+        const list = await earlier();
+        expect(list).toHaveTextContent("Holds 30% stocks and 70% bonds (your entry).");
+        expect(
+          within(list).getByRole("button", { name: s.whatKind.holdingsEdit }),
+        ).toBeInTheDocument();
+      });
+
+      it("words each figure's source when they differ, and marks an estimate", async () => {
+        state.kinds = [
+          unknown({
+            answer: "mutual_fund",
+            holdings: holds({ stocks: fig("30", "manual"), bonds: fig("70", "band", true) }),
+          }),
+        ];
+        renderPage();
+        const list = await earlier();
+        expect(list).toHaveTextContent(
+          "Holds 30% stocks (your entry) and 70% bonds (TASE exposure band, estimated).",
+        );
+      });
+
+      it("says the class the user set", async () => {
+        state.kinds = [
+          unknown({ answer: "mutual_fund", holdings: holds({ asset_class: "bonds" }) }),
+        ];
+        renderPage();
+        const list = await earlier();
+        expect(list).toHaveTextContent("Counts as bonds in your allocation (your choice).");
+      });
+
+      it("shows the line on the card once the user answers mutual fund", async () => {
+        state.kinds = [unknown()];
+        state.writes["POST /api/health/kinds"] = () => {
+          state.kinds = [
+            unknown({ answer: "mutual_fund", holdings: holds({ stocks: fig("100", "funder") }) }),
+          ];
+          return [204, null];
+        };
+        renderPage();
+        const card = await kindCard();
+        expect(card).not.toHaveTextContent("Holds");
+        fireEvent.click(within(card).getByRole("button", { name: "Mutual fund" }));
+        await waitFor(() => {
+          expect(card).toHaveTextContent("Holds 100% stocks (Funder).");
+        });
+      });
+
+      it("shows nothing under a bond", async () => {
+        state.kinds = [unknown({ answer: "bond" })];
+        renderPage();
+        const list = await earlier();
+        expect(list).toHaveTextContent("Old paper");
+        expect(list).not.toHaveTextContent("Holds");
+        expect(list).not.toHaveTextContent(s.whatKind.holdingsUnknown);
+      });
+
+      it("is worded in Hebrew", async () => {
+        state.kinds = [unknown({ answer: "mutual_fund", holdings: holds() })];
+        renderPage("he");
+        fireEvent.click(await screen.findByRole("button", { name: /התשובות הקודמות/ }));
+        expect(
+          await screen.findByText(he.data.whatKind.holdingsUnknown, { exact: false }),
+        ).toBeInTheDocument();
       });
     });
 

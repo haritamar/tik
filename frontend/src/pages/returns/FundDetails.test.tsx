@@ -68,6 +68,7 @@ beforeEach(() => {
                 fee_pct: body.fee_pct ?? null,
                 equity_exposure_pct: body.equity_exposure_pct ?? null,
                 fx_exposure_pct: body.fx_exposure_pct ?? null,
+                bond_exposure_pct: body.bond_exposure_pct ?? null,
                 source_url: body.source_url ?? null,
                 as_of: body.as_of ?? null,
               },
@@ -116,6 +117,7 @@ describe("a fund's details", () => {
         fee_pct: "0.85",
         equity_exposure_pct: null,
         fx_exposure_pct: null,
+        bond_exposure_pct: null,
         source_url: "https://example.com/sheet",
         as_of: null,
       },
@@ -133,6 +135,9 @@ describe("a fund's details", () => {
     fireEvent.change(screen.getByRole("textbox", { name: f.feeLabel }), {
       target: { value: " 1.1 " },
     });
+    fireEvent.change(screen.getByRole("textbox", { name: f.bondsLabel }), {
+      target: { value: "25" },
+    });
     fireEvent.change(screen.getByRole("textbox", { name: f.urlLabel }), {
       target: { value: "https://example.com/x" },
     });
@@ -145,6 +150,7 @@ describe("a fund's details", () => {
           fee_pct: "1.1",
           equity_exposure_pct: null,
           fx_exposure_pct: null,
+          bond_exposure_pct: "25",
           source_url: "https://example.com/x",
           as_of: null,
         },
@@ -160,6 +166,17 @@ describe("a fund's details", () => {
     expect(screen.getByText(f.feeHintEtf)).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox", { name: f.feeLabel }), {
       target: { value: "abc" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: f.save }));
+    expect(await screen.findByText(f.badNumber)).toBeInTheDocument();
+    expect(writes).toEqual([]);
+  });
+
+  it("refuse a typed non-number in the bond exposure before sending", async () => {
+    renderDetails();
+    fireEvent.click(await screen.findByRole("button", { name: f.enter }));
+    fireEvent.change(screen.getByRole("textbox", { name: f.bondsLabel }), {
+      target: { value: "lots" },
     });
     fireEvent.click(screen.getByRole("button", { name: f.save }));
     expect(await screen.findByText(f.badNumber)).toBeInTheDocument();
@@ -184,6 +201,7 @@ describe("a fund's details", () => {
         fee_pct: "0.85",
         equity_exposure_pct: null,
         fx_exposure_pct: null,
+        bond_exposure_pct: null,
         source_url: null,
         as_of: null,
       },

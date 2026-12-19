@@ -11,7 +11,9 @@ from decimal import Decimal as D
 
 import pytest
 
+from tik.analytics.classification import Classifier
 from tik.db.enums import (
+    AssetClass,
     ClaimField,
     CurrencySource,
     KindSource,
@@ -34,6 +36,7 @@ from tik.reconcile.kind_questions import (
     listed,
     shared_open,
 )
+from tik.reconcile.price_gaps import takes_price_file
 
 from .test_claims import BOND, BY_NUMBER, DAY, LAST, Desk, codes, desk  # noqa: F401
 
@@ -114,7 +117,7 @@ def test_a_security_only_in_reports_before_the_transactions_is_not_asked(desk: D
     ]
 
 
-@pytest.mark.parametrize("kind", [K.BOND, K.MUTUAL_FUND, K.STOCK, K.ETF])
+@pytest.mark.parametrize("kind", [K.BOND, K.MUTUAL_FUND, K.MONEY_MARKET, K.STOCK, K.ETF])
 def test_the_answer_survives_the_rule_a_later_report_and_a_rebuild(desk: Desk, kind: K) -> None:  # noqa: F811
     desk.load(desk.first, BY_NUMBER)
     say(desk, kind)
@@ -131,8 +134,10 @@ def test_the_answer_survives_the_rule_a_later_report_and_a_rebuild(desk: Desk, k
     rebuild(desk.session, desk.settings)
     desk.session.expire_all()
     assert kept() and asked(desk) == [(kind, False)]
-    # Only a fund gets Funder's price page by default.
-    assert ticker_for(desk.number()) == ("FUNDER" if kind is K.MUTUAL_FUND else None)
+    # Only a fund gets Funder's price page by default (and Maya's price file).
+    fund = kind in (K.MUTUAL_FUND, K.MONEY_MARKET)
+    assert ticker_for(desk.number()) == ("FUNDER" if fund else None)
+    assert takes_price_file(desk.session, desk.number()) is fund
 
 
 @pytest.mark.parametrize("since", ["nothing", "priced", "currency", "listed"])
@@ -176,8 +181,29 @@ def test_only_one_who_may_answer_costs_a_backup(desk: Desk) -> None:  # noqa: F8
 
 def test_only_the_kinds_offered_are_answers(desk: Desk) -> None:  # noqa: F811
     desk.load(desk.first, BY_NUMBER)
-    with pytest.raises(ValueError, match="not an answer"):
-        say(desk, K.MONEY_MARKET)
+    for kind in (K.CASH, K.CRYPTO):
+        with pytest.raises(ValueError, match="not an answer"):
+            say(desk, kind)
+
+
+def test_a_money_market_answer_counts_whole_as_money_market(desk: Desk) -> None:  # noqa: F811
+    """As a fund the catalog lists as money market: the whole value, no look-through (#280); as a
+    mutual fund answer it was all unclassified. Another answer replaces it."""
+    desk.load(desk.first, BY_NUMBER)
+    sid = desk.number().id
+
+    def parts() -> dict[object, D]:
+        got = Classifier(desk.session).of(sid, D(1000), False, DAY)
+        assert got is not None
+        return dict(got.parts)
+
+    say(desk, K.MUTUAL_FUND)
+    assert parts() == {AssetClass.UNCLASSIFIED: D(1000)}
+    say(desk, K.MONEY_MARKET, replaces=K.MUTUAL_FUND)
+    assert (desk.number().kind, desk.number().kind_source) == (K.MONEY_MARKET, KindSource.MANUAL)
+    assert parts() == {AssetClass.MONEY_MARKET: D(1000)}
+    say(desk, K.BOND, replaces=K.MONEY_MARKET)
+    assert parts() == {AssetClass.BONDS: D(1000)}
 
 
 def test_one_that_others_hold_is_an_admins_and_neither_hears_of_the_other(desk: Desk) -> None:  # noqa: F811

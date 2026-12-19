@@ -224,6 +224,21 @@ def test_order_of_sources(session: Session, isin_entries: dict[str, FundEntry]) 
     assert split is not None and split.bonds == D(0)  # a manual equity takes no Yahoo bonds
 
 
+@pytest.mark.parametrize("yahoo_bond", ["30", None])
+def test_a_manual_bond_figure_wins_over_yahoos(session: Session, yahoo_bond: str | None) -> None:
+    """#280: the manual bond figure ranks above every other source, Yahoo's too; stocks and cash
+    stay Yahoo's (no manual equity), the rest unclassified."""
+    s = abroad(session)
+    mix(session, s, "60", yahoo_bond, "5")
+    session.add(FundMetadata(security_id=s.id, bond_exposure_pct=D(20), is_manual=True))
+    session.flush()
+    split = FundFacts(session).split(s.id, DAY)
+    assert split is not None
+    assert (split.stocks, split.bonds, split.money_market, split.unclassified) == (
+        D(60), D(20), D(5), D(15))  # fmt: skip
+    assert (split.equity_basis, split.bonds_basis) == (Basis.YAHOO, Basis.MANUAL)
+
+
 def test_the_users_tag_wins_over_yahoo(session: Session) -> None:
     s = abroad(session)
     mix(session, s, "100")
