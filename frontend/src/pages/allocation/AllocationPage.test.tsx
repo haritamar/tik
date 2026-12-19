@@ -309,6 +309,85 @@ describe("Allocation", () => {
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
+  it("tells partly unclassified funds from unknown securities, with their share", async () => {
+    const [first, loan, third] = ALLOCATION.holdings;
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/allocation": {
+          ...ALLOCATION,
+          holdings: [
+            {
+              ...first,
+              classes: [
+                { asset_class: "stocks", value: "55250", share_of_holding: 0.85 },
+                { asset_class: "unclassified", value: "9750", share_of_holding: 0.15 },
+              ],
+            },
+            // The same fund in a second account is listed once.
+            {
+              ...first,
+              account_id: 2,
+              classes: [
+                { asset_class: "stocks", value: "850", share_of_holding: 0.85 },
+                { asset_class: "unclassified", value: "150", share_of_holding: 0.15 },
+              ],
+            },
+            loan,
+            {
+              ...third,
+              classes: [{ asset_class: "unclassified", value: "40000", share_of_holding: 1 }],
+              class_source: "none",
+            },
+          ],
+        },
+      }),
+    );
+    renderWithProviders(<AllocationPage />);
+    const card = await screen.findByLabelText("שני ניירות ללא סיווג");
+    const full = card.querySelector('[data-fb="unclassified-full"]');
+    const partly = card.querySelector('[data-fb="unclassified-partly"]');
+    expect(card).toHaveTextContent(/קבע שם את סוג הנכס/);
+    expect(card).toHaveTextContent(/יודע ממה מורכב חלק/);
+    // A fully unknown security has no share; the partly classified fund has its own.
+    expect(within(full as HTMLElement).getAllByRole("button")).toHaveLength(1);
+    expect(full).not.toHaveTextContent(/World ETF|לא מסווג/);
+    expect(within(partly as HTMLElement).getAllByRole("button")).toHaveLength(1);
+    expect(partly).toHaveTextContent("World ETF: 15% לא מסווג");
+    fireEvent.click(
+      within(partly as HTMLElement).getByRole("button", { name: "פרטים על World ETF" }),
+    );
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("words a leveraged fund's unclassified share of the holding, without the leverage line", async () => {
+    const [first, ...rest] = ALLOCATION.holdings;
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/allocation": {
+          ...ALLOCATION,
+          holdings: [
+            {
+              ...first,
+              classes: [
+                { asset_class: "stocks", value: "130000", share_of_holding: 2 },
+                { asset_class: "unclassified", value: "6500", share_of_holding: 0.1 },
+                { asset_class: "leverage", value: "-71500", share_of_holding: -1.1 },
+              ],
+            },
+            ...rest,
+          ],
+        },
+      }),
+    );
+    renderWithProviders(<AllocationPage />);
+    const card = await screen.findByLabelText("נייר אחד ללא סיווג");
+    expect(card.querySelector('[data-fb="unclassified-full"]')).toBeNull();
+    expect(card.querySelector('[data-fb="unclassified-partly"]')).toHaveTextContent(
+      "World ETF: 10% לא מסווג",
+    );
+    expect(card).not.toHaveTextContent(/קבע שם את סוג הנכס/);
+  });
+
   it("marks a manually tagged holding", async () => {
     const [first, ...rest] = ALLOCATION.holdings;
     fakeApi(

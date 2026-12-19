@@ -9,7 +9,7 @@ import {
   classSlices,
   classText,
   dimSlices,
-  isUnclassified,
+  unclassifiedPart,
 } from "../../analytics/classes";
 import { type Estimate, EstimatedFoot } from "../../analytics/EstimatedFoot";
 import { EstimatedNote } from "../../analytics/EstimatedHistory";
@@ -577,43 +577,73 @@ function UnclassifiedCard({
   onOpen: (securityId: number) => void;
 }) {
   const { t } = useTranslation();
-  const ids = [
-    ...new Set(
-      holdings.flatMap((h) => (isUnclassified(h) && h.security_id !== null ? [h.security_id] : [])),
-    ),
-  ];
-  if (ids.length === 0) return null;
+  const { language } = useLanguage();
+  // One entry per security: a security held in several accounts is split the same in each.
+  const parts = new Map<number, NonNullable<ReturnType<typeof unclassifiedPart>>>();
+  for (const h of holdings) {
+    const part = unclassifiedPart(h);
+    if (part !== null && h.security_id !== null && !parts.has(h.security_id))
+      parts.set(h.security_id, part);
+  }
+  if (parts.size === 0) return null;
+  const full = [...parts].filter(([, p]) => p.kind === "full").map(([id]) => id);
+  const partly = [...parts].flatMap(([id, p]) =>
+    p.kind === "partly" ? [{ id, share: p.share }] : [],
+  );
+  const list = (items: readonly { id: number; share?: number | null }[], fb: string) => (
+    <Stack gap={0} component="ul" data-fb={fb} style={{ listStyle: "none", margin: 0, padding: 0 }}>
+      {items.map(({ id, share }) => {
+        const name = securityNames.get(id) ?? String(id);
+        return (
+          <li key={id}>
+            <UnstyledButton
+              onClick={() => {
+                onOpen(id);
+              }}
+              aria-label={t("allocation.openSecurity", { name })}
+              style={{ color: token("link"), textAlign: "start", minHeight: 32 }}
+            >
+              <Text fz={14} fw={500} component="span">
+                <Isolated>{name}</Isolated>
+              </Text>
+            </UnstyledButton>
+            {share !== undefined && share !== null && (
+              <Text fz={14} component="span">
+                {t("allocation.unclassifiedPartShare", {
+                  share: formatPercent(share, language, { decimals: 0 }),
+                })}
+              </Text>
+            )}
+          </li>
+        );
+      })}
+    </Stack>
+  );
   return (
     <Card
       fb="unclassified"
       style={{ background: token("warn-soft") }}
-      aria-label={t("allocation.unclassified", { count: ids.length })}
+      aria-label={t("allocation.unclassified", { count: parts.size })}
     >
       <Text fz={15} fw={600} c={token("warn")}>
-        {t("allocation.unclassified", { count: ids.length })}
+        {t("allocation.unclassified", { count: parts.size })}
       </Text>
-      <Text fz={14}>{t("allocation.unclassifiedBody")}</Text>
       <NamesGate state={namesState}>
-        <Stack gap={0} component="ul" style={{ listStyle: "none", margin: 0, padding: 0 }}>
-          {ids.map((id) => {
-            const name = securityNames.get(id) ?? String(id);
-            return (
-              <li key={id}>
-                <UnstyledButton
-                  onClick={() => {
-                    onOpen(id);
-                  }}
-                  aria-label={t("allocation.openSecurity", { name })}
-                  style={{ color: token("link"), textAlign: "start", minHeight: 32 }}
-                >
-                  <Text fz={14} fw={500} component="span">
-                    <Isolated>{name}</Isolated>
-                  </Text>
-                </UnstyledButton>
-              </li>
-            );
-          })}
-        </Stack>
+        {full.length > 0 && (
+          <Stack gap={4}>
+            <Text fz={14}>{t("allocation.unclassifiedBody")}</Text>
+            {list(
+              full.map((id) => ({ id })),
+              "unclassified-full",
+            )}
+          </Stack>
+        )}
+        {partly.length > 0 && (
+          <Stack gap={4}>
+            <Text fz={14}>{t("allocation.unclassifiedPartlyBody")}</Text>
+            {list(partly, "unclassified-partly")}
+          </Stack>
+        )}
       </NamesGate>
     </Card>
   );

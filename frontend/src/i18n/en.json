@@ -1790,6 +1790,8 @@
     "unclassified_one": "{{count}} security not classified",
     "unclassified_other": "{{count}} securities not classified",
     "unclassifiedBody": "tik can't tell what these are made of, so it counts them as “Unclassified”, never a guess. Open one and set its asset class there.",
+    "unclassifiedPartlyBody": "tik knows part of what each of these holds and counts the rest as “Unclassified”, never a guess. Open one to see its split.",
+    "unclassifiedPartShare": ": {{share}} unclassified",
     "tableTitle": "Holdings",
     "tableNote": "Largest first",
     "colSecurity": "Security",
