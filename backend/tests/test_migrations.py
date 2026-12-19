@@ -29,6 +29,15 @@ from tik.text import normalize_text
 pytestmark = pytest.mark.real_migrations
 
 
+def test_there_is_one_head() -> None:
+    """Two branches that each add a migration on the same parent merge without a conflict."""
+    heads = ScriptDirectory.from_config(alembic_config(get_settings().db_url)).get_heads()
+    assert len(heads) == 1, (
+        f"the migrations have {len(heads)} heads ({', '.join(sorted(heads))}): re-point the"
+        " down_revision of the one merged last at the other"
+    )
+
+
 def test_upgrade_head_matches_models() -> None:
     settings = get_settings()
     cfg = alembic_config(settings.db_url)

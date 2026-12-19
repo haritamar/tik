@@ -136,7 +136,7 @@ def test_choose_waits_for_open_dependencies_only() -> None:
 def test_choose_avoids_overlapping_touches_with_claimed_and_newly_started() -> None:
     claimed = [issue(1, "`backend/src/tik/db/`")]
     ready = [
-        issue(2, "`backend/src/tik/db/models.py`"),  # under a claimed path
+        issue(2, "`backend/src/tik/db/seed.py`"),  # under a claimed path
         issue(3, "`frontend/`"),
         issue(4, "`frontend/src/pages/Home.tsx`"),  # under one started in this round
         issue(5, "`docs/plan/12-user-interface.md`"),
@@ -1787,6 +1787,47 @@ def test_ignored_paths_never_overlap() -> None:
     assert not orc.overlap(frozenset({"he.json", "schema.d.ts"}), frozenset({"he.json"}))
     # The locale folder holds code too: it still counts.
     assert orc.overlap(frozenset({"frontend/src/i18n/"}), frozenset({"frontend/src/i18n/"}))
+
+
+def test_issues_that_share_only_additive_files_start_together() -> None:
+    models, schemas = "`backend/src/tik/db/models.py`", "`backend/src/tik/api/schemas.py`"
+    shared = f"{models}, {schemas}, `backend/alembic/versions/`"
+    claimed = [issue(1, f"{shared}, `backend/src/tik/api/deps.py`")]
+    ready = [
+        issue(2, f"{shared}, `a.py`"),
+        issue(3, f"{shared}, `backend/alembic/versions/0a_x.py`, `b.py`"),
+        issue(4, f"{shared}, `backend/src/tik/api/deps.py`"),  # a shared logic file
+        issue(5, f"{models}, `backend/src/tik/api/`"),  # the folder holds deps.py too
+    ]
+    plan = orc.choose(ready, claimed, never_closed, slots=4)
+    assert [i.number for i in plan.start] == [2, 3]
+    assert [(i.number, why) for i, why in plan.skipped] == [
+        (4, "overlaps #1's Touches (or #1 has none)"),
+        (5, "overlaps #1's Touches (or #1 has none)"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "backend/src/tik/api/",
+        "backend/src/tik/db/",
+        "backend/alembic/",
+        "backend/src/tik/importers/models.py",
+        "backend/src/tik/ingest/schemas.py",
+        "models.py",
+        "schemas.py",
+        "versions/",
+    ],
+)
+def test_folders_above_and_namesakes_of_additive_files_still_overlap(path: str) -> None:
+    assert orc.overlap(frozenset({path}), frozenset({path}))
+
+
+def test_an_additive_file_is_not_held_back_by_the_folder_above_it() -> None:
+    folder = frozenset({"backend/src/tik/db/"})
+    assert not orc.overlap(folder, frozenset({"backend/src/tik/db/models.py"}))
+    assert orc.overlap(folder, frozenset({"backend/src/tik/db/seed.py"}))
 
 
 @pytest.mark.parametrize(

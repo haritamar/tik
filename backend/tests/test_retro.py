@@ -644,6 +644,23 @@ def test_waiting_for_a_worker_and_for_an_issue_without_touches() -> None:
     )
 
 
+def test_additive_files_hold_back_no_issue() -> None:
+    additive = "`backend/src/tik/db/models.py`, `backend/alembic/versions/`"
+    claimed = history(
+        issue(1, body=sections(f"{additive}, `a.py`")),
+        event("labeled", ago(hours=1), "in-progress"),
+    )
+    ready = event("labeled", ago(hours=1), "ready")
+    beside = history(issue(2, body=sections(f"{additive}, `b.py`")), ready)
+    assert waited(claimed, beside) == (pytest.approx({"free": 1}), {})
+    # Beside a real overlap, only that path is counted.
+    behind = history(issue(3, body=sections(f"{additive}, `a.py`")), ready)
+    assert waited(claimed, behind) == (
+        pytest.approx({"overlap": 1}),
+        pytest.approx({"a.py": 1}),
+    )
+
+
 def test_an_issue_is_not_open_before_it_was_made() -> None:
     made = history(issue(1, created=ago(hours=1)))
     assert made.at(NOW - timedelta(hours=2)) == (frozenset(), False)
