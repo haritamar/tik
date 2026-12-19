@@ -54,6 +54,7 @@ export function ValuesDialog({ property, onClose }: { property: Property; onClos
       opened
       onClose={onClose}
       title={t("realEstate.values.title", { name: property.name })}
+      closeButtonProps={{ "aria-label": t("realEstate.values.close") }}
       size="lg"
       centered
     >

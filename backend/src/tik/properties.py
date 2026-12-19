@@ -162,6 +162,26 @@ def start_of(session: Session, details: Property) -> PropertyValue:
     return (bought or values)[0]
 
 
+def set_start(session: Session, details: Property, value: Value, today: date) -> PropertyValue:
+    """Correct the value the property starts from. A purchase given to a property that had only
+    values is one more fact about it: the values known after it stay."""
+    old = start_of(session, details)
+    value = _checked(details.country, value, today)
+    adds = (
+        value.kind is PropertyValueKind.PURCHASE
+        and old.kind is not PropertyValueKind.PURCHASE
+        and value.day < old.date
+    )
+    return set_value(session, details, value, today, None if adds else old)
+
+
+def _drop_costs(session: Session, details: Property) -> None:
+    """Without a purchase there are no costs of buying: kept, they would return with another."""
+    if start_of(session, details).kind is not PropertyValueKind.PURCHASE:
+        details.purchase_costs = None
+        session.flush()
+
+
 def _fits(values: list[PropertyValue]) -> None:
     """What a property's values must hold together: one purchase at most, nothing before it, and
     one value of a kind a day."""
@@ -201,6 +221,7 @@ def set_value(
         old.date, old.amount, old.kind = new.date, new.amount, new.kind
         old.month_only, new = new.month_only, old
     session.flush()
+    _drop_costs(session, details)
     return new
 
 
@@ -211,6 +232,7 @@ def delete_value(session: Session, details: Property, value: PropertyValue) -> N
     _keeps_rows(session, details.account_id, left)
     session.delete(value)
     session.flush()
+    _drop_costs(session, details)
 
 
 def delete_property(session: Session, details: Property) -> None:

@@ -200,7 +200,7 @@ describe("the desktop header's layout", () => {
       expect(document.querySelector("[data-layout]")).toHaveAttribute("data-layout", "two-rows");
     });
     const nav = screen.getByRole("navigation", { name: "ניווט ראשי" });
-    expect(within(nav).getAllByRole("link")).toHaveLength(6);
+    expect(within(nav).getAllByRole("link")).toHaveLength(7);
   });
 
   it("builds its ResizeObserver once, however often it renders", async () => {

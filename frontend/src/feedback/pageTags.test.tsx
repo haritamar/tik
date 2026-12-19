@@ -27,7 +27,7 @@ const PARTS: Record<string, { route: string; ready: string; parts: string[] }> =
     ready: "holdings-table",
     parts: ["filters", "split", "exposure", "stocks", "holdings-table", "concentration"],
   },
-  realEstate: {
+  "real-estate": {
     route: "/real-estate",
     ready: "property-years",
     parts: ["kpi", "property-card", "property-years"],

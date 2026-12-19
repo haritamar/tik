@@ -45,7 +45,6 @@ from tik.api.property_schemas import (
     TownOut,
 )
 from tik.api.schemas import Id
-from tik.db.enums import PropertyValueKind
 from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
 from tik.ingest.queue import mark_previews_due
 from tik.marketdata.house_index import FHFA, ISRAELI, NATIONAL
@@ -60,8 +59,8 @@ from tik.properties import (
     delete_value,
     index_of,
     set_purchase_costs,
+    set_start,
     set_value,
-    start_of,
     values_of,
 )
 from tik.reconcile.freshness import local_today
@@ -250,17 +249,15 @@ def update_property(
     preview_again: PreviewAgainDep,
 ) -> PropertyOut:
     """Change a property's details, all or none. A new city moves it to that city's index unless
-    `index_series` is given too; a start that is no purchase drops the purchase costs. Errors:
+    `index_series` is given too. A purchase before the known value the property started from
+    leaves that value in place; a start that is no purchase drops the purchase costs. Errors:
     unknown_city, unknown_index, bad_area, bad_costs, costs_without_purchase, occupancy_required,
     and a value's (422); rows_before, value_exists (409)."""
     given = body.model_fields_set
     account = session.get_one(Account, details.account_id)
     try:
         if body.first_value is not None:
-            old = start_of(session, details)
-            set_value(session, details, _given(body.first_value), local_today(), old)
-            if start_of(session, details).kind is not PropertyValueKind.PURCHASE:
-                details.purchase_costs = None
+            set_start(session, details, _given(body.first_value), local_today())
             mark_previews_due(session, account.portfolio_id, accounts=[account.id])
         if "purchase_costs" in given:
             set_purchase_costs(session, details, _costs(body.purchase_costs))
@@ -272,6 +269,9 @@ def update_property(
             details.area_sqm = _area(body.area_sqm)
     except PropertyError as e:
         raise _refused(e) from e
+    except IntegrityError as e:  # the same value came in from another request
+        session.rollback()
+        raise ApiError(409, "property_changed", "it changed at the same time: try again") from e
     if "occupancy" in given:
         if body.occupancy is None:
             raise ApiError(422, "occupancy_required", "say whether it is rented or lived in")

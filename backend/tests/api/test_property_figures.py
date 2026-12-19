@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 
 from tik.api.main import create_app
 from tik.db.enums import FxSource
@@ -18,6 +19,8 @@ from tik.db.models import FxRate
 from ..test_property_rows import save, value
 from .test_properties import add, get
 from .test_routes import database, error
+
+pytestmark = pytest.mark.stored_figures  # checked against fresh figures on Postgres (old#541)
 
 
 @pytest.fixture
@@ -220,6 +223,54 @@ def test_the_form_corrects_everything_at_once(client: TestClient) -> None:
     known = client.patch(url, json={"first_value": first("2022-06-01", "900000", "known_value")})
     assert known.json()["purchase_costs"] is None
     error(client.patch(url, json={"purchase_costs": "5"}), 422, "costs_without_purchase")
+
+
+def test_a_purchase_given_later_keeps_the_known_value(client: TestClient) -> None:
+    """Today's value rests on the known one: entering what it was bought for doesn't move it."""
+    known = first("2020-01-01", "1200000", "known_value")
+    home = add(client, first_value=known)
+    url = f"/api/properties/{home['account_id']}"
+    bought = {"first_value": first("2015-01-01", "900000"), "purchase_costs": "9000"}
+    now = client.patch(url, json=bought).json()
+    assert [(v["date"], v["kind"], v["amount"]) for v in now["values"]] == [
+        ("2015-01-01", "purchase", "900000"), ("2020-01-01", "known_value", "1200000"),
+    ]  # fmt: skip
+    assert now["estimate"]["value"] == home["estimate"]["value"] == "1200000.00"
+    assert figures(client, home["account_id"])["change"] == "291000.00"
+
+
+@pytest.mark.parametrize("day", ["2020-01-01", "2021-01-01"])
+def test_a_purchase_on_or_after_the_known_value_replaces_it(client: TestClient, day: str) -> None:
+    """Nothing can be known of a property before it was bought, so the start was wrong."""
+    home = add(client, first_value=first("2020-01-01", "1200000", "known_value"))
+    url = f"/api/properties/{home['account_id']}"
+    now = client.patch(url, json={"first_value": first(day, "900000")}).json()
+    assert [(v["date"], v["kind"]) for v in now["values"]] == [(day, "purchase")]
+
+
+def test_the_costs_of_buying_go_with_the_purchase(client: TestClient) -> None:
+    """Also when it is changed or deleted as one of the values."""
+    for name, change in (("One", "put"), ("Two", "delete")):
+        home = add(client, name=name, purchase_costs="50000")
+        url = f"/api/properties/{home['account_id']}/values"
+        value(client, home["account_id"], "2024-05-01", "1200000")
+        bought = f"{url}/{home['values'][0]['id']}"
+        done = (client.put(bought, json=first(kind="known_value")) if change == "put"
+                else client.delete(bought))  # fmt: skip
+        assert done.status_code == 200 and done.json()["purchase_costs"] is None
+
+
+def test_a_start_saved_twice_at_once_is_told_apart(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = add(client)["account_id"]
+
+    def taken(*_args: Any) -> None:
+        raise IntegrityError("x", None, Exception())
+
+    monkeypatch.setattr("tik.api.routes.properties.set_start", taken)
+    error(client.patch(f"/api/properties/{home}", json={"first_value": first("2022-01-01")}),
+          409, "property_changed")  # fmt: skip
 
 
 def test_a_viewed_portfolio_shows_only_its_own(client: TestClient) -> None:

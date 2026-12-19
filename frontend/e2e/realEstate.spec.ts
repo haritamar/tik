@@ -4,6 +4,7 @@ import he from "../src/i18n/he.json" with { type: "json" };
 import { CSRF } from "./api";
 import { expect, test } from "./base";
 import { portfolioName } from "./portfolio";
+import { ownUser } from "./user";
 
 // A property added on its page, through the real backend, in a portfolio of this test's own on the
 // import server: the empty page, the form, the card with its years, then a phone.
@@ -19,13 +20,10 @@ test("a property is added, valued and shown by year", async ({ page }, info) => 
   });
   expect(created.ok()).toBe(true);
   const { id } = (await created.json()) as { id: number };
-  await page.addInitScript(
-    ([portfolio, language]) => {
-      localStorage.setItem("tik-portfolio", portfolio);
-      localStorage.setItem("tik-language", language);
-    },
-    [String(id), locale] as const,
-  );
+  await ownUser(page, locale);
+  await page.addInitScript((portfolio) => {
+    localStorage.setItem("tik-portfolio", portfolio);
+  }, String(id));
   await page.goto("/");
   await page.getByRole("link", { name: all.nav.realEstate, exact: true }).click();
   await expect(page.getByText(s.empty)).toBeVisible();
@@ -48,7 +46,7 @@ test("a property is added, valued and shown by year", async ({ page }, info) => 
   await expect(card.locator('bdi[dir="auto"]')).toHaveCSS("direction", "ltr");
   const bought = card
     .getByRole("row")
-    .filter({ has: page.getByRole("rowheader", { name: "2022" }) });
+    .filter({ has: page.getByRole("rowheader", { name: "2022", exact: true }) });
   await expect(bought).toContainText("4.8%"); // the costs of buying: 50,000 of 1,050,000
 
   await card.getByRole("button", { name: s.actions.value }).click();

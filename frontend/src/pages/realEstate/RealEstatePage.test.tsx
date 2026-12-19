@@ -384,6 +384,34 @@ describe("the form", () => {
     });
   });
 
+  it("asks for the purchase afresh when the property started from a known value", async () => {
+    const known: Property = {
+      ...FLAT,
+      values: [
+        { id: 2, date: "2020-01-01", month_only: true, amount: "1100000", kind: "known_value" },
+      ],
+    };
+    serve([known], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    fireEvent.click(within(card).getByRole("button", { name: /^The purchase date and price/ }));
+    const box = await screen.findByRole("dialog");
+    fireEvent.click(within(box).getByRole("radio", { name: /When I bought it/ }));
+    expect(within(box).getByLabelText(/^Purchase date/)).toHaveValue("");
+    expect(within(box).getByLabelText(/^Purchase price/)).toHaveValue("");
+    fireEvent.click(within(box).getByRole("radio", { name: /What it was worth/ }));
+    expect(within(box).getByLabelText(/^What it was worth \(/)).toHaveValue("1100000");
+    fireEvent.click(within(box).getByRole("radio", { name: /When I bought it/ }));
+    type(box, /^Purchase date/, "2015-03-01");
+    type(box, /^Purchase price/, "900000");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent[0]?.body).toMatchObject({
+        first_value: { date: "2015-03-01", month_only: false, amount: "900000", kind: "purchase" },
+      });
+    });
+  });
+
   it("leaves costs that a file lists to the file", async () => {
     serve([FLAT], [{ ...FLAT_FIGURES, costs_in_rows: true }]);
     renderWithProviders(<RealEstatePage />);

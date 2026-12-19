@@ -233,6 +233,7 @@ export function PropertyForm({
       opened
       onClose={onClose}
       title={t(property ? "realEstate.form.editTitle" : "realEstate.form.addTitle")}
+      closeButtonProps={{ "aria-label": t("realEstate.values.close") }}
       size="lg"
       centered
     >
@@ -294,6 +295,13 @@ export function PropertyForm({
             value={from}
             onChange={(v) => {
               setFrom(v === "bought" ? "bought" : "known");
+              if (!start) return;
+              // The purchase and a known value are different facts: one's day and amount
+              // aren't offered as the other's.
+              const same = (v === "bought") === (start.kind === "purchase");
+              setDate(same ? start.date : "");
+              setMonthOnly(same && start.month_only);
+              setPrice(same ? start.amount : "");
             }}
             error={wrong("start", t("realEstate.form.required.start"))}
           >
