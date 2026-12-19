@@ -50,11 +50,12 @@ class Institution(StrEnum):
     def default_cadence(self) -> ReportCadence:
         """The expected report, detected from the source: the pension funds (Phoenix, Clal)
         report quarterly, Kraken and IBKR are fetched through their APIs, brokers and funds
-        report monthly. An account's own reports can say otherwise
+        report monthly. An account no institution reports has no report on a schedule (and no
+        check asks for one: `reported_accounts`). An account's own reports can say otherwise
         (`tik.reconcile.cadence.detected_cadence`)."""
         if self.is_pension:
             return ReportCadence.QUARTERLY
-        if self in (Institution.KRAKEN, Institution.IBKR):
+        if self in (Institution.KRAKEN, Institution.IBKR, Institution.MANUAL):
             return ReportCadence.ON_FETCH
         return ReportCadence.MONTHLY
 
@@ -98,12 +99,8 @@ class AccountKind(StrEnum):
         )
 
 
-# What this release reads and nothing writes yet, so that going back to it from the next release
-# works (docs/plan/03-data-model.md, "Properties"): the API and the CLI refuse these (#236).
-NOT_OFFERED: frozenset[StrEnum] = frozenset(
-    {Institution.MANUAL, AccountKind.PROPERTY, PortfolioGroup.REAL_ESTATE}
-)
-OFFERED_GROUPS = tuple(g for g in PortfolioGroup if g not in NOT_OFFERED)
+# A property is added with its details (`tik.properties`), never as a plain account or by a file.
+NOT_OFFERED: frozenset[StrEnum] = frozenset({Institution.MANUAL, AccountKind.PROPERTY})
 
 
 class Occupancy(StrEnum):

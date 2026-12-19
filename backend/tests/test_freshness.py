@@ -27,7 +27,7 @@ def test_detected_from_the_source() -> None:
     assert {i: i.default_cadence for i in Institution} == {
         Institution.OTSAR: M, Institution.EXCELLENCE: M, Institution.SPARK: M,
         Institution.PHOENIX: Q, Institution.KRAKEN: F, Institution.IBKR: F, Institution.CLAL: Q,
-        Institution.MANUAL: M,
+        Institution.MANUAL: F,
     }  # fmt: skip
     health = AccountHealth(Account(institution=Institution.PHOENIX), Coverage([], None, None))
     assert health.cadence is Q

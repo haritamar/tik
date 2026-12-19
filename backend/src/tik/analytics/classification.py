@@ -399,6 +399,7 @@ class HoldingClass:
     estimated: bool
     as_of: date | None
     manual: bool  # any dimension comes from the user's tag
+    property_account: int | None = None  # a property: the account it is
 
 
 def _unresolved(kind: SecurityKind | None, manager: ManagerKey | None = None) -> Resolved:
@@ -411,6 +412,9 @@ def _whole(kind: SecurityKind | None, cls: AssetClass, region: Region, style: St
            manager: ManagerKey) -> Resolved:  # fmt: skip
     k = Source.KIND
     return Resolved(kind, {cls: HUNDRED}, region, style, manager, False, k, k, k, k, False, None)
+
+
+PROPERTY_REGIONS = {"IL": Region.ISRAEL, "US": Region.NORTH_AMERICA}
 
 
 class Classifier:
@@ -503,6 +507,16 @@ class Classifier:
                        if institution else ManagerKey(ManagerKind.UNCLASSIFIED))  # fmt: skip
             return _unresolved(None, manager)
         return _whole(None, AssetClass.CASH, Region.NONE, Style.NONE, ManagerKey(ManagerKind.NONE))
+
+    @staticmethod
+    def property_class(account_id: int, value: Decimal, country: str) -> HoldingClass:
+        """A property: real estate in its country, with nobody managing it as a fund is."""
+        k = Source.KIND
+        return HoldingClass(
+            None, None, False, value, {AssetClass.REAL_ESTATE: value},
+            PROPERTY_REGIONS.get(country, Region.UNCLASSIFIED), Style.NONE,
+            ManagerKey(ManagerKind.NONE), ZERO, k, False, None, False, account_id,
+        )  # fmt: skip
 
     def _fund(self, sec: Security, day: date) -> Resolved:
         entry = self.facts.class_entry(sec.id)  # by number, else a Foreign ETFs entry's ISIN
@@ -695,6 +709,7 @@ DIVERSIFIED_STYLES = frozenset({Style.BROAD, Style.GOVERNMENT, Style.CORPORATE, 
 class ConcentrationKind(StrEnum):
     SECURITY = "security"
     MANAGER = "manager"
+    PROPERTY = "property"
     DIVERSIFIED = "diversified"
     CASH = "cash"
 
@@ -704,9 +719,12 @@ class ConcentrationKey:
     kind: ConcentrationKind
     security_id: int | None = None
     manager: ManagerKey | None = None
+    account_id: int | None = None  # a property's
 
     @property
     def key(self) -> str:
+        if self.kind is ConcentrationKind.PROPERTY:
+            return f"property:{self.account_id}"
         if self.kind is ConcentrationKind.SECURITY:
             return f"security:{self.security_id}"
         if self.kind is ConcentrationKind.MANAGER and self.manager is not None:
@@ -718,7 +736,9 @@ def concentration_key(h: HoldingClass) -> ConcentrationKey:
     """What a holding's value counts toward: a direct share, bond or coin, the security itself;
     a broad, government, corporate or mixed-bond fund, a money market fund and a pension or gemel
     balance, the diversified bucket; any other fund, its manager (the fund itself when it has
-    none); cash, its own line, never flagged."""
+    none); a property, itself; cash, its own line, never flagged."""
+    if h.property_account is not None:
+        return ConcentrationKey(ConcentrationKind.PROPERTY, account_id=h.property_account)
     if h.security_id is None:
         return ConcentrationKey(
             ConcentrationKind.DIVERSIFIED if h.balance else ConcentrationKind.CASH
@@ -766,6 +786,7 @@ class ConcentrationLine:
     manager: str | None
     value: Decimal
     share: Decimal | None
+    account_id: int | None = None  # a property's
 
 
 @dataclass(frozen=True)
@@ -856,9 +877,11 @@ def concentration(holdings: list[HoldingClass]) -> Concentration:
         first.setdefault(ck.key, ck)
         names.setdefault(ck.key, ck.manager.name if ck.manager else None)
     lines = [
-        ConcentrationLine(k, first[k].security_id, names[k], v, _share(v, exposure))
+        ConcentrationLine(
+            k, first[k].security_id, names[k], v, _share(v, exposure), first[k].account_id
+        )
         for k, v in value.items()
-        if first[k].kind in (ConcentrationKind.SECURITY, ConcentrationKind.MANAGER) and v > 0
+        if first[k].kind not in (ConcentrationKind.DIVERSIFIED, ConcentrationKind.CASH) and v > 0
     ]
     lines.sort(key=lambda ln: (-ln.value, ln.key))
 

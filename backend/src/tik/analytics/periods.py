@@ -29,6 +29,7 @@ from tik.analytics.flows import (
     position_value,
     scope_flows,
     scope_value,
+    with_securities,
 )
 from tik.analytics.known import has_begun, holdings_at, scale_of, since
 from tik.analytics.market import Market, MarketError
@@ -168,6 +169,8 @@ def period_return(
 ) -> PeriodReturn | None:
     """MWR and TWR from max(T, start) to `end`; None when the scope starts after `end`.
     `year`: a calendar year, whose return isn't annualized."""
+    if security_id is not None:
+        loaded = with_securities(loaded)
     flows = scope_flows(loaded, market, start, end, currency, view, security_id)
     if not flows:
         return None
@@ -272,7 +275,7 @@ def by_year(
     security_id: SecurityScope = None,
 ) -> list[PeriodReturn]:
     """Each calendar year from the scope's first year through `end` (the last one to date)."""
-    joined = begins(loaded, date.min)
+    joined = begins(loaded if security_id is None else with_securities(loaded), date.min)
     if not joined:
         return []
     out = []
@@ -335,9 +338,9 @@ class TagGroup:
 
 @dataclass(frozen=True)
 class TagReturn:
-    """One row of the by-tag view. `kind`: a "tag", "untagged" (held securities in no tag) or
-    "cash" (the scope's cash and fees: what the securities leave of its value, not split among
-    tags, so it has no return)."""
+    """One row of the by-tag view. `kind`: a "tag", "untagged" (held securities in no tag),
+    "property" (the properties, whose returns are their accounts') or "cash" (the scope's cash and
+    fees: what the securities leave of its value, not split among tags, so it has no return)."""
 
     kind: str
     tag_id: int | None
@@ -360,11 +363,11 @@ def by_tag(
 ) -> list[TagReturn]:
     """Each tag's value and return across the scope's accounts (per-security flows, before
     account fees), for the tags with a security held or traded in the scope; then the held
-    securities in no tag, and the cash line. A security in two tags counts in both. A row that
-    can't be computed (a price missing) goes to `on_error` and is left out, if given; then so
-    does the cash line, which needs every security valued. The values are those of Allocation: an
-    account valued only to an earlier day counts at its value then, and the money moved since
-    scales its holdings."""
+    securities in no tag, the properties, and the cash line. A security in two tags counts in
+    both. A row that can't be computed (a price missing) goes to `on_error` and is left out, if
+    given; then so does the cash line, which needs every security valued. The values are those of
+    Allocation: an account valued only to an earlier day counts at its value then, and the money
+    moved since scales its holdings."""
     if not loaded:
         return []
     held = held_securities(session, loaded, start, end)
@@ -390,6 +393,9 @@ def by_tag(
         if ids is None:  # the whole scope (no cash is on its way at the end itself)
             return sum((since(d, market, end, currency).value(end) for d in counted), ZERO)
         return sum((worth(d, ids) for d in counted), ZERO)
+
+    homes = [d for d in counted if d.home is not None]
+    counted = [d for d in counted if d.home is None]
 
     def row(kind: str, tag_id: int | None, name: str, ids: list[int]) -> TagReturn:
         found = frozenset(ids)
@@ -420,6 +426,21 @@ def by_tag(
     tagged = {s for tag in tags for s in tag.security_ids}
     if untagged := [s for s in held if s not in tagged]:
         add("untagged", None, "", untagged)
+    if homes:
+        worth_now: list[Decimal] = []
+        for d in homes:
+            mark = market.mark()
+            try:
+                worth_now.append(since(d, market, end, currency).value(end))
+            except MarketError as e:  # the others still count
+                market.forget_since(mark)
+                if on_error is None:
+                    raise
+                on_error(e)
+        if worth_now:
+            out.append(TagReturn("property", None, "", sum(worth_now, ZERO), None, ()))
+        if not counted:
+            return out
     mark = market.mark()
     try:
         rest = value(None) - value(frozenset(held))

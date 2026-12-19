@@ -22,8 +22,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.market import Market
+from tik.analytics.property_value import Home, bought_in, load_home
 from tik.db.enums import CashModel, TransactionType
-from tik.db.models import Account, Portfolio, Transaction, counted_accounts
+from tik.db.models import Account, Portfolio, Transaction, portfolio_accounts
 from tik.notes import Note
 from tik.reconcile.health import AccountHealth, account_health
 from tik.reconcile.rollback import Movement, net_cash, roll_forward
@@ -158,6 +159,9 @@ class AccountData:
     early_rate_from: date | None = None
     # That rough price estimates make up much of its value on some days (`known.estimated_prices`).
     estimated_note: Note | None = None
+    # A property: its value makes the account's, as cash of its currency equal to it.
+    # `transactions` then begins with its first value, as money put in.
+    home: Home | None = None
     _moves: list[Movement] | None = field(default=None, init=False, repr=False, compare=False)
 
     @classmethod
@@ -170,7 +174,17 @@ class AccountData:
                 .order_by(Transaction.value_date, Transaction.id)
             )
         )
-        return cls(account, health, transactions)
+        home = load_home(session, account, transactions)
+        if home is not None:
+            later = [t for t in transactions if t.value_date >= home.start]
+            transactions = [bought_in(account.id, home), *later]
+        return cls(account, health, transactions, home=home)
+
+    @property
+    def has_returns(self) -> bool:
+        """Whether it takes part in returns: not when only its last value is known, nor a home its
+        owner lives in (the rent it saves isn't recorded, so its gain alone would understate it)."""
+        return self.history and not (self.home is not None and self.home.lived_in)
 
     @property
     def start(self) -> date:
@@ -201,6 +215,9 @@ class AccountData:
     def position(self, day: date) -> Position:
         """Positions at the end of `day` (every movement through it); before T, the opening,
         or what the statements of the time say."""
+        if self.home is not None:
+            worth = self.home.value(day)
+            return Position({}, {self.home.currency: worth} if worth else {})
         if self.early is not None and day < self.early.exact_from - DAY:
             return self.early.position(day)
         opening = self.health.opening
@@ -466,12 +483,18 @@ def transits(rows: list[Transaction]) -> list[Transit]:
 def load_scope(session: Session, scope: Account | Portfolio | list[Account]) -> list[AccountData]:
     """The accounts of a scope with their health and transactions."""
     if isinstance(scope, Portfolio):
-        accounts = list(session.scalars(counted_accounts(scope.id)))
+        accounts = list(session.scalars(portfolio_accounts(scope.id)))
     elif isinstance(scope, Account):
         accounts = [scope]
     else:
         accounts = scope
     return [AccountData.load(session, a) for a in accounts]
+
+
+def with_securities(loaded: Iterable[AccountData]) -> list[AccountData]:
+    """The accounts that can hold a security: for a security's own figures, which a property's
+    days would otherwise stretch back to its purchase."""
+    return [d for d in loaded if d.home is None]
 
 
 def exact_from(

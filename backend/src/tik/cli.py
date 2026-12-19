@@ -31,7 +31,7 @@ from tik.config import (
     task_runner,
     tasks_in_process,
 )
-from tik.db.enums import OFFERED_GROUPS, PortfolioGroup, ReportCadence, Role, TransferOutcome
+from tik.db.enums import PortfolioGroup, ReportCadence, Role, TransferOutcome
 from tik.db.migrate import migrate
 
 if TYPE_CHECKING:
@@ -379,6 +379,118 @@ def cmd_accounts(args: argparse.Namespace) -> int:
             session.commit()
             settings = _account_settings(session, account)
             print(f"[{account.id}] {account_label(session, account)}: {settings}")
+            return 0
+    finally:
+        db.close()
+
+
+def cmd_property(args: argparse.Namespace) -> int:
+    from sqlalchemy import String, cast, select
+
+    from tik.access import find_portfolio, local_user
+    from tik.analytics.property_value import load_home
+    from tik.analytics.report import KIND_SAID, property_line
+    from tik.db.base import ValueTooLong
+    from tik.db.enums import Occupancy, PropertyValueKind
+    from tik.db.models import Account, Property, Transaction
+    from tik.importers.base import ParseError, dmy_date, number
+    from tik.properties import (
+        PropertyError,
+        Value,
+        add_property,
+        check_index,
+        index_of,
+        set_value,
+        values_of,
+    )
+    from tik.reconcile.freshness import local_today
+
+    db = _writable_database("change properties")
+    if db is None:
+        return 1
+    try:
+        with db.sessions() as session:
+            portfolio = find_portfolio(session, local_user(session), args.portfolio)
+            if portfolio is None:
+                print(f"no portfolio named {args.portfolio!r}")
+                return 1
+            today = local_today()
+
+            def show(details: Property) -> None:
+                account = session.get_one(Account, details.account_id)
+                rows = session.scalars(
+                    select(Transaction).where(Transaction.account_id == account.id)
+                )
+                home = load_home(session, account, rows)
+                found = None if home is None else home.estimate(today)
+                place = ", ".join(p for p in (details.city, details.country) if p)
+                used = "lived in" if details.occupancy is Occupancy.LIVED_IN else "rented"
+                print(f"[{account.id}] {account.display_name}: {place}, {used}, "
+                      f"index {details.index_series or 'none'}")  # fmt: skip
+                for v in values_of(session, account.id):
+                    day = f"{v.date:%m/%Y}" if v.month_only else f"{v.date:%d/%m/%Y}"
+                    print(f"  {day}  {v.amount:,.2f} {account.base_currency}  {KIND_SAID[v.kind]}")
+                if found is not None:
+                    print(f"  today: {found.value:,.0f} {account.base_currency}, "
+                          f"{property_line(found, account.base_currency)}")  # fmt: skip
+
+            if args.action == "list":
+                for details in session.scalars(
+                    select(Property)
+                    .join(Account, Account.id == Property.account_id)
+                    .where(Account.portfolio_id == portfolio.id)
+                    .order_by(Property.account_id)
+                ).all():
+                    show(details)
+                return 0
+            if not args.target or args.date is None or args.amount is None:
+                what = "a name" if args.action == "add" else "the property's id (see the list)"
+                print(f"give {what}, --date DD/MM/YYYY and --amount")
+                return 1
+            try:
+                day, amount = dmy_date(args.date), number(args.amount)
+            except (ParseError, ValueError) as e:
+                print(e)
+                return 1
+            if day is None or amount is None:
+                print("give a date and an amount")
+                return 1
+            first = args.action == "add"
+            kind = PropertyValueKind(args.kind or ("purchase" if first else "appraisal"))
+            value = Value(day, amount, kind, args.month_only)
+            try:
+                if first:
+                    if args.country is None or args.use is None:
+                        print("say where it is (--country) and whether it is rented or lived in "
+                              "(--use)")  # fmt: skip
+                        return 1
+                    series = (
+                        index_of(args.country, args.city) if args.index is None
+                        else check_index(args.country, None if args.index == "none"
+                                         else args.index)
+                    )  # fmt: skip
+                    details = add_property(
+                        session, portfolio, name=args.target, country=args.country,
+                        occupancy=Occupancy(args.use), first=value, today=today, city=args.city,
+                        index_series=series,
+                    )  # fmt: skip
+                else:
+                    found = session.scalar(
+                        select(Property)
+                        .join(Account, Account.id == Property.account_id)
+                        .where(Account.portfolio_id == portfolio.id,
+                               cast(Property.account_id, String) == args.target)
+                    )  # fmt: skip
+                    if found is None:
+                        print(f"no property {args.target} for {args.portfolio}")
+                        return 1
+                    details = found
+                    set_value(session, details, value, today)
+            except (PropertyError, ValueTooLong) as e:
+                print(e)
+                return 1
+            session.commit()
+            show(details)
             return 0
     finally:
         db.close()
@@ -1599,7 +1711,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_report.add_argument("--costs", action="store_true", help="also costs per account and year")
     p_report.add_argument("--allocation", action="store_true",
                           help="also value by account, currency and security")  # fmt: skip
-    p_report.add_argument("--group", choices=[g.value for g in OFFERED_GROUPS],
+    p_report.add_argument("--group", choices=[g.value for g in PortfolioGroup],
                           help="only one portfolio group's accounts")  # fmt: skip
     p_report.set_defaults(func=cmd_report)
 
@@ -1609,7 +1721,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_accounts.add_argument("--portfolio", required=True, help="portfolio name")
     p_accounts.add_argument("account", nargs="?", type=int, help="the account's id (see the list)")
     p_accounts.add_argument("--name", help="a new name")
-    p_accounts.add_argument("--group", choices=[*(g.value for g in OFFERED_GROUPS), "default"],
+    p_accounts.add_argument("--group", choices=[*(g.value for g in PortfolioGroup), "default"],
                             help="the total it counts in; 'default' follows its kind")  # fmt: skip
     p_accounts.add_argument("--cadence", choices=[*(c.value for c in ReportCadence), "default"],
                             help="the report expected; 'default' follows its source")  # fmt: skip
@@ -1617,6 +1729,27 @@ def build_parser() -> argparse.ArgumentParser:
                             help="for an account tik fetches: save a fetched report that only "
                             "adds rows without asking (on unless set to off)")  # fmt: skip
     p_accounts.set_defaults(func=cmd_accounts)
+
+    p_property = sub.add_parser(
+        "property", help="list properties, add one, or enter what one was worth on a day"
+    )
+    p_property.add_argument("action", nargs="?", choices=["list", "add", "value"], default="list")
+    p_property.add_argument("target", nargs="?",
+                            help="add: its name; value: its id (see the list)")  # fmt: skip
+    p_property.add_argument("--portfolio", required=True, help="portfolio name")
+    p_property.add_argument("--date", help="DD/MM/YYYY: the day of the purchase or the value")
+    p_property.add_argument("--month-only", action="store_true",
+                            help="only the month is known: kept as its first day")  # fmt: skip
+    p_property.add_argument("--amount", help="in the country's currency")
+    p_property.add_argument("--kind", choices=["purchase", "known_value", "appraisal",
+                                               "comparable_sales", "tax_assessment"],
+                            help="default: purchase to add, appraisal for a value")  # fmt: skip
+    p_property.add_argument("--country", choices=["IL", "US"], help="add: where it is")
+    p_property.add_argument("--city", help="add: in Israel it chooses the index")
+    p_property.add_argument("--use", choices=["rented", "lived_in"], help="add: how it is used")
+    p_property.add_argument("--index", help="add: the index that carries its value, such as "
+                            "cbs:60400 or fhfa:19100, or none (default: the city's)")  # fmt: skip
+    p_property.set_defaults(func=cmd_property)
 
     p_members = sub.add_parser(
         "members",

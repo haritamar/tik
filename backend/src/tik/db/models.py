@@ -308,21 +308,21 @@ class Account(Base):
         return self.portfolio_group or self.account_kind.default_group
 
 
-def counted_accounts(portfolio_id: int) -> Select[Account]:
-    """The portfolio's accounts that this release works figures, checks and questions out of: all
-    but a property, which only the next release makes and can value (#236). Its rows, read here as
-    an ordinary account's, would count its rent or a renovation as cash."""
-    return (
-        select(Account)
-        .where(Account.portfolio_id == portfolio_id, Account.account_kind != AccountKind.PROPERTY)
-        .order_by(Account.id)
-    )
+def portfolio_accounts(portfolio_id: int) -> Select[Account]:
+    """The portfolio's accounts, which every figure counts."""
+    return select(Account).where(Account.portfolio_id == portfolio_id).order_by(Account.id)
+
+
+def reported_accounts(portfolio_id: int) -> Select[Account]:
+    """Those that reports tell about: all but the properties. For the checks, the questions and
+    Transactions, where a property has nothing to say (no report, no coverage, no securities)."""
+    return portfolio_accounts(portfolio_id).where(Account.account_kind != AccountKind.PROPERTY)
 
 
 class Property(Base):
     """The details of a property, which is an account of kind `property`
     (docs/plan/03-data-model.md, "Properties"): its name and currency are the account's, and its
-    purchase is a dated value. Nothing writes it yet (#236)."""
+    purchase is a dated value. Written by `tik.properties`."""
 
     __tablename__ = "properties"
 

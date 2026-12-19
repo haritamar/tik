@@ -42,7 +42,7 @@ from tik.api.analytics_schemas import SeriesOut
 from tik.api.routes import analytics, datahealth
 from tik.config import Settings, get_settings
 from tik.db.enums import PortfolioGroup
-from tik.db.models import Portfolio, PortfolioTag, counted_accounts
+from tik.db.models import Portfolio, PortfolioTag, portfolio_accounts, reported_accounts
 from tik.db.session import Database
 
 log = logging.getLogger(__name__)
@@ -114,8 +114,8 @@ def _drill_downs(session: Session, portfolio: Portfolio, settings: Settings) -> 
     c = HOME_CURRENCY
     p = (session, portfolio)
     net = View.NET
-    accounts = list(session.scalars(counted_accounts(portfolio.id)))
-    groups = sorted({a.group for a in accounts})
+    accounts = list(session.scalars(reported_accounts(portfolio.id)))
+    groups = sorted({a.group for a in session.scalars(portfolio_accounts(portfolio.id))})
     open_ids = [a.id for a in accounts if a.closed_through is None]
     # The returns page asks for the returns by tag only when the portfolio has a tag (`TagTable`).
     tagged = session.scalar(

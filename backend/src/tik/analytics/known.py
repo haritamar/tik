@@ -47,7 +47,7 @@ from tik.analytics.flows import (
     transaction_flows,
 )
 from tik.analytics.market import ApproximateKey, Market, MarketError
-from tik.db.enums import CashModel, TransactionType
+from tik.db.enums import AccountKind, CashModel, TransactionType
 from tik.db.models import Account, Transaction
 from tik.notes import Note, note_of
 from tik.reconcile.last_state import last_checked, reported_since, stated
@@ -67,6 +67,7 @@ class Holding:
     # outdated holding whose value isn't units x price any more.
     quantity: Decimal | None = None
     price: Decimal | None = None
+    property_country: str | None = None  # a property's, whose value isn't cash
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,8 @@ def checked(session: Session, account: Account) -> AccountData | None:
     account); None when none does. For what is computed row by row (costs, a security's return),
     where one unpriced security mustn't cut the history of the others."""
     d = AccountData.load(session, account)
+    if account.account_kind is AccountKind.PROPERTY and d.home is None:
+        return None  # no value was entered: no earlier state or report has one either
     if d.health.status != "fail" and d.health.opening is not None:
         return _reaching_start(d)
     found = last_checked(session, d.health)
@@ -224,6 +227,8 @@ def _stretches(d: AccountData, last: date) -> list[_Stretch]:
     """From the day before its start to `last`, in order; rolled forward once."""
     opening = d.health.opening
     assert opening is not None
+    if d.home is not None:
+        return _home_stretches(d, opening.start, last)
     rows: dict[date, list[Transaction]] = defaultdict(list)
     estimated: dict[date, list[Transaction]] = defaultdict(list)  # before T, from its statements
     for t in d.transactions:
@@ -252,6 +257,19 @@ def _stretches(d: AccountData, last: date) -> list[_Stretch]:
         made_by = rows.get(first) or estimated.get(first, [])
         out.append(_Stretch(first, after - DAY, position, made_by))
     return out
+
+
+def _home_stretches(d: AccountData, start: date, last: date) -> list[_Stretch]:
+    """A property's: from the day before its first value, the days its value changes."""
+    assert d.home is not None
+    made_by: dict[date, list[Transaction]] = defaultdict(list)
+    for t in d.transactions:
+        made_by[t.value_date].append(t)
+    days = sorted(day for day in {start - DAY, *d.home.days, *made_by} if day <= last)
+    return [
+        _Stretch(first, after - DAY, d.position(first), made_by.get(first, []))
+        for first, after in zip(days, [*days[1:], last + DAY], strict=True)
+    ]
 
 
 def _apply(
@@ -497,8 +515,10 @@ def holdings_at(
             continue
         value = market.convert(quantity * quote.price, quote.currency, day, currency)
         out.append(Holding(d.account.id, security_id, quote.currency, value, quantity, quote.price))
+    country = None if d.home is None else d.home.country
     for ccy, amount in position.cash.items():
-        out.append(Holding(d.account.id, None, ccy, market.convert(amount, ccy, day, currency)))
+        out.append(Holding(d.account.id, None, ccy, market.convert(amount, ccy, day, currency),
+                           property_country=country))  # fmt: skip
     return out
 
 

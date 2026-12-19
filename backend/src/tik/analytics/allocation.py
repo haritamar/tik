@@ -94,7 +94,7 @@ def allocation(
 class StockFigure:
     """A holding's stock percent (percent points; above 100 for a leveraged fund) and where it
     came from: a `fund_metadata.Basis` value, or "kind" for what the holding's kind settles
-    (cash, crypto: 0; a stock: 100), or "track_mix" for a pension balance's track (its
+    (cash, crypto, a property: 0; a stock: 100), or "track_mix" for a pension balance's track (its
     stock exposure, else its stocks line)."""
 
     pct: Decimal
@@ -125,6 +125,8 @@ def stock_figure(
     pension, gemel or hishtalmut balance) without a usable track mix (one linked to a track with
     a mix gets the mix's stock share, an estimate). Other cash is 0% by its kind. A loan has none
     either (it is not exposure)."""
+    if h.property_country is not None:
+        return StockFigure(Decimal(0), "kind", False)
     if h.security_id is None:
         if h.value < 0:
             return None
@@ -185,6 +187,8 @@ def classify_holdings(
     (None for a loan: not exposure)."""
     classifier = classifier or Classifier(session, facts)
     return [
+        classifier.property_class(h.account_id, h.value, h.property_country)
+        if h.property_country is not None else
         classifier.of(h.security_id, h.value, h.account_id in fund_balances, found.day,
                       institutions.get(h.account_id), (tracks or {}).get(h.account_id))
         for h in found.holdings

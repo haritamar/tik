@@ -54,9 +54,10 @@ from tik.analytics.market import (
     MarketError,
 )
 from tik.analytics.periods import PeriodReturn, by_year, held_securities, period_return
+from tik.analytics.property_value import Estimate, PropertyEstimate, ValueBasis, property_estimates
 from tik.analytics.returns import Return, real_xirr, xirr
-from tik.db.enums import PortfolioGroup
-from tik.db.models import Account, Import, Portfolio, Security, Transaction, counted_accounts
+from tik.db.enums import PortfolioGroup, PropertyValueKind
+from tik.db.models import Account, Import, Portfolio, Security, Transaction, portfolio_accounts
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION, MANUAL_PREFIX
 from tik.importers.phoenix import RESTATED
 from tik.ingest.estimates import ESTIMATES
@@ -81,6 +82,7 @@ class Line:
     outdated: Outdated | None = None  # an account counted at its last known value
     # The day from which it is exact, when days before it are estimated from statements.
     exact_from: date | None = None
+    home: PropertyEstimate | None = None  # a property: what its value rests on
 
 
 @dataclass
@@ -115,13 +117,16 @@ def _line(
     view: View,
 ) -> Line:
     """The scope's value (each account at its last known one) and its return (each account with a
-    history, up to its last valued day). Every account has begun by `end`."""
-    flows = scope_flows([d for d in scope if d.history], market, date.min, end, currency, view)
+    history, up to its last valued day, but for a home its owner lives in). Every account has
+    begun by `end`. `since` is the return's first day, so such a home sets it only where nothing
+    else is in scope."""
+    flows = scope_flows([d for d in scope if d.has_returns], market, date.min, end, currency, view)
     value = sum((since(d, market, end, currency).value(end) for d in scope), Decimal(0))
     first = min(
         [f.day for f in flows if f.kind == "opening"]
-        + [d.last_day(end) for d in scope if not d.history]
-    )
+        + [d.last_day(end) for d in scope if not d.history],
+        default=None,
+    ) or min(d.start for d in scope)
     real: Return | None = None
     if currency == "ILS" and flows:  # the Israeli CPI deflates shekels, not dollars
         try:
@@ -242,7 +247,7 @@ def portfolio_report(
     report = PortfolioReport(end, currency, view)
     accounts = [
         a
-        for a in session.scalars(counted_accounts(portfolio.id))
+        for a in session.scalars(portfolio_accounts(portfolio.id))
         if group is None or a.group is group
     ]
     complete = report.settled
@@ -272,6 +277,7 @@ def portfolio_report(
         line = _line(market, account.display_name, [found], end, currency, view)
         line.account_id = account.id
         line.group = account.group
+        line.home = next(iter(property_estimates([found], end)), None)
         health = found.health
         line.warnings = [m.text for m in health.messages]
         stale = outdated(found, market, end, currency)
@@ -345,6 +351,10 @@ def portfolio_report(
             name += ", some transfer dates estimated"
         if ids & unreported:
             name += ", an unreported period estimated"
+        if any(d.home is not None for d in scope):
+            name += ", property values estimated"
+        if any(d.home is not None and d.home.lived_in for d in scope):
+            name += ", the return without the home lived in"
         if ids & track_estimated:
             name += ", some pension values estimated from their track"
         if exact := exact_from(scope, date.min, end):
@@ -361,16 +371,47 @@ def portfolio_report(
             for g in groups:
                 scope = [d for d in complete if d.account.group is g]
                 if scope:
-                    line = total(f"{g.value.capitalize()} total", scope, g)
+                    line = total(f"{_group_name(g)} total", scope, g)
                     line.group = g
                     report.group_totals.append(line)
-        name = f"{group.value.capitalize()} total" if group else "Total"
+        name = f"{_group_name(group)} total" if group else "Total"
         report.total = total(name, complete, None)
         report.total.group = group
     report.approximate = set(market.approximate)
     report.rests_on = values_rest_on(complete, market, end, currency)
     report.last_known = last_known_values(market, report)
     return report
+
+
+def _group_name(group: PortfolioGroup) -> str:
+    return group.value.replace("_", " ").capitalize()
+
+
+BASIS_SAID = {
+    ValueBasis.ENTERED: "as entered",
+    ValueBasis.DISTRICT_INDEX: "estimated from the district index",
+    ValueBasis.NATIONAL_INDEX: "estimated from the national index",
+    ValueBasis.AREA_INDEX: "estimated from the area's index",
+    ValueBasis.AWAITING_INDEX: "held flat until its index is fetched",
+    ValueBasis.FLAT: "held flat, with no index",
+}
+KIND_SAID = {
+    PropertyValueKind.PURCHASE: "the purchase price",
+    PropertyValueKind.KNOWN_VALUE: "a known value",
+    PropertyValueKind.APPRAISAL: "an appraisal",
+    PropertyValueKind.COMPARABLE_SALES: "sales",
+    PropertyValueKind.TAX_ASSESSMENT: "a tax assessment",
+}
+
+
+def property_line(e: Estimate, currency: str) -> str:
+    """What a property's value rests on, as the CLI says it."""
+    said = BASIS_SAID[e.basis]
+    if e.index_day is not None:
+        said += f" of {e.index_day:%m/%Y}"
+    day = f"{e.checked.day:%m/%Y}" if e.checked.month_only else f"{e.checked.day:%d/%m/%Y}"
+    return (f"{said}, last checked against {KIND_SAID[e.checked.kind]} of {day}; "
+            f"between {e.low:,.0f} and {e.high:,.0f} {currency}")  # fmt: skip
 
 
 MAX_LISTED = 10  # approximate values named in the report
@@ -427,6 +468,12 @@ def format_report(report: PortfolioReport) -> list[str]:
                    f"XIRR {_rate(line.nominal)}, real {_rate(line.real)}{real_note}")  # fmt: skip
         out.extend(f"  warning: {w}" for w in line.warnings)
         out.extend(f"  note: {n}" for n in line.notes)
+        if (home := line.home) is not None:
+            out.append(f"  note: {property_line(home.estimate, home.currency)}")
+            if not home.has_purchase:
+                out.append("  note: no purchase history: its return starts at its first value")
+            if home.lived_in:
+                out.append("  note: lived in: counted in the value, not in the returns")
     for problem in report.problems:
         counted = problem in report.uncounted  # the account is in the total, one of its moves isn't
         out.append(f"{'a move that is not counted:' if counted else 'skipped'} {problem}")
@@ -454,7 +501,7 @@ def checked_accounts(
     none: what is computed row by row (costs, returns by security) uses the first."""
     loaded: list[AccountData] = []
     others: list[Account] = []
-    for account in session.scalars(counted_accounts(portfolio.id)):
+    for account in session.scalars(portfolio_accounts(portfolio.id)):
         if group is not None and account.group is not group:
             continue
         found = checked(session, account)
@@ -492,7 +539,9 @@ def returns_by_year(
     """Each account's returns and the total's, up to each account's last valued day. One known
     only by its value has none."""
     out = [f"skipped {without_history(d)}" for d in loaded if not d.history]
-    loaded = [d for d in loaded if d.history]
+    out += [f"note: {d.account.display_name} is lived in, so it has no return"
+            for d in loaded if d.history and not d.has_returns]  # fmt: skip
+    loaded = [d for d in loaded if d.has_returns]
     out += [f"note: {note}" for d in loaded for note in history_notes(d)]
     groups = [(d.account.display_name, [d]) for d in loaded]
     if len(loaded) > 1:
@@ -616,6 +665,8 @@ def allocation_lines(
     names = {d.account.id: d.account.display_name for d in loaded}
 
     def security_name(h: Holding) -> str:
+        if h.property_country is not None:
+            return names[h.account_id]
         if h.security_id is None:
             return f"cash {h.currency}"
         security = session.get(Security, h.security_id)

@@ -1,0 +1,176 @@
+"""Adding a property and changing it: an account with its details and its dated values
+(docs/plan/03-data-model.md, "Properties"; #27). What it is worth is worked out from them in
+`tik.analytics.property_value`.
+
+Nothing here commits: the caller does. A refusal is a `PropertyError`, whose code the UI words."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from tik.db.enums import AccountKind, CashModel, Institution, Occupancy, PropertyValueKind
+from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
+from tik.marketdata.house_places import is_published, series_of_town
+
+CURRENCIES = {"IL": "ILS", "US": "USD"}  # by country: those with an index to carry the value
+# The new shekel's first full year: an older price is in another currency, a thousand times off.
+EARLIEST = {"IL": date(1986, 1, 1), "US": date(1950, 1, 1)}
+MOST = Decimal(10) ** 12  # above any home; keeps every figure within a Money column
+
+
+class PropertyError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Value:
+    day: date
+    amount: Decimal
+    kind: PropertyValueKind
+    month_only: bool = False
+
+
+def index_of(country: str, city: str | None) -> str | None:
+    """The index that carries the value of a property there; None without a city, or in a country
+    whose areas tik can't tell from the city (the user picks one)."""
+    if country != "IL" or city is None:
+        return None
+    series = series_of_town(city)
+    if series is None:
+        raise PropertyError(
+            "unknown_city",
+            f"tik doesn't know the town {city!r}: check its spelling, or choose the index yourself",
+        )
+    return series
+
+
+def check_index(country: str, series: str | None) -> str | None:
+    if series is not None and not is_published(series, country):
+        raise PropertyError("unknown_index", f"there is no house-price index {series!r} there")
+    return series
+
+
+def check_area(area: Decimal) -> Decimal:
+    if not 0 < area < 1_000_000 or area != round(area, 2):
+        raise PropertyError("bad_area", "an area is a positive number of square metres")
+    return area
+
+
+def _checked(country: str, value: Value, today: date) -> Value:
+    """The value as it is stored: a month alone is kept as its first day."""
+    if value.month_only:
+        value = Value(value.day.replace(day=1), value.amount, value.kind, True)
+    if not 0 < value.amount <= MOST or value.amount != round(value.amount, 2):
+        raise PropertyError("bad_amount", "a value is a positive amount, to the cent")
+    if value.day > today:
+        raise PropertyError("future_date", "a value can't be dated after today")
+    if value.day < EARLIEST[country]:
+        raise PropertyError("too_early", f"a value can't be dated before {EARLIEST[country]}")
+    return value
+
+
+def add_property(
+    session: Session,
+    portfolio: Portfolio,
+    *,
+    name: str,
+    country: str,
+    occupancy: Occupancy,
+    first: Value,
+    today: date,
+    index_series: str | None,
+    city: str | None = None,
+    street: str | None = None,
+    area_sqm: Decimal | None = None,
+    has_mortgage: bool | None = None,
+) -> Property:
+    """A new property, starting at its purchase or at a value known on a day."""
+    if country not in CURRENCIES:
+        raise PropertyError("unknown_country", f"tik has no properties in {country!r} yet")
+    if not name.strip():
+        raise PropertyError("name_required", "a name can't be empty")
+    check_index(country, index_series)
+    first = _checked(country, first, today)
+    account = Account(
+        portfolio_id=portfolio.id, institution=Institution.MANUAL, display_name=name.strip(),
+        account_kind=AccountKind.PROPERTY, cash_model=CashModel.INSIDE,
+        base_currency=CURRENCIES[country],
+    )  # fmt: skip
+    session.add(account)
+    session.flush()
+    details = Property(account_id=account.id, country=country, city=city, street=street,
+                       area_sqm=area_sqm, occupancy=occupancy, has_mortgage=has_mortgage,
+                       index_series=index_series)  # fmt: skip
+    session.add(details)
+    session.flush()
+    session.add(PropertyValue(account_id=account.id, date=first.day, amount=first.amount,
+                              kind=first.kind, month_only=first.month_only))  # fmt: skip
+    session.flush()
+    return details
+
+
+def values_of(session: Session, account_id: int) -> list[PropertyValue]:
+    return list(session.scalars(
+        select(PropertyValue)
+        .where(PropertyValue.account_id == account_id)
+        .order_by(PropertyValue.date, PropertyValue.id)
+    ))  # fmt: skip
+
+
+def _fits(values: list[PropertyValue]) -> None:
+    """What a property's values must hold together: one purchase at most, nothing before it, and
+    one value of a kind a day."""
+    bought = [v.date for v in values if v.kind is PropertyValueKind.PURCHASE]
+    if len(bought) > 1:
+        raise PropertyError("purchase_exists", "the property already has a purchase")
+    if bought and any(v.date < bought[0] for v in values):
+        raise PropertyError("before_purchase", "a value can't be dated before the purchase")
+    if len({(v.date, v.kind) for v in values}) < len(values):
+        raise PropertyError("value_exists", "there is already a value of this kind that day")
+
+
+def set_value(
+    session: Session, details: Property, value: Value, today: date, old: PropertyValue | None = None
+) -> PropertyValue:
+    """Add a dated value, or correct `old`."""
+    value = _checked(details.country, value, today)
+    new = PropertyValue(account_id=details.account_id, date=value.day, amount=value.amount,
+                        kind=value.kind, month_only=value.month_only)  # fmt: skip
+    _fits([*(v for v in values_of(session, details.account_id) if v is not old), new])
+    if old is None:
+        session.add(new)
+    else:
+        old.date, old.amount, old.kind = new.date, new.amount, new.kind
+        old.month_only, new = new.month_only, old
+    session.flush()
+    return new
+
+
+def delete_value(session: Session, details: Property, value: PropertyValue) -> None:
+    if len(values_of(session, details.account_id)) == 1:
+        raise PropertyError("last_value", "a property needs at least one value")
+    session.delete(value)
+    session.flush()
+
+
+def delete_property(session: Session, details: Property) -> None:
+    rows = session.scalar(
+        select(func.count()).where(Transaction.account_id == details.account_id)
+    )  # fmt: skip
+    if rows:
+        raise PropertyError("has_rows", "the property has recorded rows: delete their file first")
+    account = session.get_one(Account, details.account_id)
+    for value in values_of(session, details.account_id):
+        session.delete(value)
+    session.flush()
+    session.delete(details)
+    session.flush()
+    session.delete(account)
+    session.flush()
