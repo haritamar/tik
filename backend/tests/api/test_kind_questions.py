@@ -10,7 +10,9 @@ from fastapi.testclient import TestClient
 
 from tik import waiting
 from tik.db.enums import Institution, KindSource, PriceUnit, Role, SecurityKind
-from tik.db.models import Membership, Portfolio, Security, User
+from tik.db.models import Account, Import, ImportSecurity, Membership, Portfolio, Security, User
+from tik.marketdata import fund_catalog
+from tik.marketdata.fund_catalog import FundEntry
 
 from ..test_same_fund import account, buy
 from .test_auth import EMAIL, FakeProvider, client, db, fake, hosted  # noqa: F401
@@ -165,3 +167,36 @@ def test_an_answered_mutual_fund_says_what_it_holds(local: TestClient) -> None:
     assert stored(local, sid) == (SecurityKind.MONEY_MARKET, KindSource.MANUAL)
     (q,) = local.get(URL, headers=head(pid)).json()
     assert (q["answer"], q["holdings"]) == ("money_market", None)
+
+
+def test_a_mutual_funds_card_reads_the_isin_its_own_portfolio_states(
+    local: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#341: a fund without its own ISIN is looked up by the one the portfolio's reports state
+    (#244), so its card shows its drawer's figure. Another portfolio that holds it and whose
+    reports state none learns nothing, on either."""
+    isin = "IE00AAAAAAA1"
+    entry = FundEntry(number="7001", kind="foreign_etf", isin=isin,
+                      classification="Foreign Shares-FX Geographical Stocks-Global")  # fmt: skip
+    monkeypatch.setattr(
+        fund_catalog, "foreign_etf_by_isin", lambda asked: entry if asked == isin else None
+    )
+    mine, theirs = add_portfolio(local, "Mine"), add_portfolio(local, "Theirs")
+    sid = hold(local, mine)
+    assert hold(local, theirs) == sid
+    with db(local).sessions() as s:
+        report = s.query(Import).join(Account).filter(Account.portfolio_id == mine).one()
+        s.add(ImportSecurity(import_id=report.id, security_id=sid, key=isin, isin=isin,
+                             price_unit=PriceUnit.AGOROT))  # fmt: skip
+        s.commit()
+        assert s.get_one(Security, sid).isin is None
+    assert answer(local, mine, sid, "mutual_fund").status_code == 204
+
+    def stocks(pid: int) -> Any:
+        (q,) = local.get(URL, headers=head(pid)).json()
+        drawer = local.get(f"/api/securities/{sid}/fund", headers=head(pid)).json()
+        assert q["holdings"]["stocks"] == drawer["equity"]
+        return q["holdings"]["stocks"]
+
+    assert stocks(mine)["basis"] == "classification"
+    assert stocks(theirs) is None
