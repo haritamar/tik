@@ -309,6 +309,7 @@ def test_the_cli_lists_adds_and_values_one(
         (("add",), "give a name"),
         (("value", "99", *bought), "no property 99"),
         (("value", str(2**70), *bought), "no property"),
+        (("add", "B", *bought, *where, "--city", "x" * 201, "--index", "none"), "city"),
         (("add", " ", *bought, *where), "can't be empty"),
         (("value", home, "--date", "x", "--amount", "1"), "x"),
         (("value", home, "--date", "", "--amount", "1"), "give a date"),

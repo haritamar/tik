@@ -390,6 +390,7 @@ def cmd_property(args: argparse.Namespace) -> int:
     from tik.access import find_portfolio, local_user
     from tik.analytics.property_value import load_home
     from tik.analytics.report import KIND_SAID, property_line
+    from tik.db.base import ValueTooLong
     from tik.db.enums import Occupancy, PropertyValueKind
     from tik.db.models import Account, Property, Transaction
     from tik.importers.base import ParseError, dmy_date, number
@@ -485,7 +486,7 @@ def cmd_property(args: argparse.Namespace) -> int:
                         return 1
                     details = found
                     set_value(session, details, value, today)
-            except PropertyError as e:
+            except (PropertyError, ValueTooLong) as e:
                 print(e)
                 return 1
             session.commit()
