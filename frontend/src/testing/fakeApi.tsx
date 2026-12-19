@@ -21,7 +21,8 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-/** Answers each path from `routes` (a body, or a function of the URL); 404 otherwise. */
+/** Answers each path from `routes` (a body, or a function of the URL); 404 otherwise.
+ * A function may return a promise of a response: one that never settles keeps the path loading. */
 export function fakeApi(routes: Record<string, Route>) {
   requests.length = 0;
   vi.stubGlobal(
@@ -34,6 +35,7 @@ export function fakeApi(routes: Record<string, Route>) {
         return Promise.resolve(json({ code: "not_found", message: "x", details: {} }, 404));
       const body = typeof route === "function" ? (route as (u: URL) => unknown)(url) : route;
       if (body instanceof Response) return Promise.resolve(body);
+      if (body instanceof Promise) return body as Promise<Response>;
       return Promise.resolve(json(body));
     }),
   );
