@@ -13,7 +13,7 @@ import {
   renderWithProviders,
   requests,
 } from "../../testing/fakeApi";
-import { costBars, CostsPage, yearName } from "./CostsPage";
+import { costBars, CostsPage, typesIn, yearName } from "./CostsPage";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -494,6 +494,26 @@ describe("Costs", () => {
     expect(page).toHaveTextContent(/Pension B/);
     expect(page).not.toHaveTextContent("English");
     expect(screen.getByRole("link", { name: "לדף הנתונים" })).toHaveAttribute("href", "#/data");
+  });
+
+  it("shows a property's costs by what they were, only where there are some", async () => {
+    const over = {
+      property_costs: "1350",
+      property_costs_by_item: [
+        { item: "repair" as const, amount: "450" },
+        { item: "insurance" as const, amount: "900" },
+      ],
+    };
+    const last = (r: (typeof COSTS.rows)[number]) =>
+      r.year === 2026 && r.account_id !== 1 ? { ...r, ...over } : r;
+    const costs = { ...COSTS, rows: COSTS.rows.map(last), totals: COSTS.totals.map(last) };
+    fakeApi(portfolioRoutes({ "/api/analytics/costs": costs }));
+    renderWithProviders(<CostsPage />);
+    expect((await screen.findAllByText(/תיקון .*450.* · ביטוח הנכס .*900/)).length).toBe(2);
+    expect(screen.getByRole("columnheader", { name: "עלויות נכסים" })).toBeInTheDocument();
+    const t = createI18n("en").t;
+    expect(costBars(costs, "ils", t, "en")[1]?.values).toMatchObject({ property_costs: 1350 });
+    expect(typesIn(COSTS)).not.toContain("property_costs");
   });
 
   it("shapes the bars", () => {

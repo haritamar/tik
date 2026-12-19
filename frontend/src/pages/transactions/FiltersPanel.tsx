@@ -10,9 +10,11 @@ import {
   badRange,
   type ChipKind,
   type Filters,
+  kindLabel,
   NO_FILTERS,
   PRESETS,
-  type TransactionType,
+  PROPERTY_ITEMS,
+  type RowKind,
   TYPES,
   withoutFilter,
 } from "./filters";
@@ -35,7 +37,7 @@ export function useChipLabel(
       case "account":
         return accounts.get(filters.accountId ?? -1)?.display_name ?? "";
       case "type":
-        return t(`data.types.${filters.type ?? "UNKNOWN"}`);
+        return t(kindLabel(filters.type ?? "UNKNOWN"));
       case "security":
         return securities.get(filters.securityId ?? -1)?.name ?? "";
       case "preset":
@@ -69,6 +71,9 @@ export function FiltersPanel({
   const set = (patch: Partial<Filters>) => {
     onChange({ ...filters, ...patch });
   };
+  const propertyRows = [...accounts.values()].some(
+    (a) => a.account_kind === "property" && a.has_transactions,
+  );
   const idOf = (value: string) => (value === ALL ? null : Number(value));
 
   return (
@@ -105,9 +110,9 @@ export function FiltersPanel({
           }}
           data={[
             { value: ALL, label: t("transactions.allAccounts") },
-            // A property has no rows here (#28 gives it some).
+            // A property is offered once a file gave it rows.
             ...[...accounts.values()]
-              .filter((a) => a.account_kind !== "property")
+              .filter((a) => a.account_kind !== "property" || a.has_transactions)
               .map((a) => ({ value: String(a.id), label: a.display_name })),
           ]}
           style={field}
@@ -117,11 +122,19 @@ export function FiltersPanel({
           value={filters.type ?? ALL}
           onChange={(e) => {
             const value = e.currentTarget.value;
-            set({ type: value === ALL ? null : (value as TransactionType) });
+            set({ type: value === ALL ? null : (value as RowKind) });
           }}
           data={[
             { value: ALL, label: t("transactions.allTypes") },
-            ...TYPES.map((type) => ({ value: type, label: t(`data.types.${type}`) })),
+            ...TYPES.map((type) => ({ value: type, label: t(kindLabel(type)) })),
+            ...(propertyRows
+              ? [
+                  {
+                    group: t("data.propertyItems.group"),
+                    items: PROPERTY_ITEMS.map((i) => ({ value: i, label: t(kindLabel(i)) })),
+                  },
+                ]
+              : []),
           ]}
           style={field}
         />

@@ -125,6 +125,7 @@ export const ACCOUNTS: S["AccountOut"][] = [
     cadence_is_default: true,
     fetchable: false,
     auto_save_fetches: null,
+    has_transactions: true,
   },
   {
     id: 2,
@@ -141,6 +142,7 @@ export const ACCOUNTS: S["AccountOut"][] = [
     cadence_is_default: true,
     fetchable: false,
     auto_save_fetches: null,
+    has_transactions: true,
   },
 ];
 
@@ -160,6 +162,7 @@ export const HOME_ABROAD: S["AccountOut"] = {
   cadence_is_default: true,
   fetchable: false,
   auto_save_fetches: null,
+  has_transactions: false,
 };
 export const NO_RATE: S["NoteOut"] = {
   code: "no_rate_at_all",
@@ -501,6 +504,8 @@ function yearCosts(
     trading: "100",
     account_fees: "200",
     crypto: "0",
+    property_costs: "0",
+    property_costs_by_item: [],
     fund_fees: "10",
     fund_fees_state: "full",
     fund_fees_share: 0.0002,
@@ -554,6 +559,8 @@ function costSum(over: Partial<S["CostSumOut"]>): S["CostSumOut"] {
     trading: "100",
     account_fees: "400",
     crypto: "0",
+    property_costs: "0",
+    property_costs_by_item: [],
     fund_fees: "20",
     fund_fees_state: "full",
     fund_fees_share: 0.0002,
