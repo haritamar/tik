@@ -99,7 +99,7 @@ def test_accounts(client: TestClient) -> None:
         "account_kind": "crypto", "is_ira": False, "cash_model": "inside", "base_currency": "USD",
         "group": "investments", "group_is_default": True, "cadence": "on_fetch",
         "cadence_is_default": True,
-        "fetchable": False, "auto_save_fetches": True,
+        "fetchable": False, "auto_save_fetches": True, "has_transactions": False,
     }  # fmt: skip
     coins_url = f"/api/accounts/{coins['id']}"
     off = client.patch(coins_url, headers=portfolio, json={"auto_save_fetches": False}).json()

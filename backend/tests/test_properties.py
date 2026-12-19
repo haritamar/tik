@@ -25,6 +25,7 @@ from tik.db.enums import (
     Institution,
     Occupancy,
     PortfolioGroup,
+    PropertyItem,
     PropertyValueKind,
     ReportKind,
     TransactionType,
@@ -42,7 +43,7 @@ BEFORE, AFTER = "e7a2c5d90b34", "c6f1d8b3a290"
 
 
 def add_property(session: Session, portfolio_id: int) -> Account:
-    """A rented home with three dated values, no index, a renovation and a rent payout."""
+    """A rented home with three dated values, no index, a renovation and rent."""
     account = Account(
         portfolio_id=portfolio_id,
         institution=Institution.MANUAL,
@@ -81,13 +82,16 @@ def add_property(session: Session, portfolio_id: int) -> Account:
                     imported_at=datetime(2026, 1, 1, tzinfo=UTC))  # fmt: skip
     session.add(source)
     session.flush()
-    for index, (kind_, amount) in enumerate(
-        ((TransactionType.CASH_DEPOSIT, D(50000)), (TransactionType.CASH_WITHDRAWAL, D(-3000)))
+    for index, (kind_, item, amount, direct) in enumerate(
+        (
+            (TransactionType.CASH_DEPOSIT, PropertyItem.IMPROVEMENT, D(50000), False),
+            (TransactionType.DIVIDEND, PropertyItem.RENT, D(3000), True),
+        )
     ):
         session.add(
             Transaction(account_id=account.id, import_id=source.id, fingerprint=f"home{index}",
                         value_date=date(2025, 3, 3), type=kind_, raw_action="x", currency="ILS",
-                        amount_ccy=amount, raw_json={})
+                        amount_ccy=amount, raw_json={}, property_item=item, outside_cash=direct)
         )  # fmt: skip
     session.flush()
     return account
@@ -258,12 +262,16 @@ def test_a_property_counts_in_the_whole_and_in_its_own_group(client: TestClient)
                 years["all_time"]]  # fmt: skip
 
     def pages() -> list[object]:
+        """As they are but for the property's own two rows, listed first in Transactions."""
         found = []
         for path in ("health", "transactions", "health/transfers", "health/missing",
                      "health/open-counts"):  # fmt: skip
             answer = client.get(f"/api/{path}")
             assert answer.status_code == 200, path
-            found.append(answer.json())
+            page = answer.json()
+            if path == "transactions":
+                page = [r for r in page["items"] if r["property_item"] is None]
+            found.append(page)
         return found
 
     before, pages_before = totals({}), pages()
@@ -292,7 +300,7 @@ def test_a_property_counts_in_the_whole_and_in_its_own_group(client: TestClient)
                  f"returns?by=security&account_id={home}"):  # fmt: skip
         assert client.get(f"/api/analytics/{path}").status_code == 200, path
     chosen = client.get(f"/api/transactions?account_id={home}")  # the page's filter lists it
-    assert chosen.status_code == 200 and chosen.json()["total"] == 0
+    assert chosen.status_code == 200 and chosen.json()["total"] == 2
     warm(database(client))  # computes the figures of every group there is an account in
 
 

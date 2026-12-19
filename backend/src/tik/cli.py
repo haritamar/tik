@@ -301,13 +301,14 @@ def cmd_transfers(args: argparse.Namespace) -> int:
 
 
 def cmd_manual_template(args: argparse.Namespace) -> int:
-    from tik.importers.manual import TEMPLATE
+    from tik.importers.manual import PROPERTY_TEMPLATE, TEMPLATE
 
     path = Path(args.file)
     if path.exists():
         print(f"{path} already exists; choose another name")
         return 1
-    path.write_text(TEMPLATE, encoding="utf-8-sig")  # with a BOM, so Excel reads it as UTF-8
+    template = PROPERTY_TEMPLATE if args.property else TEMPLATE
+    path.write_text(template, encoding="utf-8-sig")  # with a BOM, so Excel reads it as UTF-8
     print(f"wrote {path}: fill it in, then `tik import {path} --portfolio NAME`")
     return 0
 
@@ -1652,6 +1653,7 @@ def build_parser() -> argparse.ArgumentParser:
         "manual-template", help="write an example manual history file (CSV) to fill in"
     )
     p_manual.add_argument("file", help="where to write it, e.g. otsar_before_2024.csv")
+    p_manual.add_argument("--property", action="store_true", help="for a property's rent and costs")
     p_manual.set_defaults(func=cmd_manual_template)
 
     p_quiet = sub.add_parser(

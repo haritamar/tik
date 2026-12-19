@@ -39,6 +39,8 @@ export interface BreakdownRow {
   /** Its all-time figures include estimated days, exact from this day. */
   exactFrom?: string | null;
   accountId?: number;
+  /** The property itself, beside the cash its manager holds. */
+  property?: boolean;
   securityId?: number | null;
   accounts?: number;
   children: BreakdownRow[];
@@ -51,19 +53,19 @@ export function dataAsOf(health: AccountHealth | undefined): string | null {
 }
 
 function holdingRows(allocation: AllocationOut | undefined, accountId: number): BreakdownRow[] {
-  // A property is its account's one holding: its row says it all.
-  const holdings = (allocation?.holdings ?? []).filter(
-    (h) => h.account_id === accountId && !h.is_property,
-  );
+  const all = (allocation?.holdings ?? []).filter((h) => h.account_id === accountId);
+  // A property that is its account's one holding: the account's row says it all. Beside the cash
+  // its manager holds, both are listed.
+  const holdings = all.length === 1 && all[0]?.is_property ? [] : all;
   // Largest first; values are compared by their weight (a float), never as money.
   return [...holdings]
     .sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0))
     .map((h) => ({
-      key: `holding-${String(accountId)}-${String(h.security_id ?? `cash-${h.currency}`)}`,
+      key: `holding-${String(accountId)}-${h.is_property ? "property" : String(h.security_id ?? `cash-${h.currency}`)}`,
       level: 2,
       kind: "holding",
       name: null,
-      ...(h.security_id === null ? { cash: h.currency } : {}),
+      ...(h.is_property ? { property: true } : h.security_id === null ? { cash: h.currency } : {}),
       securityId: h.security_id,
       accountId,
       value: h.value,
@@ -185,7 +187,8 @@ export function heldAccounts(summary: SummaryOut): SummaryLine[] {
   );
 }
 
-/** Negative cash in an account: its margin loan (net worth counts it). */
+/** Negative cash in an account: its margin loan, or what a property's manager is owed (net worth
+ * counts both). */
 export function marginLoans(allocation: AllocationOut | undefined) {
   return (allocation?.holdings ?? []).filter(
     (h) => h.security_id === null && h.value.startsWith("-"),

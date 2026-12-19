@@ -63,7 +63,7 @@ export function sortedHoldings(allocation: AllocationOut): Holding[] {
   return [...allocation.holdings].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0));
 }
 
-/** Negative cash: an account's loan. */
+/** Negative cash: an account's loan, or what a property's manager is owed. */
 export function isLoan(h: Holding): boolean {
   return h.security_id === null && h.value.startsWith("-");
 }
@@ -118,9 +118,11 @@ export function slicesOf(
 function ExposureCard({
   allocation,
   names,
+  accounts,
 }: {
   allocation: AllocationOut;
   names: ReadonlyMap<number, string>;
+  accounts: ReadonlyMap<number, AccountOut>;
 }) {
   const { t } = useTranslation();
   const { language } = useLanguage();
@@ -143,7 +145,14 @@ function ExposureCard({
       {loans.map((loan) =>
         row(
           names.has(loan.account_id)
-            ? t("allocation.marginAt", { account: names.get(loan.account_id) })
+            ? t(
+                accounts.get(loan.account_id)?.account_kind === "property"
+                  ? "allocation.managerOwedAt"
+                  : "allocation.marginAt",
+                {
+                  account: names.get(loan.account_id),
+                },
+              )
             : t("allocation.marginLoan"),
           money(loan.value),
         ),
@@ -270,7 +279,13 @@ function HoldingsTable({
   const rows = sortedHoldings(allocation);
   const money = (v: string) => formatMoney(v, allocation.currency, language);
   const share = (h: Holding) =>
-    h.share === null ? t("allocation.loan") : formatPercent(h.share, language);
+    h.share === null
+      ? t(
+          accounts.get(h.account_id)?.account_kind === "property"
+            ? "allocation.managerOwed"
+            : "allocation.loan",
+        )
+      : formatPercent(h.share, language);
   const units = (h: Holding) => (h.quantity === null ? "—" : formatUnits(h.quantity, language));
   const price = (h: Holding) =>
     h.price === null ? "—" : formatPrice(h.price, h.currency, language);
@@ -890,7 +905,7 @@ function AllocationContent() {
           iras={iras}
         />
         <Stack gap={20} style={{ flex: "1 1 300px" }}>
-          <ExposureCard allocation={data} names={names} />
+          <ExposureCard allocation={data} names={names} accounts={byId} />
           <StocksCard allocation={data} names={names} iras={iras} />
           <ConcentrationCard
             allocation={data}

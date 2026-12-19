@@ -11,7 +11,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
@@ -27,6 +27,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from tik.access import lock_portfolio
+from tik.analytics.property_value import cash_moved, load_home
 from tik.config import Settings
 from tik.db.backup import backup_database
 from tik.db.enums import (
@@ -56,6 +57,7 @@ from tik.db.models import (
     StagedTransaction,
     Transaction,
 )
+from tik.file_codes import FileCode
 from tik.importers.base import (
     ParsedTransaction,
     ParseError,
@@ -63,6 +65,7 @@ from tik.importers.base import (
     ReportFile,
     SecurityRef,
     Statement,
+    UnreadReportError,
 )
 from tik.importers.detect import UnrecognizedFormatError, parse_file
 from tik.importers.kraken import LOCAL_TZ
@@ -86,7 +89,7 @@ from tik.reconcile.quiet import MAX_DAYS
 from tik.reconcile.track_estimate import TRACK_ACTIONS, derive_track_estimates
 from tik.reconcile.transfers import DERIVED_ARRIVAL, clear_outcome, remove_derived
 from tik.reconcile.unreported import UNREPORTED_ACTIONS, _live_reports, derive_unreported
-from tik.text import normalize_text
+from tik.text import normalize_text, plain_name
 
 USER_PRIORITY = 10  # a user's mapping wins over seed rows (priority 0)
 GAP_PRIORITY = -1  # one that only fills in what no seed row knows (`_answer_scopes`)
@@ -789,6 +792,8 @@ class ImportService(Matching):
                     Account.external_account_no == result.external_account_no,
                 )
             )
+        if result.institution is Institution.MANUAL:
+            imp.account_id = self._property_named(result.account_name or "")
         if replaces is not None and imp.account_id is None:
             # The account the replaced copy was given (or made for it) goes on with this one.
             imp.account_id = replaces.account_id
@@ -806,6 +811,89 @@ class ImportService(Matching):
         self._restage(imp, result)
         self._suggest_period(imp)
         return imp
+
+    def _property_named(self, name: str) -> int | None:
+        """The one property of that name, for a file that names it; None when none or several
+        have it: the user picks. A portfolio with no property has nothing to pick from."""
+        homes = self.session.scalars(
+            select(Account).where(
+                Account.portfolio_id == self.portfolio_id,
+                Account.account_kind == AccountKind.PROPERTY,
+            )
+        ).all()
+        if not homes:
+            raise UnreadReportError(
+                FileCode.PROPERTY_NOT_ADDED,
+                "this file is of a property, and the portfolio has none yet: add the property "
+                "first",
+            )
+        wanted = plain_name(name).casefold()
+        named = [a.id for a in homes if plain_name(a.display_name).casefold() == wanted]
+        return named[0] if len(named) == 1 else None
+
+    def _property_conflicts(self, account: Account, result: ParseResult) -> list[Note]:
+        """Why a property can't take these rows: its amounts are all in its own currency, and
+        nothing counts before the day it is known from."""
+        out = []
+
+        def listed(rows: list[ParsedTransaction]) -> str:
+            return ", ".join(str(r.file_row_index) for r in rows)
+
+        if other := [r for r in result.transactions if r.currency != account.base_currency]:
+            out.append(
+                Note(
+                    "property_currency",
+                    f"the property's amounts are all in {account.base_currency}: convert the "
+                    f"row(s) {listed(other)}",
+                    currency=account.base_currency,
+                    rows=listed(other),
+                )
+            )
+        home = load_home(self.session, account)
+        if home is None:
+            return out
+        if early := [r for r in result.transactions if r.value_date < home.start]:
+            out.append(
+                Note(
+                    "property_rows_early",
+                    f"the property is known from {home.start:%d/%m/%Y}, and row(s) "
+                    f"{listed(early)} are before it: remove them, or correct the day "
+                    "the property is known from",
+                    start=home.start,
+                    rows=listed(early),
+                )
+            )
+        return out
+
+    def _manager_owed(
+        self, account: Account, result: ParseResult, d: Diff[Transaction, ParsedTransaction]
+    ) -> Note | None:
+        """That more was paid out of a manager's cash than went in: a row is missing, or the manager
+        advanced the money."""
+        gone = {k.item.id for k in d.removed} | {
+            old.item.id for old, _ in (*d.changed, *d.refreshed, *d.unchanged)
+        }
+        kept = self.session.scalars(
+            select(Transaction).where(Transaction.account_id == account.id)
+        ).all()
+        days: dict[date, Decimal] = defaultdict(Decimal)
+        rows: list[Transaction | ParsedTransaction] = [t for t in kept if t.id not in gone]
+        for t in (*rows, *result.transactions):
+            days[t.value_date] += cash_moved(t)
+        held = Decimal(0)
+        for day in sorted(days):
+            held += days[day]
+            if held < 0:
+                return Note(
+                    "property_cash_negative",
+                    f"on {day:%d/%m/%Y} more has left the manager's cash than came in: "
+                    f"{-held:,.2f} {account.base_currency}. Check that no rent or deposit is "
+                    "missing; if the manager advanced it, all is well",
+                    day=day,
+                    amount=-held,
+                    currency=account.base_currency,
+                )
+        return None
 
     def _suggest_period(self, imp: Import) -> None:
         """Suggest the period of a staged file that states none, until the user sets it: again
@@ -853,6 +941,8 @@ class ImportService(Matching):
         when it has one; otherwise an optional number the user typed (for display)."""
         imp = self._import(imp_id)
         assert imp.institution is not None
+        if imp.institution is Institution.MANUAL:
+            raise ImportError_("a property is added with its details, not from a file")
         kind, cash_model, currency = ACCOUNT_DEFAULTS[imp.institution]
         kind = account_kind or kind
         if kind is None:
@@ -1162,6 +1252,8 @@ class ImportService(Matching):
                     preview.period,
                     result.account_name,
                 )
+            elif result.institution is Institution.MANUAL:
+                pass  # named, never recognised: two flats can have the same rent on the same days
             elif result.report_kind is ReportKind.TRANSACTIONS:
                 preview.matches = account_match.match_transactions(
                     self.session,
@@ -1209,6 +1301,8 @@ class ImportService(Matching):
                             rows=", ".join(map(str, cash_rows)),
                         )
                     )
+                if account is not None and account.account_kind is AccountKind.PROPERTY:
+                    preview.conflicts += self._property_conflicts(account, result)
                 if imp.parser_version == CORRECTION_VERSION:
                     blocked = len(preview.conflicts)
                     for report in _live_reports(self.session, imp.account_id):
@@ -1298,6 +1392,12 @@ class ImportService(Matching):
             )
             preview.diff = self._diff(imp.account_id, result, *window)
             d = preview.diff
+            if (
+                account is not None
+                and account.account_kind is AccountKind.PROPERTY
+                and (owed := self._manager_owed(account, result, d)) is not None
+            ):
+                preview.warnings.append(owed)
             # A typed row on the day of one of the report's own rows pairs with it (changed,
             # refreshed or unchanged) and is overwritten in place: replaced all the same.
             taken = [*d.removed, *(o for o, _ in (*d.changed, *d.refreshed, *d.unchanged))]
@@ -2377,6 +2477,8 @@ def _stored_identity(
         amount_ccy=t.amount_ccy,
         external_id=t.external_id,
         currency=t.currency,
+        property_item=t.property_item,
+        outside_cash=t.outside_cash,
     )
 
 
@@ -2404,5 +2506,7 @@ def _transaction_fields(row: ParsedTransaction, fingerprint: str) -> dict[str, A
         "custody_fee": row.custody_fee,
         "tax_il": row.tax_il,
         "tax_foreign": row.tax_foreign,
+        "property_item": row.property_item,
+        "outside_cash": row.outside_cash,
         "raw_json": row.raw,
     }

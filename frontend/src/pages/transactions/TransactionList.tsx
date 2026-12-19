@@ -7,7 +7,7 @@ import { formatDate, formatMoney, formatNumber } from "../../lib/format";
 import { Icon } from "../../shell/icons";
 import { token } from "../../theme/theme";
 import type { Account, Security } from "../dataPage/dataApi";
-import { decimalsOf, isZero, type Order } from "./filters";
+import { decimalsOf, isZero, kindLabel, type Order } from "./filters";
 import { badges, langOf, why } from "./rowView";
 import type { Transaction } from "./txApi";
 
@@ -28,7 +28,7 @@ function useCells(row: Transaction, ctx: ListContext) {
   const outside = account?.cash_model === "outside";
   const money = (value: string, currency: string) =>
     formatMoney(value, currency, language, { amount: "single" });
-  const type = t(`data.types.${row.type}`);
+  const type = t(kindLabel(row.property_item ?? row.type));
   const date = formatDate(row.value_date);
   const isOpen = ctx.open.has(row.id);
   return {

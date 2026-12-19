@@ -33,7 +33,7 @@ import { PageTitle, PortfolioGate } from "../Page";
 import { ProblemList, Problems } from "../Problems";
 
 /** The cost types, in the order of the stack: what was paid, then the estimated fund fees. */
-export const COST_TYPES = ["account_fees", "trading", "crypto", "fund_fees"] as const;
+const COST_TYPES = ["account_fees", "trading", "crypto", "property_costs", "fund_fees"] as const;
 export type CostType = (typeof COST_TYPES)[number];
 type Unit = "ils" | "pct";
 type YearRow = CostsOut["rows"][number];
@@ -46,8 +46,15 @@ const TYPE_COLOR: Record<CostType, string> = {
   account_fees: token("series-1"),
   trading: token("series-2"),
   crypto: token("series-4"),
+  property_costs: token("series-3"),
   fund_fees: token("series-5"),
 };
+
+/** The types shown: the properties' costs only where a property had some. */
+export function typesIn(costs: CostsOut): CostType[] {
+  const some = costs.totals.some((r) => r.property_costs_by_item.length > 0);
+  return COST_TYPES.filter((k) => k !== "property_costs" || some);
+}
 
 /** "2025"; "2026 to 15/11" for a year that stops early; "2024 from 10/06" for one that
  * starts late. */
@@ -366,11 +373,12 @@ function WithoutNote({
 export function costBars(costs: CostsOut, unit: Unit, t: T, language: "he" | "en"): BarGroup[] {
   const money = (v: string) => formatMoney(v, costs.currency, language);
   const pct = (v: number) => formatPercent(v, language, { decimals: 2 });
+  const types = typesIn(costs);
   return [...costs.totals]
     .sort((a, b) => a.year - b.year)
     .map((row) => {
       const display = Object.fromEntries(
-        COST_TYPES.map((k) => {
+        types.map((k) => {
           const amount = typeAmount(row, k);
           if (amount === null) return [k, t("costs.fundFeesUnknown")];
           return [
@@ -385,7 +393,7 @@ export function costBars(costs: CostsOut, unit: Unit, t: T, language: "he" | "en
             key: String(row.year),
             year: row.year,
             label: yearName(row, t),
-            values: Object.fromEntries(COST_TYPES.map((k) => [k, plotValue(typeAmount(row, k))])),
+            values: Object.fromEntries(types.map((k) => [k, plotValue(typeAmount(row, k))])),
             display,
             total: least(money(row.total), row.total_is_minimum, t),
           }
@@ -411,7 +419,7 @@ function CostChart({
   const { t } = useTranslation();
   const { language } = useLanguage();
   const phone = useMediaQuery(PHONE_QUERY, false, { getInitialValueInEffect: false });
-  const types = COST_TYPES.map((k) => ({
+  const types = typesIn(costs).map((k) => ({
     key: k,
     label: t(`costs.types.${k}`),
     color: TYPE_COLOR[k],
@@ -477,6 +485,12 @@ function CostTable({
       ? "—"
       : least(money(v), k === "fund_fees" && r.fund_fees_state === "minimum", t);
   };
+  const types = typesIn(costs);
+  // What a property's costs were: "Insurance ₪900 · Repair ₪450".
+  const itemsOf = (r: YearRow) =>
+    r.property_costs_by_item
+      .map((c) => `${t(`data.propertyItems.${c.item}`)} ${money(c.amount)}`)
+      .join(" · ");
   const headlineOf = (r: YearRow) => headline(r, unit, { money, pct: (v) => pct(v) }, t);
   const partial = total !== undefined && !total.end.endsWith("-12-31");
   const nameOf = (r: YearRow) =>
@@ -530,8 +544,13 @@ function CostTable({
                 </b>
               </Group>
               <Text fz={12} c={token("muted")}>
-                {COST_TYPES.map((k) => `${t(`costs.types.${k}`)} ${amount(r, k)}`).join(" · ")}
+                {types.map((k) => `${t(`costs.types.${k}`)} ${amount(r, k)}`).join(" · ")}
               </Text>
+              {r.property_costs_by_item.length > 0 && (
+                <Text fz={12} c={token("muted")}>
+                  {t("costs.propertyItems", { items: itemsOf(r) })}
+                </Text>
+              )}
             </li>
           ))}
         </ul>
@@ -543,7 +562,7 @@ function CostTable({
                 <th scope="col" style={{ ...header, padding: "8px 20px" }}>
                   {t("costs.colAccount")}
                 </th>
-                {COST_TYPES.map((k) => (
+                {types.map((k) => (
                   <th key={k} scope="col" style={header}>
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                       <span
@@ -587,7 +606,7 @@ function CostTable({
                       </span>
                     </div>
                   </th>
-                  {COST_TYPES.map((k) => (
+                  {types.map((k) => (
                     <td
                       key={k}
                       style={{ padding: "10px 12px" }}
@@ -598,6 +617,11 @@ function CostTable({
                       }
                     >
                       <Isolated>{amount(r, k)}</Isolated>
+                      {k === "property_costs" && r.property_costs_by_item.length > 0 && (
+                        <div style={{ fontSize: 12, fontWeight: 400, color: token("muted") }}>
+                          {itemsOf(r)}
+                        </div>
+                      )}
                     </td>
                   ))}
                   <td style={{ padding: "10px 12px", fontWeight: 600 }}>

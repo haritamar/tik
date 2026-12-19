@@ -17,6 +17,7 @@ from tik.api.schemas import FundFigureOut, Id, In, ManagerOut, Money, NoteOut, N
 from tik.db.enums import (
     AssetClass,
     PortfolioGroup,
+    PropertyItem,
     PropertyValueKind,
     Region,
     ReportCadence,
@@ -353,6 +354,19 @@ _FUND_FEES_STATE = (
 )
 
 
+class PropertyCostOut(BaseModel):
+    """What a property's running costs of one kind came to."""
+
+    item: PropertyItem
+    amount: Money
+
+
+_PROPERTY_COSTS = (
+    "the running costs of the properties: management, repairs, insurance, property tax, "
+    "accounting and others; never money put into a property"
+)
+
+
 class YearCostsOut(BaseModel):
     account_id: int | None = Field(description="None in `totals`: the whole scope")
     year: int
@@ -361,13 +375,19 @@ class YearCostsOut(BaseModel):
     trading: Money
     account_fees: Money
     crypto: Money
+    property_costs: Money = Field(description=_PROPERTY_COSTS)
+    property_costs_by_item: list[PropertyCostOut] = Field(
+        description="`property_costs` by kind, those there are"
+    )
     fund_fees: Money | None = Field(description=_FUND_FEES)
     fund_fees_state: FundFeeStateOut = Field(description=_FUND_FEES_STATE)
     fund_fees_share: float | None = Field(
         description="`fund_fees` of the average value (as `share`); None when unknown, without "
         "an average value or with an account left out"
     )
-    total: Money = Field(description="trading + account fees + crypto + fund fees, exactly")
+    total: Money = Field(
+        description="trading + account fees + crypto + property costs + fund fees, exactly"
+    )
     total_is_minimum: bool = Field(
         description="`total` (and `pace`) is at least this, from one of two causes: the fund fees "
         "are `minimum` or `unknown` (the share then stays a minimum too), or an account is left "
@@ -401,13 +421,19 @@ class CostSumOut(BaseModel):
     trading: Money
     account_fees: Money
     crypto: Money
+    property_costs: Money = Field(description=_PROPERTY_COSTS)
+    property_costs_by_item: list[PropertyCostOut] = Field(
+        description="`property_costs` by kind, those there are"
+    )
     fund_fees: Money | None = Field(description=_FUND_FEES)
     fund_fees_state: FundFeeStateOut = Field(description=_FUND_FEES_STATE)
     fund_fees_share: float | None = Field(
         description="`fund_fees` of the average value (as `share`); None when unknown, without "
         "an average value or with an account left out"
     )
-    total: Money = Field(description="trading + account fees + crypto + fund fees, exactly")
+    total: Money = Field(
+        description="trading + account fees + crypto + property costs + fund fees, exactly"
+    )
     total_is_minimum: bool = Field(
         description="`total` (and `pace`) is at least this, from one of two causes: the fund fees "
         "are `minimum` or `unknown` (the share then stays a minimum too), or an account is left "

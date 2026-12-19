@@ -107,7 +107,7 @@ function AccountStep({ imp, accounts }: { imp: Import; accounts: Map<number, Acc
     return (
       <Stack gap={8}>
         <NativeSelect
-          label={t("data.import.whichAccount")}
+          label={t(q.may_create ? "data.import.whichAccount" : "data.import.whichProperty")}
           value={chosen}
           onChange={(e) => {
             setChosen(e.currentTarget.value);
@@ -118,7 +118,7 @@ function AccountStep({ imp, accounts }: { imp: Import; accounts: Map<number, Acc
               value: String(c.account_id),
               label: label(c.account_id, c.label),
             })),
-            { value: "new", label: t("data.import.newAccount") },
+            ...(q.may_create ? [{ value: "new", label: t("data.import.newAccount") }] : []),
           ]}
           size="md"
         />

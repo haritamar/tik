@@ -98,6 +98,7 @@ from tik.api.analytics_schemas import (
     OutdatedOut,
     PeriodOut,
     PointOut,
+    PropertyCostOut,
     PropertyEstimateOut,
     ReturnOut,
     ReturnsOut,
@@ -113,7 +114,7 @@ from tik.api.deps import PortfolioDep, SessionDep
 from tik.api.errors import ApiError, not_found
 from tik.api.figures_cache import cached
 from tik.api.schemas import Id, ManagerOut
-from tik.db.enums import PortfolioGroup
+from tik.db.enums import PortfolioGroup, PropertyItem
 from tik.db.models import Account, Portfolio, Security, portfolio_accounts
 from tik.notes import Note, note_of
 from tik.reconcile.track_estimate import TrackEstimate
@@ -818,10 +819,13 @@ def _compute_costs(
 
 def _fund_fee_fields(c: Costs, average: Decimal | None) -> dict[str, Any]:
     """The fields every costs figure shares: the fund fees, their state, the total and what
-    could not be counted. `total` is the three paid kinds plus `fund_fees`, exactly."""
+    could not be counted. `total` is the four paid kinds plus `fund_fees`, exactly."""
     unknown = c.fund_fees_state is FundFeeState.UNKNOWN
     return {
         "trading": c.trading, "account_fees": c.account_fees, "crypto": c.crypto,
+        "property_costs": c.property_costs,
+        "property_costs_by_item": [PropertyCostOut(item=item, amount=c.property_items[item])
+                                   for item in PropertyItem if item in c.property_items],
         "fund_fees": None if unknown else c.fund_fees,
         "fund_fees_state": c.fund_fees_state.value, "total": c.total,
         "fund_fees_share": None if unknown else _share(c.fund_fees, average, bool(c.left_out)),

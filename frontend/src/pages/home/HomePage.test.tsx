@@ -36,6 +36,15 @@ afterEach(() => {
 });
 
 describe("Home", () => {
+  it("calls a property's negative cash what its manager is owed, not a loan", async () => {
+    const homes = ACCOUNTS.map((a) => (a.id === 1 ? { ...a, account_kind: "property" } : a));
+    fakeApi(portfolioRoutes({ "/api/accounts": homes }));
+    renderWithProviders(<HomePage />);
+    const owed = await screen.findByRole("link", { name: /חוב של 5,000\s₪ למנהל של Broker A/ });
+    expect(owed).toBeInTheDocument();
+    expect(screen.queryByText(/הלוואת מרג׳ין/)).not.toBeInTheDocument();
+  });
+
   it("shows net worth, this year's change, the margin loan and returns", async () => {
     fakeApi(portfolioRoutes());
     renderWithProviders(<HomePage />);

@@ -57,6 +57,7 @@ def _content(identity: RowIdentity) -> tuple[object, ...]:
         identity.quantity,
         identity.amount_ccy,
         identity.currency,
+        identity.outside_cash,
     )
 
 

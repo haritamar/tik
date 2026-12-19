@@ -34,6 +34,7 @@ from tik.ingest.assign import (
     decide,
     default_name,
     drop_created_account,
+    may_create,
     needs_kind,
 )
 from tik.ingest.fetch import auto_saves, save_if_ready
@@ -297,8 +298,10 @@ def _assign_account(
     for i, a in enumerate(accounts, 1):
         score = f", {plan.scores[a.id]:.0%} of the overlapping rows" if a.id in plan.scores else ""
         out(f"  [{i}] {account_label(session, a)}{score}")
-    answer = ask("Its number in the list above, or 'n' for a new account: ").strip().lower()
-    if answer == "n":
+    new = may_create(preview.institution)
+    or_new = ", or 'n' for a new account" if new else ""
+    answer = ask(f"Its number in the list above{or_new}: ").strip().lower()
+    if answer == "n" and new:
         _new_account(service, imp_id, preview, options, ask, out)
     elif answer.isdigit() and 1 <= int(answer) <= len(accounts):
         service.update(imp_id, account_id=accounts[int(answer) - 1].id)

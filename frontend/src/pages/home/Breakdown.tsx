@@ -117,6 +117,7 @@ export function Breakdown({
   const nameOf = (row: BreakdownRow): string => {
     if (row.kind === "total") return t("home.total");
     if (row.kind === "group" && row.group) return t(`analytics.groups.${row.group}`);
+    if (row.property) return t("analytics.kinds.property");
     if (row.cash) return t("analytics.cash", { currency: row.cash });
     if (row.kind === "holding")
       return securityNames.get(row.securityId ?? -1) ?? String(row.securityId);

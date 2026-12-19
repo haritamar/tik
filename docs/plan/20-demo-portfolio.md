@@ -1,6 +1,6 @@
 ## Demo portfolio
 
-A portfolio of invented data that can be shown to anyone, with meaningful numbers on every page (#46). `tik demo build` makes it (`backend/src/tik/demo/`): it writes an invented saver's broker reports, about five years of them ending today, and imports them through the real import pipeline, as a user would. The two homes, which no report has, are added with the app's own code. Nothing is written to the database as rows directly, so the demo also shows what tik really does with such files.
+A portfolio of invented data that can be shown to anyone, with meaningful numbers on every page (#46). `tik demo build` makes it (`backend/src/tik/demo/`): it writes an invented saver's broker reports, about five years of them ending today, and imports them through the real import pipeline, as a user would. The two homes, which no report has, are added with the app's own code, and their rent and costs come in manual files. Nothing is written to the database as rows directly, so the demo also shows what tik really does with such files.
 
 ### What it holds
 
@@ -15,7 +15,7 @@ A portfolio of invented data that can be shown to anyone, with meaningful number
 | Phoenix and Clal pension funds | A yearly report per year that has one, the newest quarterly one (Phoenix) | An old fund that moved into the new one and was answered as closed |
 | Phoenix and Clal policies | A yearly report per year that has one | A policy that still gets deposits, and one that doesn't |
 | Maya | One price file | The price history of an invented mutual fund |
-| Two homes | None: added as a user adds one (`tik/properties.py`) | One its owner lives in, bought in a month and appraised since; one rented out, known from a value. Their values follow the public index once the refresh has it, and stay flat before |
+| Two homes | Added as a user adds one (`tik/properties.py`); a manual file each for rent and costs (`demo/homes.py`) | One its owner lives in, bought in a month and appraised since; one rented out through a manager, known from a value. Their values follow the public index once the refresh has it, and stay flat before |
 
 - **The answers a user would give** are given: the transfer from the bank to Excellence, the money that moved between the pension funds, Excellence's quiet days, and the old pension fund being closed. Two things are left open so that Data and Data Health have something to show: units that left the bank and arrived nowhere, and Spark's missing statements.
 - **Three tags**, made with the app's own code and overlapping, so Returns has its table by tag.

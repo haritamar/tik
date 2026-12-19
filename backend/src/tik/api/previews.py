@@ -39,7 +39,7 @@ from tik.importers.base import ParseError, ReportFile, UnreadReportError
 from tik.importers.detect import SpreadsheetTooLargeError, UnrecognizedFormatError
 from tik.importers.kraken import LOCAL_TZ
 from tik.importers.workbook import WorkbookError
-from tik.ingest.assign import Decision, decide, default_name, needs_kind
+from tik.ingest.assign import Decision, decide, default_name, may_create, needs_kind
 from tik.ingest.fingerprint import RowIdentity
 from tik.ingest.raw_store import UNREADABLE_DAYS, sha256_hex, unreadable_store
 from tik.ingest.runs import not_ready
@@ -118,7 +118,7 @@ def _row(identity: RowIdentity) -> RowOut:
     return RowOut(value_date=identity.value_date, type=identity.type,
                   raw_action=identity.raw_action, security_key=identity.security_key or None,
                   quantity=identity.quantity, amount_ccy=identity.amount_ccy,
-                  currency=identity.currency)  # fmt: skip
+                  currency=identity.currency, property_item=identity.property_item)  # fmt: skip
 
 
 def question(service: ImportService, imp: Import, preview: Preview) -> AccountQuestionOut | None:
@@ -141,6 +141,7 @@ def question(service: ImportService, imp: Import, preview: Preview) -> AccountQu
         suggested_account_id=plan.match.account_id if plan.match else None,
         candidates=candidates,
         needs_kind=needs_kind(preview.institution),
+        may_create=may_create(preview.institution),
         default_name=default_name(preview.institution, None, preview.account_name),
     )
 
@@ -392,6 +393,8 @@ def create_account(
     service: ImportService, imp: Import, name: str | None, kind: Any, number: str | None
 ) -> None:
     assert imp.institution is not None
+    if not may_create(imp.institution):
+        raise ApiError(409, "property_not_added", "add the property first: a file can't make one")
     if needs_kind(imp.institution) and kind is None:
         raise ApiError(422, "account_kind_required", "choose the account kind")
     service.create_account(
