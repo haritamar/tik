@@ -601,6 +601,31 @@ def test_a_typed_adjustment_in_a_fund_with_money_is_booked_once(
     assert [m.code for m in health.messages] == ["unreported_period_estimated", "adjustment_typed"]
 
 
+@pytest.mark.parametrize("wrong", [["1501"], ["1000", "500"]])
+def test_an_adjustment_typed_rounded_or_split_is_fixed_by_one_exact_row(
+    session: Session, settings: Settings, portfolio: Portfolio, wrong: list[str]
+) -> None:
+    """What `adjustment_beside_typed` advises ends with the figures of nothing typed."""
+    a, b, c = phoenix_closing()
+    svc = service(session, settings, portfolio)
+    account = commit_all(
+        svc,
+        [phoenix(2023, ms.PHX_OPENING), phoenix(2025, (a + D(90000), b, c), ms.PHX_ADJUSTMENT)],
+    )
+    untyped = [(t.raw_action, t.value_date, t.amount_ccy) for t in estimated(session)]
+
+    def type_in(amounts: list[str]) -> list[str]:
+        rows = (f"{30 - n}/12/2024,deposit,,,,,ILS,{x},,," for n, x in enumerate(amounts))
+        commit(svc, correction(*rows, institution="phoenix"), account)
+        return [m.code for m in account_health(session, account).messages]
+
+    assert type_in(wrong) == ["unreported_period_gain_estimated", "adjustment_beside_typed"]
+    assert len(restated(session)) == 1
+    assert type_in([str(PHX_ADDED)]) == ["unreported_period_estimated", "adjustment_typed"]
+    assert restated(session) == []
+    assert [(t.raw_action, t.value_date, t.amount_ccy) for t in estimated(session)] == untyped
+
+
 def adjusted_back_to_zero(missing: int = 1) -> list[ReportFile]:
     """A policy that closes at zero, then (2025) prints an opening of 200 and takes it back."""
     printed = ms._policy_parts(100, 0, 50, 50, 0, 0, 0)

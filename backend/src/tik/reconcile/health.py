@@ -150,7 +150,8 @@ def _adjustment_notes(health: AccountHealth, gap: DerivedGap) -> None:
             "adjustment_beside_typed",
             f"the fund restated its balance after {gap.end:%d/%m/%Y}: ₪{abs(gap.adjustment):,.2f} "
             f"{way}, booked beside the rows typed by hand from {gap.start:%d/%m/%Y}; if some of "
-            "them are that restatement, remove them, or it counts twice",
+            "them are that restatement, replace them with one row of exactly that, or it counts "
+            "twice",
             start=gap.start,
             end=gap.end,
             amount=abs(gap.adjustment),
