@@ -7,14 +7,20 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal as D
+from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from tik.analytics.classification import Classifier, Resolved
+from tik.analytics.flows import load_scope
 from tik.analytics.fund_metadata import FundFacts
-from tik.db.enums import AssetClass, PriceUnit, Region, SecurityKind
-from tik.db.models import ImportSecurity, Portfolio, Security, SecurityClassification
+from tik.analytics.market import Market
+from tik.analytics.report import allocation_lines
+from tik.api.main import create_app
+from tik.db.enums import AssetClass, FxSource, PriceUnit, Region, SecurityKind
+from tik.db.models import FxRate, ImportSecurity, Portfolio, Security, SecurityClassification
 from tik.importers.base import SecurityRef
 from tik.marketdata import fund_catalog
 from tik.marketdata.found_tickers import find_tickers
@@ -174,3 +180,41 @@ def test_the_users_tag_wins(desk: Desk) -> None:
     desk.session.commit()
     got = Classifier(desk.session, FundFacts(desk.session, desk.first.id)).effective(eur.id, DAY)
     assert (got.asset_class, got.region) == (AssetClass.BONDS, Region.ISRAEL)
+
+
+def test_every_page_reads_the_records_of_the_portfolio_it_shows(desk: Desk) -> None:
+    """Allocation, the drawer and the CLI's report, for the portfolio whose reports state the ISIN
+    and for one that holds the same security and whose reports don't."""
+    desk.session.add(FxRate(currency="EUR", date=DAY, source=FxSource.BOI, rate_to_ils=D(4)))
+    for trades in (True, False):
+        desk.load(desk.first, USD, EUR, trades=trades)
+        desk.load(desk.second, BARE, account="88", trades=trades)
+    _, eur = listings(desk)
+    seen = []
+    with TestClient(create_app()) as client:
+        for portfolio in (desk.first, desk.second):
+
+            def get(path: str, portfolio: Portfolio = portfolio) -> dict[str, Any]:
+                got = client.get(f"/api/{path}", headers={"X-Tik-Portfolio": str(portfolio.id)})
+                assert got.status_code == 200, got.text
+                body: dict[str, Any] = got.json()
+                return body
+
+            allocation = get(f"analytics/allocation?day={DAY}")
+            drawer = get(f"securities/{eur.id}/classification")["derived"]
+            equity = get(f"securities/{eur.id}/fund")["equity"]
+            lines = allocation_lines(desk.session, load_scope(desk.session, portfolio),
+                                     Market(desk.session, portfolio.id), DAY, "ILS")  # fmt: skip
+            seen.append((
+                {r["key"] for r in allocation["by_region"]},
+                {c["key"] for c in allocation["by_class"]},
+                (drawer["asset_class"], drawer["region"]),
+                equity and equity["basis"],
+                {c for c in ("stocks", "unclassified") if any(f"  {c}: " in x for x in lines)},
+                "unknown" in lines[1],
+            ))  # fmt: skip
+    assert seen == [
+        ({"emerging"}, {"stocks"}, ("stocks", "emerging"), "classification", {"stocks"}, False),
+        ({"unclassified"}, {"unclassified"}, ("unclassified", "unclassified"), None,
+         {"unclassified"}, True),
+    ]  # fmt: skip
