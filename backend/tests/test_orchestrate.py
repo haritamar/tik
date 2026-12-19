@@ -1824,6 +1824,12 @@ def test_folders_above_and_namesakes_of_additive_files_still_overlap(path: str) 
     assert orc.overlap(frozenset({path}), frozenset({path}))
 
 
+def test_an_additive_file_is_not_held_back_by_the_folder_above_it() -> None:
+    folder = frozenset({"backend/src/tik/db/"})
+    assert not orc.overlap(folder, frozenset({"backend/src/tik/db/models.py"}))
+    assert orc.overlap(folder, frozenset({"backend/src/tik/db/seed.py"}))
+
+
 @pytest.mark.parametrize(
     ("touches", "depends", "reasons"),
     [

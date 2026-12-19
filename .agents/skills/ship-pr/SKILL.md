@@ -63,9 +63,10 @@ locale and generated files (`docs/plan/`, `docs/PLAN.md`, `he.json`, `en.json`, 
 `schema.d.ts`) are optional: their conflicts are quick to resolve, so they never block. Nor do the
 files that changes mostly add to: `backend/src/tik/db/models.py`, `backend/src/tik/api/schemas.py`
 and `backend/alembic/versions/` (what a migration names), by these full paths only.
-"Depends on" lists only the issues that must merge first, else `Nothing.`; anything softer ("coordinate with #N", "after #N would be nicer") goes
-under "Pointers". After `gh issue create`, run `python3 scripts/orchestrate.py check N`: it exits 1 with
-what the orchestrator can't read.
+"Depends on" lists only the issues that must merge first, else `Nothing.`; anything
+softer ("coordinate with #N", "after #N would be nicer") goes under "Pointers". After
+`gh issue create`, run `python3 scripts/orchestrate.py check N`: it exits 1 with what the
+orchestrator can't read.
 
 A small follow-up needs only "What and why" (with the `file:line` and the failure scenario of
 a review finding) and "Done when". No names, account numbers, amounts or dates taken from real reports in an issue (the dates of
@@ -347,8 +348,8 @@ an empty record would hide an earlier one). Post it once per PR, just before the
 one replaces it on the page.
 
 Then queue the merge (not for a PR that adds a migration: below). `--auto` waits for `ci-ok` and
-merges; `--match-head-commit` makes sure what merges is the commit that was reviewed. Any later push drops the queued merge: queue it
-again after a push.
+merges; `--match-head-commit` makes sure what merges is the commit that was reviewed. Any later push
+drops the queued merge: queue it again after a push.
 
 ```bash
 gh pr merge <number> --squash --auto --match-head-commit "$(git rev-parse HEAD)"
@@ -356,16 +357,17 @@ gh pr merge <number> --squash --auto --match-head-commit "$(git rev-parse HEAD)"
 
 **A PR that adds a migration is never queued with `--auto`:** another migration could land on
 `main` while it waits, and the two would share a parent, which git and the branch's CI don't see.
+(`git diff --name-only origin/main...HEAD -- :/backend/alembic/versions` prints the PR's, if any.)
 Wait for CI (the background watch), and once it is green look at `main` and merge in one command:
 
 ```bash
 git fetch -q origin main \
-  && git diff --quiet HEAD...origin/main -- backend/alembic/versions \
-  && gh pr merge <number> --squash --match-head-commit "$(git rev-parse HEAD)" \
-  || echo "Not merged"
+  && { git diff --quiet HEAD...origin/main -- :/backend/alembic/versions \
+       || { echo "main gained a migration"; false; }; } \
+  && gh pr merge <number> --squash --match-head-commit "$(git rev-parse HEAD)"
 ```
 
-Not merged with no other error means that `main` gained a migration: rebase and re-point
+If it says that `main` gained a migration, nothing was merged: rebase and re-point
 `down_revision` (above), wait for CI on the new head, and run it again. If two heads still reach
 `main`, `backend/tests/test_migrations.py` fails there: fix `main` first.
 
