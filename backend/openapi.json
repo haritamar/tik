@@ -6773,7 +6773,7 @@
           "properties"
         ],
         "summary": "Create Property",
-        "description": "Add a property, starting at its purchase or at a value known on a day. Errors (422):\nunknown_city (an Israeli town tik doesn't know, when no `index_series` is given),\nunknown_index, bad_amount, bad_area, future_date, too_early.",
+        "description": "Add a property, starting at its purchase or at a value known on a day. Errors (422):\nunknown_city (an Israeli town tik doesn't know, when no `index_series` is given),\nunknown_index, bad_amount, bad_area, bad_costs, costs_without_purchase, future_date,\ntoo_early, before_purchase (the current value).",
         "operationId": "createProperty",
         "parameters": [
           {
@@ -6814,6 +6814,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PropertyOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/analytics/properties": {
+      "get": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Property Returns",
+        "description": "What the properties are worth together, and each one's own return by year.",
+        "operationId": "getPropertyFigures",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertiesFiguresOut"
                 }
               }
             }
@@ -6891,7 +6945,7 @@
           "properties"
         ],
         "summary": "Update Property",
-        "description": "Change a property's details (its name is its account's). A new city moves it to that city's\nindex unless `index_series` is given too. Errors (422): unknown_city, unknown_index,\nbad_area, occupancy_required.",
+        "description": "Change a property's details, all or none. A new city moves it to that city's index unless\n`index_series` is given too; a start that is no purchase drops the purchase costs. Errors:\nunknown_city, unknown_index, bad_area, bad_costs, costs_without_purchase, occupancy_required,\nand a value's (422); rows_before, value_exists (409).",
         "operationId": "updateProperty",
         "parameters": [
           {
@@ -13852,6 +13906,43 @@
         ],
         "title": "PriceUnit"
       },
+      "PropertiesFiguresOut": {
+        "properties": {
+          "end": {
+            "type": "string",
+            "format": "date",
+            "title": "End"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value",
+            "description": "all the properties, in shekels, but those in `left_out`"
+          },
+          "left_out": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Left Out",
+            "description": "account ids with no exchange rate"
+          },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyFiguresOut"
+            },
+            "type": "array",
+            "title": "Properties"
+          }
+        },
+        "type": "object",
+        "required": [
+          "end",
+          "value",
+          "left_out",
+          "properties"
+        ],
+        "title": "PropertiesFiguresOut"
+      },
       "PropertyCostOut": {
         "properties": {
           "item": {
@@ -13954,6 +14045,133 @@
         "title": "PropertyEstimateOut",
         "description": "A property in scope. Its value is always an estimate: what it rests on, and a range. The\namounts are in the property's own currency."
       },
+      "PropertyFiguresOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "value_ils": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Ils",
+            "description": "null without an exchange rate"
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyPeriodOut"
+            },
+            "type": "array",
+            "title": "Periods",
+            "description": "by calendar year, the oldest first"
+          },
+          "first_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Value",
+            "description": "what it starts from, without a purchase"
+          },
+          "put_in": {
+            "type": "string",
+            "title": "Put In",
+            "description": "all the money put into it"
+          },
+          "change": {
+            "type": "string",
+            "title": "Change",
+            "description": "in value since its start, less the money put in"
+          },
+          "net_rent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Rent"
+          },
+          "purchase_costs": {
+            "type": "string",
+            "title": "Purchase Costs",
+            "description": "those counted; 0 when none are known"
+          },
+          "costs_in_rows": {
+            "type": "boolean",
+            "title": "Costs In Rows",
+            "description": "they come from a file's rows"
+          },
+          "last_rent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Rent"
+          },
+          "held": {
+            "type": "string",
+            "title": "Held",
+            "description": "cash a manager holds for the owner: in the account's value, not in this one"
+          },
+          "xirr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReturnOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "since its start, as on Returns; null for a home its owner lives in"
+          },
+          "xirr_ils": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReturnOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "in shekels, for a property in another currency; null without the rates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "value_ils",
+          "periods",
+          "first_value",
+          "put_in",
+          "change",
+          "net_rent",
+          "purchase_costs",
+          "costs_in_rows",
+          "last_rent",
+          "held",
+          "xirr",
+          "xirr_ils"
+        ],
+        "title": "PropertyFiguresOut"
+      },
       "PropertyIn": {
         "properties": {
           "name": {
@@ -14043,6 +14261,31 @@
             ],
             "title": "Index Series",
             "description": "the house-price index that carries the value (`/properties/places`); left out: the city's; null: none, so the value stays flat"
+          },
+          "purchase_costs": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Costs",
+            "description": "purchase tax, lawyer, broker: only with a purchase"
+          },
+          "current_value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PropertyValueIn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what it was worth on a later day, if that is known too"
           }
         },
         "type": "object",
@@ -14149,6 +14392,18 @@
             ],
             "title": "Index Series"
           },
+          "purchase_costs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Costs",
+            "description": "as typed with the purchase; a file's rows of them count instead"
+          },
           "values": {
             "items": {
               "$ref": "#/components/schemas/PropertyValueOut"
@@ -14181,6 +14436,7 @@
           "occupancy",
           "has_mortgage",
           "index_series",
+          "purchase_costs",
           "values",
           "estimate"
         ],
@@ -14188,6 +14444,43 @@
       },
       "PropertyPatch": {
         "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "first_value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PropertyValueIn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "corrects the value it starts from: the purchase, or the first one"
+          },
+          "purchase_costs": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Costs"
+          },
           "occupancy": {
             "anyOf": [
               {
@@ -14263,6 +14556,121 @@
         },
         "type": "object",
         "title": "PropertyPatch"
+      },
+      "PropertyPeriodOut": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "title": "End"
+          },
+          "partial": {
+            "type": "boolean",
+            "title": "Partial"
+          },
+          "put_in": {
+            "type": "string",
+            "title": "Put In",
+            "description": "money put into it: price, purchase costs, renovations"
+          },
+          "change": {
+            "type": "string",
+            "title": "Change",
+            "description": "the change in value, less the money put in (estimated)"
+          },
+          "net_rent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Rent",
+            "description": "rent less running costs, without mortgage interest; null when lived in, as are the three returns that use it"
+          },
+          "income": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Income"
+          },
+          "capital": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capital",
+            "description": "estimated; null when no money was in it"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "income + capital"
+          },
+          "yield_on_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Yield On Cost",
+            "description": "net rent over the money put in by the period's end; null without a purchase"
+          },
+          "total_ils": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Ils",
+            "description": "the total in shekels, for a property in another currency; null without rates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "partial",
+          "put_in",
+          "change",
+          "net_rent",
+          "income",
+          "capital",
+          "total",
+          "yield_on_cost",
+          "total_ils"
+        ],
+        "title": "PropertyPeriodOut",
+        "description": "A property's own return over a calendar year, or the part of it it was held, as if bought\nwithout a loan. Money in its own currency."
       },
       "PropertyValueIn": {
         "properties": {

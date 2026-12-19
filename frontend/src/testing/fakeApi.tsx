@@ -733,6 +733,94 @@ export const RETURNS: S["ReturnsOut"] = {
   approximate: [],
 };
 
+/** A rented flat bought in March 2023, with two years and a half of its own return. */
+export const FLAT: S["PropertyOut"] = {
+  account_id: 5,
+  name: "The flat",
+  country: "IL",
+  currency: "ILS",
+  city: "Haifa",
+  street: "Example 1",
+  area_sqm: "64",
+  occupancy: "rented",
+  has_mortgage: false,
+  index_series: "cbs:1",
+  purchase_costs: "30000",
+  values: [
+    { id: 1, date: "2022-03-01", month_only: true, amount: "900000", kind: "purchase" },
+    { id: 2, date: "2026-05-20", month_only: false, amount: "1100000", kind: "appraisal" },
+  ],
+  estimate: {
+    account_id: 5,
+    currency: "ILS",
+    value: "1120000",
+    low: "1064000",
+    high: "1176000",
+    basis: "district_index",
+    index_day: "2026-09-30",
+    checked_day: "2026-05-20",
+    checked_kind: "appraisal",
+    checked_month_only: false,
+    has_purchase: true,
+    lived_in: false,
+  },
+};
+
+function flatYear(
+  start: string,
+  end: string,
+  over: Partial<S["PropertyPeriodOut"]> = {},
+): S["PropertyPeriodOut"] {
+  return {
+    start,
+    end,
+    partial: !start.endsWith("-01-01") || !end.endsWith("-12-31"),
+    put_in: "0",
+    change: "45000",
+    net_rent: "36000",
+    income: 0.036,
+    capital: 0.045,
+    total: 0.081,
+    yield_on_cost: 0.039,
+    total_ils: null,
+    ...over,
+  };
+}
+
+export const FLAT_FIGURES: S["PropertyFiguresOut"] = {
+  account_id: 5,
+  value_ils: "1120000",
+  periods: [
+    flatYear("2022-03-01", "2022-12-31", {
+      put_in: "930000",
+      change: "-30000",
+      capital: -0.032,
+      total: 0.004,
+    }),
+    flatYear("2023-01-01", "2023-12-31"),
+    flatYear("2024-01-01", "2024-12-31"),
+    flatYear("2025-01-01", "2025-12-31"),
+    flatYear("2026-01-01", "2026-11-15", { net_rent: "31000" }),
+  ],
+  first_value: null,
+  put_in: "930000",
+  change: "190000",
+  net_rent: "175000",
+  purchase_costs: "30000",
+  costs_in_rows: false,
+  last_rent: "2026-11-01",
+  held: "2500",
+  xirr: ret(0.067),
+  xirr_ils: null,
+};
+
+export const PLACES: S["PlacesOut"] = {
+  towns: [{ he: "חיפה", en: "Haifa", series: "cbs:1" }],
+  areas: [{ series: "fhfa:10180", name: "Abilene, TX" }],
+  national: "cbs:national",
+  israeli: ["cbs:1", "cbs:national"],
+};
+
 /** The routes every page here reads, answered with the invented portfolio above. */
 export function portfolioRoutes(over: Record<string, Route> = {}): Record<string, Route> {
   return {
@@ -760,6 +848,14 @@ export function portfolioRoutes(over: Record<string, Route> = {}): Record<string
     "/api/securities/10/classification": CLASSIFICATION,
     "/api/analytics/value-series": SERIES,
     "/api/analytics/costs": COSTS,
+    "/api/properties": [FLAT],
+    "/api/properties/places": PLACES,
+    "/api/analytics/properties": {
+      end: "2026-11-15",
+      value: "1120000",
+      left_out: [],
+      properties: [FLAT_FIGURES],
+    },
     "/api/analytics/returns": (url: URL) => {
       if (url.searchParams.get("yearly") === "true")
         return {

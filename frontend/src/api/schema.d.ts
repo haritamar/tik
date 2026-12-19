@@ -1993,9 +1993,30 @@ export interface paths {
      * Create Property
      * @description Add a property, starting at its purchase or at a value known on a day. Errors (422):
      *     unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
-     *     unknown_index, bad_amount, bad_area, future_date, too_early.
+     *     unknown_index, bad_amount, bad_area, bad_costs, costs_without_purchase, future_date,
+     *     too_early, before_purchase (the current value).
      */
     post: operations["createProperty"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/analytics/properties": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Property Returns
+     * @description What the properties are worth together, and each one's own return by year.
+     */
+    get: operations["getPropertyFigures"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -2043,9 +2064,10 @@ export interface paths {
     head?: never;
     /**
      * Update Property
-     * @description Change a property's details (its name is its account's). A new city moves it to that city's
-     *     index unless `index_series` is given too. Errors (422): unknown_city, unknown_index,
-     *     bad_area, occupancy_required.
+     * @description Change a property's details, all or none. A new city moves it to that city's index unless
+     *     `index_series` is given too; a start that is no purchase drops the purchase costs. Errors:
+     *     unknown_city, unknown_index, bad_area, bad_costs, costs_without_purchase, occupancy_required,
+     *     and a value's (422); rows_before, value_exists (409).
      */
     patch: operations["updateProperty"];
     trace?: never;
@@ -5000,6 +5022,26 @@ export interface components {
      * @enum {string}
      */
     PriceUnit: "agorot" | "major" | "crypto";
+    /** PropertiesFiguresOut */
+    PropertiesFiguresOut: {
+      /**
+       * End
+       * Format: date
+       */
+      end: string;
+      /**
+       * Value
+       * @description all the properties, in shekels, but those in `left_out`
+       */
+      value: string;
+      /**
+       * Left Out
+       * @description account ids with no exchange rate
+       */
+      left_out: number[];
+      /** Properties */
+      properties: components["schemas"]["PropertyFiguresOut"][];
+    };
     /**
      * PropertyCostOut
      * @description What a property's running costs of one kind came to.
@@ -5061,6 +5103,59 @@ export interface components {
        */
       lived_in: boolean;
     };
+    /** PropertyFiguresOut */
+    PropertyFiguresOut: {
+      /** Account Id */
+      account_id: number;
+      /**
+       * Value Ils
+       * @description null without an exchange rate
+       */
+      value_ils: string | null;
+      /**
+       * Periods
+       * @description by calendar year, the oldest first
+       */
+      periods: components["schemas"]["PropertyPeriodOut"][];
+      /**
+       * First Value
+       * @description what it starts from, without a purchase
+       */
+      first_value: string | null;
+      /**
+       * Put In
+       * @description all the money put into it
+       */
+      put_in: string;
+      /**
+       * Change
+       * @description in value since its start, less the money put in
+       */
+      change: string;
+      /** Net Rent */
+      net_rent: string | null;
+      /**
+       * Purchase Costs
+       * @description those counted; 0 when none are known
+       */
+      purchase_costs: string;
+      /**
+       * Costs In Rows
+       * @description they come from a file's rows
+       */
+      costs_in_rows: boolean;
+      /** Last Rent */
+      last_rent: string | null;
+      /**
+       * Held
+       * @description cash a manager holds for the owner: in the account's value, not in this one
+       */
+      held: string;
+      /** @description since its start, as on Returns; null for a home its owner lives in */
+      xirr: components["schemas"]["ReturnOut"] | null;
+      /** @description in shekels, for a property in another currency; null without the rates */
+      xirr_ils: components["schemas"]["ReturnOut"] | null;
+    };
     /** PropertyIn */
     PropertyIn: {
       /** Name */
@@ -5094,6 +5189,13 @@ export interface components {
        * @description the house-price index that carries the value (`/properties/places`); left out: the city's; null: none, so the value stays flat
        */
       index_series?: string | null;
+      /**
+       * Purchase Costs
+       * @description purchase tax, lawyer, broker: only with a purchase
+       */
+      purchase_costs?: string | null;
+      /** @description what it was worth on a later day, if that is known too */
+      current_value?: components["schemas"]["PropertyValueIn"] | null;
     };
     /**
      * PropertyItem
@@ -5138,6 +5240,11 @@ export interface components {
       /** Index Series */
       index_series: string | null;
       /**
+       * Purchase Costs
+       * @description as typed with the purchase; a file's rows of them count instead
+       */
+      purchase_costs: string | null;
+      /**
        * Values
        * @description the entered ones, the oldest first
        */
@@ -5147,6 +5254,12 @@ export interface components {
     };
     /** PropertyPatch */
     PropertyPatch: {
+      /** Name */
+      name?: string | null;
+      /** @description corrects the value it starts from: the purchase, or the first one */
+      first_value?: components["schemas"]["PropertyValueIn"] | null;
+      /** Purchase Costs */
+      purchase_costs?: string | null;
       occupancy?: components["schemas"]["Occupancy"] | null;
       /** City */
       city?: string | null;
@@ -5158,6 +5271,62 @@ export interface components {
       has_mortgage?: boolean | null;
       /** Index Series */
       index_series?: string | null;
+    };
+    /**
+     * PropertyPeriodOut
+     * @description A property's own return over a calendar year, or the part of it it was held, as if bought
+     *     without a loan. Money in its own currency.
+     */
+    PropertyPeriodOut: {
+      /**
+       * Start
+       * Format: date
+       */
+      start: string;
+      /**
+       * End
+       * Format: date
+       */
+      end: string;
+      /** Partial */
+      partial: boolean;
+      /**
+       * Put In
+       * @description money put into it: price, purchase costs, renovations
+       */
+      put_in: string;
+      /**
+       * Change
+       * @description the change in value, less the money put in (estimated)
+       */
+      change: string;
+      /**
+       * Net Rent
+       * @description rent less running costs, without mortgage interest; null when lived in, as are the three returns that use it
+       */
+      net_rent: string | null;
+      /** Income */
+      income: number | null;
+      /**
+       * Capital
+       * @description estimated; null when no money was in it
+       */
+      capital: number | null;
+      /**
+       * Total
+       * @description income + capital
+       */
+      total: number | null;
+      /**
+       * Yield On Cost
+       * @description net rent over the money put in by the period's end; null without a purchase
+       */
+      yield_on_cost: number | null;
+      /**
+       * Total Ils
+       * @description the total in shekels, for a property in another currency; null without rates
+       */
+      total_ils: number | null;
     };
     /** PropertyValueIn */
     PropertyValueIn: {
@@ -10576,6 +10745,38 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PropertyOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  getPropertyFigures: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PropertiesFiguresOut"];
         };
       };
       /** @description Client Error */

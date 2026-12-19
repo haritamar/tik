@@ -65,7 +65,17 @@ CRASH_PATH_MAX = 400  # a screen crash's component path: the API's limit and wha
 # The route templates a screen crash may name: the frontend's pages (`PAGES` in
 # frontend/src/shell/nav.ts, which a test compares) and its fallback for any other location.
 CRASH_ROUTES = frozenset(
-    {"/", "/returns", "/allocation", "/costs", "/transactions", "/data", "/settings", "/not-found"}
+    {
+        "/",
+        "/returns",
+        "/allocation",
+        "/real-estate",
+        "/costs",
+        "/transactions",
+        "/data",
+        "/settings",
+        "/not-found",
+    }
 )
 CRASH_OPEN_CAP = 50  # open screen-crash rows per user; past it a new one is dropped (old#257)
 # Directories whose module names a parser (the file's name is in the code, never its contents).

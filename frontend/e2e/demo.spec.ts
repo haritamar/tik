@@ -42,6 +42,7 @@ const SHOWS: Record<PageId, readonly string[]> = {
     "holdings-table tbody tr",
     "property-notes li",
   ],
+  realEstate: ["kpi", "property-years tbody tr", "property-basis"],
   costs: ["kpi", "costs-chart [data-bar]", "costs-table tbody tr", "property-notes li"],
   transactions: ["totals", "transactions-table tbody tr", "pager"],
   data: ["question-card", "freshness-table tbody tr", "market-data"],

@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
-from tik.api.analytics_schemas import PropertyEstimateOut
+from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
 from tik.api.schemas import In, Money, MoneyText, Name, Out
 from tik.db.enums import Occupancy, PropertyValueKind
 
@@ -61,8 +61,20 @@ class PropertyIn(In):
         "out: the city's; null: none, so the value stays flat",
     )
 
+    purchase_costs: Amount | None = Field(
+        None, description="purchase tax, lawyer, broker: only with a purchase"
+    )
+    current_value: PropertyValueIn | None = Field(
+        None, description="what it was worth on a later day, if that is known too"
+    )
+
 
 class PropertyPatch(In):
+    name: Name | None = None
+    first_value: PropertyValueIn | None = Field(
+        None, description="corrects the value it starts from: the purchase, or the first one"
+    )
+    purchase_costs: Amount | None = None
     occupancy: Occupancy | None = None
     city: City | None = None
     street: Street | None = None
@@ -82,6 +94,9 @@ class PropertyOut(Out):
     occupancy: Occupancy
     has_mortgage: bool | None
     index_series: str | None
+    purchase_costs: Money | None = Field(
+        description="as typed with the purchase; a file's rows of them count instead"
+    )
     values: list[PropertyValueOut] = Field(description="the entered ones, the oldest first")
     estimate: PropertyEstimateOut | None = Field(description="what it is worth today")
 
@@ -102,3 +117,56 @@ class PlacesOut(Out):
     areas: list[IndexAreaOut]
     national: str
     israeli: list[str] = Field(description="every Israeli series, the national one among them")
+
+
+class PropertyPeriodOut(Out):
+    """A property's own return over a calendar year, or the part of it it was held, as if bought
+    without a loan. Money in its own currency."""
+
+    start: date
+    end: date
+    partial: bool
+    put_in: Money = Field(description="money put into it: price, purchase costs, renovations")
+    change: Money = Field(description="the change in value, less the money put in (estimated)")
+    net_rent: Money | None = Field(
+        description="rent less running costs, without mortgage interest; null when lived in, as "
+        "are the three returns that use it"
+    )
+    income: float | None
+    capital: float | None = Field(description="estimated; null when no money was in it")
+    total: float | None = Field(description="income + capital")
+    yield_on_cost: float | None = Field(
+        description="net rent over the money put in by the period's end; null without a purchase"
+    )
+    total_ils: float | None = Field(
+        description="the total in shekels, for a property in another currency; null without rates"
+    )
+
+
+class PropertyFiguresOut(Out):
+    account_id: int
+    value_ils: Money | None = Field(description="null without an exchange rate")
+    periods: list[PropertyPeriodOut] = Field(description="by calendar year, the oldest first")
+    first_value: Money | None = Field(description="what it starts from, without a purchase")
+    put_in: Money = Field(description="all the money put into it")
+    change: Money = Field(description="in value since its start, less the money put in")
+    net_rent: Money | None
+    purchase_costs: Money = Field(description="those counted; 0 when none are known")
+    costs_in_rows: bool = Field(description="they come from a file's rows")
+    last_rent: date | None
+    held: Money = Field(
+        description="cash a manager holds for the owner: in the account's value, not in this one"
+    )
+    xirr: ReturnOut | None = Field(
+        description="since its start, as on Returns; null for a home its owner lives in"
+    )
+    xirr_ils: ReturnOut | None = Field(
+        description="in shekels, for a property in another currency; null without the rates"
+    )
+
+
+class PropertiesFiguresOut(Out):
+    end: date
+    value: Money = Field(description="all the properties, in shekels, but those in `left_out`")
+    left_out: list[int] = Field(description="account ids with no exchange rate")
+    properties: list[PropertyFiguresOut]

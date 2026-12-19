@@ -66,6 +66,7 @@ export function ActionButton({
   onClick?: () => void;
   type?: "button" | "submit";
   "aria-describedby"?: string;
+  "aria-label"?: string;
 }) {
   return (
     <Button

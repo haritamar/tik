@@ -80,6 +80,20 @@ def check_area(area: Decimal) -> Decimal:
     return area
 
 
+def check_costs(costs: Decimal) -> Decimal:
+    if not 0 < costs <= MOST or costs != round(costs, 2):
+        raise PropertyError("bad_costs", "the purchase costs are a positive amount, to the cent")
+    return costs
+
+
+def set_purchase_costs(session: Session, details: Property, costs: Decimal | None) -> None:
+    """The costs of buying it, which only a property with a purchase has."""
+    if costs is not None and start_of(session, details).kind is not PropertyValueKind.PURCHASE:
+        raise PropertyError("costs_without_purchase", "purchase costs need a purchase")
+    details.purchase_costs = None if costs is None else check_costs(costs)
+    session.flush()
+
+
 def _checked(country: str, value: Value, today: date) -> Value:
     """The value as it is stored: a month alone is kept as its first day."""
     if value.month_only:
@@ -139,6 +153,13 @@ def values_of(session: Session, account_id: int) -> list[PropertyValue]:
         .where(PropertyValue.account_id == account_id)
         .order_by(PropertyValue.date, PropertyValue.id)
     ))  # fmt: skip
+
+
+def start_of(session: Session, details: Property) -> PropertyValue:
+    """The value the property starts from: its purchase, or without one its first value."""
+    values = values_of(session, details.account_id)
+    bought = [v for v in values if v.kind is PropertyValueKind.PURCHASE]
+    return (bought or values)[0]
 
 
 def _fits(values: list[PropertyValue]) -> None:
