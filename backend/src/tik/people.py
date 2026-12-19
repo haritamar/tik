@@ -22,7 +22,7 @@ from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from tik import push
+from tik import connections, push
 from tik.access import LocalUserError, lock_portfolio
 from tik.config import AuthConfig
 from tik.db.models import LOCAL_USER_EMAIL, AllowedPerson, Invitation, Portfolio, User
@@ -123,9 +123,9 @@ def _delete_invitations(session: Session, email: str, portfolio_ids: Iterable[in
 
 
 def remove(session: Session, auth: AuthConfig, person_id: int) -> bool:
-    """End the person's sign-in and delete their pending invitations and the devices that get their
-    notifications; False when there is no such person. Their memberships stay, and work again if
-    they are allowed again."""
+    """End the person's sign-in and delete their pending invitations, the devices that get their
+    notifications and their connected assistants; False when there is no such person. Their
+    memberships stay, and work again if they are allowed again."""
     person = session.get(AllowedPerson, person_id)
     if person is None:
         return False
@@ -136,6 +136,7 @@ def remove(session: Session, auth: AuthConfig, person_id: int) -> bool:
     user_id = session.scalar(select(User.id).where(User.email == email))
     if user_id is not None:
         push.remove_devices_of(session, user_id)
+        connections.end_all(session, user_id)
     session.execute(delete(AllowedPerson).where(AllowedPerson.id == person_id))
     return True
 

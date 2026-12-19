@@ -55,6 +55,10 @@ TIK_HOSTING_NOTE_EN, TIK_HOSTING_NOTE_HE   a sentence or two for the public priv
                    text, at most 300 characters each; a page in the other language shows the one
                    that is set. Default: none.
 
+TIK_CONNECTOR      "1", on a server only: people may connect their AI assistant to tik, at
+                   <TIK_PUBLIC_URL>/api/connector/mcp (docs/plan/21-connector-for-ai-assistants.md).
+                   Anywhere else, or unset, the connector's addresses answer 404. Default: off.
+
 Local mode:
 TIK_ALLOWED_HOSTS  comma-separated host names (no port, no `*`) the app answers to besides
                    127.0.0.1, localhost and [::1], e.g. a name for the machine on a home network.
@@ -225,6 +229,13 @@ def is_server(env: Mapping[str, str] | None = None) -> bool:
     if mode not in {"local", "server"}:
         raise ConfigError(f"TIK_MODE must be 'local' or 'server', not {mode!r}")
     return mode == "server"
+
+
+def connector_enabled(auth: AuthConfig, env: Mapping[str, str] | None = None) -> bool:
+    """Whether AI assistants may be connected: TIK_CONNECTOR=1, on a server with sign-in."""
+    env = os.environ if env is None else env
+    asked = (env.get("TIK_CONNECTOR") or "").strip().lower() in _ON
+    return asked and auth.sign_in and is_server(env) and auth.secure_cookies
 
 
 def is_loopback(host: str) -> bool:

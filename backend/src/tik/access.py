@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import ColumnElement, delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from tik import push
+from tik import connections, push
 from tik.config import GOOGLE_ISSUER
 from tik.db.enums import Role, SecurityKind
 from tik.db.models import (
@@ -280,11 +280,11 @@ def linked_users(session: Session, email: str | None = None) -> list[User]:
 
 
 def unlink(session: Session, user: User) -> None:
-    """Forget the user's account at the sign-in provider and end their sessions (and the
-    notifications on their devices), keeping the row, its memberships and everything else of
-    theirs. The next verified sign-in with the stored email claims the row (`sign_in_user`),
-    whoever that is, so only the operator does this (`tik members unlink`): never the app, nor a
-    sign-in by itself."""
+    """Forget the user's account at the sign-in provider and end their sessions (with the
+    notifications on their devices and their connected assistants), keeping the row, its
+    memberships and everything else of theirs. The next verified sign-in with the stored email
+    claims the row (`sign_in_user`), whoever that is, so only the operator does this (`tik members
+    unlink`): never the app, nor a sign-in by itself."""
     if user.is_local:
         raise LocalUserError
     # Every column, whatever this session loaded: a sign-in may have filled one in meanwhile.
@@ -299,6 +299,7 @@ def unlink(session: Session, user: User) -> None:
         )
     )
     push.remove_devices_of(session, user.id)
+    connections.end_all(session, user.id)
 
 
 def add_member(session: Session, *, email: str, portfolio: Portfolio, role: Role) -> User:
@@ -395,6 +396,7 @@ def remove_member(
             Invitation.portfolio_id == portfolio.id, Invitation.email == member_email
         )
     )
+    connections.end_all(session, membership.user_id, portfolio.id)
     session.delete(membership)
     return True
 

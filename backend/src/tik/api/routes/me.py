@@ -11,7 +11,8 @@ from tik.api.deps import SessionDep, SettingsDep, UserDep, WritableSessionDep, W
 from tik.api.errors import ApiError
 from tik.api.guard import NoRebuild
 from tik.api.schemas import KeysIn, KeyStatusOut, UserOut, UserPatch
-from tik.config import Settings
+from tik.config import Settings, connector_enabled
+from tik.connector import address
 from tik.db.models import User
 
 router = APIRouter(tags=["users"])
@@ -20,7 +21,9 @@ router = APIRouter(tags=["users"])
 def user_out(user: User, settings: Settings) -> UserOut:
     return UserOut(id=user.id, email=user.email, name=user.name, locale=user.locale,
                    is_local=user.is_local, is_admin=user.is_admin,
-                   direct_upload_max_bytes=settings.direct_upload_max_bytes)  # fmt: skip
+                   direct_upload_max_bytes=settings.direct_upload_max_bytes,
+                   connector_address=address(settings.auth)
+                   if connector_enabled(settings.auth) else None)  # fmt: skip
 
 
 @router.get("/me", operation_id="getMe")

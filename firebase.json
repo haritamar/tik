@@ -17,6 +17,20 @@
         }
       },
       {
+        "source": "/.well-known/oauth-authorization-server",
+        "run": {
+          "serviceId": "tik",
+          "region": "REGION"
+        }
+      },
+      {
+        "source": "/.well-known/oauth-protected-resource/api/connector/mcp",
+        "run": {
+          "serviceId": "tik",
+          "region": "REGION"
+        }
+      },
+      {
         "source": "/privacy",
         "run": {
           "serviceId": "tik",

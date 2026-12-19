@@ -201,8 +201,8 @@ export interface paths {
     put?: never;
     /**
      * Logout All
-     * @description Ends every session of the signed-in user, this one included, and the notifications on their
-     *     devices. 404 on a local install.
+     * @description Ends every session of the signed-in user, this one included, the notifications on their
+     *     devices and their connected assistants. 404 on a local install.
      */
     post: operations["signOutEverywhere"];
     delete?: never;
@@ -1758,7 +1758,8 @@ export interface paths {
     };
     /**
      * List Members
-     * @description The portfolio's members with their role, for any member to see.
+     * @description The portfolio's members with their role, for any member to see. Its managers also see who let
+     *     an AI assistant read the full details, never which assistant.
      */
     get: operations["listMembers"];
     put?: never;
@@ -2259,6 +2260,112 @@ export interface paths {
     options?: never;
     head?: never;
     patch?: never;
+    trace?: never;
+  };
+  "/api/connector/requests/{key}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Request
+     * @description What the consent page shows: only to the person the assistant sent here.
+     */
+    get: operations["getConnectRequest"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/connector/requests/{key}/agree": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Agree
+     * @description Let the assistant do what the person ticked, in one portfolio of theirs. Nothing is
+     *     connected, and nothing that is changes, until the assistant exchanges the code it gets.
+     */
+    post: operations["agreeToConnect"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/connector/requests/{key}/decline": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Decline
+     * @description Back to the assistant, with nothing allowed.
+     */
+    post: operations["declineToConnect"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/connector/connections": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Connections
+     * @description The signed-in person's own connections, of every portfolio.
+     */
+    get: operations["listConnections"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/connector/connections/{connection_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Disconnect
+     * @description End the connection, from the assistant's next request.
+     */
+    delete: operations["disconnect"];
+    options?: never;
+    head?: never;
+    /**
+     * Update Connection
+     * @description Turn a permission off, from the assistant's next request. A consent that waits for the
+     *     assistant to take it up ends too, as it may have the permission in it.
+     */
+    patch: operations["updateConnection"];
     trace?: never;
   };
 }
@@ -3182,6 +3289,116 @@ export interface components {
        * @description the keys of the lines above 25% of the exposure
        */
       over: string[];
+    };
+    /** ConnectionOut */
+    ConnectionOut: {
+      /** Id */
+      id: number;
+      /** Name */
+      name: string;
+      /** Host */
+      host: string;
+      /** Portfolio Id */
+      portfolio_id: number;
+      /** Portfolio Name */
+      portfolio_name: string;
+      /** Allowed */
+      allowed: components["schemas"]["Permission"][];
+      /**
+       * Agreed At
+       * Format: date-time
+       */
+      agreed_at: string;
+      /** Last Used At */
+      last_used_at: string | null;
+      /** Has Other Members */
+      has_other_members: boolean;
+    };
+    /** ConnectionPatch */
+    ConnectionPatch: {
+      /** @description turning one on goes through the consent page */
+      turn_off: components["schemas"]["Permission"];
+    };
+    /**
+     * ConsentConnectionOut
+     * @description A connection this assistant already has, which agreeing can renew.
+     */
+    ConsentConnectionOut: {
+      /** Id */
+      id: number;
+      /** Portfolio Id */
+      portfolio_id: number;
+      /** Allowed */
+      allowed: components["schemas"]["Permission"][];
+      /**
+       * Agreed At
+       * Format: date-time
+       */
+      agreed_at: string;
+      /** Last Used At */
+      last_used_at: string | null;
+    };
+    /** ConsentIn */
+    ConsentIn: {
+      /** Portfolio Id */
+      portfolio_id: number;
+      /** Allow */
+      allow: components["schemas"]["Permission"][];
+      /**
+       * Renew
+       * @description the connection to renew; null adds one, beside any there is
+       */
+      renew?: number | null;
+    };
+    /**
+     * ConsentOut
+     * @description What an assistant asks for, for the consent page.
+     */
+    ConsentOut: {
+      /**
+       * Name
+       * @description what the assistant calls itself: anyone can take a name
+       */
+      name: string;
+      /**
+       * Host
+       * @description where the person is sent back to
+       */
+      host: string;
+      /**
+       * On This Computer
+       * @description that host is the person's own computer
+       */
+      on_this_computer: boolean;
+      /**
+       * Asked
+       * @description what the assistant asked for, of what tik knows
+       */
+      asked: components["schemas"]["Permission"][];
+      /** Portfolios */
+      portfolios: components["schemas"]["ConsentPortfolioOut"][];
+      /** Connections */
+      connections: components["schemas"]["ConsentConnectionOut"][];
+      /**
+       * Full
+       * @description the person has as many connections as they may have
+       */
+      full: boolean;
+    };
+    /** ConsentPortfolioOut */
+    ConsentPortfolioOut: {
+      /** Id */
+      id: number;
+      /** Name */
+      name: string;
+      role: components["schemas"]["Role"];
+      /**
+       * Offered
+       * @description what the person may allow in it
+       */
+      offered: components["schemas"]["Permission"][];
+      /** Has Other Members */
+      has_other_members: boolean;
     };
     /**
      * CostSumOut
@@ -4431,6 +4648,11 @@ export interface components {
       signed_in: boolean;
       /** Is Me */
       is_me: boolean;
+      /**
+       * Assistant Details Since
+       * @description for a manager to see: since when a connected AI assistant of theirs may read the portfolio's full details (null: none may, or a viewer asks)
+       */
+      assistant_details_since?: string | null;
     };
     /** MemberPatch */
     MemberPatch: {
@@ -4750,6 +4972,11 @@ export interface components {
        */
       held_at_end?: boolean | null;
     };
+    /**
+     * Permission
+     * @enum {string}
+     */
+    Permission: "read" | "details" | "prepare" | "settings";
     /** PersonIn */
     PersonIn: {
       /** Email */
@@ -6031,6 +6258,14 @@ export interface components {
       /** @description a currency: the kind that the same report says, set with it if accepted (open) or taken back with it if undone (accepted) */
       settles_kind: components["schemas"]["SecurityKind"] | null;
     };
+    /** SendBackOut */
+    SendBackOut: {
+      /**
+       * Address
+       * @description where to send the person now
+       */
+      address: string;
+    };
     /** SeriesOut */
     SeriesOut: {
       /** Currency */
@@ -6938,6 +7173,11 @@ export interface components {
        * @description hosted: the most one file may be in an upload request; a bigger one goes through a signed URL (null: no such cap)
        */
       direct_upload_max_bytes?: number | null;
+      /**
+       * Connector Address
+       * @description what a person gives their AI assistant to connect it (null: this tik takes no assistants)
+       */
+      connector_address?: string | null;
     };
     /** UserPatch */
     UserPatch: {
@@ -11378,6 +11618,194 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["HostingNoteOut"];
         };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  getConnectRequest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        key: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConsentOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  agreeToConnect: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        key: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConsentIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SendBackOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  declineToConnect: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        key: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SendBackOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  listConnections: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConnectionOut"][];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  disconnect: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        connection_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  updateConnection: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        connection_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConnectionPatch"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Client Error */
       "4XX": {

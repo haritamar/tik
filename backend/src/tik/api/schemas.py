@@ -147,6 +147,11 @@ class UserOut(Out):
         description="hosted: the most one file may be in an upload request; a bigger one goes "
         "through a signed URL (null: no such cap)",
     )
+    connector_address: str | None = Field(
+        None,
+        description="what a person gives their AI assistant to connect it (null: this tik takes no "
+        "assistants)",
+    )
 
 
 class KeyStatusOut(Out):
@@ -197,6 +202,11 @@ class MemberOut(Out):
     role: Role
     signed_in: bool = Field(description="has signed in at least once")
     is_me: bool
+    assistant_details_since: datetime | None = Field(
+        None,
+        description="for a manager to see: since when a connected AI assistant of theirs may read "
+        "the portfolio's full details (null: none may, or a viewer asks)",
+    )
 
 
 class MemberIn(In):

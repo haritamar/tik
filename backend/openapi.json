@@ -416,7 +416,7 @@
           "auth"
         ],
         "summary": "Logout All",
-        "description": "Ends every session of the signed-in user, this one included, and the notifications on their\ndevices. 404 on a local install.",
+        "description": "Ends every session of the signed-in user, this one included, the notifications on their\ndevices and their connected assistants. 404 on a local install.",
         "operationId": "signOutEverywhere",
         "responses": {
           "204": {
@@ -6129,7 +6129,7 @@
           "members"
         ],
         "summary": "List Members",
-        "description": "The portfolio's members with their role, for any member to see.",
+        "description": "The portfolio's members with their role, for any member to see. Its managers also see who let\nan AI assistant read the full details, never which assistant.",
         "operationId": "listMembers",
         "parameters": [
           {
@@ -7648,6 +7648,271 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/connector/requests/{key}": {
+      "get": {
+        "tags": [
+          "connector"
+        ],
+        "summary": "Get Request",
+        "description": "What the consent page shows: only to the person the assistant sent here.",
+        "operationId": "getConnectRequest",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/connector/requests/{key}/agree": {
+      "post": {
+        "tags": [
+          "connector"
+        ],
+        "summary": "Agree",
+        "description": "Let the assistant do what the person ticked, in one portfolio of theirs. Nothing is\nconnected, and nothing that is changes, until the assistant exchanges the code it gets.",
+        "operationId": "agreeToConnect",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendBackOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/connector/requests/{key}/decline": {
+      "post": {
+        "tags": [
+          "connector"
+        ],
+        "summary": "Decline",
+        "description": "Back to the assistant, with nothing allowed.",
+        "operationId": "declineToConnect",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendBackOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/connector/connections": {
+      "get": {
+        "tags": [
+          "connector"
+        ],
+        "summary": "List Connections",
+        "description": "The signed-in person's own connections, of every portfolio.",
+        "operationId": "listConnections",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectionOut"
+                  },
+                  "type": "array",
+                  "title": "Response Listconnections"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/connector/connections/{connection_id}": {
+      "patch": {
+        "tags": [
+          "connector"
+        ],
+        "summary": "Update Connection",
+        "description": "Turn a permission off, from the assistant's next request. A consent that waits for the\nassistant to take it up ends too, as it may have the permission in it.",
+        "operationId": "updateConnection",
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Connection Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "connector"
+        ],
+        "summary": "Disconnect",
+        "description": "End the connection, from the assistant's next request.",
+        "operationId": "disconnect",
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Connection Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
           }
         }
       }
@@ -9641,6 +9906,262 @@
         ],
         "title": "ConcentrationOut",
         "description": "What the exposure leans on: the top lines (a direct share or bond, a coin, a non-broad\nfund's manager), the diversified part (broad, bond and money market funds, pension and gemel\nbalances) and cash, which is never flagged."
+      },
+      "ConnectionOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "host": {
+            "type": "string",
+            "title": "Host"
+          },
+          "portfolio_id": {
+            "type": "integer",
+            "title": "Portfolio Id"
+          },
+          "portfolio_name": {
+            "type": "string",
+            "title": "Portfolio Name"
+          },
+          "allowed": {
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "type": "array",
+            "title": "Allowed"
+          },
+          "agreed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Agreed At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "has_other_members": {
+            "type": "boolean",
+            "title": "Has Other Members"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "host",
+          "portfolio_id",
+          "portfolio_name",
+          "allowed",
+          "agreed_at",
+          "last_used_at",
+          "has_other_members"
+        ],
+        "title": "ConnectionOut"
+      },
+      "ConnectionPatch": {
+        "properties": {
+          "turn_off": {
+            "$ref": "#/components/schemas/Permission",
+            "description": "turning one on goes through the consent page"
+          }
+        },
+        "type": "object",
+        "required": [
+          "turn_off"
+        ],
+        "title": "ConnectionPatch"
+      },
+      "ConsentConnectionOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "portfolio_id": {
+            "type": "integer",
+            "title": "Portfolio Id"
+          },
+          "allowed": {
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "type": "array",
+            "title": "Allowed"
+          },
+          "agreed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Agreed At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "portfolio_id",
+          "allowed",
+          "agreed_at",
+          "last_used_at"
+        ],
+        "title": "ConsentConnectionOut",
+        "description": "A connection this assistant already has, which agreeing can renew."
+      },
+      "ConsentIn": {
+        "properties": {
+          "portfolio_id": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Portfolio Id"
+          },
+          "allow": {
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Allow"
+          },
+          "renew": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renew",
+            "description": "the connection to renew; null adds one, beside any there is"
+          }
+        },
+        "type": "object",
+        "required": [
+          "portfolio_id",
+          "allow"
+        ],
+        "title": "ConsentIn"
+      },
+      "ConsentOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "what the assistant calls itself: anyone can take a name"
+          },
+          "host": {
+            "type": "string",
+            "title": "Host",
+            "description": "where the person is sent back to"
+          },
+          "on_this_computer": {
+            "type": "boolean",
+            "title": "On This Computer",
+            "description": "that host is the person's own computer"
+          },
+          "asked": {
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "type": "array",
+            "title": "Asked",
+            "description": "what the assistant asked for, of what tik knows"
+          },
+          "portfolios": {
+            "items": {
+              "$ref": "#/components/schemas/ConsentPortfolioOut"
+            },
+            "type": "array",
+            "title": "Portfolios"
+          },
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/ConsentConnectionOut"
+            },
+            "type": "array",
+            "title": "Connections"
+          },
+          "full": {
+            "type": "boolean",
+            "title": "Full",
+            "description": "the person has as many connections as they may have"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "host",
+          "on_this_computer",
+          "asked",
+          "portfolios",
+          "connections",
+          "full"
+        ],
+        "title": "ConsentOut",
+        "description": "What an assistant asks for, for the consent page."
+      },
+      "ConsentPortfolioOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "offered": {
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "type": "array",
+            "title": "Offered",
+            "description": "what the person may allow in it"
+          },
+          "has_other_members": {
+            "type": "boolean",
+            "title": "Has Other Members"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "role",
+          "offered",
+          "has_other_members"
+        ],
+        "title": "ConsentPortfolioOut"
       },
       "CostSumOut": {
         "properties": {
@@ -12649,6 +13170,19 @@
           "is_me": {
             "type": "boolean",
             "title": "Is Me"
+          },
+          "assistant_details_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Details Since",
+            "description": "for a manager to see: since when a connected AI assistant of theirs may read the portfolio's full details (null: none may, or a viewer asks)"
           }
         },
         "type": "object",
@@ -13425,6 +13959,16 @@
           "estimate"
         ],
         "title": "PeriodOut"
+      },
+      "Permission": {
+        "type": "string",
+        "enum": [
+          "read",
+          "details",
+          "prepare",
+          "settings"
+        ],
+        "title": "Permission"
       },
       "PersonIn": {
         "properties": {
@@ -16247,6 +16791,20 @@
         "title": "SecurityQuestionOut",
         "description": "What a report says about a security that others hold too, for an admin to decide: what it\nis, never whose report it was or who holds it."
       },
+      "SendBackOut": {
+        "properties": {
+          "address": {
+            "type": "string",
+            "title": "Address",
+            "description": "where to send the person now"
+          }
+        },
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "title": "SendBackOut"
+      },
       "SeriesOut": {
         "properties": {
           "currency": {
@@ -18222,6 +18780,18 @@
             ],
             "title": "Direct Upload Max Bytes",
             "description": "hosted: the most one file may be in an upload request; a bigger one goes through a signed URL (null: no such cap)"
+          },
+          "connector_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connector Address",
+            "description": "what a person gives their AI assistant to connect it (null: this tik takes no assistants)"
           }
         },
         "type": "object",
