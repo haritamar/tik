@@ -29,6 +29,9 @@ const DataPage = lazy(() =>
   import("./pages/dataPage/DataPage").then((m) => ({ default: m.DataPage })),
 );
 const HomePage = lazy(() => import("./pages/home/HomePage").then((m) => ({ default: m.HomePage })));
+const RealEstatePage = lazy(() =>
+  import("./pages/realEstate/RealEstatePage").then((m) => ({ default: m.RealEstatePage })),
+);
 const ReturnsPage = lazy(() =>
   import("./pages/returns/ReturnsPage").then((m) => ({ default: m.ReturnsPage })),
 );
@@ -39,7 +42,7 @@ const TransactionsPage = lazy(() =>
   import("./pages/transactions/TransactionsPage").then((m) => ({ default: m.TransactionsPage })),
 );
 
-const BUILT = new Set(["home", "returns", "allocation", "costs"]);
+const BUILT = new Set(["home", "returns", "allocation", "realEstate", "costs"]);
 
 /** Drops the previous page's params (a range, an open drawer) when the route changes, so they
  * don't follow the portfolio to another page. */
@@ -98,6 +101,9 @@ export function App() {
                   </Route>
                   <Route path="/allocation">
                     <AllocationPage />
+                  </Route>
+                  <Route path="/real-estate">
+                    <RealEstatePage />
                   </Route>
                   <Route path="/costs">
                     <CostsPage />

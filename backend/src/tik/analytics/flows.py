@@ -161,7 +161,7 @@ class AccountData:
     estimated_note: Note | None = None
     # A property: its value makes the account's, as cash of its currency equal to it, beside the
     # rent a manager holds.
-    # `transactions` then begins with its first value, as money put in.
+    # `transactions` then begins with its first value, as money put in (`bought_in`).
     home: Home | None = None
     _moves: list[Movement] | None = field(default=None, init=False, repr=False, compare=False)
     _held: list[tuple[date, Decimal]] | None = field(
@@ -181,7 +181,7 @@ class AccountData:
         home = load_home(session, account, transactions)
         if home is not None:
             later = [t for t in transactions if t.value_date >= home.start]
-            transactions = [bought_in(account.id, home), *later]
+            transactions = [*bought_in(account.id, home), *later]
         return cls(account, health, transactions, home=home)
 
     @property
@@ -224,7 +224,7 @@ class AccountData:
             self._held = []
             held = ZERO
             for t in sorted(self.transactions, key=lambda t: t.value_date):
-                # `bought_in`, the first one, has no item
+                # the first value (`bought_in`) has no item
                 if t.property_item is not None and (moved := cash_moved(t)):
                     held += moved
                     self._held.append((t.value_date, held))

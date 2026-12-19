@@ -142,6 +142,8 @@ class Home:
     figures: tuple[Figure, ...] = ()
     renovations: Mapping[date, Decimal] = field(default_factory=dict)
     has_series: bool = False  # an index was chosen, whether or not its figures are stored
+    # The costs of buying it as typed with its purchase; 0 where a file's rows state them.
+    purchase_costs: Decimal = ZERO
     steps: tuple[_Step, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -283,21 +285,36 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
         for p in session.scalars(select(HouseIndexPoint).where(HouseIndexPoint.series.in_(wanted))):
             stored[p.series][p.date] = p.value
     renovations: dict[date, Decimal] = defaultdict(Decimal)
+    costs = details.purchase_costs or ZERO
+    if all(e.kind is not PropertyValueKind.PURCHASE for e in entered):
+        costs = ZERO
     for t in rows:
+        if t.property_item is PropertyItem.PURCHASE_COSTS:
+            costs = ZERO  # the rows say them, one by one
         if t.property_item is PropertyItem.IMPROVEMENT:
             renovations[t.value_date] += abs(t.amount_ccy)  # paid from a manager's cash: negative
     return Home(account.base_currency, details.country, details.occupancy is Occupancy.LIVED_IN,
                 entered, tuple(index_figures(details.index_series, stored)),
-                dict(renovations), details.index_series is not None)  # fmt: skip
+                dict(renovations), details.index_series is not None, costs)  # fmt: skip
 
 
-def bought_in(account_id: int, home: Home) -> Transaction:
+def first_value(home: Home) -> Decimal:
+    """Its value on its first day, less what a renovation of that day already says."""
+    return home.value(home.start) - home.renovations.get(home.start, ZERO)
+
+
+def bought_in(account_id: int, home: Home) -> list[Transaction]:
     """The property's first value as money put in on its first day, so that its return starts
-    there; never added to the session. Less what a renovation of that day already says."""
-    day = home.start
-    amount = home.value(day) - home.renovations.get(day, ZERO)
-    return Transaction(
-        account_id=account_id, value_date=day, type=TransactionType.CASH_DEPOSIT,
-        raw_action="first value", currency=home.currency, amount_ccy=amount, commission=ZERO,
-        custody_fee=ZERO, tax_il=ZERO, tax_foreign=ZERO, raw_json={},
-    )  # fmt: skip
+    there, then the costs of buying typed with it, if any; never added to the session."""
+
+    def put_in(amount: Decimal, said: str, item: PropertyItem | None) -> Transaction:
+        return Transaction(
+            account_id=account_id, value_date=home.start, type=TransactionType.CASH_DEPOSIT,
+            raw_action=said, currency=home.currency, amount_ccy=amount, commission=ZERO,
+            custody_fee=ZERO, tax_il=ZERO, tax_foreign=ZERO, raw_json={}, property_item=item,
+        )  # fmt: skip
+
+    out = [put_in(first_value(home), "first value", None)]
+    if home.purchase_costs:
+        out.append(put_in(home.purchase_costs, "purchase costs", PropertyItem.PURCHASE_COSTS))
+    return out

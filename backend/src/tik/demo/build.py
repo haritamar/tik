@@ -52,7 +52,7 @@ from tik.marketdata.prices import (
     PriceTable,
 )
 from tik.marketdata.splits import split_factor
-from tik.properties import Value, add_property, index_of, set_value
+from tik.properties import Value, add_property, index_of, set_purchase_costs, set_value
 from tik.reconcile.closed import answer_closed
 from tik.reconcile.freshness import data_as_of
 from tik.reconcile.health import account_health
@@ -308,7 +308,8 @@ def _tag(session: Session, demo: Demo, portfolio: Portfolio) -> None:
 
 def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
     """Two invented homes, added with the app's own code: one its owner lives in, whose purchase
-    is known by its month and which was appraised since, and one rented out, known from a value."""
+    is known by its month and which was appraised since, and one rented out, with the costs of
+    buying it."""
     bought, seen = home_since(today), add_months(today, -14)
     home = add_property(
         session, portfolio, name=HOME, country="IL", city="Haifa",
@@ -318,12 +319,13 @@ def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
     )  # fmt: skip
     appraisal = Value(seen, Decimal(2_100_000), PropertyValueKind.APPRAISAL)
     set_value(session, home, appraisal, today)
-    add_property(
+    flat = add_property(
         session, portfolio, name=FLAT, country="IL", city="Be'er Sheva",
         occupancy=Occupancy.RENTED, has_mortgage=False, area_sqm=Decimal(64), today=today,
         index_series=index_of("IL", "Be'er Sheva"),
-        first=Value(flat_since(today), Decimal(890_000), PropertyValueKind.KNOWN_VALUE),
+        first=Value(flat_since(today), Decimal(890_000), PropertyValueKind.PURCHASE),
     )  # fmt: skip
+    set_purchase_costs(session, flat, Decimal(31_500))
     session.commit()
 
 

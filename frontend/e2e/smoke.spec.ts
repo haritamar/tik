@@ -91,7 +91,7 @@ test.describe("the desktop header with two portfolios and many questions", () =>
         const header = page.locator("header").first();
         const nav = header.getByRole("navigation");
         const links = nav.getByRole("link");
-        await expect(links).toHaveCount(6);
+        await expect(links).toHaveCount(7);
         // The layout may switch once after the first paint (fonts, badge): let it settle,
         // so no part is read before it has moved to its place.
         const layout = header.locator("[data-layout]");
