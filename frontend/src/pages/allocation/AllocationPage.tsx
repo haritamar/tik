@@ -590,6 +590,7 @@ function UnclassifiedCard({
   const partly = [...parts].flatMap(([id, p]) =>
     p.kind === "partly" ? [{ id, share: p.share }] : [],
   );
+  const named = !namesState.pending && !namesState.failed;
   const list = (items: readonly { id: number; share?: number | null }[], fb: string) => (
     <Stack gap={0} component="ul" data-fb={fb} style={{ listStyle: "none", margin: 0, padding: 0 }}>
       {items.map(({ id, share }) => {
@@ -628,23 +629,24 @@ function UnclassifiedCard({
       <Text fz={15} fw={600} c={token("warn")}>
         {t("allocation.unclassified", { count: parts.size })}
       </Text>
-      <NamesGate state={namesState}>
-        {full.length > 0 && (
-          <Stack gap={4}>
-            <Text fz={14}>{t("allocation.unclassifiedBody")}</Text>
-            {list(
+      {full.length > 0 && (
+        <Stack gap={4}>
+          <Text fz={14}>{t("allocation.unclassifiedBody")}</Text>
+          {named &&
+            list(
               full.map((id) => ({ id })),
               "unclassified-full",
             )}
-          </Stack>
-        )}
-        {partly.length > 0 && (
-          <Stack gap={4}>
-            <Text fz={14}>{t("allocation.unclassifiedPartlyBody")}</Text>
-            {list(partly, "unclassified-partly")}
-          </Stack>
-        )}
-      </NamesGate>
+        </Stack>
+      )}
+      {partly.length > 0 && (
+        <Stack gap={4}>
+          <Text fz={14}>{t("allocation.unclassifiedPartlyBody")}</Text>
+          {named && list(partly, "unclassified-partly")}
+        </Stack>
+      )}
+      {/* Only the lists need names: one skeleton (or retry) stands in for both. */}
+      <NamesGate state={namesState}>{null}</NamesGate>
     </Card>
   );
 }

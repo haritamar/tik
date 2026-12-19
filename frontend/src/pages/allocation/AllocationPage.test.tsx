@@ -359,6 +359,50 @@ describe("Allocation", () => {
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
+  it.each([
+    ["load", () => new Promise<Response>(() => undefined), 0],
+    ["fail to load", () => failure(), 1],
+  ])(
+    "explains both unclassified groups while the security names %s",
+    async (_, securities, retries) => {
+      const [first, loan, third] = ALLOCATION.holdings;
+      fakeApi(
+        portfolioRoutes({
+          "/api/securities": securities,
+          "/api/analytics/allocation": {
+            ...ALLOCATION,
+            holdings: [
+              {
+                ...first,
+                classes: [
+                  { asset_class: "stocks", value: "55250", share_of_holding: 0.85 },
+                  { asset_class: "unclassified", value: "9750", share_of_holding: 0.15 },
+                ],
+              },
+              loan,
+              {
+                ...third,
+                classes: [{ asset_class: "unclassified", value: "40000", share_of_holding: 1 }],
+                class_source: "none",
+              },
+            ],
+          },
+        }),
+      );
+      renderWithProviders(<AllocationPage />);
+      const card = await screen.findByLabelText("שני ניירות ללא סיווג");
+      // One retry for the card, not one per group, and no security by its bare id.
+      await waitFor(() => {
+        expect(within(card).queryAllByRole("button", { name: "ניסיון חוזר" })).toHaveLength(
+          retries,
+        );
+      });
+      expect(card).toHaveTextContent(/קבע שם את סוג הנכס/);
+      expect(card).toHaveTextContent(/יודע ממה מורכב חלק/);
+      expect(within(card).queryAllByRole("listitem")).toHaveLength(0);
+    },
+  );
+
   it("words a leveraged fund's unclassified share of the holding, without the leverage line", async () => {
     const [first, ...rest] = ALLOCATION.holdings;
     fakeApi(
