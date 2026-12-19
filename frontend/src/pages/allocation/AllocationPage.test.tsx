@@ -10,6 +10,8 @@ import {
   ALLOCATION,
   failure,
   fakeApi,
+  HOME_ABROAD,
+  NO_RATE,
   portfolioRoutes,
   PROPERTY,
   renderWithProviders,
@@ -744,6 +746,24 @@ describe("Allocation", () => {
     renderWithProviders(<AllocationPage />);
     const left = await screen.findByRole("region", { name: stocks });
     expect(within(left).getByText(badge).closest("div")).toHaveTextContent("Fund I");
+  });
+
+  it("says a property left out alone only lacks an exchange rate", async () => {
+    fakeApi(
+      portfolioRoutes({
+        "/api/accounts": [HOME_ABROAD],
+        "/api/analytics/allocation": {
+          ...ALLOCATION,
+          holdings: [],
+          left_out: [3],
+          problems: [NO_RATE],
+        },
+      }),
+    );
+    renderWithProviders(<AllocationPage />);
+    expect(await screen.findByText(/כי חסר שער חליפין/)).toHaveTextContent("Home abroad");
+    expect(screen.queryByText(/חשבון אחד לא נכלל/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "לדף הנתונים" })).not.toBeInTheDocument();
   });
 
   it("shows holdings as cards on a phone", async () => {

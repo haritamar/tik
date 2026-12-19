@@ -14,6 +14,7 @@ import {
 import { type Estimate, EstimatedFoot } from "../../analytics/EstimatedFoot";
 import { EstimatedNote } from "../../analytics/EstimatedHistory";
 import { IraBadge } from "../../analytics/IraBadge";
+import { NoRateText, splitLeftOut } from "../../analytics/leftOut";
 import { PropertyNotes } from "../../analytics/PropertyNotes";
 import {
   type AccountOut,
@@ -825,21 +826,30 @@ function AllocationContent() {
     );
   if (allocation.isError) return withScope(<ErrorState retry={() => void allocation.refetch()} />);
   const data = allocation.data;
-  if (data.holdings.length === 0)
+  if (data.holdings.length === 0) {
+    const { noRate, others } = splitLeftOut(data, accounts.data ?? []);
     return withScope(
       <Card fb="empty">
-        <EmptyState action={{ href: "#/data", label: t("analytics.toData") }}>
-          {data.left_out.length > 0
-            ? t("analytics.leftOut", { count: data.left_out.length })
-            : data.problems.length > 0
-              ? t("analytics.problems", { count: distinctNotes(data.problems).length })
-              : scopeChoice === "all"
-                ? t("allocation.empty")
-                : t("allocation.emptyGroup")}
-        </EmptyState>
+        {noRate.length > 0 && (
+          <EmptyState>
+            <NoRateText properties={noRate} />
+          </EmptyState>
+        )}
+        {(others > 0 || noRate.length === 0) && (
+          <EmptyState action={{ href: "#/data", label: t("analytics.toData") }}>
+            {others > 0
+              ? t("analytics.leftOut", { count: others })
+              : data.problems.length > 0
+                ? t("analytics.problems", { count: distinctNotes(data.problems).length })
+                : scopeChoice === "all"
+                  ? t("allocation.empty")
+                  : t("allocation.emptyGroup")}
+          </EmptyState>
+        )}
         <ProblemList problems={data.problems} />
       </Card>,
     );
+  }
   const openSecurity = (id: number) => {
     const holding = data.holdings.find((h) => h.security_id === id);
     setDrawer({

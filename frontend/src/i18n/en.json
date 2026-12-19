@@ -2364,6 +2364,7 @@
   },
   "property": {
     "title": "Estimated property values",
+    "noRate": "The figures here leave out <names/>, because an exchange rate is missing. It comes with the next update of market data.",
     "basis": {
       "entered": "A value entered for this day.",
       "district_index": "Estimated from the district house-price index of {{month}}.",
