@@ -17,7 +17,7 @@ from tik.marketdata.house_places import build, is_published, places, series_of_t
         ("ירושלים", 1), ("Jerusalem", 1), ("חיפה", 3), ("haifa", 3), ("Tel Aviv", 5),
         ("תל אביב-יפו", 5), ("תל אביב", 5), ("Petah Tikva", 4), ("Herzliya", 5),
         ("Rishon LeZion", 4), ("באר שבע", 6), ("Beer Sheva", 6), ("Eilat", 6), ("Safed", 2),
-        ("Acre", 2), ("Kfar Saba", 4),
+        ("Acre", 2), ("Kfar Saba", 4), ("Beit Shemesh", 1), ("Bnei Brak", 5), ("Jaffa", 5),
     ],
 )  # fmt: skip
 def test_a_town_has_its_districts_index(name: str, district: int) -> None:

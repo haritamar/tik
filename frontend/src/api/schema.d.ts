@@ -6605,7 +6605,8 @@ export interface components {
      * @description What a day's value rests on.
      * @enum {string}
      */
-    ValueBasis: "entered" | "district_index" | "national_index" | "area_index" | "flat";
+    ValueBasis:
+      "entered" | "district_index" | "national_index" | "area_index" | "awaiting_index" | "flat";
     /**
      * View
      * @enum {string}

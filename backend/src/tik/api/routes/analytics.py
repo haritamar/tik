@@ -757,6 +757,12 @@ def _compute_costs(
     end = _not_future(end)
     loaded, problems, dropped = _checked(session, _accounts(session, portfolio, group, account_id))
     market = Market(session, portfolio.id)
+    # A property has no costs of its own, only a value the shares are of: from the first day it can
+    # be valued, as in the other figures, so that an old one doesn't leave every share out.
+    for i, d in enumerate(loaded):
+        if d.home is not None:
+            fitted = settle(session, d.account, market, end, currency)
+            loaded[i] = fitted if isinstance(fitted, AccountData) else d
     facts = FundFacts(session)
     rows: list[YearCostsOut] = []
     kept: list[AccountData] = []

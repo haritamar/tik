@@ -94,10 +94,12 @@ def add_property(
     """A new property, starting at its purchase or at a value known on a day."""
     if country not in CURRENCIES:
         raise PropertyError("unknown_country", f"tik has no properties in {country!r} yet")
+    if not name.strip():
+        raise PropertyError("name_required", "a name can't be empty")
     check_index(country, index_series)
     first = _checked(country, first, today)
     account = Account(
-        portfolio_id=portfolio.id, institution=Institution.MANUAL, display_name=name,
+        portfolio_id=portfolio.id, institution=Institution.MANUAL, display_name=name.strip(),
         account_kind=AccountKind.PROPERTY, cash_model=CashModel.INSIDE,
         base_currency=CURRENCIES[country],
     )  # fmt: skip

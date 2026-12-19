@@ -118,13 +118,15 @@ def _line(
 ) -> Line:
     """The scope's value (each account at its last known one) and its return (each account with a
     history, up to its last valued day, but for a home its owner lives in). Every account has
-    begun by `end`."""
+    begun by `end`. `since` is the return's first day, so such a home sets it only where nothing
+    else is in scope."""
     flows = scope_flows([d for d in scope if d.has_returns], market, date.min, end, currency, view)
     value = sum((since(d, market, end, currency).value(end) for d in scope), Decimal(0))
     first = min(
         [f.day for f in flows if f.kind == "opening"]
-        + [d.start if d.history else d.last_day(end) for d in scope if not d.has_returns]
-    )
+        + [d.last_day(end) for d in scope if not d.history],
+        default=None,
+    ) or min(d.start for d in scope)
     real: Return | None = None
     if currency == "ILS" and flows:  # the Israeli CPI deflates shekels, not dollars
         try:
@@ -390,6 +392,7 @@ BASIS_SAID = {
     ValueBasis.DISTRICT_INDEX: "estimated from the district index",
     ValueBasis.NATIONAL_INDEX: "estimated from the national index",
     ValueBasis.AREA_INDEX: "estimated from the area's index",
+    ValueBasis.AWAITING_INDEX: "held flat until its index is fetched",
     ValueBasis.FLAT: "held flat, with no index",
 }
 KIND_SAID = {

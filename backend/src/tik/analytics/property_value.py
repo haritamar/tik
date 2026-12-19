@@ -59,7 +59,8 @@ class ValueBasis(StrEnum):
     DISTRICT_INDEX = "district_index"  # carried by the index of an Israeli district
     NATIONAL_INDEX = "national_index"  # by Israel's national index, where a district has none
     AREA_INDEX = "area_index"  # by the index of an American metropolitan area
-    FLAT = "flat"  # held as it was: there is no index
+    AWAITING_INDEX = "awaiting_index"  # held as it was until the refresh fetches its index
+    FLAT = "flat"  # held as it was: there is no index, or none yet on that day
 
 
 @dataclass(frozen=True)
@@ -134,6 +135,7 @@ class Home:
     entered: tuple[Entered, ...]
     figures: tuple[Figure, ...] = ()
     renovations: Mapping[date, Decimal] = field(default_factory=dict)
+    has_series: bool = False  # an index was chosen, whether or not its figures are stored
     steps: tuple[_Step, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -205,10 +207,12 @@ class Home:
         if checked.day == day:
             basis, figure = ValueBasis.ENTERED, None
         else:
-            basis = ValueBasis.FLAT if figure is None else figure.basis
+            waits = self.has_series and not self.figures
+            none = ValueBasis.AWAITING_INDEX if waits else ValueBasis.FLAT
+            basis = none if figure is None else figure.basis
         years = day.year - checked.day.year - ((day.month, day.day)
                                                < (checked.day.month, checked.day.day))  # fmt: skip
-        yearly = BAND_PER_YEAR_FLAT if basis is ValueBasis.FLAT else BAND_PER_YEAR
+        yearly = BAND_PER_YEAR_FLAT if figure is None else BAND_PER_YEAR
         band = min(BAND + yearly * years, BAND_MOST)
         return Estimate(day, value, (value * (1 - band)).quantize(CENT),
                         (value * (1 + band)).quantize(CENT), basis,
@@ -271,7 +275,7 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
             renovations[t.value_date] += t.amount_ccy
     return Home(account.base_currency, details.country, details.occupancy is Occupancy.LIVED_IN,
                 entered, tuple(index_figures(details.index_series, stored)),
-                dict(renovations))  # fmt: skip
+                dict(renovations), details.index_series is not None)  # fmt: skip
 
 
 def bought_in(account_id: int, home: Home) -> Transaction:

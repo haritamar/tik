@@ -26,7 +26,16 @@ COLUMNS = {"he": "שם יישוב", "en": "שם יישוב באנגלית", "dis
 
 SPELLINGS = str.maketrans("qw", "kv")
 # English names in use that no spelling rule leads to from the one CBS prints.
-ALSO_CALLED = {"Safed": "Zefat", "Eilat": "Elat", "Kfar Saba": "Kefar Sava", "Acre": "Akko"}
+ALSO_CALLED = {
+    "Safed": "Zefat", "Eilat": "Elat", "Kfar Saba": "Kefar Sava", "Acre": "Akko",
+    "Jaffa": "Tel Aviv-Yafo", "Caesarea": "Qesaryya", "Beit Shemesh": "Bet Shemesh",
+    "Beit She'an": "Bet She'an", "Bnei Brak": "Bene Beraq", "Sderot": "Sederot",
+    "Kiryat Shmona": "Qiryat Shemona", "Kiryat Malachi": "Qiryat Mal'akhi",
+    "Zichron Yaakov": "Zikhron Ya'aqov", "Givat Shmuel": "Giv'at Shemu'el",
+    "Beitar Illit": "Betar Illit", "Yokneam": "Yoqne'am Illit", "Meitar": "Metar",
+    "Tirat Carmel": "Tirat Karmel", "Rechasim": "Rekhasim", "Kochav Yair": "Kokhav Ya'ir",
+    "Shfaram": "Shefar'am",
+}  # fmt: skip
 
 
 class Places(TypedDict):

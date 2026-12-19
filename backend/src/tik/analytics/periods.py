@@ -427,15 +427,18 @@ def by_tag(
     if untagged := [s for s in held if s not in tagged]:
         add("untagged", None, "", untagged)
     if homes:
-        mark = market.mark()
-        try:
-            worth_now = sum((since(d, market, end, currency).value(end) for d in homes), ZERO)
-            out.append(TagReturn("property", None, "", worth_now, None, ()))
-        except MarketError as e:
-            market.forget_since(mark)
-            if on_error is None:
-                raise
-            on_error(e)
+        worth_now: list[Decimal] = []
+        for d in homes:
+            mark = market.mark()
+            try:
+                worth_now.append(since(d, market, end, currency).value(end))
+            except MarketError as e:  # the others still count
+                market.forget_since(mark)
+                if on_error is None:
+                    raise
+                on_error(e)
+        if worth_now:
+            out.append(TagReturn("property", None, "", sum(worth_now, ZERO), None, ()))
         if not counted:
             return out
     mark = market.mark()

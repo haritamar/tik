@@ -17418,6 +17418,7 @@
           "district_index",
           "national_index",
           "area_index",
+          "awaiting_index",
           "flat"
         ],
         "title": "ValueBasis",

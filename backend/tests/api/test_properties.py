@@ -61,7 +61,9 @@ def test_a_property_is_added_valued_and_deleted(client: TestClient) -> None:
     assert (home["currency"], home["city"], home["street"], home["area_sqm"]) == (
         "ILS", "Jerusalem", "Example 1", "82.5")  # fmt: skip
     assert home["index_series"].startswith("cbs:") and home["has_mortgage"] is True
-    assert home["estimate"]["value"] == "1000000.00" and home["estimate"]["basis"] == "flat"
+    assert (
+        home["estimate"]["value"] == "1000000.00" and home["estimate"]["basis"] == "awaiting_index"
+    )
     url = f"/api/properties/{home['account_id']}"
 
     seen = {"date": "2024-05-20", "month_only": True, "amount": "1200000", "kind": "appraisal"}
@@ -186,10 +188,13 @@ def test_a_home_lived_in_counts_in_the_value_and_in_no_return(client: TestClient
 
     summary = get(client, "summary", end="2024-12-31")
     total = summary["total"]
-    assert D(total["value"]) == D(before["value"]) + 3000000 and total["since"] == "2020-01-01"
+    assert D(total["value"]) == D(before["value"]) + 3000000
+    assert total["since"] == before["since"] == "2023-01-01"  # the return's first day, beside it
+    assert get(client, "summary", end="2024-12-31", group="investments")["total"] is None
     assert total["nominal"] == before["nominal"]
     [own] = [line for line in summary["lines"] if line["account_id"] == home]
     assert own["value"] == "3000000.00" and own["nominal"]["rate"] is None
+    assert own["since"] == "2020-01-01"
     assert D(own["this_year"]["change"]) == 0
     [said] = [p for p in summary["properties"] if p["account_id"] == home]
     assert said["lived_in"] and not said["has_purchase"]
@@ -233,8 +238,18 @@ def test_a_property_abroad_without_the_old_rates(client: TestClient) -> None:
     assert get(client, "summary", end="2024-01-05")["total"]["value"] == "800000.00"
     years = get(client, "returns", end="2024-01-05")
     assert years["left_out"] == [] and get(client, "returns", by="tag", end="2024-01-05")["tags"]
+    [year] = get(client, "costs", end="2024-01-05")["totals"]
+    assert D(year["average_value"]) == 800000 and year["share"] == 0
     early = get(client, "summary", end="2023-06-30")
     assert early["total"] is None and early["problems"]  # said, not counted as nothing
+
+
+def test_one_property_without_a_rate_leaves_the_others_in_the_tag_table(client: TestClient) -> None:
+    add(client)
+    add(client, country="US")  # no dollar rate is stored
+    found = get(client, "returns", by="tag", end="2024-01-05")
+    assert [(r["kind"], r["value"]) for r in found["tags"]] == [("property", "1000000.00")]
+    assert len(found["problems"]) == 1
 
 
 def test_rows_of_a_file_keep_a_property(client: TestClient) -> None:
@@ -282,7 +297,10 @@ def test_the_cli_lists_adds_and_values_one(
     home = out[1 : out.index("]")]
     code, out = run("value", home, "--date", "01/01/2024", "--amount", "1100000")
     assert code == 0 and "01/01/2024  1,100,000.00 ILS  an appraisal" in out
-    assert "held flat, with no index, last checked against an appraisal of 01/01/2024" in out
+    assert (
+        "held flat until its index is fetched, last checked against an appraisal of 01/01/2024"
+        in out
+    )
     assert run()[1] == out == run("list")[1]
     for argv, said in (
         (("add", "B", *bought), "say where it is"),
@@ -290,6 +308,8 @@ def test_the_cli_lists_adds_and_values_one(
         (("add", "B", *bought, *where, "--index", "cbs:1"), "no house-price index"),
         (("add",), "give a name"),
         (("value", "99", *bought), "no property 99"),
+        (("value", str(2**70), *bought), "no property"),
+        (("add", " ", *bought, *where), "can't be empty"),
         (("value", home, "--date", "x", "--amount", "1"), "x"),
         (("value", home, "--date", "", "--amount", "1"), "give a date"),
         (("value", home, "--date", "01/01/2022", "--amount", "1"), "before the purchase"),

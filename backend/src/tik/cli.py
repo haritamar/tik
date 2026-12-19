@@ -385,7 +385,7 @@ def cmd_accounts(args: argparse.Namespace) -> int:
 
 
 def cmd_property(args: argparse.Namespace) -> int:
-    from sqlalchemy import select
+    from sqlalchemy import String, cast, select
 
     from tik.access import find_portfolio, local_user
     from tik.analytics.property_value import load_home
@@ -469,15 +469,18 @@ def cmd_property(args: argparse.Namespace) -> int:
                                          else args.index)
                     )  # fmt: skip
                     details = add_property(
-                        session, portfolio, name=args.target.strip(), country=args.country,
+                        session, portfolio, name=args.target, country=args.country,
                         occupancy=Occupancy(args.use), first=value, today=today, city=args.city,
                         index_series=series,
                     )  # fmt: skip
                 else:
-                    found = session.get(Property, int(args.target)) if (
-                        args.target.isdecimal()) else None  # fmt: skip
-                    owner = None if found is None else session.get(Account, found.account_id)
-                    if found is None or owner is None or owner.portfolio_id != portfolio.id:
+                    found = session.scalar(
+                        select(Property)
+                        .join(Account, Account.id == Property.account_id)
+                        .where(Account.portfolio_id == portfolio.id,
+                               cast(Property.account_id, String) == args.target)
+                    )  # fmt: skip
+                    if found is None:
                         print(f"no property {args.target} for {args.portfolio}")
                         return 1
                     details = found
