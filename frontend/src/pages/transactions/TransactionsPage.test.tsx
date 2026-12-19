@@ -277,6 +277,14 @@ describe("the Transactions page", () => {
     expect(screen.getByText(s.why.cashPaired)).toBeInTheDocument();
   });
 
+  it("doesn't offer a property in the account filter, as it has no rows", async () => {
+    state.accounts.push(account(3, { display_name: "Home", account_kind: "property" }));
+    renderPage();
+    await screen.findByRole("table");
+    const offered = within(screen.getByLabelText(s.account)).getAllByRole("option");
+    expect(offered.map((o) => o.textContent)).toEqual([s.allAccounts, "Bank", "Broker"]);
+  });
+
   it("filters, shows a chip per filter and removes them", async () => {
     renderPage();
     await screen.findByRole("table");

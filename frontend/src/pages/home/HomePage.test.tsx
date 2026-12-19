@@ -2,12 +2,17 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setCurrentPortfolio } from "../../api/client";
+import en from "../../i18n/en.json";
+import he from "../../i18n/he.json";
 import { media } from "../../setupTests";
 import {
+  ACCOUNTS,
   ALLOCATION,
   failure,
   fakeApi,
   HEALTH,
+  HOME_ABROAD,
+  NO_RATE,
   OUTDATED,
   portfolioRoutes,
   renderWithProviders,
@@ -455,6 +460,94 @@ describe("Home", () => {
     const table = await screen.findByRole("region", { name: "פירוט" });
     expect(await within(table).findByText("Broker A")).toBeInTheDocument();
     expect(screen.getByText(/חשבון אחד לא נכלל/)).toBeInTheDocument();
+  });
+
+  describe("a portfolio with properties", () => {
+    const nothing = { ...SUMMARY, lines: [], total: null, group_totals: [] };
+    /** The page's text once it says `expected`, with the name in its place. */
+    const said = (key: string) =>
+      key.replace("<names/>", HOME_ABROAD.display_name).replace(/\s+/g, " ");
+
+    it.each([
+      ["he", he],
+      ["en", en],
+    ] as const)(
+      "says a property left out only lacks an exchange rate (%s)",
+      async (lang, words) => {
+        window.localStorage.setItem("tik-language", lang);
+        fakeApi(
+          portfolioRoutes({
+            "/api/accounts": [...ACCOUNTS, HOME_ABROAD],
+            "/api/analytics/summary": { ...SUMMARY, left_out: [3], problems: [NO_RATE] },
+          }),
+        );
+        const { container } = renderWithProviders(<HomePage />);
+        await waitFor(() => {
+          expect(text(container.querySelector("[data-fb='property-no-rate']"))).toBe(
+            said(words.property.noRate),
+          );
+        });
+        expect(container).not.toHaveTextContent(
+          words.analytics.leftOut_one.replace("{{count}}", "1"),
+        );
+      },
+    );
+
+    it("counts an account that isn't a property beside it", async () => {
+      fakeApi(
+        portfolioRoutes({
+          "/api/accounts": [...ACCOUNTS, HOME_ABROAD],
+          "/api/analytics/summary": { ...SUMMARY, left_out: [2, 3], problems: [NO_RATE] },
+        }),
+      );
+      const { container } = renderWithProviders(<HomePage />);
+      expect(await screen.findByText(/חשבון אחד לא נכלל/)).toBeInTheDocument();
+      expect(text(container.querySelector("[data-fb='property-no-rate']"))).toBe(
+        said(he.property.noRate),
+      );
+    });
+
+    it("keeps the usual words for a property left out for another reason", async () => {
+      fakeApi(
+        portfolioRoutes({
+          "/api/accounts": [...ACCOUNTS, HOME_ABROAD],
+          "/api/analytics/summary": { ...SUMMARY, left_out: [3], problems: [] },
+        }),
+      );
+      const { container } = renderWithProviders(<HomePage />);
+      expect(await screen.findByText(/חשבון אחד לא נכלל/)).toBeInTheDocument();
+      expect(container.querySelector("[data-fb='property-no-rate']")).toBeNull();
+    });
+
+    it("has no freshness card, nor a link to Data, when nothing expects a report", async () => {
+      fakeApi(
+        portfolioRoutes({
+          "/api/accounts": [HOME_ABROAD],
+          "/api/health/accounts": [],
+          "/api/analytics/summary": { ...nothing, left_out: [3], problems: [NO_RATE] },
+        }),
+      );
+      const { container } = renderWithProviders(<HomePage />);
+      await waitFor(() => {
+        expect(container.querySelector("[data-fb='property-no-rate']")).not.toBeNull();
+        expect(screen.queryByRole("region", { name: he.home.freshness })).toBeNull();
+      });
+      expect(screen.queryByRole("link", { name: he.analytics.toData })).toBeNull();
+    });
+
+    it("keeps the card, without a count, while a file waits for an answer", async () => {
+      fakeApi(
+        portfolioRoutes({
+          "/api/accounts": [HOME_ABROAD],
+          "/api/health/accounts": [],
+          "/api/health/open-counts": { questions: 0, held_files: 1, stale: 0 },
+        }),
+      );
+      renderWithProviders(<HomePage />);
+      const card = await screen.findByRole("region", { name: he.home.freshness });
+      expect(await within(card).findByText(he.home.filesWaiting_one)).toBeInTheDocument();
+      expect(card).not.toHaveTextContent(/מתוך/);
+    });
   });
 
   it("counts the accounts the summary left out, not those the returns total left out", async () => {

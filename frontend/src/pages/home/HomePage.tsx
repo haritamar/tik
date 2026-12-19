@@ -3,6 +3,7 @@ import { Trans, useTranslation } from "react-i18next";
 
 import { Approximate } from "../../analytics/Approximate";
 import { EstimatedMark } from "../../analytics/EstimatedHistory";
+import { NoRateText, splitLeftOut } from "../../analytics/leftOut";
 import type { AccountHealth, AccountOut } from "../../analytics/queries";
 import {
   type AllocationOut,
@@ -235,6 +236,10 @@ function FreshnessCard({
   const ok = rows.filter((h) => h.status === "ok" && !h.stale).length;
   const attention = rows.filter((h) => h.status !== "ok" || h.stale);
   const waiting = counts?.heldFiles ?? rows.reduce((n, h) => n + h.held_imports, 0);
+  // Nothing here expects a report (a portfolio with only properties): no count to show, and no
+  // card unless something waits for an answer.
+  const none = health?.length === 0;
+  if (none && waiting === 0 && !questions) return null;
   const pill = {
     fontSize: 15,
     color: token("warn"),
@@ -252,9 +257,11 @@ function FreshnessCard({
       {health === undefined ? (
         <CardSkeleton lines={2} />
       ) : (
-        <Text fz={18} fw={600}>
-          {t("home.accountsUpToDate", { ok, count: rows.length })}
-        </Text>
+        !none && (
+          <Text fz={18} fw={600}>
+            {t("home.accountsUpToDate", { ok, count: rows.length })}
+          </Text>
+        )
       )}
       {attention.map((h) => {
         const name = names.get(h.account_id) ?? h.label;
@@ -311,14 +318,23 @@ function HomeContent() {
   const data = summary.data;
   const accountList = accounts.data ?? [];
   // The accounts the total can't count (one that only starts after the end date isn't one).
-  const leftOut = data.left_out.length;
+  const leftOut = splitLeftOut(data, accountList);
   if (!data.total) {
     return (
       <Stack gap={20}>
         <Card fb="empty">
-          <EmptyState action={{ href: "#/data", label: t("analytics.toData") }}>
-            {leftOut > 0 ? t("analytics.leftOut", { count: leftOut }) : t("home.empty")}
-          </EmptyState>
+          {leftOut.noRate.length > 0 && (
+            <EmptyState>
+              <NoRateText properties={leftOut.noRate} />
+            </EmptyState>
+          )}
+          {(leftOut.others > 0 || leftOut.noRate.length === 0) && (
+            <EmptyState action={{ href: "#/data", label: t("analytics.toData") }}>
+              {leftOut.others > 0
+                ? t("analytics.leftOut", { count: leftOut.others })
+                : t("home.empty")}
+            </EmptyState>
+          )}
         </Card>
         <FreshnessCard health={health.data} accounts={accountList} />
       </Stack>
@@ -332,9 +348,14 @@ function HomeContent() {
         <ReturnCard summary={data} returns={returns.data} accounts={accountList} />
         <FreshnessCard health={health.data} accounts={accountList} />
       </Group>
-      {leftOut > 0 && (
+      {leftOut.noRate.length > 0 && (
         <Text fz={14} c={token("warn")}>
-          {t("analytics.leftOut", { count: leftOut })}{" "}
+          <NoRateText properties={leftOut.noRate} />
+        </Text>
+      )}
+      {leftOut.others > 0 && (
+        <Text fz={14} c={token("warn")}>
+          {t("analytics.leftOut", { count: leftOut.others })}{" "}
           <Anchor href="#/data" c={token("link")} fz={14} fw={600}>
             {t("analytics.toData")}
           </Anchor>

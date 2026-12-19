@@ -262,6 +262,13 @@ def test_costs_leave_out_a_property_without_any_rate(
 ) -> None:
     add(client)
     abroad = add(client, name="Abroad", country="US")["account_id"]  # no dollar rate is stored
+    # The pages say this one only lacks a rate by the note's code and account.
+    for figures in (get(client, "summary", end="2024-12-31"),
+                    get(client, "allocation", day="2024-12-31")):  # fmt: skip
+        assert figures["left_out"] == [abroad]
+        assert [(p["code"], p["params"]["account"]) for p in figures["problems"]] == [
+            ("no_rate_at_all", "Abroad")
+        ]
     found = get(client, "costs", end="2024-12-31")
     assert found["left_out"] == [abroad] and "Abroad" in found["problems"][0]["text"]
     # The rest is still valued; a share is of everything, so there is none while one is left out.

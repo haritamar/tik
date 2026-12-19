@@ -105,7 +105,10 @@ export function FiltersPanel({
           }}
           data={[
             { value: ALL, label: t("transactions.allAccounts") },
-            ...[...accounts.values()].map((a) => ({ value: String(a.id), label: a.display_name })),
+            // A property has no rows here (#28 gives it some).
+            ...[...accounts.values()]
+              .filter((a) => a.account_kind !== "property")
+              .map((a) => ({ value: String(a.id), label: a.display_name })),
           ]}
           style={field}
         />

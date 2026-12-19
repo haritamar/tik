@@ -144,6 +144,29 @@ export const ACCOUNTS: S["AccountOut"][] = [
   },
 ];
 
+/** A property abroad, as an account, and why it is left out while its currency has no rate. */
+export const HOME_ABROAD: S["AccountOut"] = {
+  id: 3,
+  institution: "manual",
+  external_account_no: null,
+  display_name: "Home abroad",
+  account_kind: "property",
+  is_ira: false,
+  cash_model: "inside",
+  base_currency: "USD",
+  group: "real_estate",
+  group_is_default: true,
+  cadence: "monthly",
+  cadence_is_default: true,
+  fetchable: false,
+  auto_save_fetches: null,
+};
+export const NO_RATE: S["NoteOut"] = {
+  code: "no_rate_at_all",
+  params: { account: "Home abroad", currency: "USD" },
+  text: "Home abroad: there is no USD exchange rate at all",
+};
+
 /** An account counted at its last known value: something it holds has no price. */
 export const OUTDATED: S["OutdatedOut"] = {
   account_id: 1,
