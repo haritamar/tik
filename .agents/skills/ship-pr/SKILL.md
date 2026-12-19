@@ -50,17 +50,19 @@ none.
 The plan section(s) for the full design, code paths, related issues and PRs.
 
 ## Touches
-`backend/src/tik/api/deps.py`, `frontend/src/pages/dataPage/`, `backend/alembic/versions/`
+`backend/src/tik/api/deps.py`, `frontend/src/pages/Home.tsx`, `backend/alembic/versions/`
 
 ## Depends on
 old#123
 ```
 
-"Touches" lists, as backticked paths, the files or folders the change will edit (a folder covers
-everything under it), so the orchestrator can run issues that don't overlap side by side. Plan,
+"Touches" lists, as backticked paths, the files the change will edit, so the orchestrator can run
+issues that don't overlap side by side. Name a folder only when the change really spans it or adds
+files whose names aren't known yet: a folder covers, and blocks, everything under it. Plan,
 locale and generated files (`docs/plan/`, `docs/PLAN.md`, `he.json`, `en.json`, `openapi.json`,
-`schema.d.ts`) are optional: their conflicts are quick to resolve, so they never block. A
-migration names `backend/alembic/versions/`. "Depends on" lists only the issues that must merge
+`schema.d.ts`) are optional: their conflicts are quick to resolve, so they never block. Nor do the
+files that changes mostly add to: `backend/src/tik/db/models.py`, `backend/src/tik/api/schemas.py`
+and `backend/alembic/versions/` (what a migration names), by these full paths only. "Depends on" lists only the issues that must merge
 first, else `Nothing.`; anything softer ("coordinate with #N", "after #N would be nicer") goes
 under "Pointers". After `gh issue create`, run `python3 scripts/orchestrate.py check N`: it exits 1 with
 what the orchestrator can't read.
@@ -76,7 +78,7 @@ decisions are fine).
    title and description): open your own, in your own words, and claim that. The orchestrator
    warns about such a claim and ignores its "Touches".
    Skip yours if it is among them with a live claim (below). Also skip an issue whose
-   "Touches" overlaps a claimed one's, unless the overlap is small (a few locale keys); an
+   "Touches" overlaps a claimed one's, unless they share only files that never block (above); an
    issue with no "Touches" section is judged from its text, and when in doubt counts as
    overlapping.
 2. `gh issue edit N --add-label in-progress` and
@@ -97,6 +99,22 @@ saying so in a comment.
 Releasing: merging a `Closes #N` PR closes the issue. When the issue stays open (a `Part of #N`
 PR, or stopping without merging), the session holding the claim that stands removes the
 `in-progress` label and comments "Released" with what is left.
+
+### Keep Touches true
+
+Once there is a plan, and again when the PR opens (`git diff --name-only origin/main...HEAD`),
+compare the issue's "Touches" with the files the change really edits. When they differ, edit that
+section and nothing else:
+
+```bash
+python3 scripts/orchestrate.py show N \
+  | sed -E -e '1,3d' -e '/^(--- comment by |\[[0-9]+ comment)/,$d' > <scratch>/body.md
+# check that the file is the whole description and nothing more, edit its Touches, then:
+gh issue edit N --body-file <scratch>/body.md && python3 scripts/orchestrate.py check N
+```
+
+If the corrected section overlaps an issue in progress (step 0's list), neither stops: comment on
+your own issue, naming the other, so that whoever merges second expects the rebase.
 
 ### Asking from a headless session
 
@@ -152,6 +170,7 @@ counted for this PR (step 6). A relative path, or none, leaves the agent out of 
 
 ## 2. Change, with tests and the plan
 
+- Planned it? Correct the issue's "Touches" ("Keep Touches true", step 0).
 - Tests for every module touched, in the same change. Expected-value tests are never skipped.
 - Departs from the plan (`docs/plan/`) or settles an open question? Update the plan in the same PR; tick
   the item that names this issue (or that the issue's "Plan:" line names) only once its tests
@@ -186,7 +205,8 @@ gh pr create --draft --title "..." --body "...
 Closes #N"
 ```
 
-A batch PR has one `Closes #N` line per issue.
+A batch PR has one `Closes #N` line per issue. Then check the issue's "Touches" against the diff
+("Keep Touches true", step 0).
 
 CI doesn't run on a draft (old#179, old#217): a push to one starts only a draft run, where
 `changes` is skipped and `ci-ok` fails. Mark the PR ready once the review has nothing blocking and
@@ -326,12 +346,32 @@ It prints nothing and fails when no agent's brief named the worktree (then nothi
 an empty record would hide an earlier one). Post it once per PR, just before the merge; a later
 one replaces it on the page.
 
-Then queue the merge. `--auto` waits for `ci-ok` and merges; `--match-head-commit` makes sure
+Then queue the merge (not for a PR that adds a migration: below). `--auto` waits for `ci-ok` and merges; `--match-head-commit` makes sure
 what merges is the commit that was reviewed. Any later push drops the queued merge: queue it
 again after a push.
 
 ```bash
 gh pr merge <number> --squash --auto --match-head-commit "$(git rev-parse HEAD)"
+```
+
+**A PR that adds a migration is never queued with `--auto`:** another migration could land on
+`main` while it waits, and the two would share a parent, which git and the branch's CI don't see.
+Wait for CI (the background watch), and once it is green look at `main` and merge in one command:
+
+```bash
+git fetch -q origin main \
+  && git diff --quiet HEAD...origin/main -- backend/alembic/versions \
+  && gh pr merge <number> --squash --match-head-commit "$(git rev-parse HEAD)" \
+  || echo "Not merged"
+```
+
+Not merged with no other error means that `main` gained a migration: rebase and re-point
+`down_revision` (above), wait for CI on the new head, and run it again. If two heads still reach
+`main`, `backend/tests/test_migrations.py` fails there: fix `main` first.
+
+Either way, clean up after the merge:
+
+```bash
 # once it has merged (a background `gh pr checks <number> --watch`, then `gh pr view <number> --json state`):
 cd <main checkout>          # the original clone, on main
 git worktree remove ../tik-<name>
