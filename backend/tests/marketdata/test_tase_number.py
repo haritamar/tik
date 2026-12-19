@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from tik.analytics.fund_metadata import FundFacts
 from tik.db.enums import CurrencySource, PriceSource, PriceUnit, SecurityKind
 from tik.db.models import FundExposure, Price, Security
-from tik.ingest.staging import _default_kind
+from tik.ingest.matching import _default_kind
 from tik.marketdata import fee_listings, fund_catalog
 from tik.marketdata.edit import set_ticker
 from tik.marketdata.kinds import derived_kind, reclassify
