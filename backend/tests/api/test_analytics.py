@@ -167,6 +167,11 @@ def test_returns_costs_and_allocation(
     assert {h["account_id"] for h in held["holdings"]} <= {otsar.id, exc.id}
     assert D(held["exposure"]) + D(held["margin"]) == D(held["total"])
     assert sum(D(x["value"]) for x in held["by_currency"]) == D(held["exposure"])
+    fx = held["by_currency_exposure"]  # the slices add up to the exposure, exactly
+    assert sum(D(x["value"]) for x in fx) == D(held["exposure"])
+    assert all(isinstance(x["estimated"], bool) for x in fx)
+    assert all(x["key"] != "foreign" or D(x["value"]) > 0 for x in fx)
+    assert all(abs(x["share"] - float(D(x["value"]) / D(held["exposure"]))) < 1e-9 for x in fx)
     assert {x["key"] for x in held["by_account"]} <= {str(otsar.id), str(exc.id)}
     for h in held["holdings"]:  # units and price: exact strings for securities, None for cash
         if h["security_id"] is None:
@@ -178,6 +183,7 @@ def test_returns_costs_and_allocation(
     eur = client.get("/api/analytics/allocation", params={"day": "2025-06-30", "currency": "EUR"})
     assert eur.json()["holdings"] == [] and eur.json()["problems"]  # no euro rates stored
     assert eur.json()["by_currency"] == [] and eur.json()["exposure"] == "0"
+    assert eur.json()["by_currency_exposure"] == []
 
 
 def test_stock_share_and_fund_fees(client: TestClient, accounts: tuple[Account, Account]) -> None:

@@ -18,6 +18,7 @@ from tik.analytics.allocation import (
     StockShare,
     allocation,
     classify_holdings,
+    currency_exposure,
     stock_figures,
     stock_share,
 )
@@ -86,6 +87,7 @@ from tik.api.analytics_schemas import (
     ConcentrationOut,
     CostsOut,
     CostSumOut,
+    CurrencyExposureSliceOut,
     DimSliceOut,
     EstimatedHistoryOut,
     EstimateOut,
@@ -978,6 +980,12 @@ def _compute_allocation(
                          stocks=_stocks_out(total_stocks),
                          holdings=holdings,
                          by_currency=slices(lambda h: h.currency),
+                         by_currency_exposure=[
+                             CurrencyExposureSliceOut(
+                                 key=c.key, value=c.value, estimated=c.estimated,
+                                 share=float(c.value / exposure) if exposure > 0 else None)
+                             for c in currency_exposure(found, session, balances, facts, tracks)
+                         ],
                          by_account=slices(lambda h: str(h.account_id), stocks=True),
                          by_class=[_class_slice_out(c) for c in cls.by_class(held)],
                          by_region=[_dim_out(x) for x in cls.by_region(held)],

@@ -53,8 +53,8 @@ describe("Allocation", () => {
     fakeApi(portfolioRoutes());
     renderWithProviders(<AllocationPage />);
     await screen.findByRole("region", { name: "חשיפה לפי סוג נכס" });
-    fireEvent.click(screen.getByRole("button", { name: "מטבע" }));
-    const split = screen.getByRole("region", { name: "חשיפה לפי מטבע" });
+    fireEvent.click(screen.getByRole("button", { name: "מטבע מסחר" }));
+    const split = screen.getByRole("region", { name: "לפי מטבע מסחר" });
     expect(within(split).getByText("USD")).toBeInTheDocument();
     expect(within(split).getByText("61.9%")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "חשבון" }));
@@ -72,6 +72,42 @@ describe("Allocation", () => {
     expect(within(byManager).getByText("Acme Funds")).toBeInTheDocument();
     expect(within(byManager).getByText("ללא מנהל")).toBeInTheDocument();
     expect(within(byManager).queryByText("הערכה")).not.toBeInTheDocument();
+  });
+
+  it("shows the currency exposure after the asset class, with foreign and unknown worded", async () => {
+    fakeApi(portfolioRoutes());
+    renderWithProviders(<AllocationPage />);
+    await screen.findByRole("region", { name: "חשיפה לפי סוג נכס" });
+    fireEvent.click(screen.getByRole("button", { name: "חשיפה למטבע" }));
+    const split = screen.getByRole("region", { name: "חשיפה למטבע" });
+    expect(within(split).getByText("מטבע חוץ")).toBeInTheDocument();
+    expect(within(split).getByText("57.1%")).toBeInTheDocument();
+    expect(within(split).getByText("ILS")).toBeInTheDocument();
+    expect(within(split).getByText("לא ידוע")).toBeInTheDocument();
+    expect(within(split).getAllByText("הערכה").length).toBeGreaterThan(0);
+    fireEvent.click(within(split).getByRole("button", { name: "איך נספרת החשיפה למטבע" }));
+    expect(within(split).getByText(/לא אומרת אילו מטבעות חוץ/)).toBeVisible();
+    expect(within(split).queryByText(/המטבעות מסתכמים/)).not.toBeInTheDocument();
+  });
+
+  it("shows currency leverage as a line, not a slice", async () => {
+    fakeApi(
+      portfolioRoutes({
+        "/api/analytics/allocation": {
+          ...ALLOCATION,
+          by_currency_exposure: [
+            { key: "foreign", value: "110000", share: 1.1, estimated: false },
+            { key: "leverage", value: "-5000", share: -0.1, estimated: false },
+          ],
+        },
+      }),
+    );
+    renderWithProviders(<AllocationPage />);
+    await screen.findByRole("region", { name: "חשיפה לפי סוג נכס" });
+    fireEvent.click(screen.getByRole("button", { name: "חשיפה למטבע" }));
+    const split = screen.getByRole("region", { name: "חשיפה למטבע" });
+    expect(within(split).getByText(/המטבעות מסתכמים ל-110%/)).toBeInTheDocument();
+    expect(within(split).queryByText("leverage")).not.toBeInTheDocument();
   });
 
   it("shows leverage as a line under the donut and guaranteed bonds under their row", async () => {

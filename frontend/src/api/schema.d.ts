@@ -2325,9 +2325,14 @@ export interface components {
       holdings: components["schemas"]["HoldingOut"][];
       /**
        * By Currency
-       * @description exposure per quoted currency, largest first
+       * @description exposure per currency the holding is quoted in (cash: its own), largest first
        */
       by_currency: components["schemas"]["SliceOut"][];
+      /**
+       * By Currency Exposure
+       * @description exposure per currency it really leans on: funds by their FX figure, largest first, `unknown` and `leverage` last
+       */
+      by_currency_exposure: components["schemas"]["CurrencyExposureSliceOut"][];
       /**
        * By Account
        * @description exposure per account, largest first
@@ -3101,6 +3106,26 @@ export interface components {
        * @description the pick being corrected; null answers a question still open
        */
       replaces?: string | null;
+    };
+    /** CurrencyExposureSliceOut */
+    CurrencyExposureSliceOut: {
+      /**
+       * Key
+       * @description a currency code, `foreign` (every currency but the shekel, not told apart), `unknown` or `leverage` (negative: the excess of an FX figure above 100)
+       */
+      key: string;
+      /** Value */
+      value: string;
+      /**
+       * Share
+       * @description of the exposure
+       */
+      share: number | null;
+      /**
+       * Estimated
+       * @description rests on an exposure band or a pension track's mix
+       */
+      estimated: boolean;
     };
     /**
      * CurrencyQuestionOut

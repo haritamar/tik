@@ -224,7 +224,10 @@ def test_every_page_of_the_demo_has_data(
             assert sum(float(a["value"]) > 0 for a in accounts) >= count - 1  # one is closed
             assert get("analytics/value-series", end=end, group=group, freq="month")
             assert get("analytics/costs", end=end, group=group)["rows"]
-            assert get("analytics/allocation", day=end, group=group)["holdings"]
+            allocation = get("analytics/allocation", day=end, group=group)
+            assert allocation["holdings"]
+            by_fx = {x["key"]: x for x in allocation["by_currency_exposure"]}
+            assert by_fx["foreign"]["estimated"]  # funds' bands split, not all "unknown"
         years = get("analytics/returns", end=end, by="year")["rows"]
         assert all(abs(r["mwr"]["rate"]) < 2 for r in years if r["mwr"])  # plausible, every year
         assert len(get("analytics/returns", end=end, by="security")["rows"]) == 16

@@ -1771,7 +1771,8 @@
     "splitBy": "Split by",
     "dims": {
       "class": "Asset class",
-      "currency": "Currency",
+      "fx": "Currency exposure",
+      "currency": "Trading currency",
       "account": "Account",
       "region": "Region",
       "style": "Style",
@@ -1822,7 +1823,8 @@
     "unitsAt": "at",
     "by": {
       "class": "Exposure by asset class",
-      "currency": "Exposure by currency",
+      "fx": "Currency exposure",
+      "currency": "By trading currency",
       "account": "Exposure by account",
       "region": "Exposure by region",
       "style": "Exposure by style",
@@ -1837,6 +1839,13 @@
     "concTop10": "The 10 largest lines together",
     "leverageLine": "Classes add up to {{sum}} because some funds or pension tracks have more exposure than their value.",
     "guaranteedOf": "of which guaranteed {{share}}",
+    "fx": {
+      "foreign": "Foreign currencies",
+      "unknown": "Unknown"
+    },
+    "fxLeverageLine": "Currencies add up to {{sum}} because some funds or pension tracks have more foreign-currency exposure than their value.",
+    "fxInfoLabel": "How currency exposure is counted",
+    "fxInfo": "Foreign means any currency other than the shekel; the split does not say which foreign currencies. A fund counts by its published foreign-currency exposure, or by its exposure band, which is an estimate. A share or a bond counts by the currency it trades in. Cash counts in its own currency. A pension balance counts by its track's published exposure, when the track's files were added on Data (an estimate). A fund with no figure is shown as unknown, never counted as shekels. A line can push the total above 100% when a fund has more exposure than its value; that excess is not drawn.",
     "classEstimated": "Estimated",
     "classInfoLabel": "Why the asset classes are estimated",
     "classInfo": "Part of the split rests on an estimate: a fund's latest known mix of holdings, or a figure from its category, rather than its exact holdings today. A pension track counts by its published stock exposure, so cash it keeps against futures shows as stocks. A class can read above 100% when a fund or a track has more exposure than its own value; the leverage line balances it.",

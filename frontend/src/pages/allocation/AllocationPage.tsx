@@ -50,7 +50,7 @@ import { PageTitle, PortfolioGate } from "../Page";
 import { ProblemList, Problems } from "../Problems";
 import { SecurityDrawer } from "../returns/SecurityDrawer";
 
-export const DIMS = ["class", "currency", "account", "region", "style", "manager"] as const;
+export const DIMS = ["class", "fx", "currency", "account", "region", "style", "manager"] as const;
 export type Dim = (typeof DIMS)[number];
 type SimpleDim = "currency" | "account";
 
@@ -66,6 +66,33 @@ export function sortedHoldings(allocation: AllocationOut): Holding[] {
 /** Negative cash: an account's loan. */
 export function isLoan(h: Holding): boolean {
   return h.security_id === null && h.value.startsWith("-");
+}
+
+/** The currency exposure's lines: a currency code as is, `foreign` and `unknown` worded; the
+ * negative `leverage` line is not drawn (its sentence says it). Estimated ones say so. */
+export function fxSlices(
+  allocation: AllocationOut,
+  t: (key: string) => string,
+  format: { money: (v: string) => string; percent: (v: number) => string },
+): DonutSlice[] {
+  return allocation.by_currency_exposure
+    .filter((x) => x.key !== "leverage")
+    .map((x, i) => ({
+      key: x.key,
+      label: x.key === "foreign" || x.key === "unknown" ? t(`allocation.fx.${x.key}`) : x.key,
+      weight: x.share ?? 0,
+      display: x.share === null ? "—" : format.percent(x.share),
+      amount: format.money(x.value),
+      color: seriesColor(i),
+      ...(x.estimated ? { note: t("allocation.classEstimated") } : {}),
+    }));
+}
+
+/** What the currency lines add up to when a fund's figure is above 100 (a fraction above 1);
+ * null without leverage. */
+export function fxSum(allocation: AllocationOut): number | null {
+  const share = allocation.by_currency_exposure.find((c) => c.key === "leverage")?.share ?? null;
+  return share !== null && share < 0 ? 1 - share : null;
 }
 
 /** The slices of the chosen split: exposure per currency or per account, largest first. */
@@ -618,13 +645,20 @@ function SplitCard({
           ? dimSlices(allocation.by_style, "style", format)
           : dim === "manager"
             ? dimSlices(allocation.by_manager, "manager", format, securityNames)
-            : slicesOf(allocation, dim, names, iras, {
-                money: (v) => formatMoney(v, allocation.currency, language),
-                percent: (v) => formatPercent(v, language),
-              });
+            : dim === "fx"
+              ? fxSlices(allocation, t, {
+                  money: (v) => formatMoney(v, allocation.currency, language),
+                  percent: (v) => formatPercent(v, language),
+                })
+              : slicesOf(allocation, dim, names, iras, {
+                  money: (v) => formatMoney(v, allocation.currency, language),
+                  percent: (v) => formatPercent(v, language),
+                });
   const title = t(`allocation.by.${dim}`);
-  const leverage = dim === "class" ? classesSum(allocation) : null;
+  const leverage =
+    dim === "class" ? classesSum(allocation) : dim === "fx" ? fxSum(allocation) : null;
   const estimated = dim === "class" && allocation.by_class.some((c) => c.estimated);
+  const fxEstimated = dim === "fx" && allocation.by_currency_exposure.some((c) => c.estimated);
   return (
     <Card
       fb="split"
@@ -646,7 +680,7 @@ function SplitCard({
       {leverage !== null && (
         <Text fz={14} c={token("muted")}>
           <Isolated>
-            {t("allocation.leverageLine", {
+            {t(dim === "fx" ? "allocation.fxLeverageLine" : "allocation.leverageLine", {
               sum: formatPercent(leverage, language, { decimals: 0 }),
             })}
           </Isolated>
@@ -659,6 +693,18 @@ function SplitCard({
           </Text>
           <InfoButton label={t("allocation.classInfoLabel")}>
             <Text fz={13}>{t("allocation.classInfo")}</Text>
+          </InfoButton>
+        </Group>
+      )}
+      {dim === "fx" && (
+        <Group gap={4} wrap="nowrap">
+          {fxEstimated && (
+            <Text fz={13} c={token("warn")}>
+              {t("allocation.classEstimated")}
+            </Text>
+          )}
+          <InfoButton label={t("allocation.fxInfoLabel")}>
+            <Text fz={13}>{t("allocation.fxInfo")}</Text>
           </InfoButton>
         </Group>
       )}
