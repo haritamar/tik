@@ -12,7 +12,7 @@ from tik.config import Settings
 from tik.db.session import sqlite_path
 
 BACKUPS_KEPT = 30  # per kind, so frequent small answers don't push out the rarer big backups
-KINDS = ("import", "answer", "maya", "rebuild", "tracks")  # why a backup was taken
+KINDS = ("import", "answer", "maya", "rebuild", "tracks", "delete")  # why a backup was taken
 
 
 def backup_database(session: Session, settings: Settings, kind: str = "import") -> Path | None:

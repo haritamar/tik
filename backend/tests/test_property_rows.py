@@ -3,7 +3,9 @@ worked out by hand. Everything here is invented."""
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import date
 from decimal import Decimal as D
 from pathlib import Path
@@ -11,16 +13,18 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 
 from tik.api.import_queue import refresh_due
 from tik.api.main import create_app
 from tik.cli import main
 from tik.config import get_settings
 from tik.db.enums import FxSource, Institution, PropertyItem, TransactionType
-from tik.db.models import FxRate
+from tik.db.models import FxRate, Import, Transaction
 from tik.importers.base import ParsedTransaction, ParseError, ReportFile
 from tik.importers.detect import detect, parse_file
 from tik.importers.manual import PROPERTY_ACTIONS, PROPERTY_TEMPLATE, ManualHistory
+from tik.ingest.raw_store import raw_store
 
 from .api.test_imports import commit, staged, upload
 from .api.test_properties import add, get
@@ -197,7 +201,7 @@ def test_a_file_is_never_taken_for_another_property(client: TestClient) -> None:
         flat, other}  # fmt: skip
 
 
-def test_a_property_can_be_deleted_until_a_file_is_saved(client: TestClient) -> None:
+def test_a_file_that_waits_for_a_deleted_property_asks_again(client: TestClient) -> None:
     home = add(client)["account_id"]
     other = add(client, name="Other")["account_id"]
     row = "02/01/2023,rent,owner,ILS,100,,"
@@ -212,7 +216,92 @@ def test_a_property_can_be_deleted_until_a_file_is_saved(client: TestClient) -> 
     chosen = client.patch(f"/api/imports/{waits['id']}", json={"account_id": other})
     assert chosen.json()["preview"]["ready"]
     assert commit(client, waits["id"]).status_code == 200
-    error(client.delete(f"/api/properties/{other}"), 409, "has_rows")
+
+
+def raw_files() -> list[str]:
+    return raw_store(get_settings()).list()
+
+
+@pytest.mark.postgres
+def test_a_property_is_deleted_with_its_rows_and_files(client: TestClient) -> None:
+    home = add(client)["account_id"]
+    kept = add(client, name="Other")["account_id"]
+    save(client, "02/01/2023,rent,owner,ILS,60000,,", home="Other")
+    others = raw_files()
+    before = (get_rows(client), get(client, "returns", end="2024-12-31", account_id=str(kept)))
+    save(client, "02/01/2023,rent,manager,ILS,100,,", covers="01/01/2023,31/12/2023")
+    save(client, "02/01/2024,repair,manager,ILS,30,,", covers="01/01/2024,31/12/2024")
+    dropped = rows_file("03/01/2024,rent,owner,ILS,1,,")
+    dropped_id = staged(upload(client, **{"d.csv": dropped})["d.csv"])["id"]
+    assert client.delete(f"/api/imports/{dropped_id}").status_code == 204
+    assert len(raw_files()) == len(others) + 3
+
+    url = f"/api/properties/{home}"
+    error(client.delete(url), 409, "has_rows")
+    other = client.post("/api/portfolios", json={"name": "Noa"}).json()["id"]
+    theirs = client.delete(f"{url}?rows=2", headers={"X-Tik-Portfolio": str(other)})
+    error(theirs, 404, "property_not_found")
+    client.headers["X-Tik-Portfolio"] = "1"
+    assert len(raw_files()) == len(others) + 3
+    gone = client.delete(f"{url}?rows=2")
+    assert gone.status_code == 204, gone.text
+
+    assert [p["account_id"] for p in client.get("/api/properties").json()] == [kept]
+    after = (get_rows(client), get(client, "returns", end="2024-12-31", account_id=str(kept)))
+    assert after == before
+    assert raw_files() == others
+    assert len(client.get("/api/imports").json()) == 1
+    assert main(["rebuild", "--yes"]) == 0
+    assert len(get_rows(client)) == 1
+
+
+@pytest.mark.sqlite_only
+def test_a_backup_is_taken_before_recorded_rows_are_deleted(client: TestClient) -> None:
+    backups = get_settings().backups_dir
+    assert client.delete(f"/api/properties/{add(client)['account_id']}").status_code == 204
+    assert list(backups.glob("tik-delete-*.db")) == []  # nothing was recorded
+    home = add(client)["account_id"]
+    save(client, "02/01/2023,rent,owner,ILS,100,,")
+    assert client.delete(f"/api/properties/{home}?rows=1").status_code == 204
+    [backup] = backups.glob("tik-delete-*.db")
+    with closing(sqlite3.connect(backup)) as old:
+        assert old.execute("select count(*) from transactions").fetchone() == (1,)
+
+
+def test_a_file_another_portfolio_has_too_is_kept(client: TestClient) -> None:
+    home = add(client)["account_id"]
+    row = "02/01/2023,rent,owner,ILS,100,,"
+    save(client, row)
+    noa = client.post("/api/portfolios", json={"name": "Noa"}).json()["id"]
+    client.headers["X-Tik-Portfolio"] = str(noa)
+    add(client)
+    save(client, row)
+    del client.headers["X-Tik-Portfolio"]
+    [shared] = raw_files()
+    dana = {"X-Tik-Portfolio": "1"}
+    assert client.delete(f"/api/properties/{home}?rows=1", headers=dana).status_code == 204
+    assert raw_files() == [shared]
+
+
+def test_a_file_waiting_to_be_read_again_outlives_the_one_it_refreshed(client: TestClient) -> None:
+    """A saved file that tik now reads differently, uploaded again: with the property gone it can
+    still be saved, on another."""
+    home = add(client)["account_id"]
+    row = "02/01/2023,rent,owner,ILS,100,,"
+    first = save(client, row)
+    with database(client).sessions() as session:
+        session.execute(update(Transaction).values(amount_ccy=D(90), amount_ils=D(90)))
+        session.commit()
+    again = staged(upload(client, **{"home.csv": rows_file(row)})["home.csv"])
+    with database(client).sessions() as session:
+        waiting = session.get_one(Import, again["id"]).summary_json or {}
+        assert waiting["refreshes"] == first["id"]
+    other = add(client, name="Other")["account_id"]
+    assert client.delete(f"/api/properties/{home}?rows=1").status_code == 204
+    client.patch(f"/api/imports/{again['id']}", json={"account_id": other})
+    done = commit(client, again["id"])
+    assert done.status_code == 200, done.text
+    assert [r["account_id"] for r in get_rows(client)] == [other]
 
 
 def test_the_preview_shows_a_row_that_now_goes_another_way(client: TestClient) -> None:

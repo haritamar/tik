@@ -77,11 +77,12 @@ export function useSaveProperty() {
   );
 }
 
+/** Deletes a property and the `rows` recorded on it: the number the user was asked about. */
 export function useDeleteProperty() {
-  return usePropertyChange(async ({ params }, id: number) => {
+  return usePropertyChange(async ({ params }, { id, rows }: { id: number; rows: number }) => {
     unwrapEmpty(
       await api.DELETE("/api/properties/{account_id}", {
-        params: { ...params, path: { account_id: id } },
+        params: { ...params, path: { account_id: id }, query: { rows } },
       }),
     );
   });

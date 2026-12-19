@@ -788,6 +788,7 @@ export const FLAT: S["PropertyOut"] = {
     mortgage_missing_years: [],
     before_mortgage: false,
   },
+  rows: 0,
 };
 
 function flatYear(

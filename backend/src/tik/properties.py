@@ -10,10 +10,12 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from tik.analytics.property_value import first_day
+from tik.config import Settings
+from tik.db.backup import backup_database
 from tik.db.enums import (
     AccountKind,
     CashModel,
@@ -32,7 +34,8 @@ from tik.db.models import (
     StagedTransaction,
     Transaction,
 )
-from tik.ingest.queue import mark_previews_due
+from tik.ingest.queue import mark_previews_due, release_raw
+from tik.ingest.raw_store import raw_store
 from tik.marketdata.house_places import is_published, series_of_town
 
 CURRENCIES = {"IL": "ILS", "US": "USD"}  # by country: those with an index to carry the value
@@ -240,16 +243,37 @@ def delete_value(session: Session, details: Property, value: PropertyValue) -> N
     _drop_costs(session, details)
 
 
-def delete_property(session: Session, details: Property) -> None:
-    rows = session.scalar(
-        select(func.count()).where(Transaction.account_id == details.account_id)
-    )  # fmt: skip
-    files = session.scalars(select(Import).where(Import.account_id == details.account_id)).all()
-    if rows or any(imp.status is ImportStatus.COMMITTED for imp in files):
-        raise PropertyError("has_rows", "the property has recorded rows")
+def rows_of(session: Session, account_id: int) -> int:
+    """How many rows of files are recorded on the property."""
+    counted = select(func.count()).where(Transaction.account_id == account_id)
+    return session.scalar(counted) or 0
+
+
+def delete_property(
+    session: Session, settings: Settings, details: Property, *, rows: int
+) -> list[str]:
+    """Delete a property with its values, its recorded rows and their files, after a backup when a
+    file was saved. `rows`: how many the user agreed to lose, refused when there are others now. The
+    caller holds the portfolio's lock, so no file is saved on it meanwhile. Returns the raw files to
+    let go of once this is committed (`release_files`)."""
     account = session.get_one(Account, details.account_id)
-    for imp in files:  # none saved a row: a waiting one asks again which property it is for
-        imp.account_id = None
+    recorded = rows_of(session, account.id)
+    if recorded != rows:
+        raise PropertyError("has_rows", f"{recorded} recorded rows would go with the property")
+    files = session.scalars(select(Import).where(Import.account_id == account.id)).all()
+    if recorded or any(imp.status is ImportStatus.COMMITTED for imp in files):
+        backup_database(session, settings, "delete")
+    done = [i for i in files if i.status in (ImportStatus.COMMITTED, ImportStatus.DISCARDED)]
+    gone = {imp.id for imp in done}
+    raw_files = sorted({imp.raw_path for imp in done if imp.raw_path})
+    for imp in files:  # a waiting one asks again which property it is for
+        if imp.id not in gone:
+            imp.account_id = None
+            # Read again because tik now reads a saved file differently: with that one gone, it is
+            # a file like any other.
+            summary = imp.summary_json or {}
+            if summary.get("refreshes") in gone:
+                imp.summary_json = {k: v for k, v in summary.items() if k != "refreshes"}
     session.execute(
         update(StagedTransaction)
         .where(StagedTransaction.account_id == account.id)
@@ -257,10 +281,21 @@ def delete_property(session: Session, details: Property) -> None:
     )
     session.flush()
     mark_previews_due(session, account.portfolio_id, accountless=True)
-    for value in values_of(session, details.account_id):
+    session.execute(delete(Transaction).where(Transaction.account_id == account.id))
+    session.execute(delete(Import).where(Import.id.in_(gone)))
+    for value in values_of(session, account.id):
         session.delete(value)
     session.flush()
     session.delete(details)
     session.flush()
     session.delete(account)
     session.flush()
+    return raw_files
+
+
+def release_files(session: Session, settings: Settings, raw_files: list[str]) -> None:
+    """Delete the raw files of a deleted property that no other import needs (call after the
+    deletion is committed: they are gone for good)."""
+    store = raw_store(settings)
+    for key in raw_files:
+        release_raw(session, store, Import(raw_path=key), errors_keep=not settings.raw_bucket)
