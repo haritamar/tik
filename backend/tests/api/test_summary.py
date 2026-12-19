@@ -265,15 +265,14 @@ def test_what_a_shared_security_is_waits_for_an_admin_with_any_portfolio(
     join(b, OTHER, pids[0], Role.MANAGE)
     clock.at(8)
     morning()
-    told = summaries(services, boss, other)
-    assert FCM not in [address for address, *_ in told]  # the admin has no portfolio
+    assert summaries(services, boss, other) == []  # the admin has no portfolio
     join(b, ADMIN, own, Role.VIEW)  # one that doesn't hold it
     morning()
-    assert summaries(services, boss) == [(FCM, 1, None)]
+    assert summaries(services, boss, other) == [(FCM, 1, None)]
     for pid in pids:
         join(b, ADMIN, pid, Role.VIEW)
     morning()
-    assert summaries(services, boss) == []
+    assert summaries(services, boss, other) == []
 
 
 # ---------------------------------------------------------------------------------------------
