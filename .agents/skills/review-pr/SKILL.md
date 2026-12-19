@@ -130,14 +130,15 @@ The classes of defect earlier reviews found here, roughly most common first:
 **Test coverage**
 - **Unit, the gates:** backend ≥ 85% overall (`fail_under` in `backend/pyproject.toml`) and ≥ 95%
   for each of `importers/`, `ingest/`, `reconcile/` and `analytics/` (`scripts/check_coverage.py`);
-  frontend ≥ 80% lines, functions, branches and statements (`vite.config.ts`). CI checks them, on the
-  whole suite. A change that passes CI can still sit under the gate in the parts it touched; the
-  totals hide it.
+  frontend ≥ 80% lines, functions, branches and statements (`vite.config.ts`). CI checks them,
+  on the whole suite. A change that passes CI can still sit under the gate in the parts it touched;
+  the totals hide it.
 - **Unit, the change itself:** after the coverage run (section 2), read `missing_lines` and
-  `missing_branches` under `coverage.json`'s `files` for every file the diff touches (frontend: the coverage report for
-  the touched files). Each new or changed line and branch should be covered, error paths included,
-  or excused (an unreachable guard says why, `# pragma: no cover - <reason>`). Report uncovered new
-  code with its lines, once you have checked that no test you left out covers it.
+  `missing_branches` under `coverage.json`'s `files` for every file the diff touches
+  (frontend: the coverage report for the touched files). Each new or changed line and branch should
+  be covered, error paths included, or excused (an unreachable guard says why,
+  `# pragma: no cover - <reason>`). Before reporting uncovered new code, with its lines, grep the
+  tests for the function or route it is in, and run any file you left out.
 - **End to end** (from Phase 9; `docs/PLAN.md`, "API and frontend tests"): the Playwright
   smoke specs (`frontend/e2e/`, `just e2e`, CI's `e2e` job) run the built app against the real
   API, each spec in every project (Hebrew and English, light and dark). A change that adds or
@@ -157,7 +158,8 @@ The classes of defect earlier reviews found here, roughly most common first:
 - Each fix has a test that fails without it.
 - Code that uses locks, raw SQL or a new column type has a test marked `@pytest.mark.postgres`
   (or `postgres_only`), and so does the fix of a bug that only Postgres shows: CI runs only the
-  marked tests on Postgres. Run the touched files there with `just test-pg tests/test_x.py`.
+  marked tests on Postgres. Run the touched files there with `just test-pg tests/test_x.py`
+  (after a change to how tik uses the database, the lead runs all of `just test-pg` once).
 - No timing assumptions (sleeps racing threads): make concurrency tests deterministic.
 - No network: refreshes and fetches are patched.
 - Expected values are exact, computed by hand, not copied from the output.
