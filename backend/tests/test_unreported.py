@@ -21,7 +21,7 @@ from tik.db.migrate import migrate
 from tik.db.models import Account, Import, Portfolio, Transaction
 from tik.db.session import open_database
 from tik.importers.base import ReportFile
-from tik.importers.manual import CORRECTION_ACTION
+from tik.importers.manual import CORRECTION_ACTION, CORRECTION_VERSION
 from tik.importers.phoenix import RESTATED
 from tik.ingest.estimates import _official
 from tik.ingest.staging import ImportService
@@ -38,6 +38,7 @@ from tik.reconcile.unreported import (
     derive_unreported,
     derived_gaps,
     find_gaps,
+    live_reports,
 )
 
 from .synthetic import make_synthetic as ms
@@ -735,6 +736,113 @@ def test_a_policy_emptied_then_adjusted_is_bridged_as_empty(
     health = account_health(session, account)
     assert [m.code for m in health.messages] == ["account_empty_between"]
     assert len(health.coverage.segments) == 1
+
+
+# --- a report with no movements ---------------------------------------------------------------
+
+
+def still_year(year: int = 2024) -> ReportFile:
+    """A policy's yearly report that states 0 at both ends and has no movements."""
+    return ReportFile(f"still{year}.pdf", ms.policy_yearly_pdf(year=year, deposits=[], moves=[]))
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations(range(3))))
+def test_a_year_with_no_movements_is_the_report_of_its_period(
+    session: Session, settings: Settings, portfolio: Portfolio, order: tuple[int, ...]
+) -> None:
+    """Closed at zero, a year at zero with no rows, then a year that opens with an adjustment:
+    no gap is left, and the adjustment is booked on the last one's first day."""
+    from tik.ingest.rebuild import rebuild
+
+    first, last = emptied_then_adjusted()
+    files = [first, still_year(), last]
+    account = commit_all(service(session, settings, portfolio), [files[n] for n in order])
+
+    def check() -> None:
+        assert find_gaps(session, account) == [] and derived_gaps(session, account.id) == []
+        assert estimated(session) == []
+        assert restated(session) == [(date(2025, 1, 1), T.CASH_DEPOSIT, D("200.70"))]
+        health = account_health(session, account)
+        assert health.status == "ok" and health.messages == []
+        assert len(health.coverage.segments) == 1
+
+    check()
+    before = balance_rows(session)
+    session.commit()
+    rebuild(session, settings)
+    session.expire_all()
+    check()
+    assert balance_rows(session) == before
+
+
+def test_corrections_inside_a_year_with_no_movements_are_blocked(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    svc = service(session, settings, portfolio)
+    account = commit_all(svc, [emptied_then_adjusted()[0], still_year()])
+    imp = svc.stage(correction("30/12/2024,deposit,,,,,ILS,200.70,,,"))
+    svc.update(imp.id, account_id=account.id)
+    assert "corrections_inside_report" in [c.code for c in svc.preview(imp.id).conflicts]
+
+
+def stored(
+    session: Session, account: Account, start: date, end: date, seq: int | None, *,
+    parser: str = "x", statement: bool = True,
+) -> Import:  # fmt: skip
+    """A committed import without rows, the `seq`-th committed (None: before tik kept it)."""
+    summary: dict[str, object] = {} if seq is None else {"committed_seq": seq}
+    if statement:
+        summary["statement"] = {"opening": "0", "closing": "0", "rounded": False}
+    imp = Import(
+        portfolio_id=account.portfolio_id, account_id=account.id, institution=account.institution,
+        report_kind=ReportKind.TRANSACTIONS, file_name="x.pdf", raw_path="x",
+        file_sha256=f"{start}{end}{seq}", imported_at=datetime(2026, 1, 1, tzinfo=UTC),
+        period_from=start, period_to=end, status=ImportStatus.COMMITTED, parser_version=parser,
+        summary_json=summary,
+    )  # fmt: skip
+    session.add(imp)
+    session.flush()
+    return imp
+
+
+def test_a_report_without_rows_counts_unless_later_files_took_over_its_period(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    def day(month: int, d: int, year: int = 2030) -> date:
+        return date(year, month, d)
+
+    account = commit_all(service(session, settings, portfolio), [still_year(2020)])
+    (kept,) = live_reports(session, account.id)
+
+    page = stored(session, account, day(1, 1), day(3, 31), 10)
+    assert live_reports(session, account.id) == [kept, page]
+    # An earlier commit with the same days doesn't replace it, whatever its id.
+    older = stored(session, account, day(1, 1), day(3, 31), 9)
+    oldest = stored(session, account, day(1, 1), day(3, 31), None)
+    assert live_reports(session, account.id) == [kept, page]
+    for imp in (older, oldest):
+        session.delete(imp)
+
+    # Corrections never take a period over, and part of it isn't enough.
+    stored(session, account, day(1, 1), day(12, 31), 11, parser=CORRECTION_VERSION, statement=False)
+    half = stored(session, account, day(1, 1), day(2, 15), 12)
+    assert live_reports(session, account.id) == [kept, half, page]
+    # Two later files that leave a day between them don't replace it either; together, they do.
+    rest = stored(session, account, day(2, 17), day(6, 30), 13)
+    assert page in live_reports(session, account.id)
+    rest.period_from = day(2, 16)
+    assert live_reports(session, account.id) == [kept, half, rest]
+
+
+def test_a_replaced_report_with_movements_does_not_count(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """The same year read from another file: the first one's rows went to the second."""
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023))
+    again = ReportFile("again.pdf", ms.clal_yearly_pdf(year=2023) + b"\n")
+    commit(svc, again, account)
+    assert [i.file_name for i in live_reports(session, account.id)] == ["again.pdf"]
 
 
 # --- the owner's deposits and a report that later covers them ---------------------------------

@@ -34,7 +34,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from tik.db.enums import ImportStatus, ReportKind, TransactionType
+from tik.db.enums import ImportStatus, TransactionType
 from tik.db.models import Account, Import, PensionTrack, PensionTrackMonth, Portfolio, Transaction
 from tik.importers.manual import CORRECTION_ACTION
 from tik.reconcile.transfers import DERIVED_PARSER
@@ -43,8 +43,8 @@ from tik.reconcile.unreported import (
     ONE_DAY,
     TRACK_ESTIMATE,
     UNREPORTED_PARSER,
-    _live_reports,
     _month_end,
+    live_reports,
 )
 
 TRACK_PARSER = "derived-track-1"
@@ -99,37 +99,21 @@ def _next_month(year: int, month: int) -> tuple[int, int]:
     return (year + 1, 1) if month == 12 else (year, month + 1)
 
 
-def _stated_end(session: Session, account_id: int) -> date | None:
-    """The latest end of the account's committed reports that state balances, with or without
-    rows (as health's `valued_to`)."""
-    ends = [
-        imp.period_to
-        for imp in session.scalars(
-            select(Import).where(
-                Import.account_id == account_id,
-                Import.report_kind == ReportKind.TRANSACTIONS,
-                Import.status == ImportStatus.COMMITTED,
-            )
-        )
-        if imp.period_from and imp.period_to and (imp.summary_json or {}).get("statement")
-    ]
-    return max(ends, default=None)
-
-
 def _plan(
     session: Session, account: Account, today: date
 ) -> tuple[dict[str, Any], list[_Row]] | None:
     """The stretch's summary and rows, or None when the account has none: not linked, no report,
     its fund empty, or no usable first month."""
     track_id = account.pension_track_id
-    reports = _live_reports(session, account.id)
+    reports = live_reports(session, account.id)
     if track_id is None or not reports:
         return None
     latest = max(reports, key=lambda i: (i.period_to, i.period_from, i.id))
     assert latest.period_to
-    if _stated_end(session, account.id) != latest.period_to:
-        # A later report states balances but holds no rows (all its figures round to 0): health
-        # values the account to that report, so a stretch from the one before would overlap it.
+    held = list(session.scalars(select(Transaction).where(Transaction.import_id == latest.id)))
+    if not held:
+        # It states balances but holds no rows (all its figures round to 0): there are no averages
+        # to go by, and a stretch from the report before would overlap it.
         return None
     statement = (latest.summary_json or {})["statement"]
     closing = Decimal(statement["closing"])
@@ -146,7 +130,6 @@ def _plan(
         if m.monthly_return_pct is not None
     }
     end = latest.period_to
-    held = list(session.scalars(select(Transaction).where(Transaction.import_id == latest.id)))
     deposit_rows = [
         t for t in held if t.type is TransactionType.CASH_DEPOSIT and t.raw_action in DEPOSITS
     ]

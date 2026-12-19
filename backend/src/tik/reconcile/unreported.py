@@ -44,7 +44,7 @@ from sqlalchemy.orm import Session
 
 from tik.db.enums import ImportStatus, ReportKind, TransactionType
 from tik.db.models import Account, Import, Transaction
-from tik.importers.manual import CORRECTION_ACTION
+from tik.importers.manual import CORRECTION_ACTION, CORRECTION_VERSION
 from tik.importers.phoenix import CURRENT_DEPOSITS, RESTATED, YEARLY_DEPOSITS
 
 UNREPORTED_PARSER = "derived-unreported-1"
@@ -58,6 +58,7 @@ AVERAGE = "average deposits"  # basis: the deposits and the gains are both estim
 EMPTY = "account empty"  # basis: both ends are zero, so nothing happened in between
 OWNER = "owner deposits"  # basis: the deposits are the owner's, only the gains are estimated
 MAX_MONTHS = 12
+COMMITTED_SEQ = "committed_seq"  # in summary_json: the order imports were committed in
 CENT = Decimal("0.01")
 ONE_DAY = timedelta(days=1)
 DEPOSITS = (YEARLY_DEPOSITS, CURRENT_DEPOSITS)
@@ -114,21 +115,56 @@ def _month_end(year: int, month: int) -> date:
     return nxt - ONE_DAY
 
 
-def _live_reports(session: Session, account_id: int) -> list[Import]:
-    """The account's committed reports that state balances and still hold rows (a replaced
-    report keeps its status but not its rows), oldest first."""
-    holding = select(Transaction.id).where(Transaction.import_id == Import.id).exists()
-    found = [
+def commit_order(imp: Import) -> tuple[int, int]:
+    """The order imports were committed in: by their commit number, and those older than it (no
+    number) by id, first."""
+    seq = (imp.summary_json or {}).get(COMMITTED_SEQ)
+    return (1, int(seq)) if seq is not None else (0, imp.id)
+
+
+def _covered(report: Import, others: list[Import]) -> bool:
+    """Whether the others' periods together hold every day of the report's."""
+    assert report.period_from and report.period_to
+    day = report.period_from
+    for start, end in sorted((o.period_from, o.period_to) for o in others
+                             if o.period_from and o.period_to):  # fmt: skip
+        if start > day:
+            return False
+        if end >= report.period_to:
+            return True
+        day = max(day, end + ONE_DAY)
+    return False
+
+
+def live_reports(session: Session, account_id: int) -> list[Import]:
+    """The account's committed reports that state balances and weren't replaced, oldest first. A
+    replaced report keeps its status but not its rows: files committed after it took over every
+    day of its period. One without rows that nothing took over had no movements: it counts."""
+    files = [
         imp
         for imp in session.scalars(
             select(Import).where(
                 Import.account_id == account_id,
                 Import.report_kind == ReportKind.TRANSACTIONS,
                 Import.status == ImportStatus.COMMITTED,
-                holding,
             )
         )
-        if imp.period_from and imp.period_to and (imp.summary_json or {}).get("statement")
+        # Corrections only add rows: they never take over a report's period.
+        if imp.period_from and imp.period_to and imp.parser_version != CORRECTION_VERSION
+    ]
+    holding = set(
+        session.scalars(
+            select(Transaction.import_id).where(Transaction.account_id == account_id).distinct()
+        )
+    )
+    found = [
+        imp
+        for imp in files
+        if (imp.summary_json or {}).get("statement")
+        and (
+            imp.id in holding
+            or not _covered(imp, [o for o in files if commit_order(o) > commit_order(imp)])
+        )
     ]
     return sorted(found, key=lambda i: (i.period_from, i.period_to, i.id))
 
@@ -172,7 +208,7 @@ def find_gaps(session: Session, account: Account) -> list[Gap]:
     starts more than a day after the previous reports end, up to 12 months."""
     gaps: list[Gap] = []
     previous: Import | None = None
-    for report in _live_reports(session, account.id):
+    for report in live_reports(session, account.id):
         assert report.period_from and report.period_to
         if previous is not None:
             assert previous.period_to

@@ -67,7 +67,7 @@ from tik.importers.manual import MANUAL_PREFIX
 from tik.ingest.claims import holders, rows_on
 from tik.ingest.estimates import match_estimated_dates
 from tik.ingest.queue import mark_all_previews_due
-from tik.ingest.staging import COMMITTED_SEQ, ImportError_, ImportService
+from tik.ingest.staging import ImportError_, ImportService
 from tik.marketdata.price_files import (
     PriceFileIssue,
     price_file_issues,
@@ -84,7 +84,7 @@ from tik.reconcile.transfers import (
     confirm_pair,
     set_outcome,
 )
-from tik.reconcile.unreported import derive_unreported
+from tik.reconcile.unreported import COMMITTED_SEQ, commit_order, derive_unreported
 
 Key = tuple[int, str]  # an account and a row's fingerprint: what stays when ids change
 
@@ -393,13 +393,6 @@ def rebuild(
     return result
 
 
-def _order(imp: Import) -> tuple[int, int]:
-    """The order imports were committed in: by their commit number, and those older than it (no
-    number) by id, first."""
-    seq = (imp.summary_json or {}).get(COMMITTED_SEQ)
-    return (1, int(seq)) if seq is not None else (0, imp.id)
-
-
 def _hold_ids(session: Session, floor: int | None) -> tuple[Portfolio, Import] | None:
     """Keep new transaction ids above every old one (SQLite hands out the largest id plus one, so
     after the delete they would start again at 1, and a page loaded before the rebuild could then
@@ -471,7 +464,7 @@ def _replay_all(
     that is blocked (a correction before the account's first official report, say) waits, with
     what it wrote undone, and is tried again after the others, until a pass makes no progress;
     then the first one still waiting fails the rebuild."""
-    waiting = sorted(again, key=_order)
+    waiting = sorted(again, key=commit_order)
     while waiting:
         later: list[Import] = []
         errors: dict[int, ImportError_] = {}
