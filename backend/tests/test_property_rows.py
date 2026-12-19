@@ -8,23 +8,26 @@ from collections.abc import Iterator
 from contextlib import closing
 from datetime import date
 from decimal import Decimal as D
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import update
+from sqlalchemy.orm import Session
 
+from tik import access
 from tik.api.import_queue import refresh_due
 from tik.api.main import create_app
 from tik.cli import main
 from tik.config import get_settings
 from tik.db.enums import FxSource, Institution, PropertyItem, TransactionType
-from tik.db.models import FxRate, Import, Transaction
+from tik.db.models import FxRate, Import, Portfolio, Transaction
 from tik.importers.base import ParsedTransaction, ParseError, ReportFile
 from tik.importers.detect import detect, parse_file
 from tik.importers.manual import PROPERTY_ACTIONS, PROPERTY_TEMPLATE, ManualHistory
-from tik.ingest.raw_store import raw_store
+from tik.ingest.raw_store import RawStore, raw_store
 
 from .api.test_imports import commit, staged, upload
 from .api.test_properties import add, get
@@ -268,6 +271,43 @@ def test_a_backup_is_taken_before_recorded_rows_are_deleted(client: TestClient) 
         assert old.execute("select count(*) from transactions").fetchone() == (1,)
 
 
+def test_a_raw_file_that_cannot_be_deleted_keeps_no_other(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    home = add(client)["account_id"]
+    save(client, "02/01/2023,rent,owner,ILS,1,,", covers="01/01/2023,31/12/2023")
+    save(client, "02/01/2024,rent,owner,ILS,2,,", covers="01/01/2024,31/12/2024")
+    stuck, _ = raw_files()
+    real = RawStore.delete
+
+    def failing(store: RawStore, key: str) -> None:
+        if key == stuck:
+            raise OSError("busy")
+        real(store, key)
+
+    monkeypatch.setattr(RawStore, "delete", failing)
+    assert client.delete(f"/api/properties/{home}?rows=2").status_code == 204
+    assert raw_files() == [stuck]
+    assert "raw file (OSError)" in caplog.text
+
+
+def test_rows_saved_while_the_deletion_waited_are_counted(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = add(client)["account_id"]
+    real = access.lock_portfolio
+
+    def saved_first(session: Session, portfolio: Portfolio) -> None:
+        monkeypatch.setattr("tik.api.routes.properties.lock_portfolio", real)
+        session.rollback()  # the request only waits here: it holds nothing yet
+        save(client, "02/01/2023,rent,owner,ILS,100,,")
+        real(session, portfolio)
+
+    monkeypatch.setattr("tik.api.routes.properties.lock_portfolio", saved_first)
+    error(client.delete(f"/api/properties/{home}"), 409, "has_rows")
+    assert len(get_rows(client)) == 1
+
+
 def test_a_file_another_portfolio_has_too_is_kept(client: TestClient) -> None:
     home = add(client)["account_id"]
     row = "02/01/2023,rent,owner,ILS,100,,"
@@ -283,9 +323,12 @@ def test_a_file_another_portfolio_has_too_is_kept(client: TestClient) -> None:
     assert raw_files() == [shared]
 
 
-def test_a_file_waiting_to_be_read_again_outlives_the_one_it_refreshed(client: TestClient) -> None:
+@pytest.mark.parametrize("moved_first", [False, True])
+def test_a_file_waiting_to_be_read_again_outlives_the_one_it_refreshed(
+    client: TestClient, moved_first: bool
+) -> None:
     """A saved file that tik now reads differently, uploaded again: with the property gone it can
-    still be saved, on another."""
+    still be saved, on another, whether it was moved there before or after."""
     home = add(client)["account_id"]
     row = "02/01/2023,rent,owner,ILS,100,,"
     first = save(client, row)
@@ -297,8 +340,12 @@ def test_a_file_waiting_to_be_read_again_outlives_the_one_it_refreshed(client: T
         waiting = session.get_one(Import, again["id"]).summary_json or {}
         assert waiting["refreshes"] == first["id"]
     other = add(client, name="Other")["account_id"]
+    move = partial(client.patch, f"/api/imports/{again['id']}", json={"account_id": other})
+    if moved_first:
+        assert move().status_code == 200
     assert client.delete(f"/api/properties/{home}?rows=1").status_code == 204
-    client.patch(f"/api/imports/{again['id']}", json={"account_id": other})
+    if not moved_first:
+        assert move().status_code == 200
     done = commit(client, again["id"])
     assert done.status_code == 200, done.text
     assert [r["account_id"] for r in get_rows(client)] == [other]

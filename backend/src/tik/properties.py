@@ -6,6 +6,7 @@ Nothing here commits: the caller does. A refusal is a `PropertyError`, whose cod
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -37,6 +38,8 @@ from tik.db.models import (
 from tik.ingest.queue import mark_previews_due, release_raw
 from tik.ingest.raw_store import raw_store
 from tik.marketdata.house_places import is_published, series_of_town
+
+log = logging.getLogger(__name__)
 
 CURRENCIES = {"IL": "ILS", "US": "USD"}  # by country: those with an index to carry the value
 # The new shekel's first full year: an older price is in another currency, a thousand times off.
@@ -249,6 +252,24 @@ def rows_of(session: Session, account_id: int) -> int:
     return session.scalar(counted) or 0
 
 
+def _forget_refreshed(session: Session, portfolio_id: int, gone: set[int]) -> set[int]:
+    """A waiting file may be a saved one read again, since tik now reads it differently. With the
+    saved one gone it is a file like any other, also when the user has moved it to another account:
+    the accounts of those."""
+    accounts = set()
+    for imp in session.scalars(
+        select(Import).where(
+            Import.portfolio_id == portfolio_id, Import.status == ImportStatus.STAGED
+        )
+    ):
+        summary = imp.summary_json or {}
+        if summary.get("refreshes") in gone:
+            imp.summary_json = {k: v for k, v in summary.items() if k != "refreshes"}
+            if imp.account_id is not None:
+                accounts.add(imp.account_id)
+    return accounts
+
+
 def delete_property(
     session: Session, settings: Settings, details: Property, *, rows: int
 ) -> list[str]:
@@ -269,18 +290,14 @@ def delete_property(
     for imp in files:  # a waiting one asks again which property it is for
         if imp.id not in gone:
             imp.account_id = None
-            # Read again because tik now reads a saved file differently: with that one gone, it is
-            # a file like any other.
-            summary = imp.summary_json or {}
-            if summary.get("refreshes") in gone:
-                imp.summary_json = {k: v for k, v in summary.items() if k != "refreshes"}
+    moved = _forget_refreshed(session, account.portfolio_id, gone)
     session.execute(
         update(StagedTransaction)
         .where(StagedTransaction.account_id == account.id)
         .values(account_id=None)
     )
     session.flush()
-    mark_previews_due(session, account.portfolio_id, accountless=True)
+    mark_previews_due(session, account.portfolio_id, accounts=moved, accountless=True)
     session.execute(delete(Transaction).where(Transaction.account_id == account.id))
     session.execute(delete(Import).where(Import.id.in_(gone)))
     for value in values_of(session, account.id):
@@ -295,7 +312,12 @@ def delete_property(
 
 def release_files(session: Session, settings: Settings, raw_files: list[str]) -> None:
     """Delete the raw files of a deleted property that no other import needs (call after the
-    deletion is committed: they are gone for good)."""
+    deletion is committed: they are gone for good). Nothing names them any more, so one that can't
+    be deleted is logged, and neither keeps the others nor fails the deletion that is done."""
     store = raw_store(settings)
     for key in raw_files:
-        release_raw(session, store, Import(raw_path=key), errors_keep=not settings.raw_bucket)
+        try:
+            release_raw(session, store, Import(raw_path=key), errors_keep=not settings.raw_bucket)
+        except Exception as e:
+            session.rollback()
+            log.error("couldn't delete a deleted property's raw file (%s)", type(e).__name__)

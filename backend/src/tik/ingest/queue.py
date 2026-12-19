@@ -266,9 +266,10 @@ def release_raw(
     *,
     errors_keep: bool = False,
 ) -> bool:
-    """Delete the raw copy of a file that isn't imported (it failed, or was discarded before it
-    was read), unless something else needs it (`raw_wanted`). If a second upload of the same
-    bytes was recorded while this deleted, they are put back: `data` when the caller has them,
+    """Delete the raw copy of a file that isn't imported (it failed, was discarded before it
+    was read, or went with a deleted property), unless something else needs it
+    (`raw_wanted`). If a second upload of the same bytes was recorded while this deleted, they are
+    put back: `data` when the caller has them,
     otherwise read before deleting (old#512; the upload checks its copy after recording its row,
     which covers a delete that comes later). Whether it was deleted."""
     if raw_wanted(session, imp, errors_keep=errors_keep):
