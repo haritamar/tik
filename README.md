@@ -117,10 +117,11 @@ By itself, tik only sends requests for public market data, made when tik starts
 - **Funder** (funder.co.il): the number of each Israeli mutual fund you hold, to read its price.
 - **Bank of Israel** (edge.boi.gov.il), for exchange rates: the currencies you hold and a date range
   that starts shortly before your earliest transaction or property value.
-- **Central Bureau of Statistics** (api.cbs.gov.il), for the consumer price index: nothing about you.
-  If you add a property that follows an Israeli house-price index, also for that index: the national
-  one and, if the property uses it, its district's (Jerusalem, North, Haifa, Center, Tel Aviv or
-  South). So it can see which of these districts you have a property in, never the town or address.
+- **Central Bureau of Statistics** (api.cbs.gov.il), for the consumer price index, which says nothing
+  about you. Only if you add a property that follows an Israeli house-price index, also for that
+  index: the national one and, if the property uses it, its district's (Jerusalem, North, Haifa,
+  Center, Tel Aviv or South). So it can see that you have a property in Israel and in which of these
+  districts, never the town or address.
 - **Federal Housing Finance Agency** (fhfa.gov), only if you add a property that follows an American
   house-price index: one file with every metropolitan area. So it can see that someone uses its
   index, not which area.
