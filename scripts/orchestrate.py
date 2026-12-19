@@ -17,8 +17,8 @@ attach ID` opens one to watch or step in (Ctrl+Z leaves it running). They outliv
 it again and it picks up the ones it left (old#351). A worker that
 must ask the maintainer posts a question block on the issue (ship-pr, "Asking from a headless
 session"), labels it `needs-maintainer`, releases the claim and exits. A worker that ends any other
-way without closing the issue, or runs past --max-hours, has its claim released and `ready`
-removed, so it isn't retried.
+way without closing the issue, or runs past --max-hours, has its claim released, `ready`
+removed, so it isn't retried, and `needs-maintainer` added, so it isn't forgotten (#332).
 
 Before choosing, `run` checks each ready issue (`check`, old#562): a "Touches" section of backticked
 paths, and a "Depends on" of issue numbers or "Nothing". An issue that fails gets one fixer: a short
