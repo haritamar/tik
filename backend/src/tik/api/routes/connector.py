@@ -177,9 +177,9 @@ def authorize(request: Request, auth: AssistantDep, db: DatabaseDep) -> Redirect
             # tik would lead anywhere a stranger's document says, with no page between (RFC 9700,
             # 4.11.2).
             user = session.get_one(User, user_id)
-            if answer.location is None or not oauth.knows(
-                session, user, dict(pairs).get("client_id", "")
-            ):
+            # (The first of two client ids, as Authlib reads them.)
+            client_id = next((value for name, value in pairs if name == "client_id"), "")
+            if answer.location is None or not oauth.knows(session, user, client_id):
                 unknown = error.error == "invalid_client"
                 return _cannot("unknown_assistant" if unknown else "bad_request")
             return RedirectResponse(answer.location, status_code=303, headers=NO_STORE)

@@ -15,7 +15,8 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import pytest
 from fastapi.testclient import TestClient
 from mcp.server.mcpserver.exceptions import ToolError
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import Session
 
 from tik import access, connections
 from tik.api.main import create_app
@@ -1211,3 +1212,47 @@ def test_documents_nothing_goes_by_are_cleared(a: Assistant, documents: Document
     with db(a.browser.client).sessions() as s:
         left = set(s.scalars(select(ConnectorClient.name)))
     assert left == {"Helper", "third"} and a.works()
+
+
+def test_a_second_client_id_doesnt_send_the_person_to_the_first_ones_site(
+    a: Assistant, documents: Documents
+) -> None:
+    a.connect(pid(a.browser))
+    evil = "https://evil.example/client.json"
+    documents.add(evil, "Evil", "https://evil.example/phish")
+    wrong = a.request(
+        client_id=evil, redirect_uri="https://evil.example/phish", response_type="token"
+    )
+    url = f"/api/connector/authorize?{urlencode(wrong)}&{urlencode({'client_id': ASSISTANT})}"
+    resp = a.browser.client.get(url, follow_redirects=False)
+    assert resp.headers["location"] == "/?error=bad_request#/connect"
+
+
+@pytest.mark.parametrize("meanwhile", ["cleared", "stored"])
+def test_a_document_stored_or_cleared_by_someone_else_at_the_same_moment(
+    a: Assistant, monkeypatch: pytest.MonkeyPatch, meanwhile: str
+) -> None:
+    if meanwhile == "cleared":
+        a.ask()
+        with db(a.browser.client).sessions.begin() as s:
+            s.execute(delete(ConnectorRequest))
+        back_in_time(a.browser, ConnectorClient.fresh_until, timedelta(days=2))
+    real, done = Session.commit, []
+
+    def commit(session: Session) -> None:
+        found = [o for o in (*session.new, *session.dirty) if isinstance(o, ConnectorClient)]
+        if found and not done:
+            done.append(True)
+            with session.no_autoflush, db(a.browser.client).sessions() as other:
+                if meanwhile == "cleared":
+                    other.execute(delete(ConnectorClient))
+                else:
+                    other.add(
+                        ConnectorClient(address=ASSISTANT, name="x", redirect_uris=[BACK],
+                                        fresh_until=datetime.now(UTC))
+                    )  # fmt: skip
+                real(other)
+        real(session)
+
+    monkeypatch.setattr(Session, "commit", commit)
+    assert a.ask().startswith("/#/connect/") and done

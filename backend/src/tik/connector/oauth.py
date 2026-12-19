@@ -33,6 +33,7 @@ from authlib.oauth2.rfc7636 import CodeChallenge
 from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from tik import connections
 from tik.access import role_in
@@ -448,19 +449,25 @@ class Server(AuthorizationServer):  # type: ignore[misc]
             log.info("connector: an assistant's document can't be used: %s", e)
             return None
         find = select(ConnectorClient).where(ConnectorClient.address == client_id)
-        row = self.session.scalar(find)
-        if row is None:
-            row = ConnectorClient(address=client_id)
-            self.session.add(row)
-        row.name, row.redirect_uris = document.name, document.redirect_uris
-        # One request asks for it more than once: it stays good for that long at least.
-        row.fresh_until = datetime.now(UTC) + timedelta(seconds=max(document.max_age, 30))
-        try:
-            self.session.commit()
-        except IntegrityError:  # someone else's first request read it at the same moment
-            self.session.rollback()
-            return self.session.scalar(find)
-        return row
+        again = False
+        while True:
+            row = self.session.scalar(find)
+            if row is None:
+                row = ConnectorClient(address=client_id)
+                self.session.add(row)
+            row.name, row.redirect_uris = document.name, document.redirect_uris
+            # One request asks for it more than once: it stays good for that long at least.
+            row.fresh_until = datetime.now(UTC) + timedelta(seconds=max(document.max_age, 30))
+            try:
+                self.session.commit()
+            except (IntegrityError, StaleDataError):
+                # Someone else's request stored it, or cleared it away, at the same moment.
+                self.session.rollback()
+                if again:
+                    raise
+                again = True
+                continue
+            return row
 
     def generate_token(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         return {
@@ -661,7 +668,12 @@ def knows(session: Session, user: User, address: str) -> bool:
     found = session.scalar(
         select(Connection.id)
         .join(ConnectorClient, ConnectorClient.id == Connection.client_id)
-        .where(Connection.user_id == user.id, ConnectorClient.address == address)
+        .join(User, User.id == Connection.user_id)
+        .where(
+            Connection.user_id == user.id,
+            ConnectorClient.address == address,
+            connections.is_open(datetime.now(UTC)),
+        )
         .limit(1)
     )
     return found is not None
