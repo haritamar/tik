@@ -1859,7 +1859,7 @@ function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind
   const nameOf = useSecurityName();
   const said = question.note.params;
   const security = isolate(nameOf(said.security_id, String(said.security_name ?? "")));
-  // One that others hold too is an administrator's, whatever their role here.
+  // One that several portfolios hold is an administrator's, whatever their role here.
   const decides = canManage || question.shared;
   const given = answer?.type === "confirmed" ? answer.securityKind : undefined;
   // After a refusal, the answer that someone else gave meanwhile, read again: not this card's.

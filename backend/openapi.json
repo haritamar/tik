@@ -4277,7 +4277,7 @@
           "data health"
         ],
         "summary": "Kind Question List",
-        "description": "The portfolio's securities with a TASE number that is in none of TASE's lists and that no\nsource prices (a bond that matured, say): what is each? Then the answers given, which can be\nchanged. One others hold too is listed for an admin only.",
+        "description": "The portfolio's securities with a TASE number that is in none of TASE's lists and that no\nsource prices (a bond that matured, say): what is each? Then the answers given, which can be\nchanged. One that several portfolios hold is listed for an admin only, in any portfolio, by its\nname and number.",
         "operationId": "listKindQuestions",
         "parameters": [
           {
@@ -4333,7 +4333,7 @@
           "data health"
         ],
         "summary": "Answer Kind Question",
-        "description": "Say what the security is, or change that answer (`replaces`: the one shown). The portfolio's\nown is for its managers; one others hold too is for an admin who has this portfolio, whatever\ntheir role here. One that isn't asked any more, or was answered otherwise meanwhile, answers\n`question_closed`: nothing is written.",
+        "description": "Say what the security is, or change that answer (`replaces`: the one shown). The portfolio's\nown is for its managers; one that several hold is for an admin, whatever their role here and\nwhether or not this portfolio has it. One that isn't asked any more, or was answered otherwise\nmeanwhile, answers `question_closed`: nothing is written.",
         "operationId": "answerKindQuestion",
         "parameters": [
           {
@@ -11591,7 +11591,7 @@
           "note"
         ],
         "title": "KindQuestionOut",
-        "description": "A TASE security that no list has and no source prices: the question \"what is it?\", or the\nanswer given (`answer`), which can be changed. `shared`: other portfolios hold it too, so\nonly an admin is asked and the answer changes it for everyone. `holdings`: for one answered\n\"mutual fund\", what tik knows it holds (not a question: nothing waits on it); else null."
+        "description": "A TASE security that no list has and no source prices: the question \"what is it?\", or the\nanswer given (`answer`), which can be changed. `shared`: several portfolios hold it, so only\nan admin is asked, in any portfolio, and the answer changes it for everyone; the note has no\n`security_id` where this portfolio doesn't hold it. `holdings`: for one this portfolio holds\nthat was answered \"mutual fund\", what tik knows it holds (not a question: nothing waits on\nit); else null."
       },
       "Locale": {
         "type": "string",

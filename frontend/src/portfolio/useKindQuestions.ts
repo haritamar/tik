@@ -9,7 +9,7 @@ export type KindQuestion = components["schemas"]["KindQuestionOut"];
 
 /**
  * The portfolio's securities that no TASE list has and no source prices, asked as "what is it?"
- * (#36); one that others hold too is listed for an administrator only. `questions` (the open ones)
+ * (#36); one that several portfolios hold is listed for an administrator only, in any portfolio. `questions` (the open ones)
  * is undefined while unknown; `answered` are the answers given, which can be changed.
  */
 export function useKindQuestions(): {
