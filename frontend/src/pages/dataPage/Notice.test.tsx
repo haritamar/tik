@@ -45,7 +45,9 @@ describe("NoteText", () => {
       />,
     );
     expect(
-      screen.getByText(/costs of buying of \$8,000\.00\..*instead of the \$50,000\.00 you entered/),
+      screen.getByText(
+        /costs of buying in this file come to \$8,000\.00\..*instead of the \$50,000\.00 you entered/,
+      ),
     ).toBeInTheDocument();
   });
 

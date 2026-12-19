@@ -280,6 +280,23 @@ def test_costs_that_replace_the_typed_ones_are_said(client: TestClient) -> None:
     assert said(agent, covers="02/01/2023,31/12/2023") == []
 
 
+def test_a_waiting_file_follows_the_typed_costs(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    data = rows_file("01/01/2023,purchase_costs,owner,ILS,8000,lawyer,")
+    waits = staged(upload(client, **{"h.csv": data})["h.csv"])["id"]
+
+    def typed() -> list[D]:
+        warnings = client.get(f"/api/imports/{waits}").json()["preview"]["warnings"]
+        return [D(n["params"]["typed_amount"]) for n in warnings
+                if n["code"] == "property_costs_replaced"]  # fmt: skip
+
+    assert typed() == []
+    for costs, said in (("50000", [D(50000)]), ("60000", [D(60000)]), (None, [])):
+        changed = client.patch(f"/api/properties/{home}", json={"purchase_costs": costs})
+        assert changed.status_code == 200, changed.text
+        assert typed() == said
+
+
 def test_a_file_again_replaces_its_period(client: TestClient) -> None:
     home = add(client)["account_id"]
     rows = ("02/01/2023,rent,owner,ILS,100,,", "02/02/2023,rent,owner,ILS,100,,")
