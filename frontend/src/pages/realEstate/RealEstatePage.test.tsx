@@ -501,7 +501,10 @@ describe("where a property is", () => {
     serve([at("confirmed")], [FLAT_FIGURES]);
     renderWithProviders(<RealEstatePage />);
     const map = await screen.findByRole("region", { name: "Map of The flat" });
-    expect(within(map).getByRole("link", { name: "OpenStreetMap" })).toBeInTheDocument();
+    // The map is left to right: the credit has its own direction, or a Hebrew one is out of order.
+    const credit = within(map).getByRole("link", { name: "OpenStreetMap" }).closest("bdi");
+    expect(credit).toHaveAttribute("dir", "auto");
+    expect(credit).toHaveTextContent("© OpenStreetMap contributors");
     expect(within(map).getByRole("button", { name: "Zoom in" })).toBeInTheDocument();
     const tile = map.querySelector("img");
     expect(tile?.src).toMatch(/^https:\/\/tile\.openstreetmap\.org\/16\//);

@@ -45,7 +45,8 @@ export default function PropertyMap({
     control.zoom({ zoomInTitle: zoomIn, zoomOutTitle: zoomOut }).addTo(map);
     tileLayer(TILES, {
       maxZoom: 19,
-      attribution: credit.replace("OpenStreetMap", OSM),
+      // The map is left to right, so a Hebrew credit needs its own direction to read in order.
+      attribution: `<bdi dir="auto">${credit.replace("OpenStreetMap", OSM)}</bdi>`,
       // tik's own policy sends no referrer to other sites, and OpenStreetMap asks for one: these
       // images alone carry the site's address, without the page's.
       referrerPolicy: "strict-origin-when-cross-origin",
