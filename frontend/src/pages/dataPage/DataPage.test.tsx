@@ -1297,6 +1297,7 @@ describe("the Data page", () => {
               quantity: null,
               amount_ccy: "5",
               currency: "ILS",
+              outside_cash: false,
             },
           ],
         }),

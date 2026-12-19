@@ -118,7 +118,8 @@ def _row(identity: RowIdentity) -> RowOut:
     return RowOut(value_date=identity.value_date, type=identity.type,
                   raw_action=identity.raw_action, security_key=identity.security_key or None,
                   quantity=identity.quantity, amount_ccy=identity.amount_ccy,
-                  currency=identity.currency, property_item=identity.property_item)  # fmt: skip
+                  currency=identity.currency, property_item=identity.property_item,
+                  outside_cash=identity.outside_cash)  # fmt: skip
 
 
 def question(service: ImportService, imp: Import, preview: Preview) -> AccountQuestionOut | None:

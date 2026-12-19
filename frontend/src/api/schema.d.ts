@@ -5765,6 +5765,12 @@ export interface components {
       currency: string;
       /** @description what a property's row is; null for any other account's */
       property_item?: components["schemas"]["PropertyItem"] | null;
+      /**
+       * Outside Cash
+       * @description the money went straight to or from the owner, not through the account's cash (a property's rent and costs); it can be all that a changed row changes
+       * @default false
+       */
+      outside_cash: boolean;
     };
     /**
      * SameFundIn
