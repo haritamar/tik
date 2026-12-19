@@ -135,8 +135,8 @@ for (const during of ["picking", "the dialog"] as const) {
         json: [{ id: 1, name: "The family's long-term portfolio", locale, role: "manage" }],
       });
     });
-    // Wide enough for one row without the portfolio's name, not with it.
-    await page.setViewportSize({ width: 1080, height: 800 });
+    // Wide enough for one row without the portfolio's name, not with it (English words are longer).
+    await page.setViewportSize({ width: locale === "he" ? 1100 : 1200, height: 800 });
     await page.goto("/#/");
     const header = page.getByRole("banner");
     const layout = header.locator("[data-layout]");
@@ -169,7 +169,7 @@ test("the header's controls keep focus and an open menu when its rows change bot
   const words = locale === "he" ? he : en;
   const f = words.feedback;
   // A short name and no badge, so each width is well clear of where the rows change.
-  const name = "Savings";
+  const name = "IRA";
   await ownUser(page, locale);
   await page.addInitScript((l) => {
     localStorage.setItem("tik-language", l);
