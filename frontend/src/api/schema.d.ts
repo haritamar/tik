@@ -2065,7 +2065,8 @@ export interface paths {
     /**
      * Update Property
      * @description Change a property's details, all or none. A new city moves it to that city's index unless
-     *     `index_series` is given too; a start that is no purchase drops the purchase costs. Errors:
+     *     `index_series` is given too. A purchase before the known value the property started from
+     *     leaves that value in place; a start that is no purchase drops the purchase costs. Errors:
      *     unknown_city, unknown_index, bad_area, bad_costs, costs_without_purchase, occupancy_required,
      *     and a value's (422); rows_before, value_exists (409).
      */

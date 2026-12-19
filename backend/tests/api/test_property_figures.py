@@ -141,6 +141,7 @@ def test_a_home_its_owner_lives_in_has_only_its_capital_return(client: TestClien
     assert {year[k] for k in ("income", "total", "net_rent", "yield_on_cost")} == {None}
 
 
+@pytest.mark.postgres
 def test_a_property_in_dollars_is_shown_in_both(client: TestClient) -> None:
     home = add(client, country="US", first_value=first(amount="100000"))["account_id"]
     value(client, home, "2023-12-31", "110000")
@@ -225,6 +226,7 @@ def test_the_form_corrects_everything_at_once(client: TestClient) -> None:
     error(client.patch(url, json={"purchase_costs": "5"}), 422, "costs_without_purchase")
 
 
+@pytest.mark.postgres
 def test_a_purchase_given_later_keeps_the_known_value(client: TestClient) -> None:
     """Today's value rests on the known one: entering what it was bought for doesn't move it."""
     known = first("2020-01-01", "1200000", "known_value")
@@ -248,6 +250,7 @@ def test_a_purchase_on_or_after_the_known_value_replaces_it(client: TestClient, 
     assert [(v["date"], v["kind"]) for v in now["values"]] == [(day, "purchase")]
 
 
+@pytest.mark.postgres
 def test_the_costs_of_buying_go_with_the_purchase(client: TestClient) -> None:
     """Also when it is changed or deleted as one of the values."""
     for name, change in (("One", "put"), ("Two", "delete")):
