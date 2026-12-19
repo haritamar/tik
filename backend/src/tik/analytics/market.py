@@ -14,9 +14,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.db.enums import PriceSource, SecurityKind
-from tik.db.models import Cpi, FxRate, Portfolio, Security
+from tik.db.models import Cpi, FxRate, Portfolio, RiskFreeRate, Security
 from tik.demo import standins
 from tik.ingest.claims import currencies_in_doubt
+from tik.marketdata import risk_free
 from tik.marketdata.cpi import Convention, CpiError, CpiPoint, CpiSeries, period_of, shift
 from tik.marketdata.fx import FxError, FxTable
 from tik.marketdata.prices import (
@@ -128,6 +129,7 @@ class Market:
     _quotes: dict[tuple[int, date], PriceQuote] = field(default_factory=dict)
     _fx: dict[str, FxTable] = field(default_factory=dict)
     _cpi: CpiSeries | None = None
+    _risk_free: dict[str, dict[str, Decimal]] = field(default_factory=dict)  # by currency, month
     _demo: bool | None = None
     approximate: set[str] = field(default_factory=set)  # what was estimated, for labels
     _recording: bool = True
@@ -391,3 +393,29 @@ class Market:
             raise MarketError(
                 "the consumer price index for the period is not stored", "no_cpi"
             ) from e
+
+    def risk_free(self, currency: str, month: str) -> Decimal:
+        """What money in `currency` earned without risk in a month (YYYY-MM), in percent a year."""
+        if currency not in risk_free.SERIES:
+            raise MarketError(
+                f"tik has no risk-free rate for {currency}", "risk_no_series", currency=currency
+            )
+        if currency not in self._risk_free:
+            rows = self.session.execute(
+                select(RiskFreeRate.month, RiskFreeRate.rate).where(
+                    RiskFreeRate.currency == currency
+                )
+            )
+            self._risk_free[currency] = {row.month: row.rate for row in rows}
+        stored = self._risk_free[currency]
+        if month in stored:
+            return stored[month]
+        if self.demo and not stored:
+            return standins.risk_free(currency, month)
+        year, number = month.split("-")
+        raise MarketError(
+            f"the {currency} risk-free rate for {number}/{year} isn't stored",
+            "risk_no_rate",
+            currency=currency,
+            month=f"{number}/{year}",
+        )

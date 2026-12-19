@@ -82,11 +82,13 @@ PRICES = {
 class Book:
     _imports: dict[int, int | None]
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, portfolio: Portfolio | None = None) -> None:
+        """In a portfolio of its own, unless given one."""
         self.session = session
-        portfolio = Portfolio(name="Portfolio")
-        session.add(portfolio)
-        session.flush()
+        if portfolio is None:
+            portfolio = Portfolio(name="Portfolio")
+            session.add(portfolio)
+            session.flush()
         self.portfolio = portfolio
         self.account = self.add_account("Bank")
 

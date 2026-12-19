@@ -1215,7 +1215,35 @@
       "held": "Held now in {{account}}: {{units}} units at {{price}} each."
     },
     "toDate": "{{year}} to {{date}}",
-    "emptyLivedIn": "No return is shown for a home you live in: the rent it saves isn't recorded."
+    "emptyLivedIn": "No return is shown for a home you live in: the rent it saves isn't recorded.",
+    "risk": {
+      "title": "How bumpy the way was",
+      "volatility": "Ups and downs (volatility)",
+      "fall": "Worst fall",
+      "sharpe": "Return per unit of risk",
+      "aYear": "A year",
+      "fallMonths": "From {{peak}} to {{trough}}",
+      "noFall": "It never ended a month below an earlier one",
+      "info": "What does this mean? {{figure}}",
+      "volatilityHelp": "How much the monthly returns moved around their average, as a yearly figure (their standard deviation). A savings account is near 0%; a broad stock fund is often around 15%. Money you added or took out doesn't count.",
+      "fallHelp": "The largest drop from a high point to a later low one, measured at month ends. Money you added or took out doesn't count, so a deposit can't hide a fall.",
+      "sharpeHelp": "Also called the Sharpe ratio: how much the returns were above what money earns without risk, for each unit of ups and downs. {{against}}. Higher is better; below 0 means that money without risk would have earned more. It is the same for nominal and real returns.",
+      "against": {
+        "ILS": "Compared with the Bank of Israel rate",
+        "USD": "Compared with 3-month US Treasury bills"
+      },
+      "basis": "From {{months}} whole months of returns, since {{date}}.",
+      "without": "Without {{names}}:",
+      "short": {
+        "tooShort": "Under 24 months",
+        "property": "Value is estimated",
+        "oneSum": "Gains aren't reported monthly",
+        "noRate": "A rate is missing",
+        "steady": "Hardly moves",
+        "noIndex": "No CPI for the period",
+        "other": "Can't be computed"
+      }
+    }
   },
   "transactions": {
     "title": "Transactions",
@@ -2148,6 +2176,14 @@
     "cpi_ends_earlier": "Real returns can only be computed for periods that end by {{until}}: the consumer price index (CPI) for later days isn't stored yet.",
     "cpi_failed": "Couldn't fetch the consumer price index (CPI). What was stored is unchanged.",
     "house_index_failed": "Couldn't update a house-price index. What was stored is unchanged.",
+    "risk_free_failed": "Couldn't update the rate that returns are compared with (the Bank of Israel rate, or US Treasury bills). What was stored is unchanged.",
+    "risk_too_short": "The risk figures need at least {{needed}} whole months in the period, and here there are {{months}}.",
+    "risk_property": "The value of a property is an estimate that follows a price index, so its ups and downs aren't known.",
+    "risk_gain_in_one_sum": "The reports give the gain of a whole period in one sum, so the ups and downs from month to month aren't known.",
+    "risk_no_return": "The risk figures can't be computed: nothing was invested in the period, or the value was below zero.",
+    "risk_steady": "The value moves as steadily as money without risk, so there is nothing to measure.",
+    "risk_no_rate": "The rate to compare with isn't stored for {{month}}. Updating the market data on Data may bring it.",
+    "risk_no_series": "There is no rate to compare with for returns in {{currency}}.",
     "cpi_new_one": "{{count}} new month of the consumer price index (CPI), up to {{up_to}}.",
     "cpi_new_other": "{{count}} new months of the consumer price index (CPI).",
     "fx_boi_failed": "Couldn't fetch {{currency}} exchange rates from the Bank of Israel, so another source was tried.",

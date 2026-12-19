@@ -21,6 +21,7 @@ import { PHONE_QUERY } from "../../shell/nav";
 import { token } from "../../theme/theme";
 import { Card, CardSkeleton, CardTitle, ErrorState } from "../common";
 import { PastToggle, splitPast, usePastHoldings } from "../PastHoldings";
+import { RiskCells, RiskLine, useRiskColumns } from "./Risk";
 import { SecurityDrawer } from "./SecurityDrawer";
 import { accountTable, byYear, cellColors, measure, yearsIn } from "./shape";
 
@@ -210,6 +211,7 @@ export function YearTable({
     start === null ? t("returns.colAll") : t("returns.colSince", { date: formatDate(start) });
   const { language } = useLanguage();
   const rtl = language === "he";
+  const riskColumns = useRiskColumns();
   const phone = useMediaQuery(PHONE_QUERY, false, { getInitialValueInEffect: false });
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const securities = useSecurities();
@@ -324,6 +326,7 @@ export function YearTable({
         </div>
       </th>
       <td style={{ padding: "10px 12px", fontWeight: 600 }}>{total(line)}</td>
+      <RiskCells row={line.whole} real={real} />
       {columns.map((y) => (
         <td key={y} style={{ padding: 6 }}>
           <Cell
@@ -367,6 +370,7 @@ export function YearTable({
           <span style={{ fontSize: 12, color: token("muted") }}>{allLabel}</span>
         </span>
       </div>
+      <RiskLine row={line.whole} real={real} />
       <div
         dir="ltr"
         style={{
@@ -423,7 +427,7 @@ export function YearTable({
         </ul>
       ) : (
         <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 15, minWidth: 640 }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 15, minWidth: 860 }}>
             <thead>
               <tr style={{ color: token("muted"), fontSize: 13 }}>
                 <th
@@ -438,6 +442,15 @@ export function YearTable({
                 >
                   {allLabel}
                 </th>
+                {riskColumns.map((c) => (
+                  <th
+                    key={c.key}
+                    scope="col"
+                    style={{ textAlign: "start", fontWeight: 500, padding: "8px 12px" }}
+                  >
+                    {c.label}
+                  </th>
+                ))}
                 {columns.map((y) => (
                   <th
                     key={y}
@@ -463,7 +476,10 @@ export function YearTable({
                     render={(lines) => lines.map((l) => wideRow(l, 1, null))}
                     state={(node) => (
                       <tr>
-                        <td colSpan={2 + columns.length} style={{ padding: 8 }}>
+                        <td
+                          colSpan={2 + riskColumns.length + columns.length}
+                          style={{ padding: 8 }}
+                        >
                           {node}
                         </td>
                       </tr>

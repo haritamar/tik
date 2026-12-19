@@ -7,8 +7,8 @@ Rates are floats, as in `returns`.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
@@ -60,23 +60,45 @@ class PeriodReturn:
     no_real: Note | None = None  # why there are no real returns in shekels
 
 
-def twr(
+@dataclass(frozen=True)
+class Mark:
+    """How far the scope had grown by the end of a day, and whether it held anything then."""
+
+    level: Decimal
+    invested: bool
+
+
+@dataclass(frozen=True)
+class Growth:
+    """The growth of money left in the scope from its first day, chained between its flows."""
+
+    first: date  # the first day of the computation
+    end: date
+    since: date | None = None  # the first day with money invested
+    level: Decimal | None = None  # at the end, 1 being the start; None: no meaningful return
+    marks: dict[date, Mark] = field(default_factory=dict)
+
+
+def chained_growth(
     loaded: list[AccountData],
     market: Market,
     flows: list[Flow],
     currency: str,
     security_id: SecurityScope = None,
     real: bool = False,
-    cumulative: bool = False,
-) -> Return:
+    marks: Iterable[date] = (),
+    values: dict[date, Decimal] | None = None,
+) -> Growth | None:
     """Chain the growth between external flows, each value at the end of its day: from one
     flow day to the end of the day before the next, V(d - 1) / V(previous); then the flow day
     itself, (V(d) + out(d)) / (V(d - 1) + in(d)). Money in (an account's opening when it joins
     included) takes part in its day's move; money out leaves at the day's end, so selling
-    everything still has a return. `real`: every amount in shekels of the period's end."""
+    everything still has a return. `real`: every amount in shekels of the period's end. `marks`:
+    days to say how far it had grown by. `values` keeps the scope's nominal values, for another
+    call over the same flows. None when nothing is valued."""
     ends = [f.day for f in flows if f.kind == "closing"]
     if not ends:
-        return Return(None, False, 0)
+        return None
     end = max(ends)
     money_in: dict[date, Decimal] = defaultdict(Decimal)
     money_out: dict[date, Decimal] = defaultdict(Decimal)
@@ -92,18 +114,25 @@ def twr(
     joined = {d.account.id: date.max for d in loaded}
     joined |= {f.account_id: f.day for f in flows if f.kind == "opening"}
     first = min(joined.values())
+    wanted = {day for day in marks if first <= day <= end}
 
     transit = [] if security_id is not None else cash_in_transit(loaded, joined, end)
+    known = {} if values is None else values
 
     def value(day: date) -> Decimal:
-        found = scope_value(loaded, market, day, currency, joined, security_id, end, transit)
+        if day not in known:
+            known[day] = scope_value(
+                loaded, market, day, currency, joined, security_id, end, transit
+            )
+        found = known[day]
         return found * market.inflation(day, end) if real and found else found
 
-    def run(dust: bool) -> Return | None:
+    def run(dust: bool) -> Growth | None:
         """None: no step measured anything (nothing invested, or all of it dust)."""
         growth, previous, valued = Decimal(1), ZERO, first - DAY
         since: date | None = None  # the first day with money invested
         last = ZERO  # the last step's end value with money out (its numerator)
+        passed: dict[date, Mark] = {}
 
         def step(
             day: date, before: Decimal, inflow: Decimal, now: Decimal, outflow: Decimal
@@ -132,32 +161,49 @@ def twr(
             last = now + outflow
             return True
 
-        for day in sorted({*money_in, *money_out, end}):
+        for day in sorted({*money_in, *money_out, *wanted, end}):
             flow_day = day in money_in or day in money_out
             if flow_day and day - DAY > valued:
                 before = value(day - DAY)
                 if not step(day - DAY, previous, ZERO, before, ZERO):
-                    return Return(None, False, (end - first).days)
+                    return Growth(first, end)
                 previous = before
             moved = money_in.get(day) or money_out.get(day)
             scale = market.inflation(day, end) if real and moved else Decimal(1)
             now = value(day)
             if not step(day, previous, money_in.get(day, ZERO) * scale, now,
                         money_out.get(day, ZERO) * scale):  # fmt: skip
-                return Return(None, False, (end - first).days)
+                return Growth(first, end)
             previous, valued = now, day
-        if since is None:
-            return None
-        # Annualized over the time money was invested, like XIRR over its nonzero flows.
-        days = (end - since).days
-        rate = float(growth) - 1
-        if days >= DAYS_PER_YEAR and not cumulative:
-            return Return((1 + rate) ** (DAYS_PER_YEAR / days) - 1, True, days, rate)
-        return Return(rate, False, days, rate)
+            if day in wanted:
+                passed[day] = Mark(growth, abs(now) >= DUST if dust else now != 0)
+        return None if since is None else Growth(first, end, since, growth, passed)
 
     # A scope that stayed under DUST throughout (a tiny position) is measured as it is.
-    found = run(True) or run(False)
-    return found or Return(None, False, (end - first).days)
+    return run(True) or run(False) or Growth(first, end)
+
+
+def twr(
+    loaded: list[AccountData],
+    market: Market,
+    flows: list[Flow],
+    currency: str,
+    security_id: SecurityScope = None,
+    real: bool = False,
+    cumulative: bool = False,
+) -> Return:
+    """The time-weighted return: the growth `chained_growth` finds over the whole period."""
+    found = chained_growth(loaded, market, flows, currency, security_id, real)
+    if found is None:
+        return Return(None, False, 0)
+    if found.level is None or found.since is None:
+        return Return(None, False, (found.end - found.first).days)
+    # Annualized over the time money was invested, like XIRR over its nonzero flows.
+    days = (found.end - found.since).days
+    rate = float(found.level) - 1
+    if days >= DAYS_PER_YEAR and not cumulative:
+        return Return((1 + rate) ** (DAYS_PER_YEAR / days) - 1, True, days, rate)
+    return Return(rate, False, days, rate)
 
 
 def period_return(

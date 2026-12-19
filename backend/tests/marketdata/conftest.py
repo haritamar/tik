@@ -25,3 +25,11 @@ def session(settings: Settings) -> Iterator[Session]:
     with db.sessions() as s:
         yield s
     db.close()
+
+
+@pytest.fixture(autouse=True)
+def no_risk_free_rates(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The other sources' tests list every request of a refresh: leave this source out of them."""
+    if request.module.__name__.endswith("test_risk_free"):
+        return
+    monkeypatch.setattr("tik.marketdata.refresh.refresh_risk_free", lambda *args: None)

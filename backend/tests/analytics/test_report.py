@@ -197,7 +197,8 @@ def test_report_sections_skip_what_cant_be_valued(
     # Otsar has prices only at its trades and its report: other days are estimated between them.
     assert returns_by_year(loaded, market, JUNE_30, "ILS", View.NET)[0].startswith("o.xls 2025")
     lines = returns_by_security(session, loaded, market, JUNE_30, "ILS", View.NET)
-    assert len(lines) == 3  # the title and both securities, valued by nearby trades
+    # the title, and both securities (valued by nearby trades) with why they have no risk figures
+    assert len(lines) == 5 and lines[2].startswith("  risk: none: needs at least 24 whole")
     line = costs_lines(loaded, market, JUNE_30, "ILS")[1]
     assert line.startswith("o.xls 2025: total at least 55.00 = trading 30.00 + account fees 25.00 "
                            "+ crypto 0.00 + fund fees unknown ")  # fmt: skip

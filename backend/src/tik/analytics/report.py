@@ -57,6 +57,7 @@ from tik.analytics.market import (
 from tik.analytics.periods import PeriodReturn, by_year, held_securities, period_return
 from tik.analytics.property_value import Estimate, PropertyEstimate, ValueBasis, property_estimates
 from tik.analytics.returns import Return, real_xirr, xirr
+from tik.analytics.risk import Moves, Risk, period_risk
 from tik.db.enums import PortfolioGroup, PropertyItem, PropertyValueKind
 from tik.db.models import Account, Import, Portfolio, Security, Transaction, portfolio_accounts
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION, MANUAL_PREFIX
@@ -586,6 +587,50 @@ def returns_by_year(
     return out
 
 
+def _moves(m: Moves) -> str:
+    fall = m.fall
+    when = ""
+    if fall.peak is not None and fall.trough is not None:
+        when = f" ({fall.peak:%m/%Y} to {fall.trough:%m/%Y})"
+    return f"volatility {m.volatility:.2%} a year, worst fall {fall.rate:.2%}{when}"
+
+
+def risk_text(risk: Risk) -> str:
+    """The three risk figures, or why there are none."""
+    if risk.nominal is None:
+        return f"none: {risk.why}"
+    out = _moves(risk.nominal)
+    out += ", Sharpe " + (
+        f"none: {risk.no_sharpe}" if risk.sharpe is None else f"{risk.sharpe:.2f}"
+    )
+    if risk.real is not None:
+        out += f"; real: {_moves(risk.real)}"
+    elif risk.no_real is not None:
+        out += f"; real: none: {risk.no_real}"
+    return f"{out} (over {risk.months} whole months)"
+
+
+def risk_lines(report: PortfolioReport, loaded: list[AccountData], market: Market) -> list[str]:
+    """The risk figures of each account, of each group where the report has group totals, and of
+    the total: the same as the Returns page's. `loaded`: the accounts from `settled_daily`."""
+    loaded = [d for d in loaded if d.has_returns]
+    scopes = [(d.account.display_name, [d]) for d in loaded]
+    for g in (line.group for line in report.group_totals if line.group is not None):
+        scopes.append((f"{_group_name(g)} total", [d for d in loaded if d.account.group is g]))
+    if len(loaded) > 1:
+        scopes.append(("Total", loaded))
+    out = []
+    for name, scope in scopes:
+        risk = period_risk(scope, market, date.min, report.end, report.currency, report.view)
+        if risk is None:
+            continue
+        out.append(f"{name}: {risk_text(risk)}")
+        if risk.left_out and risk.nominal is not None:
+            names = {d.account.id: d.account.display_name for d in scope}
+            out += [f"  note: without {names[i]}: {why}" for i, why in risk.left_out]
+    return ["Risk, from monthly time-weighted returns:", *out] if out else []
+
+
 def returns_by_security(
     session: Session,
     loaded: list[AccountData],
@@ -609,6 +654,9 @@ def returns_by_security(
             continue
         if found is not None:
             out.append(_period(name, found, currency == "ILS"))
+            risk = period_risk(loaded, market, date.min, end, currency, view, security_id)
+            if risk is not None:
+                out.append(f"  risk: {risk_text(risk)}")
     return out
 
 

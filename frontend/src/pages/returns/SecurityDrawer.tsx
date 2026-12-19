@@ -21,6 +21,7 @@ import { formatMoney, formatPrice, formatUnits } from "../../lib/format";
 import { Isolated } from "../../lib/Isolated";
 import { token } from "../../theme/theme";
 import { CardSkeleton, CardTitle, EmptyState, ErrorState } from "../common";
+import { RiskFigures } from "./Risk";
 import { SecurityEdits } from "./SecurityEdits";
 import { measure, yearLabel } from "./shape";
 
@@ -251,6 +252,11 @@ export function SecurityDrawer({
             )}
             {years.data && <EstimatedNote history={years.data.estimated_history} />}
           </Stack>
+          {years.data?.all_time[0]?.risk && (
+            <div data-fb="risk">
+              <RiskFigures row={years.data.all_time[0]} real={false} currency={lens.currency} />
+            </div>
+          )}
           <SecurityEdits securityId={security.id} />
         </Stack>
       )}

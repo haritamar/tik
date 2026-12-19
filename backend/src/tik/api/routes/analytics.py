@@ -77,6 +77,7 @@ from tik.analytics.periods import (
 from tik.analytics.property_value import property_estimates
 from tik.analytics.report import Line, portfolio_report
 from tik.analytics.returns import Return
+from tik.analytics.risk import Risk, period_risk
 from tik.analytics.series import Freq, Point, value_series
 from tik.analytics.tags import tag_groups
 from tik.api.analytics_schemas import (
@@ -102,6 +103,7 @@ from tik.api.analytics_schemas import (
     PropertyEstimateOut,
     ReturnOut,
     ReturnsOut,
+    RiskOut,
     SeriesOut,
     SliceOut,
     StockShareOut,
@@ -380,6 +382,7 @@ def _period(
     valued_to: date | None = None,
     held_at_end: bool | None = None,
     estimate: TrackEstimate | None = None,
+    risk: Risk | None = None,
 ) -> PeriodOut:
     mwr, twr = _return(r.mwr), _return(r.twr)
     assert mwr is not None and twr is not None
@@ -390,7 +393,8 @@ def _period(
                      estimate=(EstimateOut.of(account_id, estimate)
                                if estimate and account_id is not None and r.end > estimate.after
                                else None),
-                     exact_from=r.exact_from, held_at_end=held_at_end)  # fmt: skip
+                     exact_from=r.exact_from, held_at_end=held_at_end,
+                     risk=RiskOut.of(risk) if risk is not None else None)  # fmt: skip
 
 
 @router.get("/summary", operation_id="getSummary")
@@ -590,6 +594,10 @@ def _compute_returns(
     year_end: list[Note] = []
     rough: list[Note] = []
 
+    def risk(scope: list[AccountData], security_id: int | None = None) -> Risk | None:
+        """Beside a whole-period return of the same scope; what fails is said in it."""
+        return period_risk(scope, market, begin, end, currency, view, security_id)
+
     def shown(r: PeriodReturn, *args: Any) -> PeriodOut:
         """`_period`, with why it has no real return in `problems` (each reason once)."""
         if r.no_real is not None and r.no_real not in problems:
@@ -642,7 +650,9 @@ def _compute_returns(
                              d.health.estimate) for r in found]  # fmt: skip
             if whole is not None and scope_id not in stale:
                 all_time.append(
-                    shown(whole, name, scope_id, None, valued_to, None, d.health.estimate)
+                    shown(
+                        whole, name, scope_id, None, valued_to, None, d.health.estimate, risk([d])
+                    )
                 )
         if expects_total and worked:
             # The total over the accounts that compute (together): the others are named in
@@ -657,7 +667,10 @@ def _compute_returns(
                 years, whole = found_total
                 rows += [shown(r, f"Total {r.start.year}") for r in years]
                 if whole is not None:
-                    all_time.append(shown(whole, "Total"))
+                    counted_in = [d for d in kept if d.account.id not in stale]
+                    all_time.append(
+                        shown(whole, "Total", None, None, None, None, None, risk(counted_in))
+                    )
                 kept_ids = {d.account.id for d in kept}
                 left_out += [d.account.id for d in worked if d.account.id not in kept_ids]
                 year_end = _year_end_transfers(kept, end, currency, {r.start.year for r in years})
@@ -702,12 +715,15 @@ def _compute_returns(
                 continue
             if whole is None:  # pragma: no cover - a held security's scope starts by `end`
                 continue
+            moved = risk(loaded, security_id)
             if yearly:  # each year in rows, the whole history in all_time
                 rows += [shown(r, f"{name} {r.start.year}", account_id, security_id,
                                 None, is_held) for r in years]  # fmt: skip
-                all_time.append(shown(whole, name, account_id, security_id, None, is_held))
+                all_time.append(
+                    shown(whole, name, account_id, security_id, None, is_held, None, moved)
+                )
             else:
-                rows.append(shown(whole, name, account_id, security_id, None, is_held))
+                rows.append(shown(whole, name, account_id, security_id, None, is_held, None, moved))
     stale_accounts, rests_on = _valued_earlier(loaded, market, end, currency, by == "year")
     return ReturnsOut(by=by, end=end, rows=rows, all_time=all_time, problems=problems,
                       year_end_transfers=year_end, left_out=sorted(left_out),

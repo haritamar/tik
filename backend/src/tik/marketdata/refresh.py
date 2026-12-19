@@ -68,6 +68,7 @@ from tik.marketdata.house_index import refresh_house_index
 from tik.marketdata.kinds import reclassify
 from tik.marketdata.other_listings import PLACES, OtherListing, other_listings, tracks
 from tik.marketdata.report_tickers import default_ticker
+from tik.marketdata.risk_free import refresh_risk_free
 from tik.marketdata.splits import parse_splits
 from tik.marketdata.tase import tase_number
 from tik.marketdata.yahoo_http import HttpStatusError
@@ -522,6 +523,7 @@ def refresh(
     refresh_cpi(session, get, today, report)
     _commit(session, report)  # don't hold the write lock through the FX requests
     refresh_house_index(session, get, today, report)
+    refresh_risk_free(session, get, history, today, report)
     # From the first transaction, or the day before the earliest account start: an opening
     # position's price may be converted from a listing abroad at that day's rate.
     account_start = session.scalar(

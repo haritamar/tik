@@ -1193,6 +1193,16 @@ class Cpi(Base):
     published_on: Mapped[date | None] = mapped_column(Date)
 
 
+class RiskFreeRate(Base):
+    """What money in a currency earned without risk in a month (`tik.marketdata.risk_free`)."""
+
+    __tablename__ = "risk_free_rates"
+
+    currency: Mapped[str] = mapped_column(String(8), primary_key=True)
+    month: Mapped[str] = mapped_column(String(7), primary_key=True)  # YYYY-MM
+    rate: Mapped[Decimal] = mapped_column(Money)  # percent a year, on the month's first day
+
+
 class HouseIndexPoint(Base):
     """One figure of a house-price index (`tik.marketdata.house_index`): a series is stored whole,
     and only when a property uses it."""
