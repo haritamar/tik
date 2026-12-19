@@ -106,7 +106,7 @@ describe("Allocation", () => {
     await screen.findByRole("region", { name: "חשיפה לפי סוג נכס" });
     fireEvent.click(screen.getByRole("button", { name: "חשיפה למטבע" }));
     const split = screen.getByRole("region", { name: "חשיפה למטבע" });
-    expect(within(split).getByText(/המטבעות מסתכמים ל-110%/)).toBeInTheDocument();
+    expect(within(split).getByText(/המטבעות מסתכמים ב־110%/)).toBeInTheDocument();
     expect(within(split).queryByText("leverage")).not.toBeInTheDocument();
   });
 
