@@ -71,6 +71,35 @@ describe("NoteText", () => {
     expect(screen.getByText(/above the previous report's closing balance/)).toBeInTheDocument();
   });
 
+  it.each([
+    ["adjustment_typed", "in", /^The ₪1,500\.00 deposit you entered on 30\/12\/2024 is exactly/],
+    [
+      "adjustment_typed",
+      "out",
+      /^The ₪1,500\.00 withdrawal you entered on 30\/12\/2024 is exactly/,
+    ],
+    [
+      "adjustment_beside_typed",
+      "in",
+      /counts the ₪1,500\.00 it added .* one row of exactly ₪1,500/,
+    ],
+    ["adjustment_beside_typed", "out", /counts the ₪1,500\.00 it took off .* exactly ₪1,500/],
+  ])("words %s (%s) with its amount and dates", (code, direction, wording) => {
+    const params = {
+      date: "2024-12-30",
+      start: "2024-01-01",
+      end: "2024-12-31",
+      amount: "1500",
+      direction,
+    };
+    renderWithProviders(
+      <p>
+        <NoteText note={{ code, params, text: "x" }} />
+      </p>,
+    );
+    expect(screen.getByText(wording)).not.toHaveTextContent("{{");
+  });
+
   it("says a kind of security in words", () => {
     const { container } = renderWithProviders(
       <NoteText

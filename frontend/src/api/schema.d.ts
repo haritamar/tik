@@ -6668,9 +6668,9 @@ export interface components {
       crosses_groups?: components["schemas"]["GroupCrossingOut"] | null;
       /**
        * File Name
-       * @description the file the row was imported from
+       * @description the file the row was imported from; null for a row tik derived itself
        */
-      file_name: string;
+      file_name: string | null;
       /**
        * Estimate
        * @description a row tik estimated: for a period no report covers, or for the months after a pension's latest report from its linked track; null for a reported row

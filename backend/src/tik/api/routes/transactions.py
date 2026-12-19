@@ -41,6 +41,7 @@ from tik.db.enums import CashModel, PropertyItem, TransactionType
 from tik.db.models import Account, Import, Security, Transaction, portfolio_accounts
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION
 from tik.marketdata.names import shown_as
+from tik.reconcile.track_estimate import DERIVED_PARSERS
 from tik.reconcile.unreported import ESTIMATE, TRACK_ESTIMATE
 from tik.text import DOUBLE_QUOTE_MARKS, SINGLE_QUOTE_MARKS, SPACE_MARKS, normalize_text, plain_name
 
@@ -91,7 +92,7 @@ def transaction_out(
     t: Transaction,
     account: Account,
     market: Market,
-    file_name: str,
+    file_name: str | None,
     paired: bool = False,
     crosses: GroupCrossingOut | None = None,
 ) -> TransactionOut:
@@ -372,7 +373,9 @@ def list_transactions(
             _remember_totals(key, (count, summed))
         shown = list(rows[(page - 1) * page_size : page * page_size])
     imported = select(Import.id, Import.file_name).where(
-        Import.id.in_({t.import_id for t in shown})
+        Import.id.in_({t.import_id for t in shown}),
+        # A row tik derived comes from no file: its import's name is internal.
+        or_(Import.parser_version.is_(None), Import.parser_version.not_in(DERIVED_PARSERS)),
     )
     files: dict[int, str] = dict(session.execute(imported).all())
     pairs = _pairs(session, shown, list(accounts))
@@ -382,7 +385,7 @@ def list_transactions(
             t,
             accounts[t.account_id],
             market,
-            files[t.import_id],
+            files.get(t.import_id),
             t.transfer_ref in pairs,
             crossings.get(t.id),
         )

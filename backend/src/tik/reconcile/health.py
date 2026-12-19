@@ -58,7 +58,7 @@ from tik.reconcile.rollback import (
 )
 from tik.reconcile.track_estimate import TrackEstimate, track_estimate
 from tik.reconcile.transfers import DERIVED_ARRIVAL
-from tik.reconcile.unreported import EMPTY, OWNER, derived_gaps
+from tik.reconcile.unreported import EMPTY, OWNER, DerivedGap, derived_gaps
 
 Level = Literal["warning", "fail"]
 # What coverage() says about a chosen start date, by its text.
@@ -127,6 +127,36 @@ class AccountHealth:
     def warn(self, code: str, text: str, **params: object) -> None:
         note = Note(code, text, **params)
         self.messages.append(Message("warning", text, code, note.params))
+
+
+def _adjustment_notes(health: AccountHealth, gap: DerivedGap) -> None:
+    """How the fund's restated opening after `gap` was told from the rows typed inside it: the
+    amounts alone can't always settle it, so the user can correct the rows."""
+    if gap.typed is not None:
+        day, amount = gap.typed
+        way = "in" if amount > 0 else "out"
+        health.warn(
+            "adjustment_typed",
+            f"the ₪{abs(amount):,.2f} {way} typed by hand on {day:%d/%m/%Y} is exactly what "
+            "the fund then restated its balance by, so it is taken for that and not booked again; "
+            "if it was another movement, type it as two rows",
+            date=day,
+            amount=abs(amount),
+            direction=way,
+        )
+    elif gap.adjustment and gap.basis == OWNER:
+        way = "in" if gap.adjustment > 0 else "out"
+        health.warn(
+            "adjustment_beside_typed",
+            f"the fund restated its balance after {gap.end:%d/%m/%Y}: ₪{abs(gap.adjustment):,.2f} "
+            f"{way}, booked beside the rows typed by hand from {gap.start:%d/%m/%Y}; if some of "
+            "them are that restatement, replace them with one row of exactly that, or it counts "
+            "twice",
+            start=gap.start,
+            end=gap.end,
+            amount=abs(gap.adjustment),
+            direction=way,
+        )
 
 
 ROUNDING = Decimal("0.01")  # reported amounts are rounded to the cent
@@ -563,6 +593,7 @@ def _statements(
                     start=hole.start,
                     end=hole.end,
                 )
+                _adjustment_notes(health, hole)
                 continue
             owner = hole.basis == OWNER
             health.warn(
@@ -576,6 +607,7 @@ def _statements(
                 start=hole.start,
                 end=hole.end,
             )
+            _adjustment_notes(health, hole)
     below_zero = False  # one warning per account is enough
     for begin, end, statement in stated:
         tolerance = ROUNDED if statement.get("rounded") else ROUNDING
