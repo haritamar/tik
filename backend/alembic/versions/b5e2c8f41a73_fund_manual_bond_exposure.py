@@ -2,8 +2,9 @@
 
 One nullable column, `fund_metadata.bond_exposure_pct`: the bond figure a user types in a fund's
 details, ranked above Funder's. NULL (no figure) is what every row has today. The previous release
-never names it, so it reads and writes the table as before; a manual entry it saves leaves the
-column NULL, which is no figure.
+never names it, so it reads and writes the table as before: a new entry it saves leaves the column
+NULL (no figure), and one it saves over an existing row keeps the bond figure there, unseen by it,
+which the next release shows again.
 
 Written for both dialects: plain ADD COLUMN, with no table rebuild.
 

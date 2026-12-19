@@ -1919,6 +1919,31 @@ describe("the Data page", () => {
         );
       });
 
+      it("says a bond figure alone leaves the fund unclassified", async () => {
+        state.kinds = [
+          unknown({ answer: "mutual_fund", holdings: holds({ bonds: fig("100", "manual") }) }),
+        ];
+        renderPage();
+        const list = await earlier();
+        expect(list).toHaveTextContent(
+          `Holds 100% bonds (your entry). ${s.whatKind.holdingsNoStocks}`,
+        );
+      });
+
+      it("offers a manager who isn't the administrator only a look", async () => {
+        state.writes["GET /api/me"] = () => [
+          200,
+          { id: 2, email: "a@b.c", name: "n", locale: "en", is_local: false, is_admin: false },
+        ];
+        state.kinds = [unknown({ answer: "mutual_fund", holdings: holds() })];
+        renderPage();
+        const list = await earlier();
+        expect(
+          await within(list).findByRole("button", { name: s.whatKind.holdingsSee }),
+        ).toBeInTheDocument();
+        expect(within(list).queryByRole("button", { name: s.whatKind.holdingsTell })).toBeNull();
+      });
+
       it("says the class the user set", async () => {
         state.kinds = [
           unknown({ answer: "mutual_fund", holdings: holds({ asset_class: "bonds" }) }),

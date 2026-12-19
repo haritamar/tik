@@ -1015,7 +1015,9 @@
       "holdingsClass": "נחשבת כ{{class}} בהקצאה שלכם (לפי בחירתכם).",
       "holdingsShared": "מחזיקה {{what}} ({{basis}}).",
       "holdingsEach": "מחזיקה {{what}}.",
-      "holdingsEstimated": "{{basis}}, הערכה"
+      "holdingsEstimated": "{{basis}}, הערכה",
+      "holdingsNoStocks": "עד שתוזן גם החשיפה שלה למניות, היא נחשבת כבלתי מסווגת בהקצאה שלכם.",
+      "holdingsSee": "לפרטים"
     },
     "sharedSecurity": {
       "kind": "נייר משותף",

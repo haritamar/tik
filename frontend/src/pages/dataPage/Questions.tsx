@@ -13,7 +13,7 @@ import { type ReactNode, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { useSecurityName, useShownName } from "../../analytics/securityNames";
-import { useMe } from "../../auth/useMe";
+import { useMe, useNotAdmin } from "../../auth/useMe";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatMonth, formatNumber, formatUnits } from "../../lib/format";
 import { usePortfolio } from "../../portfolio/PortfolioProvider";
@@ -1797,6 +1797,7 @@ function FundHoldingsLine({
 }) {
   const { t, i18n } = useTranslation();
   const percent = usePercent();
+  const notAdmin = useNotAdmin();
   const figures = (
     [
       ["stocks", holdings.stocks],
@@ -1828,12 +1829,21 @@ function FundHoldingsLine({
     text = t("data.whatKind.holdingsEach", {
       what: list.format(figures.map((f) => `${what(f)} (${basisText(f.figure)})`)),
     });
+  // A bond figure alone splits nothing: without a stock figure the fund stays unclassified.
+  if (holdings.asset_class === null && figures.length > 0 && holdings.stocks === null)
+    text = `${text} ${t("data.whatKind.holdingsNoStocks")}`;
   const unknown = holdings.asset_class === null && figures.length === 0;
+  // Fund details and the class are the administrator's to change (shared data): others may look.
+  const link = notAdmin
+    ? "data.whatKind.holdingsSee"
+    : unknown
+      ? "data.whatKind.holdingsTell"
+      : "data.whatKind.holdingsEdit";
   return (
     <Text fz={13} c={token("muted")} data-fb="fund-holdings">
       {text}{" "}
       <SecurityLink id={securityId} title={title} section="fund">
-        {t(unknown ? "data.whatKind.holdingsTell" : "data.whatKind.holdingsEdit")}
+        {t(link)}
       </SecurityLink>
     </Text>
   );

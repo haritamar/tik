@@ -964,7 +964,9 @@
       "holdingsClass": "Counts as {{class}} in your allocation (your choice).",
       "holdingsShared": "Holds {{what}} ({{basis}}).",
       "holdingsEach": "Holds {{what}}.",
-      "holdingsEstimated": "{{basis}}, estimated"
+      "holdingsEstimated": "{{basis}}, estimated",
+      "holdingsNoStocks": "Until its stock exposure is entered too, it counts as unclassified in your allocation.",
+      "holdingsSee": "See its details"
     },
     "sharedSecurity": {
       "kind": "Shared security",
