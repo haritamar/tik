@@ -13,6 +13,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { IraBadge } from "../../analytics/IraBadge";
+import { groupsIn } from "../../analytics/scopes";
 import { ApiFailure } from "../../api/client";
 import { MyFeedbackSection } from "../../feedback/MyFeedback";
 import { LANGUAGES } from "../../i18n";
@@ -50,9 +51,6 @@ import { SignOutSection } from "./SignOutSection";
 // members without the controls that change them.
 
 const THEMES = ["light", "dark", "auto"] as const;
-const GROUPS = ["investments", "retirement"] as const;
-/** Not a property's group, which nothing offers yet (#236): it is only shown. */
-const isOffered = (group: Account["group"]) => GROUPS.some((g) => g === group);
 /** The reports a person downloads; an API source is fetched, so its cadence isn't theirs. */
 const CADENCES = ["monthly", "quarterly", "yearly"] as const;
 const FETCHED = new Set(["kraken", "ibkr"]);
@@ -321,68 +319,71 @@ function AccountRow({ account, canManage }: { account: Account; canManage: boole
         </Box>
       )}
 
-      <Box
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: "6px 10px",
-          alignItems: "center",
-          fontSize: 14,
-        }}
-      >
-        {cadenceOpen ? (
-          <>
-            <NativeSelect
-              aria-label={t("settings.cadenceLabel", { name })}
-              value={account.cadence}
-              onChange={(e) => {
-                save({ report_cadence: e.currentTarget.value as (typeof CADENCES)[number] });
-              }}
-              data={CADENCES.map((c) => ({ value: c, label: t(`data.cadence.${c}`) }))}
+      {/* No report is expected of a property. */}
+      {account.account_kind !== "property" && (
+        <Box
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "6px 10px",
+            alignItems: "center",
+            fontSize: 14,
+          }}
+        >
+          {cadenceOpen ? (
+            <>
+              <NativeSelect
+                aria-label={t("settings.cadenceLabel", { name })}
+                value={account.cadence}
+                onChange={(e) => {
+                  save({ report_cadence: e.currentTarget.value as (typeof CADENCES)[number] });
+                }}
+                data={CADENCES.map((c) => ({ value: c, label: t(`data.cadence.${c}`) }))}
+                disabled={busy}
+                ref={cadenceField}
+              />
+              <ActionButton
+                onClick={() => {
+                  setCadenceOpen(false);
+                }}
+              >
+                {t("settings.done")}
+              </ActionButton>
+            </>
+          ) : (
+            <span>
+              {t("settings.cadence")}: <strong style={{ fontWeight: 600 }}>{cadenceText}</strong> ·{" "}
+              <span style={{ color: token("muted") }}>
+                {t(account.cadence_is_default ? "settings.cadenceDetected" : "settings.cadenceSet")}
+              </span>
+            </span>
+          )}
+          {canManage && !cadenceOpen && !fetched && (
+            <LinkButton
               disabled={busy}
-              ref={cadenceField}
-            />
-            <ActionButton
+              label={t("settings.changeLabel", { name })}
               onClick={() => {
-                setCadenceOpen(false);
+                setCadenceOpen(true);
               }}
             >
-              {t("settings.done")}
-            </ActionButton>
-          </>
-        ) : (
-          <span>
-            {t("settings.cadence")}: <strong style={{ fontWeight: 600 }}>{cadenceText}</strong> ·{" "}
-            <span style={{ color: token("muted") }}>
-              {t(account.cadence_is_default ? "settings.cadenceDetected" : "settings.cadenceSet")}
-            </span>
-          </span>
-        )}
-        {canManage && !cadenceOpen && !fetched && (
-          <LinkButton
-            disabled={busy}
-            label={t("settings.changeLabel", { name })}
-            onClick={() => {
-              setCadenceOpen(true);
-            }}
-          >
-            {t("settings.change")}
-          </LinkButton>
-        )}
-        {canManage && !account.cadence_is_default && (
-          <LinkButton
-            disabled={busy}
-            label={t("settings.cadenceResetLabel", { name })}
-            onClick={() => {
-              save({ report_cadence: null }, () => {
-                setCadenceOpen(false);
-              });
-            }}
-          >
-            {t("settings.cadenceReset")}
-          </LinkButton>
-        )}
-      </Box>
+              {t("settings.change")}
+            </LinkButton>
+          )}
+          {canManage && !account.cadence_is_default && (
+            <LinkButton
+              disabled={busy}
+              label={t("settings.cadenceResetLabel", { name })}
+              onClick={() => {
+                save({ report_cadence: null }, () => {
+                  setCadenceOpen(false);
+                });
+              }}
+            >
+              {t("settings.cadenceReset")}
+            </LinkButton>
+          )}
+        </Box>
+      )}
 
       <Box
         style={{
@@ -393,15 +394,15 @@ function AccountRow({ account, canManage }: { account: Account; canManage: boole
           fontSize: 14,
         }}
       >
-        {canManage && isOffered(account.group) ? (
+        {canManage ? (
           <NativeSelect
             label={t("settings.group")}
             aria-label={t("settings.groupLabel", { name })}
             value={account.group}
             onChange={(e) => {
-              save({ portfolio_group: e.currentTarget.value as (typeof GROUPS)[number] });
+              save({ portfolio_group: e.currentTarget.value as Account["group"] });
             }}
-            data={GROUPS.map((g) => ({ value: g, label: t(`settings.groups.${g}`) }))}
+            data={groupsIn([account]).map((g) => ({ value: g, label: t(`settings.groups.${g}`) }))}
             disabled={busy}
             description={t(groupHelpKey(account.group))}
             styles={{

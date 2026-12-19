@@ -30,7 +30,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 const row = (
-  kind: "tag" | "untagged" | "cash",
+  kind: "tag" | "untagged" | "property" | "cash",
   name: string,
   value: string,
   rate: number | null,
@@ -61,6 +61,7 @@ beforeEach(() => {
   tagRows = [
     row("tag", "Growth", "5000", 0.12, 1),
     row("untagged", "", "2000", 0.03),
+    row("property", "", "900", null),
     row("cash", "", "300", null),
   ];
   vi.stubGlobal(
@@ -124,6 +125,9 @@ describe("returns by tag", () => {
     const cash = screen.getByRole("rowheader", { name: g.cash }).closest("tr");
     expect(cash).toHaveTextContent("300");
     expect(within(cash as HTMLElement).queryByText(/%/)).toBeNull(); // no return of its own
+    const homes = screen.getByRole("rowheader", { name: g.property }).closest("tr");
+    expect(homes).toHaveTextContent(/900.*—/);
+    expect(screen.getByText(g.propertyNote)).toBeInTheDocument();
     expect(screen.getByText(g.beforeFees)).toBeInTheDocument();
     expect(screen.queryByText(g.overlap)).toBeNull();
   });

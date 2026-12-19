@@ -135,6 +135,23 @@ def _named(note: Note, account: Account) -> Note:
     return Note(note.code, f"{name}: {note}", **{**note.params, "account": name})
 
 
+def fit_homes(
+    loaded: list[AccountData], market: Market, end: date, currency: str
+) -> tuple[list[AccountData], list[tuple[Account, Note]]]:
+    """The accounts for costs, where a property has only a value that the shares are of: each
+    property from the first day it can be valued, as in the other figures, so that an old one
+    doesn't leave every share out; and those that can't be valued at all, with why."""
+    fitted: list[AccountData] = []
+    without: list[tuple[Account, Note]] = []
+    for d in loaded:
+        found = d if d.home is None else settle(market.session, d.account, market, end, currency)
+        if isinstance(found, AccountData):
+            fitted.append(found)
+        else:
+            without.append((d.account, found))
+    return fitted, without
+
+
 def settle(
     session: Session,
     account: Account,

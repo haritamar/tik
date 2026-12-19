@@ -409,15 +409,20 @@ describe("Settings", () => {
     });
   });
 
-  it("only shows the group of a property, which can't be chosen yet", async () => {
+  it("offers the real estate group for a property, which expects no report", async () => {
     state.accounts = state.accounts.map((a) =>
       a.id === 1
         ? { ...a, institution: "manual", account_kind: "property", group: "real_estate" }
         : a,
     );
     renderPage();
-    expect(await screen.findByText(s.groups.real_estate)).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Group for Bank" })).not.toBeInTheDocument();
+    const group = await screen.findByRole("combobox", { name: "Group for Bank" });
+    expect(group).toHaveValue("real_estate");
+    const cadence = { name: "Change the expected report for Bank" };
+    expect(screen.queryByRole("button", cadence)).not.toBeInTheDocument();
+    // No other account is offered a group that holds only properties.
+    const other = screen.getAllByRole("combobox", { name: /^Group for/ }).find((g) => g !== group);
+    expect(within(other as HTMLElement).queryByText(s.groups.real_estate)).toBeNull();
   });
 
   it("waits while a change is saved", async () => {

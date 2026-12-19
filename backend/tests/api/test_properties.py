@@ -252,6 +252,21 @@ def test_one_property_without_a_rate_leaves_the_others_in_the_tag_table(client: 
     assert len(found["problems"]) == 1
 
 
+def test_costs_leave_out_a_property_without_any_rate(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add(client)
+    abroad = add(client, name="Abroad", country="US")["account_id"]  # no dollar rate is stored
+    found = get(client, "costs", end="2024-12-31")
+    assert found["left_out"] == [abroad] and "Abroad" in found["problems"][0]["text"]
+    # The rest is still valued; a share is of everything, so there is none while one is left out.
+    for year in found["totals"]:
+        assert D(year["average_value"]) == 1000000 and year["share"] is None
+        assert year["accounts_left_out"] == [abroad]
+    assert main(["report", "--portfolio", "Dana", "--costs", "--end", "31/12/2024"]) == 1
+    assert "skipped Abroad" in capsys.readouterr().out
+
+
 def test_rows_of_a_file_keep_a_property(client: TestClient) -> None:
     with database(client).sessions() as session:
         home = add_property(session, 1).id

@@ -5,6 +5,7 @@ import { Approximate } from "../../analytics/Approximate";
 import { yearsBefore } from "../../analytics/dates";
 import { EstimatedFoot } from "../../analytics/EstimatedFoot";
 import { ChartEstimatedNote, latestExactFrom } from "../../analytics/EstimatedHistory";
+import { PropertyNotes } from "../../analytics/PropertyNotes";
 import {
   DEFAULT_LENS,
   type Lens,
@@ -255,6 +256,7 @@ export function WealthCard({
           </Text>
           <Approximate entries={series.data.approximate} />
           <EstimatedFoot estimates={series.data.estimates} />
+          <PropertyNotes properties={series.data.properties} />
           <ChartEstimatedNote series={series.data} />
           {returnSince && from !== null && min !== null && from <= min && whole.data && (
             <ShorterThanReturn series={whole.data} {...returnSince} />

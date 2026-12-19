@@ -119,6 +119,7 @@ function TagManager() {
 function rowName(row: TagReturn, t: TFunction): string {
   if (row.kind === "untagged") return t("tags.untagged");
   if (row.kind === "cash") return t("tags.cash");
+  if (row.kind === "property") return t("tags.property");
   return row.name;
 }
 
@@ -206,7 +207,7 @@ export function TagTable({
                       </td>
                       <td style={{ padding: "10px 12px", fontWeight: 600, color: rateColor(rate) }}>
                         <Isolated>
-                          {row.kind === "cash" ? "—" : formatRate(rate, language)}
+                          {row.period === null ? "—" : formatRate(rate, language)}
                         </Isolated>{" "}
                         <EstimatedMark exactFrom={row.period?.exact_from} />
                       </td>
@@ -228,6 +229,11 @@ export function TagTable({
             {rows.some((r) => r.kind === "cash") && (
               <Text fz={13} c={token("muted")}>
                 {t("tags.cashNote")}
+              </Text>
+            )}
+            {rows.some((r) => r.kind === "property") && (
+              <Text fz={13} c={token("muted")}>
+                {t("tags.propertyNote")}
               </Text>
             )}
           </Stack>
