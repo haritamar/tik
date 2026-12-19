@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from tik.access import role_in
 from tik.analytics.early import answer_split, answered_splits, split_questions, undo_split
+from tik.analytics.fund_metadata import FundFacts
 from tik.analytics.missing import missing_data
 from tik.api.analytics_schemas import (
     AccountHealthOut,
@@ -30,6 +31,7 @@ from tik.api.analytics_schemas import (
     ClosedOut,
     EstimateOut,
     FundFeeQuestionOut,
+    FundHoldingsOut,
     HistoryCutOut,
     KindIn,
     KindQuestionOut,
@@ -71,11 +73,11 @@ from tik.api.deps import (
 from tik.api.errors import ApiError, not_found
 from tik.api.figures_cache import cached
 from tik.api.guard import NoRebuild
-from tik.api.schemas import Id, note_out
+from tik.api.schemas import Id, figure_out, note_out
 from tik.config import Settings
 from tik.db.backup import backup_database
 from tik.db.enums import Role, SecurityKind
-from tik.db.models import Account, Portfolio, Security, Transaction
+from tik.db.models import Account, Portfolio, Security, SecurityClassification, Transaction
 from tik.ingest import same_fund
 from tik.ingest.staging import waiting_imports
 from tik.marketdata.maya import history_range, maya_history_url, maya_url
@@ -389,14 +391,28 @@ def kinds_check(session: Session, portfolio: Portfolio, is_admin: bool) -> list[
     """Stored per portfolio and whether the user is an admin, as the same-fund pairs."""
 
     def compute() -> list[KindQuestionOut]:
+        facts, day = FundFacts(session), _today()
         return [
             KindQuestionOut(security_id=q.security_id, shared=q.shared, answer=q.answer,
-                            note=note_out(q.note))
+                            note=note_out(q.note),
+                            holdings=_holdings(session, facts, q.security_id, day)
+                            if q.answer is SecurityKind.MUTUAL_FUND else None)
             for q in kind_questions(session, portfolio.id, is_admin)
         ]  # fmt: skip
 
     return _stored(
         session, portfolio, "kinds", list[KindQuestionOut], compute, {"is_admin": is_admin}
+    )
+
+
+def _holdings(session: Session, facts: FundFacts, security_id: int, day: date) -> FundHoldingsOut:
+    """What a fund answered "mutual fund" holds, as far as tik knows (#280): its card says so, or
+    that nothing is known. The figures are the drawer's (`FundFacts`), the class the user's tag."""
+    tag = session.get(SecurityClassification, security_id)
+    return FundHoldingsOut(
+        asset_class=tag.asset_class if tag is not None else None,
+        stocks=figure_out(facts.equity(security_id, day)),
+        bonds=figure_out(facts.bonds(security_id, day)),
     )
 
 

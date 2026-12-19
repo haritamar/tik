@@ -957,7 +957,16 @@
       "shared": "This security is also in other portfolios, so your answer applies there too.",
       "laterNote": "\"Not now\" keeps the question open. Until you answer, tik treats it as an ETF.",
       "current": "tik has it as \"{{kind}}\", and nothing changes until you pick.",
-      "done": "Recorded: {{security}} is of the kind \"{{kind}}\"."
+      "done": "Recorded: {{security}} is of the kind \"{{kind}}\".",
+      "holdingsUnknown": "We don't know what this fund holds, so it counts as unclassified in your allocation.",
+      "holdingsTell": "Tell us what's in it",
+      "holdingsEdit": "Edit",
+      "holdingsClass": "Counts as {{class}} in your allocation (your choice).",
+      "holdingsShared": "Holds {{what}} ({{basis}}).",
+      "holdingsEach": "Holds {{what}}.",
+      "holdingsEstimated": "{{basis}}, estimated",
+      "holdingsNoStocks": "Until its stock exposure is entered too, it counts as unclassified in your allocation.",
+      "holdingsSee": "See its details"
     },
     "sharedSecurity": {
       "kind": "Shared security",
@@ -1532,6 +1541,7 @@
     "equityLabel": "Equity exposure (%)",
     "exposureHint": "Can be over 100 for a leveraged fund.",
     "fxLabel": "Foreign-currency exposure (%)",
+    "bondsLabel": "Bond exposure (%)",
     "urlLabel": "Source link",
     "urlHint": "Where the figures come from, such as the fund's factsheet (http or https).",
     "asOfLabel": "Figures as of",

@@ -1,6 +1,6 @@
 import { Box, Stack, Text, TextInput } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api, unwrap } from "../../api/client";
@@ -33,7 +33,7 @@ const DECIMAL = /^-?\d+(\.\d+)?$/;
 const URL_MAX = 1000;
 
 /** A percent as the page shows it: the API's exact decimal, at most 4 places, never rounded up. */
-function usePercent() {
+export function usePercent() {
   const { language } = useLanguage();
   return (value: string) => {
     const places = Math.min(value.split(".")[1]?.length ?? 0, 4);
@@ -131,13 +131,15 @@ function ManualForm({
   const [fee, setFee] = useState(m?.fee_pct ?? "");
   const [equity, setEquity] = useState(m?.equity_exposure_pct ?? "");
   const [fx, setFx] = useState(m?.fx_exposure_pct ?? "");
+  const [bonds, setBonds] = useState(m?.bond_exposure_pct ?? "");
   const [url, setUrl] = useState(m?.source_url ?? "");
   const [asOf, setAsOf] = useState(m?.as_of ?? "");
   const [tried, setTried] = useState(false);
   const today = todayIso();
   const bad = (text: string) => tried && !validPercent(text);
   const badText = t("fund.badNumber");
-  const valid = validPercent(fee) && validPercent(equity) && validPercent(fx);
+  const valid =
+    validPercent(fee) && validPercent(equity) && validPercent(fx) && validPercent(bonds);
   const blank = (text: string) => (text.trim() === "" ? null : text.trim());
   const edited = () => {
     save.reset();
@@ -175,6 +177,7 @@ function ManualForm({
             fee_pct: blank(fee),
             equity_exposure_pct: blank(equity),
             fx_exposure_pct: blank(fx),
+            bond_exposure_pct: blank(bonds),
             source_url: blank(url),
             as_of: asOf || null,
           },
@@ -194,6 +197,7 @@ function ManualForm({
         )}
         {field(t("fund.equityLabel"), equity, setEquity, t("fund.exposureHint"))}
         {field(t("fund.fxLabel"), fx, setFx)}
+        {field(t("fund.bondsLabel"), bonds, setBonds, t("fund.exposureHint"))}
         <TextInput
           label={t("fund.urlLabel")}
           description={t("fund.urlHint")}
@@ -247,13 +251,37 @@ function ManualForm({
 }
 
 /** A fund's fee and exposure with their sources; a manager can enter or clear them by hand. */
-export function FundDetails({ securityId, kind }: { securityId: number; kind: Kind }) {
+export function FundDetails({
+  securityId,
+  kind,
+  reveal = false,
+}: {
+  securityId: number;
+  kind: Kind;
+  /** Scroll to this section and focus it when it shows (a link that points here). */
+  reveal?: boolean;
+}) {
   const { t } = useTranslation();
   const { canManage } = usePortfolioScope();
   const notAdmin = useNotAdmin(); // shared data: only the administrator edits it
   const query = useFundQuery(securityId);
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
+  const section = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!reveal || !section.current) return;
+    // jsdom has no scrollIntoView.
+    const el: Pick<HTMLElement, "focus"> & Partial<Pick<HTMLElement, "scrollIntoView">> =
+      section.current;
+    el.scrollIntoView?.({ block: "start" });
+    // The drawer moves focus to its close button as it opens: take it back after that.
+    const timer = window.setTimeout(() => {
+      el.focus({ preventScroll: true });
+    }, 100);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [reveal]);
 
   let body: ReactNode;
   if (query.isPending) body = <CardSkeleton lines={3} />;
@@ -308,7 +336,7 @@ export function FundDetails({ securityId, kind }: { securityId: number; kind: Ki
     );
   }
   return (
-    <Stack gap={10} data-fb="fund-section">
+    <Stack gap={10} data-fb="fund-section" ref={section} tabIndex={-1} style={{ outline: "none" }}>
       <CardTitle>{t("fund.title")}</CardTitle>
       {body}
     </Stack>

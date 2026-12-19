@@ -77,11 +77,14 @@ export function SecurityLink({
   id,
   children,
   title,
+  section,
 }: {
   id: number | null;
   children?: ReactNode;
   /** The drawer's title, when the link's own text isn't the security's name. */
   title?: ReactNode;
+  /** Open the details scrolled to this part. */
+  section?: "fund" | undefined;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -125,7 +128,7 @@ export function SecurityLink({
         title={<Isolated>{title ?? children}</Isolated>}
         closeButtonProps={{ "aria-label": t("returns.drawer.close") }}
       >
-        <SecurityEdits securityId={id} />
+        <SecurityEdits securityId={id} section={section} />
       </Drawer>
     </>
   );

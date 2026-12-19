@@ -13,7 +13,7 @@ import { type ReactNode, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { useSecurityName, useShownName } from "../../analytics/securityNames";
-import { useMe } from "../../auth/useMe";
+import { useMe, useNotAdmin } from "../../auth/useMe";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatMonth, formatNumber, formatUnits } from "../../lib/format";
 import { usePortfolio } from "../../portfolio/PortfolioProvider";
@@ -28,6 +28,7 @@ import {
 } from "../../portfolio/useSecurityQuestions";
 import { PHONE_QUERY } from "../../shell/nav";
 import { token } from "../../theme/theme";
+import { usePercent } from "../returns/FundDetails";
 import { CurrencyForm } from "./CurrencyForm";
 import {
   type Account,
@@ -121,7 +122,7 @@ export type QuestionItem =
   | { id: string; kind: "whatKind"; question: KindQuestion };
 
 /** What the question "what is it?" may be answered with, the likeliest first. */
-const SECURITY_KINDS = ["bond", "mutual_fund", "stock", "etf"] as const;
+const SECURITY_KINDS = ["bond", "mutual_fund", "money_market", "stock", "etf"] as const;
 type SecurityKindAnswer = (typeof SECURITY_KINDS)[number];
 
 type UnknownAction = NonNullable<Import["preview"]>["unknown_actions"][number];
@@ -1782,6 +1783,72 @@ function SameFundCard({ item, answer, onAnswer, canManage }: CardProps<"sameFund
   );
 }
 
+type FundHoldings = NonNullable<KindQuestion["holdings"]>;
+
+/** What an answered mutual fund counts as in Allocation: not a question, only what tik knows. */
+function FundHoldingsLine({
+  holdings,
+  securityId,
+  title,
+}: {
+  holdings: FundHoldings;
+  securityId: number;
+  title: ReactNode;
+}) {
+  const { t, i18n } = useTranslation();
+  const percent = usePercent();
+  const notAdmin = useNotAdmin();
+  const figures = (
+    [
+      ["stocks", holdings.stocks],
+      ["bonds", holdings.bonds],
+    ] as const
+  ).flatMap(([cls, figure]) => (figure ? [{ cls, figure }] : []));
+  const basisText = (figure: (typeof figures)[number]["figure"]) => {
+    const basis = t(`fund.basis.${figure.basis}`);
+    return figure.estimated ? t("data.whatKind.holdingsEstimated", { basis }) : basis;
+  };
+  const what = (f: (typeof figures)[number]) =>
+    `${percent(f.figure.pct)} ${t(`classification.classLower.${f.cls}`)}`;
+  const list = new Intl.ListFormat(i18n.language, { type: "conjunction" });
+  const sameBasis = figures.every(
+    (f) => basisText(f.figure) === basisText(figures[0]?.figure as never),
+  );
+  let text: string;
+  if (holdings.asset_class !== null)
+    text = t("data.whatKind.holdingsClass", {
+      class: t(`classification.classLower.${holdings.asset_class}`),
+    });
+  else if (figures.length === 0) text = t("data.whatKind.holdingsUnknown");
+  else if (sameBasis)
+    text = t("data.whatKind.holdingsShared", {
+      what: list.format(figures.map(what)),
+      basis: basisText((figures[0] as (typeof figures)[number]).figure),
+    });
+  else
+    text = t("data.whatKind.holdingsEach", {
+      what: list.format(figures.map((f) => `${what(f)} (${basisText(f.figure)})`)),
+    });
+  // A bond figure alone splits nothing: without a stock figure the fund stays unclassified.
+  if (holdings.asset_class === null && figures.length > 0 && holdings.stocks === null)
+    text = `${text} ${t("data.whatKind.holdingsNoStocks")}`;
+  const unknown = holdings.asset_class === null && figures.length === 0;
+  // Fund details and the class are the administrator's to change (shared data): others may look.
+  const link = notAdmin
+    ? "data.whatKind.holdingsSee"
+    : unknown
+      ? "data.whatKind.holdingsTell"
+      : "data.whatKind.holdingsEdit";
+  return (
+    <Text fz={13} c={token("muted")} data-fb="fund-holdings">
+      {text}{" "}
+      <SecurityLink id={securityId} title={title} section="fund">
+        {t(link)}
+      </SecurityLink>
+    </Text>
+  );
+}
+
 /** What a security is. An answer is only replaced by another, never taken back: by then nothing
  * else may say what the security is, and it wouldn't be asked again. */
 function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind">) {
@@ -1796,25 +1863,38 @@ function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind
   const decides = canManage || question.shared;
   const given = answer?.type === "confirmed" ? answer.securityKind : undefined;
   // After a refusal, the answer that someone else gave meanwhile, read again: not this card's.
-  const latest = useKindQuestions().answered.find((q) => q.security_id === question.security_id);
+  const { questions, answered } = useKindQuestions();
+  const latest = answered.find((q) => q.security_id === question.security_id);
   const current = (
     save.isError && latest ? latest.answer : (given ?? question.answer)
   ) as SecurityKindAnswer | null;
+  // What a mutual fund holds, read again after every answer: only for a card that says "mutual fund".
+  const holdings =
+    current === "mutual_fund"
+      ? ([...(questions ?? []), ...answered].find((q) => q.security_id === question.security_id)
+          ?.holdings ?? null)
+      : null;
+  const holdingsLine = holdings && (
+    <FundHoldingsLine holdings={holdings} securityId={question.security_id} title={security} />
+  );
   let body: ReactNode;
   if (given !== undefined && !changing) {
     body = (
-      <Done
-        good
-        onChange={
-          decides
-            ? () => {
-                setChanging(true);
-              }
-            : undefined
-        }
-      >
-        {t("data.whatKind.done", { security, kind: t(`security.kinds.${given}`) })}
-      </Done>
+      <>
+        <Done
+          good
+          onChange={
+            decides
+              ? () => {
+                  setChanging(true);
+                }
+              : undefined
+          }
+        >
+          {t("data.whatKind.done", { security, kind: t(`security.kinds.${given}`) })}
+        </Done>
+        {holdingsLine}
+      </>
     );
   } else if (!decides) {
     body = <ReadOnly />;
@@ -1857,6 +1937,7 @@ function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind
             {t("data.whatKind.current", { kind: t(`security.kinds.${current}`) })}
           </Text>
         )}
+        {holdingsLine}
         {answer?.type === "later" && (
           <Text fz={13} c={token("muted")}>
             {t("data.whatKind.laterNote")}
@@ -1990,12 +2071,22 @@ function EarlierAnswers({
     kind: "quiet" | "split" | "transfer" | "track" | "closed" | "security" | "whatKind";
     /** An administrator's, whatever their role in this portfolio. */
     shared?: boolean;
+    /** A line under the sentence: not a question. */
+    extra?: ReactNode;
     undo: () => void;
   }[] = [
     ...kindAnswers.map((q) => ({
       key: kindQuestionId(q.security_id),
       kind: "whatKind" as const,
       shared: q.shared,
+      extra:
+        q.answer === "mutual_fund" && q.holdings ? (
+          <FundHoldingsLine
+            holdings={q.holdings}
+            securityId={q.security_id}
+            title={isolate(nameOf(q.security_id, String(q.note.params.security_name ?? "")))}
+          />
+        ) : undefined,
       text: t("data.whatKind.done", {
         security: isolate(nameOf(q.security_id, String(q.note.params.security_name ?? ""))),
         kind: t(`security.kinds.${String(q.answer)}`),
@@ -2198,6 +2289,7 @@ function EarlierAnswers({
               }}
             >
               <span style={{ flex: "1 1 240px" }}>{row.text}</span>
+              {row.extra && <div style={{ flexBasis: "100%", order: 2 }}>{row.extra}</div>}
               {(canManage || row.shared === true) && (
                 <ActionButton
                   variant="subtle"

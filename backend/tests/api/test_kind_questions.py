@@ -124,3 +124,34 @@ def test_a_viewer_sees_it_and_cannot_answer(client: TestClient, fake: FakeProvid
         s.commit()
     assert len(client.get(URL, headers=head(pid)).json()) == 1
     error(answer(client, pid, sid), 403, "forbidden")
+
+
+def test_an_answered_mutual_fund_says_what_it_holds(local: TestClient) -> None:
+    """#280: under a "mutual fund" answer, what tik knows the fund holds, derived from what is
+    stored (so also for an answer given before): nothing, then the figures typed in its fund
+    details with their basis, and the user's own class. Never a question: the count stays."""
+    pid = add_portfolio(local, "Mine")
+    sid = hold(local, pid)
+    (q,) = local.get(URL, headers=head(pid)).json()
+    assert q["holdings"] is None  # open: nothing to say yet
+    assert answer(local, pid, sid, "mutual_fund").status_code == 204
+    before = questions(local, pid)
+    (q,) = local.get(URL, headers=head(pid)).json()
+    assert q["holdings"] == {"asset_class": None, "stocks": None, "bonds": None}
+    fund = f"/api/securities/{sid}/fund"
+    body = {"equity_exposure_pct": "30", "bond_exposure_pct": "70"}
+    assert local.put(fund, headers=head(pid), json=body).status_code == 200
+    (q,) = local.get(URL, headers=head(pid)).json()
+    manual = {"basis": "manual", "estimated": False, "as_of": None, "detail": None}
+    assert q["holdings"] == {"asset_class": None, "stocks": {"pct": "30", **manual},
+                             "bonds": {"pct": "70", **manual}}  # fmt: skip
+    tag = {"asset_class": "bonds"}
+    put = local.put(f"/api/securities/{sid}/classification", headers=head(pid), json=tag)
+    assert put.status_code == 200, put.text
+    (q,) = local.get(URL, headers=head(pid)).json()
+    assert q["holdings"]["asset_class"] == "bonds"
+    assert questions(local, pid) == before
+    assert answer(local, pid, sid, "money_market", "mutual_fund").status_code == 204
+    assert stored(local, sid) == (SecurityKind.MONEY_MARKET, KindSource.MANUAL)
+    (q,) = local.get(URL, headers=head(pid)).json()
+    assert (q["answer"], q["holdings"]) == ("money_market", None)

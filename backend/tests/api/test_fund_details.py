@@ -114,7 +114,8 @@ def test_saving_a_manual_entry_changes_the_figures_and_clearing_restores_them(
                           "as_of": "2026-10-01", "detail": None}  # fmt: skip
     assert out["equity"]["pct"] == "100.5" and out["equity"]["basis"] == "manual"
     assert out["manual"] == {"fee_pct": "0.85", "equity_exposure_pct": "100.5",
-                             "fx_exposure_pct": "90", "source_url": "https://example.com/factsheet",
+                             "fx_exposure_pct": "90", "bond_exposure_pct": None,
+                             "source_url": "https://example.com/factsheet",
                              "as_of": "2026-10-01"}  # fmt: skip
     with database(client).sessions() as session:
         row = session.get(FundMetadata, sid)
@@ -160,6 +161,12 @@ def test_a_blank_field_is_no_figure_and_zero_is_a_figure(
         ({"fee_pct": 0.5}, "invalid_request"),  # a JSON number may be a float
         ({"equity_exposure_pct": "300.5"}, "bad_exposure"),
         ({"fx_exposure_pct": "-301"}, "bad_exposure"),
+        ({"bond_exposure_pct": "300.0000001"}, "bad_exposure"),
+        ({"bond_exposure_pct": "-300.5"}, "bad_exposure"),
+        ({"bond_exposure_pct": "70.1234567"}, "bad_exposure"),
+        ({"bond_exposure_pct": "1e2"}, "invalid_request"),
+        ({"bond_exposure_pct": 70}, "invalid_request"),
+        ({"bond_exposure_pct": "", "source_url": "https://example.com"}, "empty_entry"),
         ({"fee_pct": "1", "source_url": "ftp://example.com"}, "bad_url"),
         ({"fee_pct": "1", "source_url": "javascript:alert(1)"}, "bad_url"),
         ({"fee_pct": "1", "source_url": "https://"}, "bad_url"),
@@ -180,6 +187,28 @@ def test_leverage_and_boundaries_are_allowed(client: TestClient) -> None:
     sid = add(client, "800", SecurityKind.ETF)
     out = put(client, sid, fee_pct="10", equity_exposure_pct="-300", fx_exposure_pct="300").json()
     assert (out["fee"]["pct"], out["equity"]["pct"], out["fx"]["pct"]) == ("10", "-300", "300")
+
+
+def test_a_manual_bond_figure_is_saved_shown_and_cleared(client: TestClient) -> None:
+    """#280: a bond figure alone is an entry; blank is no figure (NULL, never 0); 0 is a figure;
+    the bounds are the equity figure's; a clear takes it away with the rest."""
+    sid = add(client, "900", SecurityKind.MUTUAL_FUND)
+    out = put(client, sid, bond_exposure_pct="70").json()
+    assert out["bonds"] == {"pct": "70", "basis": "manual", "estimated": False, "as_of": None,
+                            "detail": None}  # fmt: skip
+    assert out["manual"]["bond_exposure_pct"] == "70" and out["equity"] is None
+    out = put(client, sid, equity_exposure_pct="30", bond_exposure_pct="  ").json()
+    assert out["bonds"] is None and out["manual"]["bond_exposure_pct"] is None
+    with database(client).sessions() as session:
+        row = session.get(FundMetadata, sid)
+        assert row is not None and row.bond_exposure_pct is None
+    out = put(client, sid, bond_exposure_pct="0").json()
+    assert out["bonds"]["pct"] == "0" and out["bonds"]["basis"] == "manual"
+    for edge in ("-300", "300", "12.123456"):
+        assert put(client, sid, bond_exposure_pct=edge).json()["bonds"]["pct"] == edge
+    assert client.delete(f"/api/securities/{sid}/fund").json()["bonds"] is None
+    with database(client).sessions() as session:
+        assert session.get(FundMetadata, sid) is None
 
 
 def test_only_funds_have_details_and_unknown_securities_are_not_found(client: TestClient) -> None:

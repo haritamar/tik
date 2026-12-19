@@ -10,8 +10,9 @@ import pytest
 from sqlalchemy.orm import Session
 
 from tik.analytics.market import Market
-from tik.db.enums import SecurityKind
+from tik.db.enums import KindSource, SecurityKind
 from tik.marketdata.prices import within_months
+from tik.reconcile.kind_questions import listed
 
 from .helpers import Book
 
@@ -32,16 +33,19 @@ def test_within_two_calendar_months(earlier: date, later: date, within: bool) ->
     assert within_months(earlier, later, 2) is within
 
 
-def _fund(book: Book, kind: SecurityKind, last: date) -> int:
+def _fund(book: Book, kind: SecurityKind, last: date, source: KindSource | None = None) -> int:
     sec = book.security("5100001", {date(2025, 1, 10): D(100), last: D(101)})
-    sec.kind = kind
+    sec.kind, sec.kind_source = kind, source
     book.session.flush()
     return sec.id
 
 
-def test_a_short_money_market_gap_is_no_caveat(session: Session) -> None:
+# The fund catalog's money market fund, and one in no list that the user said is one (#280).
+@pytest.mark.parametrize("source", [None, KindSource.MANUAL])
+def test_a_short_money_market_gap_is_no_caveat(session: Session, source: KindSource | None) -> None:
+    assert not listed("5100001")
     book = Book(session)
-    sid = _fund(book, SecurityKind.MONEY_MARKET, date(2025, 3, 10))
+    sid = _fund(book, SecurityKind.MONEY_MARKET, date(2025, 3, 10), source)
     market = Market(session, book.portfolio.id)
     quote = market.quote(sid, date(2025, 2, 10))
     assert quote.estimated_between == (date(2025, 1, 10), date(2025, 3, 10))

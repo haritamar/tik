@@ -2671,7 +2671,7 @@
           "securities"
         ],
         "summary": "Set Fund Details",
-        "description": "Save the manual entry (replacing the earlier one): the fund's total yearly fee (for an\nIsraeli mutual fund, management plus trustee; stored in `ter_pct`, which the resolver reads as\nthe whole fee), equity and FX exposure, the source link and its date. A blank field is no\nmanual figure, so the next source answers for it. Securities are shared: every portfolio\nholding the fund sees it.",
+        "description": "Save the manual entry (replacing the earlier one): the fund's total yearly fee (for an\nIsraeli mutual fund, management plus trustee; stored in `ter_pct`, which the resolver reads as\nthe whole fee), equity, FX and bond exposure, the source link and its date. A blank field is no\nmanual figure, so the next source answers for it. Securities are shared: every portfolio\nholding the fund sees it.",
         "operationId": "setFundDetails",
         "parameters": [
           {
@@ -10259,6 +10259,49 @@
         "title": "FundFigureOut",
         "description": "One figure of a fund on a day, with where it came from. `estimated`: a guess (a TASE band\nor classification, or the default for the kind). A figure no source has is not sent at all\n(the field is null): unknown, never 0."
       },
+      "FundHoldingsOut": {
+        "properties": {
+          "asset_class": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetClass"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the class the user set, if any"
+          },
+          "stocks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundFigureOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bonds": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundFigureOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset_class",
+          "stocks",
+          "bonds"
+        ],
+        "title": "FundHoldingsOut",
+        "description": "What tik knows a fund holds today (#280): the user's own asset class, and the stock and bond\nfigures with their basis, as the drawer's fund details read them. All null: nothing is known,\nso the fund counts as unclassified."
+      },
       "FundManualIn": {
         "properties": {
           "fee_pct": {
@@ -10297,6 +10340,18 @@
               }
             ],
             "title": "Fx Exposure Pct"
+          },
+          "bond_exposure_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(-?\\d+(\\.\\d+)?)?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bond Exposure Pct"
           },
           "source_url": {
             "anyOf": [
@@ -10364,6 +10419,17 @@
             ],
             "title": "Fx Exposure Pct"
           },
+          "bond_exposure_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bond Exposure Pct"
+          },
           "source_url": {
             "anyOf": [
               {
@@ -10393,6 +10459,7 @@
           "fee_pct",
           "equity_exposure_pct",
           "fx_exposure_pct",
+          "bond_exposure_pct",
           "source_url",
           "as_of"
         ],
@@ -11446,6 +11513,7 @@
         "enum": [
           "bond",
           "mutual_fund",
+          "money_market",
           "stock",
           "etf"
         ]
@@ -11503,6 +11571,16 @@
           },
           "note": {
             "$ref": "#/components/schemas/NoteOut"
+          },
+          "holdings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundHoldingsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -11513,7 +11591,7 @@
           "note"
         ],
         "title": "KindQuestionOut",
-        "description": "A TASE security that no list has and no source prices: the question \"what is it?\", or the\nanswer given (`answer`), which can be changed. `shared`: other portfolios hold it too, so\nonly an admin is asked and the answer changes it for everyone."
+        "description": "A TASE security that no list has and no source prices: the question \"what is it?\", or the\nanswer given (`answer`), which can be changed. `shared`: other portfolios hold it too, so\nonly an admin is asked and the answer changes it for everyone. `holdings`: for one answered\n\"mutual fund\", what tik knows it holds (not a question: nothing waits on it); else null."
       },
       "Locale": {
         "type": "string",
