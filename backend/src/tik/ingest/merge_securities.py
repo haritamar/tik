@@ -16,7 +16,6 @@ portfolio's rows."""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -48,10 +47,9 @@ from tik.db.models import (
 from tik.marketdata.edit import forget_prices, has_fetched_prices
 from tik.marketdata.refresh import SEPARATE
 from tik.marketdata.report_tickers import default_ticker
+from tik.marketdata.stated_isin import AN_ISIN
 from tik.marketdata.yahoo_mix import MARK as MIX_MARK
 from tik.marketdata.yahoo_ter import MARK
-
-AN_ISIN = re.compile(r"[A-Z]{2}[A-Z0-9]{9}[0-9]")
 
 
 class MergeConflictError(ValueError):

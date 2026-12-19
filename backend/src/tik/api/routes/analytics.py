@@ -762,7 +762,7 @@ def _compute_costs(
     loaded, without = fit_homes(loaded, market, end, currency)
     problems += [note for _, note in without]
     dropped += [account.id for account, _ in without]
-    facts = FundFacts(session)
+    facts = FundFacts(session, portfolio.id)
     rows: list[YearCostsOut] = []
     kept: list[AccountData] = []
     left: list[LeftOut] = []
@@ -962,7 +962,7 @@ def _compute_allocation(
     found = allocation(loaded, market, day, currency)
     balances = cls.fund_balance_accounts(session, [d.account for d in loaded])
     institutions = {d.account.id: d.account.institution for d in loaded}
-    facts = FundFacts(session)
+    facts = FundFacts(session, portfolio.id)
     classifier = cls.Classifier(session, facts)
     tracks = {d.account.id: d.account.pension_track_id for d in loaded}
     figures = stock_figures(found, session, balances, facts, classifier, tracks)

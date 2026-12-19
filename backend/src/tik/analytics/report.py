@@ -620,7 +620,7 @@ def costs_lines(
     loaded, without = fit_homes(loaded, market, end, currency)
     out += [f"skipped {note}" for _, note in without]
     others = [*(others or []), *(account for account, _ in without)]
-    facts = FundFacts(market.session)
+    facts = FundFacts(market.session, market.portfolio_id)
     kept: list[AccountData] = []
     left: list[LeftOut] = [
         e
@@ -704,7 +704,8 @@ def allocation_lines(
 
     balances = fund_balance_accounts(session, [d.account for d in loaded])
     tracks = {d.account.id: d.account.pension_track_id for d in loaded}
-    figures = stock_figures(found, session, balances, tracks=tracks)
+    facts = FundFacts(session, market.portfolio_id)
+    figures = stock_figures(found, session, balances, facts, tracks=tracks)
     pairs = list(zip(found.holdings, figures, strict=True))
     out = [f"Allocation on {end:%d/%m/%Y}, total {found.total:,.2f} {currency}"]
     out.append(_stocks_line("Stocks", stock_share(pairs)))
@@ -719,7 +720,7 @@ def allocation_lines(
     institutions = {d.account.id: d.account.institution for d in loaded}
     held = [
         c
-        for c in classify_holdings(found, session, balances, institutions, tracks=tracks)
+        for c in classify_holdings(found, session, balances, institutions, facts, tracks=tracks)
         if c is not None
     ]
     classes = by_class(held)

@@ -300,7 +300,7 @@ def account_costs(
     for t in data.transactions:
         if start <= t.value_date <= end:
             _charge(out[t.value_date.year], t, market, currency, crypto)
-    facts = facts or FundFacts(market.session)
+    facts = facts or FundFacts(market.session, market.portfolio_id)
     for row in out.values():
         _charge_mortgage(row, data, row.start, row.end, market, currency)
         parts = windows([data], row.start, row.end)
@@ -362,7 +362,9 @@ def costs_in(
             if first <= t.value_date <= last:
                 _charge(out, t, market, currency, crypto)
         _charge_mortgage(out, d, first, last, market, currency)
-    _add_fund_fees(out, parts, market, facts or FundFacts(market.session), currency)
+    _add_fund_fees(
+        out, parts, market, facts or FundFacts(market.session, market.portfolio_id), currency
+    )
     return out
 
 
@@ -426,7 +428,7 @@ def scope_years(
     (each account within the days it's known), with the average value of the same days."""
     if not loaded:
         return []
-    facts = facts or FundFacts(market.session)
+    facts = facts or FundFacts(market.session, market.portfolio_id)
     out: list[YearCosts] = []
     for year in range(min(d.start for d in loaded).year, end.year + 1):
         last = min(date(year, 12, 31), end)

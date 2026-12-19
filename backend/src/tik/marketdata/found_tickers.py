@@ -5,9 +5,11 @@ reports and no fee came from Yahoo. See docs/plan/08-market-data.md, "Prices" (f
 The refresh job tries two routes, for each held security in a foreign currency that has no ticker
 by any other means (its own, the catalog's, a holdings report's), at most once a week:
 
-1. its ISIN, searched on Yahoo (`yfinance.Search`): listings in Tel Aviv (`.TA`) and Singapore
-   (`.SG`) are dropped, and exactly one of the first few remaining must be quoted in the
-   security's currency with prices (two or more: ambiguous, the route finds nothing);
+1. its ISIN (its own, else the one that the import records of every portfolio holding it state,
+   `stated_isin.py`: a ticker is seen by all of them), searched on Yahoo (`yfinance.Search`):
+   listings in Tel Aviv (`.TA`) and Singapore (`.SG`) are dropped, and exactly one of the first
+   few remaining must be quoted in the security's currency with prices (two or more: ambiguous,
+   the route finds nothing);
 2. Otsar's own symbol, when it looks like a ticker (one to five capital letters) and the security
    is in an Otsar account: a US listing, as is. The name is never read: Otsar cuts it short.
 
@@ -48,6 +50,7 @@ from tik.db.models import (
 from tik.marketdata import prices
 from tik.marketdata.report_tickers import default_ticker
 from tik.marketdata.splits import split_factor
+from tik.marketdata.stated_isin import holders_of, isin_of
 from tik.notes import Note
 
 if TYPE_CHECKING:
@@ -84,11 +87,17 @@ def _eligible(session: Session, security: Security) -> bool:
     )
 
 
-def _key(security: Security) -> str:
+def _isin(session: Session, security: Security) -> str | None:
+    """The ISIN to search by. From the records only when every portfolio that holds the security
+    states it: the others would learn it from the ticker."""
+    return security.isin or isin_of(session, security, holders_of(session, security))
+
+
+def _key(security: Security, isin: str | None) -> str:
     """The fetch-log key of a search: a new ISIN or symbol (a later import adds one) is searched
     without waiting for the week to pass. Hashed: the key column holds 64 characters, and Otsar's
     symbol column can hold a long description."""
-    digest = hashlib.sha256(f"{security.isin or ''}|{security.symbol or ''}".encode()).hexdigest()
+    digest = hashlib.sha256(f"{isin or ''}|{security.symbol or ''}".encode()).hexdigest()
     return f"{security.id}|{digest[:16]}"
 
 
@@ -137,11 +146,11 @@ def drop_found_ticker(session: Session, security: Security, today: date) -> None
          "its prices don't match the reports")  # fmt: skip
 
 
-def _searched_lately(session: Session, security: Security, today: date) -> bool:
+def _searched_lately(session: Session, key: str, today: date) -> bool:
     return session.scalar(
         select(MarketdataFetch.id).where(
             MarketdataFetch.source == SOURCE,
-            MarketdataFetch.key == _key(security),
+            MarketdataFetch.key == key,
             MarketdataFetch.range_to >= today - timedelta(days=WEEK_DAYS - 1),
         ).limit(1)
     ) is not None  # fmt: skip
@@ -198,12 +207,14 @@ def verify(security: Security, quotes: Quotes, reports: list[tuple[date, Decimal
     return compared > 0
 
 
-def _candidates(session: Session, security: Security, search: Search) -> list[tuple[str, bool]]:
+def _candidates(
+    session: Session, security: Security, isin: str | None, search: Search
+) -> list[tuple[str, bool]]:
     """(symbol, must be the only one of its route) in the order tried; the second route's
     symbol is a single candidate. A symbol the reports once refused for it is left out."""
     listed: list[str] = []
-    if security.isin:
-        listed = [s for s in search(security.isin) if not s.upper().endswith(EXCLUDED_SUFFIXES)]
+    if isin:
+        listed = [s for s in search(isin) if not s.upper().endswith(EXCLUDED_SUFFIXES)]
     symbol = security.symbol or ""
     own = TICKER_SHAPE.match(symbol) is not None and _in_otsar_account(session, security)
     refused = _refused(session, security, listed + ([symbol] if own else []))
@@ -221,13 +232,14 @@ def _quoted_like(security: Security, symbol: str, quotes: Quotes) -> bool:
 def _find(
     session: Session,
     security: Security,
+    isin: str | None,
     reports: list[tuple[date, Decimal]],
     history: History,
     search: Search,
 ) -> str | None:
     start = min(d for d, _ in reports) - timedelta(days=LOOKBACK_DAYS + 2)
     end = max(d for d, _ in reports)
-    candidates = _candidates(session, security, search)
+    candidates = _candidates(session, security, isin, search)
     by_isin = [s for s, from_isin in candidates if from_isin]
     own = [s for s, from_isin in candidates if not from_isin]
     for route in (by_isin, own):
@@ -254,14 +266,17 @@ def find_tickers(
     from tik.marketdata.refresh import _commit, _describe, _log
 
     for security in securities:
-        if not _eligible(session, security) or _searched_lately(session, security, today):
+        if not _eligible(session, security):
+            continue
+        isin = _isin(session, security)
+        key, span = _key(security, isin), (today, today)
+        if _searched_lately(session, key, today):
             continue
         reports = _report_prices(session, security)
         if not reports:
             continue  # nothing to check a ticker against: tried again once a report comes
-        key, span = _key(security), (today, today)
         try:
-            symbol = _find(session, security, reports, history, search)
+            symbol = _find(session, security, isin, reports, history, search)
         except Exception as e:  # never fails the refresh; asked again in a week
             _log(session, SOURCE, key, span, 0, FetchStatus.ERROR, _describe(e))
         else:

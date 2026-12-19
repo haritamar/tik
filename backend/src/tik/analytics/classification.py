@@ -13,7 +13,8 @@ fund's parts exceed 100%), a region, a style, a manager and what concentration i
 The aggregation functions at the end are pure functions over those.
 
 Defaults by holding: a TASE share is stocks, Israel, single stock; an IBKR stock's region comes
-from its ISIN's country; a fund in the fund catalog is looked through (`FundFacts.split`) with its
+from its ISIN's country (an ISIN is the security's own, else the one the portfolio's import records
+state, `FundFacts.isin`); a fund in the fund catalog is looked through (`FundFacts.split`) with its
 region and style from the catalog's classification; a money market fund is money market as a
 whole; a fund bought abroad (no catalog entry by number) takes the classification of the one
 Foreign ETFs entry with its ISIN, else Yahoo's asset mix (stocks, bonds, cash; an estimate, no
@@ -477,15 +478,15 @@ class Classifier:
             return _whole(kind, AssetClass.CRYPTO, Region.NONE, Style.NONE,
                           ManagerKey(ManagerKind.NONE))  # fmt: skip
         if kind is SecurityKind.STOCK:
-            region = Region.ISRAEL if tase_number(sec) else isin_region(sec.isin)
+            region = Region.ISRAEL if tase_number(sec) else isin_region(self.facts.isin(sec))
             return _whole(kind, AssetClass.STOCKS, region, Style.SINGLE_STOCK,
                           ManagerKey(ManagerKind.DIRECT, sec.name, None, sec.id))  # fmt: skip
         if kind is SecurityKind.BOND:  # held directly: its class by kind, government or
             # corporate (the style) only from a catalog, never guessed. Its ISIN says where it
             # is from; without one, a shekel bond with a number is Israeli. A foreign bond's
             # number may be the broker's own (Otsar, old#564), so it never says Israel by itself.
-            if sec.isin:
-                region = isin_region(sec.isin)
+            if isin := self.facts.isin(sec):
+                region = isin_region(isin)
             elif tase_number(sec):
                 region = Region.ISRAEL
             else:

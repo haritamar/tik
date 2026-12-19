@@ -392,7 +392,7 @@ def kinds_check(session: Session, portfolio: Portfolio, is_admin: bool) -> list[
     """Stored per portfolio and whether the user is an admin, as the same-fund pairs."""
 
     def compute() -> list[KindQuestionOut]:
-        facts, day = FundFacts(session), _today()
+        facts, day = FundFacts(session, portfolio.id), _today()
         return [
             KindQuestionOut(security_id=q.security_id, shared=q.shared, answer=q.answer,
                             note=note_out(q.note),
