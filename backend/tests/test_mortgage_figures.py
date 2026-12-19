@@ -163,6 +163,35 @@ def test_a_new_loan_replaces_one_that_was_paid_until_then() -> None:
     assert owed(m, "2023-02-15", "2023-12-31") == [608000, 588000]
 
 
+def test_a_loan_the_owner_paid_off_ends_on_its_last_payment() -> None:
+    running, ended = loan(2022, "510000", "12000"), loan(2023, "0", "10000", range(1, 11))
+    m = known(running, ended)
+    assert m.moves == ((date(2023, 10, 15), D(-500000)),)
+    assert owed(m, "2023-06-30", "2023-10-14", "2023-10-15") == [504000, 501000, 0]
+    # A new loan of months before has nothing to do with it.
+    m = known(running, ended, loan(2023, "90000", "10000", range(3, 13), number="2"))
+    assert m.moves == ((date(2023, 2, 15), D(100000)), (date(2023, 10, 15), D(-500000)))
+    assert owed(m, "2023-02-28", "2023-12-31") == [608000, 90000]
+    # Nor has one of long after.
+    ended = loan(2023, "0", "1000", [1])
+    m = known(loan(2022, "501000", "12000"), ended, loan(2023, "499000", "1000", [12], number="2"))
+    assert m.moves == ((date(2023, 1, 15), D(-500000)), (date(2023, 11, 15), D(500000)))
+
+
+def test_a_loan_replaced_around_its_last_payment_is_no_move() -> None:
+    running = loan(2022, "510000", "12000")
+    for first in (10, 11, 12):  # paid out in September, October or November
+        m = known(running, loan(2023, "0", "10000", range(1, 11)),
+                  loan(2023, "499000", "1000", [first], number="2"))  # fmt: skip
+        assert m.moves == () and owed(m, "2023-12-31") == [499000]
+
+
+def test_a_loan_replaced_in_the_next_january_is_owed_nothing_at_the_years_end() -> None:
+    m = known(loan(2022, "512000", "12000"), loan(2023, "0", "12000"),
+              loan(2024, "488000", "12000", number="2"))  # fmt: skip
+    assert m.moves == ((date(2023, 12, 31), D(-500000)), (date(2024, 1, 1), D(500000)))
+
+
 def test_a_like_for_like_refinance_moves_nothing() -> None:
     """60,000 owed; 1,000 repaid on the old loan, then a new loan of 59,000 repays the rest."""
     old = loan(2022, "60000", "12000")
@@ -195,8 +224,8 @@ def test_a_linked_loan_paid_off_takes_its_indexation_along() -> None:
         loan(2022, "66000", "12000", linked="6000"),
         loan(2023, "0", "1000", (1,), paid_linked="100"),
     )
-    assert m.moves == ((date(2023, 6, 30), D(-64900)),)
-    assert owed(m, "2023-01-15", "2023-12-31") == [64900, 0]
+    assert m.moves == ((date(2023, 1, 15), D(-64900)),)
+    assert owed(m, "2023-01-14", "2023-01-15") == [66000, 0]
 
 
 def test_a_few_shekels_between_statements_are_no_flow() -> None:

@@ -130,6 +130,21 @@ def _drawn_on(loan: LoanOfYear) -> date:
     return date(loan.year, month, 15) if month else date(loan.year, 1, 1)
 
 
+def _paid_off_on(last_paid: date, drawn: Sequence[date], next_year: Sequence[date]) -> date:
+    """About when a loan that ended was paid off: when a new loan was paid out around its last
+    payment (a month before, as both can be paid in one month, to three months after), which then
+    replaced it; else on its last payment's day, with the owner's money. One replaced early in the
+    next year was still paid off by this year's end, as its statement says."""
+
+    def near(day: date) -> bool:
+        months = (day.year - last_paid.year) * 12 + day.month - last_paid.month
+        return -1 <= months <= 3
+
+    if around := [day for day in drawn if near(day)]:
+        return min(around, key=lambda day: (abs(day - last_paid), day))
+    return year_end(last_paid.year) if any(map(near, next_year)) else last_paid
+
+
 def _move(
     day: date, amount: Decimal, changes: dict[date, Decimal], moves: dict[date, Decimal]
 ) -> None:
@@ -206,17 +221,21 @@ def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> 
                     opening += before
                 pay(loan, before)
         else:
-            # New loans: the day each was paid out, and what of it repaid no other loan.
-            fresh = sorted(
-                (_drawn_on(loan), loan.number, loan.principal_before)
-                for loan in loans if loan.number not in previous
-            )  # fmt: skip
-            left = [amount for _, _, amount in fresh]
-            ended: list[tuple[date, Decimal]] = []  # last paid, and owed but not repaid by payments
-            added = ZERO
+            # Each new loan and each payoff on its own day: what falls on one day is one move, so
+            # a loan that replaces another of the same amount is none.
+            event: dict[date, Decimal] = defaultdict(Decimal)
+            fresh = [loan for loan in loans if loan.number not in previous]
+            drawn = sorted(_drawn_on(loan) for loan in fresh)
+            # The day of what the statement gives no day for.
+            undated = drawn[0] if drawn else date(year, 6, 30)
+            for loan in fresh:
+                event[_drawn_on(loan)] += loan.principal_before
+                pay(loan, loan.principal_before)
+            listed = {loan.number for loan in loans}
+            begins = [_drawn_on(loan) for loan in by_year.get(year + 1, ())
+                      if loan.number not in listed]  # fmt: skip
             for loan in loans:
                 if (old := previous.pop(loan.number, None)) is None:
-                    pay(loan, loan.principal_before)
                     continue
                 besides = loan.principal_before - old.owed_principal
                 if abs(besides) <= old.owed_principal * CHAIN_TOLERANCE:
@@ -224,24 +243,13 @@ def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> 
                 elif not loan.owed:  # paid off: its indexation too
                     besides = min(ZERO, loan.repaid_all - old.owed)
                 pay(loan, old.owed + besides)
-                if besides < 0:
-                    ended.append((max(loan.payments, default=date.min), -besides))
-                added += max(besides, ZERO)
-            ended += [(date.min, old.owed) for old in previous.values()]  # no longer listed
-            # A loan still being paid wasn't replaced yet, so new loans paid out after its last
-            # payment repay it first, the earliest first; then the others, the latest first.
-            unpaid = ZERO
-            for last_paid, amount in sorted(ended):
-                after = [n for n, f in enumerate(fresh) if f[0] >= last_paid]
-                for n in [*after, *reversed(range(len(fresh) - len(after)))]:
-                    used = min(amount, left[n])
-                    left[n] -= used
-                    amount -= used
-                unpaid += amount
-            for (drawn, _, _), amount in zip(fresh, left, strict=True):
-                _move(drawn, amount, changes, moves)
-            day = fresh[0][0] if fresh else date(year, 6, 30)
-            _move(day, added - unpaid, changes, moves)  # what no new loan repaid, the owner did
+                ended = not loan.owed and loan.payments
+                day = _paid_off_on(max(loan.payments), drawn, begins) if ended else undated
+                event[day] += besides
+            for old in previous.values():  # no longer listed
+                event[undated] -= old.owed
+            for day, amount in event.items():
+                _move(day, amount, changes, moves)
         previous = {loan.number: loan for loan in loans}
 
     steps, owed = [], opening
