@@ -49,11 +49,24 @@ class LoanOfYear:
     owed_principal: Decimal  # at the year's end, without its indexation
     owed: Decimal  # at the year's end, all of it
     linked: bool
+    repaid_early: bool = False  # it paid a fee for repaying early
     payments: Mapping[date, Decimal] = field(default_factory=dict)
 
     @property
     def first_month(self) -> int | None:
         return min((day.month for day in self.payments), default=None)
+
+    def paid_share(self, start: date) -> Decimal:
+        """The part of the year's payments from a day on: what came before the property's first
+        day counts in nothing."""
+        paid = sum(self.payments.values(), ZERO)
+        if not paid:
+            return Decimal(1)
+        return sum((a for day, a in self.payments.items() if day >= start), ZERO) / paid
+
+    @property
+    def repaid_all(self) -> Decimal:
+        return self.repaid + self.repaid_indexation
 
     @property
     def principal_before(self) -> Decimal:
@@ -110,11 +123,19 @@ def _last_run(years: Iterable[int]) -> list[int]:
     return out
 
 
-def _drawn_on(year: int, fresh: Sequence[LoanOfYear]) -> date:
-    """About when new loans of a year were paid out: a month before their first payment. No
-    statement gives the day."""
-    month = min(loan.first_month or 13 for loan in fresh) - 1
-    return date(year, month, 15) if month else date(year, 1, 1)
+def _drawn_on(loan: LoanOfYear) -> date:
+    """About when a new loan was paid out: a month before its first payment. No statement gives
+    the day."""
+    month = (loan.first_month or 13) - 1
+    return date(loan.year, month, 15) if month else date(loan.year, 1, 1)
+
+
+def _move(
+    day: date, amount: Decimal, changes: dict[date, Decimal], moves: dict[date, Decimal]
+) -> None:
+    if amount:
+        changes[day] += amount
+        moves[day] += amount
 
 
 def _for_purchase(loan: LoanOfYear, start: date) -> bool:
@@ -124,6 +145,18 @@ def _for_purchase(loan: LoanOfYear, start: date) -> bool:
     if start.year == loan.year:
         return first >= start.month
     return 0 < (loan.year - start.year) * 12 + first - start.month <= 3
+
+
+def _opens_exactly(loan: LoanOfYear, start: date, bought: bool) -> bool:
+    """Whether the first statement tells what was owed on a loan when its year began: the balance
+    and the principal repaid. Not when it ended (what repaid it isn't in the payments), was repaid
+    early in part, began that year for something else than the purchase (it may have replaced a
+    loan of another bank), or was already running with indexation added by then."""
+    if not loan.owed or loan.repaid_early:
+        return False
+    if bought and _for_purchase(loan, start):
+        return True
+    return loan.first_month in (None, 1) and not loan.linked
 
 
 def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> Mortgage | None:
@@ -160,53 +193,58 @@ def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> 
     for year in run:
         loans = by_year[year]
         if year == run[0]:
-            if bought and all(_for_purchase(loan, start) for loan in loans):
+            known = all(_opens_exactly(loan, start, bought) for loan in loans)
+            if not known:
+                known_from = max(start, date(year + 1, 1, 1))
+            elif bought and all(_for_purchase(loan, start) for loan in loans):
                 known_from = start
             for loan in loans:
-                before = loan.principal_before
-                if bought and _for_purchase(loan, start):
+                before = loan.principal_before if known else loan.owed + loan.repaid_all
+                if known and bought and _for_purchase(loan, start):
                     changes[start] += before  # paid to the seller
-                elif loan.first_month is not None and loan.first_month > 1:
-                    day = _drawn_on(year, [loan])  # a running loan is paid every month
-                    changes[day] += before
-                    moves[day] += before
                 else:
-                    if loan.linked:  # its indexation before the year's payments isn't known
-                        known_from = max(start, date(year + 1, 1, 1))
-                        before = loan.owed + loan.repaid + loan.repaid_indexation
                     opening += before
                 pay(loan, before)
         else:
-            fresh = [loan for loan in loans if loan.number not in previous]
-            day = _drawn_on(year, fresh) if fresh else date(year, 6, 30)
-            extra = sum((loan.principal_before for loan in fresh), ZERO)
-            for loan in fresh:
-                pay(loan, loan.principal_before)
+            fresh = sorted(
+                (_drawn_on(loan), loan.number, loan.principal_before)
+                for loan in loans if loan.number not in previous
+            )  # fmt: skip
+            replaced = ZERO  # owed on loans that something besides their payments repaid
+            added = ZERO
             for loan in loans:
                 if (old := previous.pop(loan.number, None)) is None:
+                    pay(loan, loan.principal_before)
                     continue
                 besides = loan.principal_before - old.owed_principal
                 if abs(besides) <= old.owed_principal * CHAIN_TOLERANCE:
                     besides = ZERO
                 elif not loan.owed:  # paid off: its indexation too
-                    besides = min(ZERO, loan.repaid + loan.repaid_indexation - old.owed)
-                extra += besides
+                    besides = min(ZERO, loan.repaid_all - old.owed)
                 pay(loan, old.owed + besides)
-            extra -= sum((old.owed for old in previous.values()), ZERO)  # no longer listed
-            if extra:
-                changes[day] += extra
-                moves[day] += extra
+                replaced += max(-besides, ZERO)
+                added += max(besides, ZERO)
+            replaced += sum((old.owed for old in previous.values()), ZERO)  # no longer listed
+            # New loans repay those first, the earliest first. What is left came from the owner.
+            day = fresh[0][0] if fresh else date(year, 6, 30)
+            for drawn, _, amount in fresh:
+                used = min(replaced, amount)
+                replaced -= used
+                _move(drawn, amount - used, changes, moves)
+            _move(day, added - replaced, changes, moves)
         previous = {loan.number: loan for loan in loans}
 
     steps, owed = [], opening
     for day in sorted(changes):
         owed += changes[day]
         steps.append((day, owed))
-    costs = [
-        LoanCost(year_end(year), sum((x.interest for x in loans), ZERO),
-                 sum((x.fees for x in loans), ZERO))
-        for year, loans in sorted(by_year.items())
-    ]  # fmt: skip
+    costs = []
+    for year, loans in sorted(by_year.items()):
+        shares = [(x, x.paid_share(start)) for x in loans]
+        costs.append(LoanCost(
+            year_end(year), sum((x.interest * share for x, share in shares), ZERO).quantize(CENT),
+            sum((x.fees * share for x, share in shares), ZERO).quantize(CENT),
+        ))  # fmt: skip
     return Mortgage(
         known_from=known_from, opening=opening, steps=tuple(steps),
         moves=tuple((day, amount) for day, amount in sorted(moves.items()) if day > start),
@@ -241,6 +279,7 @@ def load_mortgage(session: Session, account_id: int, start: date, bought: bool) 
                 interest=s.interest + s.interest_indexation,
                 fees=s.other_payments + s.early_repayment_fees + s.late_interest,
                 owed_principal=s.owed_principal, owed=s.owed,
+                repaid_early=bool(s.early_repayment_fees),
                 linked=bool(s.principal_indexation or s.interest_indexation or s.owed_indexation),
                 payments=payments[s.number, s.year],
             )

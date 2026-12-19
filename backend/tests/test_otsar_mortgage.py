@@ -156,6 +156,12 @@ def test_each_total_is_checked(was: str, now: str, said: str) -> None:
         parsed(placed_pdf([pieces]))
 
 
+def test_a_negative_month_fails() -> None:
+    loan = replace(ONE, months=(D("-100.00"), D("5100.00"), *ONE.months[2:]))
+    with pytest.raises(ParseError):
+        parsed(ms.mortgage_pdf(loan))
+
+
 def test_a_negative_part_fails() -> None:
     loan = replace(ONE, principal=D("18020.00"), late_interest=D("-20.00"))
     with pytest.raises(ParseError):

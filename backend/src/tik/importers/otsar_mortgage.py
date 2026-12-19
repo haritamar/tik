@@ -256,7 +256,7 @@ def _checked(column: _Column) -> None:
     adds_up(PARTS, "parts", "payments' parts don't add up to their total")
     adds_up(["parts"], "paid", "payments and their parts have different totals")
     adds_up(OWED_PARTS, "owed", "balance isn't the sum of its parts")
-    if any(column.get(name) < 0 for name in (*PARTS, *OWED_PARTS, "owed")):
+    if any(column.get(name) < 0 for name in column.cells):
         raise ParseError("a negative amount, which tik doesn't read yet")
 
 

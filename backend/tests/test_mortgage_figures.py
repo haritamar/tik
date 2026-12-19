@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal as D
 from typing import Any
@@ -105,11 +106,43 @@ def test_a_linked_loan_already_running_is_known_from_its_first_balance() -> None
     assert (taken.known_from, owed(taken, "2020-06-01")) == (date(2020, 6, 1), [100000])
 
 
+def test_a_loan_begun_in_the_first_statements_year_is_known_from_its_end() -> None:
+    """Nothing says whether it replaced another one, so nothing before its first balance counts."""
+    m = known(loan(2023, "92000", "8000", range(5, 13)))
+    assert (m.known_from, m.moves, owed(m, "2023-12-31")) == (date(2024, 1, 1), (), [92000])
+
+
+def test_a_loan_that_ended_in_the_first_statements_year_says_nothing_before() -> None:
+    old, new = (
+        loan(2023, "0", "4000", range(1, 5)),
+        loan(2023, "490000", "10000", range(5, 13), number="2"),
+    )
+    for m in (known(old, new), known(old, new, start="2023-01-01")):  # also for the purchase
+        assert (m.known_from, m.moves, m.owed(date(2023, 12, 31))) == (
+            date(2024, 1, 1), (), 490000)  # fmt: skip
+    early = replace(loan(2023, "88000", "12000"), repaid_early=True)
+    assert known(early).known_from == date(2024, 1, 1)
+
+
 def test_a_loan_taken_later_is_money_to_the_owner() -> None:
     """First paid in May, so paid out about the middle of April."""
-    m = known(loan(2023, "92000", "8000", range(5, 13)))
+    running = loan(2022, "60000", "12000")
+    m = known(
+        running, loan(2023, "48000", "12000"), loan(2023, "92000", "8000", range(5, 13), number="2")
+    )
     assert m.moves == ((date(2023, 4, 15), D(100000)),)
-    assert owed(m, "2023-04-14", "2023-04-15", "2023-12-31") == [0, 100000, 92000]
+    assert owed(m, "2023-04-14", "2023-04-15", "2023-12-31") == [57000, 156000, 140000]
+
+
+def test_two_new_loans_are_each_dated_by_their_own_payments() -> None:
+    """The first repays what was owed, the second is all the owner's."""
+    m = known(
+        loan(2022, "60000", "12000"),
+        loan(2023, "90000", "10000", range(3, 13), number="2"),
+        loan(2023, "198000", "2000", (11, 12), number="3"),
+    )
+    assert m.moves == ((date(2023, 2, 15), D(40000)), (date(2023, 10, 15), D(200000)))
+    assert owed(m, "2023-03-01", "2023-10-14", "2023-10-15") == [100000, 93000, 292000]
 
 
 def test_a_like_for_like_refinance_moves_nothing() -> None:
@@ -282,11 +315,24 @@ def test_a_loan_already_running_starts_the_returns_at_its_first_statement(
 
 
 def test_borrowing_more_is_paid_to_the_owner(client: TestClient) -> None:
-    """A loan first paid in May 2023 on a home bought in 2021: 100,000 out in April, 10,000 in."""
+    """A second loan, first paid in May 2024: 100,000 out in April, 10,000 of it paid back."""
     home = add(client, first_value=BOUGHT | {"date": "2021-01-01"})["account_id"]
-    statement(client, home, 2023, "90000", {"2023-05-15": "10000"}, principal="10000")
-    year = get(client, "summary", end="2023-12-31")["total"]["this_year"]
-    assert [D(year[k]) for k in ("opening", "deposits", "gain")] == [1000000, -90000, 0]
+    statement(client, home, 2023, "500000", {"2023-01-15": "1000"}, principal="1000")
+    statement(client, home, 2024, "500000", {})
+    statement(client, home, 2024, "90000", {"2024-05-15": "10000"}, principal="10000", number="2")
+    year = get(client, "summary", end="2024-12-31")["total"]["this_year"]
+    assert [D(year[k]) for k in ("opening", "deposits", "gain")] == [500000, -90000, 0]
+
+
+def test_interest_from_before_the_property_counts_is_left_out(client: TestClient) -> None:
+    """Known from November, with 12 payments of 3,000 that held 24,000 of interest: two count."""
+    known_on = BOUGHT | {"date": "2023-11-01", "kind": "known_value"}
+    home = add(client, first_value=known_on)["account_id"]
+    months = {f"2023-{m:02}-15": "3000" for m in range(1, 13)}
+    statement(client, home, 2023, "500000", months, principal="12000", interest="24000")
+    [year] = get(client, "costs", end="2023-12-31")["totals"]
+    assert D(year["mortgage_interest"]) == 4000
+    assert D(get(client, "summary", end="2023-12-31")["total"]["this_year"]["gain"]) == -4000
 
 
 def test_negative_equity_and_nothing_put_in_have_no_rate(client: TestClient) -> None:
