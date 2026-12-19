@@ -9,6 +9,7 @@ This section is the design, and nothing of it is built yet. Each part says so un
 - **An assistant prepares, a person approves.** Approving happens in tik, signed in to the app, never with a connector token, an admin's included. An assistant's answer is never recorded as the person's.
 - **What comes through it is manual input**, labelled so, whatever document it was read from, and it names its source.
 - **tik computes and checks;** the assistant only sends what a document says. An unclear figure is flagged, never guessed.
+- **The person chooses what an assistant may read.** Full details (balances, returns, transactions, account numbers) are a permission of their own, off until the person allows it.
 - **It never runs SQL,** and its instructions never tell an assistant to collect data from a website whose terms forbid it (#32).
 
 ### What each kind of write does
@@ -16,6 +17,7 @@ This section is the design, and nothing of it is built yet. Each part says so un
 | Kind | Examples | How it is applied |
 | --- | --- | --- |
 | Read | accounts, open questions, missing data, securities without a price or a class | directly |
+| Read full details | value, holdings, returns, costs, allocation, transactions, account numbers | directly, only if the person allowed it |
 | Data | rows, a property's values, comparable sales | staged; a manager confirms on Data |
 | Answers that change numbers | transfer pairs, what happened to units, quiet periods, the portfolio's own tags | proposed with a reason and a source; a manager of the portfolio approves them together on Data |
 | Shared security data | ticker, currency, manual price, split, fund fee and exposure, classification | suggested with a source link; an admin approves |
@@ -33,6 +35,11 @@ Names are stable: a person's "always allow" in an assistant goes by the name. Re
 | `list_open_questions` | read | tik's open questions, with an id, what each answer does and the answers it takes |
 | `list_missing` | read | Overdue reports and statements, months without rent, securities without a price, a class or a fee |
 | `list_prepared` | read | What this person's assistants sent for this portfolio and where it stands: waiting, saved or accepted, declined, ended |
+| `get_summary` | details | Value, cash and holdings per account, portfolio group and in total, on a day |
+| `get_returns` | details | Returns and gains, per account, group and in total, by year or by security |
+| `get_costs` | details | Fees and taxes paid, and the funds' own yearly fees |
+| `get_allocation` | details | Allocation by class, currency, region and the portfolio's own tags |
+| `list_transactions` | details | Transactions, by account, security, type and days, up to 200 at a time |
 | `stage_rows` | prepare | Cash flows and trades for one account |
 | `stage_property_values` | prepare | A property's dated values: an appraisal, a tax assessment (#27) |
 | `stage_comparable_sales` | prepare | Sales near a property (#31) |
@@ -41,7 +48,11 @@ Names are stable: a person's "always allow" in an assistant goes by the name. Re
 | `update_account` | settings | An account's name or expected report; `undo` takes the last change back |
 
 - **Every answer is both structured data (with an output schema) and a complete text,** so that a view inside the chat can come later (#293). Money is a string in both. The text is English, like the CLI's: the assistant words it for the person. Each write's answer ends with the link that opens what waits in tik.
-- **Reading gives no balances, returns or net worth, and no account number.** The tools exist to prepare data, and whatever they return goes to the assistant's provider. An open question does show the amounts it asks about, and a duplicate the row it looks like.
+- **What an assistant may read is the person's choice** (decided with the maintainer, 19/12/2026), since whatever a tool returns goes to the assistant's provider.
+  - **`read` alone** gives no balances, returns or net worth, and no account number: only what preparing data needs. An open question does show the amounts it asks about, and a duplicate the row it looks like.
+  - **`details`** adds the tools marked so, and the account's number in `list_accounts`. It gives what the app's own pages show this person in this portfolio, for a viewer too, and nothing more.
+  - Without it those tools stay listed and answer that the permission is missing, and `list_accounts` says that numbers are left out, so the assistant can tell the person how to allow it and never guesses a figure.
+- **Figures are the app's own.** The `details` tools call the functions behind the pages' routes, so a number is the same in the chat and in tik. Each comes with its currency, its day and the notes the page shows beside it (an estimate, manual history, a missing price), in the structured data and in the text. The instructions tell the assistant to repeat those notes and to take totals and returns from tik, never to compute its own. No tool fetches market data.
 - **A token sees its one portfolio, as a manager or viewer who isn't an admin would,** also when the person is an admin. The app asks an admin about securities of every portfolio; those questions, and anything else an admin alone sees, never reach the connector, a proposal or a batch's preview made through it.
 - **Annotations:** a title on every tool; `readOnlyHint` true on the reading ones; on the others false, with `destructiveHint` false, since nothing is removed.
 - **The connector's own instructions** are short: the principles above, and to call `get_instructions` before preparing a kind of data. That tool's texts live beside the code and say what is relevant for each kind. For comparable sales: the date, the price and the m² (required); rooms, floor, building year, type and the share sold where known; which sales to prefer (the same building or street, then nearby; similar size, rooms and type; recent) and how many (at least 3, better 5 to 10). For a property in Israel they name nadlan.gov.il as where such sales are published and give the property's stored link, for the person to open and look at themselves.
@@ -129,7 +140,7 @@ A security is shared by every portfolio, so only an admin changes it (old#150; d
 
 **The authorization address** (`GET /api/connector/authorize`) first asks for the app's sign-in, with itself as the page to come back to (`next`, up to 2,000 characters), and reads nothing a client sent until the person is signed in. Then it checks the request, keeps it for 10 minutes for that person only, to be answered once, and opens the consent page. Anyone else who opens that page's address gets the answer of a missing request. Agreeing is a change made by the app's own page, with its session and cross-site check.
 
-**The consent page** (a page of the app) names the assistant and, prominently, the host it will send the person back to, since a name can be anyone's. It asks which portfolio (one per connection, never the demo) and what the assistant may do: read, prepare, change harmless settings. A viewer can only allow reading. It says that what the assistant reads goes to its provider, and that nothing it prepares counts before it is approved in tik. An address on the person's own computer (`localhost`) gets a warning, as any program there can claim it.
+**The consent page** (a page of the app) names the assistant and, prominently, the host it will send the person back to, since a name can be anyone's. It asks which portfolio (one per connection, never the demo) and what the assistant may do, each a checkbox of its own: read what preparing data needs (always on), **read full details**, prepare, change harmless settings. Full details is never ticked beforehand, whatever the client asked for; the text beside it names what it opens (balances, returns, holdings, transactions and account numbers). A viewer can only allow the two kinds of reading. The page offers every permission the person's role has, also one the client didn't ask for, and the token's answer names those granted (RFC 6749, 3.3). It says that what the assistant reads goes to its provider, and that nothing it prepares counts before it is approved in tik. An address on the person's own computer (`localhost`) gets a warning, as any program there can claim it.
 
 **The libraries:**
 
@@ -143,7 +154,7 @@ A security is shared by every portfolio, so only an admin changes it (old#150; d
 
 **Each request is checked again,** as for the app (`identify`, `role_in`): the connection is open, the person may still sign in and is still a member, and their role now allows the tool. So removing someone from a portfolio or from People ends their access at the next call. "Sign out on all devices" and `tik members unlink` end their connections too. A missing permission answers 403 `insufficient_scope`, with which is needed.
 
-**Settings lists the person's connections:** the assistant, its host, the portfolio, what it may do, when it was allowed and last used, with "Disconnect", which takes effect at the next request. At most 10 per person. **Agreeing again** for the same assistant and portfolio, as when it signs in anew or asks for more, keeps the connection and replaces its tokens and permissions, so the list doesn't fill up and batches still belong to it. The old tokens stop working when the new code is exchanged, not before, and are then only refused. The consent page offers to add a second connection instead, for the same assistant on another computer.
+**Settings lists the person's connections:** the assistant, its host, the portfolio, what it may do, when it was allowed and last used, with "Disconnect", which takes effect at the next request. Full details, preparing and changing settings can each be turned off there, also from the next request; turning one on goes through the consent page again. What an assistant has already read stays with its provider, and the page says so. At most 10 per person. **Agreeing again** for the same assistant and portfolio, as when it signs in anew or asks for more, keeps the connection and replaces its tokens and permissions, so the list doesn't fill up and batches still belong to it. The old tokens stop working when the new code is exchanged, not before, and are then only refused. The consent page offers to add a second connection instead, for the same assistant on another computer.
 
 **A token opens nothing else.** Only the connector's endpoint reads it; every other route goes by the session cookie, and the connector never reads that cookie. So approving, declining and undoing can't be reached with one. Known limit: tik can't tell a person from an assistant that drives the person's own signed-in browser.
 
@@ -162,6 +173,7 @@ A security is shared by every portfolio, so only an admin changes it (old#150; d
 ### Tests that bind it
 
 - **Isolation:** every tool, called with a token of one portfolio and the ids of another (accounts, questions, batches), answers as for ids that don't exist. Every tool that takes no id answers only about the token's portfolio, for a person with connections to two and for an admin, with a security that only another portfolio holds.
+- **Full details only when allowed:** every tool is run with a token without `details`, on a portfolio whose balances, returns and account numbers are known, and none of them is in an answer (beyond the amounts an open question or a duplicate shows); the `details` tools answer 403. With it, each figure and its notes equal the page's route. Turning it off in Settings works at the next call, with the same token. The consent page never has it ticked beforehand.
 - **Nothing is saved by itself:** every tool is run with valid input and only the tables listed as prepared data change (and, for `update_account`, its two fields). Transactions, prices, securities, answers and tags stay as they were.
 - **No token approves:** every route of the app but those open to signed-out callers (the list `tests/api/test_auth.py` already keeps), called with a connector token, no cookie and the cross-site header, answers 401, an admin's token included. Without that header a change would answer 403 and prove nothing. A new route is covered without being named.
 - **Adding never removes:** random sequences of batches, history files and corrections, with a rebuild, leave every added row in place unless an official report or a person removed it. A saved batch whose row comes to look like another, or whose totals stop agreeing, doesn't stop a rebuild. Of a movement sent in two batches, whatever the order of answers, saving and discarding, one is saved.
