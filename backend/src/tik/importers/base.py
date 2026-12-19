@@ -191,11 +191,14 @@ class ParsedCash:
 @dataclass(frozen=True)
 class Statement:
     """Balances a report states for its period (a pension fund's report): the account's cash
-    before the period and at its end. `rounded`: the report rounds its figures (to the shekel)."""
+    before the period and at its end. `rounded`: the report rounds its figures (to the shekel).
+    `printed_opening`: in a year that restates the previous closing, the opening before the
+    report's own adjustment (`opening` has it added); None in any other report."""
 
     opening: Decimal
     closing: Decimal
     rounded: bool = False
+    printed_opening: Decimal | None = None
 
 
 @dataclass
