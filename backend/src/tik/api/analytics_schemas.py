@@ -109,6 +109,25 @@ class PropertyEstimateOut(BaseModel):
         description="its owner lives in it: it counts in the value, the chart and the year's "
         "change, and in no return (the rent it saves isn't recorded)"
     )
+    owed: Money = Field(
+        description="on its mortgage at the response's end, as a positive amount; 0 without a "
+        "statement of one. Between two statements it falls with each payment; after the last it "
+        "stays as it was"
+    )
+    equity: Money = Field(description="value - owed: what it adds to net worth")
+    mortgage_as_of: date | None = Field(
+        description="the balance day of its last mortgage statement; None without one"
+    )
+    mortgage_known_from: date | None = Field(
+        description="the first day its returns count from, as what it owed before isn't known"
+    )
+    mortgage_missing_years: list[int] = Field(
+        description="years without a statement between two that have one: its returns start after "
+        "the last of them"
+    )
+    before_mortgage: bool = Field(
+        description="it has a mortgage with no statement yet, so its figures are as if without one"
+    )
 
     @classmethod
     def of(cls, p: PropertyEstimate) -> PropertyEstimateOut:
@@ -116,7 +135,12 @@ class PropertyEstimateOut(BaseModel):
         return cls(account_id=p.account_id, currency=p.currency, value=e.value, low=e.low,
                    high=e.high, basis=e.basis, index_day=e.index_day, checked_day=e.checked.day,
                    checked_kind=e.checked.kind, checked_month_only=e.checked.month_only,
-                   has_purchase=p.has_purchase, lived_in=p.lived_in)  # fmt: skip
+                   has_purchase=p.has_purchase, lived_in=p.lived_in, owed=p.owed,
+                   equity=e.value - p.owed,
+                   mortgage_as_of=p.mortgage.as_of if p.mortgage else None,
+                   mortgage_known_from=p.mortgage.known_from if p.mortgage else None,
+                   mortgage_missing_years=list(p.mortgage.missing) if p.mortgage else [],
+                   before_mortgage=p.before_mortgage)  # fmt: skip
 
 
 class ReturnOut(BaseModel):
@@ -367,6 +391,13 @@ _PROPERTY_COSTS = (
 )
 
 
+_MORTGAGE_INTEREST = (
+    "interest paid on mortgages, with its indexation, from the bank's yearly statements: counted "
+    "at the year's end, so a part of a year has none"
+)
+_MORTGAGE_FEES = "the other payments, early repayment fees and late interest on those statements"
+
+
 class YearCostsOut(BaseModel):
     account_id: int | None = Field(description="None in `totals`: the whole scope")
     year: int
@@ -379,6 +410,8 @@ class YearCostsOut(BaseModel):
     property_costs_by_item: list[PropertyCostOut] = Field(
         description="`property_costs` by kind, those there are"
     )
+    mortgage_interest: Money = Field(description=_MORTGAGE_INTEREST)
+    mortgage_fees: Money = Field(description=_MORTGAGE_FEES)
     fund_fees: Money | None = Field(description=_FUND_FEES)
     fund_fees_state: FundFeeStateOut = Field(description=_FUND_FEES_STATE)
     fund_fees_share: float | None = Field(
@@ -386,7 +419,8 @@ class YearCostsOut(BaseModel):
         "an average value or with an account left out"
     )
     total: Money = Field(
-        description="trading + account fees + crypto + property costs + fund fees, exactly"
+        description="trading + account fees + crypto + property costs + mortgage interest and "
+        "fees + fund fees, exactly"
     )
     total_is_minimum: bool = Field(
         description="`total` (and `pace`) is at least this, from one of two causes: the fund fees "
@@ -425,6 +459,8 @@ class CostSumOut(BaseModel):
     property_costs_by_item: list[PropertyCostOut] = Field(
         description="`property_costs` by kind, those there are"
     )
+    mortgage_interest: Money = Field(description=_MORTGAGE_INTEREST)
+    mortgage_fees: Money = Field(description=_MORTGAGE_FEES)
     fund_fees: Money | None = Field(description=_FUND_FEES)
     fund_fees_state: FundFeeStateOut = Field(description=_FUND_FEES_STATE)
     fund_fees_share: float | None = Field(
@@ -432,7 +468,8 @@ class CostSumOut(BaseModel):
         "an average value or with an account left out"
     )
     total: Money = Field(
-        description="trading + account fees + crypto + property costs + fund fees, exactly"
+        description="trading + account fees + crypto + property costs + mortgage interest and "
+        "fees + fund fees, exactly"
     )
     total_is_minimum: bool = Field(
         description="`total` (and `pace`) is at least this, from one of two causes: the fund fees "
@@ -526,6 +563,7 @@ class HoldingOut(BaseModel):
         "hishtalmut account that has never held a security"
     )
     is_property: bool = Field(description="a property, not cash: named by its account")
+    is_mortgage: bool = Field(description="what is owed on a property: a loan, not a margin loan")
     classes: list[HoldingClassPartOut] = Field(
         description="its value by asset class (empty for a loan, which is not exposure)"
     )
@@ -631,7 +669,10 @@ class AllocationOut(BaseModel):
     currency: str
     total: Money = Field(description="net worth: exposure plus loans")
     exposure: Money = Field(description="what is held in the market, loans left out")
-    margin: Money = Field(description="negative cash balances (loans), zero or negative")
+    margin: Money = Field(
+        description="the loans: negative cash balances and mortgages, zero or negative"
+    )
+    mortgages: Money = Field(description="the part of `margin` owed on properties")
     stocks: StockShareOut = Field(description="the whole scope's weighted share in stocks")
     holdings: list[HoldingOut]
     by_currency: list[SliceOut] = Field(

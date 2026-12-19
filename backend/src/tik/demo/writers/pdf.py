@@ -57,9 +57,39 @@ def _visual_chunks(line: str) -> list[str]:
     return chunks
 
 
+Placed = tuple[float, float, str]  # where a piece of text begins, in points, and the text
+
+
+def _text_at(x: float, y: float, chunk: str) -> str:
+    codes = "".join(f"{_PDF_CODES[ch]:02X}" for ch in chunk)
+    return f"BT /F1 9 Tf {x:g} {y:g} Td <{codes}> Tj ET"
+
+
+def placed_pdf(pages: Sequence[Sequence[Placed]]) -> bytes:
+    """A PDF whose pages hold these pieces of text at their places, stored in the given order. A
+    piece is all Hebrew or has none."""
+    return _document([[_text_at(x, y, c) for x, y, t in page for c in _visual_chunks(t)]
+                      for page in pages])  # fmt: skip
+
+
 def pdf(pages: Sequence[Sequence[str]]) -> bytes:
     """A PDF whose pages hold these lines of text, top to bottom (a tab separates a table's
     cells). Checks that pypdf reads every line back exactly as given (without the tabs)."""
+    streams = []
+    for lines in pages:
+        ops = []
+        for i, line in enumerate(lines):
+            # A tab splits a line into cells: separate pieces, as a table's cells are.
+            chunks = [c for cell in line.split("\t") for c in _visual_chunks(cell)]
+            ops += [_text_at(40 + j, 800 - 14 * i, chunk) for j, chunk in enumerate(chunks)]
+        streams.append(ops)
+    out = _document(streams)
+    _check_pdf_text(out, [line.replace("\t", "") for lines in pages for line in lines])
+    return out
+
+
+def _document(pages: Sequence[Sequence[str]]) -> bytes:
+    """A PDF of pages given as their drawing operations."""
     objects: list[bytes] = []
 
     def add(body: bytes) -> int:
@@ -72,14 +102,7 @@ def pdf(pages: Sequence[Sequence[str]]) -> bytes:
                   % cmap_id)  # fmt: skip
     pages_id = len(objects) + 1 + 2 * len(pages)
     kids = []
-    for lines in pages:
-        ops = []
-        for i, line in enumerate(lines):
-            # A tab splits a line into cells: separate pieces, as a table's cells are.
-            chunks = [c for cell in line.split("\t") for c in _visual_chunks(cell)]
-            for j, chunk in enumerate(chunks):
-                codes = "".join(f"{_PDF_CODES[ch]:02X}" for ch in chunk)
-                ops.append(f"BT /F1 9 Tf {40 + j} {800 - 14 * i} Td <{codes}> Tj ET")
+    for ops in pages:
         stream = "\n".join(ops).encode()
         content = add(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
         kids.append(add(
@@ -100,7 +123,6 @@ def pdf(pages: Sequence[Sequence[str]]) -> bytes:
     out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
     out += b"trailer\n<< /Size %d /Root %d 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
         len(objects) + 1, catalog, xref)  # fmt: skip
-    _check_pdf_text(bytes(out), [line.replace("\t", "") for lines in pages for line in lines])
     return bytes(out)
 
 

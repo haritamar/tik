@@ -197,6 +197,12 @@ export const PROPERTY: S["PropertyEstimateOut"] = {
   checked_month_only: true,
   has_purchase: true,
   lived_in: true,
+  owed: "0",
+  equity: "1200000",
+  mortgage_as_of: null,
+  mortgage_known_from: null,
+  mortgage_missing_years: [],
+  before_mortgage: false,
 };
 
 export const SUMMARY: S["SummaryOut"] = {
@@ -293,9 +299,11 @@ export const ALLOCATION: S["AllocationOut"] = {
   total: "100000",
   exposure: "105000",
   margin: "-5000",
+  mortgages: "0",
   holdings: [
     {
       is_property: false,
+      is_mortgage: false,
       account_id: 1,
       security_id: 10,
       currency: "USD",
@@ -322,6 +330,7 @@ export const ALLOCATION: S["AllocationOut"] = {
     },
     {
       is_property: false,
+      is_mortgage: false,
       account_id: 1,
       security_id: null,
       currency: "USD",
@@ -345,6 +354,7 @@ export const ALLOCATION: S["AllocationOut"] = {
     },
     {
       is_property: false,
+      is_mortgage: false,
       account_id: 2,
       security_id: 11,
       currency: "ILS",
@@ -506,6 +516,8 @@ function yearCosts(
     crypto: "0",
     property_costs: "0",
     property_costs_by_item: [],
+    mortgage_interest: "0",
+    mortgage_fees: "0",
     fund_fees: "10",
     fund_fees_state: "full",
     fund_fees_share: 0.0002,
@@ -561,6 +573,8 @@ function costSum(over: Partial<S["CostSumOut"]>): S["CostSumOut"] {
     crypto: "0",
     property_costs: "0",
     property_costs_by_item: [],
+    mortgage_interest: "0",
+    mortgage_fees: "0",
     fund_fees: "20",
     fund_fees_state: "full",
     fund_fees_share: 0.0002,

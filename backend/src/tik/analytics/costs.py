@@ -63,6 +63,10 @@ class Costs:
     left_out: frozenset[int] = field(default=frozenset(), compare=False)
     # A property's running costs, by what they were (never money put into it: `PropertyItem`).
     property_items: dict[PropertyItem, Decimal] = field(default_factory=dict)
+    # What mortgages cost, from the bank's statements: the interest with its indexation, and the
+    # fees. Like a margin loan's interest it is in no view of the returns added back.
+    mortgage_interest: Decimal = ZERO
+    mortgage_fees: Decimal = ZERO
 
     @property
     def property_costs(self) -> Decimal:
@@ -75,8 +79,8 @@ class Costs:
 
     @property
     def total(self) -> Decimal:
-        """Everything this costs: what was paid plus the counted fund fees."""
-        return self.paid + self.fund_fees
+        """Everything this costs: what was paid, the mortgages and the counted fund fees."""
+        return self.paid + self.mortgage_interest + self.mortgage_fees + self.fund_fees
 
     @property
     def minimum(self) -> bool:
@@ -150,10 +154,14 @@ def average_value(parts: list[Window], market: Market, currency: str = "ILS") ->
     The scope is valued together, so cash of a confirmed transfer between two of its accounts
     that is still on its way counts, but only once its sending account's window reaches the send
     day (a window that ends earlier still holds that cash in the account at its last day).
-    None when a month can't be valued or nothing is held; then nothing it used is
+    None when a month can't be valued (also a property's before its mortgage is known) or nothing
+    is held; then nothing it used is
     recorded as approximate (`fund_fees` records what the fees rest on)."""
-    if not parts:
-        return None
+    if not parts or any(
+        d.home is not None and d.home.mortgage is not None and first < d.home.mortgage.known_from
+        for d, first, _ in parts
+    ):
+        return None  # fmt: skip
     loaded = [d for d, _, _ in parts]
     first = min(p[1] for p in parts)
     joined = begins(loaded, first)
@@ -262,6 +270,19 @@ def fund_fees(
     return FundFees(total, state, frozenset(missing), frozenset(unvalued))
 
 
+def _charge_mortgage(
+    out: Costs, d: AccountData, first: date, last: date, market: Market, currency: str
+) -> None:
+    """Add what a property's mortgage cost, by the statements whose year ends in these days."""
+    if d.home is None or d.home.mortgage is None:
+        return
+    ccy = d.home.currency
+    for cost in d.home.mortgage.costs:
+        if first <= cost.day <= last:
+            out.mortgage_interest += market.convert(cost.interest, ccy, cost.day, currency)
+            out.mortgage_fees += market.convert(cost.fees, ccy, cost.day, currency)
+
+
 def account_costs(
     data: AccountData,
     market: Market,
@@ -281,6 +302,7 @@ def account_costs(
             _charge(out[t.value_date.year], t, market, currency, crypto)
     facts = facts or FundFacts(market.session)
     for row in out.values():
+        _charge_mortgage(row, data, row.start, row.end, market, currency)
         parts = windows([data], row.start, row.end)
         row.average_value = average_value(parts, market, currency)
         _add_fund_fees(row, parts, market, facts, currency)
@@ -339,6 +361,7 @@ def costs_in(
         for t in d.transactions:
             if first <= t.value_date <= last:
                 _charge(out, t, market, currency, crypto)
+        _charge_mortgage(out, d, first, last, market, currency)
     _add_fund_fees(out, parts, market, facts or FundFacts(market.session), currency)
     return out
 
@@ -414,6 +437,7 @@ def scope_years(
                                  found.crypto, found.fund_fees, found.fund_fees_state,
                                  found.fund_fees_missing, found.fund_fees_unvalued,
                                  left_out_by(left or [], found.start, last),
-                                 found.property_items, year=year,
+                                 found.property_items, found.mortgage_interest,
+                                 found.mortgage_fees, year=year,
                                  average_value=average))  # fmt: skip
     return out

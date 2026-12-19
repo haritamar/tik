@@ -1,0 +1,402 @@
+"""A property's mortgage (#30) in the figures, worked out by hand. Everything here is invented."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Sequence
+from datetime import UTC, date, datetime
+from decimal import Decimal as D
+from typing import Any
+
+import pytest
+from alembic import command
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
+
+from tik.analytics.loans import LoanOfYear, Mortgage, mortgage_of
+from tik.api.main import create_app
+from tik.cli import main
+from tik.config import get_settings
+from tik.db.enums import (
+    ImportStatus,
+    Institution,
+    PropertyItem,
+    ReportKind,
+    TransactionType,
+)
+from tik.db.migrate import alembic_config
+from tik.db.models import Account, Import, LoanYear, Transaction
+from tik.db.session import make_engine
+from tik.db.types import Money
+
+from .api.test_properties import add, get
+from .api.test_routes import database
+from .test_property_rows import BOUGHT, rate, save, value
+
+ZERO = D(0)
+
+# --- the balance -----------------------------------------------------------------------------
+
+
+def loan(
+    year: int, owed: str, repaid: str, months: Sequence[int] = range(1, 13), *,
+    number: str = "1", interest: str = "0", linked: str = "0", paid_linked: str = "0",
+) -> LoanOfYear:  # fmt: skip
+    """A loan whose months pay the same. `linked`: the indexation in what is owed."""
+    whole = D(repaid) + D(paid_linked) + D(interest)
+    return LoanOfYear(
+        number=number, year=year, repaid=D(repaid), repaid_indexation=D(paid_linked),
+        interest=D(interest), fees=ZERO, owed_principal=D(owed) - D(linked), owed=D(owed),
+        linked=bool(D(linked) or D(paid_linked)),
+        payments={date(year, m, 15): whole / len(months) for m in months} if whole else {},
+    )  # fmt: skip
+
+
+def known(*loans: LoanOfYear, start: str = "2020-06-01", bought: bool = True) -> Mortgage:
+    found = mortgage_of(loans, date.fromisoformat(start), bought)
+    assert found is not None
+    return found
+
+
+def owed(m: Mortgage, *days: str) -> list[D]:
+    return [m.owed(date.fromisoformat(day)) for day in days]
+
+
+def test_no_statement_is_no_mortgage() -> None:
+    assert mortgage_of([], date(2020, 1, 1), True) is None
+
+
+def test_the_balance_falls_with_each_payment_and_ends_at_the_statements() -> None:
+    """12,000 repaid in 12 equal payments: 1,000 a month, whatever the interest in them."""
+    m = known(loan(2022, "88000", "12000", interest="2400"), loan(2023, "76000", "12000"))
+    assert owed(m, "2021-12-31", "2022-01-14", "2022-01-15", "2022-06-30", "2022-12-31") == [
+        100000, 100000, 99000, 94000, 88000]  # fmt: skip
+    assert owed(m, "2023-01-15", "2023-12-31", "2026-01-01") == [87000, 76000, 76000]
+    assert (m.known_from, m.as_of, m.moves) == (date(2022, 1, 1), date(2023, 12, 31), ())
+
+
+def test_uneven_payments_and_rounding_end_exactly() -> None:
+    m = known(loan(2022, "90000", "10000", interest="1"))
+    assert owed(m, "2022-01-15", "2022-12-31") == [D("99166.67"), 90000]
+    assert sum(m.lowered.values()) == 10000
+
+
+def test_a_loan_for_the_purchase_is_owed_from_that_day() -> None:
+    m = known(loan(2020, "95000", "5000", range(8, 13)))
+    assert owed(m, "2020-06-01", "2020-08-15", "2020-12-31") == [100000, 99000, 95000]
+    assert (m.known_from, m.moves) == (date(2020, 6, 1), ())
+    # Also when the first payment is in the next year, whose statement is the first.
+    late = known(loan(2021, "89000", "11000", range(2, 13)), start="2020-12-10")
+    assert owed(late, "2020-12-10", "2021-02-15") == [100000, 99000]
+    assert (late.known_from, late.moves) == (date(2020, 12, 10), ())
+    # And when none was paid yet.
+    unpaid = known(loan(2020, "100000", "0"))
+    assert owed(unpaid, "2020-06-01", "2020-12-31") == [100000, 100000]
+
+
+def test_a_linked_loan_already_running_is_known_from_its_first_balance() -> None:
+    first = loan(2022, "105000", "10000", linked="5000", paid_linked="400")
+    m = known(first, loan(2023, "93000", "12000", linked="5000", paid_linked="700"))
+    assert m.known_from == date(2023, 1, 1)
+    # 105,000 to 93,000 over 12 payments, the indexation added in the year included.
+    assert owed(m, "2022-12-31", "2023-06-30", "2023-12-31") == [105000, 99000, 93000]
+    # Taken for the purchase there was no indexation yet, so it is exact from the start.
+    taken = known(loan(2020, "96000", "6000", range(7, 13), linked="2000", paid_linked="50"))
+    assert (taken.known_from, owed(taken, "2020-06-01")) == (date(2020, 6, 1), [100000])
+
+
+def test_a_loan_taken_later_is_money_to_the_owner() -> None:
+    """First paid in May, so paid out about the middle of April."""
+    m = known(loan(2023, "92000", "8000", range(5, 13)))
+    assert m.moves == ((date(2023, 4, 15), D(100000)),)
+    assert owed(m, "2023-04-14", "2023-04-15", "2023-12-31") == [0, 100000, 92000]
+
+
+def test_a_like_for_like_refinance_moves_nothing() -> None:
+    """60,000 owed; 1,000 repaid on the old loan, then a new loan of 59,000 repays the rest."""
+    old = loan(2022, "60000", "12000")
+    m = known(
+        old,
+        loan(2023, "0", "1000", (1,)),
+        loan(2023, "49000", "10000", range(3, 13), number="2"),
+    )
+    assert (m.moves, owed(m, "2023-01-15", "2023-03-01", "2023-12-31")) == (
+        (), [59000, 59000, 49000])  # fmt: skip
+    # The old loan may no longer be listed at all.
+    gone = known(old, loan(2023, "50000", "10000", range(3, 13), number="2"))
+    assert (gone.moves, owed(gone, "2023-01-31", "2023-12-31")) == ((), [60000, 50000])
+
+
+def test_a_bigger_new_loan_pays_the_owner_the_difference() -> None:
+    m = known(loan(2022, "60000", "12000"), loan(2023, "90000", "10000", range(3, 13), number="2"))
+    assert m.moves == ((date(2023, 2, 15), D(40000)),)
+    assert owed(m, "2023-02-14", "2023-02-15") == [60000, 100000]
+
+
+def test_principal_repaid_besides_the_payments_came_from_the_owner() -> None:
+    m = known(loan(2022, "60000", "12000"), loan(2023, "38000", "12000"))
+    assert m.moves == ((date(2023, 6, 30), D(-10000)),)
+    assert owed(m, "2023-06-29", "2023-06-30", "2023-12-31") == [54000, 44000, 38000]
+
+
+def test_a_linked_loan_paid_off_takes_its_indexation_along() -> None:
+    m = known(
+        loan(2022, "66000", "12000", linked="6000"),
+        loan(2023, "0", "1000", (1,), paid_linked="100"),
+    )
+    assert m.moves == ((date(2023, 6, 30), D(-64900)),)
+    assert owed(m, "2023-01-15", "2023-12-31") == [64900, 0]
+
+
+def test_a_few_shekels_between_statements_are_no_flow() -> None:
+    m = known(loan(2022, "60000", "12000"), loan(2023, "48005", "12000"))
+    assert m.moves == ()
+    assert owed(m, "2023-12-31") == [48005]
+
+
+def test_a_year_without_a_statement_starts_the_figures_after_it() -> None:
+    m = known(loan(2020, "95000", "5000", range(8, 13)), loan(2022, "75000", "10000"))
+    assert (m.known_from, m.missing) == (date(2022, 1, 1), (2021,))
+    assert owed(m, "2022-01-01", "2022-12-31") == [85000, 75000]
+    assert [c.day.year for c in m.costs] == [2020, 2022]
+
+
+# --- the figures -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    with TestClient(create_app()) as c:
+        c.post("/api/portfolios", json={"name": "Dana"})
+        yield c
+
+
+def statement(
+    client: TestClient, home: int, year: int, owed: str, payments: dict[str, str], *,
+    principal: str = "0", interest: str = "0", fees: str = "0", number: str = "12-1",
+) -> None:  # fmt: skip
+    """A year's statement as it is stored."""
+    with database(client).sessions() as session:
+        sha = f"{session.scalar(select(func.count(Import.id))):064}"
+        portfolio = session.scalars(select(Account.portfolio_id)).one()
+        imp = Import(
+            portfolio_id=portfolio, account_id=home, file_name="m.pdf", file_sha256=sha,
+            raw_path="m.pdf", institution=Institution.OTSAR, report_kind=ReportKind.TRANSACTIONS,
+            parser_version="otsar-mortgage-yearly-1", status=ImportStatus.COMMITTED,
+            imported_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )  # fmt: skip
+        session.add(imp)
+        session.flush()
+        named = dict.fromkeys(
+            ("principal_indexation", "interest_indexation", "early_repayment_fees",
+             "late_interest", "owed_indexation", "owed_arrears", "owed_late_interest"), ZERO,
+        )  # fmt: skip
+        session.add(LoanYear(
+            account_id=home, import_id=imp.id, number=number, year=year, principal=D(principal),
+            interest=D(interest), other_payments=D(fees), owed_principal=D(owed), **named,
+        ))  # fmt: skip
+        for n, (day, amount) in enumerate(payments.items(), 1):
+            session.add(Transaction(
+                account_id=home, import_id=imp.id, file_row_index=n,
+                value_date=date.fromisoformat(day), type=TransactionType.CASH_DEPOSIT,
+                property_item=PropertyItem.MORTGAGE_PAYMENT, raw_action="payment", currency="ILS",
+                fingerprint=f"{n:064}",
+                amount_ccy=D(amount), amount_ils=D(amount), commission=ZERO, custody_fee=ZERO,
+                tax_il=ZERO, tax_foreign=ZERO, raw_json={"loan": number},
+            ))  # fmt: skip
+        session.commit()
+
+
+def test_the_owners_return_counts_the_loan(client: TestClient) -> None:
+    """1,000,000 bought with 600,000 borrowed. The owner puts 400,000 in on 01/01/2023, pays
+    132,000 over two years and receives 100,000 of rent on 01/01/2024. At the end it is worth
+    1,100,000 with 500,000 owed. The rate solves that, checked here by its definition."""
+    home = add(client, first_value=BOUGHT)["account_id"]
+    value(client, home, "2024-12-31", "1100000")
+    save(client, "01/01/2024,rent,owner,ILS,100000,,")
+    statement(client, home, 2023, "550000", {"2023-07-15": "66000"},
+              principal="50000", interest="16000")  # fmt: skip
+    statement(client, home, 2024, "500000", {"2024-07-15": "66000"},
+              principal="50000", interest="15000", fees="1000")  # fmt: skip
+    r = rate(client)
+    start, end = date(2023, 1, 1), date(2024, 12, 31)
+    flows = [(start, -400000), (date(2023, 7, 15), -66000), (date(2024, 1, 1), 100000),
+             (date(2024, 7, 15), -66000), (end, 600000)]  # fmt: skip
+    assert sum(a / (1 + r) ** ((d - start).days / 365) for d, a in flows) == pytest.approx(0, abs=1)
+
+    total = get(client, "summary", end="2024-12-31")["total"]
+    assert (D(total["value"]), total["since"]) == (600000, "2023-01-01")
+    year = total["this_year"]  # opened with 1,000,000 x ... less 550,000
+    opening = D(get(client, "allocation", day="2023-12-31")["total"])
+    assert D(year["opening"]) == opening
+    assert D(year["deposits"]) == 66000 - 100000
+    assert D(year["gain"]) == 600000 - opening + 34000
+
+
+@pytest.mark.postgres
+def test_net_worth_is_the_equity_and_the_loan_is_no_exposure(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT, has_mortgage=True)["account_id"]
+    [before] = get(client, "allocation", day="2023-12-31")["properties"]
+    assert before["before_mortgage"] is True and D(before["equity"]) == 1000000
+    statement(client, home, 2023, "550000", {"2023-07-15": "66000"},
+              principal="50000", interest="16000")  # fmt: skip
+    found = get(client, "allocation", day="2023-12-31")
+    assert (D(found["total"]), D(found["exposure"]), D(found["margin"]), D(found["mortgages"])) == (
+        450000, 1000000, -550000, -550000)  # fmt: skip
+    assert {(h["is_property"], h["is_mortgage"], D(h["value"])) for h in found["holdings"]} == {
+        (True, False, D(1000000)), (False, True, D(-550000))}  # fmt: skip
+    assert {c["key"]: D(c["value"]) for c in found["by_class"]} == {"real_estate": 1000000}
+    [own] = found["properties"]
+    assert (D(own["owed"]), D(own["equity"]), own["mortgage_as_of"], own["before_mortgage"]) == (
+        550000, 450000, "2023-12-31", False)  # fmt: skip
+    assert D(get(client, "allocation", day="2023-07-14")["total"]) == 400000
+    [listed] = client.get("/api/properties").json()
+    assert D(listed["estimate"]["owed"]) == 550000
+
+
+def test_paying_the_loan_off_is_no_gain(client: TestClient) -> None:
+    """A payment of principal alone only moves the owner's money into the property."""
+    home = add(client, first_value=BOUGHT)["account_id"]
+    statement(client, home, 2023, "550000", {"2023-02-15": "20000", "2023-07-15": "30000"},
+              principal="50000")  # fmt: skip
+    assert rate(client) == pytest.approx(0, abs=1e-9)
+    year = get(client, "summary", end="2023-12-31")["total"]["this_year"]
+    assert (D(year["deposits"]), D(year["gain"])) == (450000, 0)
+
+
+def test_a_loan_already_running_starts_the_returns_at_its_first_statement(
+    client: TestClient,
+) -> None:
+    home = add(client, first_value=BOUGHT | {"date": "2021-03-01"})["account_id"]
+    save(client, "01/06/2022,insurance,owner,ILS,900,,", covers="01/01/2022,31/12/2024")
+    months = {f"2023-{m:02}-15": "1000" for m in range(1, 13)}
+    statement(client, home, 2023, "488000", months, principal="12000")
+    total = get(client, "summary", end="2023-12-31")["total"]
+    assert total["since"] == "2023-01-01"
+    assert (D(total["this_year"]["opening"]), D(total["this_year"]["gain"])) == (500000, 0)
+    # What it cost before that is known, and counts.
+    years = {t["year"]: t for t in get(client, "costs", end="2023-12-31")["totals"]}
+    assert D(years[2022]["property_costs"]) == 900
+    # A share of the owner's part needs the balance, which isn't known then.
+    assert (years[2022]["share"], years[2023]["share"]) == (None, 0)
+
+
+def test_borrowing_more_is_paid_to_the_owner(client: TestClient) -> None:
+    """A loan first paid in May 2023 on a home bought in 2021: 100,000 out in April, 10,000 in."""
+    home = add(client, first_value=BOUGHT | {"date": "2021-01-01"})["account_id"]
+    statement(client, home, 2023, "90000", {"2023-05-15": "10000"}, principal="10000")
+    year = get(client, "summary", end="2023-12-31")["total"]["this_year"]
+    assert [D(year[k]) for k in ("opening", "deposits", "gain")] == [1000000, -90000, 0]
+
+
+def test_negative_equity_and_nothing_put_in_have_no_rate(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    value(client, home, "2023-12-31", "900000")
+    statement(client, home, 2023, "1000000", {})
+    total = get(client, "summary", end="2023-12-31")["total"]
+    assert D(total["value"]) == -100000
+    [row] = get(client, "returns", end="2023-12-31")["all_time"]
+    assert row["mwr"]["rate"] is None
+    assert D(get(client, "allocation", day="2023-12-31")["total"]) == -100000
+
+
+def test_interest_is_a_cost_at_the_years_end(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    save(client, "01/03/2023,insurance,owner,ILS,900,,")
+    statement(client, home, 2023, "550000", {"2023-07-15": "66000"},
+              principal="50000", interest="15500", fees="500")  # fmt: skip
+    [year] = get(client, "costs", end="2023-12-31")["totals"]
+    assert (D(year["mortgage_interest"]), D(year["mortgage_fees"])) == (15500, 500)
+    assert (D(year["property_costs"]), D(year["total"])) == (900, 16900)
+    [part] = get(client, "costs", end="2023-12-30")["totals"]
+    assert (D(part["mortgage_interest"]), D(part["total"])) == (0, 900)
+    # Like a margin loan's interest, it stays in the return before costs; the insurance doesn't.
+    gross = rate(client, view="gross_of_fees")
+    assert 0 > gross > rate(client)
+
+    assert main(["report", "--portfolio", "Dana", "--costs", "--end", "31/12/2023"]) == 0
+    out = capsys.readouterr().out
+    assert "mortgage interest 15,500.00 + mortgage fees 500.00" in out
+    assert "550,000 ILS owed on its mortgage (its last statement is of 31/12/2023)" in out
+
+
+def test_a_home_lived_in_has_equity_and_no_return(client: TestClient) -> None:
+    home = add(client, occupancy="lived_in", first_value=BOUGHT)["account_id"]
+    statement(client, home, 2023, "550000", {"2023-07-15": "66000"}, principal="50000",
+              interest="16000")  # fmt: skip
+    total: dict[str, Any] = get(client, "summary", end="2023-12-31")["total"]
+    assert D(total["value"]) == 450000 and total["nominal"]["rate"] is None
+    [cost] = get(client, "costs", end="2023-12-31")["totals"]
+    assert D(cost["mortgage_interest"]) == 16000
+
+
+def test_the_command_line_says_what_is_owed(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = add(client, first_value=BOUGHT, has_mortgage=True)["account_id"]
+    assert main(["property", "--portfolio", "Dana", "list"]) == 0
+    assert "before mortgage" in capsys.readouterr().out
+    statement(client, home, 2023, "550000", {"2023-07-15": "66000"}, principal="50000",
+              interest="16000")  # fmt: skip
+    statement(client, home, 2025, "450000", {"2025-07-15": "66000"}, principal="50000",
+              interest="16000")  # fmt: skip
+    assert main(["property", "--portfolio", "Dana", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "450,000 ILS owed on its mortgage" in out
+    assert "no mortgage statement of 2024" in out
+
+
+@pytest.mark.real_migrations
+def test_the_migration_keeps_every_row_and_goes_back() -> None:
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "c4d9a7e2b618")
+    engine = make_engine(settings.db_url)
+    row = text(
+        "INSERT INTO transactions (account_id, import_id, fingerprint, value_date, type,"
+        " raw_action, currency, amount_ccy, commission, custody_fee, tax_il, tax_foreign,"
+        " raw_json, property_item, outside_cash) SELECT account_id, id, :item, '2023-01-02',"
+        " 'CASH_DEPOSIT', 'x', 'ILS', '10.5', '0', '0', '0', '0', '{}', :item, false FROM imports"
+    )
+
+    def items() -> list[str]:
+        with engine.connect() as conn:
+            return list(conn.scalars(text("SELECT property_item FROM transactions ORDER BY id")))
+
+    def write(item: str) -> None:
+        with engine.begin() as conn:
+            conn.execute(row, {"item": item})
+
+    with engine.begin() as conn:
+        for said in (
+            "INSERT INTO portfolios (name, locale) VALUES ('p', 'he')",
+            "INSERT INTO accounts (portfolio_id, institution, display_name, account_kind,"
+            " cash_model, base_currency) SELECT id, 'manual', 'home', 'property', 'inside', 'ILS'"
+            " FROM portfolios",
+            "INSERT INTO properties (account_id, country, occupancy) SELECT id, 'IL', 'rented'"
+            " FROM accounts",
+            "INSERT INTO imports (portfolio_id, account_id, institution, file_name, file_sha256,"
+            " raw_path, imported_at, status) SELECT portfolio_id, id, 'manual', 'f', 's', 'r',"
+            " '2026-01-01 00:00:00', 'committed' FROM accounts",
+        ):
+            conn.execute(text(said))
+    write("rent")
+    with pytest.raises(IntegrityError):
+        write("mortgage_payment")
+
+    command.upgrade(cfg, "d7b3e1f5a942")
+    write("mortgage_payment")
+    with pytest.raises(IntegrityError):
+        write("other")
+    assert items() == ["rent", "mortgage_payment"]
+    amounts = [c.name for c in LoanYear.__table__.columns if isinstance(c.type, Money)]
+    names, ones = ", ".join(amounts), ", ".join("1" for _ in amounts)
+    with engine.begin() as conn:
+        conn.execute(text(f"INSERT INTO loan_years (account_id, import_id, number, year, {names})"
+                          f" SELECT account_id, id, '1', 2023, {ones} FROM imports"))  # fmt: skip
+
+    command.downgrade(cfg, "c4d9a7e2b618")
+    assert items() == ["rent"]
+    engine.dispose()

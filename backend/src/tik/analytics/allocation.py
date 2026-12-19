@@ -50,14 +50,19 @@ class Allocation:
 
     @staticmethod
     def is_loan(h: Holding) -> bool:
-        """A negative cash balance: the account's (margin) loan. Net worth counts it, exposure
-        doesn't."""
+        """A negative cash balance: the account's (margin) loan, or a property's mortgage. Net
+        worth counts it, exposure doesn't."""
         return h.security_id is None and h.value < 0
 
     @property
     def margin(self) -> Decimal:
         """The loans, as a negative amount (zero without any)."""
         return sum((h.value for h in self.holdings if self.is_loan(h)), ZERO)
+
+    @property
+    def mortgages(self) -> Decimal:
+        """The part of the loans owed on properties, as a negative amount."""
+        return sum((h.value for h in self.holdings if h.mortgage), ZERO)
 
     @property
     def exposure(self) -> Decimal:

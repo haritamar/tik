@@ -7980,7 +7980,12 @@
           "margin": {
             "type": "string",
             "title": "Margin",
-            "description": "negative cash balances (loans), zero or negative"
+            "description": "the loans: negative cash balances and mortgages, zero or negative"
+          },
+          "mortgages": {
+            "type": "string",
+            "title": "Mortgages",
+            "description": "the part of `margin` owed on properties"
           },
           "stocks": {
             "$ref": "#/components/schemas/StockShareOut",
@@ -8112,6 +8117,7 @@
           "total",
           "exposure",
           "margin",
+          "mortgages",
           "stocks",
           "holdings",
           "by_currency",
@@ -9449,6 +9455,16 @@
             "title": "Property Costs By Item",
             "description": "`property_costs` by kind, those there are"
           },
+          "mortgage_interest": {
+            "type": "string",
+            "title": "Mortgage Interest",
+            "description": "interest paid on mortgages, with its indexation, from the bank's yearly statements: counted at the year's end, so a part of a year has none"
+          },
+          "mortgage_fees": {
+            "type": "string",
+            "title": "Mortgage Fees",
+            "description": "the other payments, early repayment fees and late interest on those statements"
+          },
           "fund_fees": {
             "anyOf": [
               {
@@ -9487,7 +9503,7 @@
           "total": {
             "type": "string",
             "title": "Total",
-            "description": "trading + account fees + crypto + property costs + fund fees, exactly"
+            "description": "trading + account fees + crypto + property costs + mortgage interest and fees + fund fees, exactly"
           },
           "total_is_minimum": {
             "type": "boolean",
@@ -9564,6 +9580,8 @@
           "crypto",
           "property_costs",
           "property_costs_by_item",
+          "mortgage_interest",
+          "mortgage_fees",
           "fund_fees",
           "fund_fees_state",
           "fund_fees_share",
@@ -11325,6 +11343,11 @@
             "title": "Is Property",
             "description": "a property, not cash: named by its account"
           },
+          "is_mortgage": {
+            "type": "boolean",
+            "title": "Is Mortgage",
+            "description": "what is owed on a property: a loan, not a margin loan"
+          },
           "classes": {
             "items": {
               "$ref": "#/components/schemas/HoldingClassPartOut"
@@ -11416,6 +11439,7 @@
           "stock_estimated",
           "fund_balance",
           "is_property",
+          "is_mortgage",
           "classes",
           "region",
           "style",
@@ -13934,6 +13958,55 @@
             "type": "boolean",
             "title": "Lived In",
             "description": "its owner lives in it: it counts in the value, the chart and the year's change, and in no return (the rent it saves isn't recorded)"
+          },
+          "owed": {
+            "type": "string",
+            "title": "Owed",
+            "description": "on its mortgage at the response's end, as a positive amount; 0 without a statement of one. Between two statements it falls with each payment; after the last it stays as it was"
+          },
+          "equity": {
+            "type": "string",
+            "title": "Equity",
+            "description": "value - owed: what it adds to net worth"
+          },
+          "mortgage_as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mortgage As Of",
+            "description": "the balance day of its last mortgage statement; None without one"
+          },
+          "mortgage_known_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mortgage Known From",
+            "description": "the first day its returns count from, as what it owed before isn't known"
+          },
+          "mortgage_missing_years": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Mortgage Missing Years",
+            "description": "years without a statement between two that have one: its returns start after the last of them"
+          },
+          "before_mortgage": {
+            "type": "boolean",
+            "title": "Before Mortgage",
+            "description": "it has a mortgage with no statement yet, so its figures are as if without one"
           }
         },
         "type": "object",
@@ -13949,7 +14022,13 @@
           "checked_kind",
           "checked_month_only",
           "has_purchase",
-          "lived_in"
+          "lived_in",
+          "owed",
+          "equity",
+          "mortgage_as_of",
+          "mortgage_known_from",
+          "mortgage_missing_years",
+          "before_mortgage"
         ],
         "title": "PropertyEstimateOut",
         "description": "A property in scope. Its value is always an estimate: what it rests on, and a range. The\namounts are in the property's own currency."
@@ -14067,7 +14146,8 @@
           "improvement",
           "purchase_costs",
           "withdrawal",
-          "deposit"
+          "deposit",
+          "mortgage_payment"
         ],
         "title": "PropertyItem",
         "description": "What a row of a property is (docs/plan/05-parsers/07-manual-history.md, \"A property's rows\"):\nthe words its type has no room for. Its `TransactionType` says how it counts."
@@ -17613,6 +17693,16 @@
             "title": "Property Costs By Item",
             "description": "`property_costs` by kind, those there are"
           },
+          "mortgage_interest": {
+            "type": "string",
+            "title": "Mortgage Interest",
+            "description": "interest paid on mortgages, with its indexation, from the bank's yearly statements: counted at the year's end, so a part of a year has none"
+          },
+          "mortgage_fees": {
+            "type": "string",
+            "title": "Mortgage Fees",
+            "description": "the other payments, early repayment fees and late interest on those statements"
+          },
           "fund_fees": {
             "anyOf": [
               {
@@ -17651,7 +17741,7 @@
           "total": {
             "type": "string",
             "title": "Total",
-            "description": "trading + account fees + crypto + property costs + fund fees, exactly"
+            "description": "trading + account fees + crypto + property costs + mortgage interest and fees + fund fees, exactly"
           },
           "total_is_minimum": {
             "type": "boolean",
@@ -17717,6 +17807,8 @@
           "crypto",
           "property_costs",
           "property_costs_by_item",
+          "mortgage_interest",
+          "mortgage_fees",
           "fund_fees",
           "fund_fees_state",
           "fund_fees_share",

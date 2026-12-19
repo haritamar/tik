@@ -20,6 +20,7 @@ from tik.db.enums import (
     ImportStatus,
     Institution,
     Occupancy,
+    PropertyItem,
     PropertyValueKind,
 )
 from tik.db.models import (
@@ -156,7 +157,11 @@ def _fits(values: list[PropertyValue]) -> None:
 def _keeps_rows(session: Session, account_id: int, values: list[PropertyValue]) -> None:
     """The property's first day may not pass a recorded row: it would count in no figure."""
     first = session.scalar(
-        select(func.min(Transaction.value_date)).where(Transaction.account_id == account_id)
+        select(func.min(Transaction.value_date)).where(
+            Transaction.account_id == account_id,
+            # A loan's payments before that day are the bank's facts: they only don't count.
+            Transaction.property_item.is_distinct_from(PropertyItem.MORTGAGE_PAYMENT),
+        )
     )
     if first is not None and first_day(values) > first:
         raise PropertyError(

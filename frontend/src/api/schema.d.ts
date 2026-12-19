@@ -2448,9 +2448,14 @@ export interface components {
       exposure: string;
       /**
        * Margin
-       * @description negative cash balances (loans), zero or negative
+       * @description the loans: negative cash balances and mortgages, zero or negative
        */
       margin: string;
+      /**
+       * Mortgages
+       * @description the part of `margin` owed on properties
+       */
+      mortgages: string;
       /** @description the whole scope's weighted share in stocks */
       stocks: components["schemas"]["StockShareOut"];
       /** Holdings */
@@ -3143,6 +3148,16 @@ export interface components {
        */
       property_costs_by_item: components["schemas"]["PropertyCostOut"][];
       /**
+       * Mortgage Interest
+       * @description interest paid on mortgages, with its indexation, from the bank's yearly statements: counted at the year's end, so a part of a year has none
+       */
+      mortgage_interest: string;
+      /**
+       * Mortgage Fees
+       * @description the other payments, early repayment fees and late interest on those statements
+       */
+      mortgage_fees: string;
+      /**
        * Fund Fees
        * @description estimated fund fees inside the prices over the same days (daily value x yearly fee % / 365), part of `total`; None when `fund_fees_state` is `unknown` (funds held, none of it could be counted: `total` is then the paid costs alone)
        */
@@ -3160,7 +3175,7 @@ export interface components {
       fund_fees_share: number | null;
       /**
        * Total
-       * @description trading + account fees + crypto + property costs + fund fees, exactly
+       * @description trading + account fees + crypto + property costs + mortgage interest and fees + fund fees, exactly
        */
       total: string;
       /**
@@ -3944,6 +3959,11 @@ export interface components {
        * @description a property, not cash: named by its account
        */
       is_property: boolean;
+      /**
+       * Is Mortgage
+       * @description what is owed on a property: a loan, not a margin loan
+       */
+      is_mortgage: boolean;
       /**
        * Classes
        * @description its value by asset class (empty for a loan, which is not exposure)
@@ -5060,6 +5080,36 @@ export interface components {
        * @description its owner lives in it: it counts in the value, the chart and the year's change, and in no return (the rent it saves isn't recorded)
        */
       lived_in: boolean;
+      /**
+       * Owed
+       * @description on its mortgage at the response's end, as a positive amount; 0 without a statement of one. Between two statements it falls with each payment; after the last it stays as it was
+       */
+      owed: string;
+      /**
+       * Equity
+       * @description value - owed: what it adds to net worth
+       */
+      equity: string;
+      /**
+       * Mortgage As Of
+       * @description the balance day of its last mortgage statement; None without one
+       */
+      mortgage_as_of: string | null;
+      /**
+       * Mortgage Known From
+       * @description the first day its returns count from, as what it owed before isn't known
+       */
+      mortgage_known_from: string | null;
+      /**
+       * Mortgage Missing Years
+       * @description years without a statement between two that have one: its returns start after the last of them
+       */
+      mortgage_missing_years: number[];
+      /**
+       * Before Mortgage
+       * @description it has a mortgage with no statement yet, so its figures are as if without one
+       */
+      before_mortgage: boolean;
     };
     /** PropertyIn */
     PropertyIn: {
@@ -5112,7 +5162,8 @@ export interface components {
       | "improvement"
       | "purchase_costs"
       | "withdrawal"
-      | "deposit";
+      | "deposit"
+      | "mortgage_payment";
     /** PropertyOut */
     PropertyOut: {
       /**
@@ -6717,6 +6768,16 @@ export interface components {
        */
       property_costs_by_item: components["schemas"]["PropertyCostOut"][];
       /**
+       * Mortgage Interest
+       * @description interest paid on mortgages, with its indexation, from the bank's yearly statements: counted at the year's end, so a part of a year has none
+       */
+      mortgage_interest: string;
+      /**
+       * Mortgage Fees
+       * @description the other payments, early repayment fees and late interest on those statements
+       */
+      mortgage_fees: string;
+      /**
        * Fund Fees
        * @description estimated fund fees inside the prices over the same days (daily value x yearly fee % / 365), part of `total`; None when `fund_fees_state` is `unknown` (funds held, none of it could be counted: `total` is then the paid costs alone)
        */
@@ -6734,7 +6795,7 @@ export interface components {
       fund_fees_share: number | null;
       /**
        * Total
-       * @description trading + account fees + crypto + property costs + fund fees, exactly
+       * @description trading + account fees + crypto + property costs + mortgage interest and fees + fund fees, exactly
        */
       total: string;
       /**

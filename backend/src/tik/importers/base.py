@@ -198,6 +198,35 @@ class Statement:
     rounded: bool = False
 
 
+@dataclass(frozen=True)
+class ParsedLoan:
+    """A loan on a year's mortgage statement: what its payments of the year were made of, and what
+    is owed at the year's end. The payments themselves are transactions."""
+
+    number: str
+    year: int
+    principal: Decimal
+    principal_indexation: Decimal
+    interest: Decimal
+    interest_indexation: Decimal
+    other_payments: Decimal
+    early_repayment_fees: Decimal
+    late_interest: Decimal
+    owed_principal: Decimal
+    owed_indexation: Decimal
+    owed_arrears: Decimal
+    owed_late_interest: Decimal
+
+
+@dataclass(frozen=True)
+class PdfPiece:
+    """A piece of a PDF page's text and where it begins, in points from the bottom left."""
+
+    x: float
+    y: float
+    text: str
+
+
 @dataclass
 class ParseResult:
     institution: Institution
@@ -217,6 +246,7 @@ class ParseResult:
     # True when the parser types its rows itself (manual history): action mappings don't apply.
     preclassified: bool = False
     statement: Statement | None = None
+    loans: list[ParsedLoan] = field(default_factory=list)  # a mortgage statement's
     account_name: str | None = None  # a default name for a new account (e.g. the fund's name)
     opened: date | None = None  # the account's opening day, when the report states it (IBKR)
     # A pension yearly report's investment track, as the report words it (None when not found):
@@ -276,9 +306,9 @@ class ReportFile:
         return []
 
     @cached_property
-    def _pdf_pages(self) -> list[tuple[str, list[list[str]]]]:
-        """Each page's text and its pieces of text grouped by line (see `pdf_cells`), or []
-        when the file isn't a readable PDF."""
+    def _pdf_pages(self) -> list[tuple[str, list[list[str]], list[PdfPiece]]]:
+        """Each page's text, its pieces of text grouped by line (see `pdf_cells`) and the pieces
+        with their places, or [] when the file isn't a readable PDF."""
         if self.suffix != ".pdf":
             return []
         import pypdf  # heavy: only a PDF report needs it, not the API's start
@@ -289,7 +319,11 @@ class ReportFile:
             if reader.is_encrypted and not reader.decrypt(""):
                 self.pdf_problem = "the PDF is password-protected: save a copy without the password"
                 return []
-            pages = [page_text(page) for page in reader.pages]
+            pages = []
+            for page in reader.pages:
+                places: list[tuple[float, float, str]] = []
+                text, rows = page_text(page, places)
+                pages.append((text, rows, [PdfPiece(*place) for place in places]))
         except Exception:  # any failure inside pypdf means an unreadable file
             self.pdf_problem = "the PDF can't be read (damaged or incomplete?)"
             return []
@@ -299,10 +333,10 @@ class ReportFile:
     def _pdf_counts(self) -> dict[str, list[int]]:
         """Per page, how many entries `pdf_cells` and `pdf_lines` take from it."""
         return {
-            "cells": [len(rows) for _, rows in self._pdf_pages],
+            "cells": [len(rows) for _, rows, _ in self._pdf_pages],
             "lines": [
                 sum(1 for line in text.splitlines() if pdf_text(line))
-                for text, _ in self._pdf_pages
+                for text, _, _ in self._pdf_pages
             ],
         }
 
@@ -323,7 +357,10 @@ class ReportFile:
         PDF. pypdf keeps Hebrew in logical order but runs a table row's numbers together
         ("1,234.565.00"), so parsers split them by their fixed decimals."""
         return [
-            t for text, _ in self._pdf_pages for line in text.splitlines() if (t := pdf_text(line))
+            t
+            for text, _, _ in self._pdf_pages
+            for line in text.splitlines()
+            if (t := pdf_text(line))
         ]
 
     @cached_property
@@ -331,7 +368,19 @@ class ReportFile:
         """A PDF's lines as the pieces of text it stores them in (in the order it stores them,
         pages in order), normalized: a table's cells stay apart where `pdf_lines` runs them
         together, for numbers without a fixed shape (whole shekels)."""
-        return [cells for _, rows in self._pdf_pages for cells in rows]
+        return [cells for _, rows, _ in self._pdf_pages for cells in rows]
+
+    @cached_property
+    def pdf_pieces(self) -> list[list[PdfPiece]]:
+        """Each page's pieces of text with their places on it, in the order the PDF stores them:
+        for a table whose columns can't be told from that order."""
+        return [pieces for _, _, pieces in self._pdf_pages]
+
+    def pdf_piece_location(self, page: int, index: int) -> PdfLocation | None:
+        """The place of an index into `pdf_pieces[page]`, as the line of `pdf_cells` it is on."""
+        heights = list(dict.fromkeys(p.y for p in self.pdf_pieces[page]))
+        at = heights.index(self.pdf_pieces[page][index].y)
+        return self.pdf_location("cells", sum(self.pdf_page_counts("cells")[:page]) + at)
 
     @cached_property
     def csv_members(self) -> list[tuple[str, str]]:

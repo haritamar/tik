@@ -368,6 +368,38 @@ class PropertyValue(Base):
     )
 
 
+class LoanYear(Base):
+    """A loan on a year's mortgage statement: what the year's payments were made of, and what is
+    owed at its end (`tik.analytics.loans`). The payments are transactions of the property."""
+
+    __tablename__ = "loan_years"
+    __table_args__ = (UniqueConstraint("account_id", "number", "year"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("properties.account_id", ondelete="CASCADE"))
+    import_id: Mapped[int] = mapped_column(ForeignKey("imports.id"))
+    number: Mapped[str] = mapped_column(String(64))
+    year: Mapped[int] = mapped_column(Integer)
+
+    principal: Mapped[Decimal] = mapped_column(Money)
+    principal_indexation: Mapped[Decimal] = mapped_column(Money)
+    interest: Mapped[Decimal] = mapped_column(Money)
+    interest_indexation: Mapped[Decimal] = mapped_column(Money)
+    other_payments: Mapped[Decimal] = mapped_column(Money)
+    early_repayment_fees: Mapped[Decimal] = mapped_column(Money)
+    late_interest: Mapped[Decimal] = mapped_column(Money)
+
+    owed_principal: Mapped[Decimal] = mapped_column(Money)
+    owed_indexation: Mapped[Decimal] = mapped_column(Money)
+    owed_arrears: Mapped[Decimal] = mapped_column(Money)
+    owed_late_interest: Mapped[Decimal] = mapped_column(Money)
+
+    @property
+    def owed(self) -> Decimal:
+        return (self.owed_principal + self.owed_indexation + self.owed_arrears
+                + self.owed_late_interest)  # fmt: skip
+
+
 class Security(Base):
     __tablename__ = "securities"
 
