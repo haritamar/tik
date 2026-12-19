@@ -6376,7 +6376,7 @@ export interface components {
       properties: components["schemas"]["PropertyEstimateOut"][];
       /**
        * Problems
-       * @description what isn't in the figures, and why: accounts left out (`left_out`), accounts that only start after `end`, and moves of a counted account that can't be valued
+       * @description what isn't in the figures, and why: accounts left out (`left_out`), accounts that only start after `end`, and moves of a counted account that can't be valued; and why there is no real return where the consumer price index doesn't cover the period (codes `no_cpi`, `cpi_starts_later`, `cpi_ends_earlier`: nothing is left out of the values)
        */
       problems: components["schemas"]["NoteOut"][];
       /**

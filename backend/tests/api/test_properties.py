@@ -18,6 +18,7 @@ from tik.db.enums import FxSource
 from tik.db.models import FxRate, HouseIndexPoint, PropertyValue
 from tik.marketdata.house_index import NATIONAL
 
+from ..analytics.helpers import flat_cpi
 from ..test_properties import add_property
 from .test_routes import database, error
 
@@ -268,6 +269,9 @@ def test_one_property_without_a_rate_leaves_the_others_in_the_tag_table(client: 
 def test_costs_leave_out_a_property_without_any_rate(
     client: TestClient, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    with database(client).sessions() as session:
+        flat_cpi(session)
+        session.commit()
     add(client)
     abroad = add(client, name="Abroad", country="US")["account_id"]  # no dollar rate is stored
     # The pages say this one only lacks a rate by the note's code and account.

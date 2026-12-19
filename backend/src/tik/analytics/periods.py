@@ -36,6 +36,7 @@ from tik.analytics.market import Market, MarketError
 from tik.analytics.returns import DAYS_PER_YEAR, Return, deflate, xirr
 from tik.db.enums import SecurityKind
 from tik.db.models import Security
+from tik.notes import Note
 
 # Rounding residue: cents of foreign cash left by FX conversions (health tolerates them down to
 # `ROUNDING`, a cent) can leave an account's value a hair below or above zero. A step whose two
@@ -56,6 +57,7 @@ class PeriodReturn:
     inflation: float | None  # over the same days, for context
     # The day from which it is exact, when days before it are estimated from statements.
     exact_from: date | None = None
+    no_real: Note | None = None  # why there are no real returns in shekels
 
 
 def twr(
@@ -95,7 +97,7 @@ def twr(
 
     def value(day: date) -> Decimal:
         found = scope_value(loaded, market, day, currency, joined, security_id, end, transit)
-        return found * market.inflation(day, end) if real else found
+        return found * market.inflation(day, end) if real and found else found
 
     def run(dust: bool) -> Return | None:
         """None: no step measured anything (nothing invested, or all of it dust)."""
@@ -137,7 +139,8 @@ def twr(
                 if not step(day - DAY, previous, ZERO, before, ZERO):
                     return Return(None, False, (end - first).days)
                 previous = before
-            scale = market.inflation(day, end) if real else Decimal(1)
+            moved = money_in.get(day) or money_out.get(day)
+            scale = market.inflation(day, end) if real and moved else Decimal(1)
             now = value(day)
             if not step(day, previous, money_in.get(day, ZERO) * scale, now,
                         money_out.get(day, ZERO) * scale):  # fmt: skip
@@ -182,13 +185,14 @@ def period_return(
     first = min((f.day for f in flows if f.amount and f.kind != "closing"), default=opening)
     real_mwr = real_twr = None
     inflation = None
+    no_real: Note | None = None
     try:
         inflation = float(market.inflation(first, end)) - 1
         if currency == "ILS":  # the Israeli CPI deflates shekels
             real_mwr = xirr(deflate(flows, market, end), year)
             real_twr = twr(loaded, market, flows, currency, security_id, True, year)
-    except MarketError:
-        pass  # CPI doesn't reach the period yet
+    except MarketError as e:  # CPI doesn't cover the period
+        no_real = e.note if currency == "ILS" else None
     return PeriodReturn(
         start=first,
         end=end,
@@ -199,6 +203,7 @@ def period_return(
         real_twr=real_twr,
         inflation=inflation,
         exact_from=exact_from(loaded, first, end, security_id),
+        no_real=no_real,
     )
 
 

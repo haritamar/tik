@@ -3143,6 +3143,19 @@ describe("the Data page", () => {
         level: level as "info" | "warning" | "failure",
       });
 
+    it.each([
+      [{ count: 180 }, "No new prices · earlier CPI months added"],
+      [{ count: 181, up_to: "2026-09" }, "No new prices · CPI updated to 2026-09"],
+    ])("says which months of the index were added: %o", async (params, summary) => {
+      state.writes["GET /api/marketdata/jobs"] = () => [
+        200,
+        [job({ results: [result("cpi_new", params)] })],
+      ];
+      renderPage();
+      const region = await screen.findByRole("region", { name: s.refresh.title });
+      expect(await within(region).findByText(summary)).toBeInTheDocument();
+    });
+
     it("says when prices were last refreshed, with a translated summary and details", async () => {
       state.writes["GET /api/marketdata/jobs"] = () => [
         200,

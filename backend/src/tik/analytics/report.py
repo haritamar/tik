@@ -73,7 +73,7 @@ class Line:
     since: date
     value: Decimal
     nominal: Return
-    real: Return | None  # None when CPI doesn't cover the period, or not in shekels
+    real: Return | None  # None when CPI doesn't cover the period (`no_real`), or not in shekels
     warnings: list[str] = field(default_factory=list)  # health warnings: assumed values
     notes: list[str] = field(default_factory=list)  # e.g. that it includes manual history
     account_id: int | None = None  # None for a total
@@ -84,6 +84,7 @@ class Line:
     # The day from which it is exact, when days before it are estimated from statements.
     exact_from: date | None = None
     home: PropertyEstimate | None = None  # a property: what its value rests on
+    no_real: Note | None = None  # why there is no real return in shekels
 
 
 @dataclass
@@ -97,6 +98,8 @@ class PortfolioReport:
     problems: list[Note] = field(default_factory=list)
     # Those of the problems that are a move of a counted account, without a value.
     uncounted: list[Note] = field(default_factory=list)
+    # Why lines have no real return, each reason once: their values and other returns stand.
+    no_real: list[Note] = field(default_factory=list)
     # The accounts that can't be counted in the total (not those that start after the end).
     left_out: list[int] = field(default_factory=list)
     # The accounts in the total, as far as each is known (analytics/known.py).
@@ -129,13 +132,14 @@ def _line(
         default=None,
     ) or min(d.start for d in scope)
     real: Return | None = None
+    no_real: Note | None = None
     if currency == "ILS" and flows:  # the Israeli CPI deflates shekels, not dollars
         try:
             real = real_xirr(flows, market, end)
-        except MarketError:
-            real = None
+        except MarketError as e:
+            no_real = e.note
     exact = exact_from(scope, date.min, end)
-    return Line(name, first, value, xirr(flows), real, exact_from=exact)
+    return Line(name, first, value, xirr(flows), real, exact_from=exact, no_real=no_real)
 
 
 def manual_history_note(session: Session, account: Account, end: date) -> str | None:
@@ -378,6 +382,9 @@ def portfolio_report(
         name = f"{_group_name(group)} total" if group else "Total"
         report.total = total(name, complete, None)
         report.total.group = group
+    for line in [*report.lines, *report.group_totals, *([report.total] if report.total else [])]:
+        if line.no_real is not None and line.no_real not in report.no_real:
+            report.no_real.append(line.no_real)
     report.approximate = set(market.approximate)
     report.rests_on = values_rest_on(complete, market, end, currency)
     report.last_known = last_known_values(market, report)
@@ -498,6 +505,7 @@ def format_report(report: PortfolioReport) -> list[str]:
     for problem in report.problems:
         counted = problem in report.uncounted  # the account is in the total, one of its moves isn't
         out.append(f"{'a move that is not counted:' if counted else 'skipped'} {problem}")
+    out.extend(f"no real return: {why}" for why in report.no_real)
     out.extend(_last_known_line(v) for v in report.last_known)
     other = {
         a

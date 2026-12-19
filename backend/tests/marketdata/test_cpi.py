@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -21,7 +21,7 @@ from tik.marketdata.cpi import (
     shift,
 )
 
-# The public CBS series for general CPI (code 120010), 2000-01 to 2026-09, as the API returned it.
+# The public CBS series for general CPI (code 120010), 1985-01 to 2026-09, as the API returned it.
 RECORDED = Path(__file__).parent / "cbs_cpi_120010.json"
 # What CBS sends for a range with nothing published yet.
 EMPTY = (Path(__file__).parent / "cbs_cpi_empty.json").read_text()
@@ -30,12 +30,12 @@ EMPTY = (Path(__file__).parent / "cbs_cpi_empty.json").read_text()
 @pytest.fixture(scope="module")
 def series() -> CpiSeries:
     points, last_page = parse_page(RECORDED.read_text())
-    assert last_page == 1 and len(points) == 321
+    assert last_page == 1 and len(points) == 501
     return CpiSeries(points)
 
 
 # The official calculator (api.cbs.gov.il/index/data/calculator/120010), 100 shekels from the
-# first date to the second, across zero to eleven base changes.
+# first date to the second, across zero to sixteen base changes.
 CALCULATOR = [
     (date(2018, 1, 1), date(2019, 1, 1), "101.20"),
     (date(2019, 1, 3), date(2025, 1, 3), "114.89"),
@@ -48,6 +48,27 @@ CALCULATOR = [
     # Across the 2002 base, whose year average (106.85) is a tie at one decimal.
     (date(2002, 5, 16), date(2005, 8, 15), "102.25"),
     (date(2001, 1, 20), date(2026, 10, 20), "158.87"),
+    # From each base before 2000 (recorded 19/12/2026): 1980, whose 1985 months come divided by
+    # 100, then 1985, 1987, 1993 and 1998.
+    (date(1986, 1, 1), date(1986, 12, 31), "119.41"),
+    (date(1986, 1, 10), date(1986, 6, 20), "108.26"),
+    (date(1986, 1, 15), date(1999, 11, 1), "535.63"),
+    (date(1986, 1, 20), date(2026, 10, 20), "844.08"),
+    (date(1986, 2, 10), date(1988, 3, 20), "142.33"),
+    (date(1986, 3, 20), date(2003, 3, 20), "575.50"),
+    (date(1986, 7, 1), date(1994, 5, 20), "321.78"),
+    (date(1987, 6, 15), date(1990, 6, 15), "161.10"),
+    (date(1988, 1, 10), date(1988, 2, 20), "102.89"),
+    (date(1989, 9, 9), date(2012, 9, 20), "382.17"),
+    (date(1990, 3, 20), date(2026, 10, 20), "425.62"),
+    (date(1990, 6, 1), date(1999, 6, 1), "251.78"),
+    (date(1991, 11, 30), date(1994, 2, 16), "123.10"),
+    (date(1993, 12, 20), date(1999, 3, 1), "159.47"),
+    (date(1995, 5, 5), date(2005, 5, 5), "149.71"),
+    (date(1996, 8, 16), date(2001, 8, 16), "123.17"),
+    (date(1998, 12, 31), date(1999, 12, 31), "101.40"),
+    (date(1999, 1, 1), date(2020, 1, 1), "135.18"),
+    (date(1999, 7, 7), date(2026, 10, 1), "162.83"),
 ]
 
 
@@ -72,6 +93,20 @@ def test_links_round_the_base_year_average(series: CpiSeries) -> None:
     assert series.links["2002"] == D("1.068")  # 106.85, half to even
     assert series.value("2026-09") == series.points["2026-09"].value  # latest base: as published
     assert series.latest() == "2026-09"
+
+
+def test_the_days_the_index_covers(series: CpiSeries) -> None:
+    for convention, days in (
+        (Convention.KNOWN, (date(1985, 2, 16), date(2026, 11, 15))),
+        (Convention.PERIOD, (date(1985, 1, 1), date(2026, 9, 30))),
+    ):
+        assert series.covered(convention) == days
+        series.ratio(*days, convention)  # both ends have an index, and no day past them does
+        with pytest.raises(CpiError, match="no CPI stored for 1984-12"):
+            series.ratio(days[0] - timedelta(days=1), days[1], convention)
+        with pytest.raises(CpiError, match="no CPI stored for 2026-10"):
+            series.ratio(days[0], days[1] + timedelta(days=1), convention)
+    assert CpiSeries([]).covered() is None
 
 
 def test_period_convention(series: CpiSeries) -> None:
@@ -131,7 +166,7 @@ def test_urls_and_shift() -> None:
 def test_live_calculator_agrees(series: CpiSeries) -> None:  # pragma: no cover - network
     from tik.marketdata.refresh import http_get
 
-    for start, end, _ in CALCULATOR[:3]:
+    for start, end, _ in (*CALCULATOR[:3], *CALCULATOR[10:14]):
         url = (
             "https://api.cbs.gov.il/index/data/calculator/120010?value=100"
             f"&date={start:%m-%d-%Y}&toDate={end:%m-%d-%Y}&format=json&download=false"

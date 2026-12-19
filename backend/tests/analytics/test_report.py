@@ -48,7 +48,7 @@ def test_report_lines_total_and_problems(
     line, other = report.lines
     assert (line.name, line.since, line.value) == ("o.xls", date(2025, 1, 1), D(4620))
     assert line.nominal.rate is not None and not line.nominal.annualized
-    assert line.real is not None and line.real.rate is not None
+    assert line.real is not None and line.real.rate is not None and report.no_real == []
     assert report.total is not None and report.total.name.startswith(
         "Total, a report that doesn't fit left out"
     )
@@ -86,6 +86,10 @@ def test_report_without_cpi_and_the_command(
     )
     assert report.total is not None and report.total.name == "Total"
     assert report.total.real is None and "real n/a" in format_report(report)[1]
+    assert [n.code for n in report.no_real] == ["no_cpi"]  # once, for the account and the total
+    assert "no real return: the consumer price index for the period is not stored" in format_report(
+        report
+    )
     session.commit()
     assert main(["report", "--portfolio", "Portfolio", "--end", "30/06/2025"]) == 0
     assert "o.xls: since 01/01/2025, value 4,620.00" in capsys.readouterr().out
@@ -105,7 +109,7 @@ def test_report_without_cpi_and_the_command(
         session, Market(session, portfolio.id), portfolio, JUNE_30, "USD", View.NET
     )
     assert usd.total is not None and usd.total.real is None and usd.total.value == D(1155)
-    assert "real n/a (shekels only)" in format_report(usd)[1]
+    assert "real n/a (shekels only)" in format_report(usd)[1] and usd.no_real == []
 
 
 def test_report_labels_assumptions_and_late_starts(

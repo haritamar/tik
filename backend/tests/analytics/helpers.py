@@ -23,6 +23,7 @@ from tik.db.enums import (
 from tik.db.models import Account, Cpi, Import, Portfolio, Price, Security, Transaction
 from tik.importers.base import ReportFile
 from tik.ingest.staging import ImportService
+from tik.marketdata.cpi import FIRST_PERIOD, shift
 
 JUNE_30 = date(2025, 6, 30)
 YEAR = (date(2025, 1, 1), date(2025, 12, 31))
@@ -51,6 +52,16 @@ def add_cpi(session: Session) -> None:
                           ("2025-02", "101.0"), ("2025-03", "101.1"), ("2025-04", "101.6"),
                           ("2025-05", "102.0")]:  # fmt: skip
         session.add(Cpi(period=period, value=D(value), base_period="2024"))
+    session.flush()
+
+
+def flat_cpi(session: Session) -> None:
+    """An index for every day, with no inflation: for tests that aren't about real returns, so
+    that what they find in `problems` isn't the lack of one."""
+    period = FIRST_PERIOD
+    while period <= f"{date.today():%Y-%m}":
+        session.add(Cpi(period=period, value=D(100), base_period="2024"))
+        period = shift(period, 1)
     session.flush()
 
 

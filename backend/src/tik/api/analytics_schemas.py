@@ -254,7 +254,9 @@ class SummaryOut(BaseModel):
     )
     problems: Notes = Field(
         description="what isn't in the figures, and why: accounts left out (`left_out`), accounts "
-        "that only start after `end`, and moves of a counted account that can't be valued"
+        "that only start after `end`, and moves of a counted account that can't be valued; and why "
+        "there is no real return where the consumer price index doesn't cover the period (codes "
+        "`no_cpi`, `cpi_starts_later`, `cpi_ends_earlier`: nothing is left out of the values)"
     )
     left_out: list[int] = Field(
         description="the accounts that can't be counted in the total (an account that only "

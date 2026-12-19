@@ -34,6 +34,7 @@ from tik.db.enums import (
     TransactionType,
 )
 from tik.db.models import Cpi, FxRate, Security, Transaction
+from tik.marketdata.cpi import shift
 from tik.reconcile.transfers import confirm_pair
 
 from .helpers import END, PRICES, Book
@@ -273,6 +274,26 @@ def test_real_returns(book: Book) -> None:
     )
     assert usd is not None and usd.real_twr is None and usd.real_mwr is None  # shekels only
     assert usd.twr.rate == pytest.approx(-0.064)  # one rate throughout
+
+
+def test_an_empty_opening_before_the_index_starts_needs_no_index(session: Session) -> None:
+    """The account opens empty on 01/01/2024; its first money comes once the index has begun."""
+    b = Book(session)
+    x = b.security("1100009", {date(2024, 6, 10): D(100), END: D(120)})
+    b.add(b.account, x, date(2024, 6, 10), TransactionType.BUY, "10", "-1000")
+    month = "2024-04"
+    while month <= "2025-05":
+        value = D(110) if month == "2025-05" else D(100)
+        session.add(Cpi(period=month, value=value, base_period="2024"))
+        month = shift(month, 1)
+    session.flush()
+    loaded = b.loaded()
+    assert loaded[0].start == date(2024, 1, 1)
+    found = period_return(loaded, Market(session, b.portfolio.id), date.min, END)
+    assert found is not None and found.start == date(2024, 6, 10) and found.no_real is None
+    assert found.inflation == pytest.approx(0.1)
+    for real in (found.real_mwr, found.real_twr):  # 1,200 for 1,100 in the end's shekels
+        assert real is not None and real.cumulative == pytest.approx(1200 / 1100 - 1)
 
 
 def test_by_security_matches_the_account(session: Session) -> None:
