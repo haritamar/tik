@@ -12,6 +12,7 @@ import json
 import re
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -34,9 +35,9 @@ from tik.config import (
     get_settings,
     is_server,
 )
-from tik.db.enums import Role
+from tik.db.enums import JobKind, JobStatus, Role
 from tik.db.migrate import SchemaBehindError, migrate
-from tik.db.models import Membership, Portfolio, User
+from tik.db.models import Job, Membership, Portfolio, User
 from tik.db.session import Database
 
 from .test_routes import error
@@ -447,6 +448,61 @@ def test_a_session_expires(
     error(client.get("/api/auth/me"), 401, "signed_out")
 
 
+def test_a_session_ends_30_days_after_its_sign_in_however_often_it_is_signed_again(
+    client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sign_in(client, fake)
+    start, day = time.time(), 24 * 3600
+    now = [start]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    for days in (10, 20, 29):  # a sign-in started, and one failed, each write the cookie again
+        now[0] = start + days * day
+        failed_with(finish(client, begin(client, fake), state="forged"), "sign_in_failed")
+        assert client.get("/api/me").status_code == 200
+    now[0] = start + 30 * day + 60
+    error(client.get("/api/me"), 401, "signed_out")
+    query = begin(client, fake)
+    error(client.get("/api/me"), 401, "signed_out")
+    fake.claims = {"iat": int(start), "exp": int(start) + 600}  # PyJWT reads the real clock
+    assert finish(client, query).headers["location"] == "/"  # a new sign-in works, for 30 days
+    now[0] += 29 * day
+    assert client.get("/api/me").status_code == 200
+
+
+def test_a_cookie_without_a_sign_in_time_counts_from_its_signature(
+    client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One given before the time was kept: still valid, and not renewed either."""
+    sign_in(client, fake)
+    uid = users(client)[0].id
+    put_cookie(client, cookie_of({"u": uid, "v": 0}))
+    start, day = time.time(), 24 * 3600
+    now = [start + 29 * day]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    begin(client, fake)
+    assert client.get("/api/me").status_code == 200
+    now[0] = start + 31 * day
+    error(client.get("/api/me"), 401, "signed_out")
+    for bad in (None, "0", True):
+        put_cookie(client, cookie_of({"u": uid, "v": 0, "i": bad}))
+        error(client.get("/api/me"), 401, "signed_out")
+
+
+def test_a_sign_in_begun_just_before_the_session_ends_still_finishes(
+    client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sign_in(client, fake)
+    start = time.time()
+    now = [start + session.MAX_AGE - 60]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    query = begin(client, fake)
+    now[0] += 120
+    error(client.get("/api/me"), 401, "signed_out")
+    fake.claims = {"iat": int(start), "exp": int(start) + 600}  # PyJWT reads the real clock
+    assert finish(client, query).headers["location"] == "/"
+    assert client.get("/api/me").status_code == 200
+
+
 @pytest.mark.postgres
 def test_removing_an_email_revokes_access_on_the_next_request(
     client: TestClient, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
@@ -712,6 +768,28 @@ def test_refresh_and_rebuild_are_for_admins(
     as_admin(client, fake, "boss@example.com")
     assert client.post("/api/marketdata/refresh").status_code == 202
     assert client.post("/api/admin/rebuild").status_code in (202, 409)
+
+
+@pytest.mark.postgres
+def test_a_rebuild_is_seen_by_admins_only(client: TestClient, fake: FakeProvider) -> None:
+    """Also in the portfolio it was started from: its counts cover every portfolio."""
+    as_admin(client, fake, "boss@example.com")
+    with db(client).sessions() as s:
+        pid = s.scalars(select(Portfolio.id)).one()
+        job = Job(
+            kind=JobKind.REBUILD, status=JobStatus.SUCCEEDED, created_at=datetime.now(UTC),
+            result_json={"portfolio_id": pid},
+        )  # fmt: skip
+        s.add(job)
+        s.commit()
+        job_id = job.id
+    url, listed = f"/api/marketdata/jobs/{job_id}", "/api/marketdata/jobs"
+    assert client.get(url).status_code == 200
+    assert [j["id"] for j in client.get(listed).json()] == [job_id]
+    client.post("/api/auth/logout")
+    as_admin(client, fake, EMAIL)  # manages the same portfolio, not an admin
+    error(client.get(url), 404, "job_not_found")
+    assert client.get(listed).json() == []
 
 
 def test_shared_public_data_is_committed_by_admins_only(

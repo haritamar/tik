@@ -1180,11 +1180,11 @@ def cmd_job_scheduled_imports(_args: argparse.Namespace) -> int:
 
 def cmd_job_scheduled_fetches(_args: argparse.Namespace) -> int:
     """The weekly fetches (Cloud Scheduler, hosted): for every user with saved keys and every
-    portfolio they manage with an account fetched from the source, one fetch job as the app
-    would start it, run here one after another. A report that only adds rows is saved; any
-    other waits on Data for the user to confirm. A fetch that is busy, or any while a rebuild
-    runs, is skipped. Exits non-zero only when tik itself failed (not for keys or a broker's
-    outage: those are on the job rows)."""
+    portfolio they manage with an account fetched from the source (people who may no longer sign
+    in are left out), one fetch job as the app would start it, run here one after another. A
+    report that only adds rows is saved; any other waits on Data for the user to confirm. A fetch
+    that is busy, or any while a rebuild runs, is skipped. Exits non-zero only when tik itself
+    failed (not for keys or a broker's outage: those are on the job rows)."""
     from tik.api import import_queue
     from tik.api.errors import ApiError
     from tik.api.routes.fetches import claim_fetch, run_fetch, scheduled_targets
@@ -1193,14 +1193,18 @@ def cmd_job_scheduled_fetches(_args: argparse.Namespace) -> int:
     if not jobs_elsewhere():
         print("scheduled fetches run only hosted; locally use `tik fetch`")
         return 1
+    settings = get_settings()
+    if not settings.auth.sign_in:  # else everyone would be left out, and the run look fine
+        print("scheduled fetches need the app's sign-in settings (TIK_AUTH and its email lists)")
+        return 1
     db = _writable_database("fetch")
     if db is None:
         return 1
-    settings = get_settings()
     failed = 0
     try:
         with db.sessions() as session:
-            targets = [(u.id, pid, source) for u, pid, source in scheduled_targets(session)]
+            found = scheduled_targets(session, settings.auth)
+            targets = [(u.id, pid, source) for u, pid, source in found]
         for user_id, portfolio_id, source in targets:
             with db.sessions() as session:
                 user = session.get_one(User, user_id)

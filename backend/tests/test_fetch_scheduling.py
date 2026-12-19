@@ -14,7 +14,7 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
 
-from tik import storage, user_keys
+from tik import people, storage, user_keys
 from tik.api import import_queue
 from tik.api.errors import ApiError
 from tik.api.routes import fetches, marketdata
@@ -37,6 +37,8 @@ def encryption_key(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def hosted(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TIK_TASK_JOB", "tik-task")
+    monkeypatch.setenv("TIK_AUTH", "google")
+    monkeypatch.setenv("TIK_ALLOWED_EMAILS", "a@x,b@x,nokeys@x")
 
 
 @pytest.fixture
@@ -208,6 +210,37 @@ def test_scheduled_fetches_pick_the_managed_fetchable_portfolios(
     assert "3 scheduled" in capsys.readouterr().out
 
 
+def test_scheduled_fetches_leave_out_who_may_no_longer_sign_in(
+    db: Database,
+    hosted: None,
+    fetchable_in: set[tuple[int, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Their keys stay: allowed again, they are fetched for again. The app's own list counts as
+    much as the settings."""
+    with db.sessions() as s:
+        p1, p2 = portfolios(s, 2)
+        make_user(s, "a@x", {p1: Role.MANAGE}, ("kraken",))
+        gone = make_user(s, "gone@x", {p1: Role.MANAGE, p2: Role.MANAGE}, ("kraken",)).id
+        s.commit()
+    fetchable_in |= {(p1, "kraken"), (p2, "kraken")}
+    auth = get_settings().auth
+
+    def who() -> set[str]:
+        with db.sessions() as s:
+            return {u.email for u, _, _ in fetches.scheduled_targets(s, auth)}
+
+    assert who() == {"a@x"}
+    ran = run_recorder(monkeypatch)
+    assert main(["job", "scheduled-fetches"]) == 0
+    assert len(ran) == 1
+    with db.sessions() as s:
+        assert user_keys.load(s, get_settings(), gone, "kraken") == KEYS["kraken"]
+        assert people.allow(s, auth, "gone@x")
+        s.commit()
+    assert who() == {"a@x", "gone@x"}
+
+
 def test_scheduled_fetches_skip_busy_and_rebuild(
     db: Database,
     hosted: None,
@@ -294,6 +327,15 @@ def test_scheduled_fetches_wait_for_the_previews_a_save_left_due(
 def test_scheduled_fetches_refuse_locally(db: Database, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["job", "scheduled-fetches"]) == 1
     assert "only hosted" in capsys.readouterr().out
+
+
+def test_scheduled_fetches_need_the_sign_in_settings(
+    db: Database, hosted: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Without them nobody counts as allowed: said as a failure, not as nothing to fetch."""
+    monkeypatch.delenv("TIK_AUTH")
+    assert main(["job", "scheduled-fetches"]) == 1
+    assert "TIK_AUTH" in capsys.readouterr().out
 
 
 def test_scheduled_fetches_stop_when_the_database_cannot_be_written(

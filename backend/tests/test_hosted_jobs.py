@@ -319,7 +319,7 @@ def test_only_the_cloud_run_runner_knows_its_api() -> None:
 @pytest.fixture
 def server(monkeypatch: pytest.MonkeyPatch) -> None:
     """A server that runs long tasks in the app's process. (The app itself starts there only with
-    sign-in set up; the `tik job ...` commands and the rules on jobs don't look at that.)"""
+    sign-in set up; of the `tik job ...` commands only `scheduled-fetches` looks at that.)"""
     monkeypatch.setenv("TIK_MODE", "server")
     monkeypatch.setenv("TIK_TASK_RUNNER", "in_process")
 
@@ -378,10 +378,15 @@ def test_an_in_process_server_warns_unless_the_runner_is_said(
 
 
 def test_an_in_process_server_serves_from_one_process_and_runs_scheduled_fetches(
-    db: Database, server: None, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    db: Database,
+    server: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert main(["serve", "--dist", str(tmp_path), "--no-open", "--workers", "2"]) == 1
     assert "more than one worker" in capsys.readouterr().out
+    monkeypatch.setenv("TIK_AUTH", "google")
     assert main(["job", "scheduled-fetches"]) == 0  # nobody has keys: nothing to fetch
 
 

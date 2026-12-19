@@ -13,7 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik import user_keys
+from tik import people, user_keys
 from tik.access import lock_portfolio, still_manages
 from tik.api.deps import (
     PortfolioDep,
@@ -34,7 +34,7 @@ from tik.api.routes.marketdata import _running, claim_job, job_out
 from tik.api.routes.securities import portfolio_security_ids
 from tik.api.schemas import FetchSourceOut, JobOut
 from tik.api.warming import warm
-from tik.config import Settings
+from tik.config import AuthConfig, Settings
 from tik.db.enums import ErrorKind, ImportStatus, Institution, JobKind, JobStatus, Role
 from tik.db.models import Account, Import, Job, Membership, Portfolio, User
 from tik.db.session import Database
@@ -266,13 +266,16 @@ def claim_fetch(session: Session, source: str, user: User, portfolio_id: int) ->
     return current, created
 
 
-def scheduled_targets(session: Session) -> list[tuple[User, int, str]]:
+def scheduled_targets(session: Session, auth: AuthConfig) -> list[tuple[User, int, str]]:
     """Hosted weekly fetches: every (user, portfolio, source) where the user has saved keys for
     the source, manages the portfolio, and an account there already has a fetched report
     committed (where "Fetch now" is offered). A first connection is the
-    user's own step, never scheduled."""
+    user's own step, never scheduled. Nobody who may no longer sign in is among them; their saved
+    keys stay, for when they may again."""
     targets: list[tuple[User, int, str]] = []
     for user in session.scalars(select(User).where(User.is_local.is_(False)).order_by(User.id)):
+        if not people.is_allowed(session, auth, user.email):
+            continue
         sources = [s for s in SOURCES if s in user_keys.stored(session, user.id)]
         if not sources:
             continue
