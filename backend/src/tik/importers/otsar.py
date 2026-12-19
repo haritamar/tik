@@ -38,7 +38,7 @@ from tik.importers.base import (
 )
 from tik.importers.workbook import Row, Sheet
 from tik.notes import Note
-from tik.text import normalize_text
+from tik.text import decode_entities, normalize_text
 
 TX_SHEET = "Activities"
 TX_TITLE = 'תנועות בני"ע-אקסל מורחב'
@@ -669,13 +669,14 @@ class OtsarStatement:
                             )
                         relabelled, currency, unit = True, "USD", _unit("USD")
                         price, per_100 = _foreign_price(index, quantity, price, value_ccy, currency)
+                        shown = decode_entities(name) if name else key
                         result.warnings.append(
                             Note(
                                 "currency_label_corrected",
-                                f"{name or key}: the report lists it in shekels, but its amounts "
+                                f"{shown}: the report lists it in shekels, but its amounts "
                                 "are in dollars, so tik read it as dollars",
                                 security_key=key,
-                                security_name=name or key,
+                                security_name=shown,
                             )
                         )
                 elif price is not None:

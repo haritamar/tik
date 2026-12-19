@@ -19,12 +19,14 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     false,
     select,
     text,
     true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm.attributes import set_committed_value
 
 from tik.db.base import Base, str_enum
 from tik.db.enums import (
@@ -64,7 +66,7 @@ from tik.db.enums import (
     TransferOutcome,
 )
 from tik.db.types import Money, UTCDateTime
-from tik.text import track_label
+from tik.text import decode_entities, track_label
 
 ZERO = Decimal(0)
 
@@ -401,6 +403,18 @@ class Security(Base):
     # The user said it has no Yahoo ticker (old#565): Data's ticker question for it is settled.
     # Shared like the ticker; undone from its drawer, and cleared when a ticker is set.
     no_ticker: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+def _decode_name(security: Security, *_: object) -> None:
+    """A name stored before importers decoded HTML entities reads without them (#282). The row
+    isn't changed: no import or rebuild updates a security's name."""
+    name = vars(security).get("name")  # absent when this load didn't bring it
+    if name is not None and (decoded := decode_entities(name)) != name:
+        set_committed_value(security, "name", decoded)
+
+
+event.listen(Security, "load", _decode_name)
+event.listen(Security, "refresh", _decode_name)
 
 
 class FundMetadata(Base):

@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal as D
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from tik.cli import main
@@ -34,7 +34,9 @@ from tik.db.models import (
 )
 from tik.db.session import open_database
 from tik.importers.base import ReportFile
+from tik.ingest.rebuild import rebuild
 from tik.ingest.staging import ImportService
+from tik.marketdata.names import DisplayNames, display_names, shown_as
 from tik.reconcile.followups import arrival_question, ask_followups, unmatched_question
 from tik.reconcile.health import account_health
 from tik.reconcile.quiet import confirm_quiet, confirmed_quiet, suggest_quiet, undo_quiet
@@ -815,3 +817,37 @@ def test_what_happened_waits_only_for_a_gap_around_its_date(
     holder(session, svc.portfolio_id, out.security_id, "Covers", start=date(2025, 4, 1),  # type: ignore[arg-type]
            end=date(2025, 6, 20))  # fmt: skip
     assert unmatched_outs(session, svc.portfolio_id) == []
+
+
+def test_a_name_stored_with_an_html_entity_shows_its_character(
+    svc: ImportService, session: Session, settings: Settings
+) -> None:
+    """New imports store the character; a row stored before reads right everywhere, before and
+    after a rebuild, which updates no names (#282)."""
+    shown = "SYNTH R&D WORLD UCITS ETF LN"
+    load(svc, "h.xlsx", ms.excellence_holdings_xlsx())
+    number = Security.tase_number == ms.EXC_FOREIGN
+
+    def stored() -> str | None:
+        return session.scalar(select(Security.name).where(number))
+
+    def read() -> Security:
+        session.expire_all()
+        return session.scalars(select(Security).where(number)).one()
+
+    assert stored() == shown
+
+    old = shown.replace("&", "&amp;")
+    session.execute(update(Security).where(number).values(name=old))
+    session.commit()
+    assert stored() == old
+    security = read()  # an expired row, refreshed
+    assert security.name == shown
+    assert display_names(security) == DisplayNames(shown, shown)
+    assert shown_as([security], "r&d world") == {security.id}
+    assert not session.dirty
+    session.expunge_all()
+    assert read().name == shown  # a row loaded anew
+
+    rebuild(session, settings)
+    assert read().name == shown
