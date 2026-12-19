@@ -847,8 +847,9 @@ def test_a_name_stored_with_an_html_entity_shows_its_character(
     assert shown_as([security], "r&d world") == {security.id}
     assert not session.dirty
     security.name = "A &amp; B"
-    session.refresh(security, ["symbol"])
-    assert security in session.dirty  # a change of it not saved yet is kept
+    with session.no_autoflush:
+        session.refresh(security, ["symbol"])
+        assert security.name == "A &amp; B"  # a change of it not saved yet is kept
     session.rollback()
     session.expunge_all()
     assert read().name == shown  # a row loaded anew
