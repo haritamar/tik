@@ -819,13 +819,14 @@ def _compute_costs(
 
 def _fund_fee_fields(c: Costs, average: Decimal | None) -> dict[str, Any]:
     """The fields every costs figure shares: the fund fees, their state, the total and what
-    could not be counted. `total` is the four paid kinds plus `fund_fees`, exactly."""
+    could not be counted. `total` is the paid kinds, the mortgages' and `fund_fees`, exactly."""
     unknown = c.fund_fees_state is FundFeeState.UNKNOWN
     return {
         "trading": c.trading, "account_fees": c.account_fees, "crypto": c.crypto,
         "property_costs": c.property_costs,
         "property_costs_by_item": [PropertyCostOut(item=item, amount=c.property_items[item])
                                    for item in PropertyItem if item in c.property_items],
+        "mortgage_interest": c.mortgage_interest, "mortgage_fees": c.mortgage_fees,
         "fund_fees": None if unknown else c.fund_fees,
         "fund_fees_state": c.fund_fees_state.value, "total": c.total,
         "fund_fees_share": None if unknown else _share(c.fund_fees, average, bool(c.left_out)),
@@ -977,6 +978,7 @@ def _compute_allocation(
                            stock_estimated=bool(f and f.estimated),
                            fund_balance=bool(c and c.balance),
                            is_property=h.property_country is not None,
+                           is_mortgage=h.mortgage,
                            **_class_fields(c))
                 for h, f, c in zip(found.holdings, figures, classified, strict=True)]  # fmt: skip
     exposure = found.exposure
@@ -998,7 +1000,7 @@ def _compute_allocation(
 
     stale, rests_on = _valued_earlier(loaded, market, day, currency, settled=True)
     return AllocationOut(day=day, currency=currency, total=found.total, exposure=exposure,
-                         margin=found.margin,
+                         margin=found.margin, mortgages=found.mortgages,
                          stocks=_stocks_out(total_stocks),
                          holdings=holdings,
                          by_currency=slices(lambda h: h.currency),

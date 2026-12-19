@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.market import Market
-from tik.analytics.property_value import Home, bought_in, cash_moved, load_home
+from tik.analytics.property_value import Home, bought_in, cash_moved, load_home, loan_moves
 from tik.db.enums import CashModel, TransactionType
 from tik.db.models import Account, Portfolio, Transaction, portfolio_accounts
 from tik.notes import Note
@@ -160,9 +160,11 @@ class AccountData:
     # That rough price estimates make up much of its value on some days (`known.estimated_prices`).
     estimated_note: Note | None = None
     # A property: its value makes the account's, as cash of its currency equal to it, beside the
-    # rent a manager holds.
+    # rent a manager holds and less what is owed on it.
     # `transactions` then begins with its first value, as money put in (`bought_in`).
     home: Home | None = None
+    # For costs: a property's count from its first day, also before its mortgage is known.
+    whole: bool = False
     _moves: list[Movement] | None = field(default=None, init=False, repr=False, compare=False)
     _held: list[tuple[date, Decimal]] | None = field(
         default=None, init=False, repr=False, compare=False
@@ -181,6 +183,7 @@ class AccountData:
         home = load_home(session, account, transactions)
         if home is not None:
             later = [t for t in transactions if t.value_date >= home.start]
+            later = sorted([*later, *loan_moves(account.id, home)], key=lambda t: t.value_date)
             transactions = [*bought_in(account.id, home), *later]
         return cls(account, health, transactions, home=home)
 
@@ -193,11 +196,14 @@ class AccountData:
     @property
     def start(self) -> date:
         """T: the first day this account's positions are known (and can be valued); with an
-        estimated history before it, the first day of that."""
+        estimated history before it, the first day of that. A mortgaged property's is the first
+        day what it owes is known."""
         if self.health.opening is None or self.health.status == "fail":
             note = incomplete(self.account)
             raise AnalyticsError(note, note.code, **note.params)
         start = self.health.opening.start if self.early is None else self.early.start
+        if self.home is not None and self.home.mortgage is not None and not self.whole:
+            start = max(start, self.home.mortgage.known_from)
         return start if self.known_from is None else max(start, self.known_from)
 
     def exact_from(self, start: date, end: date, security_id: SecurityScope = None) -> date | None:
@@ -235,7 +241,7 @@ class AccountData:
         """Positions at the end of `day` (every movement through it); before T, the opening,
         or what the statements of the time say."""
         if self.home is not None:
-            worth = self.home.value(day) + self.held_by_manager(day)
+            worth = self.home.value(day) - self.home.owed(day) + self.held_by_manager(day)
             return Position({}, {self.home.currency: worth} if worth else {})
         if self.early is not None and day < self.early.exact_from - DAY:
             return self.early.position(day)

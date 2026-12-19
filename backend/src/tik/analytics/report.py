@@ -405,6 +405,25 @@ KIND_SAID = {
 }
 
 
+def mortgage_lines(p: PropertyEstimate) -> list[str]:
+    """What is owed on a property, and what of it isn't known, as the CLI says it."""
+    if p.before_mortgage:
+        return ["before mortgage: no statement of its mortgage is in, so its value and returns are "
+                "as if it had none"]  # fmt: skip
+    if p.mortgage is None:
+        return []
+    if p.owed is None:
+        return ["what was owed on its mortgage then isn't known, so it counts from "
+                f"{p.mortgage.known_from:%d/%m/%Y}"]  # fmt: skip
+    out = [f"{p.owed:,.0f} {p.currency} owed on its mortgage (its last statement is of "
+           f"{p.mortgage.as_of:%d/%m/%Y}): {p.estimate.value - p.owed:,.0f} {p.currency} of it is "
+           "the owner's"]  # fmt: skip
+    if p.mortgage.missing:
+        years = ", ".join(map(str, p.mortgage.missing))
+        out.append(f"no mortgage statement of {years}: its returns start after")
+    return out
+
+
 def property_line(e: Estimate, currency: str) -> str:
     """What a property's value rests on, as the CLI says it."""
     said = BASIS_SAID[e.basis]
@@ -471,6 +490,7 @@ def format_report(report: PortfolioReport) -> list[str]:
         out.extend(f"  note: {n}" for n in line.notes)
         if (home := line.home) is not None:
             out.append(f"  note: {property_line(home.estimate, home.currency)}")
+            out.extend(f"  note: {said}" for said in mortgage_lines(home))
             if not home.has_purchase:
                 out.append("  note: no purchase history: its return starts at its first value")
             if home.lived_in:
@@ -641,6 +661,9 @@ def _costs_line(label: str, y: YearCosts, market: Market, names: dict[int, str])
     items = ", ".join(f"{item.value.replace('_', ' ')} {y.property_items[item]:,.2f}"
                       for item in PropertyItem if item in y.property_items)  # fmt: skip
     home = f"property costs {y.property_costs:,.2f} ({items}) + " if items else ""
+    if y.mortgage_interest or y.mortgage_fees:
+        home += (f"mortgage interest {y.mortgage_interest:,.2f} + mortgage fees "
+                 f"{y.mortgage_fees:,.2f} + ")  # fmt: skip
     line = (f"{label}: total {least}{y.total:,.2f} = trading {y.trading:,.2f} + account fees "
             f"{y.account_fees:,.2f} + crypto {y.crypto:,.2f} + {home}{fees}")  # fmt: skip
     if y.share is not None:

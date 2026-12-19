@@ -501,6 +501,7 @@
       "other_cost": "Other property cost",
       "improvement": "Renovation or addition",
       "purchase_costs": "Costs of buying",
+      "mortgage_payment": "Mortgage payment",
       "withdrawal": "Paid out by the manager",
       "deposit": "Sent to the manager"
     },

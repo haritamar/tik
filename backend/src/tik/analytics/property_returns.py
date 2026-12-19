@@ -32,6 +32,8 @@ from tik.db.models import Account, Transaction
 SHEKEL = "ILS"
 # What the net rent is made of: the rent, less the running costs.
 NET_RENT = frozenset(PropertyItem) - INTO_PROPERTY - {PropertyItem.DEPOSIT, PropertyItem.WITHDRAWAL}
+# A mortgage's payments repay the loan: these figures are as if there was none.
+PUT_IN = INTO_PROPERTY - {PropertyItem.MORTGAGE_PAYMENT}
 
 
 @dataclass(frozen=True)
@@ -80,10 +82,10 @@ def _ratio(part: Decimal, whole: Decimal) -> float | None:
 
 
 def _deposits(d: AccountData, home: Home) -> list[tuple[date, Decimal]]:
-    """The money put into the property. A renovation a manager paid is a negative row."""
+    """The money put into it, not what its loan was paid. One a manager paid is a negative row."""
     found = [(home.start, first_value(home))] if home.has_purchase else []
     return found + [(t.value_date, abs(t.amount_ccy)) for t in d.transactions
-                    if t.property_item in INTO_PROPERTY]  # fmt: skip
+                    if t.property_item in PUT_IN]  # fmt: skip
 
 
 def _net_rent(d: AccountData) -> list[Transaction]:

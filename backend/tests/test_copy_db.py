@@ -50,6 +50,7 @@ from tik.db.models import (
     FxRate,
     Import,
     Job,
+    LoanYear,
     MarketdataFetch,
     Portfolio,
     Price,
@@ -62,6 +63,7 @@ from tik.db.models import (
     UserSecret,
 )
 from tik.db.session import make_engine, open_database
+from tik.db.types import Money
 from tik.demo import build
 from tik.demo.build import build_demo
 from tik.demo.delete import _rows_of, delete_portfolio, note_raw_file, rows_of_others
@@ -144,6 +146,17 @@ def source(tmp_path: Path) -> Source:
                 kind=PropertyValueKind.PURCHASE,
             )
         )
+        session.add(
+            LoanYear(
+                account_id=home.id,
+                import_id=session.scalars(select(Import.id)).first(),
+                number="1",
+                year=2025,
+                **dict.fromkeys(
+                    (c.name for c in LoanYear.__table__.columns if isinstance(c.type, Money)), PRICE
+                ),
+            )
+        )
     db.close()
     assert any(settings.raw_store.iterdir())
     return Source(data / "tik.db", settings.raw_store, settings)
@@ -202,6 +215,7 @@ def test_copies_every_table_exactly(
     with db.sessions() as session:
         assert session.scalar(select(Price.close)) == PRICE
         assert session.scalar(select(PropertyValue.amount)) == PRICE
+        assert session.scalar(select(LoanYear.owed_principal)) == PRICE
         assert session.scalar(select(FxRate.rate_to_ils)) == FX
         assert session.scalar(select(User.is_local)) is True
         imported = session.scalars(select(Transaction.amount_ccy)).all()

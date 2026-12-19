@@ -62,6 +62,7 @@ NO_DEMO_ROWS = {
     "feedback": "a user's note",
     "import_runs": "files a user approved together in the app: a build imports them one by one",
     "invitations": "nobody is invited to the demo",
+    "loan_years": "no release imports a mortgage statement yet",
     "memberships": "nobody is a member of the demo",
     "notifications": "what a member was told",
     "security_claim_sources": "the demo's reports record no claims about shared securities",
@@ -93,6 +94,7 @@ def label(value: enum.StrEnum) -> str:
 
 NO_DEMO_VALUE = {
     label(TransactionType.UNKNOWN): "an action tik doesn't know: it stops an import",
+    label(PropertyItem.MORTGAGE_PAYMENT): "no release imports a mortgage statement yet",
     label(SecurityKind.CASH): "cash is a balance: no importer makes such a security",
 }
 

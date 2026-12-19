@@ -135,6 +135,8 @@ class PropertyItem(StrEnum):
     PURCHASE_COSTS = "purchase_costs"  # purchase tax, lawyer, broker: money put in, no value
     WITHDRAWAL = "withdrawal"  # a manager's payout to the owner
     DEPOSIT = "deposit"  # money the owner sent the manager
+    # What the owner paid the bank that month, from its statement (`tik.analytics.loans`).
+    MORTGAGE_PAYMENT = "mortgage_payment"
 
 
 # Account kinds whose cash is a managed fund's balance, unless the account holds or held a

@@ -117,7 +117,7 @@ def _out(session: Session, details: Property) -> PropertyOut:
     account = session.get_one(Account, details.account_id)
     rows = session.scalars(select(Transaction).where(Transaction.account_id == account.id))
     home = load_home(session, account, rows)
-    found = None if home is None else home.estimate(local_today())
+    found = None if home is None else PropertyEstimate.of(account.id, home, local_today())
     return PropertyOut(
         account_id=account.id, name=account.display_name, country=details.country,
         currency=account.base_currency, city=details.city, street=details.street,
@@ -125,8 +125,7 @@ def _out(session: Session, details: Property) -> PropertyOut:
         has_mortgage=details.has_mortgage, index_series=details.index_series,
         purchase_costs=details.purchase_costs,
         values=[PropertyValueOut.model_validate(v) for v in values_of(session, account.id)],
-        estimate=None if home is None or found is None else PropertyEstimateOut.of(
-            PropertyEstimate(account.id, home.currency, home.lived_in, home.has_purchase, found)),
+        estimate=None if found is None else PropertyEstimateOut.of(found),
     )  # fmt: skip
 
 

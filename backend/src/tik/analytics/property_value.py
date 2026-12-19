@@ -7,7 +7,8 @@ docs/plan/10-analytics.md, "A property's value" (#27).
 3. Where there is no index, the value stays flat.
 4. A renovation (a row of the kind `improvement`) raises the value by the same amount on its day.
 
-Rent a manager holds until it is paid out is cash of the account beside this value (`cash_moved`).
+Rent a manager holds until it is paid out is cash of the account beside this value (`cash_moved`),
+and a mortgage is owed against it (`tik.analytics.loans`).
 
 All amounts are in the property's own currency.
 """
@@ -26,6 +27,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tik.analytics.loans import Mortgage, load_mortgage
 from tik.db.enums import Occupancy, PropertyItem, PropertyValueKind, TransactionType
 from tik.db.models import Account, HouseIndexPoint, Property, PropertyValue, Transaction
 from tik.marketdata.house_index import ISRAELI, NATIONAL, Points
@@ -47,8 +49,11 @@ ORDER = (
     PropertyValueKind.TAX_ASSESSMENT,
 )
 
-# Money put into the property itself: it never passes through the cash a manager holds.
-INTO_PROPERTY = {PropertyItem.IMPROVEMENT, PropertyItem.PURCHASE_COSTS}
+# Money put into the property itself, or paid to its lender: it never passes through the cash a
+# manager holds.
+INTO_PROPERTY = {
+    PropertyItem.IMPROVEMENT, PropertyItem.PURCHASE_COSTS, PropertyItem.MORTGAGE_PAYMENT,
+}  # fmt: skip
 
 # The range beside the value: a fixed band, as neither publisher gives one home's spread around
 # its index. It widens with each whole year since the last entered value.
@@ -144,6 +149,8 @@ class Home:
     has_series: bool = False  # an index was chosen, whether or not its figures are stored
     # The costs of buying it as typed with its purchase; 0 where a file's rows state them.
     purchase_costs: Decimal = ZERO
+    mortgage: Mortgage | None = None  # from the bank's statements
+    has_mortgage: bool = False  # the user says there is one
     steps: tuple[_Step, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -160,8 +167,9 @@ class Home:
 
     @property
     def days(self) -> list[date]:
-        """The days its value may change."""
-        return [s.day for s in self.steps]
+        """The days its value, or what is owed on it, may change."""
+        owed = [] if self.mortgage is None else self.mortgage.days
+        return sorted({s.day for s in self.steps} | {day for day in owed if day >= self.start})
 
     def _figure(self, day: date) -> Figure | None:
         n = bisect.bisect_right(self.figures, day, key=lambda f: f.day)
@@ -206,6 +214,12 @@ class Home:
         step = self._step(day)
         return ZERO if step is None else step.value.quantize(CENT)
 
+    def owed(self, day: date) -> Decimal:
+        """What is owed on its mortgage at the end of a day; 0 before its first day."""
+        if self.mortgage is None or day < self.start:
+            return ZERO
+        return self.mortgage.owed(day)
+
     def estimate(self, day: date) -> Estimate | None:
         """Its value on a day, with its range and what it rests on; None before its first day."""
         step = self._step(day)
@@ -236,20 +250,35 @@ class PropertyEstimate:
     lived_in: bool
     has_purchase: bool
     estimate: Estimate
+    # On its mortgage, that day; None while that isn't known: the property then counts in nothing.
+    owed: Decimal | None = ZERO
+    mortgage: Mortgage | None = None
+    # It has a mortgage and no statement of it is in: its figures are as if it had none.
+    before_mortgage: bool = False
+
+    @classmethod
+    def of(cls, account_id: int, home: Home, day: date) -> PropertyEstimate | None:
+        found = home.estimate(day)
+        if found is None:
+            return None
+        unknown = home.mortgage is not None and day < home.mortgage.known_from
+        return cls(account_id, home.currency, home.lived_in, home.has_purchase, found,
+                   None if unknown else home.owed(day), home.mortgage,
+                   home.has_mortgage and home.mortgage is None)  # fmt: skip
 
 
 def property_estimates(loaded: Iterable[AccountData], day: date) -> list[PropertyEstimate]:
     """The properties among the accounts, as they count on `day`."""
     return [
-        PropertyEstimate(d.account.id, d.home.currency, d.home.lived_in, d.home.has_purchase, e)
+        e
         for d in loaded
-        if d.home is not None and (e := d.home.estimate(day)) is not None
+        if d.home is not None and (e := PropertyEstimate.of(d.account.id, d.home, day)) is not None
     ]
 
 
 def cash_moved(t: Transaction | ParsedTransaction) -> Decimal:
     """What a row of a property moves in the cash a manager holds for the owner: nothing when the
-    owner paid or was paid directly, or put the money into the property itself."""
+    owner paid or was paid directly, or put the money into the property itself or its loan."""
     direct = t.property_item in INTO_PROPERTY and t.type is TransactionType.CASH_DEPOSIT
     return ZERO if t.outside_cash or direct else t.amount_ccy
 
@@ -293,9 +322,25 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
             costs = ZERO  # the rows say them, one by one
         if t.property_item is PropertyItem.IMPROVEMENT:
             renovations[t.value_date] += abs(t.amount_ccy)  # paid from a manager's cash: negative
+    bought = any(e.kind is PropertyValueKind.PURCHASE for e in entered)
     return Home(account.base_currency, details.country, details.occupancy is Occupancy.LIVED_IN,
                 entered, tuple(index_figures(details.index_series, stored)),
-                dict(renovations), details.index_series is not None, costs)  # fmt: skip
+                dict(renovations), details.index_series is not None, costs,
+                load_mortgage(session, account.id, first_day(entered), bought),
+                bool(details.has_mortgage))  # fmt: skip
+
+
+def _derived(
+    account_id: int, home: Home, day: date, action: str, amount: Decimal,
+    item: PropertyItem | None = None,
+) -> Transaction:  # fmt: skip
+    """Money in (+) or out (-) that no row says; never added to the session."""
+    return Transaction(
+        account_id=account_id, value_date=day, raw_action=action, currency=home.currency,
+        type=TransactionType.CASH_WITHDRAWAL if amount < 0 else TransactionType.CASH_DEPOSIT,
+        amount_ccy=amount, commission=ZERO, custody_fee=ZERO, tax_il=ZERO, tax_foreign=ZERO,
+        raw_json={}, property_item=item,
+    )  # fmt: skip
 
 
 def first_value(home: Home) -> Decimal:
@@ -305,16 +350,20 @@ def first_value(home: Home) -> Decimal:
 
 def bought_in(account_id: int, home: Home) -> list[Transaction]:
     """The property's first value as money put in on its first day, so that its return starts
-    there, then the costs of buying typed with it, if any; never added to the session."""
-
-    def put_in(amount: Decimal, said: str, item: PropertyItem | None) -> Transaction:
-        return Transaction(
-            account_id=account_id, value_date=home.start, type=TransactionType.CASH_DEPOSIT,
-            raw_action=said, currency=home.currency, amount_ccy=amount, commission=ZERO,
-            custody_fee=ZERO, tax_il=ZERO, tax_foreign=ZERO, raw_json={}, property_item=item,
-        )  # fmt: skip
-
-    out = [put_in(first_value(home), "first value", None)]
+    there, then the costs of buying typed with it, if any. What was owed then isn't in it: the
+    loan paid that part, not the owner. A payment of that day is a row of its own, so it comes
+    after."""
+    day = home.start
+    owed = ZERO if home.mortgage is None else home.mortgage.owed_before_payments(day)
+    out = [_derived(account_id, home, day, "first value", first_value(home) - owed)]
     if home.purchase_costs:
-        out.append(put_in(home.purchase_costs, "purchase costs", PropertyItem.PURCHASE_COSTS))
+        out.append(_derived(account_id, home, day, "purchase costs", home.purchase_costs,
+                            PropertyItem.PURCHASE_COSTS))  # fmt: skip
     return out
+
+
+def loan_moves(account_id: int, home: Home) -> list[Transaction]:
+    """Money borrowed against the property later, as paid to its owner, and repaid besides the
+    listed payments, as paid by them. A loan that only replaced another comes to nothing."""
+    moves = () if home.mortgage is None else home.mortgage.moves
+    return [_derived(account_id, home, day, "loan", -amount) for day, amount in moves]

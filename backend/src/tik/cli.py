@@ -389,8 +389,8 @@ def cmd_property(args: argparse.Namespace) -> int:
     from sqlalchemy import String, cast, select
 
     from tik.access import find_portfolio, local_user
-    from tik.analytics.property_value import load_home
-    from tik.analytics.report import KIND_SAID, property_line
+    from tik.analytics.property_value import PropertyEstimate, load_home
+    from tik.analytics.report import KIND_SAID, mortgage_lines, property_line
     from tik.db.base import ValueTooLong
     from tik.db.enums import Occupancy, PropertyValueKind
     from tik.db.models import Account, Property, Transaction
@@ -423,7 +423,7 @@ def cmd_property(args: argparse.Namespace) -> int:
                     select(Transaction).where(Transaction.account_id == account.id)
                 )
                 home = load_home(session, account, rows)
-                found = None if home is None else home.estimate(today)
+                found = None if home is None else PropertyEstimate.of(account.id, home, today)
                 place = ", ".join(p for p in (details.city, details.country) if p)
                 used = "lived in" if details.occupancy is Occupancy.LIVED_IN else "rented"
                 print(f"[{account.id}] {account.display_name}: {place}, {used}, "
@@ -432,8 +432,10 @@ def cmd_property(args: argparse.Namespace) -> int:
                     day = f"{v.date:%m/%Y}" if v.month_only else f"{v.date:%d/%m/%Y}"
                     print(f"  {day}  {v.amount:,.2f} {account.base_currency}  {KIND_SAID[v.kind]}")
                 if found is not None:
-                    print(f"  today: {found.value:,.0f} {account.base_currency}, "
-                          f"{property_line(found, account.base_currency)}")  # fmt: skip
+                    print(f"  today: {found.estimate.value:,.0f} {account.base_currency}, "
+                          f"{property_line(found.estimate, account.base_currency)}")  # fmt: skip
+                    for said in mortgage_lines(found):
+                        print(f"  {said}")
 
             if args.action == "list":
                 for details in session.scalars(

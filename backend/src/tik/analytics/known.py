@@ -46,6 +46,7 @@ from tik.analytics.flows import (
     scope_flows,
     transaction_flows,
 )
+from tik.analytics.loans import loan_of
 from tik.analytics.market import ApproximateKey, Market, MarketError
 from tik.analytics.property_value import cash_moved
 from tik.db.enums import AccountKind, CashModel, PropertyItem, TransactionType
@@ -69,6 +70,7 @@ class Holding:
     quantity: Decimal | None = None
     price: Decimal | None = None
     property_country: str | None = None  # a property's, whose value isn't cash
+    mortgage: bool = False  # what is owed on a property (negative)
 
 
 @dataclass(frozen=True)
@@ -147,7 +149,7 @@ def fit_homes(
     for d in loaded:
         found = d if d.home is None else settle(market.session, d.account, market, end, currency)
         if isinstance(found, AccountData):
-            fitted.append(found)
+            fitted.append(found if found.home is None else replace(found, whole=True))
         else:
             without.append((d.account, found))
     return fitted, without
@@ -537,12 +539,15 @@ def holdings_at(
         value = market.convert(quantity * quote.price, quote.currency, day, currency)
         out.append(Holding(d.account.id, security_id, quote.currency, value, quantity, quote.price))
     cash = dict(position.cash)
-    if d.home is not None:  # the property, and beside it the cash a manager holds
+    if d.home is not None:  # the property, what is owed on it, and the cash a manager holds
         ccy = d.home.currency
         worth, held = d.home.value(day), d.held_by_manager(day)
         if worth:
             out.append(Holding(d.account.id, None, ccy, market.convert(worth, ccy, day, currency),
                                property_country=d.home.country))  # fmt: skip
+        if owed := d.home.owed(day):
+            out.append(Holding(d.account.id, None, ccy, market.convert(-owed, ccy, day, currency),
+                               mortgage=True))  # fmt: skip
         cash = {ccy: held} if held else {}
     for ccy, amount in cash.items():
         out.append(Holding(d.account.id, None, ccy, market.convert(amount, ccy, day, currency)))
@@ -581,6 +586,11 @@ def _moved(d: AccountData, t: Transaction, market: Market, currency: str) -> Dec
         return None
     if t.property_item is PropertyItem.PURCHASE_COSTS:
         return None  # money put in that adds no value
+    if t.property_item is PropertyItem.MORTGAGE_PAYMENT:  # worth what it took off the loan
+        assert d.home is not None
+        loan = d.home.mortgage
+        lowered = ZERO if loan is None else loan.lowered.get((loan_of(t), t.value_date), ZERO)
+        return market.convert(lowered, t.currency, t.value_date, currency)
     return market.convert(t.amount_ccy if inside else -t.amount_ccy, t.currency, t.value_date,
                           currency)  # fmt: skip
 

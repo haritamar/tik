@@ -35,6 +35,7 @@ import yaml
 
 from tik.demo.writers import feeds, pensions, policies, sheets
 from tik.demo.writers.feeds import MAYA_HEADER
+from tik.demo.writers.mortgages import Loan, mortgage_yearly_pdf
 from tik.demo.writers.pdf import money as _money  # noqa: F401 - for the tests
 from tik.demo.writers.pdf import pdf as _pdf
 from tik.demo.writers.pdf import vis as _vis
@@ -517,6 +518,26 @@ def kraken_csv(rows: list[tuple[str, ...]] = KRAKEN_ROWS) -> str:
 
 def kraken_zip(rows: list[tuple[str, ...]] = KRAKEN_ROWS, member: str = KRAKEN_MEMBER) -> bytes:
     return feeds.kraken_zip(rows, member)
+
+
+# --- Otsar's yearly mortgage statement ------------------------------------------------------------
+# Two loans side by side, the second linked to the CPI, so its indexation has a number in only one
+# column. The older layout has the same table, stored column by column with a point per empty cell.
+
+MORTGAGE_UNLINKED = Loan(
+    "12-3456789-01", months=(D("2500.00"),) * 12, principal=D("18000.00"),
+    interest=D("11940.50"), other_payments=D("59.50"), owed_principal=D("582000.00"),
+)  # fmt: skip
+MORTGAGE_LINKED = Loan(
+    "12-3456789-02-03", months=(D("0"),) * 3 + (D("1010.10"),) * 8 + (D("1019.20"),),
+    principal=D("5000.00"), principal_indexation=D("210.25"), interest=D("3700.00"),
+    interest_indexation=D("189.75"), owed_principal=D("195000.00"),
+    owed_indexation=D("8200.75"),
+)  # fmt: skip
+
+
+def mortgage_pdf(*loans: Loan, year: int = 2031, **kwargs: Any) -> bytes:
+    return mortgage_yearly_pdf(loans or (MORTGAGE_UNLINKED, MORTGAGE_LINKED), year, **kwargs)
 
 
 # --- files and expected values -----------------------------------------------------------------
@@ -1510,6 +1531,8 @@ FILES = {
     "clal_policy_transfer_out.pdf": _policy_second_year,
     "clal_policy_residual.pdf": _policy_third_year,
     "clal_policy_quarterly.pdf": policy_quarterly_pdf,
+    "otsar_mortgage.pdf": mortgage_pdf,
+    "otsar_mortgage_older.pdf": partial(mortgage_pdf, year=2030, older=True),
     "ibkr_flex.xml": ibkr_flex_xml,
     "maya_fund_prices.csv": maya_prices_csv,
     "tase_mutual_funds.csv": tase_mutual_funds_csv,
