@@ -234,7 +234,11 @@ class ClalPolicyYearly(PensionReport):
                 row = _total(index, period, label, amounts[0])
                 row.raw["parts"] = ",".join(format(p, "f") for p in amounts[1:])
                 result.transactions.append(row)
-        result.statement = Statement(table.opening[0], table.closing[0])
+        result.statement = Statement(
+            table.opening[0],
+            table.closing[0],
+            printed_opening=table.balances[0][0][0] if len(table.balances) == 3 else None,
+        )
         deposits = self._deposits(file, lines, begin, period)
         listed = sum((d.amount_ccy for d in deposits), ZERO)
         if abs(listed - (deposits_total or ZERO)) > CENT_TOLERANCE:

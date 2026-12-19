@@ -123,12 +123,19 @@ describe("the demo portfolio", () => {
   });
 
   it.each(
-    ["/", "/returns", "/allocation", "/costs", "/transactions", "/data", "/settings"].flatMap(
-      (path) => [
-        { path, locale: "he" as const, words: he.demo },
-        { path, locale: "en" as const, words: en.demo },
-      ],
-    ),
+    [
+      "/",
+      "/returns",
+      "/allocation",
+      "/real-estate",
+      "/costs",
+      "/transactions",
+      "/data",
+      "/settings",
+    ].flatMap((path) => [
+      { path, locale: "he" as const, words: he.demo },
+      { path, locale: "en" as const, words: en.demo },
+    ]),
   )("has its banner on $path ($locale)", async ({ path, locale, words }) => {
     window.localStorage.setItem(PORTFOLIO_KEY, "demo");
     renderApp(path, locale);

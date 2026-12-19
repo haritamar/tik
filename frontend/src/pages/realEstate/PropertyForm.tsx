@@ -1,0 +1,524 @@
+import {
+  Autocomplete,
+  Box,
+  Checkbox,
+  Group,
+  Modal,
+  NativeSelect,
+  Radio,
+  Select,
+  Stack,
+  Text,
+  TextInput,
+} from "@mantine/core";
+import { type ReactNode, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { todayIso } from "../../analytics/dates";
+import { useLanguage } from "../../i18n/LanguageProvider";
+import { formatMoney } from "../../lib/format";
+import { token } from "../../theme/theme";
+import { ActionButton, errorCode, Note } from "../dataPage/ui";
+import {
+  amountOf,
+  type Property,
+  type PropertyFigures,
+  type PropertyValueIn,
+  startOf,
+  useDeleteProperty,
+  usePlaces,
+  useSaveProperty,
+} from "./realEstateApi";
+
+type Country = "IL" | "US";
+type Mortgage = "unknown" | "yes" | "no";
+const CURRENCY: Record<Country, string> = { IL: "ILS", US: "USD" };
+
+/** What went wrong with a change to a property, in words. */
+export function ChangeError({ error }: { error: unknown }) {
+  const { t } = useTranslation();
+  if (!error) return null;
+  return (
+    <Note tone="loss" role="alert">
+      {t(`realEstate.form.errors.${errorCode(error)}`, {
+        defaultValue: t("realEstate.form.failed"),
+      })}
+    </Note>
+  );
+}
+
+/** A delete that asks once more, in place. */
+export function ConfirmDelete({
+  label,
+  ariaLabel,
+  question,
+  busy,
+  onDelete,
+}: {
+  label: string;
+  ariaLabel?: string;
+  question: string;
+  busy: boolean;
+  onDelete: () => void;
+}) {
+  const { t } = useTranslation();
+  const [asking, setAsking] = useState(false);
+  if (!asking)
+    return (
+      <ActionButton
+        {...(ariaLabel ? { "aria-label": ariaLabel } : {})}
+        c={token("loss")}
+        onClick={() => {
+          setAsking(true);
+        }}
+      >
+        {label}
+      </ActionButton>
+    );
+  return (
+    <Group gap={8} role="group" aria-label={question}>
+      <Text fz={14}>{question}</Text>
+      <ActionButton c={token("loss")} loading={busy} onClick={onDelete}>
+        {t("realEstate.form.deleteYes")}
+      </ActionButton>
+      <ActionButton
+        onClick={() => {
+          setAsking(false);
+        }}
+      >
+        {t("realEstate.form.deleteNo")}
+      </ActionButton>
+    </Group>
+  );
+}
+
+/**
+ * Adds a property or corrects one. Asked for: a name, the country, how it is used, and one
+ * starting point (the purchase, or a value known on a day). The rest is optional, each field
+ * saying what it improves.
+ */
+export function PropertyForm({
+  property,
+  figures,
+  onClose,
+}: {
+  property?: Property;
+  figures?: PropertyFigures | undefined;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  const places = usePlaces();
+  const save = useSaveProperty();
+  const remove = useDeleteProperty();
+  const start = property && startOf(property);
+  const today = todayIso();
+
+  const [name, setName] = useState(property?.name ?? "");
+  const [country, setCountry] = useState<Country>(property?.country === "US" ? "US" : "IL");
+  const [use, setUse] = useState<Property["occupancy"] | null>(property?.occupancy ?? null);
+  const [from, setFrom] = useState<"bought" | "known" | null>(
+    start ? (start.kind === "purchase" ? "bought" : "known") : null,
+  );
+  const [date, setDate] = useState(start?.date ?? "");
+  const [monthOnly, setMonthOnly] = useState(start?.month_only ?? false);
+  const [price, setPrice] = useState(start?.amount ?? "");
+  const [city, setCity] = useState(property?.city ?? "");
+  const [national, setNational] = useState(false);
+  const [area, setArea] = useState(property?.index_series ?? null);
+  const [street, setStreet] = useState(property?.street ?? "");
+  const [sqm, setSqm] = useState(property?.area_sqm ?? "");
+  const [costs, setCosts] = useState(property?.purchase_costs ?? "");
+  const [current, setCurrent] = useState("");
+  const [currentDate, setCurrentDate] = useState(today);
+  const [mortgage, setMortgage] = useState<Mortgage>(
+    property?.has_mortgage == null ? "unknown" : property.has_mortgage ? "yes" : "no",
+  );
+  const [tried, setTried] = useState(false);
+
+  const currency = CURRENCY[country];
+  const symbol = currency === "ILS" ? "₪" : "$";
+  const costsInFile = figures?.costs_in_rows === true;
+  const asksCosts = from === "bought" && !costsInFile;
+  const isDay = (day: string) => day !== "" && day <= today;
+  const needed = {
+    name: name.trim() === "",
+    use: use === null,
+    start: from === null,
+    date: from !== null && !isDay(date),
+    price: from !== null && amountOf(price) === null,
+    sqm: sqm.trim() !== "" && amountOf(sqm) === null,
+    costs: asksCosts && costs.trim() !== "" && amountOf(costs) === null,
+    current: current.trim() !== "" && amountOf(current) === null,
+    currentDate: current.trim() !== "" && !isDay(currentDate),
+  };
+  const wrong = (field: keyof typeof needed, text: string): ReactNode =>
+    tried && needed[field] ? text : undefined;
+  const amountText = t("realEstate.form.required.amount");
+  const dateText = t("realEstate.form.required.date");
+
+  function submit() {
+    setTried(true);
+    if (Object.values(needed).some(Boolean) || use === null || from === null) return;
+    const kind =
+      from === "bought"
+        ? ("purchase" as const)
+        : start && start.kind !== "purchase"
+          ? start.kind
+          : ("known_value" as const);
+    const first: PropertyValueIn = {
+      date,
+      month_only: monthOnly,
+      amount: amountOf(price) ?? "",
+      kind,
+    };
+    const series =
+      country === "US"
+        ? { index_series: area }
+        : national && places.data
+          ? { index_series: places.data.national }
+          : {};
+    const details = {
+      name: name.trim(),
+      occupancy: use,
+      city: city.trim() || null,
+      street: street.trim() || null,
+      area_sqm: amountOf(sqm),
+      has_mortgage: mortgage === "unknown" ? null : mortgage === "yes",
+      ...(asksCosts ? { purchase_costs: amountOf(costs) } : {}),
+      ...series,
+    };
+    const onSuccess = onClose;
+    if (!property) {
+      const now = amountOf(current);
+      save.mutate(
+        {
+          id: null,
+          body: {
+            ...details,
+            country,
+            first_value: first,
+            ...(now === null
+              ? {}
+              : {
+                  current_value: {
+                    date: currentDate,
+                    month_only: false,
+                    amount: now,
+                    kind: "known_value",
+                  },
+                }),
+          },
+        },
+        { onSuccess },
+      );
+      return;
+    }
+    const moved =
+      start?.date !== first.date ||
+      start.month_only !== first.month_only ||
+      start.amount !== first.amount ||
+      start.kind !== first.kind;
+    save.mutate(
+      { id: property.account_id, body: { ...details, ...(moved ? { first_value: first } : {}) } },
+      { onSuccess },
+    );
+  }
+
+  const towns = places.data?.towns.map((town) => town[language]) ?? [];
+  const areas = places.data?.areas.map((a) => ({ value: a.series, label: a.name })) ?? [];
+  const unknownCity = save.error && errorCode(save.error) === "unknown_city";
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      title={t(property ? "realEstate.form.editTitle" : "realEstate.form.addTitle")}
+      closeButtonProps={{ "aria-label": t("realEstate.values.close") }}
+      size="lg"
+      centered
+    >
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <Stack gap={16}>
+          <TextInput
+            label={t("realEstate.form.name")}
+            description={t("realEstate.form.nameHint")}
+            value={name}
+            maxLength={200}
+            required
+            data-autofocus
+            onChange={(e) => {
+              setName(e.currentTarget.value);
+            }}
+            error={wrong("name", t("realEstate.form.required.name"))}
+          />
+          <NativeSelect
+            label={t("realEstate.form.country")}
+            {...(property ? { description: t("realEstate.form.countryFixed") } : {})}
+            value={country}
+            disabled={property !== undefined}
+            data={(["IL", "US"] as const).map((c) => ({
+              value: c,
+              label: t(`realEstate.form.countries.${c}`),
+            }))}
+            onChange={(e) => {
+              setCountry(e.currentTarget.value === "US" ? "US" : "IL");
+              setCity("");
+              setNational(false);
+              setArea(null);
+            }}
+          />
+          <Radio.Group
+            label={t("realEstate.form.use")}
+            description={t("realEstate.form.useHint")}
+            required
+            value={use}
+            onChange={(v) => {
+              setUse(v === "lived_in" ? "lived_in" : "rented");
+            }}
+            error={wrong("use", t("realEstate.form.required.use"))}
+          >
+            <Group gap={20} mt={8}>
+              {(["rented", "lived_in"] as const).map((v) => (
+                <Radio key={v} value={v} label={t(`realEstate.use.${v}`)} />
+              ))}
+            </Group>
+          </Radio.Group>
+          <Radio.Group
+            label={t("realEstate.form.start")}
+            required
+            value={from}
+            onChange={(v) => {
+              setFrom(v === "bought" ? "bought" : "known");
+              if (!start) return;
+              // The purchase and a known value are different facts: one's day and amount
+              // aren't offered as the other's.
+              const same = (v === "bought") === (start.kind === "purchase");
+              setDate(same ? start.date : "");
+              setMonthOnly(same && start.month_only);
+              setPrice(same ? start.amount : "");
+            }}
+            error={wrong("start", t("realEstate.form.required.start"))}
+          >
+            <Stack gap={8} mt={8}>
+              {(["bought", "known"] as const).map((v) => (
+                <Radio key={v} value={v} label={t(`realEstate.form.${v}`)} />
+              ))}
+            </Stack>
+          </Radio.Group>
+          {from !== null && (
+            <>
+              <Group gap={12} align="flex-start">
+                <TextInput
+                  type="date"
+                  label={t(
+                    from === "bought" ? "realEstate.form.boughtDate" : "realEstate.form.knownDate",
+                  )}
+                  value={date}
+                  max={today}
+                  required
+                  onChange={(e) => {
+                    setDate(e.currentTarget.value);
+                  }}
+                  error={wrong("date", dateText)}
+                  style={{ flex: "1 1 180px" }}
+                />
+                <TextInput
+                  label={t(from === "bought" ? "realEstate.form.price" : "realEstate.form.worth", {
+                    currency: symbol,
+                  })}
+                  value={price}
+                  inputMode="decimal"
+                  dir="ltr"
+                  required
+                  onChange={(e) => {
+                    setPrice(e.currentTarget.value);
+                  }}
+                  error={wrong("price", amountText)}
+                  {...(from === "bought"
+                    ? { description: t("realEstate.form.priceHint"), inputWrapperOrder: ORDER }
+                    : {})}
+                  style={{ flex: "1 1 180px" }}
+                />
+              </Group>
+              <Checkbox
+                label={t("realEstate.form.monthOnly")}
+                checked={monthOnly}
+                onChange={(e) => {
+                  setMonthOnly(e.currentTarget.checked);
+                }}
+              />
+            </>
+          )}
+          <Text component="h3" fz={16} fw={600} m={0}>
+            {t("realEstate.form.optional")}
+          </Text>
+          {from === "bought" &&
+            (costsInFile ? (
+              <Text fz={14} c={token("muted")}>
+                {t("realEstate.form.costsInFile", {
+                  amount: formatMoney(figures.purchase_costs, currency, language),
+                })}
+              </Text>
+            ) : (
+              <TextInput
+                label={t("realEstate.form.costs", { currency: symbol })}
+                description={t("realEstate.form.costsHint")}
+                value={costs}
+                inputMode="decimal"
+                dir="ltr"
+                onChange={(e) => {
+                  setCosts(e.currentTarget.value);
+                }}
+                error={wrong("costs", amountText)}
+              />
+            ))}
+          {country === "IL" ? (
+            <Autocomplete
+              label={t("realEstate.form.city")}
+              description={t("realEstate.form.cityHint")}
+              value={city}
+              data={[...new Set(towns)]}
+              limit={20}
+              maxLength={200}
+              onChange={(v) => {
+                setCity(v);
+                setNational(false);
+              }}
+            />
+          ) : (
+            <>
+              <TextInput
+                label={t("realEstate.form.city")}
+                description={t("realEstate.form.cityHintUs")}
+                value={city}
+                maxLength={200}
+                onChange={(e) => {
+                  setCity(e.currentTarget.value);
+                }}
+              />
+              <Select
+                label={t("realEstate.form.area")}
+                description={t("realEstate.form.areaHint")}
+                placeholder={t("realEstate.form.areaNone")}
+                value={area}
+                data={areas}
+                searchable
+                clearable
+                limit={30}
+                onChange={setArea}
+              />
+            </>
+          )}
+          <TextInput
+            label={t("realEstate.form.street")}
+            description={t("realEstate.form.streetHint")}
+            value={street}
+            maxLength={300}
+            onChange={(e) => {
+              setStreet(e.currentTarget.value);
+            }}
+          />
+          <TextInput
+            label={t("realEstate.form.sqm")}
+            description={t("realEstate.form.sqmHint")}
+            value={sqm}
+            inputMode="decimal"
+            dir="ltr"
+            onChange={(e) => {
+              setSqm(e.currentTarget.value);
+            }}
+            error={wrong("sqm", amountText)}
+          />
+          {!property && (
+            <Group gap={12} align="flex-end">
+              <TextInput
+                label={t("realEstate.form.current", { currency: symbol })}
+                description={t("realEstate.form.currentHint")}
+                value={current}
+                inputMode="decimal"
+                dir="ltr"
+                onChange={(e) => {
+                  setCurrent(e.currentTarget.value);
+                }}
+                error={wrong("current", amountText)}
+                style={{ flex: "2 1 240px" }}
+              />
+              <TextInput
+                type="date"
+                label={t("realEstate.form.currentDate")}
+                value={currentDate}
+                max={today}
+                onChange={(e) => {
+                  setCurrentDate(e.currentTarget.value);
+                }}
+                error={wrong("currentDate", dateText)}
+                style={{ flex: "1 1 160px" }}
+              />
+            </Group>
+          )}
+          <NativeSelect
+            label={t("realEstate.form.mortgage")}
+            description={t("realEstate.form.mortgageHint")}
+            value={mortgage}
+            data={(["unknown", "yes", "no"] as const).map((v) => ({
+              value: v,
+              label: t(`realEstate.form.mortgages.${v}`),
+            }))}
+            onChange={(e) => {
+              setMortgage(e.currentTarget.value as Mortgage);
+            }}
+          />
+          {!national && <ChangeError error={save.error} />}
+          {national && save.error && !unknownCity && <ChangeError error={save.error} />}
+          {unknownCity && !national && places.data && (
+            <Box>
+              <ActionButton
+                onClick={() => {
+                  setNational(true);
+                }}
+              >
+                {t("realEstate.form.nationalIndex")}
+              </ActionButton>
+            </Box>
+          )}
+          {national && <Note tone="soft">{t("realEstate.form.nationalChosen")}</Note>}
+          <Group gap={8}>
+            <ActionButton primary type="submit" loading={save.isPending}>
+              {t("realEstate.form.save")}
+            </ActionButton>
+            <ActionButton onClick={onClose}>{t("realEstate.form.cancel")}</ActionButton>
+          </Group>
+          {property && (
+            <Box style={{ borderTop: `1px solid ${token("line")}`, paddingTop: 16 }}>
+              <Stack gap={8} align="flex-start">
+                <ConfirmDelete
+                  label={t("realEstate.form.delete")}
+                  question={t("realEstate.form.deleteAsk", { name: property.name })}
+                  busy={remove.isPending}
+                  onDelete={() => {
+                    remove.mutate(property.account_id, { onSuccess: onClose });
+                  }}
+                />
+                <ChangeError error={remove.error} />
+              </Stack>
+            </Box>
+          )}
+        </Stack>
+      </form>
+    </Modal>
+  );
+}
+
+/** A hint under the field, so that two fields side by side stay level. */
+const ORDER: ("label" | "input" | "description" | "error")[] = [
+  "label",
+  "input",
+  "description",
+  "error",
+];

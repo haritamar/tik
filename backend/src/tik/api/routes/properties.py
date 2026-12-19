@@ -4,6 +4,7 @@ member; writes for managers. See docs/plan/11-api.md."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import date
 from decimal import Decimal
 from functools import partial
 from typing import Annotated
@@ -13,8 +14,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from tik.analytics.market import Market
+from tik.analytics.property_returns import Figures, property_figures
 from tik.analytics.property_value import PropertyEstimate, load_home
-from tik.api.analytics_schemas import PropertyEstimateOut
+from tik.analytics.returns import Return
+from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
 from tik.api.deps import (
     DatabaseDep,
     PortfolioDep,
@@ -24,20 +28,24 @@ from tik.api.deps import (
     WritableSessionDep,
 )
 from tik.api.errors import ApiError, not_found
+from tik.api.figures_cache import cached
 from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
 from tik.api.property_schemas import (
     IndexAreaOut,
     PlacesOut,
+    PropertiesFiguresOut,
+    PropertyFiguresOut,
     PropertyIn,
     PropertyOut,
     PropertyPatch,
+    PropertyPeriodOut,
     PropertyValueIn,
     PropertyValueOut,
     TownOut,
 )
 from tik.api.schemas import Id
-from tik.db.models import Account, Property, PropertyValue, Transaction
+from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
 from tik.ingest.queue import mark_previews_due
 from tik.marketdata.house_index import FHFA, ISRAELI, NATIONAL
 from tik.marketdata.house_places import places, series_of_town
@@ -50,6 +58,8 @@ from tik.properties import (
     delete_property,
     delete_value,
     index_of,
+    set_purchase_costs,
+    set_start,
     set_value,
     values_of,
 )
@@ -113,6 +123,7 @@ def _out(session: Session, details: Property) -> PropertyOut:
         currency=account.base_currency, city=details.city, street=details.street,
         area_sqm=details.area_sqm, occupancy=details.occupancy,
         has_mortgage=details.has_mortgage, index_series=details.index_series,
+        purchase_costs=details.purchase_costs,
         values=[PropertyValueOut.model_validate(v) for v in values_of(session, account.id)],
         estimate=None if found is None else PropertyEstimateOut.of(found),
     )  # fmt: skip
@@ -120,6 +131,10 @@ def _out(session: Session, details: Property) -> PropertyOut:
 
 def _given(body: PropertyValueIn) -> Value:
     return Value(body.date, Decimal(body.amount), body.kind, body.month_only)
+
+
+def _costs(text: str | None) -> Decimal | None:
+    return None if text is None else Decimal(text)
 
 
 def _area(text: str | None) -> Decimal | None:
@@ -136,6 +151,47 @@ def list_properties(session: SessionDep, portfolio: PortfolioDep) -> list[Proper
         .order_by(Property.account_id)
     )
     return [_out(session, details) for details in found.all()]
+
+
+def _return(r: Return | None) -> ReturnOut | None:
+    return None if r is None else ReturnOut(
+        rate=r.rate, annualized=r.annualized, days=r.days, cumulative=r.cumulative)  # fmt: skip
+
+
+def _figures_out(account_id: int, f: Figures) -> PropertyFiguresOut:
+    return PropertyFiguresOut(
+        account_id=account_id, value_ils=f.value_ils,
+        periods=[PropertyPeriodOut.model_validate(p) for p in f.periods],
+        first_value=f.first_value, put_in=f.put_in, change=f.change, net_rent=f.net_rent,
+        purchase_costs=f.purchase_costs, costs_in_rows=f.costs_in_rows, last_rent=f.last_rent,
+        held=f.held, xirr=_return(f.xirr), xirr_ils=_return(f.xirr_ils),
+    )  # fmt: skip
+
+
+@router.get("/analytics/properties", operation_id="getPropertyFigures")
+def property_returns(session: SessionDep, portfolio: PortfolioDep) -> PropertiesFiguresOut:
+    """What the properties are worth together, and each one's own return by year."""
+    return cached(
+        session, portfolio.id, "properties", {}, PropertiesFiguresOut,
+        lambda: _compute_figures(session, portfolio),
+    )  # fmt: skip
+
+
+def _compute_figures(session: Session, portfolio: Portfolio) -> PropertiesFiguresOut:
+    end = date.today()
+    market = Market(session, portfolio.id)
+    accounts = session.scalars(
+        select(Account)
+        .join(Property, Property.account_id == Account.id)
+        .where(Account.portfolio_id == portfolio.id)
+        .order_by(Account.id)
+    ).all()
+    found = [_figures_out(a.id, f) for a in accounts
+             if (f := property_figures(a, market, end)) is not None]  # fmt: skip
+    return PropertiesFiguresOut(
+        end=end, value=sum((f.value_ils for f in found if f.value_ils is not None), Decimal(0)),
+        left_out=[f.account_id for f in found if f.value_ils is None], properties=found,
+    )  # fmt: skip
 
 
 @router.get("/properties/places", operation_id="listPropertyPlaces")
@@ -163,7 +219,8 @@ def create_property(
 ) -> PropertyOut:
     """Add a property, starting at its purchase or at a value known on a day. Errors (422):
     unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
-    unknown_index, bad_amount, bad_area, future_date, too_early."""
+    unknown_index, bad_amount, bad_area, bad_costs, costs_without_purchase, future_date,
+    too_early, before_purchase (the current value)."""
     try:
         details = add_property(
             session, portfolio, name=body.name, country=body.country, occupancy=body.occupancy,
@@ -172,6 +229,9 @@ def create_property(
             index_series=body.index_series if "index_series" in body.model_fields_set
             else index_of(body.country, body.city),
         )  # fmt: skip
+        set_purchase_costs(session, details, _costs(body.purchase_costs))
+        if body.current_value is not None:
+            set_value(session, details, _given(body.current_value), local_today())
     except PropertyError as e:
         raise _refused(e) from e
     mark_previews_due(session, portfolio.id, accountless=True)  # one more to choose from
@@ -182,13 +242,24 @@ def create_property(
 
 @router.patch("/properties/{account_id}", dependencies=[NoRebuild], operation_id="updateProperty")
 def update_property(
-    body: PropertyPatch, session: WritableSessionDep, details: WritablePropertyDep
+    body: PropertyPatch,
+    session: WritableSessionDep,
+    details: WritablePropertyDep,
+    preview_again: PreviewAgainDep,
 ) -> PropertyOut:
-    """Change a property's details (its name is its account's). A new city moves it to that city's
-    index unless `index_series` is given too. Errors (422): unknown_city, unknown_index,
-    bad_area, occupancy_required."""
+    """Change a property's details, all or none. A new city moves it to that city's index unless
+    `index_series` is given too. A purchase before the known value the property started from
+    leaves that value in place; a start that is no purchase drops the purchase costs. Errors:
+    unknown_city, unknown_index, bad_area, bad_costs, costs_without_purchase, occupancy_required,
+    and a value's (422); rows_before, value_exists (409)."""
     given = body.model_fields_set
+    account = session.get_one(Account, details.account_id)
     try:
+        if body.first_value is not None:
+            set_start(session, details, _given(body.first_value), local_today())
+            mark_previews_due(session, account.portfolio_id, accounts=[account.id])
+        if "purchase_costs" in given:
+            set_purchase_costs(session, details, _costs(body.purchase_costs))
         if "index_series" in given:
             details.index_series = check_index(details.country, body.index_series)
         elif "city" in given and body.city != details.city and details.country == "IL":
@@ -197,6 +268,9 @@ def update_property(
             details.area_sqm = _area(body.area_sqm)
     except PropertyError as e:
         raise _refused(e) from e
+    except IntegrityError as e:  # the same value came in from another request
+        session.rollback()
+        raise ApiError(409, "property_changed", "it changed at the same time: try again") from e
     if "occupancy" in given:
         if body.occupancy is None:
             raise ApiError(422, "occupancy_required", "say whether it is rented or lived in")
@@ -204,7 +278,11 @@ def update_property(
     for field in ("city", "street", "has_mortgage"):
         if field in given:
             setattr(details, field, getattr(body, field))
+    if body.name is not None and body.name != account.display_name:
+        account.display_name = body.name
+        mark_previews_due(session, account.portfolio_id, accountless=True)  # they list its name
     _save(session)
+    preview_again()
     return _out(session, details)
 
 

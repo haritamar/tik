@@ -1,0 +1,491 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { media } from "../../setupTests";
+import {
+  FLAT,
+  FLAT_FIGURES,
+  PLACES,
+  portfolioRoutes,
+  PORTFOLIOS,
+  renderWithProviders,
+  ret,
+} from "../../testing/fakeApi";
+import { missingOf } from "./PropertyCard";
+import { amountOf, type Property, type PropertyFigures } from "./realEstateApi";
+import { RealEstatePage } from "./RealEstatePage";
+
+const sent: { method: string; path: string; body: unknown }[] = [];
+
+/** Answers GETs from the invented portfolio, and every change with `change` (an error's code). */
+function serve(
+  properties: Property[],
+  figures: PropertyFigures[],
+  {
+    role = "manage",
+    change,
+    leftOut = [],
+  }: { role?: "manage" | "view"; change?: string[]; leftOut?: number[] } = {},
+) {
+  sent.length = 0;
+  const codes = [...(change ?? [])];
+  const routes = portfolioRoutes({
+    "/api/portfolios": [{ ...PORTFOLIOS[0], role }],
+    "/api/properties": properties,
+    "/api/analytics/properties": {
+      end: "2026-11-15",
+      value: "1120000",
+      left_out: leftOut,
+      properties: figures,
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (request: Request) => {
+      const path = new URL(request.url).pathname;
+      const json = (body: unknown, status: number) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      if (request.method !== "GET") {
+        const body: unknown = request.method === "DELETE" ? null : await request.json();
+        sent.push({ method: request.method, path, body });
+        const code = codes.shift();
+        return code
+          ? json({ code, message: "x", details: {} }, 422)
+          : json(FLAT, request.method === "POST" ? 201 : 200);
+      }
+      const found = routes[path];
+      return found === undefined
+        ? json({ code: "not_found", message: "x", details: {} }, 404)
+        : json(found, 200);
+    }),
+  );
+}
+
+beforeEach(() => {
+  window.localStorage.setItem("tik-language", "en");
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+});
+
+const LIVED_IN: Property = { ...FLAT, account_id: 6, name: "Home", occupancy: "lived_in" };
+const LIVED_IN_FIGURES: PropertyFigures = {
+  ...FLAT_FIGURES,
+  account_id: 6,
+  xirr: null,
+  net_rent: null,
+  periods: FLAT_FIGURES.periods.map((p) => ({
+    ...p,
+    net_rent: null,
+    income: null,
+    total: null,
+    yield_on_cost: null,
+  })),
+};
+
+describe("the Real estate page", () => {
+  it("shows a property's value, its XIRR and its return by year", async () => {
+    serve([FLAT], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(card).toHaveTextContent("Example 1, Haifa · Rented out");
+    expect(card).toHaveTextContent("₪1,120,000");
+    expect(card).toHaveTextContent("Likely between ₪1,064,000 and ₪1,176,000.");
+    expect(card).toHaveTextContent("district house-price index of 09/2026");
+    expect(card).toHaveTextContent("The manager also holds ₪2,500 for you.");
+    expect(card).toHaveTextContent("XIRR since 03/2022+6.7%");
+
+    const table = within(card).getByRole("table");
+    expect(within(table).getByRole("columnheader", { name: /Capital return/ })).toHaveTextContent(
+      "Capital return (estimated)",
+    );
+    expect(within(table).getByRole("columnheader", { name: /Total/ })).not.toHaveTextContent(
+      "estimated",
+    );
+    const rows = within(table)
+      .getAllByRole("row")
+      .map((r) => r.textContent);
+    expect(rows).toHaveLength(7); // the header, five years, and since the purchase
+    expect(rows[1]).toContain("2026 to");
+    expect(rows[2]).toBe("2025+3.6%+4.5%+8.1%₪36,000+₪45,0003.9%");
+    expect(rows[5]).toContain("-₪30,000after ₪930,000 you put in");
+    // Amounts and the XIRR, never a sum of the years' percentages.
+    expect(rows[6]).toBe("Since 03/2022XIRR +6.7%₪175,000+₪190,000after ₪930,000 you put in");
+    expect(card).toHaveTextContent("as if it was bought without a loan");
+    fireEvent.click(within(card).getByRole("button", { name: "What the columns mean" }));
+    expect(within(card).getByText(/never counts mortgage interest/)).toBeVisible();
+  });
+
+  it("shows only the capital return of a home its owner lives in", async () => {
+    serve([LIVED_IN], [LIVED_IN_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "Home" });
+    const headers = within(card)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    expect(headers).toEqual(["Year", "Capital return (estimated)", "Change in value"]);
+    expect(card).toHaveTextContent("it has no XIRR");
+    expect(card).not.toHaveTextContent("XIRR since");
+  });
+
+  it("shows a property in dollars in both currencies, and says what it can't", async () => {
+    const abroad: Property = { ...FLAT, country: "US", currency: "USD", has_mortgage: true };
+    const figures: PropertyFigures = {
+      ...FLAT_FIGURES,
+      held: "-400",
+      xirr: ret(0.02, false),
+      xirr_ils: ret(0.055),
+      periods: FLAT_FIGURES.periods.map((p) => ({ ...p, total_ils: 0.12 })),
+    };
+    const other: Property = { ...abroad, account_id: 7, name: "Other" };
+    const none = { ...figures, account_id: 7, value_ils: null, xirr: ret(null), xirr_ils: null };
+    serve([abroad, other], [figures, none], { leftOut: [7] });
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(card).toHaveTextContent("In shekels: +5.5%. The difference is the exchange rate.");
+    expect(card).toHaveTextContent("before the mortgage");
+    expect(card).toHaveTextContent("not annualized");
+    expect(card).toHaveTextContent("The manager is owed $400.");
+    expect(within(card).getAllByText("+12.0%")).toHaveLength(5);
+    const second = screen.getByRole("region", { name: "Other" });
+    expect(second).toHaveTextContent("There is no figure in shekels");
+    expect(second).toHaveTextContent("It can't be worked out");
+    expect(screen.getByText(/Mortgages aren't taken off yet/)).toHaveTextContent("1 property");
+    expect(screen.getByText(/an exchange rate is missing/)).toHaveTextContent("Without Other");
+  });
+
+  it("on a phone: the latest years, and the other properties short until opened", async () => {
+    media.phoneWidth = true;
+    serve([FLAT, LIVED_IN], [FLAT_FIGURES, LIVED_IN_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    const years = within(card).getByRole("list");
+    expect(within(years).getAllByRole("listitem")).toHaveLength(4);
+    fireEvent.click(within(card).getByRole("button", { name: "Show 2 earlier years" }));
+    expect(within(years).getAllByRole("listitem")).toHaveLength(6);
+
+    const second = screen.getByRole("region", { name: "Home" });
+    expect(second).toHaveTextContent("₪1,120,000");
+    expect(second).not.toHaveTextContent("Return by year");
+    fireEvent.click(within(second).getByRole("button", { name: "Show the details of Home" }));
+    expect(second).toHaveTextContent("Return by year");
+    fireEvent.click(within(second).getByRole("button", { name: "Hide the details of Home" }));
+    expect(second).not.toHaveTextContent("Return by year");
+  });
+
+  it("gives a viewer no actions", async () => {
+    serve([{ ...FLAT, has_mortgage: null }], [FLAT_FIGURES], { role: "view" });
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(card).not.toHaveTextContent("What would make these figures better");
+    expect(screen.queryByRole("button", { name: /Add property|Enter a value|Edit/ })).toBeNull();
+  });
+});
+
+describe("what is missing", () => {
+  it("names each thing once, and nothing when all is there", () => {
+    expect(missingOf(FLAT, FLAT_FIGURES, "2026-11-15")).toEqual([]);
+    const bare: Property = {
+      ...FLAT,
+      index_series: null,
+      has_mortgage: null,
+      values: [
+        { id: 2, date: "2026-05-20", month_only: false, amount: "1100000", kind: "known_value" },
+      ],
+    };
+    expect(missingOf(bare, { ...FLAT_FIGURES, last_rent: null }, "2027-05-21")).toEqual([
+      "purchase",
+      "city",
+      "value",
+      "rent",
+      "mortgage",
+    ]);
+    expect(missingOf(bare, undefined, "2027-05-20")).toEqual(["purchase", "city", "mortgage"]);
+    const abroad = { ...FLAT, country: "US", index_series: null };
+    expect(missingOf(abroad, { ...FLAT_FIGURES, purchase_costs: "0" }, "2026-11-15")).toEqual([
+      "costs",
+      "area",
+    ]);
+  });
+
+  it("opens the form or the values, or leads to Data", async () => {
+    serve(
+      [{ ...FLAT, has_mortgage: null }],
+      [{ ...FLAT_FIGURES, last_rent: null, purchase_costs: "0" }],
+    );
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(within(card).getByRole("link", { name: /The rent and the costs/ })).toHaveAttribute(
+      "href",
+      "#/data",
+    );
+    expect(card).toHaveTextContent("No rent is recorded");
+    fireEvent.click(within(card).getByRole("button", { name: /Whether it has a mortgage/ }));
+    expect(await screen.findByRole("dialog", { name: "Edit property" })).toBeInTheDocument();
+  });
+});
+
+const type = (box: HTMLElement, label: RegExp, value: string) => {
+  fireEvent.change(within(box).getByLabelText(label), { target: { value } });
+};
+
+describe("the form", () => {
+  it("adds a property from an empty page, once what is required is there", async () => {
+    serve([], []);
+    renderWithProviders(<RealEstatePage />);
+    expect(await screen.findByText(/No properties yet/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add property" }));
+    const box = await screen.findByRole("dialog", { name: "Add property" });
+    for (const radio of within(box).getAllByRole("radio")) expect(radio).not.toBeChecked();
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(within(box).getByText("Enter a name.")).toBeInTheDocument();
+    expect(within(box).getByText("Choose how it is used.")).toBeInTheDocument();
+    expect(within(box).getByText("Choose one.")).toBeInTheDocument();
+    expect(sent).toEqual([]);
+
+    type(box, /^Name/, " New flat ");
+    fireEvent.click(within(box).getByRole("radio", { name: "Rented out" }));
+    fireEvent.click(within(box).getByRole("radio", { name: /When I bought it/ }));
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(within(box).getByText(/Enter a date/)).toBeInTheDocument();
+    type(box, /^Purchase date/, "2020-05-10");
+    fireEvent.click(within(box).getByRole("checkbox", { name: /only know the month/ }));
+    type(box, /^Purchase price/, "1,250,000");
+    type(box, /^Costs of buying/, "40000.50");
+    type(box, /^Street/, "Example 2");
+    type(box, /^What it is worth now/, "1400000");
+    type(box, /^As of/, "2024-02-03");
+    type(box, /^Is there a mortgage/, "yes");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(sent).toEqual([
+      {
+        method: "POST",
+        path: "/api/properties",
+        body: {
+          name: "New flat",
+          country: "IL",
+          occupancy: "rented",
+          city: null,
+          street: "Example 2",
+          area_sqm: null,
+          has_mortgage: true,
+          purchase_costs: "40000.50",
+          first_value: {
+            date: "2020-05-10",
+            month_only: true,
+            amount: "1250000",
+            kind: "purchase",
+          },
+          current_value: {
+            date: "2024-02-03",
+            month_only: false,
+            amount: "1400000",
+            kind: "known_value",
+          },
+        },
+      },
+    ]);
+  });
+
+  it("offers the national index for a city tik doesn't know", async () => {
+    serve([], [], { change: ["unknown_city"] });
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add property" }));
+    const box = await screen.findByRole("dialog");
+    type(box, /^Name/, "Far");
+    fireEvent.click(within(box).getByRole("radio", { name: "Lived in" }));
+    fireEvent.click(within(box).getByRole("radio", { name: /What it was worth/ }));
+    type(box, /^Date/, "2020-05-10");
+    type(box, /^What it was worth \(/, "900000");
+    expect(within(box).queryByLabelText(/^Costs of buying/)).not.toBeInTheDocument();
+    fireEvent.change(within(box).getByRole("combobox", { name: "City" }), {
+      target: { value: "Nowhere" },
+    });
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(await within(box).findByRole("alert")).toHaveTextContent("tik doesn't know this city");
+    fireEvent.click(await within(box).findByRole("button", { name: /national index/ }));
+    expect(within(box).queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+    expect(sent[0]?.body).not.toHaveProperty("index_series");
+    expect(sent[1]?.body).toMatchObject({
+      city: "Nowhere",
+      index_series: PLACES.national,
+      first_value: { kind: "known_value" },
+    });
+    expect(sent[1]?.body).not.toHaveProperty("purchase_costs");
+  });
+
+  it("chooses an area in the United States", async () => {
+    serve([], []);
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add property" }));
+    const box = await screen.findByRole("dialog");
+    type(box, /^Name/, "Abroad");
+    type(box, /^Country/, "US");
+    fireEvent.click(within(box).getByRole("radio", { name: "Rented out" }));
+    fireEvent.click(within(box).getByRole("radio", { name: /When I bought it/ }));
+    type(box, /^Purchase date/, "2020-05-10");
+    type(box, /^Purchase price \(\$\)/, "100000");
+    fireEvent.click(within(box).getByRole("combobox", { name: "Metropolitan area" }));
+    fireEvent.click(await screen.findByText("Abilene, TX"));
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent[0]?.body).toMatchObject({ country: "US", index_series: "fhfa:10180" });
+    });
+  });
+
+  it("corrects a property, sending its start only when it changed", async () => {
+    serve([FLAT], [FLAT_FIGURES], { change: ["rows_before"] });
+    renderWithProviders(<RealEstatePage />);
+    const open = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Edit the details of The flat" }));
+      return screen.findByRole("dialog", { name: "Edit property" });
+    };
+    let box = await open();
+    expect(within(box).getByLabelText(/^Country/)).toBeDisabled();
+    type(box, /^Purchase date/, "2022-06-01");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(await within(box).findByRole("alert")).toHaveTextContent("recorded from before");
+    expect(sent[0]?.body).toMatchObject({ first_value: { date: "2022-06-01", month_only: true } });
+    fireEvent.click(within(box).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    box = await open();
+    type(box, /^Name/, "Renamed");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+    expect(sent[1]).toEqual({
+      method: "PATCH",
+      path: "/api/properties/5",
+      body: {
+        name: "Renamed",
+        occupancy: "rented",
+        city: "Haifa",
+        street: "Example 1",
+        area_sqm: "64",
+        has_mortgage: false,
+        purchase_costs: "30000",
+      },
+    });
+  });
+
+  it("asks for the purchase afresh when the property started from a known value", async () => {
+    const known: Property = {
+      ...FLAT,
+      values: [
+        { id: 2, date: "2020-01-01", month_only: true, amount: "1100000", kind: "known_value" },
+      ],
+    };
+    serve([known], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    fireEvent.click(within(card).getByRole("button", { name: /^The purchase date and price/ }));
+    const box = await screen.findByRole("dialog");
+    fireEvent.click(within(box).getByRole("radio", { name: /When I bought it/ }));
+    expect(within(box).getByLabelText(/^Purchase date/)).toHaveValue("");
+    expect(within(box).getByLabelText(/^Purchase price/)).toHaveValue("");
+    fireEvent.click(within(box).getByRole("radio", { name: /What it was worth/ }));
+    expect(within(box).getByLabelText(/^What it was worth \(/)).toHaveValue("1100000");
+    fireEvent.click(within(box).getByRole("radio", { name: /When I bought it/ }));
+    type(box, /^Purchase date/, "2015-03-01");
+    type(box, /^Purchase price/, "900000");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent[0]?.body).toMatchObject({
+        first_value: { date: "2015-03-01", month_only: false, amount: "900000", kind: "purchase" },
+      });
+    });
+  });
+
+  it("leaves costs that a file lists to the file", async () => {
+    serve([FLAT], [{ ...FLAT_FIGURES, costs_in_rows: true }]);
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
+    const box = await screen.findByRole("dialog");
+    expect(box).toHaveTextContent("A file you added lists these costs (₪30,000)");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).not.toHaveProperty("purchase_costs");
+  });
+
+  it("deletes a property after asking, and says why it can't", async () => {
+    serve([FLAT], [FLAT_FIGURES], { change: ["has_rows"] });
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
+    const box = await screen.findByRole("dialog");
+    fireEvent.click(within(box).getByRole("button", { name: "Delete this property" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Keep" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Delete this property" }));
+    expect(box).toHaveTextContent("Delete The flat and its values?");
+    expect(sent).toEqual([]);
+    fireEvent.click(within(box).getByRole("button", { name: "Delete" }));
+    expect(await within(box).findByRole("alert")).toHaveTextContent("so it can't be deleted");
+    expect(sent).toEqual([{ method: "DELETE", path: "/api/properties/5", body: null }]);
+  });
+});
+
+describe("a property's values", () => {
+  it("adds one, and corrects or deletes one entered before", async () => {
+    serve([FLAT], [FLAT_FIGURES], { change: ["value_exists"] });
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Enter a value for The flat" }));
+    const box = await screen.findByRole("dialog", { name: "Values of The flat" });
+    const [, start = box] = within(box).getAllByRole("listitem");
+    expect(start).toHaveTextContent("Purchase price, 03/2022 · Corrected in the property's");
+    expect(within(start).queryByRole("button")).toBeNull(); // the start is the form's
+
+    fireEvent.click(within(box).getByRole("button", { name: "Add value" }));
+    expect(within(box).getByText(/Enter a positive amount/)).toBeInTheDocument();
+    type(box, /^Date/, "2025-01-05");
+    type(box, /^Value/, "1050000");
+    fireEvent.click(within(box).getByRole("button", { name: "Add value" }));
+    expect(await within(box).findByRole("alert")).toHaveTextContent("already a value of this kind");
+    expect(sent[0]).toMatchObject({
+      method: "POST",
+      path: "/api/properties/5/values",
+      body: { date: "2025-01-05", month_only: false, amount: "1050000", kind: "appraisal" },
+    });
+
+    fireEvent.click(within(box).getByRole("button", { name: "Edit the value of 20/05/2026" }));
+    type(box, /^Where it is from/, "tax_assessment");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent[1]).toMatchObject({
+        method: "PUT",
+        path: "/api/properties/5/values/2",
+        body: { date: "2026-05-20", amount: "1100000", kind: "tax_assessment" },
+      });
+    });
+    await within(box).findByRole("button", { name: "Add value" });
+    fireEvent.click(within(box).getByRole("button", { name: "Edit the value of 20/05/2026" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Delete the value of 20/05/2026" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Delete" }));
+    await waitFor(() => {
+      expect(sent[2]).toMatchObject({ method: "DELETE", path: "/api/properties/5/values/2" });
+    });
+  });
+});
+
+it("reads an amount as typed, and nothing else", () => {
+  expect(amountOf(" ₪1,250,000.50 ")).toBe("1250000.50");
+  for (const bad of ["", "0", "0.00", "-5", "1.234", "1e6", "abc"])
+    expect(amountOf(bad)).toBe(null);
+});

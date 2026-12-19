@@ -1,0 +1,68 @@
+import { origin, PORTS } from "../ports";
+import en from "../src/i18n/en.json" with { type: "json" };
+import he from "../src/i18n/he.json" with { type: "json" };
+import { CSRF } from "./api";
+import { expect, test } from "./base";
+import { portfolioName } from "./portfolio";
+import { ownUser } from "./user";
+
+// A property added on its page, through the real backend, in a portfolio of this test's own on the
+// import server: the empty page, the form, the card with its years, then a phone.
+test.use({ baseURL: origin(PORTS.import) });
+
+test("a property is added, valued and shown by year", async ({ page }, info) => {
+  const locale = info.project.use.locale === "en-US" ? "en" : "he";
+  const all = locale === "en" ? en : he;
+  const s = all.realEstate;
+  const created = await page.request.post("/api/portfolios", {
+    headers: CSRF,
+    data: { name: portfolioName("real estate", info), locale },
+  });
+  expect(created.ok()).toBe(true);
+  const { id } = (await created.json()) as { id: number };
+  await ownUser(page, locale);
+  await page.addInitScript((portfolio) => {
+    localStorage.setItem("tik-portfolio", portfolio);
+  }, String(id));
+  await page.goto("/");
+  await page.getByRole("link", { name: all.nav.realEstate, exact: true }).click();
+  await expect(page.getByText(s.empty)).toBeVisible();
+
+  await page.getByRole("button", { name: s.add }).click();
+  const form = page.getByRole("dialog", { name: s.form.addTitle });
+  await form.getByLabel(s.form.name).first().fill("Example Street 1");
+  await form.getByRole("radio", { name: s.use.rented }).check();
+  await form.getByRole("radio", { name: s.form.bought }).check();
+  await form.getByLabel(s.form.boughtDate).fill("2022-01-01");
+  await form.getByLabel(s.form.price.replace("{{currency}}", "₪")).fill("1000000");
+  await form.getByLabel(s.form.costs.replace("{{currency}}", "₪")).fill("50,000");
+  await form.getByRole("combobox", { name: s.form.city }).fill("Haifa");
+  await form.getByRole("button", { name: s.form.save }).click();
+  await expect(form).toBeHidden();
+
+  const card = page.getByRole("region", { name: "Example Street 1" });
+  await expect(card.getByText(/₪/).first()).toContainText("1,000,000");
+  // An address in Latin letters keeps its own direction on a Hebrew page.
+  await expect(card.locator('bdi[dir="auto"]')).toHaveCSS("direction", "ltr");
+  const bought = card
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: "2022", exact: true }) });
+  await expect(bought).toContainText("4.8%"); // the costs of buying: 50,000 of 1,050,000
+
+  await card.getByRole("button", { name: s.actions.value }).click();
+  const values = page.getByRole("dialog");
+  await values.getByLabel(s.values.date).fill("2022-12-31");
+  await values.getByLabel(s.values.amount.replace("{{currency}}", "₪")).fill("1155000");
+  await values.getByRole("button", { name: s.values.add }).click();
+  await expect(values.getByRole("listitem")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(bought).toContainText("+10.0%");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(card.getByRole("table")).toHaveCount(0);
+  await card.getByRole("button", { name: s.years.help }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByRole("button", { name: new RegExp(all.nav.more) }).click();
+  const more = page.getByRole("dialog", { name: all.nav.more });
+  await expect(more.getByRole("link", { name: all.nav.realEstate })).toBeVisible();
+});

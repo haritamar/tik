@@ -414,6 +414,20 @@ def test_a_payment_of_the_first_day_counts_once(client: TestClient, day: str, pu
     assert (D(year["deposits"]), D(year["gain"])) == (put_in, 500000 - put_in)
 
 
+def test_the_propertys_own_return_is_before_its_mortgage(client: TestClient) -> None:
+    """The yearly figures are the same with a mortgage; the XIRR is the owner's, so it isn't."""
+    home = add(client, first_value=BOUGHT, purchase_costs="50000")["account_id"]
+    save(client, "01/03/2023,rent,owner,ILS,50000,,")
+    value(client, home, "2023-12-31", "1100000")
+    [before] = get(client, "properties")["properties"]
+    statement(client, home, 2023, "550000", {"2023-07-15": "66000"},
+              principal="50000", interest="16000")  # fmt: skip
+    [after] = get(client, "properties")["properties"]
+    for key in ("periods", "put_in", "change", "net_rent", "purchase_costs"):
+        assert after[key] == before[key], key
+    assert after["xirr"]["rate"] != before["xirr"]["rate"]
+
+
 def test_what_was_owed_before_it_is_known_is_never_shown(client: TestClient) -> None:
     home = add(client, first_value=BOUGHT | {"date": "2021-01-01"})["account_id"]
     statement(client, home, 2023, "490000", {"2023-05-15": "10000"}, principal="10000")

@@ -15,13 +15,18 @@ gap itself, labelled as an estimate, when the gap is at most 12 months:
 - **Corrections instead** (the gap's deposits typed by hand, from payslips say, as a manual
   corrections file): their rows dated inside the gap are the gap's movements, no deposits are
   estimated, and only the residual (the jump less their sum) is the estimated FUND_RETURN row.
+- **A restated opening** (this report prints an opening, an adjustment and the updated opening):
+  the jump ends at the printed opening, and the adjustment is a row of its own at the gap's last
+  day, money in or out like any restated opening (ingest/staging.py, `_restate`), never return.
+  It is the report's own figure, so it isn't labelled as an estimate. One cash correction
+  of exactly its amount, typed inside the gap, already books it, so it isn't booked again.
 
 The rows are derived, like `ingest/estimates.py`'s dates: recomputed after every commit and on a
 rebuild from the reports the account then holds, so the order of imports doesn't matter, and they
 go when a report covering the gap arrives. Storage: one derived import per gap (no file, no
 period, so no coverage window of its own; `report_kind` is None, like a derived arrival), holding
-the rows, which say `estimate: "unreported period"` in `raw_json`. Reports and health read the
-gaps back from it. A gap over 12 months, or between reports that overlap, isn't estimated.
+the rows; the estimated ones say `estimate: "unreported period"` in `raw_json`. Reports and health
+read the gaps back from it. A gap over 12 months, or between reports that overlap, isn't estimated.
 """
 
 from __future__ import annotations
@@ -38,12 +43,11 @@ from sqlalchemy.orm import Session
 from tik.db.enums import ImportStatus, ReportKind, TransactionType
 from tik.db.models import Account, Import, Transaction
 from tik.importers.manual import CORRECTION_ACTION
-from tik.importers.phoenix import CURRENT_DEPOSITS, YEARLY_DEPOSITS
+from tik.importers.phoenix import CURRENT_DEPOSITS, RESTATED, YEARLY_DEPOSITS
 
 UNREPORTED_PARSER = "derived-unreported-1"
 UNREPORTED_DEPOSIT = "tik: estimated deposits in an unreported period"
 UNREPORTED_RETURN = "tik: estimated return in an unreported period"
-UNREPORTED_ACTIONS = (UNREPORTED_DEPOSIT, UNREPORTED_RETURN)
 ESTIMATE = "unreported period"  # raw_json["estimate"] of the rows
 TRACK_ESTIMATE = "track months"  # raw_json["estimate"] of a linked track's rows (track_estimate.py)
 # raw_json["estimate"] of the trades estimated between two statements (analytics/early.py).
@@ -71,11 +75,12 @@ class Gap:
     start: date
     end: date
     basis: str
-    jump: Decimal  # this report's opening less the previous report's closing
+    jump: Decimal  # this report's opening (as printed) less the previous report's closing
     deposits: Decimal  # the estimated deposits (zero with the owner's)
+    adjustment: Decimal = Decimal(0)  # what this report's restated opening adds to the printed one
 
     def summary(self) -> dict[str, Any]:
-        return {
+        out = {
             "account_id": self.account_id,
             "start": self.start.isoformat(),
             "end": self.end.isoformat(),
@@ -83,6 +88,9 @@ class Gap:
             "jump": format(self.jump, "f"),
             "deposits": format(self.deposits, "f"),
         }
+        if self.adjustment:
+            out["adjustment"] = format(self.adjustment, "f")
+        return out
 
 
 def _months(start: date, end: date) -> list[tuple[int, int]]:
@@ -144,6 +152,14 @@ def _corrections(session: Session, account_id: int, start: date, end: date) -> l
     )
 
 
+def _typed(adjustment: Decimal, own: list[Transaction]) -> bool:
+    """Whether the user typed the adjustment in by hand: one row of money in or out of exactly its
+    amount. Several such rows are regular deposits, not the adjustment."""
+    cash = (TransactionType.CASH_DEPOSIT, TransactionType.CASH_WITHDRAWAL)
+    same = [t for t in own if t.type in cash and t.amount_ccy == adjustment]
+    return bool(adjustment) and len(same) == 1
+
+
 def find_gaps(session: Session, account: Account) -> list[Gap]:
     """The unreported periods of a pension account: between a report and the next one that
     starts more than a day after the previous reports end, up to 12 months."""
@@ -157,34 +173,49 @@ def find_gaps(session: Session, account: Account) -> list[Gap]:
             months = _months(start, end)
             before = (previous.summary_json or {})["statement"]
             after = (report.summary_json or {})["statement"]
-            jump = Decimal(after["opening"]) - Decimal(before["closing"])
+            closing, updated = Decimal(before["closing"]), Decimal(after["opening"])
             slack = Decimal(1) if before.get("rounded") or after.get("rounded") else CENT
-            if (
-                start <= end
-                and abs(Decimal(before["closing"])) <= slack
-                and abs(Decimal(after["opening"])) <= slack
-            ):
+            own = _corrections(session, account.id, start, end) if start <= end else []
+            opening = Decimal(after.get("printed_opening") or updated)
+            adjustment = updated - opening
+            typed = _typed(adjustment, own)
+            if adjustment and own:
+                # Rows typed before an adjustment say the fund wasn't empty, so the gap is estimated
+                # around them, unless the only one is the adjustment itself.
+                empty = typed and len(own) == 1 and max(abs(closing), abs(opening)) <= slack
+            else:
+                empty = abs(closing) <= slack and min(abs(opening), abs(updated)) <= slack
+            if typed or (empty and abs(updated) <= slack):
+                # The user's row already books the adjustment, or it only takes the fund back to
+                # empty: the gap ends at the updated opening.
+                opening, adjustment = updated, Decimal(0)
+            jump = opening - closing
+            if start <= end and empty:
                 # The fund was empty at both ends: no deposits, no gains, at any length.
-                gaps.append(Gap(account.id, start, end, EMPTY, Decimal(0), Decimal(0)))
+                gaps.append(Gap(account.id, start, end, EMPTY, Decimal(0), Decimal(0), adjustment))
             elif start <= end and len(months) <= MAX_MONTHS:
-                own = _corrections(session, account.id, start, end)
                 if own:
                     basis, deposits = OWNER, Decimal(0)
                 else:
                     per_month = _deposits_per_month(session, previous)
                     basis = AVERAGE
                     deposits = (per_month * len(months)).quantize(CENT, ROUND_HALF_EVEN)
-                gaps.append(Gap(account.id, start, end, basis, jump, deposits))
+                gaps.append(Gap(account.id, start, end, basis, jump, deposits, adjustment))
         if previous is None or (report.period_to or date.min) > (previous.period_to or date.min):
             previous = report
     return gaps
 
 
 def _rows(gap: Gap, owner_sum: Decimal) -> list[tuple[str, TransactionType, date, Decimal]]:
-    if gap.basis == EMPTY:
-        return []
-    months = _months(gap.start, gap.end)
     rows: list[tuple[str, TransactionType, date, Decimal]] = []
+    if gap.adjustment:
+        ttype = (
+            TransactionType.CASH_DEPOSIT if gap.adjustment > 0 else TransactionType.CASH_WITHDRAWAL
+        )
+        rows.append((RESTATED, ttype, gap.end, gap.adjustment))
+    if gap.basis == EMPTY:
+        return rows
+    months = _months(gap.start, gap.end)
     if gap.deposits:
         share = (gap.deposits / len(months)).quantize(CENT, ROUND_HALF_EVEN)
         for n, (year, month) in enumerate(months):
@@ -233,7 +264,9 @@ def _write(
                 currency=account.base_currency,
                 amount_ccy=amount,
                 amount_ils=amount,
-                raw_json={
+                raw_json={"label": RESTATED, "basis": "restated opening"}
+                if action == RESTATED
+                else {
                     "estimate": ESTIMATE,
                     "basis": gap.basis,
                     "date_within": f"{gap.start.isoformat()}/{gap.end.isoformat()}",

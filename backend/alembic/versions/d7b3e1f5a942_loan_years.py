@@ -9,7 +9,7 @@ Written for both dialects: batch mode rebuilds a table on SQLite and issues plai
 Postgres.
 
 Revision ID: d7b3e1f5a942
-Revises: c4d9a7e2b618
+Revises: d8b3f6a1c927
 Create Date: 2026-12-19 21:00:00.000000
 
 """
@@ -23,7 +23,7 @@ import tik.db.types
 from tik.db.migration_util import add_data_version_triggers
 
 revision: str = "d7b3e1f5a942"
-down_revision: str | Sequence[str] | None = "c4d9a7e2b618"
+down_revision: str | Sequence[str] | None = "d8b3f6a1c927"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

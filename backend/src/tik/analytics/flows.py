@@ -161,7 +161,7 @@ class AccountData:
     estimated_note: Note | None = None
     # A property: its value makes the account's, as cash of its currency equal to it, beside the
     # rent a manager holds and less what is owed on it.
-    # `transactions` then begins with its first value, as money put in.
+    # `transactions` then begins with its first value, as money put in (`bought_in`).
     home: Home | None = None
     # For costs: a property's count from its first day, also before its mortgage is known.
     whole: bool = False
@@ -184,7 +184,7 @@ class AccountData:
         if home is not None:
             later = [t for t in transactions if t.value_date >= home.start]
             later = sorted([*later, *loan_moves(account.id, home)], key=lambda t: t.value_date)
-            transactions = [bought_in(account.id, home), *later]
+            transactions = [*bought_in(account.id, home), *later]
         return cls(account, health, transactions, home=home)
 
     @property
@@ -230,7 +230,7 @@ class AccountData:
             self._held = []
             held = ZERO
             for t in sorted(self.transactions, key=lambda t: t.value_date):
-                # `bought_in`, the first one, has no item
+                # the first value (`bought_in`) has no item
                 if t.property_item is not None and (moved := cash_moved(t)):
                     held += moved
                     self._held.append((t.value_date, held))

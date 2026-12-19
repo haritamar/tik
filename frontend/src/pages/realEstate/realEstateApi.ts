@@ -1,0 +1,131 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { api, unwrap, unwrapEmpty } from "../../api/client";
+import { forPortfolio, portfolioKey } from "../../api/keys";
+import type { components } from "../../api/schema";
+import { usePortfolioScope } from "../dataPage/dataApi";
+
+type S = components["schemas"];
+export type Property = S["PropertyOut"];
+export type PropertyFigures = S["PropertyFiguresOut"];
+export type PropertyPeriod = S["PropertyPeriodOut"];
+export type PropertyIn = S["PropertyIn"];
+export type PropertyPatch = S["PropertyPatch"];
+export type PropertyValue = S["PropertyValueOut"];
+export type PropertyValueIn = S["PropertyValueIn"];
+export type Places = S["PlacesOut"];
+
+export function useProperties() {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: portfolioKey(portfolioId, "properties"),
+    enabled: portfolioId !== null,
+    queryFn: async () => unwrap(await api.GET("/api/properties", forPortfolio(portfolioId))),
+  });
+}
+
+export function usePropertyFigures() {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: portfolioKey(portfolioId, "analytics", "properties"),
+    enabled: portfolioId !== null,
+    queryFn: async () =>
+      unwrap(await api.GET("/api/analytics/properties", forPortfolio(portfolioId))),
+  });
+}
+
+/** The towns and areas with a house-price index: the same for everyone until tik is updated. */
+export function usePlaces() {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: portfolioKey(portfolioId, "places"),
+    enabled: portfolioId !== null,
+    staleTime: Infinity,
+    queryFn: async () => unwrap(await api.GET("/api/properties/places", forPortfolio(portfolioId))),
+  });
+}
+
+/** A change to a property: every figure of the portfolio may move with it, so all are refetched. */
+function usePropertyChange<V>(change: (header: ReturnType<typeof forPortfolio>, v: V) => unknown) {
+  const { portfolioId } = usePortfolioScope();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: V) => {
+      await change(forPortfolio(portfolioId), v);
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: portfolioKey(portfolioId) }),
+  });
+}
+
+export function useSaveProperty() {
+  return usePropertyChange(
+    async (
+      { params },
+      save: { id: null; body: PropertyIn } | { id: number; body: PropertyPatch },
+    ) =>
+      save.id === null
+        ? unwrap(await api.POST("/api/properties", { params, body: save.body }))
+        : unwrap(
+            await api.PATCH("/api/properties/{account_id}", {
+              params: { ...params, path: { account_id: save.id } },
+              body: save.body,
+            }),
+          ),
+  );
+}
+
+export function useDeleteProperty() {
+  return usePropertyChange(async ({ params }, id: number) => {
+    unwrapEmpty(
+      await api.DELETE("/api/properties/{account_id}", {
+        params: { ...params, path: { account_id: id } },
+      }),
+    );
+  });
+}
+
+/** Adds a value, or corrects the one with `valueId`. */
+export function useSaveValue(id: number) {
+  return usePropertyChange(
+    async ({ params }, { valueId, body }: { valueId: number | null; body: PropertyValueIn }) =>
+      valueId === null
+        ? unwrap(
+            await api.POST("/api/properties/{account_id}/values", {
+              params: { ...params, path: { account_id: id } },
+              body,
+            }),
+          )
+        : unwrap(
+            await api.PUT("/api/properties/{account_id}/values/{value_id}", {
+              params: { ...params, path: { account_id: id, value_id: valueId } },
+              body,
+            }),
+          ),
+  );
+}
+
+export function useDeleteValue(id: number) {
+  return usePropertyChange(async ({ params }, valueId: number) =>
+    unwrap(
+      await api.DELETE("/api/properties/{account_id}/values/{value_id}", {
+        params: { ...params, path: { account_id: id, value_id: valueId } },
+      }),
+    ),
+  );
+}
+
+/** The value a property starts from: its purchase, or without one the earliest. */
+export function startOf(property: Property): PropertyValue | undefined {
+  return property.values.find((v) => v.kind === "purchase") ?? property.values[0];
+}
+
+/** An amount as typed ("1,250,000") as the API takes it; null when it isn't a positive one. */
+export function amountOf(text: string): string | null {
+  const plain = text.replace(/[,\s₪$]/g, "");
+  return /^\d+(\.\d{1,2})?$/.test(plain) && /[1-9]/.test(plain) ? plain : null;
+}
+
+/** Whether a decimal string from the API isn't zero. */
+export function isSome(amount: string): boolean {
+  return /[1-9]/.test(amount);
+}

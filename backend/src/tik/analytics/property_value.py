@@ -147,6 +147,8 @@ class Home:
     figures: tuple[Figure, ...] = ()
     renovations: Mapping[date, Decimal] = field(default_factory=dict)
     has_series: bool = False  # an index was chosen, whether or not its figures are stored
+    # The costs of buying it as typed with its purchase; 0 where a file's rows state them.
+    purchase_costs: Decimal = ZERO
     mortgage: Mortgage | None = None  # from the bank's statements
     has_mortgage: bool = False  # the user says there is one
     steps: tuple[_Step, ...] = field(init=False, repr=False)
@@ -312,35 +314,52 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
         for p in session.scalars(select(HouseIndexPoint).where(HouseIndexPoint.series.in_(wanted))):
             stored[p.series][p.date] = p.value
     renovations: dict[date, Decimal] = defaultdict(Decimal)
+    costs = details.purchase_costs or ZERO
+    if all(e.kind is not PropertyValueKind.PURCHASE for e in entered):
+        costs = ZERO
     for t in rows:
+        if t.property_item is PropertyItem.PURCHASE_COSTS:
+            costs = ZERO  # the rows say them, one by one
         if t.property_item is PropertyItem.IMPROVEMENT:
             renovations[t.value_date] += abs(t.amount_ccy)  # paid from a manager's cash: negative
     bought = any(e.kind is PropertyValueKind.PURCHASE for e in entered)
     return Home(account.base_currency, details.country, details.occupancy is Occupancy.LIVED_IN,
                 entered, tuple(index_figures(details.index_series, stored)),
-                dict(renovations), details.index_series is not None,
+                dict(renovations), details.index_series is not None, costs,
                 load_mortgage(session, account.id, first_day(entered), bought),
                 bool(details.has_mortgage))  # fmt: skip
 
 
-def _derived(account_id: int, home: Home, day: date, action: str, amount: Decimal) -> Transaction:
+def _derived(
+    account_id: int, home: Home, day: date, action: str, amount: Decimal,
+    item: PropertyItem | None = None,
+) -> Transaction:  # fmt: skip
     """Money in (+) or out (-) that no row says; never added to the session."""
     return Transaction(
         account_id=account_id, value_date=day, raw_action=action, currency=home.currency,
         type=TransactionType.CASH_WITHDRAWAL if amount < 0 else TransactionType.CASH_DEPOSIT,
         amount_ccy=amount, commission=ZERO, custody_fee=ZERO, tax_il=ZERO, tax_foreign=ZERO,
-        raw_json={},
+        raw_json={}, property_item=item,
     )  # fmt: skip
 
 
-def bought_in(account_id: int, home: Home) -> Transaction:
+def first_value(home: Home) -> Decimal:
+    """Its value on its first day, less what a renovation of that day already says."""
+    return home.value(home.start) - home.renovations.get(home.start, ZERO)
+
+
+def bought_in(account_id: int, home: Home) -> list[Transaction]:
     """The property's first value as money put in on its first day, so that its return starts
-    there. Less what a renovation of that day already says, and what was owed then: the loan paid
-    that part, not the owner. A payment of that day is a row of its own, so it comes after."""
+    there, then the costs of buying typed with it, if any. What was owed then isn't in it: the
+    loan paid that part, not the owner. A payment of that day is a row of its own, so it comes
+    after."""
     day = home.start
     owed = ZERO if home.mortgage is None else home.mortgage.owed_before_payments(day)
-    amount = home.value(day) - home.renovations.get(day, ZERO) - owed
-    return _derived(account_id, home, day, "first value", amount)
+    out = [_derived(account_id, home, day, "first value", first_value(home) - owed)]
+    if home.purchase_costs:
+        out.append(_derived(account_id, home, day, "purchase costs", home.purchase_costs,
+                            PropertyItem.PURCHASE_COSTS))  # fmt: skip
+    return out
 
 
 def loan_moves(account_id: int, home: Home) -> list[Transaction]:

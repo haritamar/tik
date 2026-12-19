@@ -81,6 +81,20 @@ def check_area(area: Decimal) -> Decimal:
     return area
 
 
+def check_costs(costs: Decimal) -> Decimal:
+    if not 0 < costs <= MOST or costs != round(costs, 2):
+        raise PropertyError("bad_costs", "the purchase costs are a positive amount, to the cent")
+    return costs
+
+
+def set_purchase_costs(session: Session, details: Property, costs: Decimal | None) -> None:
+    """The costs of buying it, which only a property with a purchase has."""
+    if costs is not None and start_of(session, details).kind is not PropertyValueKind.PURCHASE:
+        raise PropertyError("costs_without_purchase", "purchase costs need a purchase")
+    details.purchase_costs = None if costs is None else check_costs(costs)
+    session.flush()
+
+
 def _checked(country: str, value: Value, today: date) -> Value:
     """The value as it is stored: a month alone is kept as its first day."""
     if value.month_only:
@@ -142,6 +156,33 @@ def values_of(session: Session, account_id: int) -> list[PropertyValue]:
     ))  # fmt: skip
 
 
+def start_of(session: Session, details: Property) -> PropertyValue:
+    """The value the property starts from: its purchase, or without one its first value."""
+    values = values_of(session, details.account_id)
+    bought = [v for v in values if v.kind is PropertyValueKind.PURCHASE]
+    return (bought or values)[0]
+
+
+def set_start(session: Session, details: Property, value: Value, today: date) -> PropertyValue:
+    """Correct the value the property starts from. A purchase given to a property that had only
+    values is one more fact about it: the values known after it stay."""
+    old = start_of(session, details)
+    value = _checked(details.country, value, today)
+    adds = (
+        value.kind is PropertyValueKind.PURCHASE
+        and old.kind is not PropertyValueKind.PURCHASE
+        and value.day < old.date
+    )
+    return set_value(session, details, value, today, None if adds else old)
+
+
+def _drop_costs(session: Session, details: Property) -> None:
+    """Without a purchase there are no costs of buying: kept, they would return with another."""
+    if start_of(session, details).kind is not PropertyValueKind.PURCHASE:
+        details.purchase_costs = None
+        session.flush()
+
+
 def _fits(values: list[PropertyValue]) -> None:
     """What a property's values must hold together: one purchase at most, nothing before it, and
     one value of a kind a day."""
@@ -185,6 +226,7 @@ def set_value(
         old.date, old.amount, old.kind = new.date, new.amount, new.kind
         old.month_only, new = new.month_only, old
     session.flush()
+    _drop_costs(session, details)
     return new
 
 
@@ -195,6 +237,7 @@ def delete_value(session: Session, details: Property, value: PropertyValue) -> N
     _keeps_rows(session, details.account_id, left)
     session.delete(value)
     session.flush()
+    _drop_costs(session, details)
 
 
 def delete_property(session: Session, details: Property) -> None:

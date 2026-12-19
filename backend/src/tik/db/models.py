@@ -339,6 +339,9 @@ class Property(Base):
     # The house-price index that carries its value, e.g. "cbs:60400" (`tik.marketdata.house_index`);
     # None: no index, so the value stays flat.
     index_series: Mapped[str | None] = mapped_column(String(32))
+    # The costs of buying it, as typed with its purchase. They count only while no row of a file
+    # states them (`analytics.property_value.load_home`); None: not said.
+    purchase_costs: Mapped[Decimal | None] = mapped_column(Money)
 
 
 class PropertyValue(Base):
