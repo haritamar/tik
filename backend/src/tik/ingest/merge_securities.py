@@ -87,7 +87,7 @@ def real_symbol(security: Security) -> str | None:
 
 def one_by_symbol(older: Security, newer: Security) -> bool:
     """Whether the newer symbol-only security's rows would find the older one by symbol when
-    imported again (`ImportService._by_symbol`): a coin only a coin, and a compatible currency
+    imported again (`Matching._by_symbol`): a coin only a coin, and a compatible currency
     (a currency that isn't report-stated, on either side, doesn't rule it out)."""
     if (older.price_unit is PriceUnit.CRYPTO) != (newer.price_unit is PriceUnit.CRYPTO):
         return False
@@ -270,7 +270,7 @@ def _merge_claims(session: Session, old: int, new: int) -> None:
             and claim.value == currency
         ):  # (an import may only have said it of the survivor, never a question there)
             same.status, same.answered_at, same.final = claim.status, claim.answered_at, claim.final
-            same.price_unit, same.newest_security = claim.price_unit, claim.newest_security
+            same.price_unit = claim.price_unit
             same.replaced_value, same.replaced_source = claim.replaced_value, claim.replaced_source
             same.replaced_unit = claim.replaced_unit
         session.delete(claim)

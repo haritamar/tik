@@ -568,7 +568,6 @@ def accept(
     else:
         claim.replaced_value, claim.replaced_source = security.currency, security.currency_source
         claim.replaced_unit = security.price_unit
-        claim.newest_security = session.scalar(select(func.max(Security.id)))
         if security.currency is not None:
             # The reports that stated the old one will again: decided already.
             old = find(session, security.id, ClaimField.CURRENCY, security.currency)

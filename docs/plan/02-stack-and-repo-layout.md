@@ -55,8 +55,8 @@ tik/
       cli.py, config.py, access.py (who may open what), storage.py (object storage)
       db/              # models, types (Money, UTCDateTime), seed mappings, locks, backups
       importers/       # one parser per report type, detection, spreadsheet and PDF reading
-      ingest/          # staging, diff, window replacement, account matching, the raw store,
-                       # the upload queue, broker APIs (Kraken, Interactive Brokers), rebuild
+      ingest/          # staging, matching rows to securities and accounts, diff, window replacement,
+                       # the raw store, the upload queue, broker APIs (Kraken, Interactive Brokers), rebuild
       reconcile/       # coverage, roll back and forward, transfers, freshness, Data Health
       marketdata/      # the refresh job: prices, FX, CPI, splits, fund data, catalogs
       analytics/       # flows, returns, series, costs, allocation, classification, fund facts
