@@ -207,6 +207,15 @@ def test_a_file_again_replaces_its_period(client: TestClient) -> None:
     assert sorted(D(r["amount_ccy"]) for r in listed) == [-7, 100, 110]
 
 
+def test_a_rebuild_reads_the_files_again(client: TestClient) -> None:
+    add(client)
+    save(client, "02/01/2023,rent,owner,ILS,100,,", "02/02/2023,improvement,manager,ILS,30,,")
+    shown = ("property_item", "type", "amount_ccy", "external", "account_id", "raw_description")
+    before = [{k: r[k] for k in shown} for r in get_rows(client)]
+    assert main(["rebuild", "--yes"]) == 0
+    assert [{k: r[k] for k in shown} for r in get_rows(client)] == before != []
+
+
 def test_a_property_cannot_start_after_its_rows(client: TestClient) -> None:
     home = add(client)
     url = f"/api/properties/{home['account_id']}/values"
