@@ -116,11 +116,19 @@ By itself, tik only sends requests for public market data, made when tik starts
   cookies, as it does in a browser.
 - **Funder** (funder.co.il): the number of each Israeli mutual fund you hold, to read its price.
 - **Bank of Israel** (edge.boi.gov.il), for exchange rates: the currencies you hold and a date range
-  that starts shortly before your earliest transaction.
-- **Central Bureau of Statistics** (api.cbs.gov.il), for the consumer price index: nothing about you.
+  that starts shortly before your earliest transaction or property value.
+- **Central Bureau of Statistics** (api.cbs.gov.il), for the consumer price index, which says nothing
+  about you. Only if you add a property that follows an Israeli house-price index, also for that
+  index: the national one and, if the property uses it, its district's (Jerusalem, North, Haifa,
+  Center, Tel Aviv or South). So it can see that you have a property in Israel and in which of these
+  districts, never the town or address.
+- **Federal Housing Finance Agency** (fhfa.gov), only if you add a property that follows an American
+  house-price index: one file with every metropolitan area. So it can see that someone uses its
+  index, not which area.
 
 So these sites can see your computer's address, and between them which securities and currencies you
-hold and from about when; never your name, account numbers, balances or amounts.
+hold and from about when, and roughly where a property is (its Israeli district, or that it is in the
+United States); never your name, account numbers, balances or amounts, or what a property is worth.
 
 If you set up fetching from Kraken or Interactive Brokers (their read-only credentials, in the
 environment or in a `.env` file in the checkout, never committed), tik also contacts that broker
@@ -133,12 +141,12 @@ The web interface itself comes from your own computer, with its font included.
 
 ## Market data
 
-Prices and other market data come from third-party sites (Yahoo Finance, Funder, the Bank of
-Israel, the Central Bureau of Statistics), each with its own terms. Funder's terms restrict
-automated collection. Whoever runs tik is responsible for complying with those terms; if you are
-not sure that you may, turn the automatic refresh off (`TIK_AUTO_REFRESH=0`) and enter prices by
-hand or from files. tik also ships lists of Israeli securities and funds compiled from public Tel
-Aviv Stock Exchange and Maya listings; their own terms apply to that data.
+Prices and other market data come from third-party sites (Yahoo Finance, Funder, the Bank of Israel,
+the Central Bureau of Statistics, the Federal Housing Finance Agency), each with its own terms.
+Funder's terms restrict automated collection. Whoever runs tik is responsible for complying with
+those terms; if you are not sure that you may, turn the automatic refresh off (`TIK_AUTO_REFRESH=0`)
+and enter prices by hand or from files. tik also ships lists of Israeli securities and funds
+compiled from public Tel Aviv Stock Exchange and Maya listings; their own terms apply to that data.
 
 ## Disclaimer
 
