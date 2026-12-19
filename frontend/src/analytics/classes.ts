@@ -160,6 +160,21 @@ export function isUnclassified(h: Pick<S["HoldingOut"], "classes" | "security_id
 }
 
 /**
+ * How much of a holding is unclassified: "full" when every part is (leverage aside), "partly"
+ * with the unclassified part's share of the holding (null when the holding has no value to
+ * divide by), or null when no part is unclassified (or the holding is no security).
+ */
+export function unclassifiedPart(
+  h: Pick<S["HoldingOut"], "classes" | "security_id">,
+): { kind: "full" } | { kind: "partly"; share: number | null } | null {
+  if (!isUnclassified(h)) return null;
+  const parts = h.classes.filter((c) => c.asset_class !== "leverage");
+  if (parts.every((c) => c.asset_class === "unclassified")) return { kind: "full" };
+  const part = parts.find((c) => c.asset_class === "unclassified");
+  return { kind: "partly", share: part?.share_of_holding ?? null };
+}
+
+/**
  * "Stocks", or "Mixed: 60% stocks · 40% bonds"; null for a holding with no parts (a loan).
  * `share` words a part's share (the caller knows whether it has a fraction or percent points).
  */
