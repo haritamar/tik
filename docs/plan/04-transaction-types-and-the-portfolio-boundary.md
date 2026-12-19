@@ -4,6 +4,7 @@ An external flow is money crossing the boundary between the investor and the acc
 
 - **inside:** cash lives inside the account (Excellence, Spark, Kraken, a pension fund). External = cash deposits and withdrawals, a pension's insurance premiums, security transfers in or out. Buys, sells, fees and dividends are internal.
 - **outside:** cash lives in the linked checking account (Otsar). External = buys, sells, dividends and interest paid to checking, custody fees, security transfers.
+- **A property (#28)** is `inside`, with an exception row by row: its cash is what a property manager holds for the owner, and rent or a cost that went straight to or from the owner (`outside_cash`) is external by itself. Money the owner puts into the property or sends the manager, and what the manager pays out, are external as deposits and withdrawals are; rent and costs in the manager's hands are internal.
 
 | type | Example raw action | inside | outside |
 | --- | --- | --- | --- |

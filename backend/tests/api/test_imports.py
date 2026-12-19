@@ -146,7 +146,8 @@ def test_settle_what_tik_cannot_know(client: TestClient) -> None:
     )  # fmt: skip
     question = preview["account_question"]
     assert question == {"decision": "create", "suggested_account_id": None, "candidates": [],
-                        "needs_kind": True, "default_name": "Spark"}  # fmt: skip
+                        "needs_kind": True, "may_create": True,
+                        "default_name": "Spark"}  # fmt: skip
     assert set(preview["blockers"]) == {"assign an account", "map the unknown actions"}
     error(commit(client, spark["id"]), 409, "import_blocked")
     url = f"/api/imports/{spark['id']}"

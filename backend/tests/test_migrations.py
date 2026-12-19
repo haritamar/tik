@@ -708,20 +708,21 @@ def test_external_id_per_account_migration() -> None:
     cfg = alembic_config(settings.db_url)
     command.upgrade(cfg, "dd3ed22a7e58")
 
-    def transaction(account: int, external_id: str | None) -> Transaction:
-        return Transaction(
-            account_id=account, import_id=1, fingerprint=external_id or "f",
-            external_id=external_id, value_date=date(2026, 1, 2),
-            type=TransactionType.CASH_DEPOSIT, raw_action="deposit", currency="USD",
-            amount_ccy=Decimal("10.5"), raw_json={},
-        )  # fmt: skip
+    def transaction(account: int, external_id: str | None) -> dict[str, object]:
+        return {"account": account, "external_id": external_id, "print": external_id or "f"}
 
-    def add(*rows: object) -> None:
+    def add(*rows: dict[str, object]) -> None:  # plain SQL: the model has later columns
         engine = make_engine(settings.db_url)
+        insert = text(
+            "INSERT INTO transactions (account_id, import_id, fingerprint, external_id, value_date,"
+            " type, raw_action, currency, amount_ccy, commission, custody_fee, tax_il, tax_foreign,"
+            " raw_json) VALUES (:account, 1, :print, :external_id, '2026-01-02', 'CASH_DEPOSIT',"
+            " 'deposit', 'USD', '10.5', '0', '0', '0', '0', '{}')"
+        )
         try:
-            with Session(engine) as s:
-                s.add_all(rows)
-                s.commit()
+            with engine.begin() as conn:
+                for row in rows:
+                    conn.execute(insert, row)
         finally:
             engine.dispose()
 
