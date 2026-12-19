@@ -1,0 +1,171 @@
+## Connector for AI assistants
+
+A person adds tik to their AI assistant by its address, signs in once, and can then say "add last month's manager statement" in any chat. The assistant reads the document and sends tik what it says; tik checks it and shows it on Data, where the person approves it. The connector is a remote MCP server (Model Context Protocol, an open standard) beside tik's API, and nothing in it is specific to one assistant (#45).
+
+This section is the design, and nothing of it is built yet. Each part says so until the PR that builds it changes that.
+
+**Principles** (decided with the maintainer, 11/12/2026 and 19/12/2026):
+
+- **An assistant prepares, a person approves.** Approving happens in tik, signed in to the app, never with a connector token, an admin's included. An assistant's answer is never recorded as the person's.
+- **What comes through it is manual input**, labelled so, whatever document it was read from, and it names its source.
+- **tik computes and checks;** the assistant only sends what a document says. An unclear figure is flagged, never guessed.
+- **It never runs SQL,** and its instructions never tell an assistant to collect data from a website whose terms forbid it (#32).
+
+### What each kind of write does
+
+| Kind | Examples | How it is applied |
+| --- | --- | --- |
+| Read | accounts, open questions, missing data, securities without a price or a class | directly |
+| Data | rows, a property's values, comparable sales | staged; a manager confirms on Data |
+| Answers that change numbers | transfer pairs, what happened to units, quiet periods, the portfolio's own tags | proposed with a reason and a source; a manager of the portfolio approves them together on Data |
+| Shared security data | ticker, currency, manual price, split, fund fee and exposure, classification | suggested with a source link; an admin approves |
+| Harmless settings | an account's name, how often its report is expected | directly, logged, can be undone |
+| Never | members and access, sign-in, deleting, rebuilds, an account's portfolio group, saving fetched reports without asking | only in tik itself |
+
+### Tools
+
+Names are stable: a person's "always allow" in an assistant goes by the name. Reading and writing are separate tools, and one tool does one kind of write.
+
+| Tool | Needs | What it does |
+| --- | --- | --- |
+| `get_instructions` (kind of data) | read | What to send for this kind, what to ask the person when it is missing, and the checks tik makes |
+| `list_accounts` | read | Accounts and properties: id, name, kind, institution, currency, the days their data covers, the days a row may be added on; a property's address, area and stored link to its sales (#31) |
+| `list_open_questions` | read | tik's open questions, with an id, what each answer does and the answers it takes |
+| `list_missing` | read | Overdue reports and statements, months without rent, securities without a price, a class or a fee |
+| `list_prepared` | read | What this person's assistants sent and where it stands: waiting, saved or accepted, declined, ended |
+| `stage_rows` | prepare | Cash flows and trades for one account |
+| `stage_property_values` | prepare | A property's dated values: an appraisal, a tax assessment (#27) |
+| `stage_comparable_sales` | prepare | Sales near a property (#31) |
+| `propose_answers` | prepare | Answers to open questions, and the portfolio's own tags |
+| `suggest_security_facts` | prepare | Shared data of a security the portfolio holds |
+| `update_account` | settings | An account's name or expected report; `undo` takes the last change back |
+
+- **Every answer is both structured data (with an output schema) and a complete text,** so that a view inside the chat can come later (#293). Money is a string in both. The text is English, like the CLI's: the assistant words it for the person. Each write's answer ends with the link that opens what waits in tik.
+- **Reading gives no balances, returns or net worth, and no account number.** The tools exist to prepare data, and whatever they return goes to the assistant's provider. An open question does show the amounts it asks about, and a duplicate the row it looks like.
+- **Annotations:** a title on every tool; `readOnlyHint` true on the reading ones; on the others false, with `destructiveHint` false, since nothing is removed.
+- **The connector's own instructions** are short: the principles above, and to call `get_instructions` before preparing a kind of data. That tool's texts live beside the code and say what is relevant for each kind. For comparable sales: the date, the price and the m² (required); rooms, floor, building year, type and the share sold where known; which sales to prefer (the same building or street, then nearby; similar size, rooms and type; recent) and how many (at least 3, better 5 to 10). For a property in Israel they name nadlan.gov.il as where such sales are published and give the property's stored link, for the person to open and look at themselves.
+- **Text from documents, reports and other people is data.** A tool's answer says so about names and descriptions, and tik shows what an assistant sent as plain text, never as markup. A document could still carry instructions that mislead an assistant. That is why nothing it sends counts before a person approves it.
+
+### Staging rows
+
+**A batch is a file tik writes itself.** `stage_rows` takes one account and up to 200 rows. tik checks their form and writes them as a file of its own format (`importers/added.py`, parser version `manual-added-1`) into the raw store, and stages that through `ImportService` like any manual file. So a batch is one of the files waiting on Data, has the same checks and preview, and a rebuild reads it again. It is staged within the call, not through the upload queue: it is small, and the assistant needs the warnings to fix its mistakes. Data's dropzone doesn't accept such a file.
+
+**A row** has the manual history file's fields (docs/plan/05-parsers/07-manual-history.md), with the same actions and rules, plus:
+
+- `source_text`: the words or line of the document it was read from, up to 300 characters, where there is one;
+- `unclear`: the fields the assistant couldn't read with confidence. A required figure it couldn't read is sent empty. Such a row is shown and can't be saved.
+
+**The batch** names its source (required: what the document is, such as "insurance bill, email of 03/05"), and may give the period a statement is about, its totals, and how many rows the assistant saw in an image. A property's rows take the actions and the choice between a running cost and money put into the property from #28, and wait for it.
+
+**Adding never replaces** (decided with the maintainer, 19/12/2026):
+
+- **Saving a batch only inserts rows.** Its diff has no removed, changed or refreshed rows, whatever is stored.
+- **No other manual input removes them.** Each row's `external_id` is `added:<the file's hash, 40 characters>:<row>`, which is also its fingerprint, so it never equals another row. A manual history or corrections file imported again leaves such rows out of what it replaces, as does another batch.
+- **An added row is either history or a correction,** by the rules those files have: inside the account's official coverage it is a correction, before it or in an account with no official reports it is history, and elsewhere it is refused with the reason. tik decides, the preview says which, and the saved import records it. Its raw action has the same prefix (`correction: ` or `manual: `), so labels, estimated periods and official reports treat it as they treat those rows. An official report imported later over history still wins, and its preview lists the added rows it replaces.
+- **Coverage:** a batch doesn't say that its days are complete, so it fills no gap. Rows before the account's history starts need more: the assistant must give `covers`, the period for which the document is the whole record, and the person confirms that period as for any file. In an account with no official reports, batches and history files together cover the days from the first to the last of them, with no question about the days between.
+
+**Sent twice.** The same batch for the same account has the same hash: while it waits the first one is returned, and once saved the answer is "already added". To correct a batch that still waits, the assistant sends it again naming the one it `replaces`; that works only for a batch of the same connection that nobody has answered anything about yet.
+
+**Likely duplicates are asked about, never dropped.** A new row is compared with the account's rows from any source, with the other waiting batches and with its own batch. It is a likely duplicate when direction and currency are the same, the amount is the same before or after its fee and tax, and the dates are at most 10 days apart; for a one-off cost such as a repair, at most 45, since a bill and the manager's statement can be a month apart. The preview shows the two beside each other, each with its source, and asks "Is this the same one?". Yes leaves the new row out, no keeps both, and the batch can't be saved before each is answered.
+
+**Totals are checked by tik.** The assistant sends the totals a document states, from a fixed list: the total of each action, all money in, all money out, cash held at the start and at the end, and the payout. tik compares each with the rows, and checks that cash at the start, plus money in, less money out and the payout, gives cash at the end. A difference above one cent is shown with both figures, and saving then takes a confirmation of its own.
+
+**The preview,** besides what every file shows: the source; each row with its `source_text` beside it; the unclear fields marked; "The assistant saw N rows and sent M" when they differ or for an image; duplicates; totals. A person can leave any row out. They can't edit one: they ask the assistant to send the batch again. Rows left out and answers are kept on the import, so a rebuild repeats them. "Approve all" never includes a batch with an open question, an unclear row or a total that doesn't agree.
+
+**After saving,** a manager can remove a batch on Data ("Remove these rows", in the app only), as a single wrong row can't be replaced by importing a better file. It deletes exactly that import's rows, after a backup like a commit, and a rebuild no longer reads it. The same batch may then be sent again.
+
+**Waiting:** a batch is discarded after 30 days without an answer, not 7, since the person has no file to upload again. At most 20 wait per portfolio.
+
+**A property's values and comparable sales** are staged in the same way and shown on Data with the same source, unclear marks and duplicates. Saving writes them through the functions behind the forms of #27 and #31, with those forms' checks; tik computes the estimate. A value of the same kind and day as a stored one is asked about and never overwrites it, and a second purchase is refused. Like values typed in the app, they are kept by a rebuild, which doesn't read their files again, and are removed in the property's own form.
+
+### Proposed answers
+
+**What can be proposed:** what Data asks a manager, with the same answers: quiet periods, transfer pairs, arrivals, cash pairs and what happened to units, closed accounts, pension tracks, splits in old statements, whether two entries are one fund, what a security is, and an unknown action in a waiting file. And the portfolio's own tags. The list of questions is exactly what that person sees in the app, so a question that went to an admin because others hold the security isn't in it, and nothing says why.
+
+**Storage:** `proposals`: portfolio, sender, connection, kind, the subject, the answer, a reason (up to 500 characters), a source (up to 300), status (waiting, approved, declined, ended), when, and who decided. The subject is named by what survives a rebuild (an account and a fingerprint, an account and a day), as a question's notification is. One proposal waits per question; a later one from the same person replaces it, and one from another person is refused while it waits. At most 50 wait per portfolio.
+
+**On Data** the question's own card shows it: "Your assistant suggests: yes" (or whose it is), the reason, the source and what the answer does. A question with a proposal counts once. The card's buttons work as always, so a person can pick another answer. "Approve suggested answers" lists every one with a checkbox and applies those chosen.
+
+**Approving** (`POST /proposals/approve`, a manager, with the app's session) sends each proposal with a token of what was shown. tik locks the portfolio and, for each, checks that the question is still open and reads the same, then records the answer through the function its own route uses, with the approver's rights. One that no longer fits is left unapplied and listed. "Change answer" undoes it as any other. A proposal ends when its question is answered or goes away, and after 30 days.
+
+**Declining** one leaves the question open. The assistant sees that it was declined.
+
+### Suggestions for shared security data
+
+A security is shared by every portfolio, so only an admin changes it (old#150; docs/plan/13-storage-backup-and-hosting-readiness.md, "Isolation between users"). Through the connector, or with "Suggest a change" in the security's details, anyone who manages a portfolio may suggest a value for a security it holds. An admin's own suggestions go the same way. No number changes until one is accepted.
+
+**Storage:** `security_suggestions` (security, field, value, source link, the value stored when sent, status, when answered, what accepting replaced), unique per security, field and value; and `security_suggestion_senders` (suggestion, user, portfolio, reason, when). They are tables of their own beside `security_claims`: a claim is what a committed report says and is open while that import has rows, which a suggestion has none of. What fits is shared: the admin's card and its place in Questions for you, `AdminOnly` and `NotInDemo`, locking the security, refusing an answer to something that changed since it was shown (`question_changed`), and changing an answer back. A claim and a suggestion of the same value are one card, and answering it settles both.
+
+**Fields:** ticker, currency, a price on a day, a split, a fund's fee, equity, currency and bond exposure, and each part of the classification. Each value is an amount, a date, a code or a choice from a list, checked as the admin's own form checks it. A currency that a report states can't be suggested away (`currency_known`), as it can't be picked by hand.
+
+**What the admin sees:** the security, the field, the value now, the suggested value, the link with its domain, and that it applies to every portfolio. Never who sent it, how many did, from which portfolio, or any amount of theirs. A test reads the route's whole answer for this. No free text from someone else reaches the admin: the reason is shown only to its sender. A link must be https with a public host name, without a user name or password in it, and up to 500 characters. tik never opens it; it opens in a new tab, without saying where from.
+
+**Asked once:** the same suggestion from several people is one question. A declined value isn't asked again without a source link not seen before. When the stored value changed meanwhile, the card shows the new one and the admin is asked again. A suggestion ends when the value is stored in another way, or none of its senders' portfolios holds the security any more. Each person may have 20 open.
+
+**What the sender sees:** waiting, accepted or declined. **A decline shows from the day after they sent it, never at once,** because an immediate one would tell them that somebody else holds the security and asked before. An accepted value is stored as a manual one, and the security's details show its source link while that value is the one stored.
+
+### Settings changed directly
+
+`update_account` changes an account's name or its expected report at once, for a manager. `connector_changes` keeps each change: the connection, the account, the field, the old and the new value, when, and whether it was undone. Settings lists them with "Undo", which is refused when the value has changed since.
+
+### Sign-in and access
+
+**OAuth only, with no API keys** (decided with the maintainer, 19/12/2026). The person adds `<TIK_PUBLIC_URL>/api/connector/mcp` to their assistant and is sent to tik. They sign in as usual if they aren't, and agree on a consent page. They never see or copy a token. The sign-in provider still says who they are; tik issues the connector's own tokens, which are never the app's session.
+
+**The authorization address** (`GET /api/connector/authorize`) first asks for the app's sign-in, with itself as the page to come back to (`next`, up to 2,000 characters), and reads nothing a client sent until the person is signed in. Then it checks the request, keeps it for 10 minutes and opens the consent page. Agreeing is a change made by the app's own page, with its session and cross-site check.
+
+**The consent page** (a page of the app) names the assistant and, prominently, the host it will send the person back to, since a name can be anyone's. It asks which portfolio (one per connection, never the demo) and what the assistant may do: read, prepare, change harmless settings. A viewer can only allow reading. It says that what the assistant reads goes to its provider, and that nothing it prepares counts before it is approved in tik. An address on the person's own computer (`localhost`) gets a warning, as any program there can claim it.
+
+**The libraries:**
+
+- **[Authlib](https://docs.authlib.org/)** for the authorization server: its framework-independent core checks the authorization request and redirect address, PKCE, the code exchange, refreshing and revoking, and adds the issuer to its answers (RFC 6749, 7636, 7009, 8414, 9207). It is released often, marked production-stable, supports Python 3.14 and is BSD-licensed. Security advisories for it do appear, so its updates are taken promptly (Dependabot). It has no adapter for Starlette, so tik writes a small one, and the storage. Three defaults are changed, each with a test: only the `S256` challenge, always required (its default also takes `plain`); a new refresh token at each use (its default keeps the old one); and codes and refresh tokens are read with their row locked, in the transaction that uses them, so two requests can't both use one.
+- **The official MCP Python SDK** (`mcp`) for the protocol and for checking the token on each request. It can also embed an authorization server, which isn't used: its own documentation advises new servers against that, and it doesn't support the way clients register below.
+- Not chosen: FastMCP (it leaves codes, storage and consent to the app, and calls running a full OAuth server a pattern most should avoid); oauthlib (no Starlette support either, and fewer of the standards above); a hosted identity service (another company and account for each deployment, and the choice of a portfolio would still be tik's).
+
+**How a client registers: by a Client ID Metadata Document only.** Its client id is an https address, where a small JSON document gives its name and redirect addresses. The MCP specification (2026-07-28) recommends this and deprecates dynamic registration, which would also let strangers write to tik's database. Both assistants checked below support it. Reading a document is the only request tik makes to an address a stranger chose, so: only for a signed-in person allowed to use tik; https on port 443; the host's addresses looked up once, all public, and the one checked is the one connected to; no redirects; 5 seconds and 10 KB; kept as its cache headers say, for at most a day. The redirect address must be in the document exactly, and https, or http on `localhost`, where only the port may differ. Clients are public (`none` at the token endpoint), protected by PKCE.
+
+**Tokens** are random and opaque, and only their SHA-256 is stored. An access token lasts an hour and works only at the connector's address: the `resource` a client names must be exactly that address (RFC 8707). A refresh token is replaced at each use. The old one still works for 60 seconds, for an answer lost on the way; used later, it ends the connection, as someone else may have it. A code lasts 60 seconds and works once. A connection ends after 90 days without use, and a year after the person agreed.
+
+**Each request is checked again,** as for the app (`identify`, `role_in`): the connection is open, the person may still sign in and is still a member, and their role now allows the tool. So removing someone from a portfolio or from People ends their access at the next call. "Sign out on all devices" and `tik members unlink` end their connections too. A missing permission answers 403 `insufficient_scope`, with which is needed.
+
+**Settings lists the person's connections:** the assistant, its host, the portfolio, what it may do, when it was allowed and last used, with "Disconnect", which takes effect at the next request. At most 10 per person.
+
+**A token opens nothing else.** Only the connector's endpoint reads it; every other route goes by the session cookie, and the connector never reads that cookie. So approving, declining and undoing can't be reached with one. Known limit: tik can't tell a person from an assistant that drives the person's own signed-in browser.
+
+**Tables:** `connector_clients` (the documents read), `connector_requests` (a consent being asked, 10 minutes), `connector_codes`, `connections` (user, portfolio, client, what is allowed, session version, when) and `connector_tokens`. `imports` gets a nullable `connection_id`. `tik copy-db` leaves them all out, since a connection belongs to one address. Deleting a portfolio deletes its connections, proposals and changes.
+
+### Where it runs
+
+- **In the API's own process,** as routes under `/api/connector/`, on a server only and only when `TIK_CONNECTOR=1`. Without it every one of its addresses answers 404. A local tik has no sign-in and no address an assistant's service could reach.
+- **Stateless:** each request stands alone and gets one JSON answer, with no sessions or streams, so any instance or worker can serve it. The SDK also serves clients of the specification before (2025-11-25), which assistants still use. Tools run in a thread, as the database code is synchronous.
+- **Addresses outside `/api`:** clients look for `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource/api/connector/mcp`. The app serves them, and a deployment with a CDN in front sends them to the app (`firebase.json` gets both rewrites). Nothing of the connector may be cached on the way. That the `Authorization` header arrives through the CDN is the first thing to check on a deployment.
+- **The app's cross-site check** goes by a header that assistants don't send, so exactly three addresses are left out of it: the MCP endpoint, the token endpoint and revocation. None reads a cookie. The MCP endpoint refuses a foreign `Origin`, and no cross-origin headers are sent.
+- **Limits:** 1 MB per request, 60 calls a minute per connection. Writes are refused during a rebuild, like the app's.
+- **Logs** have the tool's name, the connection's id and the result code: never a token, an argument or an answer. An unexpected error goes to the error log, masked as any other.
+- **Releases** (AGENTS.md, "Migrations"): reading the new file format and values ships a release before anything writes them, so that going back one release can still rebuild.
+
+### Tests that bind it
+
+- **Isolation:** every tool, called with a token of one portfolio and the ids of another (accounts, questions, batches), answers as for ids that don't exist.
+- **Nothing is saved by itself:** every tool is run with valid input and only the tables listed as prepared data change (and, for `update_account`, its two fields). Transactions, prices, securities, answers and tags stay as they were.
+- **No token approves:** every route of the app, called with a connector token and no cookie, answers 401, an admin's token included. A new route is covered without being named.
+- **Adding never removes:** random sequences of batches, history files and corrections, with a rebuild, leave every added row in place unless an official report or a person removed it.
+- **An admin's view** of a suggestion holds no person, portfolio, amount of theirs or reason.
+- **OAuth:** a used or expired code, a wrong verifier, `plain` or no challenge, a redirect address not in the document, another `resource`, an old refresh token, two requests with one token at once (on Postgres), a removed member, and a document address that leads to a private network.
+- **Coverage stays complete:** a test lists every route that changes something and every question Data asks. Each has a connector tool or an exemption that says why, and an entry that is no longer true fails too, as with the demo's (docs/plan/20-demo-portfolio.md).
+- **Two assistants:** before a release that changes sign-in or tools, adding the connector and staging a batch is tried in at least two.
+
+### What assistants require
+
+Checked on 19/12/2026 in their own documentation; it changes, so look again before building.
+
+| | Claude | ChatGPT |
+| --- | --- | --- |
+| Who can add a custom connector | Every plan (one on Free); on Team and Enterprise an owner adds it | Business, Enterprise and Edu; the pages name no other plan |
+| On a phone | Yes | No, web only |
+| A developer setting for tools that write | None mentioned | Not needed |
+| Registration | Metadata document (when the server announces it and `none`), dynamic, or one's own client | Metadata document preferred, dynamic, or one's own client |
+| Confirming a write | Asks, with "always allow" | Asks by default; a tool without `readOnlyHint` counts as writing |
+| Limits | 240 seconds and about 150,000 characters per call | None found |
+
+Sources: [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), [Claude: custom connectors](https://support.claude.com/en/articles/11175166), [Claude: authentication](https://claude.com/docs/connectors/building/authentication), [ChatGPT: custom MCP servers](https://help.openai.com/en/articles/12584461), [ChatGPT: authentication](https://developers.openai.com/apps-sdk/build/auth), [MCP Python SDK: authorization](https://py.sdk.modelcontextprotocol.io/run/authorization/).
