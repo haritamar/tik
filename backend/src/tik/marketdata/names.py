@@ -50,11 +50,11 @@ def display_names(security: Security) -> DisplayNames:
 
 
 def shown_as(securities: Iterable[Security], needle: str) -> set[int]:
-    """The securities one of whose shown names contains `needle` (a `plain_name`,
-    lower case)."""
+    """The securities one of whose shown names, or the report's, contains `needle` (a
+    `plain_name`, lower case)."""
     return {
         s.id
         for s in securities
         for names in [display_names(s)]
-        if any(needle in plain_name(n).lower() for n in (names.he, names.en))
+        if any(needle in plain_name(n).lower() for n in (names.he, names.en, s.name))
     }

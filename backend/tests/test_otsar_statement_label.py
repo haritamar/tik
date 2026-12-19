@@ -70,6 +70,13 @@ def test_a_mislabelled_row_is_read_as_the_usd_row_it_is_per_unit() -> None:
     assert not good.warnings
 
 
+def test_the_note_names_a_security_without_html_entities() -> None:
+    rows = [(*h[:2], "SYNTH R&amp;D", *h[3:]) if h[1] == STOCK else h for h in ms.OTSAR_STATEMENT]
+    (note,) = parse(mislabelled=frozenset({STOCK}), holdings=rows).warnings
+    assert note.params["security_name"] == "SYNTH R&D"
+    assert note.startswith("SYNTH R&D: ")
+
+
 def test_a_mislabelled_per_100_row_is_stored_per_unit() -> None:
     result = parse(mislabelled=frozenset({BOND}))  # the reference (the stock) comes before it
     row = next(h for h in result.holdings if h.security.key == BOND)

@@ -109,6 +109,10 @@ def test_search_finds_a_security_by_either_name(
     assert kinds(client, q="ETF) ת״א 125") == ["BUY"]  # its Hebrew name, gershayim typed
     assert kinds(client, q="ksm etf (4a) ta-125") == ["BUY"]  # its English name
     assert kinds(client, q="S2222222") == ["SELL"]
+    # One stored with an HTML entity, before importers decoded them, is found as it is shown.
+    other.name = "R&amp;D FUND"
+    session.commit()
+    assert kinds(client, q="r&d fund") == ["SELL"]
 
 
 def test_search(client: TestClient, books: tuple[Book, Session]) -> None:

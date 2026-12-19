@@ -413,7 +413,8 @@ def excellence_transactions_xlsx(txs: list[ExcTx] = EXC_TXS) -> bytes:
 EXC_FOREIGN = "4444444"
 EXC_HOLDINGS = [  # (number, name, quantity, price, value_ils, value_ccy, cost)
     (EXC_STOCK[0], EXC_STOCK[1], D(8), D(15600), D("1248.00"), D("1248.00"), D(15000)),
-    (EXC_FOREIGN, "SYNTH WORLD UCITS ETF LN", D(5), D("100.50"), D("1733.63"), D("502.50"),
+    # The export leaves an HTML entity in a name (#282).
+    (EXC_FOREIGN, "SYNTH R&amp;D WORLD UCITS ETF LN", D(5), D("100.50"), D("1733.63"), D("502.50"),
      D("98.00")),
     ("9999905", "פחק בבנק", D(8000), D(1), D("8000.00"), D("8000.00"), D(1)),
 ]  # fmt: skip

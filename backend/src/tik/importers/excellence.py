@@ -40,6 +40,7 @@ from tik.importers.base import (
 )
 from tik.importers.workbook import Row, Sheet
 from tik.notes import Note
+from tik.text import decode_entities
 
 TX_SHEET = "תנועות היסטוריות"
 HOLDINGS_SHEET = "יתרות מקוונות"
@@ -218,7 +219,7 @@ def _currency_note(key: str, name: str | None) -> Note:
         "foreign_currency_unknown",
         f"security {key}: foreign, currency not stated in the report",
         security_key=key,
-        security_name=name or key,
+        security_name=decode_entities(name) if name else key,
     )
 
 

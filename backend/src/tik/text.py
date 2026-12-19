@@ -6,8 +6,10 @@ goes through `normalize_text` first.
 
 from __future__ import annotations
 
+import html
 import re
 import unicodedata
+from html.entities import html5
 
 _WHITESPACE = re.compile(r"\s+")
 # Every character `normalize_text` turns into a plain space (what `\s` matches, besides the
@@ -45,6 +47,25 @@ _TRACK_AMPERSAND = re.compile(r"(?<=[^\W\d_])1;(?=[^\W\d_])")
 def track_label(name: str) -> str:
     """A pension or gemel track's name as shown and compared; the stored one is the file's."""
     return _TRACK_AMPERSAND.sub("&", name)
+
+
+# An HTML entity, closed by its semicolon: "AT&T" or "R&LT" without one is the name's own text. The
+# digits are bounded, as the number comes from a file.
+_ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|([A-Za-z][A-Za-z0-9]{1,31}));")
+
+
+def decode_entities(name: str) -> str:
+    """A security's name with the HTML entities some reports leave in it as their characters
+    ("R&amp;D" is R&D). One pass: what a decoded name says is never decoded again here."""
+
+    def character(match: re.Match[str]) -> str:
+        known = match[1] is None or f"{match[1]};" in html5
+        return html.unescape(match[0]) if known else match[0]
+
+    decoded = _ENTITY.sub(character, name)
+    if decoded == name:
+        return name
+    return normalize_text(decoded) or name
 
 
 def plain_name(name: str) -> str:

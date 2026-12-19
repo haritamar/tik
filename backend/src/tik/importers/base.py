@@ -38,7 +38,7 @@ from tik.importers.workbook import (
     read_xlsx,
 )
 from tik.notes import Note
-from tik.text import normalize_text
+from tik.text import decode_entities, normalize_text
 
 if TYPE_CHECKING:  # tik.diagnostics imports this module: only its types are needed here
     import pypdf
@@ -123,6 +123,11 @@ class SecurityRef:
     # (not the currency a trade was paid in, or one assumed for a kind of asset): only a stated
     # currency may set, replace or conflict with the one stored.
     currency_stated: bool = False
+
+    def __post_init__(self) -> None:
+        # Here, so that every importer's names are stored and shown without HTML entities.
+        if self.name is not None:
+            object.__setattr__(self, "name", decode_entities(self.name))
 
 
 @dataclass

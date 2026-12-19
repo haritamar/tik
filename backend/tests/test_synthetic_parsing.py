@@ -302,3 +302,13 @@ def test_excellence_switch_and_other_real_patterns() -> None:
         Decimal("-1.50"),
         Decimal("-1.50") * Decimal("3.61"),
     )
+
+
+def test_a_name_with_an_html_entity_is_read_as_its_character() -> None:
+    """The report's cell says "R&amp;D" (#282); the raw row keeps it as it is."""
+    result = parse("excellence_holdings.xlsx")
+    held = next(h for h in result.holdings if h.security.key == make_synthetic.EXC_FOREIGN)
+    assert held.security.name == "SYNTH R&D WORLD UCITS ETF LN"
+    assert "SYNTH R&amp;D WORLD UCITS ETF LN" in held.raw.values()
+    noted = [w.params["security_name"] for w in result.warnings if "security_name" in w.params]
+    assert noted == ["SYNTH R&D WORLD UCITS ETF LN"]

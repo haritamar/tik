@@ -83,6 +83,13 @@ def edit(rows: list[dict[str, str]], index: int, **changes: str) -> list[dict[st
 # --- parsing ----------------------------------------------------------------------------------
 
 
+def test_a_description_escaped_twice_is_read_as_its_character() -> None:
+    data = ms.ibkr_flex_xml().replace(b"TEST WORLD", b"TEST R&amp;amp;D")
+    result = parse(ReportFile("flex.xml", data))
+    names = {i.security.name for i in (*result.transactions, *result.holdings) if i.security}
+    assert names == {"TEST R&D UCITS ETF"}
+
+
 def test_rows_snapshot_and_cash() -> None:
     result = parse(flex())
     by_id = {t.external_id: t for t in result.transactions}

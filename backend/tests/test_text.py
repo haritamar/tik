@@ -1,6 +1,6 @@
 import pytest
 
-from tik.text import normalize_text
+from tik.text import decode_entities, normalize_text
 
 
 @pytest.mark.parametrize(
@@ -32,3 +32,24 @@ def test_space_marks_are_every_whitespace_normalize_text_collapses() -> None:
             "\u202f", "\u205f", "\u3000", "\u00a0"} <= set(SPACE_MARKS)  # fmt: skip
     assert " " not in SPACE_MARKS
     assert all(normalize_text(f"a{c}b") == "a b" for c in SPACE_MARKS)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("R&amp;D Fund", "R&D Fund"),
+        ("&quot;A&quot; &lt;B&gt; C&#39;s &#x26; D", '"A" <B> C\'s & D'),
+        ("a&nbsp;b", "a b"),
+        ("&#8220;A&#8221;", '"A"'),  # spelled as any other cell's quotes
+        ("&amp;lt;", "&lt;"),  # one pass
+        # Not entities: a name's own text, however close.
+        ("AT&T", "AT&T"),
+        ("R&LT Fund", "R&LT Fund"),
+        ("R&LTX; Fund", "R&LTX; Fund"),
+        ("A  &  B;", "A  &  B;"),  # and nothing else in the name changes
+        ("&#1;", "&#1;"),  # never an empty name
+        ("&#" + "9" * 5000 + ";", "&#" + "9" * 5000 + ";"),
+    ],
+)
+def test_decode_entities(raw: str, expected: str) -> None:
+    assert decode_entities(raw) == expected
