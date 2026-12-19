@@ -17,8 +17,8 @@ attach ID` opens one to watch or step in (Ctrl+Z leaves it running). They outliv
 it again and it picks up the ones it left (old#351). A worker that
 must ask the maintainer posts a question block on the issue (ship-pr, "Asking from a headless
 session"), labels it `needs-maintainer`, releases the claim and exits. A worker that ends any other
-way without closing the issue, or runs past --max-hours, has its claim released and `ready`
-removed, so it isn't retried.
+way without closing the issue, or runs past --max-hours, has its claim released, `ready`
+removed, so it isn't retried, and `needs-maintainer` added, so it isn't forgotten (#332).
 
 Before choosing, `run` checks each ready issue (`check`, old#562): a "Touches" section of backticked
 paths, and a "Depends on" of issue numbers or "Nothing". An issue that fails gets one fixer: a short
@@ -1028,11 +1028,14 @@ class Runner:
         say(f"#{issue.number} was claimed by another session first: left to it")
         return False
 
-    def release(self, number: int, why: str, *, unready: bool) -> None:
-        """Give the issue back; `unready` also takes it off the queue, so it isn't retried."""
+    def release(self, number: int, why: str, *, unready: bool, ask: bool = False) -> None:
+        """Give the issue back; `unready` also takes it off the queue, so it isn't retried, and
+        `ask` hands it to the maintainer, so it keeps a status label (#332)."""
         path = f"repos/{{owner}}/{{repo}}/issues/{number}"
         # `ready` first: if GitHub refuses a step, the issue stays claimed and isn't started again.
         for label in (READY, CLAIMED) if unready else (CLAIMED,):
+            if ask and label == CLAIMED:  # before the last status label goes
+                self.gh(f"{path}/labels", "-f", f"labels[]={ASK}")
             try:
                 self.gh(f"{path}/labels/{label}", "-X", "DELETE")
             except subprocess.CalledProcessError as error:
@@ -1040,11 +1043,11 @@ class Runner:
                     raise
         self.say_released(number, why)
 
-    def release_quietly(self, number: int, why: str, *, unready: bool) -> bool:
+    def release_quietly(self, number: int, why: str, *, unready: bool, ask: bool = False) -> bool:
         """`release`, reporting a failure instead of ending the run (other workers still run). The
         issue is then left alone in this run: its labels may be only half changed."""
         try:
-            self.release(number, why, unready=unready)
+            self.release(number, why, unready=unready, ask=ask)
         except subprocess.CalledProcessError as error:
             say(f"\a#{number} could not be released ({error}): do it on GitHub")
             self.give_up(number)
@@ -1151,6 +1154,22 @@ class Runner:
         sha = ready[0]["head"]["sha"]
         runs = self.gh(f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs?per_page=100")
         return any(run["status"] != "completed" for run in runs["check_runs"])
+
+    def open_pull(self, number: int) -> int | None:
+        """The open PR of branch issue-N of this repo (never a fork's), draft or not. None too
+        when GitHub can't say: the issue is released all the same."""
+        try:
+            pulls = self.gh(
+                f"repos/{{owner}}/{{repo}}/pulls?head={{owner}}:issue-{number}&state=open&per_page=10"
+            )
+        except subprocess.CalledProcessError as error:
+            say(f"#{number}: can't read its PR, so its comment names none ({error})")
+            return None
+        for pull in pulls or []:
+            source = pull["head"].get("repo") or {}  # null once a fork is deleted
+            if source.get("full_name") == pull["base"]["repo"]["full_name"]:
+                return int(pull["number"])
+        return None
 
     def claude(self, *argv: str, cwd: Path | None = None) -> str:
         return self.cli(*shlex.split(self.args.claude), *argv, cwd=cwd)
@@ -1374,15 +1393,19 @@ class Runner:
                 self.release_quietly(number, "waiting on the question above.", unready=False)
         else:
             # Stopped without merging or asking (a `Part of` PR, out of time, an error):
-            # off the queue, so the next run doesn't start it again.
+            # off the queue, so the next run doesn't start it again, and to the maintainer, so
+            # it isn't forgotten (#332).
+            pull = self.open_pull(number)
+            left = f" Its PR #{pull} is still open." if pull is not None else ""
             released = self.release_quietly(
                 number,
-                f"the headless worker stopped ({how}) without closing the issue or asking;"
-                f" label it {READY} again to retry. Its conversation is session {worker.session}"
-                " on the maintainer's machine.",
+                f"the headless worker stopped ({how}) without closing the issue or asking."
+                f"{left} To retry, remove `{ASK}` and label it `{READY}` again."
+                f" Its conversation is session {worker.session} on the maintainer's machine.",
                 unready=True,
+                ask=True,
             )
-            result = "released and taken off the queue" if released else "not released"
+            result = f"released and labelled {ASK}" if released else "not released"
             outcome = f"stopped ({how}), {result}: {self.command} attach {worker.session}"
         say(f"\a#{number} {outcome}")
 

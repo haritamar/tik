@@ -478,8 +478,8 @@ def test_a_start_that_keeps_failing_is_given_up(
     [
         ((), "closed", "#7 done (issue closed)"),
         (("needs-maintainer",), "open", "#7 asked a question"),
-        (("in-progress", "ready"), "open", "#7 stopped (idle), released and taken off"),
-        ((), "open", "#7 stopped (idle), released and taken off"),
+        (("in-progress", "ready"), "open", "#7 stopped (idle), released and labelled needs-ma"),
+        ((), "open", "#7 stopped (idle), released and labelled needs-ma"),
     ],
 )
 def test_reap_reports_how_a_worker_ended(
@@ -500,6 +500,49 @@ def test_reap_reports_how_a_worker_ended(
         assert gh.comments[7][-1]["body"].startswith("Released: the headless worker stopped")
     else:
         assert released == [] and 7 not in gh.comments
+
+
+def pull_from(number: int, repo: str | None) -> dict[str, Any]:
+    head = {"sha": "x", "repo": repo and {"full_name": repo}}
+    return {"number": number, "head": head, "base": {"repo": {"full_name": "owner/tik"}}}
+
+
+@pytest.mark.parametrize(
+    ("pulls", "named"),
+    [
+        ([], None),
+        ([pull_from(900, "owner/tik")], 900),
+        ([pull_from(901, "stranger/tik"), pull_from(902, None)], None),
+        ([pull_from(901, "stranger/tik"), pull_from(900, "owner/tik")], 900),
+        (None, None),  # GitHub can't say
+    ],
+)
+def test_a_stopped_workers_issue_waits_for_the_maintainer(
+    pulls: list[dict[str, Any]] | None, named: int | None
+) -> None:
+    gh = FakeGh([raw(7, "in-progress", "ready")], {7: [claim(1)]})
+    if pulls is None:
+        gh.fail.add("repos/{owner}/{repo}/pulls?head={owner}:issue-7&state=open&per_page=10")
+    else:
+        gh.pulls[7] = pulls
+    runner = runner_with(gh, FakeClaude(session(7, "stopped", pid=None)))
+    work_on(runner, 7)
+    look_twice(runner)
+    path = "repos/{owner}/{repo}/issues/7"
+    assert runner.workers == {}
+    # `needs-maintainer` goes on before the last status label comes off.
+    assert [(p, a) for p, a in gh.writes() if "/labels" in p] == [
+        (f"{path}/labels/ready", ("-X", "DELETE")),
+        (f"{path}/labels", ("-f", "labels[]=needs-maintainer")),
+        (f"{path}/labels/in-progress", ("-X", "DELETE")),
+    ]
+    said = gh.comments[7][-1]["body"]
+    assert said.startswith("Released: the headless worker stopped")
+    assert "remove `needs-maintainer` and label it `ready` again" in said
+    if named is None:
+        assert "PR" not in said and "#" not in said
+    else:
+        assert f" Its PR #{named} is still open." in said and said.count("#") == 1
 
 
 def test_stale_claims_do_not_block(capsys: pytest.CaptureFixture[str]) -> None:
@@ -716,7 +759,7 @@ def test_a_start_whose_claim_could_not_be_released_is_not_tried_again(
     assert [c["body"][:7] for c in gh.comments[5]] == ["Claimed"]
 
 
-@pytest.mark.parametrize("refused", ["ready", "in-progress", "comment"])
+@pytest.mark.parametrize("refused", ["ready", "needs-maintainer", "in-progress", "comment"])
 def test_an_ended_worker_whose_release_is_refused_is_not_started_again(
     refused: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -724,6 +767,8 @@ def test_an_ended_worker_whose_release_is_refused_is_not_started_again(
     path = "repos/{owner}/{repo}/issues/7/labels/"
     if refused == "comment":
         gh.refuse = ["Released"] * 2
+    elif refused == "needs-maintainer":
+        gh.fail.add(path.removesuffix("/"))
     else:
         gh.fail.add(path + refused)
     runner = runner_with(gh, FakeClaude(session(7, "stopped", pid=None)))
@@ -731,10 +776,10 @@ def test_an_ended_worker_whose_release_is_refused_is_not_started_again(
     look_twice(runner)
     out = capsys.readouterr().out
     assert "#7 could not be released" in out and ", not released:" in out
-    assert "taken off the queue" not in out
+    assert "released and labelled" not in out
     removed = [p for p, a in gh.calls if a == ("-X", "DELETE")]
     assert removed[0] == path + "ready"
-    if refused == "ready":
+    if refused in ("ready", "needs-maintainer"):
         assert removed == [path + "ready"]  # still claimed: nothing starts it again
     gh.issues[0]["labels"] = [{"name": "ready"}]  # even if only `in-progress` went
     assert runner.workers == {} and runner.plan().start == []
