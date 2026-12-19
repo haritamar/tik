@@ -215,9 +215,11 @@ def update_property(
     status_code=204,
     operation_id="deleteProperty",
 )
-def remove_property(session: WritableSessionDep, details: WritablePropertyDep) -> None:
-    """Delete a property with its values. Error: has_rows (409: rows of a file are recorded on
-    it)."""
+def remove_property(
+    session: WritableSessionDep, details: WritablePropertyDep, preview_again: PreviewAgainDep
+) -> None:
+    """Delete a property with its values. A file that waits for it asks again which property it is
+    for. Error: has_rows (409: rows of a file are recorded on it)."""
     try:
         delete_property(session, details)
     except PropertyError as e:
@@ -226,6 +228,7 @@ def remove_property(session: WritableSessionDep, details: WritablePropertyDep) -
         session.rollback()
         raise ApiError(409, "property_changed", "it changed at the same time: try again") from e
     _save(session)
+    preview_again()
 
 
 @router.post(

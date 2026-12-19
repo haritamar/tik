@@ -10,12 +10,28 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from tik.analytics.property_value import first_day
-from tik.db.enums import AccountKind, CashModel, Institution, Occupancy, PropertyValueKind
-from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
+from tik.db.enums import (
+    AccountKind,
+    CashModel,
+    ImportStatus,
+    Institution,
+    Occupancy,
+    PropertyValueKind,
+)
+from tik.db.models import (
+    Account,
+    Import,
+    Portfolio,
+    Property,
+    PropertyValue,
+    StagedTransaction,
+    Transaction,
+)
+from tik.ingest.queue import mark_previews_due
 from tik.marketdata.house_places import is_published, series_of_town
 
 CURRENCIES = {"IL": "ILS", "US": "USD"}  # by country: those with an index to carry the value
@@ -180,9 +196,19 @@ def delete_property(session: Session, details: Property) -> None:
     rows = session.scalar(
         select(func.count()).where(Transaction.account_id == details.account_id)
     )  # fmt: skip
-    if rows:
-        raise PropertyError("has_rows", "the property has recorded rows: delete their file first")
+    files = session.scalars(select(Import).where(Import.account_id == details.account_id)).all()
+    if rows or any(imp.status is ImportStatus.COMMITTED for imp in files):
+        raise PropertyError("has_rows", "the property has recorded rows")
     account = session.get_one(Account, details.account_id)
+    for imp in files:  # none saved a row: a waiting one asks again which property it is for
+        imp.account_id = None
+    session.execute(
+        update(StagedTransaction)
+        .where(StagedTransaction.account_id == account.id)
+        .values(account_id=None)
+    )
+    session.flush()
+    mark_previews_due(session, account.portfolio_id, accountless=True)
     for value in values_of(session, details.account_id):
         session.delete(value)
     session.flush()

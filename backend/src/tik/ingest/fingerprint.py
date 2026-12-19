@@ -36,6 +36,7 @@ class RowIdentity:
     external_id: str | None = None
     currency: str = ""
     property_item: PropertyItem | None = None  # to show it; `raw_action` already tells it apart
+    outside_cash: bool = False  # the same rent, now straight to the owner: another flow, so shown
 
     @classmethod
     def of(cls, row: ParsedTransaction) -> RowIdentity:
@@ -49,6 +50,7 @@ class RowIdentity:
             external_id=row.external_id,
             currency=row.currency,
             property_item=row.property_item,
+            outside_cash=row.outside_cash,
         )
 
 

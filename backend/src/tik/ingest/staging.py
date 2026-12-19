@@ -1252,6 +1252,8 @@ class ImportService(Matching):
                     preview.period,
                     result.account_name,
                 )
+            elif result.institution is Institution.MANUAL:
+                pass  # named, never recognised: two flats can have the same rent on the same days
             elif result.report_kind is ReportKind.TRANSACTIONS:
                 preview.matches = account_match.match_transactions(
                     self.session,
@@ -2476,6 +2478,7 @@ def _stored_identity(
         external_id=t.external_id,
         currency=t.currency,
         property_item=t.property_item,
+        outside_cash=t.outside_cash,
     )
 
 

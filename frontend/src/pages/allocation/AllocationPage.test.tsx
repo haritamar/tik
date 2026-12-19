@@ -224,6 +224,15 @@ describe("Allocation", () => {
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
+  it("calls a property's negative cash what its manager is owed, not a loan", async () => {
+    const homes = ACCOUNTS.map((a) => (a.id === 1 ? { ...a, account_kind: "property" } : a));
+    fakeApi(portfolioRoutes({ "/api/accounts": homes }));
+    renderWithProviders(<AllocationPage />);
+    expect(await screen.findByText("חוב למנהל של Broker A")).toBeInTheDocument();
+    expect(screen.getAllByText("חוב למנהל").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/הלוואת מרג׳ין/)).not.toBeInTheDocument();
+  });
+
   it("names a property by its account, and says what its value rests on", async () => {
     const holding = {
       ...ALLOCATION.holdings[1],

@@ -2035,8 +2035,8 @@ export interface paths {
     post?: never;
     /**
      * Remove Property
-     * @description Delete a property with its values. Error: has_rows (409: rows of a file are recorded on
-     *     it).
+     * @description Delete a property with its values. A file that waits for it asks again which property it is
+     *     for. Error: has_rows (409: rows of a file are recorded on it).
      */
     delete: operations["deleteProperty"];
     options?: never;

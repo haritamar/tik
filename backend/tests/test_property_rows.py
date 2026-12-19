@@ -14,14 +14,15 @@ from fastapi.testclient import TestClient
 
 from tik.api.main import create_app
 from tik.cli import main
-from tik.db.enums import Institution, PropertyItem, TransactionType
+from tik.db.enums import FxSource, Institution, PropertyItem, TransactionType
+from tik.db.models import FxRate
 from tik.importers.base import ParsedTransaction, ParseError, ReportFile
 from tik.importers.detect import detect, parse_file
 from tik.importers.manual import PROPERTY_ACTIONS, PROPERTY_TEMPLATE, ManualHistory
 
 from .api.test_imports import commit, staged, upload
 from .api.test_properties import add, get
-from .api.test_routes import error
+from .api.test_routes import database, error
 
 T, P = TransactionType, PropertyItem
 YEARS = "01/01/2023,31/12/2024"
@@ -174,6 +175,59 @@ def test_a_file_finds_its_property_or_asks(client: TestClient) -> None:
     assert chosen.status_code == 200 and chosen.json()["preview"]["ready"]
 
 
+def test_a_file_is_never_taken_for_another_property(client: TestClient) -> None:
+    """Two flats can have the same rent on the same days: only the name says which one it is."""
+    rents = [f"01/{month:02}/2023,rent,manager,ILS,4000,," for month in range(1, 7)]
+    flat = add(client, name="Flat A")["account_id"]
+    other = add(client, name="Flat B")["account_id"]
+    save(client, *rents, home="Flat A")
+    misspelled = rows_file(*rents, "02/06/2023,improvement,owner,ILS,50000,,", home="Flat-B")
+    asked = staged(upload(client, **{"b.csv": misspelled})["b.csv"])
+    assert asked["account_id"] is None and not asked["preview"]["ready"]
+    assert asked["preview"]["account_question"]["decision"] == "choose"
+
+    renamed = client.patch(f"/api/accounts/{other}", json={"display_name": "Flat A"})
+    assert renamed.status_code == 200
+    asked = staged(upload(client, **{"c.csv": rows_file(rents[0], home="Flat A")})["c.csv"])
+    assert asked["account_id"] is None
+    assert {c["account_id"] for c in asked["preview"]["account_question"]["candidates"]} == {
+        flat, other}  # fmt: skip
+
+
+def test_a_property_can_be_deleted_until_a_file_is_saved(client: TestClient) -> None:
+    home = add(client)["account_id"]
+    other = add(client, name="Other")["account_id"]
+    row = "02/01/2023,rent,owner,ILS,100,,"
+    gone = staged(upload(client, **{"a.csv": rows_file(row)})["a.csv"])
+    assert client.delete(f"/api/imports/{gone['id']}").status_code == 204
+    waits = staged(upload(client, **{"b.csv": rows_file(row, row)})["b.csv"])
+    assert waits["account_id"] == home
+    deleted = client.delete(f"/api/properties/{home}")
+    assert deleted.status_code == 204, deleted.text
+    [left] = client.get("/api/imports/pending").json()["imports"]
+    assert left["account_id"] is None
+    chosen = client.patch(f"/api/imports/{waits['id']}", json={"account_id": other})
+    assert chosen.json()["preview"]["ready"]
+    assert commit(client, waits["id"]).status_code == 200
+    error(client.delete(f"/api/properties/{other}"), 409, "has_rows")
+
+
+def test_the_preview_shows_a_row_that_now_goes_another_way(client: TestClient) -> None:
+    """The same rent, straight to the owner instead of through the manager: another flow."""
+    home = add(client, first_value=BOUGHT)["account_id"]
+    value(client, home, "2024-12-31", "1150000")
+    save(client, "01/01/2024,rent,manager,ILS,60000,,")
+    held = rate(client)  # still with the manager at the end
+    data = rows_file("01/01/2024,rent,owner,ILS,60000,,")
+    imp = staged(upload(client, **{"again.csv": data})["again.csv"])
+    assert imp["preview"]["diff"]["changed"] == 1
+    assert commit(client, imp["id"], confirm_removals=True).status_code == 200
+    # 1,000,000 x (1 + r)^2 = 60,000 x (1 + r) + 1,150,000, against 1,210,000 at the end: 10%.
+    assert held == pytest.approx(0.1, abs=1e-6)
+    paid = rate(client)
+    assert 1000000 * (1 + paid) ** 2 == pytest.approx(60000 * (1 + paid) + 1150000, abs=1)
+
+
 def test_the_preview_refuses_rows_that_would_not_count(client: TestClient) -> None:
     add(client)
     rows = ("02/01/2022,rent,owner,ILS,100,,", "02/01/2023,rent,owner,USD,100,,")
@@ -318,6 +372,43 @@ def test_the_return_before_costs_adds_them_back(client: TestClient) -> None:
     )
     assert rate(client) < 0.09
     assert rate(client, view="gross_of_fees") == pytest.approx(0.1, abs=1e-6)
+
+
+def test_a_manager_who_is_owed_lowers_the_value(client: TestClient) -> None:
+    add(client, first_value=BOUGHT)
+    save(client, "01/06/2023,repair,manager,ILS,3000,,")
+    found = get(client, "allocation", day="2023-12-31")
+    assert D(found["total"]) == 997000
+    assert sorted(D(h["value"]) for h in found["holdings"]) == [-3000, 1000000]
+    year = get(client, "summary", end="2023-12-31")["total"]["this_year"]
+    assert (D(year["deposits"]), D(year["gain"])) == (1000000, -3000)
+
+
+def test_a_home_lived_in_has_costs_and_no_return(client: TestClient) -> None:
+    add(client, occupancy="lived_in", first_value=BOUGHT)
+    save(client, "01/06/2023,insurance,owner,ILS,900,,")
+    summary = get(client, "summary", end="2023-12-31")["total"]
+    assert D(summary["value"]) == 1000000 and summary["nominal"]["rate"] is None
+    [cost] = get(client, "costs", end="2023-12-31")["totals"]
+    assert D(cost["property_costs"]) == 900
+
+
+def test_a_property_abroad_counts_at_each_days_rate(client: TestClient) -> None:
+    """200,000 dollars at 3.5; 10,000 of rent at 3.6 held by the manager until it is paid out at
+    3.8; 200,000 and the 2,000 still held at 4."""
+    with database(client).sessions() as session:
+        for day, at in (("2023-01-01", "3.5"), ("2023-06-01", "3.6"), ("2023-12-01", "3.8"),
+                        ("2023-12-31", "4")):  # fmt: skip
+            session.add(FxRate(date=date.fromisoformat(day), currency="USD", rate_to_ils=D(at),
+                               source=FxSource.BOI))  # fmt: skip
+        session.commit()
+    add(client, country="US", first_value=BOUGHT | {"amount": "200000"})
+    save(client, "01/06/2023,rent,manager,USD,10000,,", "01/12/2023,withdrawal,,USD,8000,,")
+    total = get(client, "summary", end="2023-12-31")["total"]
+    assert D(total["value"]) == 202000 * 4
+    year = total["this_year"]
+    assert D(year["deposits"]) == 200000 * D("3.5") - 8000 * D("3.8")
+    assert D(year["gain"]) == D(total["value"]) - D(year["deposits"])
 
 
 def test_costs_by_what_they_were(client: TestClient, capsys: pytest.CaptureFixture[str]) -> None:

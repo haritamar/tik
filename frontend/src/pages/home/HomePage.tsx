@@ -52,6 +52,7 @@ function NetWorthCard({
   const year = total.this_year;
   const held = heldAccounts(summary);
   const names = new Map(accounts.map((a) => [a.id, a.display_name]));
+  const homes = new Set(accounts.filter((a) => a.account_kind === "property").map((a) => a.id));
   return (
     <Card fb="net-worth" style={{ flex: "2 1 320px", gap: 6 }} aria-label={t("home.netWorth")}>
       <Text fz={15} c={token("muted")}>
@@ -117,7 +118,7 @@ function NetWorthCard({
           c={token("muted")}
           style={LINK_STYLE}
         >
-          {t("home.margin", {
+          {t(homes.has(loan.account_id) ? "home.managerOwed" : "home.margin", {
             amount: formatMoney(
               loan.value.replace(/^-/, ""),
               allocation?.currency ?? "ILS",
