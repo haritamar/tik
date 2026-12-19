@@ -30,12 +30,16 @@ tests don't cover. Judge the code, not the author's description of it.
 
 ## 2. Verify, don't trust
 
-- Run the checks CI runs, for the sides the change touches (`just test` runs both):
-  - backend (`cd backend`): `uv run ruff check .`, `uv run ruff format --check .`,
-    `uv run mypy`, `uv run pytest -q --cov --cov-report=json` and
-    `python3 ../scripts/check_coverage.py coverage.json`;
-  - frontend (`cd frontend`): `npm run lint && npm run format:check && npm run typecheck &&
-    npm run test:coverage`.
+- Run lint, types and **the tests of the modules the change touches** (and of the code that uses
+  them), for the sides it touches, then your own probes. Not the whole suite, in any round: CI runs
+  it, with the coverage gates, once the PR is marked ready, and nothing merges without it
+  (AGENTS.md, "Run the full suite once").
+  - backend (`cd backend`): `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy`
+    and `uv run pytest -q -n auto tests/test_x.py tests/api/test_y.py --cov --cov-report=json
+    --cov-fail-under=0` (leave `-n auto` off for a single file);
+  - frontend (`cd frontend`): `npm run lint && npm run format:check && npm run typecheck` and
+    `npx vitest run src/pages/X.test.tsx --coverage --coverage.include=src/pages/X.tsx
+    --coverage.reporter=text` (its threshold errors don't count: only some tests ran).
 - For API changes, compare the schema without writing anything:
   `uv run tik openapi | diff - openapi.json` (in `backend/`). CI's `contract` job also checks
   that `frontend/src/api/schema.d.ts` was regenerated from it.
@@ -126,13 +130,14 @@ The classes of defect earlier reviews found here, roughly most common first:
 **Test coverage**
 - **Unit, the gates:** backend ≥ 85% overall (`fail_under` in `backend/pyproject.toml`) and ≥ 95%
   for each of `importers/`, `ingest/`, `reconcile/` and `analytics/` (`scripts/check_coverage.py`);
-  frontend ≥ 80% lines, functions, branches and statements (`vite.config.ts`). A change that passes
-  CI can still sit under the gate in the parts it touched; the totals hide it.
-- **Unit, the change itself:** after the coverage run, read `missing_lines` and `missing_branches`
-  under `coverage.json`'s `files` for every file the diff touches (frontend: the coverage report for
+  frontend ≥ 80% lines, functions, branches and statements (`vite.config.ts`). CI checks them, on the
+  whole suite. A change that passes CI can still sit under the gate in the parts it touched; the
+  totals hide it.
+- **Unit, the change itself:** after the coverage run (section 2), read `missing_lines` and
+  `missing_branches` under `coverage.json`'s `files` for every file the diff touches (frontend: the coverage report for
   the touched files). Each new or changed line and branch should be covered, error paths included,
   or excused (an unreachable guard says why, `# pragma: no cover - <reason>`). Report uncovered new
-  code with its lines.
+  code with its lines, once you have checked that no test you left out covers it.
 - **End to end** (from Phase 9; `docs/PLAN.md`, "API and frontend tests"): the Playwright
   smoke specs (`frontend/e2e/`, `just e2e`, CI's `e2e` job) run the built app against the real
   API, each spec in every project (Hebrew and English, light and dark). A change that adds or
@@ -152,8 +157,7 @@ The classes of defect earlier reviews found here, roughly most common first:
 - Each fix has a test that fails without it.
 - Code that uses locks, raw SQL or a new column type has a test marked `@pytest.mark.postgres`
   (or `postgres_only`), and so does the fix of a bug that only Postgres shows: CI runs only the
-  marked tests on Postgres. Run them with `just test-pg -m postgres`, or one file with
-  `just test-pg tests/test_x.py`.
+  marked tests on Postgres. Run the touched files there with `just test-pg tests/test_x.py`.
 - No timing assumptions (sleeps racing threads): make concurrency tests deterministic.
 - No network: refreshes and fetches are patched.
 - Expected values are exact, computed by hand, not copied from the output.

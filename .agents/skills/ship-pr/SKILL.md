@@ -187,12 +187,28 @@ counted for this PR (step 6). A relative path, or none, leaves the agent out of 
 ```bash
 cd backend
 uv run ruff format . && uv run ruff check . && uv run mypy
-uv run pytest -q -n auto --cov --cov-report=json && python3 ../scripts/check_coverage.py coverage.json
+uv run pytest -q -n auto tests/test_x.py tests/api/test_y.py --cov --cov-report=json --cov-fail-under=0
 ```
 
-Frontend changes, as CI runs them:
-`cd frontend && npm run lint && npm run format:check && npm run typecheck && npm run test:coverage`.
-Or `just test` for both sides.
+Frontend changes:
+
+```bash
+cd frontend
+npm run lint && npm run format:check && npm run typecheck
+npx vitest run src/pages/X.test.tsx --coverage --coverage.include=src/pages/X.tsx --coverage.reporter=text
+```
+
+**Only the tests of the modules you touched** (and of the code that uses them), before the review
+and again after each fix, not the whole suite: CI runs that, with the coverage gates, once the PR is
+marked ready (step 4; AGENTS.md, "Run the full suite once"). Leave `-n auto` off for a single test
+file. Read the coverage of the touched files only (`missing_lines` and `missing_branches` in
+`backend/coverage.json`; the frontend's table): some tests don't reach the gates, so
+`--cov-fail-under=0` turns the backend's off, and vitest's threshold errors don't count here.
+
+The whole suite runs locally in two cases only: on a rebased head (step 6), and on the final commit
+when GitHub Actions can't run (`just test`, `just e2e` and the rest of AGENTS.md's list). Postgres is
+apart: CI runs only the marked tests there, so a change to how tik uses the database also gets one
+`just test-pg` from the lead (AGENTS.md, "Tests").
 
 ## 4. Commit, push, open the PR
 
@@ -272,8 +288,9 @@ it:
   `main`, each with `file:line` and a concrete failure scenario.
 
 Verify each finding before acting on it. Fix the real ones (blocking, and cheap non-blocking),
-re-run the checks, push, and send the same reviewer the new commit to re-review. Once nothing
-blocking is left, mark the PR ready (step 4) and wait for green CI (its background watch).
+re-run step 3's checks for what the fix touched (not the whole suite), push, and send the same
+reviewer the new commit to re-review. Once nothing blocking is left, mark the PR ready (step 4) and
+wait for green CI (its background watch).
 
 **At most three review rounds, the first review included.** If something still blocks after the
 third, the lead stops patching and reassesses: merge a smaller part that is clean (it gets its own
