@@ -672,6 +672,7 @@
         "unchanged_one": "nothing new for {{count}}",
         "unchanged_other": "nothing new for {{count}}",
         "cpiNew": "CPI updated to {{upTo}}",
+        "cpiEarlier": "earlier CPI months added",
         "cpiCurrent": "CPI up to date",
         "fxNew_one": "{{count}} new day of exchange rates",
         "fxNew_other": "{{count}} new days of exchange rates",

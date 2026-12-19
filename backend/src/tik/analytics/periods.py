@@ -97,7 +97,7 @@ def twr(
 
     def value(day: date) -> Decimal:
         found = scope_value(loaded, market, day, currency, joined, security_id, end, transit)
-        return found * market.inflation(day, end) if real else found
+        return found * market.inflation(day, end) if real and found else found
 
     def run(dust: bool) -> Return | None:
         """None: no step measured anything (nothing invested, or all of it dust)."""
@@ -139,7 +139,8 @@ def twr(
                 if not step(day - DAY, previous, ZERO, before, ZERO):
                     return Return(None, False, (end - first).days)
                 previous = before
-            scale = market.inflation(day, end) if real else Decimal(1)
+            moved = money_in.get(day) or money_out.get(day)
+            scale = market.inflation(day, end) if real and moved else Decimal(1)
             now = value(day)
             if not step(day, previous, money_in.get(day, ZERO) * scale, now,
                         money_out.get(day, ZERO) * scale):  # fmt: skip

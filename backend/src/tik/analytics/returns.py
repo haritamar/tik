@@ -59,9 +59,13 @@ def xirr(flows: Iterable[Flow], cumulative: bool = False) -> Return:
 
 
 def deflate(flows: Iterable[Flow], market: Market, end: date) -> list[Flow]:
-    """Each flow in shekels of `end`: amount * CPI(end) / CPI(its day)."""
+    """Each flow in shekels of `end`: amount * CPI(end) / CPI(its day). Nothing is nothing on any
+    day, also one before the index starts (an account that opened empty then)."""
     return [
-        Flow(f.day, f.amount * market.inflation(f.day, end), f.kind, f.account_id) for f in flows
+        Flow(f.day, f.amount * market.inflation(f.day, end), f.kind, f.account_id)
+        if f.amount
+        else f
+        for f in flows
     ]
 
 

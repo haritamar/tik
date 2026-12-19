@@ -135,9 +135,11 @@ export function RefreshDetails({ results }: { results: readonly RefreshResult[] 
     parts.push(t("data.refresh.summary.unchanged", { count: found.unchanged.length }));
   if (found.cpi)
     parts.push(
-      found.cpi.months > 0
-        ? t("data.refresh.summary.cpiNew", { upTo: found.cpi.upTo })
-        : t("data.refresh.summary.cpiCurrent"),
+      found.cpi.months === 0
+        ? t("data.refresh.summary.cpiCurrent")
+        : found.cpi.upTo === null
+          ? t("data.refresh.summary.cpiEarlier")
+          : t("data.refresh.summary.cpiNew", { upTo: found.cpi.upTo }),
     );
   if (found.fx)
     parts.push(
