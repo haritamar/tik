@@ -538,7 +538,8 @@ class StockShareOut(BaseModel):
 class CurrencyExposureSliceOut(BaseModel):
     key: str = Field(
         description="a currency code, `foreign` (every currency but the shekel, not told apart), "
-        "`unknown` or `leverage` (negative: the excess of an FX figure above 100)"
+        "`unknown` or `leverage` (the excess of an FX figure above 100: negative, or positive "
+        "for a fund held short)"
     )
     value: Money
     share: float | None = Field(description="of the exposure")

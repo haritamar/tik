@@ -194,3 +194,30 @@ def test_cash_outside_a_fund_balance_account_is_its_currency(session: Session) -
     track(session, {date(2025, 6, 1): ("50", "100")})
     _, got = run(session, [Holding(6, None, "ILS", D(100))])  # account 6 is no balance
     assert list(got) == ["ILS"]
+
+
+def test_a_repeating_track_ratio_still_adds_up_exactly(session: Session) -> None:
+    track(session, {date(2025, 6, 1): ("1", "3")})  # 33.333...%
+    _, got = run(session, [Holding(5, None, "ILS", D("812261.66")), Holding(1, None, "ILS", D(1))])
+    assert got["foreign"].value == D("270753.886666666667")  # at the Money scale
+    assert got["foreign"].value + got["ILS"].value == D("812262.66")
+
+
+def test_a_firm_and_an_estimated_part_that_cancel_leave_no_line(
+    session: Session, catalog: dict[str, FundEntry]
+) -> None:
+    long_fund, short_fund = sec(session, "11"), sec(session, "12", SecurityKind.MUTUAL_FUND)
+    manual(session, long_fund, "40")  # firm
+    catalog["12"] = FundEntry(number="12", kind="mutual_fund", fx_band="C")  # 40, estimated
+    session.flush()
+    found = Allocation(DAY, "ILS", [Holding(1, long_fund, "ILS", D(100)),
+                                    Holding(1, short_fund, "ILS", D(-100))])  # fmt: skip
+    out = currency_exposure(found, session, BALANCES, tracks=PENSION)
+    assert out == []
+
+
+def test_a_short_fund_above_100_has_a_positive_leverage_line(session: Session) -> None:
+    fund = sec(session, "13")
+    manual(session, fund, "120")
+    _, got = run(session, [Holding(1, fund, "ILS", D(-1000))])
+    assert got["foreign"].value == D(-1200) and got["leverage"].value == D(200)

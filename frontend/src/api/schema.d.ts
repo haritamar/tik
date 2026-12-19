@@ -3111,7 +3111,7 @@ export interface components {
     CurrencyExposureSliceOut: {
       /**
        * Key
-       * @description a currency code, `foreign` (every currency but the shekel, not told apart), `unknown` or `leverage` (negative: the excess of an FX figure above 100)
+       * @description a currency code, `foreign` (every currency but the shekel, not told apart), `unknown` or `leverage` (the excess of an FX figure above 100: negative, or positive for a fund held short)
        */
       key: string;
       /** Value */

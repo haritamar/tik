@@ -207,6 +207,7 @@ FOREIGN = "foreign"
 UNKNOWN = "unknown"
 LEVERAGE = "leverage"
 _HUNDRED = Decimal(100)
+_MONEY_STEP = Decimal("1e-12")  # the Money type's scale
 _LAST_KEYS = (UNKNOWN, LEVERAGE)
 
 
@@ -224,8 +225,9 @@ def _fx_split(value: Decimal, fx_pct: Decimal, estimated: bool) -> list[Currency
     """A fund's value as foreign currency and shekels from its FX percent; above 100 the excess
     is a negative `leverage` line, below 0 counts as 0, so the lines add up to `value`."""
     fx = max(Decimal(0), fx_pct)
-    foreign = value * fx / _HUNDRED
-    shekel = value * (_HUNDRED - fx) / _HUNDRED if fx <= _HUNDRED else Decimal(0)
+    # at the Money scale, and the rest by subtraction, so the lines add up to `value` exactly
+    foreign = (value * fx / _HUNDRED).quantize(_MONEY_STEP)
+    shekel = value - foreign if fx <= _HUNDRED else Decimal(0)
     out = [CurrencySlice(FOREIGN, foreign, estimated), CurrencySlice("ILS", shekel, estimated)]
     if fx > _HUNDRED:
         out.append(CurrencySlice(LEVERAGE, value - foreign, estimated))
@@ -298,10 +300,10 @@ def currency_exposure(
             add([CurrencySlice(UNKNOWN, h.value, False)])
         else:
             add([CurrencySlice(FOREIGN, h.value, False)])
-    out = [CurrencySlice(k, v, e) for (k, e), v in values.items() if v != 0]
     # one line per key: an estimated and a firm part of one key merge, estimated if any part is
     merged: dict[str, CurrencySlice] = {}
-    for line in out:
+    for (k, e), v in values.items():
+        line = CurrencySlice(k, v, e)
         prev = merged.get(line.key)
         merged[line.key] = (
             line
@@ -309,7 +311,7 @@ def currency_exposure(
             else CurrencySlice(line.key, prev.value + line.value, prev.estimated or line.estimated)
         )
     return sorted(
-        merged.values(),
+        (x for x in merged.values() if x.value != 0),
         key=lambda x: (
             x.key in _LAST_KEYS,
             _LAST_KEYS.index(x.key) if x.key in _LAST_KEYS else 0,
