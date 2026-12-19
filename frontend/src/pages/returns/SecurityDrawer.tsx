@@ -261,6 +261,8 @@ export function SecurityDrawer({
             )}
             {years.data && <EstimatedNote history={years.data.estimated_history} />}
           </Stack>
+          {period.isPending && <CardSkeleton lines={2} />}
+          {period.isError && <ErrorState retry={() => void period.refetch()} />}
           {row?.risk && (
             <div data-fb="risk">
               <RiskFigures row={row} real={real} currency={lens.currency} />

@@ -1452,12 +1452,7 @@ def cmd_report(args: argparse.Namespace) -> int:
             report = portfolio_report(session, market, portfolio, end, args.currency, view, group)
             loaded, others = checked_accounts(session, portfolio, group)
             daily = settled_daily(report, market)
-            # Every month end is valued for these: what they alone rest on is counted apart, so
-            # that it doesn't bury what the values above rest on.
-            with market.recorded_apart() as behind:
-                risk = risk_lines(report, daily, market)
-            if behind:
-                risk.append(f"  note: rests on {len(behind)} kinds of approximate values")
+            risk = risk_lines(report, daily, market)
             lines = ["", *risk] if risk else []
             if args.by == "year":
                 lines += ["", *returns_by_year(daily, market, end, args.currency, view)]

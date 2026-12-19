@@ -614,7 +614,10 @@ def risk_text(risk: Risk) -> str:
 
 def risk_lines(report: PortfolioReport, loaded: list[AccountData], market: Market) -> list[str]:
     """The risk figures of each account, of each group where the report has group totals, and of
-    the total: the same as the Returns page's. `loaded`: the accounts from `settled_daily`."""
+    the total: the same as the Returns page's. `loaded`: the accounts from `settled_daily`.
+
+    Every month end is valued for these, so what they rest on is counted apart: it would bury
+    what the report's values rest on."""
     loaded = [d for d in loaded if d.has_returns]
     scopes = [(d.account.display_name, [d]) for d in loaded]
     for g in (line.group for line in report.group_totals if line.group is not None):
@@ -623,10 +626,13 @@ def risk_lines(report: PortfolioReport, loaded: list[AccountData], market: Marke
         scopes.append(("Total", loaded))
     out = []
     for name, scope in scopes:
-        risk = period_risk(scope, market, date.min, report.end, report.currency, report.view)
+        with market.recorded_apart() as behind:
+            risk = period_risk(scope, market, date.min, report.end, report.currency, report.view)
         if risk is None:
             continue
         out.append(f"{name}: {risk_text(risk)}")
+        if behind:
+            out.append(f"  note: kinds of approximate values behind it: {len(behind)}")
         if risk.left_out and risk.nominal is not None:
             names = {d.account.id: d.account.display_name for d in scope}
             out += [f"  note: without {names[i]}: {why}" for i, why in risk.left_out]
@@ -656,7 +662,8 @@ def returns_by_security(
             continue
         if found is not None:
             out.append(_period(name, found, currency == "ILS"))
-            risk = period_risk(loaded, market, date.min, end, currency, view, security_id)
+            with market.recorded_apart():  # the account's lines count them (`risk_lines`)
+                risk = period_risk(loaded, market, date.min, end, currency, view, security_id)
             if risk is not None:
                 out.append(f"  risk: {risk_text(risk)}")
     return out

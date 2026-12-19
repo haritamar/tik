@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from tik.analytics.flows import Flow, View
 from tik.analytics.market import Market
 from tik.analytics.periods import Growth, Mark, period_return
-from tik.analytics.report import PortfolioReport, risk_lines, risk_text
+from tik.analytics.report import PortfolioReport, returns_by_security, risk_lines, risk_text
 from tik.analytics.risk import Fall, Risk, monthly_returns, period_risk, worst_fall
 from tik.analytics.series import month_end
 from tik.db.enums import CashModel, FxSource, PriceSource, PriceUnit, TransactionType
@@ -279,6 +279,20 @@ def test_a_fall_within_the_first_month_names_its_days(session: Session) -> None:
     assert risk.nominal is not None
     assert (risk.nominal.fall.peak, risk.nominal.fall.trough) == (BEGIN, ENDS[0])
     assert "(01/01/2024 to 31/01/2024)" in risk_text(risk)
+
+
+def test_the_report_counts_apart_what_the_risk_figures_rest_on(session: Session) -> None:
+    b = Book(session)
+    found = prices(EVEN)
+    found[date(2024, 6, 10)] = found.pop(ENDS[5])  # June's last price is of days before its end
+    x = b.security("1100001", found)
+    b.add(b.account, x, BEGIN, BUY, "10", "-1000")
+    market = Market(session, b.portfolio.id)
+    lines = risk_lines(PortfolioReport(END, "ILS", View.NET), b.loaded(), market)
+    assert lines[-1] == "  note: kinds of approximate values behind it: 1"
+    assert market.approximate == set()
+    returns_by_security(session, b.loaded(), market, END, "ILS", View.NET)
+    assert market.approximate == set()
 
 
 def test_nothing_in_the_period(session: Session) -> None:

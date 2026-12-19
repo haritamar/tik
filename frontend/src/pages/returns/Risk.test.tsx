@@ -1,19 +1,23 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DEFAULT_LENS } from "../../analytics/queries";
 import type { PeriodOut } from "../../analytics/rates";
 import { setCurrentPortfolio } from "../../api/client";
 import type { components } from "../../api/schema";
 import { media } from "../../setupTests";
 import {
+  failure,
   fakeApi,
   period,
   portfolioRoutes,
   renderWithProviders,
+  requests,
   RETURNS,
 } from "../../testing/fakeApi";
 import { ReturnsPage } from "./ReturnsPage";
 import { RiskCells, RiskFigures, RiskLine } from "./Risk";
+import { SecurityDrawer } from "./SecurityDrawer";
 
 type RiskOut = components["schemas"]["RiskOut"];
 type ReturnsOut = components["schemas"]["ReturnsOut"];
@@ -275,5 +279,30 @@ describe("The risk figures", () => {
     expect(await within(drawer).findByText("13.1%")).toBeInTheDocument(); // the real one
     expect(within(drawer).getByText(/From 36 whole months of returns after/)).toBeInTheDocument();
     window.history.replaceState(null, "", "/");
+  });
+
+  it("says in the drawer that the figures couldn't be loaded", async () => {
+    window.localStorage.setItem("tik-language", "en");
+    fakeApi(portfolioRoutes({ "/api/analytics/returns": failure(500) }));
+    renderWithProviders(
+      <SecurityDrawer
+        security={{ id: 10, name: "World ETF", accountId: 1 }}
+        lens={DEFAULT_LENS}
+        accountName="Broker A"
+        onClose={vi.fn()}
+      />,
+    );
+    const drawer = await screen.findByRole("dialog");
+    // The years' and the risk figures', each with its own way to try again.
+    await waitFor(() => {
+      expect(within(drawer).getAllByRole("alert")).toHaveLength(2);
+    });
+    const before = requests.length;
+    const last = within(drawer).getAllByRole("button", { name: "Try again" }).at(-1);
+    if (!last) throw new Error("no retry");
+    fireEvent.click(last);
+    await waitFor(() => {
+      expect(requests.length).toBeGreaterThan(before);
+    });
   });
 });
