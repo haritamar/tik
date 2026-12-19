@@ -7,8 +7,6 @@ change to the matching, run thousands by hand (one to two minutes per 1,000 on 8
 
     TIK_MATCHING_SEQUENCES=3000 uv run pytest -q -n auto tests/test_matching_random.py
 
-Rule 5 is #242's: until then about one in several thousand breaks it, after the first 200.
-
 A failing sequence is printed as steps that can be pasted into an ordinary test:
 `assert run(desk, [...]).broken == {}`. Take steps out while it still fails; a step doesn't depend
 on the ones before it, apart from which question, answer or file `which` counts to."""
@@ -17,6 +15,7 @@ from __future__ import annotations
 
 import os
 import random
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import date
@@ -55,9 +54,9 @@ from tik.importers.manual import VERSION as MANUAL_VERSION
 from tik.ingest import claims
 from tik.ingest.merge_securities import MergeConflictError
 from tik.ingest.rebuild import RebuildFailed, rebuild
-from tik.ingest.staging import AlreadyImportedError, ImportError_, ReplacedError
+from tik.ingest.staging import FOR_ALL_NOTES, AlreadyImportedError, ImportError_, ReplacedError
+from tik.ingest.stored_matches import Listing, listing_of, name_of
 from tik.ingest.stored_matches import Name as StoredName
-from tik.ingest.stored_matches import name_of
 from tik.marketdata.kinds import DERIVED_KINDS
 
 from .test_claims import BY_ISIN, BY_NUMBER, ISIN, Desk, desk
@@ -73,10 +72,10 @@ RULES = {
     1: "a rebuild changes nothing that its files don't say differently now",
     2: "a saved report never stops a rebuild",
     3: "an answer can be taken back, except a merge",
-    4: "only a merge moves saved rows",
-    5: "uploading the same file again moves no rows",
+    4: "only a merge moves saved rows, or a dividend's currency that gets a listing of its own",
+    5: "a name goes where the portfolio's last report with it went, also in the same file again",
     6: "two rows of one holdings report are never one security",
-    7: "the preview says that a file can't be saved",
+    7: "the preview says what saving does",
     8: "one portfolio never changes what another sees without an admin",
     # (not a rule of the matching: the plan's "Kind")
     9: "a waiting kind is a question where a row that says it doesn't state another currency",
@@ -157,7 +156,59 @@ Step = Load | Answer | Undo | Again | Fix
 
 def sequence(seed: int) -> list[Step]:
     r = random.Random(seed)
+    if seed % 2:  # every second one is mostly about reports by ISIN, where most rules meet
+        start = _dividend_steps(r) if seed % 8 == 3 else []
+        return start + [_clashing_step(r, first=i < 3) for i in range(len(start), STEPS)]
     return [_step(r, first=i < 4) for i in range(STEPS)]
+
+
+def _dividend_steps(r: random.Random) -> list[Step]:
+    """A dividend that only assumes the fund's currency, before a report states another one and the
+    dividend's portfolio holds both: what makes it move."""
+    theirs, currency = r.choice([("ILS", "USD"), ("USD", "ILS")])
+    dividend = Name(currency, r.choice(["FND", None]), True, dividend=True)
+    held = (Name(theirs, "FND", True), Name(currency, r.choice(["FND", "FNDX"]), True))
+    start: list[Step] = [
+        Load("first", "bank", "holdings", (Name(None, isin=True),), r.randrange(len(DAYS))),
+        Load("second", "broker", "transactions", (dividend,), r.randrange(len(DAYS))),
+        Load("first", "broker", "holdings", (Name(theirs, "FND", True),), 1, r.random() < 0.8),
+    ]
+    both = Load("second", "broker", "holdings", held, r.randrange(len(DAYS)), r.random() < 0.2)
+    between = [_clashing_step(r, first=False) for _ in range(r.randrange(3))]
+    return [*start, *between, both]
+
+
+def _clashing_step(r: random.Random, first: bool) -> Step:
+    """More of what decides where a report by ISIN goes: brokers' reports in both currencies with
+    dividends, a security whose currency isn't known, and answers about it."""
+    kind, which = r.random(), r.randrange(12)
+    if first or kind < 0.6:
+        owner: Literal["first", "second"] = r.choice(["first", "second"])
+        admin = r.random() < 0.15
+        if r.random() < 0.2:
+            named = Name(r.choice([None, None, "ILS", "USD"]), isin=True)
+            return Load(owner, "bank", "holdings", (named,), r.randrange(len(DAYS)), admin)
+        if r.random() < 0.15:
+            named = _name(r, "manual", "transactions")
+            return Load(owner, "manual", "transactions", (named,), r.randrange(len(DAYS)), admin)
+        what: What = r.choice(["transactions", "holdings", "holdings", "both"])
+        names = tuple(
+            Name(
+                r.choice(["ILS", "USD"]),
+                r.choice(["FND", "FND", "FND", "FNDX", None]),
+                True,
+                what != "holdings" and r.random() < 0.4,
+            )
+            for _ in range(r.choice([1, 1, 2]))
+        )
+        return Load(owner, "broker", what, names, r.randrange(len(DAYS)), admin)
+    if kind < 0.8:
+        return Answer(accept=r.random() < 0.8, which=which)
+    if kind < 0.93:
+        return Undo(which)
+    if kind < 0.97:
+        return Again(which)
+    return Fix(which, r.choice(["ILS", "USD"]), r.choice(["FND", "FNDX"]))
 
 
 def _step(r: random.Random, first: bool) -> Step:
@@ -205,7 +256,8 @@ def ref(source: Source, name: Name) -> SecurityRef:
                        currency=name.currency, currency_stated=name.currency is not None,
                        price_unit=unit, kind=SecurityKind.BOND if name.bond else None)  # fmt: skip
     if source == "broker":
-        return replace(BY_ISIN, symbol=name.symbol, currency=name.currency)
+        return replace(BY_ISIN, symbol=name.symbol, currency=name.currency,
+                       currency_stated=not name.dividend)  # fmt: skip
     return replace(BY_ISIN, key=name.symbol or "", isin=None, currency=name.currency,
                    currency_stated=False)  # fmt: skip
 
@@ -291,6 +343,8 @@ class Run:
         self.files: list[File] = []
         self.log: list[str] = []
         self.broken: dict[int, str] = {}
+        self.dividends: set[tuple[object, ...]] = set()
+        self.moves: dict[int, int] = {}  # what the last preview said moves: from where, how many
         self.unrecorded = ""  # the first case of stored matches that aren't what the rows say
 
     def break_rule(self, rule: int, how: str) -> None:
@@ -302,6 +356,8 @@ class Run:
         rows: dict[tuple[object, ...], On] = {}
         for t in s.scalars(select(Transaction)):
             assert t.security_id is not None
+            if t.type is TransactionType.DIVIDEND:
+                self.dividends.add(("trade", t.account_id, t.fingerprint))
             rows["trade", t.account_id, t.fingerprint] = On(t.import_id, t.security_id)
         for h in s.scalars(select(HoldingsSnapshot)):  # (a file's rows differ in quantity)
             rows["holding", h.account_id, h.as_of, h.quantity] = On(h.import_id, h.security_id)
@@ -318,7 +374,7 @@ class Run:
     # --- steps ----------------------------------------------------------------------------------
 
     def do(self, step: Step) -> None:
-        before, broken = self.state(), set(self.broken)
+        before, broken, self.moves = self.state(), set(self.broken), {}
         match step:
             case Load():
                 said = self.load(step, before)
@@ -350,12 +406,14 @@ class Run:
         portfolio = self.desk.first if load.owner == "first" else self.desk.second
         service = self.desk.service(portfolio, load.admin)
         blockers: list[str] = []
+        used = self.used(load.owner)
         try:
             imp = service.stage(ReportFile("r.xlsx", file.data))
             if imp.account_id is None:
                 service.create_account(imp.id, load.source)
-            blockers = service.preview(imp.id).blockers
-            service.commit(imp.id)
+            shown = service.preview(imp.id)
+            blockers = shown.blockers
+            saved = service.commit(imp.id)
             session.commit()
         except (AlreadyImportedError, ReplacedError) as e:
             session.rollback()
@@ -374,12 +432,80 @@ class Run:
         ]
         if len(set(on)) != rows:
             self.break_rule(6, f"{rows} rows on securities {on}")
-        if not load.admin:
-            other = "Second" if load.owner == "first" else "First"
-            for i in sorted(before.held_by(other)):
-                if before.facts[i] != after.facts.get(i):
-                    self.break_rule(8, f"security {i}: {before.facts[i]} -> {after.facts.get(i)}")
+        said = [w.code for w in shown.warnings]
+        if said != [w.code for w in saved.warnings]:
+            self.break_rule(7, f"{said}, then {[w.code for w in saved.warnings]}")
+        self.moves = {
+            w.params["security_id"]: w.params["rows"]
+            for w in shown.warnings
+            if w.code == "dividends_move"
+        }
+        other = "Second" if load.owner == "first" else "First"
+        for i in sorted(before.held_by(other)):
+            if before.facts[i] != after.facts.get(i):
+                change = f"security {i}: {before.facts[i]} -> {after.facts.get(i)}"
+                if not load.admin:
+                    self.break_rule(8, change)
+                elif not FOR_ALL_NOTES & set(said):
+                    self.break_rule(7, f"{change}, with only {said}")
+        self.check_names(used, self.used(load.owner, imp.id), set(on), after)
         return f"saved as import {imp.id}"
+
+    def used(self, owner: str, import_id: int | None = None) -> dict[object, int]:
+        """The security of each name in the portfolio's latest report that has it (or in one)."""
+        found: dict[object, int] = {}
+        portfolio = self.desk.first if owner == "first" else self.desk.second
+        for row in self.session.scalars(
+            select(ImportSecurity)
+            .join(Import, Import.id == ImportSecurity.import_id)
+            .where(Import.portfolio_id == portfolio.id)
+            .order_by(ImportSecurity.import_id.desc())
+        ):
+            if import_id in (None, row.import_id):
+                name = row.key if row.key.isdigit() else listing_of(row)
+                found.setdefault(name, row.security_id)
+        return found
+
+    def check_names(
+        self, used: dict[object, int], now: dict[object, int], held: set[int], after: State
+    ) -> None:
+        """Unless its security was merged into another, or has another row of the same holdings
+        report, or only dividends had it there: those go along from another currency's security,
+        and the preview says so."""
+        for name, on in now.items():
+            was = used.get(name, on)
+            if was == on or was not in after.facts or was in self.moves:
+                continue
+            dividends, left = self.only_dividends(name, was)
+            assert isinstance(name, Listing)  # (a TASE number has one security)
+            behind = left and after.facts[was][2] != name.currency
+            if behind if dividends else was not in held:
+                self.break_rule(5, f"{name}: security {was} -> {on}")
+
+    def only_dividends(self, name: object, on: int) -> tuple[bool, bool]:
+        """Whether the earlier files that have the name there, under any symbol, only assumed its
+        currency, and whether any of their rows of it is left there: those go along with it."""
+
+        def same(other: Listing) -> bool:
+            return other == name or (isinstance(name, Listing) and other.same_but_symbol(name))
+
+        there = select(ImportSecurity).where(ImportSecurity.security_id == on)
+        imports = {row.import_id for row in self.session.scalars(there) if same(listing_of(row))}
+        said = [
+            (i, nth, n)
+            for f in self.files
+            for i in imports & set(f.imports)
+            for nth, n in enumerate(f.load.names)
+            if same(listing_of(ref(f.load.source, n)))
+        ]
+        left = {
+            (t.import_id, t.file_row_index)
+            for t in self.session.scalars(select(Transaction).where(Transaction.security_id == on))
+        }
+        return (
+            all(n.dividend for *_, n in said),
+            any((i, nth) in left for i, nth, _ in said),
+        )
 
     def answer(self, step: Answer, before: State) -> str:
         session = self.session
@@ -444,7 +570,10 @@ class Run:
             moved = [
                 f"{key}: security {on.security} -> {after.rows[key].security}"
                 for key, on in before.rows.items()
-                if key in after.rows and after.rows[key].security != on.security
+                if key in after.rows
+                and after.rows[key].security != on.security
+                # (another file's holdings of the day are replaced by this one's)
+                and (key[0] != "holding" or on.import_id in file.imports)
             ]
             if moved:
                 self.break_rule(5, "; ".join(moved))
@@ -506,12 +635,18 @@ class Run:
                 self.break_rule(1, f"the {nth} rebuild: {_difference(before, after)}")
 
     def check_moves(self, before: State, after: State) -> None:
+        moved: Counter[int] = Counter()
         for key, on in before.rows.items():
             now = after.rows.get(key)
-            if now is None or now.import_id != on.import_id or now.security == on.security:
+            # (a merge removes the security)
+            if now is None or now.security == on.security or on.security not in after.facts:
                 continue
-            if on.security in after.facts:  # (a merge removes it)
+            if on.security in self.moves and key in self.dividends:
+                moved[on.security] += 1
+            elif now.import_id == on.import_id:
                 self.break_rule(4, f"{key}: security {on.security} -> {now.security}")
+        if moved != self.moves:
+            self.break_rule(7, f"rows said to move {self.moves}, moved {dict(moved)}")
 
     def check_kinds(self, state: State) -> None:
         """By what was said when the files were saved, of the imports that still have rows."""
@@ -597,8 +732,17 @@ class Run:
         if (again := fill()) != stored:
             self.unrecorded = self.unrecorded or f"filled in: {sorted(again ^ stored, key=str)}"
         self.session.execute(delete(ImportSecurity))
-        if (again := self.unfixed(fill())) != said:
-            self.unrecorded = self.unrecorded or f"worked out: {sorted(again ^ said, key=str)}"
+        again = self.unfixed(fill())
+        now = {s.id: s for s in self.session.scalars(select(Security))}
+        # (one in another currency or unit than its security's may read differently since)
+        lacking = {
+            (i, name, on)
+            for i, name, on in said - again
+            if (name.key.isdigit() and name.currency in (None, now[on].currency))
+            or (name.currency, name.price_unit) == (now[on].currency, now[on].price_unit)
+        }
+        if wrong := (again - said) | lacking:
+            self.unrecorded = self.unrecorded or f"worked out: {sorted(wrong, key=str)}"
         self.session.rollback()
 
     def __str__(self) -> str:
@@ -635,6 +779,24 @@ def test_a_random_sequence_keeps_the_rules(desk: Desk, seed: int) -> None:
     if set(done.broken) != known or done.unrecorded:
         expected = f"Known to break {sorted(known)} ({issue}).\n" if known else ""
         pytest.fail(f"sequence {seed}:\n{expected}{done}", pytrace=False)
+
+
+def test_matches_by_a_symbol_taken_back_are_worked_out_again(desk: Desk) -> None:
+    """A manual file was saved on a listing by the symbol an admin had accepted for it, and the
+    answer was taken back since (seed 2208 in short)."""
+    done = run(desk, [
+        Load("first", "bank", "holdings", (Name("ILS", "FNDX", isin=True),), day=1),
+        Load("first", "broker", "both",
+             (Name("USD", "FNDX", isin=True), Name("ILS", isin=True, dividend=True))),
+        Load("first", "broker", "holdings", (Name("USD", "FND", isin=True),)),
+        Load("second", "broker", "holdings",
+             (Name("ILS", isin=True), Name("USD", isin=True)), day=1),
+        Load("first", "broker", "holdings", (Name("ILS", "FND", isin=True),), day=1),
+        Answer(accept=True, which=1),
+        Load("first", "manual", "transactions", (Name("ILS", "FND"),), day=2),
+        Undo(which=3),
+    ])  # fmt: skip
+    assert not done.broken and not done.unrecorded, str(done)
 
 
 def test_a_sequence_prints_as_steps_to_paste(desk: Desk) -> None:

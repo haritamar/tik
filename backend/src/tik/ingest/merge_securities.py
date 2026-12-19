@@ -16,6 +16,7 @@ portfolio's rows."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,6 +51,8 @@ from tik.marketdata.report_tickers import default_ticker
 from tik.marketdata.yahoo_mix import MARK as MIX_MARK
 from tik.marketdata.yahoo_ter import MARK
 
+AN_ISIN = re.compile(r"[A-Z]{2}[A-Z0-9]{9}[0-9]")
+
 
 class MergeConflictError(ValueError):
     pass
@@ -73,16 +76,51 @@ def can_merge(duplicate: Security, survivor: Security) -> bool:
 
 
 def real_symbol(security: Security) -> str | None:
-    """The symbol, unless it is the ISIN: a security stored by its ISIN without a symbol has that
-    in its place, which yields to a report's real one as a missing symbol does."""
-    return security.symbol if security.symbol != security.isin else None
+    """The symbol, unless it is an ISIN: a security stored by its ISIN without a symbol has that
+    in its place (also a listing of its own, which has no ISIN), which yields to a report's real
+    one as a missing symbol does."""
+    symbol = security.symbol
+    return (
+        None if symbol is None or symbol == security.isin or AN_ISIN.fullmatch(symbol) else symbol
+    )
+
+
+def one_by_symbol(older: Security, newer: Security) -> bool:
+    """Whether the newer symbol-only security's rows would find the older one by symbol when
+    imported again (`ImportService._by_symbol`): a coin only a coin, and a compatible currency
+    (a currency that isn't report-stated, on either side, doesn't rule it out)."""
+    if (older.price_unit is PriceUnit.CRYPTO) != (newer.price_unit is PriceUnit.CRYPTO):
+        return False
+    if older.price_unit is PriceUnit.CRYPTO:
+        return True
+    if len({older.currency, newer.currency} - {None}) <= 1:
+        return True
+    return (
+        newer.currency_source is not CurrencySource.REPORT
+        and older.currency_source is not CurrencySource.REPORT
+    )
+
+
+def symbol_is_anothers(session: Session, security: Security, symbol: str) -> bool:
+    """Whether a listing without an ISIN can't take the symbol: another security with neither a
+    TASE number nor an ISIN is found by it, so reports that name the symbol alone couldn't tell the
+    two apart, and a rebuild would merge them (`same_symbol_pairs`)."""
+    if security.isin is not None or security.tase_number is not None:
+        return False
+    others = session.scalars(
+        select(Security).where(
+            Security.tase_number.is_(None),
+            Security.isin.is_(None),
+            Security.symbol == symbol,
+            Security.id != security.id,
+        )
+    )
+    return any(one_by_symbol(o, security) or one_by_symbol(security, o) for o in others)
 
 
 def merged_symbol(duplicate: Security, survivor: Security) -> str | None:
-    """The real symbol after a merge: the survivor's, else the duplicate's. A listing of its own
-    (no ISIN yet) may have the duplicate's ISIN in its symbol's place."""
-    own = real_symbol(survivor) if survivor.symbol != duplicate.isin else None
-    return own or real_symbol(duplicate)
+    """The real symbol after a merge: the survivor's, else the duplicate's."""
+    return real_symbol(survivor) or real_symbol(duplicate)
 
 
 def merged_currency(duplicate: Security, survivor: Security) -> str | None:

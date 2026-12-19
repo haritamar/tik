@@ -39,7 +39,13 @@ from tik.db.models import (
     SecurityClaimSource,
     Transaction,
 )
-from tik.ingest.merge_securities import can_merge, merge_security, real_symbol, same_prices
+from tik.ingest.merge_securities import (
+    can_merge,
+    merge_security,
+    real_symbol,
+    same_prices,
+    symbol_is_anothers,
+)
 from tik.marketdata.kinds import DERIVED_KINDS
 from tik.notes import Note
 
@@ -245,22 +251,6 @@ def imports_on(session: Session, security_id: int, portfolio_id: int) -> list[Im
     )
 
 
-def asked_about(session: Session, security_id: int, currency: str) -> bool:
-    """Whether an admin accepted a currency for the security, or was asked about this one."""
-    return (
-        session.scalar(
-            select(SecurityClaim.id)
-            .where(
-                SecurityClaim.security_id == security_id,
-                SecurityClaim.field == ClaimField.CURRENCY,
-                or_(SecurityClaim.status == ClaimStatus.ACCEPTED, SecurityClaim.value == currency),
-            )
-            .limit(1)
-        )
-        is not None
-    )
-
-
 # A security that an import has rows of, with a transaction's currency (None: a holding).
 RowOn = tuple[int, str | None]
 
@@ -313,7 +303,10 @@ def _asks(session: Session, claim: SecurityClaim) -> bool:
         return stored != claim.value and security.kind in DERIVED_KINDS
     if stored is not None:  # an ISIN and a symbol are only ever filled in
         return False
-    if claim.field is ClaimField.SYMBOL and claim.value == security.isin:  # known since
+    if claim.field is ClaimField.SYMBOL and (
+        claim.value == security.isin  # known since
+        or symbol_is_anothers(session, security, claim.value)
+    ):
         return False
     other = merges_with(session, security, claim)
     return other is None or can_merge(other, security)
