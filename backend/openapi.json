@@ -14060,7 +14060,7 @@
               }
             ],
             "title": "Owed",
-            "description": "on its mortgage at the response's end, as a positive amount; 0 without a statement of one, null before `mortgage_known_from` (not known then, so the property counts in no figure). Between two statements it falls with each payment; after the last it stays as it was"
+            "description": "on its mortgage at the response's end, as a positive amount; 0 without a statement of one, null before `mortgage_known_from` (not known then, so the property is in no value or return). Between two statements it falls with each payment; after the last it stays as it was"
           },
           "equity": {
             "anyOf": [
