@@ -576,6 +576,44 @@ describe("Home", () => {
     expect(screen.queryByText(/שני חשבונות לא נכללים/)).not.toBeInTheDocument();
   });
 
+  describe("a total with no real return", () => {
+    const SINCE = { code: "cpi_starts_later", params: { since: "1985-02-16" }, text: "x" };
+    const UNTIL = { code: "cpi_ends_earlier", params: { until: "2026-10-14" }, text: "x" };
+    const NONE = { code: "no_cpi", params: {}, text: "x" };
+    const returnCard = async (over: Partial<typeof SUMMARY>) => {
+      if (!SUMMARY.total) throw new Error("fixture");
+      const total = { ...SUMMARY.total, real: null };
+      fakeApi(portfolioRoutes({ "/api/analytics/summary": { ...SUMMARY, total, ...over } }));
+      renderWithProviders(<HomePage />);
+      const card = await screen.findByRole("region", { name: "תשואה על הכסף שלך (XIRR)" });
+      await within(card).findByText("+8.2%");
+      return card;
+    };
+
+    it.each([
+      [SINCE, he.notes.cpi_starts_later.replace("{{since}}", "16/02/1985")],
+      [UNTIL, he.notes.cpi_ends_earlier.replace("{{until}}", "14/10/2026")],
+      [NONE, he.notes.no_cpi],
+    ])("says why in its place: $code", async (problem, words) => {
+      const card = await returnCard({ problems: [NO_RATE, problem] });
+      expect(text(card)).toContain(words);
+      // Only that reason: what else is missing isn't about the real return.
+      expect(text(card).match(/ריאלית/g)).toHaveLength(1);
+      expect(text(card)).not.toContain("שער");
+    });
+
+    it("says nothing in dollars, where there is never a real return", async () => {
+      const card = await returnCard({ currency: "USD", problems: [SINCE] });
+      expect(card).not.toHaveTextContent("ריאלית");
+    });
+
+    it("says nothing beside a real return that is shown", async () => {
+      const card = await returnCard({ total: SUMMARY.total, problems: [SINCE] });
+      expect(card).toHaveTextContent("ריאלית: +3.1% בשנה");
+      expect(card).not.toHaveTextContent("16/02/1985");
+    });
+  });
+
   it("names an account in the total that the year's return leaves out", async () => {
     fakeApi(
       portfolioRoutes({

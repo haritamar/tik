@@ -25,6 +25,7 @@ import { useOpenCounts } from "../../portfolio/useOpenQuestions";
 import { token } from "../../theme/theme";
 import { Card, CardSkeleton, EmptyState, ErrorState } from "../common";
 import { PortfolioGate } from "../Page";
+import { ProblemList } from "../Problems";
 import { scopeRows } from "../returns/shape";
 import { Breakdown, ClassDonut } from "./Breakdown";
 import { Dagger, HeldNotice } from "./HeldNotice";
@@ -132,6 +133,13 @@ function NetWorthCard({
   );
 }
 
+/** The problems that say why there is no real return: the price index doesn't cover the period. */
+const NO_REAL_CODES: ReadonlySet<string> = new Set([
+  "no_cpi",
+  "cpi_starts_later",
+  "cpi_ends_earlier",
+]);
+
 /** The by-year rows of the whole scope: the total's, or the only account's. */
 export function totalYears(returns: ReturnsOut): ReturnsOut["rows"] {
   return scopeRows(returns.rows);
@@ -162,6 +170,11 @@ function ReturnCard({
   const whole = total.nominal;
   const since = formatDate(total.since);
   const real = total.real?.rate ?? null;
+  // Real returns are in shekels only, so in dollars there is nothing to explain.
+  const noReal =
+    real === null && summary.currency === "ILS"
+      ? summary.problems.filter((p) => NO_REAL_CODES.has(p.code))
+      : [];
   return (
     <Card fb="return" style={{ flex: "1 1 260px", gap: 10 }} aria-label={t("home.returnTitle")}>
       <Text fz={15} c={token("muted")}>
@@ -202,6 +215,7 @@ function ReturnCard({
             : t("home.real", { rate: formatRate(real, language) })}
         </Text>
       )}
+      <ProblemList problems={noReal} />
       {thisYear && noReturn.length > 0 && (
         <Text fz={13} c={token("warn")} data-fb="return-left-out">
           <Trans
