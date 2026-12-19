@@ -140,12 +140,12 @@ The web interface itself comes from your own computer, with its font included.
 
 ## Market data
 
-Prices and other market data come from third-party sites (Yahoo Finance, Funder, the Bank of
-Israel, the Central Bureau of Statistics, the Federal Housing Finance Agency), each with its own
-terms. Funder's terms restrict automated collection. Whoever runs tik is responsible for complying with those terms; if you are
-not sure that you may, turn the automatic refresh off (`TIK_AUTO_REFRESH=0`) and enter prices by
-hand or from files. tik also ships lists of Israeli securities and funds compiled from public Tel
-Aviv Stock Exchange and Maya listings; their own terms apply to that data.
+Prices and other market data come from third-party sites (Yahoo Finance, Funder, the Bank of Israel,
+the Central Bureau of Statistics, the Federal Housing Finance Agency), each with its own terms.
+Funder's terms restrict automated collection. Whoever runs tik is responsible for complying with
+those terms; if you are not sure that you may, turn the automatic refresh off (`TIK_AUTO_REFRESH=0`)
+and enter prices by hand or from files. tik also ships lists of Israeli securities and funds
+compiled from public Tel Aviv Stock Exchange and Maya listings; their own terms apply to that data.
 
 ## Disclaimer
 
