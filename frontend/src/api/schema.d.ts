@@ -1975,6 +1975,125 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/properties": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Properties
+     * @description The portfolio's properties, with their values and what each is worth today.
+     */
+    get: operations["listProperties"];
+    put?: never;
+    /**
+     * Create Property
+     * @description Add a property, starting at its purchase or at a value known on a day. Errors (422):
+     *     unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
+     *     unknown_index, bad_amount, bad_area, future_date, too_early.
+     */
+    post: operations["createProperty"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/properties/places": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Places
+     * @description The places with a house-price index: Israel's towns, each with its series, and the American
+     *     metropolitan areas. `national` is the series for an Israeli property whose town isn't here.
+     */
+    get: operations["listPropertyPlaces"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/properties/{account_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Remove Property
+     * @description Delete a property with its values. Error: has_rows (409: rows of a file are recorded on
+     *     it).
+     */
+    delete: operations["deleteProperty"];
+    options?: never;
+    head?: never;
+    /**
+     * Update Property
+     * @description Change a property's details (its name is its account's). A new city moves it to that city's
+     *     index unless `index_series` is given too. Errors (422): unknown_city, unknown_index,
+     *     bad_area, occupancy_required.
+     */
+    patch: operations["updateProperty"];
+    trace?: never;
+  };
+  "/api/properties/{account_id}/values": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Add Value
+     * @description Enter what the property was worth on a day. Errors: bad_amount, future_date, too_early,
+     *     before_purchase (422); purchase_exists, value_exists (409).
+     */
+    post: operations["addPropertyValue"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/properties/{account_id}/values/{value_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Update Value
+     * @description Correct an entered value. Errors: as for a new one.
+     */
+    put: operations["updatePropertyValue"];
+    post?: never;
+    /**
+     * Remove Value
+     * @description Delete an entered value. Error: last_value (409: a property needs one).
+     */
+    delete: operations["deletePropertyValue"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/notifications": {
     parameters: {
       query?: never;
@@ -2355,6 +2474,11 @@ export interface components {
        * @description accounts in scope with months estimated from their track (counted here)
        */
       estimates: components["schemas"]["EstimateOut"][];
+      /**
+       * Properties
+       * @description the properties in scope, with what their estimated values rest on
+       */
+      properties: components["schemas"]["PropertyEstimateOut"][];
       /** Problems */
       problems: components["schemas"]["NoteOut"][];
       /**
@@ -2935,6 +3059,11 @@ export interface components {
       key: string;
       /** Security Id */
       security_id: number | null;
+      /**
+       * Account Id
+       * @description a property: the account it is
+       */
+      account_id: number | null;
       /** Manager */
       manager: string | null;
       /** Value */
@@ -3086,6 +3215,11 @@ export interface components {
        * @description accounts in scope with months estimated from their track (counted here)
        */
       estimates: components["schemas"]["EstimateOut"][];
+      /**
+       * Properties
+       * @description the properties in scope, with what their estimated values rest on
+       */
+      properties: components["schemas"]["PropertyEstimateOut"][];
       /** Problems */
       problems: components["schemas"]["NoteOut"][];
       /**
@@ -3783,6 +3917,11 @@ export interface components {
        */
       fund_balance: boolean;
       /**
+       * Is Property
+       * @description a property, not cash: named by its account
+       */
+      is_property: boolean;
+      /**
        * Classes
        * @description its value by asset class (empty for a loan, which is not exposure)
        */
@@ -3955,6 +4094,13 @@ export interface components {
      * @enum {string}
      */
     ImportStatus: "queued" | "processing" | "failed" | "staged" | "committed" | "discarded";
+    /** IndexAreaOut */
+    IndexAreaOut: {
+      /** Series */
+      series: string;
+      /** Name */
+      name: string;
+    };
     /**
      * Institution
      * @enum {string}
@@ -4323,6 +4469,12 @@ export interface components {
       kinds: components["schemas"]["NotificationKind"][];
     };
     /**
+     * Occupancy
+     * @description How a property is used: always stated by the user, never told from its rent rows.
+     * @enum {string}
+     */
+    Occupancy: "rented" | "lived_in";
+    /**
      * OpenCountsOut
      * @description What Data's badge counts (old#557), from the same checks the Data page lists.
      */
@@ -4515,6 +4667,20 @@ export interface components {
        * @description has signed in at least once
        */
       signed_in: boolean;
+    };
+    /** PlacesOut */
+    PlacesOut: {
+      /** Towns */
+      towns: components["schemas"]["TownOut"][];
+      /** Areas */
+      areas: components["schemas"]["IndexAreaOut"][];
+      /** National */
+      national: string;
+      /**
+       * Israeli
+       * @description every Israeli series, the national one among them
+       */
+      israeli: string[];
     };
     /** PointOut */
     PointOut: {
@@ -4810,6 +4976,181 @@ export interface components {
      */
     PriceUnit: "agorot" | "major" | "crypto";
     /**
+     * PropertyEstimateOut
+     * @description A property in scope. Its value is always an estimate: what it rests on, and a range. The
+     *     amounts are in the property's own currency.
+     */
+    PropertyEstimateOut: {
+      /** Account Id */
+      account_id: number;
+      /** Currency */
+      currency: string;
+      /**
+       * Value
+       * @description at the response's end
+       */
+      value: string;
+      /**
+       * Low
+       * @description the range's lower end
+       */
+      low: string;
+      /** High */
+      high: string;
+      /** @description how the last entered value got to this day: it is of that day (entered), an index carried it, or it is held flat */
+      basis: components["schemas"]["ValueBasis"];
+      /**
+       * Index Day
+       * @description the last day of the month or quarter of the index figure used; None without an index, or for a value of the day itself
+       */
+      index_day: string | null;
+      /**
+       * Checked Day
+       * Format: date
+       * @description the day of the last value the user entered
+       */
+      checked_day: string;
+      checked_kind: components["schemas"]["PropertyValueKind"];
+      /**
+       * Checked Month Only
+       * @description only the month of that value is known: show the month
+       */
+      checked_month_only: boolean;
+      /**
+       * Has Purchase
+       * @description false: it has no purchase history, so its return starts at its first value
+       */
+      has_purchase: boolean;
+      /**
+       * Lived In
+       * @description its owner lives in it: it counts in the value, the chart and the year's change, and in no return (the rent it saves isn't recorded)
+       */
+      lived_in: boolean;
+    };
+    /** PropertyIn */
+    PropertyIn: {
+      /** Name */
+      name: string;
+      /**
+       * Country
+       * @description sets the currency: ILS or USD
+       * @enum {string}
+       */
+      country: "IL" | "US";
+      /** @description rented or lived in; a home its owner lives in counts in the value and in no return */
+      occupancy: components["schemas"]["Occupancy"];
+      /** @description the purchase, or the value known on a day: its returns start there */
+      first_value: components["schemas"]["PropertyValueIn"];
+      /**
+       * City
+       * @description in Israel it chooses the index; without one the value stays flat
+       */
+      city?: string | null;
+      /** Street */
+      street?: string | null;
+      /** Area Sqm */
+      area_sqm?: string | null;
+      /**
+       * Has Mortgage
+       * @description null: not said
+       */
+      has_mortgage?: boolean | null;
+      /**
+       * Index Series
+       * @description the house-price index that carries the value (`/properties/places`); left out: the city's; null: none, so the value stays flat
+       */
+      index_series?: string | null;
+    };
+    /** PropertyOut */
+    PropertyOut: {
+      /**
+       * Account Id
+       * @description the property is this account; its id names it here
+       */
+      account_id: number;
+      /** Name */
+      name: string;
+      /** Country */
+      country: string;
+      /** Currency */
+      currency: string;
+      /** City */
+      city: string | null;
+      /** Street */
+      street: string | null;
+      /** Area Sqm */
+      area_sqm: string | null;
+      occupancy: components["schemas"]["Occupancy"];
+      /** Has Mortgage */
+      has_mortgage: boolean | null;
+      /** Index Series */
+      index_series: string | null;
+      /**
+       * Values
+       * @description the entered ones, the oldest first
+       */
+      values: components["schemas"]["PropertyValueOut"][];
+      /** @description what it is worth today */
+      estimate: components["schemas"]["PropertyEstimateOut"] | null;
+    };
+    /** PropertyPatch */
+    PropertyPatch: {
+      occupancy?: components["schemas"]["Occupancy"] | null;
+      /** City */
+      city?: string | null;
+      /** Street */
+      street?: string | null;
+      /** Area Sqm */
+      area_sqm?: string | null;
+      /** Has Mortgage */
+      has_mortgage?: boolean | null;
+      /** Index Series */
+      index_series?: string | null;
+    };
+    /** PropertyValueIn */
+    PropertyValueIn: {
+      /**
+       * Date
+       * Format: date
+       */
+      date: string;
+      /**
+       * Month Only
+       * @description only the month is known: kept as its first day, shown as the month
+       * @default false
+       */
+      month_only: boolean;
+      /**
+       * Amount
+       * @description in the property's currency, as a decimal string
+       */
+      amount: string;
+      /** @description purchase: the price paid, without the costs of buying (at most one) */
+      kind: components["schemas"]["PropertyValueKind"];
+    };
+    /**
+     * PropertyValueKind
+     * @description Where a property's dated value came from. The purchase price is the first one, if known.
+     * @enum {string}
+     */
+    PropertyValueKind:
+      "purchase" | "known_value" | "appraisal" | "comparable_sales" | "tax_assessment";
+    /** PropertyValueOut */
+    PropertyValueOut: {
+      /** Id */
+      id: number;
+      /**
+       * Date
+       * Format: date
+       */
+      date: string;
+      /** Month Only */
+      month_only: boolean;
+      /** Amount */
+      amount: string;
+      kind: components["schemas"]["PropertyValueKind"];
+    };
+    /**
      * QueueCountsOut
      * @description Where the portfolio's unfinished files stand, for the Data page (one request).
      */
@@ -5064,7 +5405,7 @@ export interface components {
       all_time: components["schemas"]["PeriodOut"][];
       /**
        * Tags
-       * @description by tag: each tag with a security in the scope, then untagged and cash
+       * @description by tag: each tag with a security in the scope, then untagged, property and cash
        */
       tags?: components["schemas"]["TagReturnOut"][];
       /**
@@ -5073,6 +5414,11 @@ export interface components {
        * @default false
        */
       overlap: boolean;
+      /**
+       * Properties
+       * @description the properties in scope, with what their estimated values rest on
+       */
+      properties: components["schemas"]["PropertyEstimateOut"][];
       /** Problems */
       problems: components["schemas"]["NoteOut"][];
       /**
@@ -5368,6 +5714,11 @@ export interface components {
        * @description accounts in scope with months estimated from their track (counted here)
        */
       estimates: components["schemas"]["EstimateOut"][];
+      /**
+       * Properties
+       * @description the properties in scope, with what their estimated values rest on
+       */
+      properties: components["schemas"]["PropertyEstimateOut"][];
       /** Problems */
       problems: components["schemas"]["NoteOut"][];
       /**
@@ -5676,6 +6027,11 @@ export interface components {
        */
       group_totals: components["schemas"]["SummaryLineOut"][];
       /**
+       * Properties
+       * @description the properties in scope, with what their estimated values rest on
+       */
+      properties: components["schemas"]["PropertyEstimateOut"][];
+      /**
        * Problems
        * @description what isn't in the figures, and why: accounts left out (`left_out`), accounts that only start after `end`, and moves of a counted account that can't be valued
        */
@@ -5727,15 +6083,15 @@ export interface components {
     TagReturnOut: {
       /**
        * Kind
-       * @description a tag; "untagged": held securities in no tag; "cash": the scope's cash and fees (what the securities leave of its value, not split among tags)
+       * @description a tag; "untagged": held securities in no tag; "property": the properties (their returns are their accounts'); "cash": the scope's cash and fees (what the securities leave of its value, not split among tags)
        * @enum {string}
        */
-      kind: "tag" | "untagged" | "cash";
+      kind: "tag" | "untagged" | "property" | "cash";
       /** Tag Id */
       tag_id: number | null;
       /**
        * Name
-       * @description the tag's name; empty for the untagged and cash rows
+       * @description the tag's name; empty for the other rows
        */
       name: string;
       /**
@@ -5748,13 +6104,22 @@ export interface components {
        * @description the held or traded securities it covers
        */
       security_ids: number[];
-      /** @description None for the cash row */
+      /** @description None for the property and cash rows */
       period: components["schemas"]["PeriodOut"] | null;
     };
     /** TagsIn */
     TagsIn: {
       /** Tag Ids */
       tag_ids: number[];
+    };
+    /** TownOut */
+    TownOut: {
+      /** He */
+      he: string;
+      /** En */
+      en: string;
+      /** Series */
+      series: string;
     };
     /** TrackCandidateOut */
     TrackCandidateOut: {
@@ -6235,6 +6600,12 @@ export interface components {
       name?: string | null;
       locale?: components["schemas"]["Locale"] | null;
     };
+    /**
+     * ValueBasis
+     * @description What a day's value rests on.
+     * @enum {string}
+     */
+    ValueBasis: "entered" | "district_index" | "national_index" | "area_index" | "flat";
     /**
      * View
      * @enum {string}
@@ -10069,6 +10440,288 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  listProperties: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PropertyOut"][];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  createProperty: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PropertyIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PropertyOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  listPropertyPlaces: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PlacesOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  deleteProperty: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        account_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  updateProperty: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        account_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PropertyPatch"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PropertyOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  addPropertyValue: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        account_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PropertyValueIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PropertyOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  updatePropertyValue: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        value_id: number;
+        account_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PropertyValueIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PropertyOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  deletePropertyValue: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        value_id: number;
+        account_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PropertyOut"];
+        };
       };
       /** @description Client Error */
       "4XX": {

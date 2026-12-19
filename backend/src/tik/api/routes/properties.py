@@ -1,0 +1,264 @@
+"""Properties: adding one, its details, and the values it was worth on a day. Reads for every
+member; writes for managers. See docs/plan/11-api.md."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from tik.analytics.property_value import PropertyEstimate, load_home
+from tik.api.analytics_schemas import PropertyEstimateOut
+from tik.api.deps import PortfolioDep, SessionDep, WritablePortfolioDep, WritableSessionDep
+from tik.api.errors import ApiError, not_found
+from tik.api.guard import NoRebuild
+from tik.api.property_schemas import (
+    IndexAreaOut,
+    PlacesOut,
+    PropertyIn,
+    PropertyOut,
+    PropertyPatch,
+    PropertyValueIn,
+    PropertyValueOut,
+    TownOut,
+)
+from tik.api.schemas import Id
+from tik.db.models import Account, Property, PropertyValue, Transaction
+from tik.marketdata.house_index import FHFA, ISRAELI, NATIONAL
+from tik.marketdata.house_places import places, series_of_town
+from tik.properties import (
+    PropertyError,
+    Value,
+    add_property,
+    check_area,
+    check_index,
+    delete_property,
+    delete_value,
+    index_of,
+    set_value,
+    values_of,
+)
+from tik.reconcile.freshness import local_today
+
+router = APIRouter(tags=["properties"])
+
+
+def _refused(e: PropertyError) -> ApiError:
+    taken = e.code in ("purchase_exists", "value_exists", "last_value", "has_rows")
+    return ApiError(409 if taken else 422, e.code, str(e))
+
+
+def _save(session: Session) -> None:
+    try:
+        session.commit()
+    except IntegrityError as e:  # another request changed the property in between
+        session.rollback()
+        raise ApiError(409, "property_changed", "it changed at the same time: try again") from e
+
+
+def _details(session: Session, portfolio_id: int, account_id: int) -> Property:
+    account = session.get(Account, account_id)
+    details = session.get(Property, account_id)
+    if details is None or account is None or account.portfolio_id != portfolio_id:
+        raise not_found("property", account_id)
+    return details
+
+
+def writable_details(
+    account_id: Id, session: WritableSessionDep, portfolio: WritablePortfolioDep
+) -> Property:
+    return _details(session, portfolio.id, account_id)
+
+
+WritablePropertyDep = Annotated[Property, Depends(writable_details)]
+
+
+def _value(session: Session, details: Property, value_id: int) -> PropertyValue:
+    value = session.get(PropertyValue, value_id)
+    if value is None or value.account_id != details.account_id:
+        raise not_found("value", value_id)
+    return value
+
+
+def _out(session: Session, details: Property) -> PropertyOut:
+    account = session.get_one(Account, details.account_id)
+    rows = session.scalars(select(Transaction).where(Transaction.account_id == account.id))
+    home = load_home(session, account, rows)
+    found = None if home is None else home.estimate(local_today())
+    return PropertyOut(
+        account_id=account.id, name=account.display_name, country=details.country,
+        currency=account.base_currency, city=details.city, street=details.street,
+        area_sqm=details.area_sqm, occupancy=details.occupancy,
+        has_mortgage=details.has_mortgage, index_series=details.index_series,
+        values=[PropertyValueOut.model_validate(v) for v in values_of(session, account.id)],
+        estimate=None if home is None or found is None else PropertyEstimateOut.of(
+            PropertyEstimate(account.id, home.currency, home.lived_in, home.has_purchase, found)),
+    )  # fmt: skip
+
+
+def _given(body: PropertyValueIn) -> Value:
+    return Value(body.date, Decimal(body.amount), body.kind, body.month_only)
+
+
+def _area(text: str | None) -> Decimal | None:
+    return None if text is None else check_area(Decimal(text))
+
+
+@router.get("/properties", operation_id="listProperties")
+def list_properties(session: SessionDep, portfolio: PortfolioDep) -> list[PropertyOut]:
+    """The portfolio's properties, with their values and what each is worth today."""
+    found = session.scalars(
+        select(Property)
+        .join(Account, Account.id == Property.account_id)
+        .where(Account.portfolio_id == portfolio.id)
+        .order_by(Property.account_id)
+    )
+    return [_out(session, details) for details in found.all()]
+
+
+@router.get("/properties/places", operation_id="listPropertyPlaces")
+def list_places(_portfolio: PortfolioDep) -> PlacesOut:
+    """The places with a house-price index: Israel's towns, each with its series, and the American
+    metropolitan areas. `national` is the series for an Israeli property whose town isn't here."""
+    known = places()
+    return PlacesOut(
+        towns=[TownOut(he=he, en=en, series=series_of_town(he) or NATIONAL)
+               for he, en, _ in known["towns"]],
+        areas=[IndexAreaOut(series=f"{FHFA}:{code}", name=name)
+               for code, name in sorted(known["areas"].items(), key=lambda a: a[1])],
+        national=NATIONAL, israeli=sorted(ISRAELI),
+    )  # fmt: skip
+
+
+@router.post(
+    "/properties", dependencies=[NoRebuild], status_code=201, operation_id="createProperty"
+)
+def create_property(
+    body: PropertyIn, session: WritableSessionDep, portfolio: WritablePortfolioDep
+) -> PropertyOut:
+    """Add a property, starting at its purchase or at a value known on a day. Errors (422):
+    unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
+    unknown_index, bad_amount, bad_area, future_date, too_early."""
+    try:
+        details = add_property(
+            session, portfolio, name=body.name, country=body.country, occupancy=body.occupancy,
+            first=_given(body.first_value), today=local_today(), city=body.city,
+            street=body.street, area_sqm=_area(body.area_sqm), has_mortgage=body.has_mortgage,
+            index_series=body.index_series if "index_series" in body.model_fields_set
+            else index_of(body.country, body.city),
+        )  # fmt: skip
+    except PropertyError as e:
+        raise _refused(e) from e
+    _save(session)
+    return _out(session, details)
+
+
+@router.patch("/properties/{account_id}", dependencies=[NoRebuild], operation_id="updateProperty")
+def update_property(
+    body: PropertyPatch, session: WritableSessionDep, details: WritablePropertyDep
+) -> PropertyOut:
+    """Change a property's details (its name is its account's). A new city moves it to that city's
+    index unless `index_series` is given too. Errors (422): unknown_city, unknown_index,
+    bad_area, occupancy_required."""
+    given = body.model_fields_set
+    try:
+        if "index_series" in given:
+            details.index_series = check_index(details.country, body.index_series)
+        elif "city" in given and body.city != details.city and details.country == "IL":
+            details.index_series = index_of(details.country, body.city)
+        if "area_sqm" in given:
+            details.area_sqm = _area(body.area_sqm)
+    except PropertyError as e:
+        raise _refused(e) from e
+    if "occupancy" in given:
+        if body.occupancy is None:
+            raise ApiError(422, "occupancy_required", "say whether it is rented or lived in")
+        details.occupancy = body.occupancy
+    for field in ("city", "street", "has_mortgage"):
+        if field in given:
+            setattr(details, field, getattr(body, field))
+    _save(session)
+    return _out(session, details)
+
+
+@router.delete(
+    "/properties/{account_id}",
+    dependencies=[NoRebuild],
+    status_code=204,
+    operation_id="deleteProperty",
+)
+def remove_property(session: WritableSessionDep, details: WritablePropertyDep) -> None:
+    """Delete a property with its values. Error: has_rows (409: rows of a file are recorded on
+    it)."""
+    try:
+        delete_property(session, details)
+    except PropertyError as e:
+        raise _refused(e) from e
+    except IntegrityError as e:  # a row arrived meanwhile
+        session.rollback()
+        raise ApiError(409, "property_changed", "it changed at the same time: try again") from e
+    _save(session)
+
+
+@router.post(
+    "/properties/{account_id}/values",
+    dependencies=[NoRebuild],
+    status_code=201,
+    operation_id="addPropertyValue",
+)
+def add_value(
+    body: PropertyValueIn, session: WritableSessionDep, details: WritablePropertyDep
+) -> PropertyOut:
+    """Enter what the property was worth on a day. Errors: bad_amount, future_date, too_early,
+    before_purchase (422); purchase_exists, value_exists (409)."""
+    return _set(session, details, body, None)
+
+
+@router.put(
+    "/properties/{account_id}/values/{value_id}",
+    dependencies=[NoRebuild],
+    operation_id="updatePropertyValue",
+)
+def update_value(
+    value_id: Id,
+    body: PropertyValueIn,
+    session: WritableSessionDep,
+    details: WritablePropertyDep,
+) -> PropertyOut:
+    """Correct an entered value. Errors: as for a new one."""
+    return _set(session, details, body, _value(session, details, value_id))
+
+
+def _set(
+    session: Session, details: Property, body: PropertyValueIn, old: PropertyValue | None
+) -> PropertyOut:
+    try:
+        set_value(session, details, _given(body), local_today(), old)
+    except PropertyError as e:
+        raise _refused(e) from e
+    except IntegrityError as e:  # the same value came in from another request
+        session.rollback()
+        raise ApiError(409, "property_changed", "it changed at the same time: try again") from e
+    _save(session)
+    return _out(session, details)
+
+
+@router.delete(
+    "/properties/{account_id}/values/{value_id}",
+    dependencies=[NoRebuild],
+    operation_id="deletePropertyValue",
+)
+def remove_value(
+    value_id: Id, session: WritableSessionDep, details: WritablePropertyDep
+) -> PropertyOut:
+    """Delete an entered value. Error: last_value (409: a property needs one)."""
+    try:
+        delete_value(session, details, _value(session, details, value_id))
+    except PropertyError as e:
+        raise _refused(e) from e
+    _save(session)
+    return _out(session, details)

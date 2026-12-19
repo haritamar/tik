@@ -158,6 +158,7 @@ export const OUTDATED: S["OutdatedOut"] = {
 };
 
 export const SUMMARY: S["SummaryOut"] = {
+  properties: [],
   estimated_history: [],
   end: "2026-11-15",
   currency: "ILS",
@@ -243,6 +244,7 @@ export const HEALTH: S["AccountHealthOut"][] = [
 ];
 
 export const ALLOCATION: S["AllocationOut"] = {
+  properties: [],
   estimated_history: [],
   day: "2026-11-15",
   currency: "ILS",
@@ -251,6 +253,7 @@ export const ALLOCATION: S["AllocationOut"] = {
   margin: "-5000",
   holdings: [
     {
+      is_property: false,
       account_id: 1,
       security_id: 10,
       currency: "USD",
@@ -276,6 +279,7 @@ export const ALLOCATION: S["AllocationOut"] = {
       manual: false,
     },
     {
+      is_property: false,
       account_id: 1,
       security_id: null,
       currency: "USD",
@@ -298,6 +302,7 @@ export const ALLOCATION: S["AllocationOut"] = {
       manual: false,
     },
     {
+      is_property: false,
       account_id: 2,
       security_id: 11,
       currency: "ILS",
@@ -381,6 +386,7 @@ export const ALLOCATION: S["AllocationOut"] = {
   concentration: {
     lines: [
       {
+        account_id: null,
         key: "security:11",
         security_id: 11,
         manager: null,
@@ -525,6 +531,7 @@ function costSum(over: Partial<S["CostSumOut"]>): S["CostSumOut"] {
 }
 
 export const COSTS: S["CostsOut"] = {
+  properties: [],
   left_out: [],
   outdated: [],
   currency: "ILS",
@@ -625,6 +632,7 @@ export const SECURITIES: S["SecurityOut"][] = [
 ];
 
 export const SERIES: S["SeriesOut"] = {
+  properties: [],
   since: "2026-08-01",
   left_out: [],
   outdated: [],
@@ -642,6 +650,7 @@ export const SERIES: S["SeriesOut"] = {
 };
 
 export const RETURNS: S["ReturnsOut"] = {
+  properties: [],
   estimated_history: [],
   estimated_prices: [],
   by: "year",

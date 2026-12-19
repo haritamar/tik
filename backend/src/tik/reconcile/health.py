@@ -15,7 +15,9 @@ from typing import Any, Literal
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from tik.analytics.property_value import load_home
 from tik.db.enums import (
+    AccountKind,
     CashModel,
     CashSource,
     ClaimField,
@@ -35,7 +37,7 @@ from tik.db.models import (
     Security,
     SecuritySplit,
     Transaction,
-    counted_accounts,
+    reported_accounts,
 )
 from tik.importers.kraken import CASH_ASSETS, FEE_ASSET, LOCAL_TZ, _asset, _timestamp
 from tik.importers.manual import CORRECTION_VERSION
@@ -276,6 +278,8 @@ def account_health(
     days."""
     from tik.reconcile.closed import empty_on  # closed imports this module
 
+    if account.account_kind is AccountKind.PROPERTY:
+        return _property_health(session, account)
     health = _account_health(session, account, until, without)
     _currency_warnings(session, health)
     for claim in open_claims(session, account.portfolio_id, account.id):
@@ -287,6 +291,17 @@ def account_health(
             health.warn(note.code, str(note), **note.params)
     health.empty_on = empty_on(session, health)
     health.detected = detected_cadence(session, account)
+    return health
+
+
+def _property_health(session: Session, account: Account) -> AccountHealth:
+    """A property has no report to check: it is known from its first value on, which the analytics
+    count as money put in that day (`property_value.bought_in`)."""
+    home = load_home(session, account)
+    start = None if home is None else home.start
+    health = AccountHealth(account, Coverage([], None, start))
+    if start is not None:
+        health.opening = Opening(start, {}, {})
     return health
 
 
@@ -858,5 +873,5 @@ def _crypto_security(session: Session, asset: str) -> int | None:
 
 
 def portfolio_health(session: Session, portfolio_id: int) -> list[AccountHealth]:
-    accounts = session.scalars(counted_accounts(portfolio_id))
+    accounts = session.scalars(reported_accounts(portfolio_id))
     return [account_health(session, a) for a in accounts]

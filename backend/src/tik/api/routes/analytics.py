@@ -73,6 +73,7 @@ from tik.analytics.periods import (
     held_securities,
     period_return,
 )
+from tik.analytics.property_value import property_estimates
 from tik.analytics.report import Line, portfolio_report
 from tik.analytics.returns import Return
 from tik.analytics.series import Freq, Point, value_series
@@ -96,6 +97,7 @@ from tik.api.analytics_schemas import (
     OutdatedOut,
     PeriodOut,
     PointOut,
+    PropertyEstimateOut,
     ReturnOut,
     ReturnsOut,
     SeriesOut,
@@ -109,9 +111,9 @@ from tik.api.analytics_schemas import (
 from tik.api.deps import PortfolioDep, SessionDep
 from tik.api.errors import ApiError, not_found
 from tik.api.figures_cache import cached
-from tik.api.schemas import Id, ManagerOut, OfferedGroup
+from tik.api.schemas import Id, ManagerOut
 from tik.db.enums import PortfolioGroup
-from tik.db.models import Account, Portfolio, Security, counted_accounts
+from tik.db.models import Account, Portfolio, Security, portfolio_accounts
 from tik.notes import Note, note_of
 from tik.reconcile.track_estimate import TrackEstimate
 
@@ -119,7 +121,7 @@ router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 Currency = Annotated[str, Query(pattern=r"^[A-Z]{3}$", description="ISO code, e.g. ILS or USD")]
 End = Annotated[date | None, Query(description="defaults to today")]
-Group = Annotated[OfferedGroup | None, Query(description="one portfolio group only")]
+Group = Annotated[PortfolioGroup | None, Query(description="one portfolio group only")]
 AccountFilter = Annotated[Id | None, Query(description="one account only")]
 MAX_DAILY_DAYS = 5 * 366
 
@@ -147,6 +149,11 @@ def _estimates(loaded: list[AccountData], end: date) -> list[EstimateOut]:
         for d in loaded
         if d.health.estimate is not None and d.health.estimate.start <= end
     ]
+
+
+def _properties(loaded: list[AccountData], end: date) -> list[PropertyEstimateOut]:
+    """The properties in scope, with what their values at `end` rest on."""
+    return [PropertyEstimateOut.of(p) for p in property_estimates(loaded, end)]
 
 
 def _early(
@@ -213,7 +220,7 @@ def _accounts(
         account = session.get(Account, account_id)
         if account is None or account.portfolio_id != portfolio.id:
             raise not_found("account", account_id)
-    query = counted_accounts(portfolio.id)
+    query = portfolio_accounts(portfolio.id)
     return [
         a
         for a in session.scalars(query)
@@ -454,6 +461,7 @@ def _compute_summary(
                       left_out=report.left_out,
                       outdated=[OutdatedOut.of(o) for o in stale],
                       estimated_history=_early(report.settled, date.min, end),
+                      properties=_properties(report.settled, end),
                       approximate=sorted(report.approximate | market.approximate),
                       approximate_values=_approximate(market, end, report.rests_on))  # fmt: skip
 
@@ -592,6 +600,8 @@ def _compute_returns(
                 if expects_total:
                     left_out.append(scope_id)
                 continue
+            if not d.has_returns:
+                continue  # a home its owner lives in: `properties` says so
             problems += history_notes(d)
             mark = market.mark()
             try:
@@ -694,6 +704,7 @@ def _compute_returns(
                       year_end_transfers=year_end, left_out=sorted(left_out),
                       outdated=[OutdatedOut.of(o) for o in stale_accounts],
                       estimated_history=_early(loaded, date.min, end),
+                      properties=_properties(loaded, end),
                       estimated_prices=rough,
                       approximate=_approximate(market, end, rests_on),
                       tags=tag_rows, overlap=overlap)  # fmt: skip
@@ -797,6 +808,7 @@ def _compute_costs(
                     ),
                     all_time=period(windows(kept, date.min, end), end),
                     estimates=_estimates(kept, end), problems=problems,
+                    properties=_properties(kept, end),
                     approximate=_approximate(market, end, rests_on))  # fmt: skip
 
 
@@ -881,6 +893,7 @@ def _dim_out(s: cls.Slice) -> DimSliceOut:
 def _concentration_out(c: cls.Concentration) -> ConcentrationOut:
     return ConcentrationOut(
         lines=[ConcentrationLineOut(key=ln.key, security_id=ln.security_id, manager=ln.manager,
+                                    account_id=ln.account_id,
                                     value=ln.value, share=_fraction(ln.share))
                for ln in c.lines],
         diversified=BucketOut(value=c.diversified.value, share=_fraction(c.diversified.share)),
@@ -955,6 +968,7 @@ def _compute_allocation(
                            stock_basis=f.basis if f else None,
                            stock_estimated=bool(f and f.estimated),
                            fund_balance=bool(c and c.balance),
+                           is_property=h.property_country is not None,
                            **_class_fields(c))
                 for h, f, c in zip(found.holdings, figures, classified, strict=True)]  # fmt: skip
     exposure = found.exposure
@@ -994,6 +1008,7 @@ def _compute_allocation(
                          concentration=_concentration_out(cls.concentration(held)),
                          estimated_history=_early(loaded, day, day),
                          estimates=_estimates(loaded, day), problems=problems,
+                         properties=_properties(loaded, day),
                          left_out=left_out, outdated=[OutdatedOut.of(o) for o in stale],
                          approximate=_approximate(market, day, rests_on))  # fmt: skip
 
@@ -1098,4 +1113,5 @@ def _compute_value_series(
                      outdated=[OutdatedOut.of(o) for o in stale],
                      estimated_history=_early(loaded, start, end, security_id),
                      estimates=_estimates(loaded, end), problems=problems,
+                     properties=_properties(loaded, end),
                      approximate=_approximate(market, end, rests_on))  # fmt: skip

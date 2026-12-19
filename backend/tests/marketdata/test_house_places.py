@@ -1,0 +1,67 @@
+"""Which house-price index a place has. The towns and areas are public names."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import openpyxl
+import pytest
+
+from tik.marketdata.house_index import DISTRICTS, NATIONAL
+from tik.marketdata.house_places import build, is_published, places, series_of_town
+
+
+@pytest.mark.parametrize(
+    ("name", "district"),
+    [
+        ("ירושלים", 1), ("Jerusalem", 1), ("חיפה", 3), ("haifa", 3), ("Tel Aviv", 5),
+        ("תל אביב-יפו", 5), ("תל אביב", 5), ("Petah Tikva", 4), ("Herzliya", 5),
+        ("Rishon LeZion", 4), ("באר שבע", 6), ("Beer Sheva", 6), ("Eilat", 6), ("Safed", 2),
+        ("Acre", 2), ("Kfar Saba", 4),
+    ],
+)  # fmt: skip
+def test_a_town_has_its_districts_index(name: str, district: int) -> None:
+    assert series_of_town(name) == DISTRICTS[district]
+
+
+def test_judea_and_samaria_has_the_national_index() -> None:
+    assert series_of_town("Ariel") == series_of_town("אריאל") == NATIONAL
+
+
+def test_an_unknown_town_has_none() -> None:
+    assert series_of_town("Nowhere") is None and series_of_town("--") is None
+
+
+def test_every_printed_name_leads_to_its_own_district() -> None:
+    for he, en, district in places()["towns"]:
+        expected = DISTRICTS.get(district, NATIONAL)
+        assert series_of_town(he) in (expected, None), he  # None: two districts have the name
+        assert series_of_town(en) in (expected, None), en
+
+
+def test_which_series_are_published() -> None:
+    assert is_published(NATIONAL, "IL") and is_published("cbs:60000", "IL")
+    assert not is_published("cbs:1", "IL") and not is_published("fhfa:10180", "IL")
+    assert is_published("fhfa:10180", "US") and not is_published("fhfa:1", "US")
+    assert not is_published(NATIONAL, "US") and not is_published("fhfa:10180", "FR")
+
+
+def _files(tmp_path: Path, district: int) -> tuple[Path, Path]:
+    book = openpyxl.Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.append(["שם יישוב", "סמל יישוב", "שם יישוב באנגלית", "סמל מחוז"])
+    sheet.append(["עיר  לדוגמה", 1, "Invented - Town", district])
+    sheet.append(["אזור לדוגמה", 2, None, 2])  # land of no town
+    book.save(tmp_path / "towns.xlsx")
+    (tmp_path / "areas.csv").write_text('"Invented, XX",12345,2020,1,-,-\n', encoding="utf-8")
+    return tmp_path / "towns.xlsx", tmp_path / "areas.csv"
+
+
+def test_the_lists_are_built_from_the_two_files(tmp_path: Path) -> None:
+    assert build(*_files(tmp_path, 4)) == {
+        "towns": [("עיר לדוגמה", "Invented-Town", 4)],
+        "areas": {"12345": "Invented, XX"},
+    }
+    with pytest.raises(ValueError, match="unknown district 9"):
+        build(*_files(tmp_path, 9))

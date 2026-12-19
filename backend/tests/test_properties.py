@@ -1,5 +1,5 @@
-"""Properties, step 1 (#236): the schema takes them, this release reads an account the next one
-made, and nothing here can make one."""
+"""Properties in the database (#236) and in the figures (#27): what the schema takes, which totals
+count one, and what an ordinary account still can't be."""
 
 from __future__ import annotations
 
@@ -16,11 +16,9 @@ from sqlalchemy.orm import Session
 
 from tik.api.main import create_app
 from tik.api.warming import warm
-from tik.cli import main
 from tik.config import get_settings
 from tik.db.enums import (
     NOT_OFFERED,
-    OFFERED_GROUPS,
     AccountKind,
     CashModel,
     ImportStatus,
@@ -44,7 +42,7 @@ BEFORE, AFTER = "e7a2c5d90b34", "c6f1d8b3a290"
 
 
 def add_property(session: Session, portfolio_id: int) -> Account:
-    """What the next release will store: an account with its details and three dated values."""
+    """A rented home with three dated values, no index, a renovation and a rent payout."""
     account = Account(
         portfolio_id=portfolio_id,
         institution=Institution.MANUAL,
@@ -75,7 +73,6 @@ def add_property(session: Session, portfolio_id: int) -> Account:
             PropertyValue(account_id=account.id, date=day, amount=D(amount), kind=kind,
                           month_only=month_only)
         )  # fmt: skip
-    # A renovation and a rent payout: rows of its own, so they mustn't count as cash here.
     source = Import(portfolio_id=portfolio_id, account_id=account.id,
                     institution=Institution.MANUAL, report_kind=ReportKind.TRANSACTIONS,
                     file_name="home.csv", file_sha256="h", raw_path="",
@@ -247,87 +244,69 @@ def test_the_tables_hold_a_property_and_refuse_what_is_none(client: TestClient) 
 
 
 @pytest.mark.postgres
-@pytest.mark.parametrize("grouped", [True, False])
-def test_a_property_made_by_the_next_release_changes_no_total(
-    client: TestClient, grouped: bool
-) -> None:
-    """Going back a release: the pages load with such an account, and every number stays."""
-    otsar, exc = build(client, "30/06/2025")
-    scopes: list[dict[str, str]] = [{}, {"group": "investments"}]
-    if grouped:
-        moved = client.patch(f"/api/accounts/{exc.id}", json={"portfolio_group": "retirement"})
-        assert moved.status_code == 200
-        scopes.append({"group": "retirement"})
-    split = ["investments", "retirement"] if grouped else []
+def test_a_property_counts_in_the_whole_and_in_its_own_group(client: TestClient) -> None:
+    """Investments and the pages of reports and securities stay as they were."""
+    otsar, _ = build(client, "30/06/2025")
 
-    def totals() -> list[object]:
-        found: list[object] = []
-        for scope in scopes:
-            summary = client.get("/api/analytics/summary", params=END | scope).json()
-            found.append((summary["total"], summary["problems"]))
-            groups = [(g["group"], g["value"]) for g in summary["group_totals"]]
-            assert [g for g, _ in groups] == ([] if scope else split)
-            found.append(groups)
-            costs = client.get("/api/analytics/costs", params=END | scope).json()
-            found.append((costs["rows"], costs["totals"]))
-            day = {"day": END["end"]} | scope
-            found.append(client.get("/api/analytics/allocation", params=day).json()["by_class"])
-        for path in ("/api/health", "/api/transactions", "/api/health/transfers",
-                     "/api/analytics/returns?by=year&end=2025-06-30"):  # fmt: skip
-            answer = client.get(path)
+    def totals(scope: dict[str, str]) -> list[object]:
+        summary = client.get("/api/analytics/summary", params=END | scope).json()
+        costs = client.get("/api/analytics/costs", params=END | scope).json()
+        day = client.get("/api/analytics/allocation", params={"day": END["end"]} | scope).json()
+        years = client.get("/api/analytics/returns", params=END | scope).json()
+        return [summary["total"]["value"], summary["total"]["nominal"], summary["problems"],
+                costs["rows"], costs["totals"], day["by_class"], years["rows"],
+                years["all_time"]]  # fmt: skip
+
+    def pages() -> list[object]:
+        found = []
+        for path in ("health", "transactions", "health/transfers", "health/missing",
+                     "health/open-counts"):  # fmt: skip
+            answer = client.get(f"/api/{path}")
             assert answer.status_code == 200, path
             found.append(answer.json())
         return found
 
-    before = totals()
+    before, pages_before = totals({}), pages()
     with database(client).sessions() as session:
         home = add_property(session, otsar.portfolio_id).id
         session.commit()
-    assert totals() == before
+    inside = totals({"group": "investments"})
+    inside[0:2], of_all = inside[0:2], before[0:2]
+    assert inside == [*of_all, *before[2:]]
+    assert pages() == pages_before
 
-    listed = client.get("/api/accounts").json()
-    [shown] = [a for a in listed if a["id"] == home]
-    assert (shown["institution"], shown["account_kind"], shown["group"]) == (
-        "manual", "property", "real_estate"
+    summary = client.get("/api/analytics/summary", params=END).json()
+    # The tax assessment of 01/01/2024 held flat, and the renovation of 03/03/2025.
+    assert D(summary["total"]["value"]) == D(str(before[0])) + D("1550000.25")
+    assert [(g["group"], D(g["value"])) for g in summary["group_totals"]] == [
+        ("investments", D(str(before[0]))),
+        ("real_estate", D("1550000.25")),
+    ]
+    [p] = summary["properties"]
+    assert (p["account_id"], p["basis"], p["checked_day"], p["checked_kind"]) == (
+        home, "flat", "2024-01-01", "tax_assessment"
     )  # fmt: skip
-    for path in ("/api/health/open-counts", "/api/health/missing", "/api/analytics/value-series",
-                 f"/api/analytics/returns?by=security&account_id={home}"):  # fmt: skip
-        assert client.get(path).status_code == 200, path
+    assert p["has_purchase"] and not p["lived_in"] and p["index_day"] is None
+
+    for path in ("value-series", "value-series?group=real_estate", "returns?by=tag",
+                 f"returns?by=security&account_id={home}"):  # fmt: skip
+        assert client.get(f"/api/analytics/{path}").status_code == 200, path
     chosen = client.get(f"/api/transactions?account_id={home}")  # the page's filter lists it
     assert chosen.status_code == 200 and chosen.json()["total"] == 0
     warm(database(client))  # computes the figures of every group there is an account in
 
 
-def test_the_api_refuses_the_new_values(client: TestClient) -> None:
+def test_a_plain_account_cannot_be_a_property(client: TestClient) -> None:
     client.post("/api/portfolios", json={"name": "Dana"})
-    made = client.post("/api/accounts", json={"institution": "otsar", "display_name": "A"}).json()
+    client.post("/api/accounts", json={"institution": "otsar", "display_name": "A"})
     for body in (
         {"institution": "manual", "display_name": "Home"},
         {"institution": "manual", "display_name": "Home", "account_kind": "property"},
         {"institution": "spark", "display_name": "Home", "account_kind": "property"},
     ):
         error(client.post("/api/accounts", json=body), 422, "invalid_request")
-    url = f"/api/accounts/{made['id']}"
-    error(client.patch(url, json={"portfolio_group": "real_estate"}), 422, "invalid_request")
     new = {"new_account": {"account_kind": "property"}}
     error(client.patch("/api/imports/1", json=new), 422, "invalid_request")
-    for page in ("summary", "returns", "costs", "allocation", "value-series"):
-        resp = client.get(f"/api/analytics/{page}", params={"group": "real_estate"})
-        error(resp, 422, "invalid_request")
-    [account] = client.get("/api/accounts").json()
-    assert account["group"] == "investments" and account["group_is_default"]
-
-
-def test_the_cli_refuses_the_new_group(capsys: pytest.CaptureFixture[str]) -> None:
-    assert OFFERED_GROUPS == (PortfolioGroup.INVESTMENTS, PortfolioGroup.RETIREMENT)
-    for argv in (
-        ["report", "--portfolio", "P", "--group", "real_estate"],
-        ["accounts", "--portfolio", "P", "1", "--group", "real_estate"],
-    ):
-        with pytest.raises(SystemExit) as stopped:
-            main(argv)
-        assert stopped.value.code == 2
-        assert "invalid choice: 'real_estate'" in capsys.readouterr().err
 
 
 def test_a_manual_file_cannot_name_no_institution() -> None:

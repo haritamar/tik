@@ -6690,6 +6690,546 @@
         }
       }
     },
+    "/api/properties": {
+      "get": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "List Properties",
+        "description": "The portfolio's properties, with their values and what each is worth today.",
+        "operationId": "listProperties",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PropertyOut"
+                  },
+                  "title": "Response Listproperties"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Create Property",
+        "description": "Add a property, starting at its purchase or at a value known on a day. Errors (422):\nunknown_city (an Israeli town tik doesn't know, when no `index_series` is given),\nunknown_index, bad_amount, bad_area, future_date, too_early.",
+        "operationId": "createProperty",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PropertyIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/properties/places": {
+      "get": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "List Places",
+        "description": "The places with a house-price index: Israel's towns, each with its series, and the American\nmetropolitan areas. `national` is the series for an Israeli property whose town isn't here.",
+        "operationId": "listPropertyPlaces",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacesOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/properties/{account_id}": {
+      "patch": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Update Property",
+        "description": "Change a property's details (its name is its account's). A new city moves it to that city's\nindex unless `index_series` is given too. Errors (422): unknown_city, unknown_index,\nbad_area, occupancy_required.",
+        "operationId": "updateProperty",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PropertyPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Remove Property",
+        "description": "Delete a property with its values. Error: has_rows (409: rows of a file are recorded on\nit).",
+        "operationId": "deleteProperty",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/properties/{account_id}/values": {
+      "post": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Add Value",
+        "description": "Enter what the property was worth on a day. Errors: bad_amount, future_date, too_early,\nbefore_purchase (422); purchase_exists, value_exists (409).",
+        "operationId": "addPropertyValue",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PropertyValueIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/properties/{account_id}/values/{value_id}": {
+      "put": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Update Value",
+        "description": "Correct an entered value. Errors: as for a new one.",
+        "operationId": "updatePropertyValue",
+        "parameters": [
+          {
+            "name": "value_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Value Id"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PropertyValueIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Remove Value",
+        "description": "Delete an entered value. Error: last_value (409: a property needs one).",
+        "operationId": "deletePropertyValue",
+        "parameters": [
+          {
+            "name": "value_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Value Id"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
     "/api/notifications": {
       "get": {
         "tags": [
@@ -7484,6 +8024,14 @@
             "title": "Estimates",
             "description": "accounts in scope with months estimated from their track (counted here)"
           },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyEstimateOut"
+            },
+            "type": "array",
+            "title": "Properties",
+            "description": "the properties in scope, with what their estimated values rest on"
+          },
           "problems": {
             "items": {
               "$ref": "#/components/schemas/NoteOut"
@@ -7542,6 +8090,7 @@
           "by_manager",
           "concentration",
           "estimates",
+          "properties",
           "problems",
           "left_out",
           "outdated",
@@ -8720,6 +9269,18 @@
             ],
             "title": "Security Id"
           },
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id",
+            "description": "a property: the account it is"
+          },
           "manager": {
             "anyOf": [
               {
@@ -8752,6 +9313,7 @@
         "required": [
           "key",
           "security_id",
+          "account_id",
           "manager",
           "value",
           "share"
@@ -9052,6 +9614,14 @@
             "title": "Estimates",
             "description": "accounts in scope with months estimated from their track (counted here)"
           },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyEstimateOut"
+            },
+            "type": "array",
+            "title": "Properties",
+            "description": "the properties in scope, with what their estimated values rest on"
+          },
           "problems": {
             "items": {
               "$ref": "#/components/schemas/NoteOut"
@@ -9080,6 +9650,7 @@
           "same_period_last_year",
           "all_time",
           "estimates",
+          "properties",
           "problems",
           "approximate"
         ],
@@ -10701,6 +11272,11 @@
             "title": "Fund Balance",
             "description": "cash that is a managed fund's balance, not cash: a pension, gemel or hishtalmut account that has never held a security"
           },
+          "is_property": {
+            "type": "boolean",
+            "title": "Is Property",
+            "description": "a property, not cash: named by its account"
+          },
           "classes": {
             "items": {
               "$ref": "#/components/schemas/HoldingClassPartOut"
@@ -10791,6 +11367,7 @@
           "stock_basis",
           "stock_estimated",
           "fund_balance",
+          "is_property",
           "classes",
           "region",
           "style",
@@ -11211,6 +11788,24 @@
           "discarded"
         ],
         "title": "ImportStatus"
+      },
+      "IndexAreaOut": {
+        "properties": {
+          "series": {
+            "type": "string",
+            "title": "Series"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "series",
+          "name"
+        ],
+        "title": "IndexAreaOut"
       },
       "Institution": {
         "type": "string",
@@ -12145,6 +12740,15 @@
         ],
         "title": "NotificationsOut"
       },
+      "Occupancy": {
+        "type": "string",
+        "enum": [
+          "rented",
+          "lived_in"
+        ],
+        "title": "Occupancy",
+        "description": "How a property is used: always stated by the user, never told from its rent rows."
+      },
       "OpenCountsOut": {
         "properties": {
           "questions": {
@@ -12591,6 +13195,44 @@
         ],
         "title": "PersonOut",
         "description": "Someone who may sign in to this tik, as an admin sees them."
+      },
+      "PlacesOut": {
+        "properties": {
+          "towns": {
+            "items": {
+              "$ref": "#/components/schemas/TownOut"
+            },
+            "type": "array",
+            "title": "Towns"
+          },
+          "areas": {
+            "items": {
+              "$ref": "#/components/schemas/IndexAreaOut"
+            },
+            "type": "array",
+            "title": "Areas"
+          },
+          "national": {
+            "type": "string",
+            "title": "National"
+          },
+          "israeli": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Israeli",
+            "description": "every Israeli series, the national one among them"
+          }
+        },
+        "type": "object",
+        "required": [
+          "towns",
+          "areas",
+          "national",
+          "israeli"
+        ],
+        "title": "PlacesOut"
       },
       "PointOut": {
         "properties": {
@@ -13162,6 +13804,460 @@
         ],
         "title": "PriceUnit"
       },
+      "PropertyEstimateOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value",
+            "description": "at the response's end"
+          },
+          "low": {
+            "type": "string",
+            "title": "Low",
+            "description": "the range's lower end"
+          },
+          "high": {
+            "type": "string",
+            "title": "High"
+          },
+          "basis": {
+            "$ref": "#/components/schemas/ValueBasis",
+            "description": "how the last entered value got to this day: it is of that day (entered), an index carried it, or it is held flat"
+          },
+          "index_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Day",
+            "description": "the last day of the month or quarter of the index figure used; None without an index, or for a value of the day itself"
+          },
+          "checked_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Checked Day",
+            "description": "the day of the last value the user entered"
+          },
+          "checked_kind": {
+            "$ref": "#/components/schemas/PropertyValueKind"
+          },
+          "checked_month_only": {
+            "type": "boolean",
+            "title": "Checked Month Only",
+            "description": "only the month of that value is known: show the month"
+          },
+          "has_purchase": {
+            "type": "boolean",
+            "title": "Has Purchase",
+            "description": "false: it has no purchase history, so its return starts at its first value"
+          },
+          "lived_in": {
+            "type": "boolean",
+            "title": "Lived In",
+            "description": "its owner lives in it: it counts in the value, the chart and the year's change, and in no return (the rent it saves isn't recorded)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "currency",
+          "value",
+          "low",
+          "high",
+          "basis",
+          "index_day",
+          "checked_day",
+          "checked_kind",
+          "checked_month_only",
+          "has_purchase",
+          "lived_in"
+        ],
+        "title": "PropertyEstimateOut",
+        "description": "A property in scope. Its value is always an estimate: what it rests on, and a range. The\namounts are in the property's own currency."
+      },
+      "PropertyIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "country": {
+            "type": "string",
+            "enum": [
+              "IL",
+              "US"
+            ],
+            "title": "Country",
+            "description": "sets the currency: ILS or USD"
+          },
+          "occupancy": {
+            "$ref": "#/components/schemas/Occupancy",
+            "description": "rented or lived in; a home its owner lives in counts in the value and in no return"
+          },
+          "first_value": {
+            "$ref": "#/components/schemas/PropertyValueIn",
+            "description": "the purchase, or the value known on a day: its returns start there"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City",
+            "description": "in Israel it chooses the index; without one the value stays flat"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Street"
+          },
+          "area_sqm": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Sqm"
+          },
+          "has_mortgage": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Mortgage",
+            "description": "null: not said"
+          },
+          "index_series": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Series",
+            "description": "the house-price index that carries the value (`/properties/places`); left out: the city's; null: none, so the value stays flat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "country",
+          "occupancy",
+          "first_value"
+        ],
+        "title": "PropertyIn"
+      },
+      "PropertyOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id",
+            "description": "the property is this account; its id names it here"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "country": {
+            "type": "string",
+            "title": "Country"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Street"
+          },
+          "area_sqm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Sqm"
+          },
+          "occupancy": {
+            "$ref": "#/components/schemas/Occupancy"
+          },
+          "has_mortgage": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Mortgage"
+          },
+          "index_series": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Series"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyValueOut"
+            },
+            "type": "array",
+            "title": "Values",
+            "description": "the entered ones, the oldest first"
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PropertyEstimateOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what it is worth today"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "name",
+          "country",
+          "currency",
+          "city",
+          "street",
+          "area_sqm",
+          "occupancy",
+          "has_mortgage",
+          "index_series",
+          "values",
+          "estimate"
+        ],
+        "title": "PropertyOut"
+      },
+      "PropertyPatch": {
+        "properties": {
+          "occupancy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Occupancy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Street"
+          },
+          "area_sqm": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Sqm"
+          },
+          "has_mortgage": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Mortgage"
+          },
+          "index_series": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Series"
+          }
+        },
+        "type": "object",
+        "title": "PropertyPatch"
+      },
+      "PropertyValueIn": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "month_only": {
+            "type": "boolean",
+            "title": "Month Only",
+            "description": "only the month is known: kept as its first day, shown as the month",
+            "default": false
+          },
+          "amount": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Amount",
+            "description": "in the property's currency, as a decimal string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PropertyValueKind",
+            "description": "purchase: the price paid, without the costs of buying (at most one)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "amount",
+          "kind"
+        ],
+        "title": "PropertyValueIn"
+      },
+      "PropertyValueKind": {
+        "type": "string",
+        "enum": [
+          "purchase",
+          "known_value",
+          "appraisal",
+          "comparable_sales",
+          "tax_assessment"
+        ],
+        "title": "PropertyValueKind",
+        "description": "Where a property's dated value came from. The purchase price is the first one, if known."
+      },
+      "PropertyValueOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "month_only": {
+            "type": "boolean",
+            "title": "Month Only"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PropertyValueKind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "date",
+          "month_only",
+          "amount",
+          "kind"
+        ],
+        "title": "PropertyValueOut"
+      },
       "QueueCountsOut": {
         "properties": {
           "queued": {
@@ -13615,13 +14711,21 @@
             },
             "type": "array",
             "title": "Tags",
-            "description": "by tag: each tag with a security in the scope, then untagged and cash"
+            "description": "by tag: each tag with a security in the scope, then untagged, property and cash"
           },
           "overlap": {
             "type": "boolean",
             "title": "Overlap",
             "description": "by tag: a security is in more than one tag, so the rows can count it twice",
             "default": false
+          },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyEstimateOut"
+            },
+            "type": "array",
+            "title": "Properties",
+            "description": "the properties in scope, with what their estimated values rest on"
           },
           "problems": {
             "items": {
@@ -13685,6 +14789,7 @@
           "end",
           "rows",
           "all_time",
+          "properties",
           "problems",
           "left_out",
           "outdated",
@@ -14357,6 +15462,14 @@
             "title": "Estimates",
             "description": "accounts in scope with months estimated from their track (counted here)"
           },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyEstimateOut"
+            },
+            "type": "array",
+            "title": "Properties",
+            "description": "the properties in scope, with what their estimated values rest on"
+          },
           "problems": {
             "items": {
               "$ref": "#/components/schemas/NoteOut"
@@ -14389,6 +15502,7 @@
           "left_out",
           "outdated",
           "estimates",
+          "properties",
           "problems",
           "estimated_history",
           "approximate"
@@ -15034,6 +16148,14 @@
             "title": "Group Totals",
             "description": "when the accounts span both groups"
           },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyEstimateOut"
+            },
+            "type": "array",
+            "title": "Properties",
+            "description": "the properties in scope, with what their estimated values rest on"
+          },
           "problems": {
             "items": {
               "$ref": "#/components/schemas/NoteOut"
@@ -15091,6 +16213,7 @@
           "lines",
           "total",
           "group_totals",
+          "properties",
           "problems",
           "left_out",
           "outdated",
@@ -15147,10 +16270,11 @@
             "enum": [
               "tag",
               "untagged",
+              "property",
               "cash"
             ],
             "title": "Kind",
-            "description": "a tag; \"untagged\": held securities in no tag; \"cash\": the scope's cash and fees (what the securities leave of its value, not split among tags)"
+            "description": "a tag; \"untagged\": held securities in no tag; \"property\": the properties (their returns are their accounts'); \"cash\": the scope's cash and fees (what the securities leave of its value, not split among tags)"
           },
           "tag_id": {
             "anyOf": [
@@ -15166,7 +16290,7 @@
           "name": {
             "type": "string",
             "title": "Name",
-            "description": "the tag's name; empty for the untagged and cash rows"
+            "description": "the tag's name; empty for the other rows"
           },
           "value": {
             "type": "string",
@@ -15190,7 +16314,7 @@
                 "type": "null"
               }
             ],
-            "description": "None for the cash row"
+            "description": "None for the property and cash rows"
           }
         },
         "type": "object",
@@ -15221,6 +16345,29 @@
           "tag_ids"
         ],
         "title": "TagsIn"
+      },
+      "TownOut": {
+        "properties": {
+          "he": {
+            "type": "string",
+            "title": "He"
+          },
+          "en": {
+            "type": "string",
+            "title": "En"
+          },
+          "series": {
+            "type": "string",
+            "title": "Series"
+          }
+        },
+        "type": "object",
+        "required": [
+          "he",
+          "en",
+          "series"
+        ],
+        "title": "TownOut"
       },
       "TrackCandidateOut": {
         "properties": {
@@ -16263,6 +17410,18 @@
         },
         "type": "object",
         "title": "UserPatch"
+      },
+      "ValueBasis": {
+        "type": "string",
+        "enum": [
+          "entered",
+          "district_index",
+          "national_index",
+          "area_index",
+          "flat"
+        ],
+        "title": "ValueBasis",
+        "description": "What a day's value rests on."
       },
       "View": {
         "type": "string",

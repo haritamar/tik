@@ -1,0 +1,286 @@
+"""What a property is worth on a day: always an estimate, and where it came from. See
+docs/plan/10-analytics.md, "A property's value" (#27).
+
+1. A value the user entered for a day counts on that day.
+2. After it, the last one is carried by the property's house-price index: value x index(day) /
+   index(the value's day), where index(day) is the latest figure dated on or before the day.
+3. Where there is no index, the value stays flat.
+4. A renovation (a deposit into the property) raises the value by the same amount on its day.
+
+All amounts are in the property's own currency.
+"""
+
+from __future__ import annotations
+
+import bisect
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from enum import StrEnum
+from typing import TYPE_CHECKING
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tik.db.enums import Occupancy, PropertyValueKind, TransactionType
+from tik.db.models import Account, HouseIndexPoint, Property, PropertyValue, Transaction
+from tik.marketdata.house_index import ISRAELI, NATIONAL, Points
+
+if TYPE_CHECKING:
+    from tik.analytics.flows import AccountData
+
+ZERO = Decimal(0)
+CENT = Decimal("0.01")
+
+# Which of two values entered for one day counts: the price paid, then the closest look at the
+# property, down to a tax assessment, which follows its own rules.
+ORDER = (
+    PropertyValueKind.PURCHASE,
+    PropertyValueKind.APPRAISAL,
+    PropertyValueKind.COMPARABLE_SALES,
+    PropertyValueKind.KNOWN_VALUE,
+    PropertyValueKind.TAX_ASSESSMENT,
+)
+
+# The range beside the value: a fixed band, as neither publisher gives one home's spread around
+# its index. It widens with each whole year since the last entered value.
+BAND = Decimal("0.05")
+BAND_PER_YEAR = Decimal("0.01")
+BAND_PER_YEAR_FLAT = Decimal("0.03")  # nothing follows the market
+BAND_MOST = Decimal("0.25")
+
+
+class ValueBasis(StrEnum):
+    """What a day's value rests on."""
+
+    ENTERED = "entered"  # a value the user entered for that day
+    DISTRICT_INDEX = "district_index"  # carried by the index of an Israeli district
+    NATIONAL_INDEX = "national_index"  # by Israel's national index, where a district has none
+    AREA_INDEX = "area_index"  # by the index of an American metropolitan area
+    FLAT = "flat"  # held as it was: there is no index
+
+
+@dataclass(frozen=True)
+class Entered:
+    day: date
+    amount: Decimal
+    kind: PropertyValueKind
+    month_only: bool = False
+
+
+@dataclass(frozen=True)
+class Figure:
+    """One figure of the index that carries the value."""
+
+    day: date
+    value: Decimal
+    basis: ValueBasis
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """A property's value on a day, in its own currency, and what it rests on."""
+
+    day: date
+    value: Decimal
+    low: Decimal
+    high: Decimal
+    basis: ValueBasis
+    index_day: date | None  # the index figure's day, where one carries the value
+    checked: Entered  # the last value the user entered
+
+
+def index_figures(series: str | None, stored: Mapping[str, Points]) -> list[Figure]:
+    """The index of a property as one list. A district's series continues the national one, which
+    carries the value before the district's first figure and where the district has none. The two
+    meet there: CBS starts each district at the national figure of that month, and should it ever
+    publish them in two bases, the national ones are scaled to meet it."""
+    if series is None:
+        return []
+    own = sorted(stored.get(series, {}).items())
+    if series not in ISRAELI:
+        return [Figure(d, v, ValueBasis.AREA_INDEX) for d, v in own]
+    national = sorted(stored.get(NATIONAL, {}).items())
+    if series == NATIONAL or not own:
+        return [Figure(d, v, ValueBasis.NATIONAL_INDEX) for d, v in national]
+    first, at_first = own[0]
+    meets = [v for d, v in national if d <= first]
+    scale = at_first / meets[-1] if meets else Decimal(1)
+    return [Figure(d, v * scale, ValueBasis.NATIONAL_INDEX) for d, v in national if d < first] + [
+        Figure(d, v, ValueBasis.DISTRICT_INDEX) for d, v in own
+    ]
+
+
+@dataclass(frozen=True)
+class _Step:
+    """From `day` on, until the next one."""
+
+    day: date
+    value: Decimal
+    figure: Figure | None  # the index figure in force
+    checked: Entered
+
+
+@dataclass(frozen=True)
+class Home:
+    """A property's dated values, its index and its renovations, worked out once into the days its
+    value changes."""
+
+    currency: str
+    country: str
+    lived_in: bool
+    entered: tuple[Entered, ...]
+    figures: tuple[Figure, ...] = ()
+    renovations: Mapping[date, Decimal] = field(default_factory=dict)
+    steps: tuple[_Step, ...] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "steps", tuple(self._steps()))
+
+    @property
+    def start(self) -> date:
+        """The first day it is known: the purchase, or without one its first value."""
+        return first_day(self.entered)
+
+    @property
+    def has_purchase(self) -> bool:
+        return any(e.kind is PropertyValueKind.PURCHASE for e in self.entered)
+
+    @property
+    def days(self) -> list[date]:
+        """The days its value may change."""
+        return [s.day for s in self.steps]
+
+    def _figure(self, day: date) -> Figure | None:
+        n = bisect.bisect_right(self.figures, day, key=lambda f: f.day)
+        return self.figures[n - 1] if n else None
+
+    def _index(self, day: date) -> Decimal:
+        """The index on a day; before its first figure there is none, so the value stays flat up
+        to that figure and is carried from it."""
+        found = self._figure(day) or (self.figures[0] if self.figures else None)
+        return found.value if found else Decimal(1)
+
+    def _steps(self) -> Iterable[_Step]:
+        start = self.start
+        counted: dict[date, Entered] = {}
+        for e in sorted(self.entered, key=lambda e: ORDER.index(e.kind)):
+            if e.day >= start:
+                counted.setdefault(e.day, e)
+        added = {day: amount for day, amount in self.renovations.items() if day >= start}
+        moved = {f.day for f in self.figures if f.day > start}
+        base_day, base, checked = start, ZERO, counted[start]
+        for day in sorted({*counted, *added, *moved}):
+            value = base * self._index(day) / self._index(base_day)
+            entered = counted.get(day)
+            if entered is not None:
+                # A value entered for a day holds what was done by then; a purchase price never
+                # does, so a renovation of that day comes on top of it.
+                value, checked = entered.amount, entered
+                if entered.kind is PropertyValueKind.PURCHASE:
+                    value += added.get(day, ZERO)
+            elif day in added:
+                value += added[day]
+            if entered is not None or day in added:
+                base_day, base = day, value
+            yield _Step(day, value, self._figure(day), checked)
+
+    def _step(self, day: date) -> _Step | None:
+        n = bisect.bisect_right(self.steps, day, key=lambda s: s.day)
+        return self.steps[n - 1] if n else None
+
+    def value(self, day: date) -> Decimal:
+        """Its value at the end of a day, to the cent; 0 before its first day."""
+        step = self._step(day)
+        return ZERO if step is None else step.value.quantize(CENT)
+
+    def estimate(self, day: date) -> Estimate | None:
+        """Its value on a day, with its range and what it rests on; None before its first day."""
+        step = self._step(day)
+        if step is None:
+            return None
+        value, checked, figure = self.value(day), step.checked, step.figure
+        if checked.day == day:
+            basis, figure = ValueBasis.ENTERED, None
+        else:
+            basis = ValueBasis.FLAT if figure is None else figure.basis
+        years = day.year - checked.day.year - ((day.month, day.day)
+                                               < (checked.day.month, checked.day.day))  # fmt: skip
+        yearly = BAND_PER_YEAR_FLAT if basis is ValueBasis.FLAT else BAND_PER_YEAR
+        band = min(BAND + yearly * years, BAND_MOST)
+        return Estimate(day, value, (value * (1 - band)).quantize(CENT),
+                        (value * (1 + band)).quantize(CENT), basis,
+                        figure.day if figure else None, checked)  # fmt: skip
+
+
+@dataclass(frozen=True)
+class PropertyEstimate:
+    """One property of a scope and its estimate on the day asked for."""
+
+    account_id: int
+    currency: str
+    lived_in: bool
+    has_purchase: bool
+    estimate: Estimate
+
+
+def property_estimates(loaded: Iterable[AccountData], day: date) -> list[PropertyEstimate]:
+    """The properties among the accounts, as they count on `day`."""
+    return [
+        PropertyEstimate(d.account.id, d.home.currency, d.home.lived_in, d.home.has_purchase, e)
+        for d in loaded
+        if d.home is not None and (e := d.home.estimate(day)) is not None
+    ]
+
+
+def first_day(entered: Iterable[Entered]) -> date:
+    """The purchase, or without one the first value."""
+    found = list(entered)
+    bought = [e.day for e in found if e.kind is PropertyValueKind.PURCHASE]
+    return min(bought or [e.day for e in found])
+
+
+def load_home(session: Session, account: Account, rows: Iterable[Transaction] = ()) -> Home | None:
+    """The property an account is, with the renovations among its `rows`; None for any other
+    account, and for a property with no value yet."""
+    details = session.get(Property, account.id)
+    if details is None:
+        return None
+    entered = tuple(
+        Entered(v.date, v.amount, v.kind, v.month_only)
+        for v in session.scalars(
+            select(PropertyValue)
+            .where(PropertyValue.account_id == account.id)
+            .order_by(PropertyValue.date, PropertyValue.id)
+        )
+    )
+    if not entered:
+        return None
+    stored: dict[str, Points] = defaultdict(dict)
+    if details.index_series is not None:
+        wanted = {details.index_series}
+        if details.index_series in ISRAELI:
+            wanted.add(NATIONAL)
+        for p in session.scalars(select(HouseIndexPoint).where(HouseIndexPoint.series.in_(wanted))):
+            stored[p.series][p.date] = p.value
+    renovations: dict[date, Decimal] = defaultdict(Decimal)
+    for t in rows:
+        if t.type is TransactionType.CASH_DEPOSIT and t.currency == account.base_currency:
+            renovations[t.value_date] += t.amount_ccy
+    return Home(account.base_currency, details.country, details.occupancy is Occupancy.LIVED_IN,
+                entered, tuple(index_figures(details.index_series, stored)),
+                dict(renovations))  # fmt: skip
+
+
+def bought_in(account_id: int, home: Home) -> Transaction:
+    """The property's first value as money put in on its first day, so that its return starts
+    there; never added to the session. Less what a renovation of that day already says."""
+    day = home.start
+    amount = home.value(day) - home.renovations.get(day, ZERO)
+    return Transaction(
+        account_id=account_id, value_date=day, type=TransactionType.CASH_DEPOSIT,
+        raw_action="first value", currency=home.currency, amount_ccy=amount, commission=ZERO,
+        custody_fee=ZERO, tax_il=ZERO, tax_foreign=ZERO, raw_json={},
+    )  # fmt: skip

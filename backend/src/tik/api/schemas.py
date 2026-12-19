@@ -94,14 +94,13 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 def _offered[E: StrEnum](value: E) -> E:
     if value in NOT_OFFERED:
-        raise ValueError(f"{value} can't be used yet")
+        raise ValueError(f"{value} is for a property, which is added with its details")
     return value
 
 
-# In: the values a request may name, without those that only a later release writes (#236).
+# In: what an ordinary account may be. A property is added with its details (`PropertyIn`).
 OfferedInstitution = Annotated[Institution, AfterValidator(_offered)]
 OfferedKind = Annotated[AccountKind, AfterValidator(_offered)]
-OfferedGroup = Annotated[PortfolioGroup, AfterValidator(_offered)]
 
 
 class Out(BaseModel):
@@ -349,7 +348,7 @@ class AccountIn(In):
 
 class AccountPatch(In):
     display_name: Name | None = None
-    portfolio_group: OfferedGroup | None = Field(
+    portfolio_group: PortfolioGroup | None = Field(
         None, description="null returns the account to its kind's default group"
     )
     report_cadence: ReportCadence | None = Field(

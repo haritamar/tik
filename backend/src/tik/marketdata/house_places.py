@@ -1,0 +1,115 @@
+"""Which house-price index a place has: Israel's towns with their CBS district, and the metropolitan
+areas in FHFA's file. See docs/plan/08-market-data.md, "House-price indices" (#27).
+
+`house_places.json` is built from two public files (the `find-provider-data` skill says where):
+
+    uv run python -m tik.marketdata.house_places LOCALITIES.xlsx hpi_at_metro.csv
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import re
+import sys
+import unicodedata
+from functools import cache
+from pathlib import Path
+from typing import TypedDict
+
+from tik.marketdata.house_index import DISTRICTS, FHFA, ISRAELI, NATIONAL
+
+PATH = Path(__file__).with_name("house_places.json")
+JUDEA_AND_SAMARIA = 7  # CBS publishes no index of it, so the national one stands in (#27)
+# The localities file's columns, by their titles.
+COLUMNS = {"he": "שם יישוב", "en": "שם יישוב באנגלית", "district": "סמל מחוז"}
+
+SPELLINGS = str.maketrans("qw", "kv")
+# English names in use that no spelling rule leads to from the one CBS prints.
+ALSO_CALLED = {"Safed": "Zefat", "Eilat": "Elat", "Kfar Saba": "Kefar Sava", "Acre": "Akko"}
+
+
+class Places(TypedDict):
+    towns: list[tuple[str, str, int]]  # Hebrew name, English name, district
+    areas: dict[str, str]  # FHFA's number of a metropolitan area -> its name
+
+
+def _tidy(name: object) -> str:
+    return re.sub(r"\s*-\s*", "-", " ".join(str(name or "").split()))
+
+
+def _key(name: str) -> str:
+    """A name as it is compared: its letters and digits, each once where two are often written
+    (קריית and קרית), and one spelling for the English ones that vary (Petaẖ Tiqwa and Petah
+    Tikva, H̱erẕliyya and Herzliya)."""
+    plain = unicodedata.normalize("NFKD", name.casefold())
+    letters = "".join(c for c in plain if c.isalnum()).translate(SPELLINGS)
+    return re.sub(r"(.)\1+", r"\1", letters).replace("tz", "z").replace("iy", "i")
+
+
+@cache
+def places() -> Places:
+    found: Places = json.loads(PATH.read_text(encoding="utf-8"))
+    return found
+
+
+@cache
+def _districts() -> dict[str, int]:
+    """Each town's district by the key of its names, and of the first part of a joined name (Tel
+    Aviv for Tel Aviv-Yafo). A key that two districts have is left out."""
+    whole: dict[str, set[int]] = {}
+    short: dict[str, set[int]] = {}
+    for he, en, district in places()["towns"]:
+        for name in (he, en):
+            if key := _key(name):
+                whole.setdefault(key, set()).add(district)
+            first, dash, _ = name.partition("-")
+            if dash and len(key := _key(first)) > 2:
+                short.setdefault(key, set()).add(district)
+    merged = short | whole  # a town's full name comes before another's first part
+    for other, printed in ALSO_CALLED.items():
+        merged.setdefault(_key(other), merged[_key(printed)])
+    return {key: next(iter(found)) for key, found in merged.items() if len(found) == 1}
+
+
+def series_of_town(name: str) -> str | None:
+    """The index of an Israeli town's district; None when tik doesn't know the town."""
+    district = _districts().get(_key(name))
+    return None if district is None else DISTRICTS.get(district, NATIONAL)
+
+
+def is_published(series: str, country: str) -> bool:
+    """Whether the publisher has this series, for a property in this country. A series that isn't
+    there would be asked for again every few days, with a warning to everyone."""
+    if country == "IL":
+        return series in ISRAELI
+    provider, _, code = series.partition(":")
+    return country == "US" and provider == FHFA and code in places()["areas"]
+
+
+def build(localities: Path, metros: Path) -> Places:
+    import openpyxl
+
+    rows = (
+        openpyxl.load_workbook(localities, read_only=True).worksheets[0].iter_rows(values_only=True)
+    )
+    titles = [str(t).strip() for t in next(iter(rows))]
+    he, en, district = (titles.index(COLUMNS[c]) for c in ("he", "en", "district"))
+    towns: list[tuple[str, str, int]] = []
+    for row in rows:
+        number = int(str(row[district]))
+        if number not in {*DISTRICTS, JUDEA_AND_SAMARIA}:
+            raise ValueError(f"unknown district {number}")
+        if row[en]:  # without one it is a regional council's land or an industrial site
+            towns.append((_tidy(row[he]), _tidy(row[en]), number))
+    with metros.open(encoding="utf-8", newline="") as file:
+        areas = {row[1].strip(): row[0].strip() for row in csv.reader(file) if row}
+    return {"towns": sorted(set(towns)), "areas": dict(sorted(areas.items()))}
+
+
+if __name__ == "__main__":  # pragma: no cover - run by hand with new files
+    new = build(Path(sys.argv[1]), Path(sys.argv[2]))
+    lines = ",\n".join(json.dumps(t, ensure_ascii=False) for t in new["towns"])
+    areas = json.dumps(new["areas"], ensure_ascii=False, indent=0)
+    PATH.write_text(f'{{"towns": [\n{lines}\n],\n"areas": {areas}}}\n', encoding="utf-8")
+    print(f"{len(new['towns'])} towns, {len(new['areas'])} areas")

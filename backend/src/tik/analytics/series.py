@@ -24,6 +24,7 @@ from tik.analytics.flows import (
     scope_flows,
     scope_value,
     transits,
+    with_securities,
 )
 from tik.analytics.known import has_begun, since
 from tik.analytics.market import Market, MarketError
@@ -157,6 +158,7 @@ def _security_series(
 ) -> list[Point]:
     """One security's value and contributions across the accounts. An account known only to a day
     before it joins has no flows: what it held then joins as contributions, so it isn't a gain."""
+    loaded = with_securities(loaded)
     joined = begins(loaded, start)
     if not joined or min(joined.values()) > end:
         return []

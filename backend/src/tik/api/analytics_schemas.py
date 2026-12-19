@@ -12,10 +12,12 @@ from tik.analytics.classification import Source
 from tik.analytics.flows import View
 from tik.analytics.known import Outdated
 from tik.analytics.missing import Fix
+from tik.analytics.property_value import PropertyEstimate, ValueBasis
 from tik.api.schemas import FundFigureOut, Id, In, ManagerOut, Money, NoteOut, Notes, note_out
 from tik.db.enums import (
     AssetClass,
     PortfolioGroup,
+    PropertyValueKind,
     Region,
     ReportCadence,
     SecurityKind,
@@ -75,6 +77,45 @@ class OutdatedOut(BaseModel):
     def of(cls, o: Outdated) -> OutdatedOut:
         return cls(account_id=o.account_id, as_of=o.as_of, value=o.value,
                    reason=note_out(o.reason), without_report=o.without_report)  # fmt: skip
+
+
+class PropertyEstimateOut(BaseModel):
+    """A property in scope. Its value is always an estimate: what it rests on, and a range. The
+    amounts are in the property's own currency."""
+
+    account_id: int
+    currency: str
+    value: Money = Field(description="at the response's end")
+    low: Money = Field(description="the range's lower end")
+    high: Money
+    basis: ValueBasis = Field(
+        description="how the last entered value got to this day: it is of that day (entered), an "
+        "index carried it, or it is held flat"
+    )
+    index_day: date | None = Field(
+        description="the last day of the month or quarter of the index figure used; None without "
+        "an index, or for a value of the day itself"
+    )
+    checked_day: date = Field(description="the day of the last value the user entered")
+    checked_kind: PropertyValueKind
+    checked_month_only: bool = Field(
+        description="only the month of that value is known: show the month"
+    )
+    has_purchase: bool = Field(
+        description="false: it has no purchase history, so its return starts at its first value"
+    )
+    lived_in: bool = Field(
+        description="its owner lives in it: it counts in the value, the chart and the year's "
+        "change, and in no return (the rent it saves isn't recorded)"
+    )
+
+    @classmethod
+    def of(cls, p: PropertyEstimate) -> PropertyEstimateOut:
+        e = p.estimate
+        return cls(account_id=p.account_id, currency=p.currency, value=e.value, low=e.low,
+                   high=e.high, basis=e.basis, index_day=e.index_day, checked_day=e.checked.day,
+                   checked_kind=e.checked.kind, checked_month_only=e.checked.month_only,
+                   has_purchase=p.has_purchase, lived_in=p.lived_in)  # fmt: skip
 
 
 class ReturnOut(BaseModel):
@@ -180,6 +221,9 @@ class SummaryOut(BaseModel):
     lines: list[SummaryLineOut]
     total: SummaryLineOut | None
     group_totals: list[SummaryLineOut] = Field(description="when the accounts span both groups")
+    properties: list[PropertyEstimateOut] = Field(
+        description="the properties in scope, with what their estimated values rest on"
+    )
     problems: Notes = Field(
         description="what isn't in the figures, and why: accounts left out (`left_out`), accounts "
         "that only start after `end`, and moves of a counted account that can't be valued"
@@ -236,15 +280,16 @@ class PeriodOut(BaseModel):
 
 
 class TagReturnOut(BaseModel):
-    kind: Literal["tag", "untagged", "cash"] = Field(
-        description='a tag; "untagged": held securities in no tag; "cash": the scope\'s cash and '
+    kind: Literal["tag", "untagged", "property", "cash"] = Field(
+        description='a tag; "untagged": held securities in no tag; "property": the properties '
+        "(their returns are their accounts'); \"cash\": the scope's cash and "
         "fees (what the securities leave of its value, not split among tags)"
     )
     tag_id: int | None
-    name: str = Field(description="the tag's name; empty for the untagged and cash rows")
+    name: str = Field(description="the tag's name; empty for the other rows")
     value: Money = Field(description="at the end of the period")
     security_ids: list[int] = Field(description="the held or traded securities it covers")
-    period: PeriodOut | None = Field(description="None for the cash row")
+    period: PeriodOut | None = Field(description="None for the property and cash rows")
 
 
 class ReturnsOut(BaseModel):
@@ -256,11 +301,15 @@ class ReturnsOut(BaseModel):
     )
     tags: list[TagReturnOut] = Field(
         default_factory=list,
-        description="by tag: each tag with a security in the scope, then untagged and cash",
+        description="by tag: each tag with a security in the scope, then untagged, "
+        "property and cash",
     )
     overlap: bool = Field(
         default=False,
         description="by tag: a security is in more than one tag, so the rows can count it twice",
+    )
+    properties: list[PropertyEstimateOut] = Field(
+        description="the properties in scope, with what their estimated values rest on"
     )
     problems: Notes
     year_end_transfers: Notes = Field(
@@ -404,6 +453,9 @@ class CostsOut(BaseModel):
     estimates: list[EstimateOut] = Field(
         description="accounts in scope with months estimated from their track (counted here)"
     )
+    properties: list[PropertyEstimateOut] = Field(
+        description="the properties in scope, with what their estimated values rest on"
+    )
     problems: Notes
     approximate: list[ApproximateOut] = Field(
         description="prices and rates that were estimated, grouped by security or currency"
@@ -447,6 +499,7 @@ class HoldingOut(BaseModel):
         description="cash that is a managed fund's balance, not cash: a pension, gemel or "
         "hishtalmut account that has never held a security"
     )
+    is_property: bool = Field(description="a property, not cash: named by its account")
     classes: list[HoldingClassPartOut] = Field(
         description="its value by asset class (empty for a loan, which is not exposure)"
     )
@@ -503,6 +556,7 @@ class DimSliceOut(BaseModel):
 class ConcentrationLineOut(BaseModel):
     key: str = Field(description="security:<id> or manager:<name>")
     security_id: int | None
+    account_id: int | None = Field(description="a property: the account it is")
     manager: str | None
     value: Money
     share: float | None = Field(description="of the exposure")
@@ -572,6 +626,9 @@ class AllocationOut(BaseModel):
     estimates: list[EstimateOut] = Field(
         description="accounts in scope with months estimated from their track (counted here)"
     )
+    properties: list[PropertyEstimateOut] = Field(
+        description="the properties in scope, with what their estimated values rest on"
+    )
     problems: Notes
     left_out: list[int] = Field(
         description="ids of the accounts in scope left out of every figure here (they never had "
@@ -609,6 +666,9 @@ class SeriesOut(BaseModel):
     )
     estimates: list[EstimateOut] = Field(
         description="accounts in scope with months estimated from their track (counted here)"
+    )
+    properties: list[PropertyEstimateOut] = Field(
+        description="the properties in scope, with what their estimated values rest on"
     )
     problems: Notes
     estimated_history: list[EstimatedHistoryOut] = Field(
