@@ -1,0 +1,120 @@
+import { origin, PORTS } from "../ports";
+import en from "../src/i18n/en.json" with { type: "json" };
+import he from "../src/i18n/he.json" with { type: "json" };
+import { CSRF } from "./api";
+import { expect, test } from "./base";
+import { portfolioName } from "./portfolio";
+
+// Assistants connect to a hosted tik only, and this one is local: the user and the connector's
+// answers are stubbed (the backend's own tests cover them). Long values, on a phone, in each
+// language: everything is readable and nothing scrolls sideways.
+test.use({ baseURL: origin(PORTS.import), viewport: { width: 390, height: 844 } });
+
+test("the consent page, and Settings' connections, on a phone", async ({ page }, info) => {
+  const language = info.project.name.startsWith("en") ? "en" : "he";
+  const s = language === "en" ? en : he;
+  const created = await page.request.post("/api/portfolios", {
+    headers: CSRF,
+    data: { name: portfolioName("connector", info), locale: language },
+  });
+  const portfolio = (await created.json()) as { id: number };
+  const name = "An assistant with a rather long name of its own";
+  const host = "connect.a-rather-long-host-name-of-an-assistant.example.com";
+  await page.route("**/api/me", (route) =>
+    route.fulfill({
+      json: {
+        id: 2,
+        email: "noa@example.com",
+        name: "Noa",
+        locale: language,
+        is_local: false,
+        is_admin: false,
+        connector_address: "https://tik.a-rather-long-host-name.example.com/api/connector/mcp",
+      },
+    }),
+  );
+  await page.route("**/api/me/invitations", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/me/keys", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/portfolios/*/members", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/portfolios/*/invitations", (route) => route.fulfill({ json: [] }));
+  const when = { agreed_at: "2026-11-03T10:00:00Z", last_used_at: "2026-12-01T10:00:00Z" };
+  let allowed = ["read", "details"];
+  await page.route("**/api/connector/requests/a-key", (route) =>
+    route.fulfill({
+      json: {
+        name,
+        host,
+        on_this_computer: false,
+        asked: ["read", "details"],
+        portfolios: [
+          {
+            id: portfolio.id,
+            name: "Family savings",
+            role: "manage",
+            offered: ["read", "details"],
+            has_other_members: true,
+          },
+        ],
+        connections: [{ id: 7, portfolio_id: portfolio.id, allowed, ...when }],
+        full: false,
+      },
+    }),
+  );
+  let agreed: unknown;
+  await page.route("**/api/connector/requests/a-key/agree", (route) => {
+    agreed = route.request().postDataJSON();
+    return route.fulfill({ json: { address: "/#/settings" } });
+  });
+  await page.route("**/api/connector/connections", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 7,
+          name,
+          host,
+          portfolio_id: portfolio.id,
+          portfolio_name: "Family savings",
+          allowed,
+          has_other_members: true,
+          ...when,
+        },
+      ],
+    }),
+  );
+  await page.route("**/api/connector/connections/7", (route) => {
+    allowed = ["read"];
+    return route.fulfill({ status: 204 });
+  });
+  await page.addInitScript(
+    ([id, lang]) => {
+      localStorage.setItem("tik-portfolio", id);
+      localStorage.setItem("tik-language", lang);
+    },
+    [String(portfolio.id), language] as const,
+  );
+  const fits = async () => {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+  };
+  const words = s.connector.permissions.details;
+
+  await page.goto("/#/connect/a-key");
+  await expect(page.getByText(host)).toBeVisible();
+  const details = page.getByRole("checkbox", { name: words.label });
+  await expect(details).not.toBeChecked();
+  await expect(page.getByText(s.connector.consent.allowedNow)).toBeVisible();
+  await fits();
+  await details.check();
+  await page.getByRole("button", { name: s.connector.consent.allow }).click();
+
+  const card = page.getByRole("region", { name: s.settings.assistants.title });
+  await expect(card.getByText(host)).toBeVisible();
+  expect(agreed).toEqual({ portfolio_id: portfolio.id, allow: ["read", "details"], renew: 7 });
+  await fits();
+  await card
+    .getByRole("button", { name: s.settings.assistants.turnOffLabel.replace("{{name}}", name) })
+    .click();
+  await expect(card.getByText(s.settings.assistants.detailsOff)).toBeVisible();
+  await expect(card.getByRole("alert")).toHaveCount(0);
+});

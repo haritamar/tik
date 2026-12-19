@@ -324,6 +324,9 @@ def test_declining_goes_back_with_nothing(a: Assistant) -> None:
 def test_a_request_that_is_wrong_goes_back_to_the_assistant(
     a: Assistant, over: dict[str, str | None], code: str
 ) -> None:
+    # Nobody is sent on by a link alone: only to an assistant they have connected.
+    assert a.ask(**over) == "/?error=bad_request#/connect"
+    a.connect(pid(a.browser))
     to = a.ask(**over)
     assert to.startswith(f"{BACK}?")
     said = answer_of(to)
@@ -1172,3 +1175,39 @@ def test_a_lookup_of_an_unknown_document_by_the_token_address_reads_nothing(
     """Only a signed-in person's request makes tik read an address."""
     refused(a.renew("x", client_id="https://nobody.example/client.json"), "invalid_client")
     assert documents.reads == []
+
+
+@pytest.mark.parametrize("path", ["token", "revoke"])
+def test_odd_forms_are_refused_and_not_logged_as_errors(a: Assistant, path: str) -> None:
+    many = "&".join(f"p{i}=" for i in range(60))
+    assert a.form(path, many).status_code == 400
+    odd = {"client_id": "\0", "grant_type": "refresh_token", "refresh_token": "\0",
+           "token": "\0", "resource": RESOURCE}  # fmt: skip
+    refused(a.form(path, dict(odd)), "invalid_client")
+    a.ask()
+    known = a.form(path, {**odd, "client_id": ASSISTANT})
+    assert known.status_code == (400 if path == "token" else 200)
+    assert a.ask(client_id="\0") == "/?error=unknown_assistant#/connect"
+    assert rows(a.browser, ErrorLog) == 0
+
+
+def test_a_person_has_so_many_requests_waiting(
+    a: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(oauth, "MAX_WAITING", 2)
+    keys = [a.key() for _ in range(3)]
+    found = [a.browser.client.get(f"/api/connector/requests/{k}").status_code for k in keys]
+    assert found == [404, 200, 200]
+
+
+def test_documents_nothing_goes_by_are_cleared(a: Assistant, documents: Documents) -> None:
+    for name in ("second", "third"):
+        documents.add(f"https://{name}.example/client.json", name, BACK)
+        Assistant(a.browser, f"https://{name}.example/client.json").ask()
+    a.connect(pid(a.browser))
+    back_in_time(a.browser, ConnectorRequest.created_at, timedelta(minutes=11))
+    back_in_time(a.browser, ConnectorClient.fresh_until, timedelta(days=2))
+    Assistant(a.browser, "https://third.example/client.json").ask()
+    with db(a.browser.client).sessions() as s:
+        left = set(s.scalars(select(ConnectorClient.name)))
+    assert left == {"Helper", "third"} and a.works()

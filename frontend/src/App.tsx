@@ -88,19 +88,23 @@ export function App() {
   // The privacy page is public. Anything else, once the server says nobody is signed in (hosted),
   // is the sign-in page.
   if (path === "/privacy") return <PrivacyPage />;
+  // Why an assistant's request went no further, signed in or not.
+  if (path === "/connect") {
+    return (
+      <Suspense fallback={null}>
+        <ConnectErrorPage />
+      </Suspense>
+    );
+  }
   if (signedOut || path === "/signin") return <SignInPage />;
   // The consent page an assistant sends the person to (not in the navigation): a page of its own.
-  const connect = /^\/connect(?:\/([^/]+))?$/.exec(path);
-  if (connect) {
+  const connect = /^\/connect\/([^/]+)$/.exec(path);
+  if (connect?.[1] !== undefined) {
     return (
       <>
         {waiting ? <Splash slow={slow} /> : null}
         <Suspense fallback={null}>
-          {connect[1] === undefined ? (
-            <ConnectErrorPage />
-          ) : (
-            <ConnectPage requestKey={connect[1]} />
-          )}
+          <ConnectPage requestKey={connect[1]} />
         </Suspense>
       </>
     );

@@ -374,3 +374,16 @@ def test_the_lookup_gives_each_address_once(monkeypatch: pytest.MonkeyPatch) -> 
 def test_the_real_context_checks_certificates() -> None:
     context = clients.tls_context()
     assert context.check_hostname and context.verify_mode is ssl.CERT_REQUIRED
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://claude.ai%2eevil.example/cb", "https://127.1/cb", "https://10.0.0.1/cb",
+        "https://2130706433/cb", "https://a_b.example/cb", "https://intranet/cb",
+        f"https://{'a.' * 150}example/cb",
+    ],
+)  # fmt: skip
+def test_a_redirect_host_is_one_the_person_can_judge(uri: str) -> None:
+    with pytest.raises(DocumentError, match="host"):
+        clients.check_redirect(uri)

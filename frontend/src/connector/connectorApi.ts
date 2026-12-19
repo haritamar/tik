@@ -69,7 +69,7 @@ export function useConnectionChanges() {
   };
   const turnOff = useMutation({
     mutationFn: async ({ id, permission }: { id: number; permission: Permission }) => {
-      unwrap(
+      unwrapEmpty(
         await api.PATCH("/api/connector/connections/{connection_id}", {
           params: { path: { connection_id: id } },
           body: { turn_off: permission },

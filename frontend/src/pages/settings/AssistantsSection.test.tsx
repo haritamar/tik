@@ -75,7 +75,7 @@ function serve() {
               ? { ...c, allowed: c.allowed.filter((x) => x !== body?.turn_off) }
               : c,
           );
-          return json(connections.find((c) => c.id === Number(id)));
+          return new Response(null, { status: 204 });
         }
         if (id === "99")
           return json({ code: "connection_not_found", message: "", details: {} }, 404);
@@ -144,6 +144,7 @@ describe("AI assistants in Settings", () => {
       body: { turn_off: "details" },
     });
     expect(screen.queryByRole("button", { name: /^Turn off/ })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("says when it was never used and has no managers sentence alone", async () => {

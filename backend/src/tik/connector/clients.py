@@ -90,6 +90,10 @@ def check_redirect(uri: str) -> SplitResult:
     host = parts.hostname or ""
     if parts.scheme != "https" and not (parts.scheme == "http" and is_loopback(host)):
         raise DocumentError("a redirect address that is neither https nor on this computer")
+    # The consent page shows this host for the person to judge, so it is one a browser reads the
+    # same way (`a%2eb.example` is another host there, and `127.1` is this computer).
+    if not (is_loopback(host) or _HOST.fullmatch(host)):
+        raise DocumentError("a redirect address without a plain host name")
     return parts
 
 

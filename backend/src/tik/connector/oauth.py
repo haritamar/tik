@@ -59,6 +59,7 @@ CODE_LIFETIME = timedelta(seconds=60)
 ACCESS_LIFETIME = timedelta(hours=1)
 LOST_ANSWER = timedelta(seconds=60)  # how long a used refresh token may ask again
 MAX_CONNECTIONS = 10  # per person
+MAX_WAITING = 20  # requests one person has waiting: past it the oldest goes
 
 
 def digest(secret: str) -> str:
@@ -427,6 +428,10 @@ class Server(AuthorizationServer):  # type: ignore[misc]
     # What Authlib asks for -----------------------------------------------------------------
 
     def query_client(self, client_id: str) -> Client | None:
+        try:
+            clients.check_address(client_id)
+        except clients.DocumentError:
+            return None
         row = self.session.scalar(
             select(ConnectorClient).where(ConnectorClient.address == client_id)
         )
@@ -617,6 +622,30 @@ def keep_request(session: Session, user: User, client: ConnectorClient, query: s
             ConnectorCode.used_at.is_(None), ConnectorCode.created_at <= now - REQUEST_LIFETIME
         )
     )
+    newest = (
+        select(ConnectorRequest.id)
+        .where(ConnectorRequest.user_id == user.id)
+        .order_by(ConnectorRequest.id.desc())
+        .limit(MAX_WAITING - 1)
+    )
+    kept = session.scalars(newest).all()
+    session.execute(
+        delete(ConnectorRequest).where(
+            ConnectorRequest.user_id == user.id, ConnectorRequest.id.not_in(kept)
+        )
+    )
+    # Documents nothing goes by any more (a day later, so that none is in use meanwhile).
+    unused = [
+        ~select(table.id).where(table.client_id == ConnectorClient.id).exists()
+        for table in (Connection, ConnectorCode, ConnectorRequest)
+    ]
+    session.execute(
+        delete(ConnectorClient).where(
+            ConnectorClient.id != client.id,
+            ConnectorClient.fresh_until <= now - timedelta(days=1),
+            *unused,
+        )
+    )
     key = secrets.token_urlsafe(24)
     session.add(
         ConnectorRequest(
@@ -625,6 +654,17 @@ def keep_request(session: Session, user: User, client: ConnectorClient, query: s
     )
     session.commit()
     return key
+
+
+def knows(session: Session, user: User, address: str) -> bool:
+    """Whether the person has agreed to this assistant before and is still connected."""
+    found = session.scalar(
+        select(Connection.id)
+        .join(ConnectorClient, ConnectorClient.id == Connection.client_id)
+        .where(Connection.user_id == user.id, ConnectorClient.address == address)
+        .limit(1)
+    )
+    return found is not None
 
 
 def waiting_request(session: Session, user: User, key: str) -> ConnectorRequest | None:

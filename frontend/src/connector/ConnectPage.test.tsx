@@ -383,4 +383,24 @@ describe("the route", () => {
     renderWithProviders(<App />);
     expect(await screen.findByText(c.errorPage.bad_request)).toBeInTheDocument();
   });
+
+  it("says why to someone signed out too, not that signing in failed", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ code: "signed_out", message: "", details: {} }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+          }),
+        ),
+      ),
+    );
+    window.history.replaceState(null, "", "/?error=request_too_long#/connect");
+    renderWithProviders(<App />);
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalled();
+    });
+    expect(await screen.findByText(c.errorPage.request_too_long)).toBeInTheDocument();
+  });
 });

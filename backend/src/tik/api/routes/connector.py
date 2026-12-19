@@ -114,7 +114,10 @@ async def _form(request: Request) -> list[tuple[str, str]]:
     kind = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if kind != "application/x-www-form-urlencoded":
         return []  # refused as a request that names nothing
-    return parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True, max_num_fields=50)
+    try:
+        return parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True, max_num_fields=50)
+    except ValueError:  # too many
+        return []
 
 
 FormDep = Annotated[list[tuple[str, str]], Depends(_form)]
@@ -170,7 +173,13 @@ def authorize(request: Request, auth: AssistantDep, db: DatabaseDep) -> Redirect
             return _cannot("bad_request")
         except OAuth2Error as error:
             answer = server.refuse(error)
-            if answer.location is None:
+            # Straight back only to an assistant this person already connected: otherwise a link to
+            # tik would lead anywhere a stranger's document says, with no page between (RFC 9700,
+            # 4.11.2).
+            user = session.get_one(User, user_id)
+            if answer.location is None or not oauth.knows(
+                session, user, dict(pairs).get("client_id", "")
+            ):
                 unknown = error.error == "invalid_client"
                 return _cannot("unknown_assistant" if unknown else "bad_request")
             return RedirectResponse(answer.location, status_code=303, headers=NO_STORE)
