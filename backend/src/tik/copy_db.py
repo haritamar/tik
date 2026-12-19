@@ -130,8 +130,19 @@ class CopyReport:
 
 
 # Not copied: the target's own data version (its triggers move it with the copy) and the stored
-# figures (computed from the target's data, never carried over).
-NOT_COPIED = frozenset({"data_version", "analytics_cache"})
+# figures (computed from the target's data, never carried over), and the connected assistants, as a
+# connection belongs to the address it was made at.
+NOT_COPIED = frozenset(
+    {
+        "data_version",
+        "analytics_cache",
+        "connector_clients",
+        "connector_requests",
+        "connections",
+        "connector_codes",
+        "connector_tokens",
+    }
+)
 
 
 def _tables() -> list[Table]:

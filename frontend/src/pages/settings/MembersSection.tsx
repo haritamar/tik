@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useProviderWording } from "../../auth/provider";
 import { useMe } from "../../auth/useMe";
 import { EMAIL } from "../../lib/email";
+import { formatDate } from "../../lib/format";
 import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { token } from "../../theme/theme";
 import { Card, CardSkeleton, CardTitle, ErrorState } from "../common";
@@ -104,6 +105,13 @@ function MemberRow({ member, canManage }: { member: Member; canManage: boolean }
             <bdi dir="ltr">{member.email}</bdi>
             {!member.signed_in && <> · {t("settings.members.notSignedIn")}</>}
           </span>
+          {member.assistant_details_since != null && (
+            <span style={{ fontSize: 13, color: token("muted") }} data-fb="member-assistant">
+              {t("settings.members.assistantDetails", {
+                date: formatDate(member.assistant_details_since.slice(0, 10)),
+              })}
+            </span>
+          )}
         </Box>
         {canManage ? (
           <>

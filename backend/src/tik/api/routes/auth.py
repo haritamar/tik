@@ -14,7 +14,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import RedirectResponse
 
-from tik import access, people, push
+from tik import access, connections, people, push
 from tik.api import oidc, session
 from tik.api.deps import SettingsDep, UserDep, WritableSessionDep, WritableUserDep
 from tik.api.errors import ApiError
@@ -26,7 +26,9 @@ from tik.db.models import User
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-MAX_NEXT = 500
+# The longest an assistant may send its request for access to come back to (`tik.api.routes.
+# connector`). It waits in the session cookie, which a browser drops above 4 KB.
+MAX_NEXT = 2000
 
 
 def safe_next(target: str | None) -> str:
@@ -35,6 +37,7 @@ def safe_next(target: str | None) -> str:
     if (
         not target
         or len(target) > MAX_NEXT
+        or not target.isascii()  # an address has none, and the cookie writes each as 6 characters
         or not target.startswith("/")
         or target.startswith(("//", "/\\"))
         or "\\" in target
@@ -148,11 +151,12 @@ def logout(settings: SettingsDep) -> Response:
 
 @router.post("/logout-all", status_code=204, operation_id="signOutEverywhere")
 def logout_all(settings: SettingsDep, user: WritableUserDep, db: WritableSessionDep) -> Response:
-    """Ends every session of the signed-in user, this one included, and the notifications on their
-    devices. 404 on a local install."""
+    """Ends every session of the signed-in user, this one included, the notifications on their
+    devices and their connected assistants. 404 on a local install."""
     config = _sign_in_config(settings)
     user.session_version = User.session_version + 1  # in SQL, so two at once both count
     push.remove_devices_of(db, user.id)
+    connections.end_all(db, user.id)
     db.commit()
     response = Response(status_code=204)
     session.clear(response, config)

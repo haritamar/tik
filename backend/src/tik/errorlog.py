@@ -55,7 +55,7 @@ RETENTION_DAYS = 180  # closed errors are deleted after this; open ones are kept
 STAGES = frozenset(
     {
         "detect", "read", "parse", "reread", "commit", "rebuild", "fetch", "price_file", "request",
-        "render",
+        "render", "connector",
     }
 )  # fmt: skip
 # A capture waits this long for SQLite's write lock (the connection's own limit is longer), so a

@@ -243,7 +243,13 @@
       "question_changed": "The question changed since it was shown. Look at it again.",
       "merge_conflict": "An account holds both securities on the same day, so they can't be merged. They may really be different.",
       "cannot_undo": "This answer can't be changed back.",
-      "property_not_added": "This file is about a property, and this portfolio has none yet. Add the property first on the Real estate page, then add the file again."
+      "property_not_added": "This file is about a property, and this portfolio has none yet. Add the property first on the Real estate page, then add the file again.",
+      "connect_request_not_found": "This request is no longer open. Start again from the assistant.",
+      "connect_request_changed": "The request changed while you were looking at it. Start again from the assistant.",
+      "too_many_connections": "You already have 10 connections, the most there can be. Disconnect one in Settings.",
+      "portfolio_not_found": "This portfolio can't be found. Choose another.",
+      "connection_not_found": "That connection doesn't exist any more. Choose another option.",
+      "not_offered": "One of the things you ticked isn't available in this portfolio. Reload the page and try again."
     },
     "upload": {
       "unrecognized_file": "tik doesn't recognise this file. Is it a report from a supported institution?",
@@ -1458,7 +1464,8 @@
         "member_not_found": "That person no longer has access.",
         "already_member": "This person is already a member. Change what they may do in the list.",
         "invitation_not_found": "This invitation is no longer waiting. The list has been refreshed."
-      }
+      },
+      "assistantDetails": "Has an AI assistant connected that can see this portfolio's balances, returns and transactions, since {{date}}"
     },
     "rebuild": {
       "title": "Rebuild from your files",
@@ -1538,6 +1545,26 @@
       "action": "Sign out on all devices",
       "confirm": "Sign out everywhere, including here? You'll need to sign in again on each device.",
       "confirmYes": "Yes, sign out everywhere"
+    },
+    "assistants": {
+      "title": "AI assistants",
+      "note": "To connect an AI assistant, add this address in it. It sends you back here to choose a portfolio and what it may do. Nothing it prepares counts before you approve it in tik.",
+      "address": "Address to add in the assistant",
+      "copy": "Copy",
+      "copied": "Copied",
+      "empty": "No assistant is connected.",
+      "portfolio": "Portfolio: {{name}}",
+      "allowedOn": "Allowed {{date}}",
+      "lastUsed": "Last used {{date}}",
+      "neverUsed": "Not used yet",
+      "turnOff": "Turn off",
+      "turnOffLabel": "Turn off seeing the portfolio's balances, returns and transactions for {{name}}",
+      "detailsOff": "Not allowed. To allow it, connect again from the assistant.",
+      "disconnect": "Disconnect",
+      "disconnectLabel": "Disconnect {{name}}",
+      "confirm": "Disconnect {{name}}? It stops working at its next request.",
+      "confirmYes": "Yes, disconnect",
+      "stays": "What an assistant has already read stays with the company that runs it."
     }
   },
   "fund": {
@@ -2302,7 +2329,8 @@
       "sharing": {
         "title": "Sharing",
         "body": "Nothing is sold. A portfolio is visible only to the people it was shared with.",
-        "address": "To show a property on a map, tik sends its street and city to OpenStreetMap, or in the United States to the Census Bureau. Your browser then loads the map's pictures from OpenStreetMap, which can see your internet address and the area shown. They are never told whose property it is or what it is worth."
+        "address": "To show a property on a map, tik sends its street and city to OpenStreetMap, or in the United States to the Census Bureau. Your browser then loads the map's pictures from OpenStreetMap, which can see your internet address and the area shown. They are never told whose property it is or what it is worth.",
+        "assistant": "If you connect an AI assistant to tik, what it reads here is sent to the company that runs it. You choose what it may read when you connect it, and can disconnect it in Settings."
       },
       "operator": {
         "title": "Who can see it",
@@ -2634,6 +2662,55 @@
       "save": "Save",
       "cancel": "Cancel",
       "close": "Close"
+    }
+  },
+  "connector": {
+    "home": "Back to tik",
+    "permissions": {
+      "read": {
+        "label": "See what it needs to prepare data",
+        "line": "Your accounts' names and institutions, property addresses, what's missing, and tik's open questions. These can name some of your investments and show the amounts, units and dates they ask about."
+      },
+      "details": {
+        "label": "See this portfolio's balances, returns and transactions",
+        "line": "Also its holdings, costs, allocation and full account numbers. Allow this to ask things like “How much did I earn this year?”. The assistant can look whenever you use it, including at data added later, until you turn this off in Settings.",
+        "withoutIt": "Without it, the assistant can still prepare data for you.",
+        "managers": "The portfolio's managers can see that you allowed this."
+      }
+    },
+    "consent": {
+      "title": "Connect an AI assistant to tik",
+      "nameLabel": "The name it gave itself",
+      "hostLabel": "It will send you back to",
+      "hostNote": "Anyone can use any name, so check this address: it should be the assistant you meant to connect.",
+      "computerWarning": "This address is on this computer. Any program running on this computer can claim it, so go on only if you started this connection yourself.",
+      "shared": "Whatever the assistant sees is sent to the company that runs it. Nothing it prepares counts in tik before you approve it in tik.",
+      "noPortfolios": "You have no portfolio to connect yet. Add one in tik first, then connect again from the assistant.",
+      "portfolio": "Portfolio",
+      "permissions": "What it may do",
+      "which": "Which connection?",
+      "renewNote": "Renewing replaces what that connection may do with what you tick here.",
+      "renew": "Renew the connection allowed on {{agreed}} (last used: {{used}})",
+      "neverUsed": "never",
+      "add": "Add another connection",
+      "addNote": "For the same assistant on another computer.",
+      "full": "You have {{count}} connections, the most there can be. To add another, disconnect one in Settings.",
+      "fullNoneHere": "You have {{count}} connections, the most there can be, and none of them is for this portfolio. Disconnect one in Settings, then connect again from the assistant.",
+      "allowedNow": "Allowed now. Tick to keep it.",
+      "asked": "The assistant asked for this.",
+      "allow": "Allow",
+      "decline": "Decline"
+    },
+    "gone": {
+      "title": "This request is no longer open",
+      "body": "It may have expired (a request lasts 10 minutes) or been answered already. Start again from the assistant."
+    },
+    "errorPage": {
+      "title": "Couldn't start the connection",
+      "unknown_assistant": "tik couldn't read what this assistant is. Try again from the assistant, or ask whoever makes it.",
+      "bad_request": "The assistant's request wasn't one tik can answer. Start again from the assistant.",
+      "request_too_long": "The assistant's request was too long for tik. Start again from the assistant.",
+      "other": "Something went wrong. Start again from the assistant."
     }
   }
 }

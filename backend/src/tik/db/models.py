@@ -261,6 +261,104 @@ class AllowedPerson(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
+class ConnectorClient(Base):
+    """An assistant's Client ID Metadata Document, as last read (`tik.connector.clients`;
+    docs/plan/21-connector-for-ai-assistants.md): its address is its id. Read again when a person
+    is sent to agree after `fresh_until`; the token address goes by what is stored."""
+
+    __tablename__ = "connector_clients"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    address: Mapped[str] = mapped_column(String(500), unique=True)
+    name: Mapped[str] = mapped_column(String(100))
+    redirect_uris: Mapped[list[str]] = mapped_column(JSON)
+    fresh_until: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class ConnectorRequest(Base):
+    """An assistant's checked authorization request, waiting for the person it was made by to agree
+    or decline on the consent page: for 10 minutes, and answered once (the answer deletes it)."""
+
+    __tablename__ = "connector_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)  # SHA-256 of what the page has
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey("connector_clients.id"), index=True)
+    query: Mapped[str] = mapped_column(String(2000))  # the request as the assistant sent it
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class Connection(Base):
+    """A person's assistant connected to one portfolio. What it may do is read from here on every
+    request (`allowed`: permissions by name, space-separated; `tik.connector.permissions`), never
+    from its token. Disconnecting deletes the row, and its tokens and codes with it."""
+
+    __tablename__ = "connections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    portfolio_id: Mapped[int] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="CASCADE"), index=True
+    )
+    client_id: Mapped[int] = mapped_column(ForeignKey("connector_clients.id"), index=True)
+    host: Mapped[str] = mapped_column(String(255))  # where the person was sent back to
+    allowed: Mapped[str] = mapped_column(String(100))
+    details_since: Mapped[datetime | None] = mapped_column(UTCDateTime)  # full details, if allowed
+    session_version: Mapped[int] = mapped_column(Integer)  # the user's, when they agreed
+    agreed_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Calls in the minute (since 1970) they were last counted in.
+    minute: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    calls: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class ConnectorCode(Base):
+    """An authorization code: what the person agreed to, until the assistant exchanges it (60
+    seconds). `connection_id` is the connection it renews, or once used the one it made; a used
+    code stays while that consent does, since using it again ends the connection."""
+
+    __tablename__ = "connector_codes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    portfolio_id: Mapped[int] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="CASCADE"), index=True
+    )
+    client_id: Mapped[int] = mapped_column(ForeignKey("connector_clients.id"), index=True)
+    connection_id: Mapped[int | None] = mapped_column(
+        ForeignKey("connections.id", ondelete="CASCADE"), index=True
+    )
+    allowed: Mapped[str] = mapped_column(String(100))
+    redirect_uri: Mapped[str] = mapped_column(String(2000))
+    code_challenge: Mapped[str] = mapped_column(String(128))
+    session_version: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class ConnectorToken(Base):
+    """An access token and its refresh token, by SHA-256 only. `replaced_at`: the refresh token was
+    used, and `parent_id` of the next pair names this one. `discarded_at`: the pair was a successor
+    nobody used, replaced by another for a lost answer; using it ends the connection."""
+
+    __tablename__ = "connector_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    connection_id: Mapped[int] = mapped_column(
+        ForeignKey("connections.id", ondelete="CASCADE"), index=True
+    )
+    parent_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    access_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    refresh_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    access_until: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)  # the access token's first use
+    replaced_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    discarded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
 class Account(Base):
     __tablename__ = "accounts"
     __table_args__ = (UniqueConstraint("portfolio_id", "institution", "external_account_no"),)

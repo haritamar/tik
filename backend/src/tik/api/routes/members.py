@@ -13,12 +13,13 @@ from __future__ import annotations
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Path, Response
 from sqlalchemy.orm import Session
 
-from tik import access, notify, people
+from tik import access, connections, notify, people
 from tik.api.deps import (
     DatabaseDep,
     PathPortfolioDep,
@@ -49,7 +50,7 @@ InvitationId = Annotated[int, Path(ge=1, le=MAX_ID)]
 router = APIRouter(tags=["members"])
 
 
-def _member_out(user: User, role: Role, me: User) -> MemberOut:
+def _member_out(user: User, role: Role, me: User, details: datetime | None) -> MemberOut:
     return MemberOut(
         user_id=user.id,
         email=user.email,
@@ -57,6 +58,7 @@ def _member_out(user: User, role: Role, me: User) -> MemberOut:
         role=role,
         signed_in=user.has_signed_in,
         is_me=user.id == me.id,
+        assistant_details_since=details,
     )
 
 
@@ -82,8 +84,14 @@ def _no_member(user_id: int) -> ApiError:
 def list_members(
     portfolio: PathPortfolioDep, session: SessionDep, user: UserDep
 ) -> list[MemberOut]:
-    """The portfolio's members with their role, for any member to see."""
-    return [_member_out(u, role, user) for u, role in access.members(session, portfolio)]
+    """The portfolio's members with their role, for any member to see. Its managers also see who let
+    an AI assistant read the full details, never which assistant."""
+    manages = access.still_manages(session, user, portfolio)
+    details = connections.details_allowed(session, portfolio.id) if manages else {}
+    return [
+        _member_out(u, role, user, details.get(u.id))
+        for u, role in access.members(session, portfolio)
+    ]
 
 
 @router.patch(

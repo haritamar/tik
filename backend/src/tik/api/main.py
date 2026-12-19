@@ -7,13 +7,14 @@ import logging
 import os
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.routing import Route
 
 from tik import __version__, version
 from tik.api import deps, errors, figures_cache, import_queue, warming
@@ -25,6 +26,7 @@ from tik.api.routes import (
     admin,
     analytics,
     auth,
+    connector,
     datahealth,
     dataversion,
     feedback,
@@ -49,6 +51,7 @@ from tik.config import (
     AuthConfig,
     ConfigError,
     Settings,
+    connector_enabled,
     get_allowed_hosts,
     get_auth_config,
     get_hosting_note,
@@ -57,6 +60,8 @@ from tik.config import (
     task_runner,
     tasks_in_process,
 )
+from tik.connector import MCP_PATH, OUTSIDE_ADDRESSES
+from tik.connector.server import Endpoint
 
 log = logging.getLogger(__name__)
 THREAD_GRACE = 5.0  # seconds a refresh at start gets to finish when the app stops
@@ -80,7 +85,7 @@ def health() -> HealthResponse:
 for _area in (
     admin, auth, me, portfolios, dataversion, feedback, imports, fetches, securities, transactions,
     analytics, datahealth, marketdata, settings, tags, members, people, properties,
-    notifications, hosting,
+    notifications, hosting, connector,
 ):  # fmt: skip
     router.include_router(_area.router)
 
@@ -188,7 +193,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             target=_warm_at_start, args=(app,), name="warm-at-start", daemon=True
         )
         app.state.warm_thread.start()
-    yield
+    async with app.state.connector.running() if app.state.connector else nullcontext():
+        yield
     with _warmer_lock:  # no warmer starts from here on (the start's thread may still be asking)
         app.state.stopping = True
     warmer: Warmer | None = app.state.warmer
@@ -288,8 +294,13 @@ def create_app(static_dir: Path | None = None, settings: Settings | None = None)
     app.state.hosting_note = get_hosting_note(auth)
     app.state.warmer = app.state.warm_thread = app.state.warm_lock = None
     app.state.stopping = False
+    app.state.connector = Endpoint(auth) if connector_enabled(auth) else None
     errors.install(app)
     app.include_router(router)
+    app.include_router(connector.documents)
+    if app.state.connector is not None:
+        # An ASGI app of its own, for every method: it answers each itself.
+        app.router.routes.append(Route(MCP_PATH, endpoint=app.state.connector))
 
     @app.middleware("http")
     async def warm_after_change(
@@ -317,7 +328,12 @@ def create_app(static_dir: Path | None = None, settings: Settings | None = None)
         @app.middleware("http")
         async def csrf(request: Request, call_next: Callable[[Request], Awaitable[Response]]):  # type: ignore[no-untyped-def]
             path = request.url.path
-            if request.method in UNSAFE_METHODS and (path == "/api" or path.startswith("/api/")):
+            if (
+                request.method in UNSAFE_METHODS
+                and (path == "/api" or path.startswith("/api/"))
+                # An assistant's own requests: they carry no such header, and no cookie is read.
+                and path not in OUTSIDE_ADDRESSES
+            ):
                 if not _csrf(auth, request):
                     return JSONResponse(
                         status_code=403,
