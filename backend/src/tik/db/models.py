@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -405,9 +406,11 @@ class Security(Base):
     no_ticker: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
-def _decode_name(security: Security, *_: object) -> None:
+def _decode_name(security: Security, _: object, attrs: Iterable[str] | None = None) -> None:
     """A name stored before importers decoded HTML entities reads without them (#282). The row
     isn't changed: no import or rebuild updates a security's name."""
+    if attrs is not None and "name" not in attrs:
+        return  # a refresh of other columns: the name may be a change not saved yet
     name = vars(security).get("name")  # absent when this load didn't bring it
     if name is not None and (decoded := decode_entities(name)) != name:
         set_committed_value(security, "name", decoded)
