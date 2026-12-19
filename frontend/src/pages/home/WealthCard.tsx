@@ -84,6 +84,7 @@ export function WealthCard({
   chartLabel,
   keys = RANGE_KEYS,
   returnSince,
+  propertyNotes = true,
 }: {
   end: string;
   lens?: Lens;
@@ -97,6 +98,8 @@ export function WealthCard({
   /** The day the return shown beside the chart counts from, and whether its first days are
    * estimated from statements: the card says why when the chart can't reach as far back. */
   returnSince?: { since: string; estimated: boolean };
+  /** False on a page that already says what its properties' values rest on. */
+  propertyNotes?: boolean;
 }) {
   const { t } = useTranslation();
   const { language } = useLanguage();
@@ -256,7 +259,7 @@ export function WealthCard({
           </Text>
           <Approximate entries={series.data.approximate} />
           <EstimatedFoot estimates={series.data.estimates} />
-          <PropertyNotes properties={series.data.properties} />
+          {propertyNotes && <PropertyNotes properties={series.data.properties} />}
           <ChartEstimatedNote series={series.data} />
           {returnSince && from !== null && min !== null && from <= min && whole.data && (
             <ShorterThanReturn series={whole.data} {...returnSince} />

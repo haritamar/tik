@@ -409,6 +409,17 @@ describe("Settings", () => {
     });
   });
 
+  it("still offers the real estate group for a property moved out of it", async () => {
+    state.accounts = state.accounts.map((a) =>
+      a.id === 1
+        ? { ...a, institution: "manual", account_kind: "property", group: "investments" }
+        : a,
+    );
+    renderPage();
+    const group = await screen.findByRole("combobox", { name: "Group for Bank" });
+    expect(within(group).getByText(s.groups.real_estate)).toBeInTheDocument();
+  });
+
   it("offers the real estate group for a property, which expects no report", async () => {
     state.accounts = state.accounts.map((a) =>
       a.id === 1

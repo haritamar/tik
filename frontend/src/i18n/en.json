@@ -1313,7 +1313,7 @@
     },
     "autoNote": "Auto follows your device's setting.",
     "accounts": "Accounts",
-    "accountsNote": "Accounts come from your reports. Here you can rename one, choose whether it counts as liquid investments or retirement savings, and say how often a new report is expected. This is portfolio data: everyone who can open the portfolio sees the change.",
+    "accountsNote": "Accounts come from your reports, or are ones you added yourself. Here you can rename one, choose the group it counts in, and say how often a new report is expected. This is portfolio data: everyone who can open the portfolio sees the change.",
     "viewerNote": "You can view this portfolio. A manager of it can change these settings.",
     "noAccounts": "No accounts yet. They're created from your reports on the Data page.",
     "toData": "Go to the Data page",
@@ -2216,7 +2216,7 @@
     },
     "noneHeld": "None of the tagged securities is held in this scope.",
     "property": "Properties",
-    "propertyNote": "Properties: their returns are in the table of accounts."
+    "propertyNote": "Properties: the return of one that isn't lived in is in the table of accounts."
   },
   "signin": {
     "title": "Sign in to tik",
@@ -2382,6 +2382,7 @@
     },
     "range": "Likely between {{low}} and {{high}}.",
     "noPurchase": "No purchase history, so its return starts at its first value.",
+    "noPurchaseLivedIn": "No purchase history.",
     "livedIn": "A home you live in counts in the value, not in the returns."
   }
 }

@@ -34,12 +34,19 @@ export function PropertyNotes({ properties }: { properties: readonly PropertyEst
             t(`property.basis.${p.basis}`, { month: p.index_day ? formatMonth(p.index_day) : "" }),
             t("property.checked", { kind: t(`property.kinds.${p.checked_kind}`), day }),
             t("property.range", { low: money(p, p.low), high: money(p, p.high) }),
-            ...(p.has_purchase ? [] : [t("property.noPurchase")]),
+            ...(p.has_purchase
+              ? []
+              : [t(p.lived_in ? "property.noPurchaseLivedIn" : "property.noPurchase")]),
             ...(p.lived_in ? [t("property.livedIn")] : []),
           ];
+          const name = names.get(p.account_id); // not known yet, or the accounts failed to load
           return (
             <li key={p.account_id} style={{ fontSize: 13, color: token("muted") }}>
-              <Isolated>{names.get(p.account_id) ?? String(p.account_id)}</Isolated>:{" "}
+              {name !== undefined && (
+                <>
+                  <Isolated>{name}</Isolated>:{" "}
+                </>
+              )}
               {parts.join(" ")}
             </li>
           );

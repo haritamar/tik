@@ -402,7 +402,10 @@ function AccountRow({ account, canManage }: { account: Account; canManage: boole
             onChange={(e) => {
               save({ portfolio_group: e.currentTarget.value as Account["group"] });
             }}
-            data={groupsIn([account]).map((g) => ({ value: g, label: t(`settings.groups.${g}`) }))}
+            data={groupsIn(
+              [account],
+              account.account_kind === "property" ? "real_estate" : undefined,
+            ).map((g) => ({ value: g, label: t(`settings.groups.${g}`) }))}
             disabled={busy}
             description={t(groupHelpKey(account.group))}
             styles={{

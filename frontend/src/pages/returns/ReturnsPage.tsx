@@ -361,6 +361,7 @@ function Growth({ lens, scope, end }: { lens: Lens; scope: Scope; end: string })
       title={t("returns.growth")}
       chartLabel={t("returns.growthLabel")}
       keys={GROWTH_KEYS}
+      propertyNotes={false}
     />
   );
 }

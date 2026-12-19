@@ -226,7 +226,9 @@ def test_a_property_abroad_is_converted_with_the_stored_rates(client: TestClient
     assert dollars["total"]["value"] == "230000.00"
 
 
-def test_a_property_abroad_without_the_old_rates(client: TestClient) -> None:
+def test_a_property_abroad_without_the_old_rates(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Bought before its currency's first stored rate: it counts from the first day that has one,
     at what it was worth then."""
     with database(client).sessions() as session:
@@ -240,6 +242,9 @@ def test_a_property_abroad_without_the_old_rates(client: TestClient) -> None:
     assert years["left_out"] == [] and get(client, "returns", by="tag", end="2024-01-05")["tags"]
     [year] = get(client, "costs", end="2024-01-05")["totals"]
     assert D(year["average_value"]) == 800000 and year["share"] == 0
+    main(["report", "--portfolio", "Dana", "--costs", "--end", "05/01/2024"])
+    costs = capsys.readouterr().out.split("Costs in ILS")[1]
+    assert "2024" in costs and "2023" not in costs  # the same years as the API's
     early = get(client, "summary", end="2023-06-30")
     assert early["total"] is None and early["problems"]  # said, not counted as nothing
 

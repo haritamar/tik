@@ -51,6 +51,18 @@ describe("PropertyNotes", () => {
     expect(item).not.toHaveTextContent("A home you live in");
   });
 
+  it("promises no return for a home its owner lives in", async () => {
+    renderWithProviders(<PropertyNotes properties={[{ ...PROPERTY, has_purchase: false }]} />);
+    const item = await screen.findByRole("listitem");
+    expect(item).toHaveTextContent("No purchase history. A home you live in");
+  });
+
+  it("shows no number in place of a name it doesn't have", async () => {
+    renderWithProviders(<PropertyNotes properties={[{ ...PROPERTY, account_id: 987 }]} />);
+    const item = await screen.findByRole("listitem");
+    expect(item.textContent).toMatch(/^Estimated from/);
+  });
+
   it("shows nothing without a property", () => {
     renderWithProviders(<PropertyNotes properties={[]} />);
     expect(screen.queryByText("Estimated property values")).not.toBeInTheDocument();
