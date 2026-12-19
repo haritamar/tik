@@ -73,6 +73,7 @@ export function account(id: number, over: Partial<Account> = {}): Account {
     cadence: "monthly",
     cadence_is_default: true,
     fetchable: false,
+    has_transactions: true,
     auto_save_fetches: null,
     ...over,
   };

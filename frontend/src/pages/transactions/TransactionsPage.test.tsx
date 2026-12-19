@@ -18,6 +18,7 @@ import type { TransactionPage } from "./txApi";
 
 type SecurityOut = components["schemas"]["SecurityOut"];
 const s = en.transactions;
+const items = en.data.propertyItems;
 
 interface State {
   portfolios: { id: number; name: string; locale: "he" | "en"; role: "manage" | "view" }[];
@@ -277,12 +278,59 @@ describe("the Transactions page", () => {
     expect(screen.getByText(s.why.cashPaired)).toBeInTheDocument();
   });
 
-  it("doesn't offer a property in the account filter, as it has no rows", async () => {
-    state.accounts.push(account(3, { display_name: "Home", account_kind: "property" }));
+  it("offers a property, and what its rows are, only once it has rows", async () => {
+    const empty = { display_name: "Empty", account_kind: "property", has_transactions: false };
+    state.accounts.push(account(3, empty as Partial<(typeof state.accounts)[number]>));
     renderPage();
     await screen.findByRole("table");
-    const offered = within(screen.getByLabelText(s.account)).getAllByRole("option");
-    expect(offered.map((o) => o.textContent)).toEqual([s.allAccounts, "Bank", "Broker"]);
+    const offered = () =>
+      within(screen.getByLabelText(s.account))
+        .getAllByRole("option")
+        .map((o) => o.textContent);
+    expect(offered()).toEqual([s.allAccounts, "Bank", "Broker"]);
+    expect(within(screen.getByLabelText(s.type)).queryByText(items.rent)).toBeNull();
+  });
+
+  it("names a property's rows by what they are, and filters by it", async () => {
+    state.accounts.push(account(3, { display_name: "Flat", account_kind: "property" }));
+    const row = (id: number, over: Parameters<typeof tx>[1]) =>
+      tx(id, { account_id: 3, manual: true, external: true, flow_ils: "1", ...over });
+    const held = { external: false, direction: null, flow_ils: null };
+    const rows = [
+      row(1, { type: "DIVIDEND", property_item: "rent", direction: "out" }),
+      row(2, { type: "FEE_OTHER", property_item: "repair", direction: "in" }),
+      row(3, { type: "FEE_MGMT", property_item: "management_fee", ...held }),
+      row(4, { type: "CASH_DEPOSIT", property_item: "improvement", direction: "in" }),
+      row(5, { type: "CASH_DEPOSIT", property_item: "purchase_costs", direction: "in" }),
+      row(6, { type: "CASH_DEPOSIT", property_item: "deposit", direction: "in" }),
+      row(7, { type: "CASH_WITHDRAWAL", property_item: "withdrawal", direction: "out" }),
+    ];
+    state.page = () => txPage(rows);
+    renderPage();
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText(items.rent)).toBeInTheDocument();
+    expect(within(table).queryByText(en.data.types.DIVIDEND)).toBeNull();
+    for (const open of within(table).getAllByRole("button", { expanded: false }))
+      if (open.getAttribute("aria-label")) fireEvent.click(open);
+    for (const why of [
+      s.why.propertyReceived,
+      s.why.propertyPaid,
+      s.why.propertyHeld,
+      s.why.propertyImprovement,
+      s.why.propertyCosts,
+      s.why.propertyDeposit,
+      s.why.propertyWithdrawal,
+    ])
+      expect(within(table).getByText(why)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(s.type), { target: { value: "repair" } });
+    await waitFor(() => {
+      expect(last().getAll("property_item")).toEqual(["repair"]);
+    });
+    expect(last().has("type")).toBe(false);
+    expect(
+      screen.getByRole("button", { name: s.chip.remove.replace("{{label}}", items.repair) }),
+    ).toBeInTheDocument();
   });
 
   it("filters, shows a chip per filter and removes them", async () => {

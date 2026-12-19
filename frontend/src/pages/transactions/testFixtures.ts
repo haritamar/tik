@@ -11,6 +11,7 @@ export function tx(id: number, over: Partial<Transaction> = {}): Transaction {
     value_date: "2026-03-10",
     trade_date: null,
     type: "BUY",
+    property_item: null,
     raw_action: "קניה רצף",
     raw_description: null,
     quantity: null,
