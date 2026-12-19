@@ -7426,7 +7426,15 @@
             },
             "type": "array",
             "title": "By Currency",
-            "description": "exposure per quoted currency, largest first"
+            "description": "exposure per currency the holding is quoted in (cash: its own), largest first"
+          },
+          "by_currency_exposure": {
+            "items": {
+              "$ref": "#/components/schemas/CurrencyExposureSliceOut"
+            },
+            "type": "array",
+            "title": "By Currency Exposure",
+            "description": "exposure per currency it really leans on: funds by their FX figure, largest first, `unknown` and `leverage` last"
           },
           "by_account": {
             "items": {
@@ -7526,6 +7534,7 @@
           "stocks",
           "holdings",
           "by_currency",
+          "by_currency_exposure",
           "by_account",
           "by_class",
           "by_region",
@@ -9101,6 +9110,44 @@
           "currency"
         ],
         "title": "CurrencyAnswerIn"
+      },
+      "CurrencyExposureSliceOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "a currency code, `foreign` (every currency but the shekel, not told apart), `unknown` or `leverage` (the excess of an FX figure above 100: negative, or positive for a fund held short)"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share",
+            "description": "of the exposure"
+          },
+          "estimated": {
+            "type": "boolean",
+            "title": "Estimated",
+            "description": "rests on an exposure band or a pension track's mix"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "value",
+          "share",
+          "estimated"
+        ],
+        "title": "CurrencyExposureSliceOut"
       },
       "CurrencyQuestionOut": {
         "properties": {

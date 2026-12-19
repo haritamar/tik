@@ -535,6 +535,17 @@ class StockShareOut(BaseModel):
     )
 
 
+class CurrencyExposureSliceOut(BaseModel):
+    key: str = Field(
+        description="a currency code, `foreign` (every currency but the shekel, not told apart), "
+        "`unknown` or `leverage` (the excess of an FX figure above 100: negative, or positive "
+        "for a fund held short)"
+    )
+    value: Money
+    share: float | None = Field(description="of the exposure")
+    estimated: bool = Field(description="rests on an exposure band or a pension track's mix")
+
+
 class AllocationOut(BaseModel):
     day: date
     currency: str
@@ -543,7 +554,13 @@ class AllocationOut(BaseModel):
     margin: Money = Field(description="negative cash balances (loans), zero or negative")
     stocks: StockShareOut = Field(description="the whole scope's weighted share in stocks")
     holdings: list[HoldingOut]
-    by_currency: list[SliceOut] = Field(description="exposure per quoted currency, largest first")
+    by_currency: list[SliceOut] = Field(
+        description="exposure per currency the holding is quoted in (cash: its own), largest first"
+    )
+    by_currency_exposure: list[CurrencyExposureSliceOut] = Field(
+        description="exposure per currency it really leans on: funds by their FX figure, "
+        "largest first, `unknown` and `leverage` last"
+    )
     by_account: list[SliceOut] = Field(description="exposure per account, largest first")
     by_class: list[ClassSliceOut] = Field(
         description="exposure per asset class in a fixed order, non-zero only"

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.classification import (
@@ -21,8 +22,9 @@ from tik.analytics.flows import ZERO, AccountData
 from tik.analytics.fund_metadata import FUND_KINDS, FundFacts
 from tik.analytics.known import Holding, has_begun, holdings_by
 from tik.analytics.market import Market
+from tik.analytics.pension_mix import pick_month
 from tik.db.enums import Institution, SecurityKind
-from tik.db.models import Security
+from tik.db.models import PensionTrackMonth, Security
 
 
 @dataclass
@@ -199,3 +201,120 @@ def stock_share(pairs: Iterable[tuple[Holding, StockFigure | None]]) -> StockSha
     if exposure <= 0 or covered <= 0:
         return StockShare(None, None)
     return StockShare(sum((v * p for v, p in known), ZERO) / covered / 100, covered / exposure)
+
+
+FOREIGN = "foreign"
+UNKNOWN = "unknown"
+LEVERAGE = "leverage"
+_HUNDRED = Decimal(100)
+_MONEY_STEP = Decimal("1e-12")  # the Money type's scale
+_LAST_KEYS = (UNKNOWN, LEVERAGE)
+
+
+@dataclass(frozen=True)
+class CurrencySlice:
+    """One line of the currency exposure: a currency code, `foreign` (every currency but the
+    shekel, not told apart), `unknown` or `leverage` (negative: the excess above 100)."""
+
+    key: str
+    value: Decimal
+    estimated: bool
+
+
+def _fx_split(value: Decimal, fx_pct: Decimal, estimated: bool) -> list[CurrencySlice]:
+    """A fund's value as foreign currency and shekels from its FX percent; above 100 the excess
+    is a negative `leverage` line, below 0 counts as 0, so the lines add up to `value`."""
+    fx = max(Decimal(0), fx_pct)
+    # at the Money scale, and the rest by subtraction, so the lines add up to `value` exactly
+    foreign = (value * fx / _HUNDRED).quantize(_MONEY_STEP)
+    shekel = value - foreign if fx <= _HUNDRED else Decimal(0)
+    out = [CurrencySlice(FOREIGN, foreign, estimated), CurrencySlice("ILS", shekel, estimated)]
+    if fx > _HUNDRED:
+        out.append(CurrencySlice(LEVERAGE, value - foreign, estimated))
+    return out
+
+
+def _track_fx_pct(
+    session: Session, track_id: int, day: date, cache: dict[int, Decimal | None]
+) -> Decimal | None:
+    """A track's foreign-currency percent of its assets for the month nearest `day` that has
+    both figures (`pension_mix.pick_month`); None without one."""
+    if track_id not in cache:
+        rows = {
+            m.month: m.fx_exposure_m / m.total_assets_m * _HUNDRED
+            for m in session.scalars(
+                select(PensionTrackMonth).where(PensionTrackMonth.track_id == track_id)
+            )
+            if m.fx_exposure_m is not None and m.total_assets_m is not None and m.total_assets_m > 0
+        }
+        month = pick_month(set(rows), day)
+        cache[track_id] = None if month is None else rows[month]
+    return cache[track_id]
+
+
+def currency_exposure(
+    found: Allocation,
+    session: Session,
+    fund_balances: Set[int],
+    facts: FundFacts | None = None,
+    tracks: Mapping[int, int | None] | None = None,
+) -> list[CurrencySlice]:
+    """The exposure (loans left out) by currency, largest first, `unknown` then `leverage` last,
+    zero lines left out. Cash and a share, bond or coin count in the currency they are held or
+    quoted in; a fund by its FX figure (`FundFacts.fx`) as foreign and shekels, else foreign when
+    quoted abroad and `unknown` when quoted in shekels; a fund's balance by its track's published
+    FX exposure (an estimate), else `unknown`. The lines add up to `found.exposure`."""
+    facts = facts or FundFacts(session)
+    cache: dict[int, Decimal | None] = {}
+    kinds: dict[int, SecurityKind | None] = {}
+    values: dict[tuple[str, bool], Decimal] = defaultdict(Decimal)
+
+    def add(lines: list[CurrencySlice]) -> None:
+        for line in lines:
+            values[(line.key, line.estimated)] += line.value
+
+    for h in found.holdings:
+        if Allocation.is_loan(h):
+            continue
+        if h.security_id is None:
+            track_id = (tracks or {}).get(h.account_id)
+            if h.account_id not in fund_balances:
+                add([CurrencySlice(h.currency, h.value, False)])
+            elif (
+                track_id is None
+                or (pct := _track_fx_pct(session, track_id, found.day, cache)) is None
+            ):
+                add([CurrencySlice(UNKNOWN, h.value, False)])
+            else:
+                add(_fx_split(h.value, pct, True))
+            continue
+        if h.security_id not in kinds:
+            sec = session.get(Security, h.security_id)
+            kinds[h.security_id] = None if sec is None else sec.kind
+        kind = kinds[h.security_id]
+        if kind not in FUND_KINDS:
+            add([CurrencySlice(h.currency, h.value, False)])
+        elif (fig := facts.fx(h.security_id, found.day)) is not None:
+            add(_fx_split(h.value, fig.pct, fig.estimated))
+        elif h.currency == "ILS":
+            add([CurrencySlice(UNKNOWN, h.value, False)])
+        else:
+            add([CurrencySlice(FOREIGN, h.value, False)])
+    # one line per key: an estimated and a firm part of one key merge, estimated if any part is
+    merged: dict[str, CurrencySlice] = {}
+    for (k, e), v in values.items():
+        line = CurrencySlice(k, v, e)
+        prev = merged.get(line.key)
+        merged[line.key] = (
+            line
+            if prev is None
+            else CurrencySlice(line.key, prev.value + line.value, prev.estimated or line.estimated)
+        )
+    return sorted(
+        (x for x in merged.values() if x.value != 0),
+        key=lambda x: (
+            x.key in _LAST_KEYS,
+            _LAST_KEYS.index(x.key) if x.key in _LAST_KEYS else 0,
+            -x.value,
+        ),
+    )

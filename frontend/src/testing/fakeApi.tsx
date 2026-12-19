@@ -323,6 +323,11 @@ export const ALLOCATION: S["AllocationOut"] = {
     { key: "USD", value: "65000", share: 0.619, stock_share: null, stock_coverage: null },
     { key: "ILS", value: "40000", share: 0.381, stock_share: null, stock_coverage: null },
   ],
+  by_currency_exposure: [
+    { key: "foreign", value: "60000", share: 0.571, estimated: true },
+    { key: "ILS", value: "40000", share: 0.381, estimated: false },
+    { key: "unknown", value: "5000", share: 0.048, estimated: false },
+  ],
   by_account: [
     { key: "1", value: "65000", share: 0.619, stock_share: 0.6, stock_coverage: 1 },
     { key: "2", value: "40000", share: 0.381, stock_share: null, stock_coverage: null },
