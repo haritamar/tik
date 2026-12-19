@@ -39,6 +39,7 @@ from tik.db.models import (
 )
 from tik.db.session import open_database
 from tik.marketdata.refresh import Quotes, refresh
+from tik.marketdata.yahoo_http import HttpStatusError
 
 from .test_fx import boi
 
@@ -252,6 +253,92 @@ def test_fx_backfills_an_older_import(session: Session) -> None:
     assert "startperiod=2025-01-03&endperiod=2025-01-10" in boi_urls[1]
     rates = {r.date: r.rate_to_ils for r in session.scalars(select(FxRate))}
     assert rates == {date(2024, 6, 3): D("3.7"), date(2025, 1, 2): D("3.65")}
+
+
+def add_first_rate(session: Session, day: date = date(2025, 1, 3)) -> None:
+    session.add(FxRate(currency="USD", date=day, source=FxSource.BOI, rate_to_ils=D("3.6")))
+    session.add(FxRate(currency="USD", date=TODAY, source=FxSource.BOI, rate_to_ils=D("3.6")))
+    session.flush()
+
+
+@pytest.mark.parametrize("yahoo", [HttpStatusError(400), {}])
+def test_fx_days_before_the_first_published_rate_are_not_a_failure(
+    session: Session, yahoo: Exception | dict[date, D]
+) -> None:
+    add_usd_transaction(session, day=date(2024, 6, 3))
+    add_first_rate(session)
+    src = Sources(not_found("boi"), yahoo)
+    report = refresh(session, TODAY, src.get, src.history)
+    assert not report.failed
+    assert not [n.code for _, _, n in report.results if n.code.startswith("fx_")]
+    # The log still holds both answers, so the next refresh doesn't ask again.
+    span = (date(2024, 5, 24), date(2025, 1, 2))
+    rows = session.scalars(
+        select(MarketdataFetch)
+        .where(MarketdataFetch.source.in_(["boi", "yfinance"]))
+        .order_by(MarketdataFetch.id)
+    ).all()
+    assert [(f.source, f.key, f.range_from, f.range_to) for f in rows] == [
+        ("boi", "USD", *span),
+        ("yfinance", "ILS=X", *span),
+    ]
+    assert rows[0].status is FetchStatus.ERROR and "HTTP Error 404" in (rows[0].error or "")
+    if isinstance(yahoo, Exception):
+        assert rows[1].status is FetchStatus.ERROR and "HTTP Error 400" in (rows[1].error or "")
+    else:
+        assert rows[1].status is FetchStatus.EMPTY
+    assert src.symbols == [("ILS=X", *span)]
+    assert not refresh(session, TODAY, src.get, src.history).failed
+    assert len(src.symbols) == 1
+
+
+@pytest.mark.parametrize(
+    ("boi_answer", "yahoo"),
+    [
+        (404, HttpStatusError(500)),
+        (404, HttpStatusError(429)),
+        (404, OSError("down")),
+        (500, HttpStatusError(400)),
+        (400, HttpStatusError(400)),
+    ],
+)
+def test_fx_other_failures_before_the_first_rate_still_fail(
+    session: Session, boi_answer: int, yahoo: Exception
+) -> None:
+    add_usd_transaction(session, day=date(2024, 6, 3))
+    add_first_rate(session)
+    src = Sources(urllib.error.HTTPError("boi", boi_answer, "x", Message(), None), yahoo)
+    report = refresh(session, TODAY, src.get, src.history)
+    assert report.failed
+    codes = [(lv, n.code) for _, lv, n in report.results if n.code.startswith("fx_")]
+    assert codes == [("warning", "fx_boi_failed"), ("failure", "fx_failed")]
+
+
+def test_fx_a_bank_of_israel_outage_before_the_first_rate_still_warns(session: Session) -> None:
+    add_usd_transaction(session, day=date(2024, 6, 3))
+    add_first_rate(session)
+    src = Sources(urllib.error.HTTPError("boi", 500, "x", Message(), None), {})
+    report = refresh(session, TODAY, src.get, src.history)
+    codes = [(lv, n.code) for _, lv, n in report.results if n.code.startswith("fx_")]
+    assert codes == [("warning", "fx_boi_failed"), ("info", "fx_new")]
+
+
+def test_fx_yahoo_rates_before_the_first_published_one_are_kept_and_told(session: Session) -> None:
+    add_usd_transaction(session, day=date(2024, 6, 3))
+    add_first_rate(session)
+    day = date(2024, 12, 30)
+    src = Sources(not_found("boi"), {day: D("3.6")})
+    report = refresh(session, TODAY, src.get, src.history)
+    assert not report.failed
+    codes = [(lv, n.code) for _, lv, n in report.results if n.code.startswith("fx_")]
+    assert codes == [("warning", "fx_boi_failed"), ("info", "fx_new")]
+    assert session.get(FxRate, ("USD", day, FxSource.YFINANCE)) is not None
+
+
+def test_fx_a_currency_with_no_rates_at_all_still_fails(session: Session) -> None:
+    add_usd_transaction(session)  # nothing stored: the 404 can mean an unpublished series
+    src = Sources(not_found("boi"), HttpStatusError(400))
+    assert refresh(session, TODAY, src.get, src.history).failed
 
 
 @pytest.mark.postgres

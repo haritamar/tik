@@ -70,6 +70,7 @@ from tik.marketdata.other_listings import PLACES, OtherListing, other_listings, 
 from tik.marketdata.report_tickers import default_ticker
 from tik.marketdata.splits import parse_splits
 from tik.marketdata.tase import tase_number
+from tik.marketdata.yahoo_http import HttpStatusError
 from tik.marketdata.yahoo_mix import MixFetch, refresh_mix, yahoo_asset_classes
 from tik.marketdata.yahoo_ter import TerFetch, refresh_ter, yahoo_expense_ratio
 from tik.notes import Note
@@ -412,17 +413,18 @@ def _fetch_boi(
         rates = {} if text is None else fx.parse_boi(text, currency)
     except Exception as e:  # logged, then the fallback is tried
         _log(session, "boi", currency, span, 0, FetchStatus.ERROR, _describe(e))
-        report.say(
-            Note(
-                "fx_boi_failed",
-                f"{currency}: Bank of Israel failed ({_describe(e)}); trying yfinance",
-                currency=currency,
-                provider="boi",
-                reason=reason_of(e),
-            ),
-            WARNING,
+        failed = Note(
+            "fx_boi_failed",
+            f"{currency}: Bank of Israel failed ({_describe(e)}); trying yfinance",
+            currency=currency,
+            provider="boi",
+            reason=reason_of(e),
         )
-        _fallback(session, currency, span, history, report)
+        # A 404 for the days before the first stored rate can mean that none was published yet. With
+        # nothing stored it can't be told from a series the Bank of Israel doesn't publish.
+        before_first = bool(stored) and span[1] < min(stored)
+        no_rates = before_first and isinstance(e, urllib.error.HTTPError) and e.code == 404
+        _fallback(session, currency, span, history, report, failed, no_rates)
         return
     new = {d: r for d, r in rates.items() if span[0] <= d <= span[1] and d not in stored}
     for day, rate in new.items():
@@ -445,7 +447,13 @@ def _fallback(
     span: tuple[date, date],
     history: History,
     report: RefreshReport,
+    boi_failed: Note,
+    boi_has_none: bool,
 ) -> None:
+    """Ask yfinance for the span the Bank of Israel failed on. `boi_has_none`: its answer can mean
+    that the span is before the currency's first published rate. When yfinance has nothing there
+    either, nothing is wrong: the fetch log keeps both answers (`_no_rates_in` reads them, so the
+    span isn't asked for again) and the report says nothing."""
     symbol = fx.yahoo_symbol(currency)
     try:
         rates = history(symbol, *span).closes
@@ -453,6 +461,10 @@ def _fallback(
             raise fx.FxError(f"unexpected {symbol} rates")
     except Exception as e:  # logged; existing data stays
         _log(session, "yfinance", symbol, span, 0, FetchStatus.ERROR, _describe(e))
+        # Yahoo answers 400 for a range before a symbol's first price.
+        if boi_has_none and isinstance(e, HttpStatusError) and e.status == 400:
+            return
+        report.say(boi_failed, WARNING)
         report.say(
             Note(
                 "fx_failed",
@@ -472,6 +484,9 @@ def _fallback(
     for day, rate in new.items():
         session.add(FxRate(currency=currency, date=day, source=FxSource.YFINANCE, rate_to_ils=rate))
     _log(session, "yfinance", symbol, span, len(new), FetchStatus.OK if new else FetchStatus.EMPTY)
+    if boi_has_none and not new:
+        return
+    report.say(boi_failed, WARNING)
     report.say(
         Note(
             "fx_new",
