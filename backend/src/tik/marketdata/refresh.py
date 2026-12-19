@@ -115,7 +115,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):  # pragma: no cover - net
         return None  # urllib then raises HTTPError with the 3xx code
 
 
-def http_get(url: str) -> str:  # pragma: no cover - network
+def http_get(url: str, timeout: float = TIMEOUT_SECONDS) -> str:  # pragma: no cover - network
     """The body at `url`. A redirect is an HTTPError: no source tik reads redirects, and
     Funder answers an unknown fund with a redirect to its 404 page."""
     # certifi's CA bundle: some system stores lack the root the Bank of Israel chains to.
@@ -124,7 +124,7 @@ def http_get(url: str) -> str:  # pragma: no cover - network
         urllib.request.HTTPSHandler(context=context), _NoRedirect()
     )
     request = urllib.request.Request(url, headers={"User-Agent": "tik"})
-    with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
+    with opener.open(request, timeout=timeout) as response:
         body: bytes = response.read()
     return body.decode("utf-8-sig")
 

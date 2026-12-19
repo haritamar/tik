@@ -106,9 +106,10 @@ The library tik uses to read Yahoo Finance also keeps a small cache in your syst
 Your reports, the database and everything derived from them stay on your computer. tik has no
 account, no analytics and no server of its own.
 
-By itself, tik only sends requests for public market data, made when tik starts
+By itself, tik sends requests for public market data, and looks up the address of a property you
+add (below). Market data is fetched when tik starts
 (at most once a day, unless `TIK_AUTO_REFRESH=0` is set), when you press "Refresh market data" and with
-`uv run tik refresh-market-data`. They go to:
+`uv run tik refresh-market-data`. These requests go to:
 
 - **Yahoo Finance**: prices, splits, exchange rates, fund fees and asset mix of the securities you
   hold. A request carries the security's ticker (and, for a foreign security with no known ticker,
@@ -122,6 +123,14 @@ By itself, tik only sends requests for public market data, made when tik starts
 So these sites can see your computer's address, and between them which securities and currencies you
 hold and from about when; never your name, account numbers, balances or amounts.
 
+If you enter a property's street and city, tik looks the address up once after you save it, to show
+it on a map: at OpenStreetMap (nominatim.openstreetmap.org) for Israel, or at the US Census Bureau
+(geocoding.geo.census.gov). While the Real estate page shows that map, your browser loads its
+pictures from OpenStreetMap (tile.openstreetmap.org). So these services can see your computer's
+address and where the property is; never whose it is, its name in tik or what it is worth. To keep
+addresses to yourself, leave the street empty, or set `TIK_ADDRESS_LOOKUP=0`, which turns the lookup
+off (a map you already have stays).
+
 If you set up fetching from Kraken or Interactive Brokers (their read-only credentials, in the
 environment or in a `.env` file in the checkout, never committed), tik also contacts that broker
 when you ask it to fetch. Kraken receives the API key and a signature made with the private key,
@@ -129,7 +138,8 @@ never the private key itself; Interactive Brokers receives the Flex token and th
 
 Links in the app, for example to a fund's page on Maya, the Tel Aviv Stock Exchange or Yahoo
 Finance, open in your browser only when you click them, and their address can name the security.
-The web interface itself comes from your own computer, with its font included.
+The web interface itself comes from your own computer, with its font included; only a property's map
+is loaded from elsewhere.
 
 ## Market data
 

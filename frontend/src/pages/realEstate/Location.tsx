@@ -37,11 +37,16 @@ export function Location({
               label={t("realEstate.location.map", { name: property.name })}
               zoomIn={t("realEstate.location.zoomIn")}
               zoomOut={t("realEstate.location.zoomOut")}
+              credit={t("realEstate.location.credit")}
             />
           </Suspense>
         </Box>
         <Text fz={13} c={token("muted")}>
-          {t("realEstate.location.found", { address: matched })}
+          <Trans
+            t={t}
+            i18nKey="realEstate.location.found"
+            components={{ address: <bdi dir="auto">{matched}</bdi> }}
+          />
         </Text>
       </Stack>
     );

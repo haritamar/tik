@@ -10,7 +10,7 @@ from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -332,10 +332,16 @@ def remove_property(
     operation_id="checkPropertyAddress",
 )
 def check_address(
-    session: WritableSessionDep, details: WritablePropertyDep, preview_again: PreviewAgainDep
+    session: WritableSessionDep,
+    details: WritablePropertyDep,
+    settings: SettingsDep,
+    preview_again: PreviewAgainDep,
 ) -> PropertyOut:
     """Have the address looked up, if it wasn't or the lookup failed; an address already looked up
-    isn't asked for again. Error: address_incomplete (422: it needs a street and a city)."""
+    isn't asked for again. Errors: address_incomplete (422: it needs a street and a city),
+    address_lookup_off (409: TIK_ADDRESS_LOOKUP=0)."""
+    if not settings.address_lookup:
+        raise ApiError(409, "address_lookup_off", "looking addresses up is turned off")
     if details.address_check in (None, AddressCheck.FAILED) and not ask(details):
         raise ApiError(422, "address_incomplete", "the address needs a street and a city")
     _save(session)
@@ -353,18 +359,29 @@ def answer_address(
 ) -> PropertyOut:
     """Whether the suggested address is the property's. Error: address_changed (409: this isn't
     what is suggested now)."""
-    session.refresh(details, with_for_update=True)
-    if (
-        details.address_check is not AddressCheck.SUGGESTED
-        or details.matched_address != body.matched
-    ):
+    values: dict[str, object] = {"address_check": AddressCheck.CONFIRMED}
+    if not body.correct:
+        values = {"address_check": AddressCheck.NOT_FOUND, "matched_address": None,
+                  "latitude": None, "longitude": None}  # fmt: skip
+    # One statement that looks and writes: an edit of the address may come in at any moment.
+    done = session.scalar(
+        update(Property)
+        .where(
+            Property.account_id == details.account_id,
+            Property.address_check == AddressCheck.SUGGESTED,
+            Property.matched_address == body.matched,
+            Property.street.is_not_distinct_from(details.street),
+            Property.city.is_not_distinct_from(details.city),
+        )
+        .values(**values)
+        .returning(Property.account_id)
+        .execution_options(synchronize_session=False)
+    )
+    if done is None:
+        session.rollback()
         raise ApiError(409, "address_changed", "the address or its check changed: look again")
-    if body.correct:
-        details.address_check = AddressCheck.CONFIRMED
-    else:
-        details.address_check = AddressCheck.NOT_FOUND
-        details.matched_address = details.latitude = details.longitude = None
     _save(session)
+    session.refresh(details)
     return _out(session, details)
 
 

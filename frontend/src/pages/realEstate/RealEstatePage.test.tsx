@@ -506,7 +506,7 @@ describe("where a property is", () => {
     const tile = map.querySelector("img");
     expect(tile?.src).toMatch(/^https:\/\/tile\.openstreetmap\.org\/16\//);
     expect(tile?.referrerPolicy).toBe("strict-origin-when-cross-origin");
-    expect(screen.getByText("On the map: Sample Street 1, Haifa")).toBeInTheDocument();
+    expect(screen.getByText(/On the map:/)).toHaveTextContent("On the map: Sample Street 1, Haifa");
   });
 
   it("asks whether the address found is the one", async () => {

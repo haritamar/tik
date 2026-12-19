@@ -10,14 +10,17 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
 
+from tik.api.deps import settings
 from tik.api.main import create_app
 from tik.config import Settings, get_settings
 from tik.db.enums import AddressCheck
 from tik.db.models import Property
 from tik.db.session import Database
 from tik.ingest.queue import has_work
-from tik.marketdata.geocode import WAIT_SECONDS, GeocodeError, check_next, parse, url_of
+from tik.marketdata.geocode import WAIT_SECONDS, GeocodeError, ask, check_next, parse, url_of
 
 from ..api.test_properties import add
 from ..api.test_routes import database, error
@@ -75,8 +78,10 @@ def test_an_unexpected_answer_is_refused_without_quoting_it(country: str, text: 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     """No worker runs by itself: each test takes the worker's step."""
+    app = create_app()
+    app.dependency_overrides[settings] = on
     monkeypatch.setattr("tik.api.routes.properties.kick_if_work", lambda *_: None)
-    with TestClient(create_app()) as c:
+    with TestClient(app) as c:
         c.post("/api/portfolios", json={"name": "Dana"})
         yield c
 
@@ -179,7 +184,64 @@ def test_an_answer_for_an_address_that_changed_is_dropped(client: TestClient) ->
     assert home(client)["location"]["check"] == "waiting"
 
 
+def test_an_edit_that_read_the_address_before_its_answer_came(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker stores its answer between the edit's read and its save: it isn't kept."""
+    db = database(client)
+    url = f"/api/properties/{add(client, street='Example Street 1', city='Haifa')['account_id']}"
+
+    def late(details: Property) -> bool:
+        with db.sessions() as session:  # what the worker's step writes
+            session.execute(
+                update(Property).values(
+                    address_check=AddressCheck.CONFIRMED, latitude=32.5, longitude=35.25,
+                    matched_address="Example Street 1, Haifa",
+                )
+            )  # fmt: skip
+            session.commit()
+        return ask(details)
+
+    monkeypatch.setattr("tik.api.routes.properties.ask", late)
+    assert client.patch(url, json={"street": "Other Road 99"}).status_code == 200
+    with db.sessions() as session:
+        found = session.scalars(select(Property)).one()
+        assert (found.street, found.address_check) == ("Other Road 99", AddressCheck.WAITING)
+        assert found.matched_address is found.latitude is found.longitude is None
+
+
+def test_an_answer_about_an_address_edited_since_is_refused(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The edit comes in after the answer's request read the property."""
+    from tik.api.routes import properties as routes
+
+    db = database(client)
+    made = add(client, street="Exampel 1", city="Haifa")
+    look(db, osm())
+    read = routes._details
+
+    def then_edited(session: Session, portfolio_id: int, account_id: int) -> Property:
+        details = read(session, portfolio_id, account_id)
+        assert details.street == "Exampel 1"
+        session.commit()
+        with db.sessions() as other:
+            edited = other.scalars(select(Property)).one()
+            edited.street = "Other Road 99"
+            ask(edited)
+            other.commit()
+        return details
+
+    monkeypatch.setattr(routes, "_details", then_edited)
+    yes = {"matched": "Example Street 1, Haifa", "correct": True}
+    error(client.put(f"/api/properties/{made['account_id']}/address", json=yes), 409,
+          "address_changed")  # fmt: skip
+    found = home(client)
+    assert (found["street"], found["location"]["check"]) == ("Other Road 99", "waiting")
+
+
 def test_turned_off_nothing_is_sent(client: TestClient) -> None:
+    client.app.dependency_overrides.clear()  # type: ignore[attr-defined]
     db = database(client)
     add(client, street="Example 1", city="Haifa")
 
@@ -187,7 +249,9 @@ def test_turned_off_nothing_is_sent(client: TestClient) -> None:
         raise AssertionError("asked")
 
     assert check_next(db, get_settings(), get, lambda _: None)
-    assert home(client)["location"]["check"] == "failed"
+    assert home(client)["location"]["check"] is None
+    url = f"/api/properties/{home(client)['account_id']}/address"
+    error(client.post(url), 409, "address_lookup_off")
 
 
 def test_a_property_without_a_street_is_not_looked_up(client: TestClient) -> None:

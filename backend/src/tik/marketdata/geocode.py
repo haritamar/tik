@@ -22,6 +22,7 @@ from urllib.parse import urlencode
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from tik.config import Settings
 from tik.db.enums import AddressCheck
@@ -34,6 +35,7 @@ log = logging.getLogger(__name__)
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 CENSUS_URL = "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress"
 WAIT_SECONDS = 1.1  # after every request, while the worker's job still keeps others from starting
+TIMEOUT_SECONDS = 10  # the worker also reads files: a slow answer must not hold them up long
 MAX_ADDRESS = 600  # the column's length
 TOWN_FIELDS = ("city", "town", "village", "hamlet", "municipality")
 ROAD_FIELDS = ("road", "pedestrian", "footway", "residential")
@@ -106,9 +108,12 @@ def _same(a: str, b: str) -> bool:
 
 def ask(details: Property) -> bool:
     """Forget what was known of where the property is, and have its address looked up if it has a
-    street and a city. Whether it will be."""
+    street and a city. Whether it will be. All four columns are written even where they look
+    unchanged: the worker may have stored its answer for the old address since they were read."""
     details.matched_address = details.latitude = details.longitude = None
     details.address_check = AddressCheck.WAITING if details.street and details.city else None
+    for column in ("address_check", "matched_address", "latitude", "longitude"):
+        flag_modified(details, column)
     return details.address_check is not None
 
 
@@ -120,7 +125,7 @@ def has_waiting(session: Session) -> bool:
 def _fetch(url: str) -> str:
     from tik.marketdata.refresh import http_get
 
-    return http_get(url)
+    return http_get(url, TIMEOUT_SECONDS)
 
 
 def check_next(
@@ -131,7 +136,8 @@ def check_next(
 ) -> bool:
     """Look up one waiting address. Whether there was one. A failure leaves the address as typed,
     and nothing tries it again until the user asks. No transaction is open during the request, and
-    an answer for an address that changed meanwhile is dropped."""
+    an answer for an address that changed meanwhile is dropped. With lookups turned off nothing is
+    asked, and the address ends as not looked up."""
     with db.sessions() as session:
         found = session.execute(
             select(Property.account_id, Property.country, Property.street, Property.city)
@@ -142,8 +148,9 @@ def check_next(
     if found is None:
         return False
     account_id, country, street, city = found
-    values: dict[str, object] = {"address_check": AddressCheck.FAILED}
+    values: dict[str, object] = {"address_check": None}
     if settings.address_lookup and street and city:
+        values = {"address_check": AddressCheck.FAILED}
         try:
             place = parse(country, (get or _fetch)(url_of(country, street, city)))
         except Exception as e:  # type only: a message or an address could say where it is

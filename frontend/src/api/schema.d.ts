@@ -2090,7 +2090,8 @@ export interface paths {
     /**
      * Check Address
      * @description Have the address looked up, if it wasn't or the lookup failed; an address already looked up
-     *     isn't asked for again. Error: address_incomplete (422: it needs a street and a city).
+     *     isn't asked for again. Errors: address_incomplete (422: it needs a street and a city),
+     *     address_lookup_off (409: TIK_ADDRESS_LOOKUP=0).
      */
     post: operations["checkPropertyAddress"];
     delete?: never;

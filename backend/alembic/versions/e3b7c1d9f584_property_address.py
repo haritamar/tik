@@ -1,8 +1,9 @@
 """where a property is: its address as a lookup found it (#34)
 
 Four nullable columns on `properties`. The previous release never names them, so it reads and
-writes the table as before; after a rollback an address that waits to be looked up waits until the
-next release is back.
+writes the table as before. After a rollback an address that waits to be looked up waits until the
+next release is back, and one changed meanwhile keeps the old address's point until it is changed
+again.
 
 Written for both dialects: plain ADD COLUMN, with the CHECK in it, the only way SQLite adds one
 without rebuilding the table. Dropping the column drops it too.

@@ -6,8 +6,8 @@ import { useEffect, useRef } from "react";
 import { token } from "../../theme/theme";
 
 const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const CREDIT =
-  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors';
+const OSM =
+  '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
 const ZOOM = 16;
 
 /**
@@ -20,12 +20,15 @@ export default function PropertyMap({
   label,
   zoomIn,
   zoomOut,
+  credit,
 }: {
   latitude: number;
   longitude: number;
   label: string;
   zoomIn: string;
   zoomOut: string;
+  /** The map's credit, in which the name OpenStreetMap becomes the link its licence asks for. */
+  credit: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -42,7 +45,7 @@ export default function PropertyMap({
     control.zoom({ zoomInTitle: zoomIn, zoomOutTitle: zoomOut }).addTo(map);
     tileLayer(TILES, {
       maxZoom: 19,
-      attribution: CREDIT,
+      attribution: credit.replace("OpenStreetMap", OSM),
       // tik's own policy sends no referrer to other sites, and OpenStreetMap asks for one: these
       // images alone carry the site's address, without the page's.
       referrerPolicy: "strict-origin-when-cross-origin",
@@ -58,7 +61,7 @@ export default function PropertyMap({
     return () => {
       map.remove();
     };
-  }, [latitude, longitude, zoomIn, zoomOut]);
+  }, [latitude, longitude, zoomIn, zoomOut, credit]);
   return (
     <div
       ref={box}

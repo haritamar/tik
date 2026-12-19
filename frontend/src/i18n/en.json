@@ -2508,7 +2508,8 @@
       "map": "Map of {{name}}",
       "zoomIn": "Zoom in",
       "zoomOut": "Zoom out",
-      "found": "On the map: {{address}}",
+      "found": "On the map: <address/>",
+      "credit": "© OpenStreetMap contributors",
       "incomplete": "To see it on a map, the address needs a street and a city.",
       "addAddress": "Add the address",
       "unchecked": "This address isn't checked, so there is no map.",
@@ -2586,6 +2587,7 @@
       "failed": "It wasn't saved. Try again.",
       "errors": {
         "address_changed": "The address changed meanwhile. Look at it again.",
+        "address_lookup_off": "Looking addresses up is turned off here.",
         "address_incomplete": "The address needs a street and a city.",
         "unknown_city": "tik doesn't know this city. Check its spelling, or use the national index.",
         "unknown_index": "There is no such house-price index. Choose another.",
