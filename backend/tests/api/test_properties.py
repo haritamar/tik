@@ -78,7 +78,9 @@ def test_a_property_is_added_valued_and_deleted(client: TestClient) -> None:
     last = client.delete(f"{url}/values/{home['values'][0]['id']}")
     error(last, 409, "last_value")
 
-    assert client.get("/api/properties").json() == [home]
+    [listed] = client.get("/api/properties").json()
+    # The worker settles the address's check whenever it gets to it.
+    assert listed | {"location": None} == home | {"location": None}
     assert client.delete(url).status_code == 204
     assert client.get("/api/properties").json() == client.get("/api/accounts").json() == []
     error(client.delete(url), 404, "property_not_found")
