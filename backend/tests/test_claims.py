@@ -560,17 +560,47 @@ def test_listings_that_all_get_the_isin_are_one_twice(
     assert conflict.code == "security_twice" and desk.facts() == facts
 
 
-def test_a_replaced_currency_beside_the_accepted_one_is_one_twice(desk: Desk) -> None:
-    """A report in the currency an admin replaced still means the same security."""
+def test_a_replaced_currency_beside_the_accepted_one_is_refused_and_says_why(desk: Desk) -> None:
+    """#204: the portfolio's earlier report in the replaced currency is on the security, so a
+    listing of its own for the next one would split the holding."""
     desk.load(desk.first, BOTH)
     desk.load(desk.second, replace(BOTH, currency="USD"))
     desk.answer()
     facts, asked = desk.facts(), desk.open()
     service, imp_id = desk.stage(desk.first, SWDA, BY_ISIN, day=LAST)
     [conflict] = service.preview(imp_id).conflicts
-    assert conflict.code == "security_twice"
+    assert conflict.code == "currencies_joined"
     assert conflict.params["security_id"] == desk.number().id
+    assert (conflict.params["stored"], conflict.params["reported"]) == ("USD", "ILS")
+    with pytest.raises(ImportError_, match="decided that the two are one security"):
+        service.commit(imp_id)
+    desk.session.rollback()
     assert (desk.facts(), desk.open()) == (facts, asked)
+
+
+@pytest.mark.parametrize("rows", [(SWDA, BY_ISIN), (BY_ISIN, SWDA)])
+def test_a_first_file_with_the_accepted_and_the_replaced_currency_has_two_listings(
+    desk: Desk, rows: tuple[SecurityRef, ...]
+) -> None:
+    """#204, for a portfolio without earlier reports in the replaced currency."""
+    desk.load(desk.first, BOTH)
+    desk.load(desk.second, replace(BOTH, currency="USD"))
+    desk.answer()
+    other = Portfolio(name="Third")
+    desk.session.add(other)
+    desk.session.commit()
+    facts = desk.facts()
+    for day in (LAST, date(2025, 9, 30)):
+        assert desk.load(other, *rows, day=day).conflicts == []
+    both = securities_of(desk, other)
+    [listing] = both - {desk.number().id}
+    security = desk.session.get_one(Security, listing)
+    assert (security.currency, security.isin) == ("ILS", None)
+    assert len(both) == 2 and desk.facts()[: len(facts)] == facts
+    # Each alone goes on where it was.
+    desk.load(other, BY_ISIN, day=date(2025, 10, 31))
+    assert [s for _, s in where(desk)].count(listing) == 3
+    rebuild_changes_nothing(desk)
 
 
 def with_trades(
@@ -2404,11 +2434,19 @@ def test_a_file_with_both_listings_keeps_them_apart_beside_a_dividend(
     shared = shekels_beside_a_dividend(desk)
     both = desk.load(desk.second, *rows, day=JULY, trades=trades, account="88")
     assert both.conflicts == []
+    # The dividend goes along with its currency's listing, and the preview says so.
+    [moves] = [w for w in both.warnings if w.code == "dividends_move"]
+    assert (moves.params["security_id"], moves.params["currency"]) == (shared, "USD")
+    assert moves.params["rows"] == 1 and both.replaces_rows
     [own] = securities_of(desk, desk.second) - {shared}
-    rebuild_changes_nothing(desk)  # the dividend stays on the one with the ISIN
+    [dividend] = desk.session.scalars(
+        select(Transaction.security_id).where(Transaction.import_id == 2)
+    )
+    assert dividend == own
+    rebuild_changes_nothing(desk)
     desk.load(desk.second, *rows, day=LAST, account="88")
     desk.load(desk.second, ABROAD, day=date(2025, 9, 30), account="88")
-    assert [s for _, s in where(desk)].count(own) == 3
+    assert [s for _, s in where(desk)].count(own) == 4
     rebuild_changes_nothing(desk)
 
 
@@ -2686,7 +2724,7 @@ def test_a_rebuild_leaves_an_account_split_before_as_it_is(
 ) -> None:
     security = dollars_beside_shekels(desk, BY_ISIN, kept=True)
     with monkeypatch.context() as before:
-        before.setattr(ImportService, "_is_on", lambda *_: False)
+        before.setattr(ImportService, "_followed", lambda *_: None)
         desk.load(desk.second, ABROAD)
     assert desk.held(desk.second).isdisjoint({security.id})
     rebuild_changes_nothing(desk)
@@ -2993,11 +3031,29 @@ def test_an_admins_trades_that_merge_the_listing_go_on_with_it(desk: Desk) -> No
     rebuild_changes_nothing(desk)
 
 
-def test_an_admins_holdings_that_merge_the_listing_keep_both(desk: Desk) -> None:
-    other, _, dollars = listing_beside_dollars(desk)
+@pytest.mark.parametrize("admin", [True, False])
+def test_holdings_with_both_names_of_the_listing_are_refused(desk: Desk, admin: bool) -> None:
+    """The portfolio's reports have both names on it, whoever imports."""
+    other, own, dollars = listing_beside_dollars(desk)
     take_back(desk, dollars)
-    assert desk.load(other, SHEKELS, ALONE_FND, day=LAST, admin=True).conflicts == []
-    assert len(securities_of(desk, other)) == 2
+    service, imp_id = desk.stage(other, SHEKELS, ALONE_FND, day=LAST, admin=admin)
+    assert [c.code for c in service.preview(imp_id).conflicts] == ["security_twice"]
+    assert securities_of(desk, other) == {own}
+
+
+def test_a_symbol_alone_has_one_security_in_a_file_that_also_holds_it_by_isin(desk: Desk) -> None:
+    """#218: its trade stayed on the merged one, and the next rebuild moved it to the holding."""
+    other, own = merged_with_a_report_by_symbol(desk)
+    imp = mixed(desk, other, ALONE_FND, SHEKELS, ALONE_FND)
+    traded = desk.session.scalars(
+        select(Transaction.security_id).where(Transaction.import_id == imp)
+    ).one()
+    held = set(
+        desk.session.scalars(
+            select(HoldingsSnapshot.security_id).where(HoldingsSnapshot.import_id == imp)
+        )
+    )
+    assert traded != own and held == {own, traded}
     rebuild_changes_nothing(desk)
 
 
@@ -3007,8 +3063,9 @@ def test_a_holdings_report_with_the_merged_one_and_its_symbol_alone_keeps_both(d
     assert desk.load(other, SHEKELS, ALONE_FND, day=LAST).conflicts == []
     assert len(securities_of(desk, other)) == 2
     rebuild_changes_nothing(desk)
+    # The next one by the symbol alone goes where the last one was.
     desk.load(other, ALONE_FND, day=LAST, account="88")
-    assert [s for _, s in where(desk)].count(own) == len(where(desk)) - 1
+    assert [s for _, s in where(desk)].count(own) == len(where(desk)) - 2
     rebuild_changes_nothing(desk)
 
 
@@ -3342,10 +3399,10 @@ def test_a_listing_of_something_else_takes_no_renamed_symbol(desk: Desk) -> None
     assert len(securities_of(desk, other)) == 3
 
 
-def test_a_renamed_symbol_isnt_followed_when_a_file_is_gone(
+def test_a_renamed_symbol_is_followed_when_a_file_is_gone(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Nothing says whose rows the listing has."""
+    """What the report was matched to says whose rows the listing has."""
     other, own, dollars = listing_beside_dollars(desk)
     take_back(desk, dollars)
     service, imp_id = desk.stage(other, RENAMED, day=JULY)
@@ -3358,7 +3415,7 @@ def test_a_renamed_symbol_isnt_followed_when_a_file_is_gone(
 
     monkeypatch.setattr(service, "_parse", parse)
     service.commit(imp_id)
-    assert securities_of(desk, other) == {own} | desk.held(desk.first)
+    assert securities_of(desk, other) == {own}
 
 
 def test_an_import_that_merges_a_renamed_listing_goes_on_with_it(desk: Desk) -> None:
@@ -3388,7 +3445,7 @@ def test_an_import_that_merges_the_listings_goes_on_with_the_one_left(
     listing it names and that one into the next: the rows after them go there too."""
     other, _, dollars = listing_beside_dollars(desk)
     renamed = replace(SHEKELS, symbol="FNDX")
-    desk.load(other, renamed, day=JULY)
+    desk.load(other, SHEKELS, renamed, day=JULY, trades=True, account="88")
     assert len(securities_of(desk, other)) == 2
     if not admin:
         leave(desk, desk.first, desk.second)
@@ -3407,19 +3464,18 @@ def test_an_import_that_merges_the_listings_goes_on_with_the_one_left(
 
 
 @pytest.mark.parametrize("admin", [True, False])
-def test_a_holdings_report_after_the_listings_merge_is_one_twice(desk: Desk, admin: bool) -> None:
-    """The preview tries the merges and takes them back; what it remembers of them goes too."""
+def test_a_holdings_report_with_both_listings_merges_neither(desk: Desk, admin: bool) -> None:
+    """Either fits the one with the ISIN, but a day holds one row of each."""
     other, _, dollars = listing_beside_dollars(desk)
     renamed = replace(SHEKELS, symbol="FNDX")
-    desk.load(other, renamed, day=JULY)
+    desk.load(other, SHEKELS, renamed, day=JULY)
     if not admin:
         leave(desk, desk.first, desk.second)
     take_back(desk, dollars)
-    before = desk.facts(), where(desk)
-    service, imp_id = desk.stage(other, SHEKELS, renamed, day=LAST, admin=admin)
-    for _ in range(2):
-        assert [c.code for c in service.preview(imp_id).conflicts] == ["security_twice"]
-    assert (desk.facts(), where(desk)) == before
+    both = securities_of(desk, other)
+    assert desk.load(other, SHEKELS, renamed, day=LAST, admin=admin).conflicts == []
+    assert securities_of(desk, other) == both and len(both) == 2
+    rebuild_changes_nothing(desk)
 
 
 @pytest.mark.parametrize("rows", [(SHEKELS,), (SHEKELS, ABROAD), (ABROAD, SHEKELS)])
@@ -3456,7 +3512,7 @@ def test_a_rebuild_leaves_rows_split_by_an_answer_taken_back_as_they_are(
     other, _, dollars = listing_beside_dollars(desk)
     take_back(desk, dollars)
     with monkeypatch.context() as before:
-        before.setattr(ImportService, "_is_on_own", lambda *_, **__: False)
+        before.setattr(ImportService, "_followed", lambda *_: None)
         desk.load(other, SHEKELS, day=JULY)
     assert len(securities_of(desk, other)) == 2
     rebuild_changes_nothing(desk)

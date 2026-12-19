@@ -37,6 +37,10 @@ RAW_KEPT_BY = (
 )
 
 
+# The codes of what a preview says because of the portfolio's reports in any account.
+OTHER_ACCOUNTS_NOTES = ("currency_conflict", "currencies_joined", "dividends_move")
+
+
 def mark_previews_due(
     session: Session,
     portfolio_id: int,
@@ -44,16 +48,16 @@ def mark_previews_due(
     accounts: Iterable[int] = (),
     accountless: bool = False,
     institution: Institution | None = None,
-    currency_conflicts: bool = False,
+    other_accounts: bool = False,
     except_id: int | None = None,
 ) -> int:
     """Say that the stored preview of the portfolio's staged files changed inputs: the ones of
     these accounts, the ones with no account (their account question reads every account), the
-    ones of this institution, the ones blocked by a currency another report states (any account's
-    report may be the one). `except_id`: the file the change was made through, whose own
-    preview the caller recomputes. Only staged rows (a queued one has no preview yet) of this
-    portfolio: other portfolios' commits are not tracked, and the commit previews again. The
-    count of rows marked."""
+    ones of this institution, with `other_accounts` the ones whose preview says what a report of
+    any account may have changed (a currency another one states, dividends that move).
+    `except_id`: the file the change was made through, whose own preview the caller recomputes.
+    Only staged rows (a queued one has no preview yet) of this portfolio: other portfolios'
+    commits are not tracked, and the commit previews again. The count of rows marked."""
     wanted: list[ColumnElement[bool]] = []
     ids = list(accounts)
     if ids:
@@ -62,8 +66,9 @@ def mark_previews_due(
         wanted.append(Import.account_id.is_(None))
     if institution is not None:
         wanted.append(Import.institution == institution)
-    if currency_conflicts:
-        wanted.append(cast(Import.preview_json, Text).contains("currency_conflict"))
+    if other_accounts:
+        stored = cast(Import.preview_json, Text)
+        wanted += [stored.contains(code) for code in OTHER_ACCOUNTS_NOTES]
     if not wanted:
         return 0
     query = update(Import).where(

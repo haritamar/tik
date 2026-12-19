@@ -8,10 +8,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from tik.config import Settings
-from tik.db.enums import CurrencySource, PriceUnit
-from tik.db.models import Account, HoldingsSnapshot, Import, Security, Transaction
+from tik.db.enums import PriceUnit
+from tik.db.models import Account, HoldingsSnapshot, Import, ImportSecurity, Security, Transaction
 from tik.importers.manual import MANUAL_PREFIX
-from tik.ingest.merge_securities import held_together
+from tik.ingest.merge_securities import held_together, one_by_symbol
 from tik.marketdata.price_files import PriceFileIssue, price_file_issues
 from tik.notes import Note
 from tik.reconcile.followups import account_label
@@ -86,27 +86,19 @@ def file_notes(session: Session, settings: Settings, portfolio_id: int) -> list[
     return notes
 
 
-def _would_merge(older: Security, newer: Security) -> bool:
-    """Whether the newer symbol-only security's rows would find the older one by symbol when
-    imported again (`ImportService._by_symbol`): a coin only a coin, and a compatible currency
-    (a currency that isn't report-stated, on either side, doesn't rule it out)."""
-    if (older.price_unit is PriceUnit.CRYPTO) != (newer.price_unit is PriceUnit.CRYPTO):
-        return False
-    if older.price_unit is PriceUnit.CRYPTO:
-        return True
-    if len({older.currency, newer.currency} - {None}) <= 1:
-        return True
-    return (
-        newer.currency_source is not CurrencySource.REPORT
-        and older.currency_source is not CurrencySource.REPORT
-    )
-
-
 def same_symbol_pairs(session: Session, portfolio_id: int) -> list[tuple[Security, Security]]:
     """(older, newer) pairs of securities the portfolio holds rows of, with neither a TASE number
     nor an ISIN and the same symbol, that a rebuild would merge into the older one. Not two that
-    an account holds on one day: a day has one row of a security."""
+    an account holds on one day: a day has one row of a security. Nor two in different currencies
+    when reports name the newer by an ISIN: another currency of an ISIN is another listing."""
     held = securities_with_rows(session, portfolio_id)
+    by_isin = set(
+        session.scalars(
+            select(ImportSecurity.security_id)
+            .join(Import, Import.id == ImportSecurity.import_id)
+            .where(Import.portfolio_id == portfolio_id, ImportSecurity.isin.is_not(None))
+        )
+    )
     by_symbol: dict[str, list[Security]] = {}
     for s in session.scalars(
         select(Security)
@@ -126,7 +118,9 @@ def same_symbol_pairs(session: Session, portfolio_id: int) -> list[tuple[Securit
                 (
                     o
                     for o in same[:i]
-                    if _would_merge(o, newer) and not held_together(session, o.id, newer.id)
+                    if one_by_symbol(o, newer)
+                    and (newer.id not in by_isin or len({o.currency, newer.currency} - {None}) <= 1)
+                    and not held_together(session, o.id, newer.id)
                 ),
                 None,
             )
