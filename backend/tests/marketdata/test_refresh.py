@@ -9,7 +9,7 @@ from email.message import Message
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from tik.cli import main
@@ -38,6 +38,7 @@ from tik.db.models import (
     Transaction,
 )
 from tik.db.session import open_database
+from tik.marketdata import cpi
 from tik.marketdata.refresh import Quotes, refresh
 from tik.marketdata.yahoo_http import HttpStatusError
 
@@ -78,7 +79,7 @@ class Sources:
     def get(self, url: str) -> str:
         self.urls.append(url)
         if "cbs.gov.il" in url:  # the whole recorded series, or nothing published yet
-            return RECORDED if "startPeriod=01-2000" in url else EMPTY
+            return RECORDED if "startPeriod=01-1985" in url else EMPTY
         if isinstance(self.boi_text, Exception):
             raise self.boi_text
         return self.boi_text
@@ -99,12 +100,12 @@ def fetches(session: Session) -> list[tuple[str, str, FetchStatus, int]]:
 def test_cpi_first_fetch_then_incremental(session: Session) -> None:
     src = Sources()
     report = refresh(session, date(2026, 10, 1), src.get, src.history)
-    assert session.query(Cpi).count() == 321
-    assert report.lines == ["CPI: 321 new month(s), up to 2026-09"] and not report.failed
+    assert session.query(Cpi).count() == 501
+    assert report.lines == ["CPI: 501 new month(s), up to 2026-09"] and not report.failed
     [(sid, level, note)] = report.results
     assert (sid, level, note.code) == (None, "info", "cpi_new")
-    assert note.params == {"count": 321, "up_to": "2026-09"}
-    assert "startPeriod=01-2000&endPeriod=10-2026" in src.urls[0]
+    assert note.params == {"count": 501, "up_to": "2026-09"}
+    assert "startPeriod=01-1985&endPeriod=10-2026" in src.urls[0]
     cpi = session.get(Cpi, "2023-01")
     assert cpi is not None and (cpi.value, cpi.base_period) == (D("102.3"), "2022")
     # Next time only months after the last stored one are asked for; none are new.
@@ -112,11 +113,37 @@ def test_cpi_first_fetch_then_incremental(session: Session) -> None:
     assert "startPeriod=10-2026&endPeriod=10-2026" in src.urls[1]
     assert again.lines == ["CPI: 0 new month(s)"]
     assert again.results[0][2].params == {"count": 0}  # no month: nothing "up to"
-    assert fetches(session) == [("cbs", "120010", FetchStatus.OK, 321),
+    assert fetches(session) == [("cbs", "120010", FetchStatus.OK, 501),
                                 ("cbs", "120010", FetchStatus.EMPTY, 0)]  # fmt: skip
     # Nothing to ask for within the latest stored month's own month.
     session.add(Cpi(period="2026-10", value=D(1), base_period="2024"))
     assert refresh(session, date(2026, 10, 25), src.get, src.history).lines == []
+
+
+@pytest.mark.postgres
+def test_cpi_fills_in_the_months_before_the_first_stored_one(session: Session) -> None:
+    """A database that already holds the index from 2000-01, the series' earlier start."""
+    for p in cpi.parse_page(RECORDED)[0]:
+        if "2000-01" <= p.period < "2026-09":
+            # One month differs from what CBS sends now: what is stored stays.
+            value = D("99.9") if p.period == "2000-01" else p.value
+            session.add(Cpi(period=p.period, value=value, base_period=p.base))
+    session.flush()
+    src = Sources()
+    report = refresh(session, date(2026, 10, 1), src.get, src.history)
+    assert "startPeriod=01-1985&endPeriod=10-2026" in src.urls[0]
+    assert report.lines == ["CPI: 181 new month(s), up to 2026-09"] and not report.failed
+    assert session.query(Cpi).count() == 501
+    early, kept = session.get(Cpi, "1985-01"), session.get(Cpi, "2000-01")
+    assert early is not None and (early.value, early.base_period) == (D("113.2"), "1980")
+    assert kept is not None and kept.value == D("99.9")
+    # From here on only newer months are asked for.
+    refresh(session, date(2026, 10, 20), src.get, src.history)
+    assert "startPeriod=10-2026&endPeriod=10-2026" in src.urls[1]
+    # Only earlier months are new: no month the index is now "up to".
+    session.execute(delete(Cpi).where(Cpi.period < "2000-01"))
+    again = refresh(session, date(2026, 10, 1), src.get, src.history)
+    assert again.lines == ["CPI: 180 new month(s)"]
 
 
 def test_cpi_failure_stores_nothing(session: Session) -> None:

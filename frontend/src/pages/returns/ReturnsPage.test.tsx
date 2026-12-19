@@ -759,12 +759,15 @@ describe("Returns", () => {
       portfolioRoutes({
         "/api/analytics/returns": {
           ...RETURNS,
-          problems: [{ code: "no_cpi", params: {}, text: "x" }],
+          problems: [{ code: "cpi_starts_later", params: { since: "1985-02-16" }, text: "x" }],
         },
       }),
     );
     renderWithProviders(<ReturnsPage />);
     expect(await screen.findByText(/נתון אחד לא חושב/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/תשואה ריאלית רק לתקופות שמתחילות ב־16\/02\/1985 או אחר כך/),
+    ).toBeInTheDocument();
   });
 
   const CUT = {

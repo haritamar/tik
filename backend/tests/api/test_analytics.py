@@ -45,7 +45,7 @@ from tik.db.models import (
 from tik.ingest.staging import ImportService
 from tik.reconcile.transfers import confirm_pair
 
-from ..analytics.helpers import PRICES, Book
+from ..analytics.helpers import PRICES, Book, flat_cpi
 from ..test_followups import two_accounts
 from .test_routes import database, error
 
@@ -80,6 +80,9 @@ def build(client: TestClient, eod_as_of: str) -> tuple[Account, Account]:
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
+        with database(c).sessions() as session:
+            flat_cpi(session)
+            session.commit()
         yield c
 
 

@@ -292,8 +292,12 @@ def _describe(e: Exception) -> str:
 
 
 def refresh_cpi(session: Session, get: Get, today: date, report: RefreshReport) -> None:
-    last = session.scalar(select(func.max(Cpi.period)))
-    start = cpi.FIRST_PERIOD if last is None else cpi.shift(last, 1)
+    stored = set(session.scalars(select(Cpi.period)))
+    last = max(stored, default="")
+    # A database whose index starts later than it can (it once started in 2000) gets the whole
+    # series again, and keeps the months it has.
+    whole = min(stored, default=None) != cpi.FIRST_PERIOD
+    start = cpi.FIRST_PERIOD if whole else cpi.shift(last, 1)
     end = cpi.period_of(today.year, today.month)
     if start > end:
         return
@@ -312,12 +316,12 @@ def refresh_cpi(session: Session, get: Get, today: date, report: RefreshReport) 
         report.say(note, FAILURE)
         report.failed = True
         return
-    new = [p for p in series.points.values() if start <= p.period <= end]
+    new = [p for p in series.points.values() if start <= p.period <= end and p.period not in stored]
     for p in new:
         session.add(Cpi(period=p.period, value=p.value, base_period=p.base))
     status = FetchStatus.OK if new else FetchStatus.EMPTY
     _log(session, "cbs", str(cpi.CPI_CODE), span, len(new), status)
-    up_to = max(p.period for p in new) if new else None
+    up_to = max((p.period for p in new if p.period > last), default=None)
     report.say(Note("cpi_new", f"CPI: {len(new)} new month(s)" + (f", up to {up_to}" if up_to
                                                                    else ""),
                     count=len(new), up_to=up_to))  # fmt: skip

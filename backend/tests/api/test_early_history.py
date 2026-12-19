@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from tik.api.main import create_app
 from tik.db.models import Account, Portfolio
 
+from ..analytics.helpers import flat_cpi
 from ..analytics.test_early import END, otsar, statement
 from ..analytics.test_known import World, d
 from .test_routes import database, error
@@ -31,6 +32,7 @@ def client() -> Iterator[TestClient]:
 def ids(client: TestClient) -> dict[str, int]:
     """Ten units became a hundred in February, at about the same value."""
     with database(client).sessions() as session:
+        flat_cpi(session)
         w = World(session)
         a = w.security("1111111", {d(31, 3): "12", END: "13"})
         account: Account = otsar(w, {a: "100"})

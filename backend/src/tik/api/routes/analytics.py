@@ -459,8 +459,8 @@ def _compute_summary(
     stale = [x.outdated for x in report.lines if x.outdated]
     # market.approximate is read last: this_year's changes above add to it
     return SummaryOut(end=report.end, currency=report.currency, view=report.view, lines=lines,
-                      total=total, group_totals=groups, problems=report.problems,
-                      left_out=report.left_out,
+                      total=total, group_totals=groups,
+                      problems=[*report.problems, *report.no_real], left_out=report.left_out,
                       outdated=[OutdatedOut.of(o) for o in stale],
                       estimated_history=_early(report.settled, date.min, end),
                       properties=_properties(report.settled, end),
@@ -589,6 +589,13 @@ def _compute_returns(
     left_out: list[int] = list(dropped) if len(loaded) + len(dropped) > 1 else []
     year_end: list[Note] = []
     rough: list[Note] = []
+
+    def shown(r: PeriodReturn, *args: Any) -> PeriodOut:
+        """`_period`, with why it has no real return in `problems` (each reason once)."""
+        if r.no_real is not None and r.no_real not in problems:
+            problems.append(r.no_real)
+        return _period(r, *args)
+
     if by == "year":
         expects_total = len(loaded) + len(dropped) > 1  # else no Total exists to leave it out of
         worked: list[AccountData] = []
@@ -630,12 +637,12 @@ def _compute_returns(
                     account=name, valued_to=held, start=begin,
                 ))  # fmt: skip
             valued_to = held if held < end else None
-            rows += [_period(r, f"{name} {r.start.year}", scope_id, None,
+            rows += [shown(r, f"{name} {r.start.year}", scope_id, None,
                              valued_to if r.end == valued_to else None, None,
                              d.health.estimate) for r in found]  # fmt: skip
             if whole is not None and scope_id not in stale:
                 all_time.append(
-                    _period(whole, name, scope_id, None, valued_to, None, d.health.estimate)
+                    shown(whole, name, scope_id, None, valued_to, None, d.health.estimate)
                 )
         if expects_total and worked:
             # The total over the accounts that compute (together): the others are named in
@@ -648,9 +655,9 @@ def _compute_returns(
             found_total, kept = _without_failures(worked, problems, total, market)
             if found_total is not None:
                 years, whole = found_total
-                rows += [_period(r, f"Total {r.start.year}") for r in years]
+                rows += [shown(r, f"Total {r.start.year}") for r in years]
                 if whole is not None:
-                    all_time.append(_period(whole, "Total"))
+                    all_time.append(shown(whole, "Total"))
                 kept_ids = {d.account.id for d in kept}
                 left_out += [d.account.id for d in worked if d.account.id not in kept_ids]
                 year_end = _year_end_transfers(kept, end, currency, {r.start.year for r in years})
@@ -667,7 +674,7 @@ def _compute_returns(
             TagReturnOut(
                 kind=t.kind, tag_id=t.tag_id, name=t.name, value=t.value,
                 security_ids=list(t.security_ids),
-                period=_period(t.period, t.name) if t.period is not None else None,
+                period=shown(t.period, t.name) if t.period is not None else None,
             )
             for t in found_tags
         ]  # fmt: skip
@@ -696,11 +703,11 @@ def _compute_returns(
             if whole is None:  # pragma: no cover - a held security's scope starts by `end`
                 continue
             if yearly:  # each year in rows, the whole history in all_time
-                rows += [_period(r, f"{name} {r.start.year}", account_id, security_id,
+                rows += [shown(r, f"{name} {r.start.year}", account_id, security_id,
                                 None, is_held) for r in years]  # fmt: skip
-                all_time.append(_period(whole, name, account_id, security_id, None, is_held))
+                all_time.append(shown(whole, name, account_id, security_id, None, is_held))
             else:
-                rows.append(_period(whole, name, account_id, security_id, None, is_held))
+                rows.append(shown(whole, name, account_id, security_id, None, is_held))
     stale_accounts, rests_on = _valued_earlier(loaded, market, end, currency, by == "year")
     return ReturnsOut(by=by, end=end, rows=rows, all_time=all_time, problems=problems,
                       year_end_transfers=year_end, left_out=sorted(left_out),

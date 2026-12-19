@@ -32,6 +32,7 @@ from tik.db.models import (
     Property,
     PropertyValue,
 )
+from tik.marketdata.cpi import FIRST_PERIOD
 from tik.marketdata.house_index import (
     METRO_URL,
     NATIONAL,
@@ -335,7 +336,8 @@ def test_a_failure_keeps_what_is_stored_and_names_no_place(session: Session) -> 
 def test_the_refresh_fetches_rates_from_the_first_property_value(session: Session) -> None:
     """A property has no transactions or files that say how far back its currency is needed."""
     account = add_property(session, None, currency="USD")
-    session.add(Cpi(period="2026-10", value=D(1), base_period="2024"))
+    for month in (FIRST_PERIOD, "2026-10"):  # nothing to ask for: it starts and ends there
+        session.add(Cpi(period=month, value=D(1), base_period="2024"))
     session.add(PropertyValue(account_id=account.id, date=date(2026, 9, 10), amount=D(5),
                               kind=PropertyValueKind.PURCHASE))  # fmt: skip
     session.flush()
@@ -356,7 +358,8 @@ def test_days_before_a_currencys_first_rate_are_asked_for_once(
 ) -> None:
     """An old property: neither source has rates that early, which is no news at each refresh."""
     account = add_property(session, None, currency="USD")
-    session.add(Cpi(period="2026-10", value=D(1), base_period="2024"))
+    for month in (FIRST_PERIOD, "2026-10"):  # nothing to ask for: it starts and ends there
+        session.add(Cpi(period=month, value=D(1), base_period="2024"))
     session.add(PropertyValue(account_id=account.id, date=date(1965, 5, 1), amount=D(5),
                               kind=PropertyValueKind.PURCHASE))  # fmt: skip
     session.add(FxRate(currency="USD", date=TODAY, source=FxSource.BOI, rate_to_ils=D("3.6")))

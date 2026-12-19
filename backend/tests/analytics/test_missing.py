@@ -20,10 +20,16 @@ from tik.db.enums import CashModel, Institution, ReportKind, SecurityKind, Trans
 from tik.db.models import Account, HoldingsSnapshot, Security, StatementChange
 from tik.reconcile.price_gaps import price_gaps
 
+from .helpers import flat_cpi
 from .test_known import World, d
 
 T = TransactionType
 END = d(30, 6)
+
+
+@pytest.fixture(autouse=True)
+def _cpi(session: Session) -> None:
+    flat_cpi(session)
 
 
 def moved_through(w: World, *securities: Security, name: str = "Bank") -> Account:

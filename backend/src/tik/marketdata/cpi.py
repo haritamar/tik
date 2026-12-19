@@ -14,7 +14,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from enum import StrEnum
 from typing import Any
@@ -26,7 +26,7 @@ SERIES_URL = (
     "https://api.cbs.gov.il/index/data/price?id={code}&format=json&download=false"
     "&startPeriod={start}&endPeriod={end}&PageSize=1000&Page={page}"
 )
-FIRST_PERIOD = "2000-01"  # the series starts here, in the 1998 base
+FIRST_PERIOD = "1985-01"  # a property in Israel can start in 1986 (`tik.properties.EARLIEST`)
 PUBLISHED_AFTER_DAY = 15  # a month's index is known from the 16th of the next month
 
 
@@ -108,6 +108,10 @@ def period_for(day: date, convention: Convention = Convention.KNOWN) -> str:
     return period_of(day.year, day.month)
 
 
+def _day(period: str, day: int) -> date:
+    return date.fromisoformat(f"{period}-{day:02d}")
+
+
 ONE_DECIMAL = Decimal("0.1")
 
 
@@ -154,3 +158,15 @@ class CpiSeries:
 
     def latest(self) -> str | None:
         return max(self.points, default=None)
+
+    def covered(self, convention: Convention = Convention.KNOWN) -> tuple[date, date] | None:
+        """The first and last days whose index is stored; None when nothing is."""
+        if not self.points:
+            return None
+        first, last = min(self.points), max(self.points)
+        if convention is Convention.KNOWN:  # from the 16th of the next month, for a month
+            day = PUBLISHED_AFTER_DAY + 1
+            begins, after = _day(shift(first, 1), day), _day(shift(last, 2), day)
+        else:
+            begins, after = _day(first, 1), _day(shift(last, 1), 1)
+        return begins, after - timedelta(days=1)

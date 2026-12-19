@@ -373,4 +373,21 @@ class Market:
         try:
             return self.cpi.ratio(start, end, self.convention)
         except CpiError as e:
-            raise MarketError(str(e), "no_cpi") from e
+            covered = self.cpi.covered(self.convention)
+            if covered is not None and start < covered[0]:
+                raise MarketError(
+                    f"real returns are only for periods that start on {covered[0]:%d/%m/%Y} or "
+                    "later: the stored consumer price index starts there",
+                    "cpi_starts_later",
+                    since=covered[0],
+                ) from e
+            if covered is not None and end > covered[1]:
+                raise MarketError(
+                    f"real returns are only for periods that end by {covered[1]:%d/%m/%Y}: the "
+                    "stored consumer price index ends there",
+                    "cpi_ends_earlier",
+                    until=covered[1],
+                ) from e
+            raise MarketError(
+                "the consumer price index for the period is not stored", "no_cpi"
+            ) from e

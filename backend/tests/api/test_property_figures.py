@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import date, timedelta
 from decimal import Decimal as D
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,7 +15,8 @@ from sqlalchemy.exc import IntegrityError
 
 from tik.api.main import create_app
 from tik.db.enums import FxSource
-from tik.db.models import FxRate
+from tik.db.models import Cpi, FxRate
+from tik.marketdata.cpi import parse_page
 
 from ..test_property_rows import save, value
 from .test_properties import add, get
@@ -281,3 +283,52 @@ def test_a_viewed_portfolio_shows_only_its_own(client: TestClient) -> None:
     other = client.post("/api/portfolios", json={"name": "Other"}).json()["id"]
     seen = client.get("/api/analytics/properties", headers={"X-Tik-Portfolio": str(other)})
     assert seen.json()["properties"] == [] and seen.json()["value"] == "0"
+
+
+def test_a_home_bought_in_1990_has_a_real_return(client: TestClient) -> None:
+    """The official calculator takes 100 from 20/03/1990 to 425.62 on 20/10/2026 (test_cpi.py), so
+    100,000 that became 851,240 doubled after inflation."""
+    end = "2026-10-20"
+    old = add(client, name="Old", first_value=first("1990-03-20", "100000"))["account_id"]
+    value(client, old, end, "851240")
+    new = add(client, name="New", first_value=first("2020-01-01", "500000"))["account_id"]
+    recorded = Path(__file__).parents[1] / "marketdata" / "cbs_cpi_120010.json"
+
+    def store(since: str, until: str) -> None:
+        with database(client).sessions() as session:
+            for p in parse_page(recorded.read_text())[0]:
+                if since <= p.period < until:
+                    session.add(Cpi(period=p.period, value=p.value, base_period=p.base))
+            session.commit()
+
+    def codes(page: str, **params: str) -> list[tuple[str, dict[str, Any]]]:
+        return [(n["code"], n["params"]) for n in get(client, page, **params)["problems"]]
+
+    assert codes("summary", end=end) == codes("returns", end=end) == [("no_cpi", {})]
+    # An index from 2000 on: the newer home has a real return, the older one and the total don't.
+    store("2000-01", "9999")
+    late = [("cpi_starts_later", {"since": "2000-02-16"})]
+    summary = get(client, "summary", end=end)
+    assert {x["account_id"]: x["real"] is None for x in summary["lines"]} == {old: True, new: False}
+    assert summary["total"]["real"] is None and codes("summary", end=end) == late
+    assert codes("returns", end=end) == late
+    assert codes("returns", end=end, by="tag") == []  # the homes' own rows there have no period
+    # The index ends before the period does.
+    past = get(client, "returns", end="2026-11-16")
+    assert ("cpi_ends_earlier", {"until": "2026-11-15"}) in [
+        (n["code"], n["params"]) for n in past["problems"]
+    ]
+
+    store("1985-01", "2000-01")
+    summary = get(client, "summary", end=end)
+    [line] = [x for x in summary["lines"] if x["account_id"] == old]
+    assert line["real"]["cumulative"] == pytest.approx(1, abs=1e-4)
+    assert summary["total"]["real"]["rate"] is not None and summary["problems"] == []
+    returns = get(client, "returns", end=end)
+    assert returns["problems"] == []
+    for row in returns["all_time"]:
+        assert row["real_mwr"] is not None and row["real_twr"] is not None
+        assert row["inflation"] is not None
+    [whole] = [r for r in returns["all_time"] if r["account_id"] == old]
+    assert whole["inflation"] == pytest.approx(3.2562, abs=1e-4)
+    assert whole["real_twr"]["cumulative"] == pytest.approx(1, abs=1e-4)
