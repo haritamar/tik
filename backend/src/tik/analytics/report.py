@@ -57,7 +57,7 @@ from tik.analytics.market import (
 from tik.analytics.periods import PeriodReturn, by_year, held_securities, period_return
 from tik.analytics.property_value import Estimate, PropertyEstimate, ValueBasis, property_estimates
 from tik.analytics.returns import Return, real_xirr, xirr
-from tik.db.enums import PortfolioGroup, PropertyValueKind
+from tik.db.enums import PortfolioGroup, PropertyItem, PropertyValueKind
 from tik.db.models import Account, Import, Portfolio, Security, Transaction, portfolio_accounts
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION, MANUAL_PREFIX
 from tik.importers.phoenix import RESTATED
@@ -638,8 +638,11 @@ def _costs_line(label: str, y: YearCosts, market: Market, names: dict[int, str])
         fees = "fund fees unknown (held, but none of it could be counted)"
     else:
         fees = f"fund fees (estimated) {y.fund_fees:,.2f}"
+    items = ", ".join(f"{item.value.replace('_', ' ')} {y.property_items[item]:,.2f}"
+                      for item in PropertyItem if item in y.property_items)  # fmt: skip
+    home = f"property costs {y.property_costs:,.2f} ({items}) + " if items else ""
     line = (f"{label}: total {least}{y.total:,.2f} = trading {y.trading:,.2f} + account fees "
-            f"{y.account_fees:,.2f} + crypto {y.crypto:,.2f} + {fees}")  # fmt: skip
+            f"{y.account_fees:,.2f} + crypto {y.crypto:,.2f} + {home}{fees}")  # fmt: skip
     if y.share is not None:
         line += f"; {least}{y.share:.2%} of the average value"
 

@@ -54,6 +54,7 @@ from tik.db.enums import (
     PortfolioGroup,
     PriceSource,
     PriceUnit,
+    PropertyItem,
     PropertyValueKind,
     Region,
     ReportCadence,
@@ -673,6 +674,14 @@ class _TransactionColumns:
     custody_fee: Mapped[Decimal] = mapped_column(Money, default=ZERO)
     tax_il: Mapped[Decimal] = mapped_column(Money, default=ZERO)
     tax_foreign: Mapped[Decimal] = mapped_column(Money, default=ZERO)
+
+    # A property's row: what it is. None for every other account's.
+    property_item: Mapped[PropertyItem | None] = mapped_column(
+        str_enum(PropertyItem, "property_item")
+    )
+    # A property's rent or cost that went straight to or from the owner, not through the cash a
+    # manager holds: it crosses the account's boundary by itself (`flows.is_external`).
+    outside_cash: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     raw_json: Mapped[dict[str, Any]] = mapped_column(JSON)
     notes: Mapped[str | None] = mapped_column(Text)

@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
-from sqlalchemy import ColumnElement, and_, false, func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.orm import QueryableAttribute, Session
 
 from tik.analytics.flows import (
@@ -37,8 +37,8 @@ from tik.api.schemas import (
     TransactionPage,
     TransactionTotals,
 )
-from tik.db.enums import CashModel, TransactionType
-from tik.db.models import Account, Import, Security, Transaction, reported_accounts
+from tik.db.enums import CashModel, PropertyItem, TransactionType
+from tik.db.models import Account, Import, Security, Transaction, portfolio_accounts
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION
 from tik.marketdata.names import shown_as
 from tik.reconcile.unreported import ESTIMATE, TRACK_ESTIMATE
@@ -62,7 +62,7 @@ def direction(t: Transaction, account: Account) -> Literal["in", "out"] | None:
         return None
     if t.type in TRANSFERS:
         return "in" if t.type is TransactionType.SECURITY_TRANSFER_IN else "out"
-    outside = account.cash_model is CashModel.OUTSIDE
+    outside = account.cash_model is CashModel.OUTSIDE or t.outside_cash
     flow = t.amount_ccy if outside else -(t.amount_ccy + t.commission)
     if not flow:
         return None
@@ -179,11 +179,14 @@ def _external(accounts: dict[int, Account]) -> ColumnElement[bool]:
     for a in accounts.values():
         by_model[a.cash_model].append(a.id)
     types = {CashModel.INSIDE: INSIDE_EXTERNAL, CashModel.OUTSIDE: OUTSIDE_EXTERNAL}
-    clauses = [
+    clauses: list[ColumnElement[bool]] = [
         and_(Transaction.account_id.in_(ids), Transaction.type.in_(types[model] | TRANSFERS))
         for model, ids in by_model.items()
         if ids
     ]
+    clauses.append(
+        Transaction.outside_cash.is_(True)
+    )  # a property's, straight to or from the owner
     if outside := by_model[CashModel.OUTSIDE]:  # an exchange's fee, paid from checking
         clauses.append(
             and_(
@@ -192,7 +195,7 @@ def _external(accounts: dict[int, Account]) -> ColumnElement[bool]:
                 Transaction.amount_ccy != ZERO,
             )
         )
-    return or_(*clauses) if clauses else false()
+    return or_(*clauses)
 
 
 COLLAPSE_ROUNDS = 6  # runs of up to 64 spaces
@@ -285,6 +288,10 @@ def list_transactions(
     account_id: Id | None = None,
     security_id: Id | None = None,
     types: Annotated[list[TransactionType] | None, Query(alias="type")] = None,
+    property_items: Annotated[
+        list[PropertyItem] | None,
+        Query(alias="property_item", description="a property's rows of these kinds"),
+    ] = None,
     date_from: Annotated[date | None, Query(alias="from")] = None,
     date_to: Annotated[date | None, Query(alias="to")] = None,
     q: Annotated[
@@ -305,20 +312,22 @@ def list_transactions(
     # Read first, before anything the totals are built from (the accounts too), so a write
     # during the request can only make a cached entry look older than it is.
     version = version_of(settings.db_url, session)
-    accounts = {a.id: a for a in session.scalars(reported_accounts(portfolio.id))}
+    accounts = {a.id: a for a in session.scalars(portfolio_accounts(portfolio.id))}
     if account_id is not None:
         chosen = session.get(Account, account_id)
         if chosen is None or chosen.portfolio_id != portfolio.id:
             raise not_found("account", account_id)
     if date_from and date_to and date_from > date_to:
         raise ApiError(422, "bad_range", "from is after to")
-    # A property's account is the portfolio's and has no row here: an empty page.
     listed = [i for i in accounts if account_id is None or i == account_id]
     where: list[ColumnElement[bool]] = [Transaction.account_id.in_(listed)]
     if security_id is not None:
         where.append(Transaction.security_id == security_id)
-    if types:
+    if types:  # a property's rows are told apart by what they are: its rent is no dividend
         where.append(Transaction.type.in_(types))
+        where.append(Transaction.property_item.is_(None))
+    if property_items:
+        where.append(Transaction.property_item.in_(property_items))
     if date_from:
         where.append(Transaction.value_date >= date_from)
     if date_to:
@@ -335,7 +344,9 @@ def list_transactions(
     # commit. A backend without such a token ("static") is never cached.
     key = (
         settings.db_url, portfolio.id, version, account_id, security_id,
-        tuple(sorted(t.value for t in types)) if types else None, date_from, date_to,
+        tuple(sorted(t.value for t in types)) if types else None,
+        tuple(sorted(i.value for i in property_items)) if property_items else None,
+        date_from, date_to,
         q.strip() if q and q.strip() else None, external,
     )  # fmt: skip
     cached = _cached_totals(key) if version != "static" else None

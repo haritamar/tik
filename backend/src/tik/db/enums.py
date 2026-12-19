@@ -120,6 +120,23 @@ class PropertyValueKind(StrEnum):
     TAX_ASSESSMENT = "tax_assessment"
 
 
+class PropertyItem(StrEnum):
+    """What a row of a property is (docs/plan/05-parsers/07-manual-history.md, "A property's rows"):
+    the words its type has no room for. Its `TransactionType` says how it counts."""
+
+    RENT = "rent"
+    MANAGEMENT_FEE = "management_fee"
+    REPAIR = "repair"
+    INSURANCE = "insurance"
+    PROPERTY_TAX = "property_tax"
+    ACCOUNTING = "accounting"
+    OTHER_COST = "other_cost"
+    IMPROVEMENT = "improvement"  # a renovation or an addition: raises the property's value
+    PURCHASE_COSTS = "purchase_costs"  # purchase tax, lawyer, broker: money put in, no value
+    WITHDRAWAL = "withdrawal"  # a manager's payout to the owner
+    DEPOSIT = "deposit"  # money the owner sent the manager
+
+
 # Account kinds whose cash is a managed fund's balance, unless the account holds or held a
 # security (then it is self-directed: `analytics.classification.fund_balance_accounts`). A
 # balance is unknown (unclassified) unless a linked track looks through it, never 0% stocks.

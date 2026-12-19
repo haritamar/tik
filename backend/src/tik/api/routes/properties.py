@@ -3,7 +3,9 @@ member; writes for managers. See docs/plan/11-api.md."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from decimal import Decimal
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
@@ -13,9 +15,17 @@ from sqlalchemy.orm import Session
 
 from tik.analytics.property_value import PropertyEstimate, load_home
 from tik.api.analytics_schemas import PropertyEstimateOut
-from tik.api.deps import PortfolioDep, SessionDep, WritablePortfolioDep, WritableSessionDep
+from tik.api.deps import (
+    DatabaseDep,
+    PortfolioDep,
+    SessionDep,
+    SettingsDep,
+    WritablePortfolioDep,
+    WritableSessionDep,
+)
 from tik.api.errors import ApiError, not_found
 from tik.api.guard import NoRebuild
+from tik.api.import_queue import kick_if_work
 from tik.api.property_schemas import (
     IndexAreaOut,
     PlacesOut,
@@ -28,6 +38,7 @@ from tik.api.property_schemas import (
 )
 from tik.api.schemas import Id
 from tik.db.models import Account, Property, PropertyValue, Transaction
+from tik.ingest.queue import mark_previews_due
 from tik.marketdata.house_index import FHFA, ISRAELI, NATIONAL
 from tik.marketdata.house_places import places, series_of_town
 from tik.properties import (
@@ -48,7 +59,7 @@ router = APIRouter(tags=["properties"])
 
 
 def _refused(e: PropertyError) -> ApiError:
-    taken = e.code in ("purchase_exists", "value_exists", "last_value", "has_rows")
+    taken = e.code in ("purchase_exists", "value_exists", "last_value", "has_rows", "rows_before")
     return ApiError(409 if taken else 422, e.code, str(e))
 
 
@@ -75,6 +86,14 @@ def writable_details(
 
 
 WritablePropertyDep = Annotated[Property, Depends(writable_details)]
+
+
+def _preview_again(db: DatabaseDep, settings: SettingsDep) -> Callable[[], None]:
+    return partial(kick_if_work, None, db, settings)
+
+
+# Called after a commit that changes what the previews of waiting files say.
+PreviewAgainDep = Annotated[Callable[[], None], Depends(_preview_again)]
 
 
 def _value(session: Session, details: Property, value_id: int) -> PropertyValue:
@@ -138,7 +157,10 @@ def list_places(_portfolio: PortfolioDep) -> PlacesOut:
     "/properties", dependencies=[NoRebuild], status_code=201, operation_id="createProperty"
 )
 def create_property(
-    body: PropertyIn, session: WritableSessionDep, portfolio: WritablePortfolioDep
+    body: PropertyIn,
+    session: WritableSessionDep,
+    portfolio: WritablePortfolioDep,
+    preview_again: PreviewAgainDep,
 ) -> PropertyOut:
     """Add a property, starting at its purchase or at a value known on a day. Errors (422):
     unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
@@ -153,7 +175,9 @@ def create_property(
         )  # fmt: skip
     except PropertyError as e:
         raise _refused(e) from e
+    mark_previews_due(session, portfolio.id, accountless=True)  # one more to choose from
     _save(session)
+    preview_again()
     return _out(session, details)
 
 
@@ -211,11 +235,15 @@ def remove_property(session: WritableSessionDep, details: WritablePropertyDep) -
     operation_id="addPropertyValue",
 )
 def add_value(
-    body: PropertyValueIn, session: WritableSessionDep, details: WritablePropertyDep
+    body: PropertyValueIn,
+    session: WritableSessionDep,
+    details: WritablePropertyDep,
+    preview_again: PreviewAgainDep,
 ) -> PropertyOut:
     """Enter what the property was worth on a day. Errors: bad_amount, future_date, too_early,
-    before_purchase (422); purchase_exists, value_exists (409)."""
-    return _set(session, details, body, None)
+    before_purchase (422); purchase_exists, value_exists, rows_before (409: it would start
+    after a recorded row)."""
+    return _set(session, details, body, None, preview_again)
 
 
 @router.put(
@@ -228,13 +256,18 @@ def update_value(
     body: PropertyValueIn,
     session: WritableSessionDep,
     details: WritablePropertyDep,
+    preview_again: PreviewAgainDep,
 ) -> PropertyOut:
     """Correct an entered value. Errors: as for a new one."""
-    return _set(session, details, body, _value(session, details, value_id))
+    return _set(session, details, body, _value(session, details, value_id), preview_again)
 
 
 def _set(
-    session: Session, details: Property, body: PropertyValueIn, old: PropertyValue | None
+    session: Session,
+    details: Property,
+    body: PropertyValueIn,
+    old: PropertyValue | None,
+    preview_again: Callable[[], None],
 ) -> PropertyOut:
     try:
         set_value(session, details, _given(body), local_today(), old)
@@ -243,8 +276,16 @@ def _set(
     except IntegrityError as e:  # the same value came in from another request
         session.rollback()
         raise ApiError(409, "property_changed", "it changed at the same time: try again") from e
-    _save(session)
+    _values_changed(session, details, preview_again)
     return _out(session, details)
+
+
+def _values_changed(session: Session, details: Property, preview_again: Callable[[], None]) -> None:
+    """A value may move the property's first day, which its waiting files are checked against."""
+    account = session.get_one(Account, details.account_id)
+    mark_previews_due(session, account.portfolio_id, accounts=[account.id])
+    _save(session)
+    preview_again()
 
 
 @router.delete(
@@ -253,12 +294,16 @@ def _set(
     operation_id="deletePropertyValue",
 )
 def remove_value(
-    value_id: Id, session: WritableSessionDep, details: WritablePropertyDep
+    value_id: Id,
+    session: WritableSessionDep,
+    details: WritablePropertyDep,
+    preview_again: PreviewAgainDep,
 ) -> PropertyOut:
-    """Delete an entered value. Error: last_value (409: a property needs one)."""
+    """Delete an entered value. Errors (409): last_value (a property needs one), rows_before (it
+    would start after a recorded row)."""
     try:
         delete_value(session, details, _value(session, details, value_id))
     except PropertyError as e:
         raise _refused(e) from e
-    _save(session)
+    _values_changed(session, details, preview_again)
     return _out(session, details)

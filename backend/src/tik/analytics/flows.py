@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.market import Market
-from tik.analytics.property_value import Home, bought_in, load_home
+from tik.analytics.property_value import Home, bought_in, cash_moved, load_home
 from tik.db.enums import CashModel, TransactionType
 from tik.db.models import Account, Portfolio, Transaction, portfolio_accounts
 from tik.notes import Note
@@ -71,7 +71,7 @@ def only(security_id: SecurityScope) -> frozenset[int] | None:
 
 def is_external(t: Transaction, cash_model: CashModel) -> bool:
     """Whether the row moves money (or securities) across its account's boundary."""
-    if t.type in TRANSFERS:
+    if t.type in TRANSFERS or t.outside_cash:
         return True
     if t.type is T.INTERNAL_TRANSFER:  # only what it paid from checking: an exchange's fee
         return cash_model is CashModel.OUTSIDE and bool(t.amount_ccy)
@@ -159,10 +159,14 @@ class AccountData:
     early_rate_from: date | None = None
     # That rough price estimates make up much of its value on some days (`known.estimated_prices`).
     estimated_note: Note | None = None
-    # A property: its value makes the account's, as cash of its currency equal to it.
+    # A property: its value makes the account's, as cash of its currency equal to it, beside the
+    # rent a manager holds.
     # `transactions` then begins with its first value, as money put in.
     home: Home | None = None
     _moves: list[Movement] | None = field(default=None, init=False, repr=False, compare=False)
+    _held: list[tuple[date, Decimal]] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     @classmethod
     def load(cls, session: Session, account: Account) -> AccountData:
@@ -212,11 +216,26 @@ class AccountData:
         up to a day before it (a pension: its latest report; an outdated account: `known_to`)."""
         return min(d for d in (end, self.health.valued_to, self.known_to) if d is not None)
 
+    def held_by_manager(self, day: date) -> Decimal:
+        """A property's: the cash a manager holds for the owner at the end of `day`, in its currency
+        (its rows are in no other: `ingest.staging`); negative when the manager is owed."""
+        assert self.home is not None
+        if self._held is None:
+            self._held = []
+            held = ZERO
+            for t in sorted(self.transactions, key=lambda t: t.value_date):
+                # `bought_in`, the first one, has no item
+                if t.property_item is not None and (moved := cash_moved(t)):
+                    held += moved
+                    self._held.append((t.value_date, held))
+        n = bisect.bisect_right(self._held, day, key=lambda h: h[0])
+        return self._held[n - 1][1] if n else ZERO
+
     def position(self, day: date) -> Position:
         """Positions at the end of `day` (every movement through it); before T, the opening,
         or what the statements of the time say."""
         if self.home is not None:
-            worth = self.home.value(day)
+            worth = self.home.value(day) + self.held_by_manager(day)
             return Position({}, {self.home.currency: worth} if worth else {})
         if self.early is not None and day < self.early.exact_from - DAY:
             return self.early.position(day)
@@ -323,7 +342,7 @@ def transaction_flows(
         if t.type not in SECURITY_EXTERNAL:
             return out  # not attributed (fee rows): the views have nothing to add back either
         out.append(money(t.amount_ccy))
-    elif outside and t.type in OUTSIDE_EXTERNAL:
+    elif t.outside_cash or (outside and t.type in OUTSIDE_EXTERNAL):
         out.append(money(t.amount_ccy))
     elif (
         not outside
