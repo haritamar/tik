@@ -812,6 +812,11 @@ class RowOut(BaseModel):
     property_item: PropertyItem | None = Field(
         default=None, description="what a property's row is; null for any other account's"
     )
+    outside_cash: bool = Field(
+        default=False,
+        description="the money went straight to or from the owner, not through the account's cash "
+        "(a property's rent and costs); it can be all that a changed row changes",
+    )
 
 
 class ChangedRowOut(BaseModel):

@@ -8,7 +8,7 @@
 - **Labelling:** `tik report` adds "note: includes manual history (N row(s), from-to)" to each account line with manual rows up to the end date, and the total's name says "includes manual history".
 - **A property's rent and costs (#28)** come in the same kind of file, with the row `property,<its name in tik>` in place of `institution`, `account number` and `kind`: no institution reports a property, so there is nothing to correct. `covers` is required as above. `tik manual-template FILE --property` writes an example.
   - **Columns:** date, action, through, currency, amount, source, note. `source` names where the row is from (a bill, an email, a manager's statement) and is shown with the note. Amounts are positive, in the property's own currency.
-  - **`through`** says whose hands the money went through, since the two count differently: `owner` (paid or received directly: money in or out that day) or `manager` (a property manager holds it for the owner: cash of the account until it is paid out). It is required for rent, costs and improvements, and tik never guesses it.
+  - **`through`** says whose hands the money went through, since the two count differently: `owner` (paid or received directly: money in or out that day) or `manager` (a property manager holds it for the owner: cash of the account until it is paid out). It is required for rent, costs and improvements, and tik never guesses it. A file imported again with only this changed on a row of rent or a cost shows it as a changed row, and the preview's rows say which way each goes (`outside_cash`).
   - **Actions** (`PropertyItem`, stored on the row beside the type it counts as):
 
     | Action | What it is | Counts as | Repeats |

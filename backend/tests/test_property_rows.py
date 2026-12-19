@@ -222,6 +222,9 @@ def test_the_preview_shows_a_row_that_now_goes_another_way(client: TestClient) -
     data = rows_file("01/01/2024,rent,owner,ILS,60000,,")
     imp = staged(upload(client, **{"again.csv": data})["again.csv"])
     assert imp["preview"]["diff"]["changed"] == 1
+    [row] = imp["preview"]["diff"]["changed_rows"]
+    assert (row["old"]["outside_cash"], row["new"]["outside_cash"]) == (False, True)
+    assert row["old"] | {"outside_cash": True} == row["new"]  # nothing else tells them apart
     assert commit(client, imp["id"], confirm_removals=True).status_code == 200
     # 1,000,000 x (1 + r)^2 = 60,000 x (1 + r) + 1,150,000, against 1,210,000 at the end: 10%.
     assert held == pytest.approx(0.1, abs=1e-6)
