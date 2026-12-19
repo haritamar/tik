@@ -62,8 +62,8 @@ files whose names aren't known yet: a folder covers, and blocks, everything unde
 locale and generated files (`docs/plan/`, `docs/PLAN.md`, `he.json`, `en.json`, `openapi.json`,
 `schema.d.ts`) are optional: their conflicts are quick to resolve, so they never block. Nor do the
 files that changes mostly add to: `backend/src/tik/db/models.py`, `backend/src/tik/api/schemas.py`
-and `backend/alembic/versions/` (what a migration names), by these full paths only. "Depends on" lists only the issues that must merge
-first, else `Nothing.`; anything softer ("coordinate with #N", "after #N would be nicer") goes
+and `backend/alembic/versions/` (what a migration names), by these full paths only.
+"Depends on" lists only the issues that must merge first, else `Nothing.`; anything softer ("coordinate with #N", "after #N would be nicer") goes
 under "Pointers". After `gh issue create`, run `python3 scripts/orchestrate.py check N`: it exits 1 with
 what the orchestrator can't read.
 
@@ -346,8 +346,8 @@ It prints nothing and fails when no agent's brief named the worktree (then nothi
 an empty record would hide an earlier one). Post it once per PR, just before the merge; a later
 one replaces it on the page.
 
-Then queue the merge (not for a PR that adds a migration: below). `--auto` waits for `ci-ok` and merges; `--match-head-commit` makes sure
-what merges is the commit that was reviewed. Any later push drops the queued merge: queue it
+Then queue the merge (not for a PR that adds a migration: below). `--auto` waits for `ci-ok` and
+merges; `--match-head-commit` makes sure what merges is the commit that was reviewed. Any later push drops the queued merge: queue it
 again after a push.
 
 ```bash
