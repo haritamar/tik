@@ -26,7 +26,7 @@ from tik.analytics.fund_metadata import FundFacts
 from tik.analytics.known import ended_on
 from tik.analytics.market import Market, MarketError
 from tik.analytics.series import Freq, month_end, series_dates
-from tik.db.enums import ImportStatus, Institution
+from tik.db.enums import ImportStatus, Institution, PropertyItem
 from tik.db.models import Import, Transaction
 
 MIN_PACE_DAYS = 30
@@ -61,11 +61,17 @@ class Costs:
     # Accounts of the scope that couldn't be computed at all (and began by `end`): they are in no
     # figure, so every figure is a minimum.
     left_out: frozenset[int] = field(default=frozenset(), compare=False)
+    # A property's running costs, by what they were (never money put into it: `PropertyItem`).
+    property_items: dict[PropertyItem, Decimal] = field(default_factory=dict)
+
+    @property
+    def property_costs(self) -> Decimal:
+        return sum(self.property_items.values(), ZERO)
 
     @property
     def paid(self) -> Decimal:
-        """What was paid: the three kinds (what the returns add back)."""
-        return self.trading + self.account_fees + self.crypto
+        """What was paid: the four kinds (what the returns add back)."""
+        return self.trading + self.account_fees + self.crypto + self.property_costs
 
     @property
     def total(self) -> Decimal:
@@ -120,6 +126,10 @@ def _charge(row: Costs, t: Transaction, market: Market, currency: str, crypto: b
     def money(amount: Decimal) -> Decimal:
         return market.convert(amount, t.currency, t.value_date, currency)
 
+    if t.type in FEES and t.property_item is not None:
+        item = t.property_item
+        row.property_items[item] = row.property_items.get(item, ZERO) + money(fee_amount(t))
+        return
     if t.type in FEES:
         row.account_fees += money(fee_amount(t))
         return
@@ -404,5 +414,6 @@ def scope_years(
                                  found.crypto, found.fund_fees, found.fund_fees_state,
                                  found.fund_fees_missing, found.fund_fees_unvalued,
                                  left_out_by(left or [], found.start, last),
-                                 year=year, average_value=average))  # fmt: skip
+                                 found.property_items, year=year,
+                                 average_value=average))  # fmt: skip
     return out

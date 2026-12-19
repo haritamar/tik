@@ -47,7 +47,8 @@ from tik.analytics.flows import (
     transaction_flows,
 )
 from tik.analytics.market import ApproximateKey, Market, MarketError
-from tik.db.enums import AccountKind, CashModel, TransactionType
+from tik.analytics.property_value import cash_moved
+from tik.db.enums import AccountKind, CashModel, PropertyItem, TransactionType
 from tik.db.models import Account, Transaction
 from tik.notes import Note, note_of
 from tik.reconcile.last_state import last_checked, reported_since, stated
@@ -295,7 +296,10 @@ def _apply(
     if t.security_id is not None and t.quantity:
         quantities[t.security_id] = quantities.get(t.security_id, ZERO) + t.quantity
     if model is CashModel.INSIDE:
-        cash[t.currency] = cash.get(t.currency, ZERO) + t.amount_ccy
+        moved = t.amount_ccy if t.property_item is None else cash_moved(t)
+        if t.property_item is PropertyItem.IMPROVEMENT:
+            moved += abs(t.amount_ccy)  # the property is worth it more
+        cash[t.currency] = cash.get(t.currency, ZERO) + moved
 
 
 def _fit(
@@ -532,10 +536,16 @@ def holdings_at(
             continue
         value = market.convert(quantity * quote.price, quote.currency, day, currency)
         out.append(Holding(d.account.id, security_id, quote.currency, value, quantity, quote.price))
-    country = None if d.home is None else d.home.country
-    for ccy, amount in position.cash.items():
-        out.append(Holding(d.account.id, None, ccy, market.convert(amount, ccy, day, currency),
-                           property_country=country))  # fmt: skip
+    cash = dict(position.cash)
+    if d.home is not None:  # the property, and beside it the cash a manager holds
+        ccy = d.home.currency
+        worth, held = d.home.value(day), d.held_by_manager(day)
+        if worth:
+            out.append(Holding(d.account.id, None, ccy, market.convert(worth, ccy, day, currency),
+                               property_country=d.home.country))  # fmt: skip
+        cash = {ccy: held} if held else {}
+    for ccy, amount in cash.items():
+        out.append(Holding(d.account.id, None, ccy, market.convert(amount, ccy, day, currency)))
     return out
 
 
@@ -569,6 +579,8 @@ def _moved(d: AccountData, t: Transaction, market: Market, currency: str) -> Dec
     inside = d.account.cash_model is CashModel.INSIDE
     if t.type not in (INSIDE_EXTERNAL if inside else TRADES):
         return None
+    if t.property_item is PropertyItem.PURCHASE_COSTS:
+        return None  # money put in that adds no value
     return market.convert(t.amount_ccy if inside else -t.amount_ccy, t.currency, t.value_date,
                           currency)  # fmt: skip
 

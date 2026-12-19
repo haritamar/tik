@@ -42,6 +42,7 @@ from tik.db.enums import (
     PortfolioGroup,
     PriceSource,
     PriceUnit,
+    PropertyItem,
     Region,
     ReportCadence,
     ReportKind,
@@ -329,6 +330,9 @@ class AccountOut(Out):
     )
     cadence_is_default: bool = Field(description="detected from the source, not set")
     fetchable: bool = Field(description="a report tik fetched is already imported here")
+    has_transactions: bool = Field(
+        description="whether Transactions has a row of it: a property may have none"
+    )
     auto_save_fetches: bool | None = Field(
         description="whether a fetched report that only adds rows is saved without a click; "
         "null for an account whose source has no API"
@@ -717,6 +721,10 @@ class TransactionOut(Out):
     value_date: date
     trade_date: date | None
     type: TransactionType
+    property_item: PropertyItem | None = Field(
+        description="what a property's row is (its type says only how it counts); null for any "
+        "other account's"
+    )
     raw_action: str
     raw_description: str | None
     quantity: Money | None
@@ -801,6 +809,9 @@ class RowOut(BaseModel):
     quantity: Money | None
     amount_ccy: Money
     currency: str
+    property_item: PropertyItem | None = Field(
+        default=None, description="what a property's row is; null for any other account's"
+    )
 
 
 class ChangedRowOut(BaseModel):
@@ -843,6 +854,10 @@ class AccountQuestionOut(BaseModel):
     suggested_account_id: int | None
     candidates: list[CandidateOut]
     needs_kind: bool
+    may_create: bool = Field(
+        description="whether the file can make a new account; false for a property's file, whose "
+        "property is added with its details first"
+    )
     default_name: str
 
 

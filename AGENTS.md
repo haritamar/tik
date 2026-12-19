@@ -187,7 +187,7 @@ Requires uv, Node `^22.22.2`, `^24.15.0` or `>=26` (jsdom 30 and Vitest skip 23/
 | One-off copy of a local database and its raw files into an empty server's (Postgres, and a bucket for the files); prints counts only | `cd backend && uv run tik copy-db --source FILE --raw-dir DIR` or `--from-bucket-prefix copy-db/` |
 | Fetch Kraken's full ledger through its API, then import it (read-only key in `.env`) | `cd backend && uv run tik fetch kraken --portfolio NAME` |
 | Fetch the Interactive Brokers Flex report, then import it (read-only token and query id in `.env`) | `cd backend && uv run tik fetch ibkr --portfolio NAME` |
-| Example manual history file (for history no report covers) | `cd backend && uv run tik manual-template FILE` |
+| Example manual history file (for history no report covers; `--property`: a property's rent and costs) | `cd backend && uv run tik manual-template FILE [--property]` |
 | List / confirm (or undo) days with no transactions before a holdings report | `cd backend && uv run tik quiet --portfolio NAME [--confirm ACCOUNT \| --undo QUIET_ID]` |
 | Dev servers (API :8000, Vite :5173 with `/api` proxy; another worktree gets its own ports, printed at start; `TIK_PORT_BASE` overrides; offsets in `frontend/ports.ts`) | `just dev` |
 | Lint, typecheck, unit tests + coverage, both sides | `just test` |

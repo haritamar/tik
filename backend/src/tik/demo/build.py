@@ -28,6 +28,7 @@ from tik.db.models import (
     Account,
     FundFee,
     FxRate,
+    Import,
     Portfolio,
     Price,
     Security,
@@ -37,6 +38,7 @@ from tik.demo import standins
 from tik.demo.catalog import FUND, HOLDINGS, INVENTED, Holding
 from tik.demo.delete import delete_portfolio, note_raw_file
 from tik.demo.generate import generate
+from tik.demo.homes import FLAT, HOME, flat_since, home_since
 from tik.demo.ledger import Demo, DemoFile, add_months, first_month
 from tik.importers.base import ReportFile
 from tik.ingest.claims import others_hold
@@ -207,12 +209,28 @@ def _import_files(
             made = service.create_account(imp.id, account.name, account.kind)
             ids[file.account] = made.id
         service.update(imp.id, account_id=ids[file.account], period=file.period, as_of=file.as_of)
-        if blockers := service.preview(imp.id).blockers:
-            raise DemoError(f"{file.name}: {'; '.join(blockers)}")
-        service.commit(imp.id, backup=False)
-        session.delete(note)  # the import's own row names the file now
-        session.commit()
+        _commit(session, service, imp, note)
     return ids
+
+
+def _commit(session: Session, service: ImportService, imp: Import, note: Import) -> None:
+    if blockers := service.preview(imp.id).blockers:
+        raise DemoError(f"{imp.file_name}: {'; '.join(blockers)}")
+    service.commit(imp.id, backup=False)
+    session.delete(note)  # the import's own row names the file now
+    session.commit()
+
+
+def _import_home_files(
+    session: Session, service: ImportService, demo: Demo, check_lock: Callable[[], None]
+) -> None:
+    """What the homes earned and cost. Each file names its home, which is there by now."""
+    for file in demo.home_files:
+        check_lock()
+        note = note_raw_file(service.portfolio_id, _file_key(file))
+        session.add(note)
+        session.commit()
+        _commit(session, service, service.stage(ReportFile(file.name, file.data)), note)
 
 
 def _import_fund_prices(
@@ -291,9 +309,9 @@ def _tag(session: Session, demo: Demo, portfolio: Portfolio) -> None:
 def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
     """Two invented homes, added with the app's own code: one its owner lives in, whose purchase
     is known by its month and which was appraised since, and one rented out, known from a value."""
-    bought, seen = add_months(first_month(today), 3), add_months(today, -14)
+    bought, seen = home_since(today), add_months(today, -14)
     home = add_property(
-        session, portfolio, name="דירת מגורים", country="IL", city="Haifa",
+        session, portfolio, name=HOME, country="IL", city="Haifa",
         occupancy=Occupancy.LIVED_IN, has_mortgage=True, area_sqm=Decimal(92), today=today,
         index_series=index_of("IL", "Haifa"),
         first=Value(bought, Decimal(1_850_000), PropertyValueKind.PURCHASE, month_only=True),
@@ -301,10 +319,10 @@ def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
     appraisal = Value(seen, Decimal(2_100_000), PropertyValueKind.APPRAISAL)
     set_value(session, home, appraisal, today)
     add_property(
-        session, portfolio, name="דירה להשקעה", country="IL", city="Be'er Sheva",
+        session, portfolio, name=FLAT, country="IL", city="Be'er Sheva",
         occupancy=Occupancy.RENTED, has_mortgage=False, area_sqm=Decimal(64), today=today,
         index_series=index_of("IL", "Be'er Sheva"),
-        first=Value(add_months(bought, 6), Decimal(890_000), PropertyValueKind.KNOWN_VALUE),
+        first=Value(flat_since(today), Decimal(890_000), PropertyValueKind.KNOWN_VALUE),
     )  # fmt: skip
     session.commit()
 
@@ -475,6 +493,7 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
                 _check(session, ids)
                 _tag(session, demo, portfolio)
                 _add_homes(session, portfolio, today)
+                _import_home_files(session, service, demo, check_lock)
                 _import_fund_prices(session, settings, demo, portfolio_id)
                 check_lock()
                 check_ours()  # and it isn't deleted until the swap commits
@@ -489,7 +508,10 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
             # portfolio has its id since (`delete_portfolio`).
             gone = ours is None or ours.hidden_since != since
             # Every file by name, as the notes went with a portfolio that another build deleted.
-            stored = [*map(_file_key, demo.files), raw_key(sha256_hex(demo.fund_prices))]
+            stored = [
+                *map(_file_key, [*demo.files, *demo.home_files]),
+                raw_key(sha256_hex(demo.fund_prices)),
+            ]
             delete_portfolio(session, settings, portfolio_id, stored, only_hidden=True)
             if gone and isinstance(error, Exception):
                 # Only a build that started once the lock was lost deletes another's portfolio.
@@ -499,4 +521,6 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
             raise
         for replaced in old:
             delete_portfolio(session, settings, replaced, only_hidden=True)
-    return Built(portfolio_id, len(demo.files) + 1, len(book.invented - set(INVENTED)))
+    return Built(
+        portfolio_id, len(demo.files) + len(demo.home_files) + 1, len(book.invented - set(INVENTED))
+    )

@@ -60,7 +60,12 @@ class Assignment:
 
 def needs_kind(institution: Institution) -> bool:
     """Only Spark offers several kinds of account, and nothing in its files says which."""
-    return ACCOUNT_DEFAULTS[institution][0] is None
+    return institution in ACCOUNT_DEFAULTS and ACCOUNT_DEFAULTS[institution][0] is None
+
+
+def may_create(institution: Institution) -> bool:
+    """Whether a file can make its account: a property is added with its details first."""
+    return institution in ACCOUNT_DEFAULTS
 
 
 def default_name(
@@ -106,7 +111,7 @@ def decide(service: ImportService, imp_id: int, preview: Preview) -> Assignment:
         if match.method not in CONFIRM_REASONS:
             return Assignment(Decision.ASSIGN, match)
         return Assignment(Decision.CONFIRM, match, accounts, scores)
-    if not accounts:
+    if not accounts and may_create(preview.institution):
         return Assignment(Decision.CREATE)
     return Assignment(Decision.CHOOSE, candidates=accounts, scores=scores)
 

@@ -3005,6 +3005,27 @@
             }
           },
           {
+            "name": "property_item",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PropertyItem"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "a property's rows of these kinds",
+              "title": "Property Item"
+            },
+            "description": "a property's rows of these kinds"
+          },
+          {
             "name": "from",
             "in": "query",
             "required": false,
@@ -7001,7 +7022,7 @@
           "properties"
         ],
         "summary": "Add Value",
-        "description": "Enter what the property was worth on a day. Errors: bad_amount, future_date, too_early,\nbefore_purchase (422); purchase_exists, value_exists (409).",
+        "description": "Enter what the property was worth on a day. Errors: bad_amount, future_date, too_early,\nbefore_purchase (422); purchase_exists, value_exists, rows_before (409: it would start\nafter a recorded row).",
         "operationId": "addPropertyValue",
         "parameters": [
           {
@@ -7160,7 +7181,7 @@
           "properties"
         ],
         "summary": "Remove Value",
-        "description": "Delete an entered value. Error: last_value (409: a property needs one).",
+        "description": "Delete an entered value. Errors (409): last_value (a property needs one), rows_before (it\nwould start after a recorded row).",
         "operationId": "deletePropertyValue",
         "parameters": [
           {
@@ -7788,6 +7809,11 @@
             "title": "Fetchable",
             "description": "a report tik fetched is already imported here"
           },
+          "has_transactions": {
+            "type": "boolean",
+            "title": "Has Transactions",
+            "description": "whether Transactions has a row of it: a property may have none"
+          },
           "auto_save_fetches": {
             "anyOf": [
               {
@@ -7816,6 +7842,7 @@
           "cadence",
           "cadence_is_default",
           "fetchable",
+          "has_transactions",
           "auto_save_fetches"
         ],
         "title": "AccountOut"
@@ -7907,6 +7934,11 @@
             "type": "boolean",
             "title": "Needs Kind"
           },
+          "may_create": {
+            "type": "boolean",
+            "title": "May Create",
+            "description": "whether the file can make a new account; false for a property's file, whose property is added with its details first"
+          },
           "default_name": {
             "type": "string",
             "title": "Default Name"
@@ -7918,6 +7950,7 @@
           "suggested_account_id",
           "candidates",
           "needs_kind",
+          "may_create",
           "default_name"
         ],
         "title": "AccountQuestionOut",
@@ -9403,6 +9436,19 @@
             "type": "string",
             "title": "Crypto"
           },
+          "property_costs": {
+            "type": "string",
+            "title": "Property Costs",
+            "description": "the running costs of the properties: management, repairs, insurance, property tax, accounting and others; never money put into a property"
+          },
+          "property_costs_by_item": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyCostOut"
+            },
+            "type": "array",
+            "title": "Property Costs By Item",
+            "description": "`property_costs` by kind, those there are"
+          },
           "fund_fees": {
             "anyOf": [
               {
@@ -9441,7 +9487,7 @@
           "total": {
             "type": "string",
             "title": "Total",
-            "description": "trading + account fees + crypto + fund fees, exactly"
+            "description": "trading + account fees + crypto + property costs + fund fees, exactly"
           },
           "total_is_minimum": {
             "type": "boolean",
@@ -9516,6 +9562,8 @@
           "trading",
           "account_fees",
           "crypto",
+          "property_costs",
+          "property_costs_by_item",
           "fund_fees",
           "fund_fees_state",
           "fund_fees_share",
@@ -13804,6 +13852,24 @@
         ],
         "title": "PriceUnit"
       },
+      "PropertyCostOut": {
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/PropertyItem"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item",
+          "amount"
+        ],
+        "title": "PropertyCostOut",
+        "description": "What a property's running costs of one kind came to."
+      },
       "PropertyEstimateOut": {
         "properties": {
           "account_id": {
@@ -13987,6 +14053,24 @@
           "first_value"
         ],
         "title": "PropertyIn"
+      },
+      "PropertyItem": {
+        "type": "string",
+        "enum": [
+          "rent",
+          "management_fee",
+          "repair",
+          "insurance",
+          "property_tax",
+          "accounting",
+          "other_cost",
+          "improvement",
+          "purchase_costs",
+          "withdrawal",
+          "deposit"
+        ],
+        "title": "PropertyItem",
+        "description": "What a row of a property is (docs/plan/05-parsers/07-manual-history.md, \"A property's rows\"):\nthe words its type has no room for. Its `TransactionType` says how it counts."
       },
       "PropertyOut": {
         "properties": {
@@ -14873,6 +14957,17 @@
           "currency": {
             "type": "string",
             "title": "Currency"
+          },
+          "property_item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PropertyItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what a property's row is; null for any other account's"
           }
         },
         "type": "object",
@@ -16795,6 +16890,17 @@
           "type": {
             "$ref": "#/components/schemas/TransactionType"
           },
+          "property_item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PropertyItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what a property's row is (its type says only how it counts); null for any other account's"
+          },
           "raw_action": {
             "type": "string",
             "title": "Raw Action"
@@ -17012,6 +17118,7 @@
           "value_date",
           "trade_date",
           "type",
+          "property_item",
           "raw_action",
           "raw_description",
           "quantity",
@@ -17493,6 +17600,19 @@
             "type": "string",
             "title": "Crypto"
           },
+          "property_costs": {
+            "type": "string",
+            "title": "Property Costs",
+            "description": "the running costs of the properties: management, repairs, insurance, property tax, accounting and others; never money put into a property"
+          },
+          "property_costs_by_item": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyCostOut"
+            },
+            "type": "array",
+            "title": "Property Costs By Item",
+            "description": "`property_costs` by kind, those there are"
+          },
           "fund_fees": {
             "anyOf": [
               {
@@ -17531,7 +17651,7 @@
           "total": {
             "type": "string",
             "title": "Total",
-            "description": "trading + account fees + crypto + fund fees, exactly"
+            "description": "trading + account fees + crypto + property costs + fund fees, exactly"
           },
           "total_is_minimum": {
             "type": "boolean",
@@ -17595,6 +17715,8 @@
           "trading",
           "account_fees",
           "crypto",
+          "property_costs",
+          "property_costs_by_item",
           "fund_fees",
           "fund_fees_state",
           "fund_fees_share",

@@ -43,6 +43,11 @@ export function trimZeros(value: string): string {
   return value.includes(".") ? value.replace(/\.?0+$/, "") : value;
 }
 
+/** The currency of a note's amount: shekels, unless it is of a property in another currency. */
+function noteCurrency(params: NoteData["params"]): string {
+  return typeof params.currency === "string" ? params.currency : "ILS";
+}
+
 /** The parameters as the text shows them: dates and amounts formatted, quantities trimmed. */
 export function useNoteValues(params: NoteData["params"]): Record<string, string | number> {
   const { t } = useTranslation();
@@ -54,7 +59,8 @@ export function useNoteValues(params: NoteData["params"]): Record<string, string
       if (key === "security_name") return [key, nameOf(params.security_id, value)];
       if (key === "other_name") return [key, nameOf(params.other_id, value)];
       if (ISO_DATE.test(value)) return [key, formatDate(value)];
-      if (key === "amount") return [key, formatMoney(value, "ILS", language, { amount: "single" })];
+      if (key === "amount")
+        return [key, formatMoney(value, noteCurrency(params), language, { amount: "single" })];
       if (key === "value" && params.field === "kind")
         return [key, t(`security.kinds.${value}`, { defaultValue: value })];
       if (key === "field") return [key, t(`securityFields.${value}`, { defaultValue: value })];

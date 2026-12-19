@@ -951,6 +951,7 @@ describe("the Data page", () => {
       suggested_account_id: null,
       candidates: [],
       needs_kind: true,
+      may_create: true,
       default_name: "Spark",
     };
     state.imports = [
@@ -990,6 +991,7 @@ describe("the Data page", () => {
         { account_id: 8, label: "b", score: null },
       ],
       needs_kind: false,
+      may_create: true,
       default_name: "Spark",
     };
     state.imports = [
@@ -1018,6 +1020,7 @@ describe("the Data page", () => {
       suggested_account_id: null,
       candidates: [{ account_id: 7, label: "Seven (spark)", score: null }],
       needs_kind: false,
+      may_create: true,
       default_name: "Spark",
     };
     state.imports = [
@@ -1048,6 +1051,29 @@ describe("the Data page", () => {
         { account_id: 7 },
       ]);
     });
+  });
+
+  it("asks which property a property's file is for, with no new account to make", async () => {
+    state.imports = [
+      staged(
+        { id: 5, account_id: null },
+        {
+          account_question: {
+            decision: "choose",
+            suggested_account_id: null,
+            candidates: [{ account_id: 7, label: "Flat", score: null }],
+            needs_kind: false,
+            may_create: false,
+            default_name: "Beach flat",
+          },
+          diff: null,
+        },
+      ),
+    ];
+    renderPage();
+    const select = await screen.findByLabelText(s.import.whichProperty);
+    expect(within(select).queryByText(s.import.newAccount)).not.toBeInTheDocument();
+    expect(screen.queryByText(s.import.whichAccount)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -1104,6 +1130,7 @@ describe("the Data page", () => {
       suggested_account_id: null,
       candidates: [],
       needs_kind: false,
+      may_create: true,
       default_name: "Spark",
     };
     state.imports = [

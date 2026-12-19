@@ -13,6 +13,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from tik.analytics.property_value import first_day
 from tik.db.enums import AccountKind, CashModel, Institution, Occupancy, PropertyValueKind
 from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
 from tik.marketdata.house_places import is_published, series_of_town
@@ -136,6 +137,17 @@ def _fits(values: list[PropertyValue]) -> None:
         raise PropertyError("value_exists", "there is already a value of this kind that day")
 
 
+def _keeps_rows(session: Session, account_id: int, values: list[PropertyValue]) -> None:
+    """The property's first day may not pass a recorded row: it would count in no figure."""
+    first = session.scalar(
+        select(func.min(Transaction.value_date)).where(Transaction.account_id == account_id)
+    )
+    if first is not None and first_day(values) > first:
+        raise PropertyError(
+            "rows_before", f"the property has rows from {first}: it can't start after them"
+        )
+
+
 def set_value(
     session: Session, details: Property, value: Value, today: date, old: PropertyValue | None = None
 ) -> PropertyValue:
@@ -143,7 +155,9 @@ def set_value(
     value = _checked(details.country, value, today)
     new = PropertyValue(account_id=details.account_id, date=value.day, amount=value.amount,
                         kind=value.kind, month_only=value.month_only)  # fmt: skip
-    _fits([*(v for v in values_of(session, details.account_id) if v is not old), new])
+    values = [*(v for v in values_of(session, details.account_id) if v is not old), new]
+    _fits(values)
+    _keeps_rows(session, details.account_id, values)
     if old is None:
         session.add(new)
     else:
@@ -154,8 +168,10 @@ def set_value(
 
 
 def delete_value(session: Session, details: Property, value: PropertyValue) -> None:
-    if len(values_of(session, details.account_id)) == 1:
+    left = [v for v in values_of(session, details.account_id) if v is not value]
+    if not left:
         raise PropertyError("last_value", "a property needs at least one value")
+    _keeps_rows(session, details.account_id, left)
     session.delete(value)
     session.flush()
 

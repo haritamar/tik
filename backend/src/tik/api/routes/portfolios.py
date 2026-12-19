@@ -37,7 +37,7 @@ from tik.api.schemas import (
     PortfolioPatch,
 )
 from tik.db.enums import Role
-from tik.db.models import Account, Portfolio, User
+from tik.db.models import Account, Portfolio, Transaction, User
 from tik.ingest.fetch import fetchable, has_api, may_fetch_hosted
 from tik.ingest.queue import mark_previews_due
 from tik.ingest.staging import ACCOUNT_DEFAULTS
@@ -102,6 +102,10 @@ def _account_out(
         cadence=expected_cadence(session, account),
         cadence_is_default=account.report_cadence is None,
         fetchable=can_fetch,
+        has_transactions=session.scalar(
+            select(Transaction.id).where(Transaction.account_id == account.id).limit(1)
+        )
+        is not None,
         auto_save_fetches=account.auto_save_fetches if has_api(account.institution) else None,
     )
 

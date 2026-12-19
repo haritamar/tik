@@ -5,6 +5,35 @@ import type { components } from "../../api/schema";
 
 export type TransactionType = components["schemas"]["TransactionType"];
 
+export type PropertyItem = components["schemas"]["PropertyItem"];
+
+/** What a property's rows are. Such a row is labelled and filtered by this, never by its type,
+ * which only says how it counts: rent is no dividend. */
+export const PROPERTY_ITEMS: readonly PropertyItem[] = [
+  "rent",
+  "management_fee",
+  "repair",
+  "insurance",
+  "property_tax",
+  "accounting",
+  "other_cost",
+  "improvement",
+  "purchase_costs",
+  "withdrawal",
+  "deposit",
+];
+
+export type RowKind = TransactionType | PropertyItem;
+
+export function isPropertyItem(kind: RowKind): kind is PropertyItem {
+  return (PROPERTY_ITEMS as readonly RowKind[]).includes(kind);
+}
+
+/** The i18n key of what a row is. */
+export function kindLabel(kind: RowKind): string {
+  return isPropertyItem(kind) ? `data.propertyItems.${kind}` : `data.types.${kind}`;
+}
+
 /** Every type a committed row can have (UNKNOWN never is: it holds the file back). */
 export const TYPES: readonly TransactionType[] = [
   "BUY",
@@ -35,7 +64,7 @@ export type Preset = (typeof PRESETS)[number];
 export interface Filters {
   q: string;
   accountId: number | null;
-  type: TransactionType | null;
+  type: RowKind | null;
   securityId: number | null;
   preset: Preset;
   /** The custom range, ISO dates ("" when open). */
@@ -97,6 +126,7 @@ export interface Query {
   account_id?: number;
   security_id?: number;
   type?: TransactionType[];
+  property_item?: PropertyItem[];
   from?: string;
   to?: string;
   q?: string;
@@ -114,7 +144,10 @@ export function toQuery(filters: Filters, today: string, order: Order, page: num
   const { from, to } = presetRange(filters, today);
   if (filters.accountId !== null) query.account_id = filters.accountId;
   if (filters.securityId !== null) query.security_id = filters.securityId;
-  if (filters.type) query.type = [filters.type];
+  if (filters.type) {
+    if (isPropertyItem(filters.type)) query.property_item = [filters.type];
+    else query.type = [filters.type];
+  }
   if (from) query.from = from;
   if (to) query.to = to;
   if (filters.q.trim()) query.q = filters.q.trim();

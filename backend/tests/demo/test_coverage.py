@@ -27,6 +27,7 @@ from tik.db.enums import (
     Institution,
     PortfolioGroup,
     PriceUnit,
+    PropertyItem,
     ReportCadence,
     ReportKind,
     SecurityKind,
@@ -77,6 +78,7 @@ COVERED: tuple[type[enum.StrEnum], ...] = (
     Institution,
     PortfolioGroup,
     PriceUnit,
+    PropertyItem,
     ReportCadence,
     ReportKind,
     SecurityKind,
@@ -152,6 +154,8 @@ def used_values(session: Session, portfolio_id: int) -> set[str]:
     for a in accounts:
         used += [a.account_kind, a.cash_model, a.institution, a.group, expected_cadence(session, a)]
     trades = select(Transaction.type, Transaction.price_unit, Transaction.security_id)
+    items = select(Transaction.property_item).where(Transaction.account_id.in_(ids))
+    used += session.scalars(items.distinct())
     held = select(HoldingsSnapshot.security_id).where(HoldingsSnapshot.account_id.in_(ids))
     securities: set[int | None] = set(session.scalars(held))
     for kind, unit, security_id in session.execute(trades.where(Transaction.account_id.in_(ids))):

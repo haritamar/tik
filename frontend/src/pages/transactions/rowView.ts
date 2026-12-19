@@ -72,10 +72,29 @@ export type Why =
   | "outside"
   | "insurance"
   | "deposit"
-  | "withdraw";
+  | "withdraw"
+  | "propertyCosts"
+  | "propertyImprovement"
+  | "propertyHeld"
+  | "propertyPaid"
+  | "propertyReceived"
+  | "propertyDeposit"
+  | "propertyWithdrawal";
+
+/** Why a property's row counts as it does: straight to or from the owner, or through the cash a
+ * manager holds for them. */
+function whyProperty(t: Transaction): Why {
+  if (t.property_item === "improvement") return "propertyImprovement";
+  if (t.property_item === "purchase_costs") return "propertyCosts";
+  if (t.property_item === "deposit") return "propertyDeposit";
+  if (t.property_item === "withdrawal") return "propertyWithdrawal";
+  if (!t.direction) return "propertyHeld";
+  return t.direction === "in" ? "propertyPaid" : "propertyReceived";
+}
 
 /** Which explanation of how the row counts in returns (`transactions.why.<key>`). */
 export function why(t: Transaction, outside: boolean): Why {
+  if (t.property_item) return whyProperty(t);
   if (!t.direction) return "internal";
   if (TRANSFERS.has(t.type)) {
     if (t.paired) return "transferPaired";

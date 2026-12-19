@@ -2062,7 +2062,8 @@ export interface paths {
     /**
      * Add Value
      * @description Enter what the property was worth on a day. Errors: bad_amount, future_date, too_early,
-     *     before_purchase (422); purchase_exists, value_exists (409).
+     *     before_purchase (422); purchase_exists, value_exists, rows_before (409: it would start
+     *     after a recorded row).
      */
     post: operations["addPropertyValue"];
     delete?: never;
@@ -2087,7 +2088,8 @@ export interface paths {
     post?: never;
     /**
      * Remove Value
-     * @description Delete an entered value. Error: last_value (409: a property needs one).
+     * @description Delete an entered value. Errors (409): last_value (a property needs one), rows_before (it
+     *     would start after a recorded row).
      */
     delete: operations["deletePropertyValue"];
     options?: never;
@@ -2376,6 +2378,11 @@ export interface components {
        */
       fetchable: boolean;
       /**
+       * Has Transactions
+       * @description whether Transactions has a row of it: a property may have none
+       */
+      has_transactions: boolean;
+      /**
        * Auto Save Fetches
        * @description whether a fetched report that only adds rows is saved without a click; null for an account whose source has no API
        */
@@ -2412,6 +2419,11 @@ export interface components {
       candidates: components["schemas"]["CandidateOut"][];
       /** Needs Kind */
       needs_kind: boolean;
+      /**
+       * May Create
+       * @description whether the file can make a new account; false for a property's file, whose property is added with its details first
+       */
+      may_create: boolean;
       /** Default Name */
       default_name: string;
     };
@@ -3121,6 +3133,16 @@ export interface components {
       /** Crypto */
       crypto: string;
       /**
+       * Property Costs
+       * @description the running costs of the properties: management, repairs, insurance, property tax, accounting and others; never money put into a property
+       */
+      property_costs: string;
+      /**
+       * Property Costs By Item
+       * @description `property_costs` by kind, those there are
+       */
+      property_costs_by_item: components["schemas"]["PropertyCostOut"][];
+      /**
        * Fund Fees
        * @description estimated fund fees inside the prices over the same days (daily value x yearly fee % / 365), part of `total`; None when `fund_fees_state` is `unknown` (funds held, none of it could be counted: `total` is then the paid costs alone)
        */
@@ -3138,7 +3160,7 @@ export interface components {
       fund_fees_share: number | null;
       /**
        * Total
-       * @description trading + account fees + crypto + fund fees, exactly
+       * @description trading + account fees + crypto + property costs + fund fees, exactly
        */
       total: string;
       /**
@@ -4979,6 +5001,15 @@ export interface components {
      */
     PriceUnit: "agorot" | "major" | "crypto";
     /**
+     * PropertyCostOut
+     * @description What a property's running costs of one kind came to.
+     */
+    PropertyCostOut: {
+      item: components["schemas"]["PropertyItem"];
+      /** Amount */
+      amount: string;
+    };
+    /**
      * PropertyEstimateOut
      * @description A property in scope. Its value is always an estimate: what it rests on, and a range. The
      *     amounts are in the property's own currency.
@@ -5064,6 +5095,24 @@ export interface components {
        */
       index_series?: string | null;
     };
+    /**
+     * PropertyItem
+     * @description What a row of a property is (docs/plan/05-parsers/07-manual-history.md, "A property's rows"):
+     *     the words its type has no room for. Its `TransactionType` says how it counts.
+     * @enum {string}
+     */
+    PropertyItem:
+      | "rent"
+      | "management_fee"
+      | "repair"
+      | "insurance"
+      | "property_tax"
+      | "accounting"
+      | "other_cost"
+      | "improvement"
+      | "purchase_costs"
+      | "withdrawal"
+      | "deposit";
     /** PropertyOut */
     PropertyOut: {
       /**
@@ -5493,6 +5542,8 @@ export interface components {
       amount_ccy: string;
       /** Currency */
       currency: string;
+      /** @description what a property's row is; null for any other account's */
+      property_item?: components["schemas"]["PropertyItem"] | null;
     };
     /**
      * SameFundIn
@@ -6324,6 +6375,8 @@ export interface components {
       /** Trade Date */
       trade_date: string | null;
       type: components["schemas"]["TransactionType"];
+      /** @description what a property's row is (its type says only how it counts); null for any other account's */
+      property_item: components["schemas"]["PropertyItem"] | null;
       /** Raw Action */
       raw_action: string;
       /** Raw Description */
@@ -6654,6 +6707,16 @@ export interface components {
       /** Crypto */
       crypto: string;
       /**
+       * Property Costs
+       * @description the running costs of the properties: management, repairs, insurance, property tax, accounting and others; never money put into a property
+       */
+      property_costs: string;
+      /**
+       * Property Costs By Item
+       * @description `property_costs` by kind, those there are
+       */
+      property_costs_by_item: components["schemas"]["PropertyCostOut"][];
+      /**
        * Fund Fees
        * @description estimated fund fees inside the prices over the same days (daily value x yearly fee % / 365), part of `total`; None when `fund_fees_state` is `unknown` (funds held, none of it could be counted: `total` is then the paid costs alone)
        */
@@ -6671,7 +6734,7 @@ export interface components {
       fund_fees_share: number | null;
       /**
        * Total
-       * @description trading + account fees + crypto + fund fees, exactly
+       * @description trading + account fees + crypto + property costs + fund fees, exactly
        */
       total: string;
       /**
@@ -8510,6 +8573,8 @@ export interface operations {
         account_id?: number | null;
         security_id?: number | null;
         type?: components["schemas"]["TransactionType"][] | null;
+        /** @description a property's rows of these kinds */
+        property_item?: components["schemas"]["PropertyItem"][] | null;
         from?: string | null;
         to?: string | null;
         /** @description text in the action, description, notes, security or account name */
