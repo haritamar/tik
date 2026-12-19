@@ -22,6 +22,12 @@ import { Shell } from "./shell/Shell";
 const AllocationPage = lazy(() =>
   import("./pages/allocation/AllocationPage").then((m) => ({ default: m.AllocationPage })),
 );
+const ConnectPage = lazy(() =>
+  import("./connector/ConnectPage").then((m) => ({ default: m.ConnectPage })),
+);
+const ConnectErrorPage = lazy(() =>
+  import("./connector/ConnectPage").then((m) => ({ default: m.ConnectErrorPage })),
+);
 const CostsPage = lazy(() =>
   import("./pages/costs/CostsPage").then((m) => ({ default: m.CostsPage })),
 );
@@ -83,6 +89,22 @@ export function App() {
   // is the sign-in page.
   if (path === "/privacy") return <PrivacyPage />;
   if (signedOut || path === "/signin") return <SignInPage />;
+  // The consent page an assistant sends the person to (not in the navigation): a page of its own.
+  const connect = /^\/connect(?:\/([^/]+))?$/.exec(path);
+  if (connect) {
+    return (
+      <>
+        {waiting ? <Splash slow={slow} /> : null}
+        <Suspense fallback={null}>
+          {connect[1] === undefined ? (
+            <ConnectErrorPage />
+          ) : (
+            <ConnectPage requestKey={connect[1]} />
+          )}
+        </Suspense>
+      </>
+    );
+  }
   return (
     <>
       {waiting ? <Splash slow={slow} /> : null}

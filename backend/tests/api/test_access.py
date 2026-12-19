@@ -75,6 +75,8 @@ def change_routes(client: TestClient) -> list[tuple[str, str]]:
     ]
     anyone = {("POST", "/api/portfolios"), ("PATCH", "/api/me"), ("POST", "/api/auth/logout")}
     anyone |= {("POST", "/api/auth/logout-all")}  # only ever the caller's own sessions
+    # A person's own AI assistants: a viewer connects one too (tests/api/test_connector.py).
+    anyone |= {(m, p) for m, p in found if p.startswith("/api/connector/")}
     # Feedback is open to viewers too, and only ever about the caller's own items.
     # So is reporting a screen crash (type, path and route only).
     anyone |= {
@@ -202,7 +204,8 @@ def test_the_local_user_and_their_language(client: TestClient) -> None:
     me = client.get("/api/me").json()
     assert me | {"id": 0} == {"id": 0, "email": LOCAL_USER_EMAIL, "name": "local",
                               "locale": "he", "is_local": True, "is_admin": True,
-                                  "direct_upload_max_bytes": None}  # fmt: skip
+                              "direct_upload_max_bytes": None,
+                              "connector_address": None}  # fmt: skip
     assert client.patch("/api/me", json={"locale": "en"}).json()["locale"] == "en"
     assert client.get("/api/me").json()["locale"] == "en"
     error(client.patch("/api/me", json={"locale": "fr"}), 422, "invalid_request")
@@ -217,7 +220,7 @@ def test_a_viewer_changes_their_own_language(
     me = client.get("/api/me").json()
     assert me == {"id": noa.id, "email": "noa@example.com", "name": "noa@example.com",
                   "locale": "he", "is_local": False, "is_admin": False,
-                      "direct_upload_max_bytes": None}  # fmt: skip
+                      "direct_upload_max_bytes": None, "connector_address": None}  # fmt: skip
     changed = client.patch("/api/me", json={"locale": "en", "name": " Noa "}).json()
     assert changed | {"id": 0} == me | {"id": 0, "locale": "en", "name": "Noa"}
     with database(client).sessions() as session:

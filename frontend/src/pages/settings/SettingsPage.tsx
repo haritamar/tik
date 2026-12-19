@@ -29,6 +29,7 @@ import { type Account, jobActive, useAccounts, usePortfolioScope } from "../data
 import { ActionButton, errorCode, Note } from "../dataPage/ui";
 import { groupHelpKey } from "../GroupHelp";
 import { PageTitle } from "../Page";
+import { AssistantsSection } from "./AssistantsSection";
 import { MembersSection } from "./MembersSection";
 import { PeopleSection } from "./PeopleSection";
 import {
@@ -883,6 +884,7 @@ export function SettingsPage() {
       {/* Keyed by the portfolio: a rename half typed never carries over to another one. */}
       <AccountsSection key={current?.id ?? "none"} />
       {signedIn && <ConnectionsSection />}
+      {signedIn && <AssistantsSection />}
       {/* Keyed too: a half typed email never carries over to another portfolio. */}
       <MembersSection key={`members-${String(current?.id ?? "none")}`} />
       <MyFeedbackSection />
