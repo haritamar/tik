@@ -383,7 +383,8 @@ def kind_question_list(
 ) -> list[KindQuestionOut]:
     """The portfolio's securities with a TASE number that is in none of TASE's lists and that no
     source prices (a bond that matured, say): what is each? Then the answers given, which can be
-    changed. One others hold too is listed for an admin only."""
+    changed. One that several portfolios hold is listed for an admin only, in any portfolio, by its
+    name and number."""
     return kinds_check(session, portfolio, user.is_admin)
 
 
@@ -396,7 +397,7 @@ def kinds_check(session: Session, portfolio: Portfolio, is_admin: bool) -> list[
             KindQuestionOut(security_id=q.security_id, shared=q.shared, answer=q.answer,
                             note=note_out(q.note),
                             holdings=_holdings(session, facts, q.security_id, day)
-                            if q.answer is SecurityKind.MUTUAL_FUND else None)
+                            if q.here and q.answer is SecurityKind.MUTUAL_FUND else None)
             for q in kind_questions(session, portfolio.id, is_admin)
         ]  # fmt: skip
 
@@ -425,9 +426,9 @@ def answer_kind_question(
     settings: SettingsDep,
 ) -> None:
     """Say what the security is, or change that answer (`replaces`: the one shown). The portfolio's
-    own is for its managers; one others hold too is for an admin who has this portfolio, whatever
-    their role here. One that isn't asked any more, or was answered otherwise meanwhile, answers
-    `question_closed`: nothing is written."""
+    own is for its managers; one that several hold is for an admin, whatever their role here and
+    whether or not this portfolio has it. One that isn't asked any more, or was answered otherwise
+    meanwhile, answers `question_closed`: nothing is written."""
     can_manage = role_in(session, user, portfolio.id) is Role.MANAGE
     try:
         answer_kind(

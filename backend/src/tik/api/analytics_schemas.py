@@ -769,9 +769,11 @@ class FundHoldingsOut(BaseModel):
 
 class KindQuestionOut(BaseModel):
     """A TASE security that no list has and no source prices: the question "what is it?", or the
-    answer given (`answer`), which can be changed. `shared`: other portfolios hold it too, so
-    only an admin is asked and the answer changes it for everyone. `holdings`: for one answered
-    "mutual fund", what tik knows it holds (not a question: nothing waits on it); else null."""
+    answer given (`answer`), which can be changed. `shared`: several portfolios hold it, so only
+    an admin is asked, in any portfolio, and the answer changes it for everyone; the note has no
+    `security_id` where this portfolio doesn't hold it. `holdings`: for one this portfolio holds
+    that was answered "mutual fund", what tik knows it holds (not a question: nothing waits on
+    it); else null."""
 
     security_id: int
     shared: bool

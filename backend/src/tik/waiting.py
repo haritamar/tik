@@ -95,7 +95,8 @@ def _numbered(found: Iterable[tuple[str, int | None]]) -> list[tuple[str, int | 
 
 def admin_questions(session: Session) -> list[Waiting]:
     """What an admin is asked in any portfolio: what reports say about securities that others hold
-    too, the currency of one that has none, and pairs others hold too that look like one fund."""
+    too, the currency of one that has none, pairs others hold too that look like one fund, and what
+    a security of unknown kind is that several portfolios hold."""
     from tik.api.routes import admin
 
     return [
@@ -107,14 +108,9 @@ def admin_questions(session: Session) -> list[Waiting]:
                 _fund_key(f.survivor_id, f.duplicate_id)
                 for f in same_fund.asked(session, None, is_admin=True)
             ),
+            *(_kind_key(i) for i in shared_open(session)),
         )
     ]
-
-
-def admin_kinds(session: Session, portfolio_ids: list[int]) -> list[Waiting]:
-    """What an admin is asked in these portfolios only, theirs: what a security is that others hold
-    too. Once, whichever of them it is asked in."""
-    return [Waiting(QUESTION, _kind_key(i)) for i in shared_open(session, portfolio_ids)]
 
 
 def files(session: Session, portfolio_id: int, now: datetime) -> list[Waiting]:

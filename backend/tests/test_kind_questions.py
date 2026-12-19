@@ -21,7 +21,7 @@ from tik.db.enums import (
     PriceUnit,
     SecurityKind,
 )
-from tik.db.models import Price, Security
+from tik.db.models import Portfolio, Price, Security
 from tik.ingest import claims
 from tik.ingest.rebuild import rebuild
 from tik.ingest.staging import PreviewChangedError
@@ -69,7 +69,9 @@ def test_a_number_no_list_has_is_asked_about_by_name(desk: Desk) -> None:  # noq
     assert question.note.params == {
         "security_id": desk.number().id, "security_name": "Fund", "number": "1111111"
     }  # fmt: skip
-    assert kind_questions(desk.session, desk.second.id, True) == []  # it doesn't hold it
+    # Only another portfolio holds it: its managers are asked, not an admin anywhere else.
+    assert kind_questions(desk.session, desk.second.id, True) == []
+    assert kind_questions(desk.session, None, True) == []
     # So is one only in transactions (sold since).
     desk.load(desk.second, replace(BY_NUMBER, key="2222222"), trades=True)
     assert asked(desk, second=True) == [(None, False)]
@@ -211,22 +213,75 @@ def test_one_that_others_hold_is_an_admins_and_neither_hears_of_the_other(desk: 
     desk.load(desk.second, BY_NUMBER)
     for second in (False, True):
         assert asked(desk, second) == [] and asked(desk, second, admin=True) == [(None, True)]
-    assert shared_open(desk.session, [desk.first.id, desk.second.id]) == [desk.number().id]
+    assert shared_open(desk.session) == [desk.number().id]
     with pytest.raises(KindClosedError):
         say(desk, K.BOND)
     say(desk, K.BOND, admin=True, manage=False)  # an admin, whatever their role there
     assert desk.number().kind is K.BOND
     assert asked(desk) == asked(desk, second=True) == []
-    assert shared_open(desk.session, [desk.first.id]) == []
+    assert shared_open(desk.session) == []
     with pytest.raises(KindClosedError):
         say(desk, K.STOCK, replaces=K.BOND)
     say(desk, K.STOCK, admin=True, manage=False, replaces=K.BOND)
     assert desk.number().kind is K.STOCK
 
 
+def other_portfolio(desk: Desk, demo: bool = False) -> int:  # noqa: F811
+    third = Portfolio(name="Third", is_demo=demo)
+    desk.session.add(third)
+    desk.session.commit()
+    return third.id
+
+
+def test_one_only_others_hold_is_asked_of_an_admin_by_name_and_number(desk: Desk) -> None:  # noqa: F811
+    desk.load(desk.first, BY_NUMBER)
+    desk.load(desk.second, BY_NUMBER)
+    sid, third = desk.number().id, other_portfolio(desk)
+    assert kind_questions(desk.session, third, False) == []
+    [question] = kind_questions(desk.session, third, True)
+    assert (question.answer, question.shared, question.here) == (None, True, False)
+    assert question.note.params == {  # no id: its details don't open here
+        "security_name": "Fund", "number": "1111111"
+    }  # fmt: skip
+    at = (desk.session, third)
+    with pytest.raises(KindClosedError):
+        answer_kind(*at, False, True, sid, K.BOND)
+    answer_kind(*at, True, False, sid, K.MUTUAL_FUND)
+    assert (desk.number().kind, desk.number().kind_source) == (K.MUTUAL_FUND, KindSource.MANUAL)
+    assert takes_price_file(desk.session, desk.number())  # Maya's file is suggested again
+    answer_kind(*at, True, False, sid, K.BOND, K.MUTUAL_FUND)
+    assert desk.number().kind is K.BOND
+
+
+def test_an_answer_from_before_others_got_it_is_an_admins_to_change_anywhere(desk: Desk) -> None:  # noqa: F811
+    desk.load(desk.first, BY_NUMBER)
+    say(desk, K.STOCK)
+    third = other_portfolio(desk)
+    assert kind_questions(desk.session, third, True) == []
+    desk.load(desk.second, BY_NUMBER)
+    assert [q.answer for q in kind_questions(desk.session, third, True)] == [K.STOCK]
+    assert shared_open(desk.session) == []
+
+
+def test_one_every_holder_only_has_from_before_its_transactions_is_not_asked(desk: Desk) -> None:  # noqa: F811
+    later = replace(BY_NUMBER, key="2222222")
+    for portfolio in (desk.first, desk.second):
+        desk.load(portfolio, BY_NUMBER, day=date(2023, 6, 30))
+    third = other_portfolio(desk)
+    assert len(kind_questions(desk.session, third, True)) == 1
+
+    def numbers() -> list[str]:
+        return [q.tase_number for q in kind_questions(desk.session, third, True)]
+
+    for portfolio, left in ((desk.first, ["1111111"]), (desk.second, ["2222222"])):
+        desk.load(portfolio, later, day=date(2023, 9, 30))
+        desk.load(portfolio, later, day=LAST, trades=True)
+        assert numbers() == left  # the first time, the second portfolio still counts it
+
+
 def test_a_portfolios_own_is_for_its_managers(desk: Desk) -> None:  # noqa: F811
     desk.load(desk.first, BY_NUMBER)
-    assert shared_open(desk.session, [desk.first.id]) == []
+    assert shared_open(desk.session) == []
     with pytest.raises(KindNotAManagerError):
         say(desk, K.BOND, admin=True, manage=False)
     say(desk, K.BOND)
@@ -241,6 +296,10 @@ def test_the_demo_shares_nothing_and_is_asked_nothing(desk: Desk) -> None:  # no
     desk.session.commit()
     assert asked(desk) == [(None, False)]
     assert asked(desk, second=True, admin=True) == []
+    assert shared_open(desk.session) == []
+    desk.second.is_demo = False
+    desk.session.commit()
+    assert kind_questions(desk.session, other_portfolio(desk, demo=True), True) == []
 
 
 def test_a_bond_report_replaces_an_answer_and_says_so(desk: Desk) -> None:  # noqa: F811

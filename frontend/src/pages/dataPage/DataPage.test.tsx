@@ -2052,6 +2052,33 @@ describe("the Data page", () => {
       expect(within(own).queryByRole("button", { name: "Bond" })).toBeNull();
     });
 
+    it("names one that only other portfolios hold without opening its details", async () => {
+      const elsewhere = (over: Partial<Kind> = {}) =>
+        unknown({
+          shared: true,
+          note: { ...unknown().note, params: { security_name: "Old paper", number: "1111111" } },
+          ...over,
+        });
+      state.kinds = [elsewhere()];
+      state.writes["POST /api/health/kinds"] = () => {
+        state.kinds = [elsewhere({ answer: "mutual_fund", holdings: null })];
+        return [204, null];
+      };
+      renderPage();
+      const card = await kindCard();
+      expect(card).toHaveTextContent("What is Old paper (security number 1111111)?");
+      expect(card).toHaveTextContent(s.whatKind.shared);
+      expect(within(card).queryByRole("button", { name: "Old paper" })).toBeNull();
+      fireEvent.click(within(card).getByRole("button", { name: "Mutual fund" }));
+      expect(await within(card).findByText(/Recorded: .*Old paper.*fund/)).toBeInTheDocument();
+      expect(writes("POST")[0]?.body).toEqual({
+        security_id: 41,
+        kind: "mutual_fund",
+        replaces: null,
+      });
+      expect(within(card).queryByText(s.whatKind.holdingsUnknown)).toBeNull();
+    });
+
     it("is worded in Hebrew too", async () => {
       state.kinds = [unknown()];
       renderPage("he");

@@ -88,7 +88,7 @@ def test_another_portfolios_security_is_neither_shown_nor_answered(
     assert stored(client, sid) == (SecurityKind.ETF, None)
 
 
-def test_one_others_hold_is_asked_of_an_admin_who_has_it(
+def test_one_others_hold_is_asked_of_an_admin_in_any_portfolio(
     client: TestClient, fake: FakeProvider
 ) -> None:
     enter(client, fake, EMAIL)
@@ -99,19 +99,29 @@ def test_one_others_hold_is_asked_of_an_admin_who_has_it(
     error(answer(client, mine, sid), 409, "question_closed")
     enter(client, fake, BOSS)
     other = add_portfolio(client, "Boss's", BOSS)
-    # The admin's portfolio doesn't hold it, so it isn't asked there, nor told of.
-    assert client.get(URL, headers=head(other)).json() == []
-    error(answer(client, other, sid), 409, "question_closed")
+    alone = hold(client, theirs, "2222222")  # one other portfolio's own: not the admin's
+    # The admin's portfolio doesn't hold it: its name and number, and nothing else.
+    (q,) = client.get(URL, headers=head(other)).json()
+    assert q == {
+        "security_id": sid, "shared": True, "answer": None, "holdings": None,
+        "note": {"code": "what_kind", "text": "What is Old paper (security number 1111111)?",
+                 "params": {"security_name": "Old paper", "number": "1111111"}},
+    }  # fmt: skip
+    assert questions(client, other) == 1
+    error(answer(client, other, alone), 409, "question_closed")
     with db(client).sessions() as s:
-        assert waiting.admin_kinds(s, [other]) == []
+        assert [w.key for w in waiting.admin_questions(s)] == [f"kind:{sid}"]
         uid = s.query(User.id).filter_by(email=BOSS).scalar()
         s.add(Membership(user_id=uid, portfolio_id=mine, role=Role.VIEW))
         s.commit()
-        assert [w.key for w in waiting.admin_kinds(s, [other, mine])] == [f"kind:{sid}"]
-    (q,) = client.get(URL, headers=head(mine)).json()
-    assert q["shared"] is True
-    assert answer(client, mine, sid, "mutual_fund").status_code == 204  # a viewer, but an admin
+    assert answer(client, other, sid, "mutual_fund").status_code == 204
     assert stored(client, sid) == (SecurityKind.MUTUAL_FUND, KindSource.MANUAL)
+    (q,) = client.get(URL, headers=head(other)).json()
+    assert (q["answer"], q["holdings"]) == ("mutual_fund", None)  # its details are the holders'
+    (q,) = client.get(URL, headers=head(mine)).json()
+    assert q["shared"] is True and q["note"]["params"]["security_id"] == sid
+    assert q["holdings"] is not None
+    # A viewer, but an admin.
     assert answer(client, mine, sid, "bond", "mutual_fund").status_code == 204
 
 

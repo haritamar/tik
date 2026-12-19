@@ -241,20 +241,18 @@ def test_a_pair_others_hold_too_is_an_admins_whatever_their_role(
     assert summaries(services, boss, other) == [(FCM, 1, None)]
 
 
-@pytest.mark.parametrize("invited", [False, True])
-def test_what_a_shared_security_is_waits_for_an_admin_who_has_it(
+def test_what_a_shared_security_is_waits_for_an_admin_with_any_portfolio(
     b: Browser,  # noqa: F811
     services: Services,  # noqa: F811
     clock: Clock,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
-    invited: bool,
 ) -> None:
-    """Only of the portfolios the admin manages, and once; a manager who isn't one isn't told."""
+    """Once, whatever their role and whoever holds it; a manager who isn't an admin isn't told."""
     boss, other = Phone(FCM), Phone(APPLE)
     turn_on(b, boss, kinds=["questions"])
     turn_on(b, other, as_=OTHER, kinds=["questions"])
     b.enter(MANAGER)
     pids = [b.portfolio("One"), b.portfolio("Two")]
+    own = b.portfolio("Own")
     with db_of(b.client).sessions() as s:
         paper = Security(tase_number="1111111", name="Old paper", currency="ILS",
                          price_unit=PriceUnit.AGOROT, kind=SecurityKind.ETF)  # fmt: skip
@@ -265,21 +263,16 @@ def test_what_a_shared_security_is_waits_for_an_admin_who_has_it(
             buy(s, holder, paper)
         s.commit()
     join(b, OTHER, pids[0], Role.MANAGE)
-    monkeypatch.setattr(
-        waiting, "questions", lambda *_, **__: []
-    )  # of the portfolio's own: not here
     clock.at(8)
     morning()
-    assert summaries(services, boss, other) == []  # the admin has neither portfolio
-    if invited:  # what was open when they began to manage it isn't news
-        b.enter(MANAGER)
-        b.invite(pids[0], ADMIN)
-        accept(b, ADMIN)
-    else:
-        for pid in pids:
-            join(b, ADMIN, pid, Role.MANAGE)
+    assert summaries(services, boss, other) == []  # the admin has no portfolio
+    join(b, ADMIN, own, Role.VIEW)  # one that doesn't hold it
     morning()
-    assert summaries(services, boss, other) == ([] if invited else [(FCM, 1, None)])
+    assert summaries(services, boss, other) == [(FCM, 1, None)]
+    for pid in pids:
+        join(b, ADMIN, pid, Role.VIEW)
+    morning()
+    assert summaries(services, boss, other) == []
 
 
 # ---------------------------------------------------------------------------------------------

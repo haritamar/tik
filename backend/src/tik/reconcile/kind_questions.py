@@ -2,10 +2,10 @@
 catalogs (a bond that matured, a share or a fund that was delisted) and no source prices it. Data
 asks "What is NAME?" instead of keeping a default fund kind in silence.
 
-The portfolio is asked only about securities it has rows of. A security is shared, so its managers
-answer while no other portfolio has rows of it; once one does, only an admin is asked, and still
-only in a portfolio that has rows of it (docs/plan/13-storage-backup-and-hosting-readiness.md,
-"Reports and shared securities"). The answer (bond, mutual fund, money market, share or ETF) is the
+A security is shared, so a portfolio's managers are asked only about one that no other portfolio has
+rows of; once several have, only an admin is asked, in any portfolio, by its name and number and
+never whose it is (#265; docs/plan/13-storage-backup-and-hosting-readiness.md, "Reports and shared
+securities"). The answer (bond, mutual fund, money market, share or ETF) is the
 security's kind with the source MANUAL, which the kind rule never changes (`tik.marketdata.kinds`);
 no import says it, so a rebuild keeps it. A money market answer counts the whole value as money
 market and has its prices' gaps judged as a money market fund's, as one the fund catalog lists.
@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from tik.access import demo_ids
 from tik.db.enums import ClaimField, KindSource, PriceSource, SecurityKind
 from tik.db.models import Account, HoldingsSnapshot, Price, Security, Transaction
-from tik.ingest.claims import lock_securities, open_claims, others_hold
+from tik.ingest.claims import holders, lock_securities, open_claims
 from tik.marketdata import catalog, fund_catalog
 from tik.marketdata.funder import FUNDER
 from tik.marketdata.tase import tase_number
@@ -52,14 +52,15 @@ class KindQuestion:
     security_id: int
     name: str
     tase_number: str
-    shared: bool  # another portfolio has rows of it, so only an admin is asked
+    shared: bool  # several portfolios have rows of it, so only an admin is asked
     answer: SecurityKind | None  # None: open
+    here: bool  # the portfolio it is asked in has rows of it, so its details open there
 
     @property
     def note(self) -> Note:
         return Note("what_kind", f"What is {self.name} (security number {self.tase_number})?",
-                    security_id=self.security_id, security_name=self.name,
-                    number=self.tase_number)  # fmt: skip
+                    security_id=self.security_id if self.here else None,
+                    security_name=self.name, number=self.tase_number)  # fmt: skip
 
 
 def listed(number: str) -> bool:
@@ -103,27 +104,40 @@ def _counted_ids(session: Session, portfolio_id: int) -> set[int]:
     return {i for i in ids if i is not None}
 
 
-def kind_questions(session: Session, portfolio_id: int, is_admin: bool) -> list[KindQuestion]:
-    """The portfolio's open questions and the answers that can be changed, by name, as far as
-    this user is the one who decides. None in the demo: nothing is answered there, and no list has
-    its invented securities."""
+def kind_questions(
+    session: Session, portfolio_id: int | None, is_admin: bool
+) -> list[KindQuestion]:
+    """The open questions and the answers that can be changed, by name, as far as this user is the
+    one who decides: the portfolio's own, that nobody else holds, and for an admin also those that
+    several portfolios hold, whichever they are (one that a single other portfolio holds is its
+    managers' to answer). With no portfolio: only those. None in the demo: nothing is answered
+    there, and no list has its invented securities."""
     if portfolio_id in demo_ids(session):
         return []
+    held = holders(session)
+    ids = [i for i, owners in held.items()
+           if (is_admin and len(owners) > 1) or owners == {portfolio_id}]  # fmt: skip
     # A report that says it is a bond is asked about as that, by the admin's own question.
     claimed = {c.security_id for c in open_claims(session) if c.field is ClaimField.KIND}
+    counted: dict[int, set[int]] = {}
+
+    def counts(security_id: int, owner: int) -> bool:
+        if owner not in counted:
+            counted[owner] = _counted_ids(session, owner)
+        return security_id in counted[owner]
+
     found = []
-    ids = _counted_ids(session, portfolio_id)
     for security in session.scalars(select(Security).where(Security.id.in_(ids))).all():
         answered = security.kind_source is KindSource.MANUAL
         if security.tase_number is None or not (
             answered or (security.id not in claimed and unknown_kind(session, security))
         ):
             continue
-        shared = others_hold(session, security.id, portfolio_id)
-        if shared and not is_admin:
-            continue
-        found.append(KindQuestion(security.id, security.name, security.tase_number, shared,
-                                  security.kind if answered else None))  # fmt: skip
+        owners = held[security.id]
+        if any(counts(security.id, owner) for owner in sorted(owners)):
+            found.append(KindQuestion(security.id, security.name, security.tase_number,
+                                      len(owners) > 1, security.kind if answered else None,
+                                      portfolio_id in owners))  # fmt: skip
     return sorted(found, key=lambda q: (q.name, q.security_id))
 
 
@@ -158,11 +172,6 @@ def answer_kind(
     session.flush()
 
 
-def shared_open(session: Session, portfolio_ids: list[int]) -> list[int]:
-    """The securities an admin is asked about in these portfolios because others hold them too."""
-    return sorted({
-        q.security_id
-        for portfolio_id in portfolio_ids
-        for q in kind_questions(session, portfolio_id, is_admin=True)
-        if q.shared and q.answer is None
-    })  # fmt: skip
+def shared_open(session: Session) -> list[int]:
+    """The securities an admin is asked about, in any portfolio, because several hold them."""
+    return [q.security_id for q in kind_questions(session, None, is_admin=True) if q.answer is None]

@@ -1234,16 +1234,17 @@ export interface paths {
      * Kind Question List
      * @description The portfolio's securities with a TASE number that is in none of TASE's lists and that no
      *     source prices (a bond that matured, say): what is each? Then the answers given, which can be
-     *     changed. One others hold too is listed for an admin only.
+     *     changed. One that several portfolios hold is listed for an admin only, in any portfolio, by its
+     *     name and number.
      */
     get: operations["listKindQuestions"];
     put?: never;
     /**
      * Answer Kind Question
      * @description Say what the security is, or change that answer (`replaces`: the one shown). The portfolio's
-     *     own is for its managers; one others hold too is for an admin who has this portfolio, whatever
-     *     their role here. One that isn't asked any more, or was answered otherwise meanwhile, answers
-     *     `question_closed`: nothing is written.
+     *     own is for its managers; one that several hold is for an admin, whatever their role here and
+     *     whether or not this portfolio has it. One that isn't asked any more, or was answered otherwise
+     *     meanwhile, answers `question_closed`: nothing is written.
      */
     post: operations["answerKindQuestion"];
     delete?: never;
@@ -4093,9 +4094,11 @@ export interface components {
     /**
      * KindQuestionOut
      * @description A TASE security that no list has and no source prices: the question "what is it?", or the
-     *     answer given (`answer`), which can be changed. `shared`: other portfolios hold it too, so
-     *     only an admin is asked and the answer changes it for everyone. `holdings`: for one answered
-     *     "mutual fund", what tik knows it holds (not a question: nothing waits on it); else null.
+     *     answer given (`answer`), which can be changed. `shared`: several portfolios hold it, so only
+     *     an admin is asked, in any portfolio, and the answer changes it for everyone; the note has no
+     *     `security_id` where this portfolio doesn't hold it. `holdings`: for one this portfolio holds
+     *     that was answered "mutual fund", what tik knows it holds (not a question: nothing waits on
+     *     it); else null.
      */
     KindQuestionOut: {
       /** Security Id */
