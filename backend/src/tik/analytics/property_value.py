@@ -248,7 +248,8 @@ class PropertyEstimate:
     lived_in: bool
     has_purchase: bool
     estimate: Estimate
-    owed: Decimal = ZERO  # on its mortgage, that day
+    # On its mortgage, that day; None while that isn't known: the property then counts in nothing.
+    owed: Decimal | None = ZERO
     mortgage: Mortgage | None = None
     # It has a mortgage and no statement of it is in: its figures are as if it had none.
     before_mortgage: bool = False
@@ -258,8 +259,9 @@ class PropertyEstimate:
         found = home.estimate(day)
         if found is None:
             return None
+        unknown = home.mortgage is not None and day < home.mortgage.known_from
         return cls(account_id, home.currency, home.lived_in, home.has_purchase, found,
-                   home.owed(day), home.mortgage,
+                   None if unknown else home.owed(day), home.mortgage,
                    home.has_mortgage and home.mortgage is None)  # fmt: skip
 
 
@@ -334,9 +336,10 @@ def _derived(account_id: int, home: Home, day: date, action: str, amount: Decima
 def bought_in(account_id: int, home: Home) -> Transaction:
     """The property's first value as money put in on its first day, so that its return starts
     there. Less what a renovation of that day already says, and what was owed then: the loan paid
-    that part, not the owner."""
+    that part, not the owner. A payment of that day is a row of its own, so it comes after."""
     day = home.start
-    amount = home.value(day) - home.renovations.get(day, ZERO) - home.owed(day)
+    owed = ZERO if home.mortgage is None else home.mortgage.owed_before_payments(day)
+    amount = home.value(day) - home.renovations.get(day, ZERO) - owed
     return _derived(account_id, home, day, "first value", amount)
 
 

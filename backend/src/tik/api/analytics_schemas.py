@@ -109,12 +109,15 @@ class PropertyEstimateOut(BaseModel):
         description="its owner lives in it: it counts in the value, the chart and the year's "
         "change, and in no return (the rent it saves isn't recorded)"
     )
-    owed: Money = Field(
+    owed: Money | None = Field(
         description="on its mortgage at the response's end, as a positive amount; 0 without a "
-        "statement of one. Between two statements it falls with each payment; after the last it "
-        "stays as it was"
+        "statement of one, null before `mortgage_known_from` (not known then, so the property "
+        "counts in no figure). Between two statements it falls with each payment; after the "
+        "last it stays as it was"
     )
-    equity: Money = Field(description="value - owed: what it adds to net worth")
+    equity: Money | None = Field(
+        description="value - owed: what it adds to net worth; null when `owed` is"
+    )
     mortgage_as_of: date | None = Field(
         description="the balance day of its last mortgage statement; None without one"
     )
@@ -136,7 +139,7 @@ class PropertyEstimateOut(BaseModel):
                    high=e.high, basis=e.basis, index_day=e.index_day, checked_day=e.checked.day,
                    checked_kind=e.checked.kind, checked_month_only=e.checked.month_only,
                    has_purchase=p.has_purchase, lived_in=p.lived_in, owed=p.owed,
-                   equity=e.value - p.owed,
+                   equity=None if p.owed is None else e.value - p.owed,
                    mortgage_as_of=p.mortgage.as_of if p.mortgage else None,
                    mortgage_known_from=p.mortgage.known_from if p.mortgage else None,
                    mortgage_missing_years=list(p.mortgage.missing) if p.mortgage else [],

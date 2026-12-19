@@ -15,6 +15,8 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from tik.analytics.loans import LoanOfYear, Mortgage, mortgage_of
+from tik.analytics.property_value import PropertyEstimate, load_home
+from tik.analytics.report import mortgage_lines
 from tik.api.main import create_app
 from tik.cli import main
 from tik.config import get_settings
@@ -190,6 +192,23 @@ def test_a_loan_replaced_in_the_next_january_is_owed_nothing_at_the_years_end() 
     m = known(loan(2022, "512000", "12000"), loan(2023, "0", "12000"),
               loan(2024, "488000", "12000", number="2"))  # fmt: skip
     assert m.moves == ((date(2023, 12, 31), D(-500000)), (date(2024, 1, 1), D(500000)))
+
+
+def test_a_part_of_a_linked_loan_repaid_takes_the_same_part_of_its_indexation() -> None:
+    """488,000 of principal and 100,000 of indexation, half of it repaid: 300,000 with the 12,000
+    the payments repaid, and nothing left that looks like a gain."""
+    old, new = loan(2022, "588000", "12000", linked="100000"), loan(
+        2023, "288000", "12000", linked="50000")  # fmt: skip
+    m = known(old, new)
+    assert m.moves == ((date(2023, 6, 30), D(-288000)),)
+    assert sum(m.lowered[k] for k in m.lowered if k[1].year == 2023) == 12000
+    # Replaced by a new loan of as much, it is no move.
+    m = known(old, new, loan(2023, "287000", "1000", (6, 7), number="2"))
+    assert m.moves == () and owed(m, "2023-12-31") == [575000]
+    # Indexation added that year is a cost, not a repayment.
+    m = known(old, loan(2023, "300000", "12000", linked="62000"))
+    [(_, moved)] = m.moves
+    assert moved == (D(-238000) * 588 / 488).quantize(D("0.01"))
 
 
 def test_a_like_for_like_refinance_moves_nothing() -> None:
@@ -380,6 +399,37 @@ def test_interest_from_before_the_property_counts_is_left_out(client: TestClient
     [year] = get(client, "costs", end="2023-12-31")["totals"]
     assert D(year["mortgage_interest"]) == 4000
     assert D(get(client, "summary", end="2023-12-31")["total"]["this_year"]["gain"]) == -4000
+
+
+@pytest.mark.parametrize(
+    ("day", "put_in"), [("2023-07-14", 506000), ("2023-07-15", 506000), ("2023-07-16", 505000)]
+)
+def test_a_payment_of_the_first_day_counts_once(client: TestClient, day: str, put_in: int) -> None:
+    """9,000 of principal and 1,000 of interest a month, 500,000 owed at the year's end. The
+    first value is the owner's part before that day's payment."""
+    home = add(client, first_value=BOUGHT | {"date": day, "kind": "known_value"})["account_id"]
+    months = {f"2023-{m:02}-15": "10000" for m in range(1, 13)}
+    statement(client, home, 2023, "500000", months, principal="108000", interest="12000")
+    year = get(client, "summary", end="2023-12-31")["total"]["this_year"]
+    assert (D(year["deposits"]), D(year["gain"])) == (put_in, 500000 - put_in)
+
+
+def test_what_was_owed_before_it_is_known_is_never_shown(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT | {"date": "2021-01-01"})["account_id"]
+    statement(client, home, 2023, "490000", {"2023-05-15": "10000"}, principal="10000")
+    for day, is_known in (("2023-06-30", False), ("2024-01-01", True)):
+        [p] = get(client, "allocation", day=day)["properties"]
+        if not is_known:
+            assert (p["owed"], p["equity"]) == (None, None)
+        else:
+            assert (D(p["owed"]), D(p["equity"])) == (490000, 510000)
+    with database(client).sessions() as session:
+        found = load_home(session, session.get_one(Account, home))
+    assert found is not None
+    estimate = PropertyEstimate.of(home, found, date(2023, 6, 30))
+    assert estimate is not None
+    [said] = mortgage_lines(estimate)
+    assert "isn't known, so it counts from 01/01/2024" in said
 
 
 def test_negative_equity_and_nothing_put_in_have_no_rate(client: TestClient) -> None:

@@ -104,6 +104,11 @@ class Mortgage:
         n = bisect.bisect_right(self.steps, day, key=lambda s: s[0])
         return self.steps[n - 1][1] if n else self.opening
 
+    def owed_before_payments(self, day: date) -> Decimal:
+        """What is owed on a day before its payments."""
+        paid = sum((part for (_, paid_on), part in self.lowered.items() if paid_on == day), ZERO)
+        return self.owed(day) + paid
+
     @property
     def days(self) -> list[date]:
         return [day for day, _ in self.steps]
@@ -242,6 +247,10 @@ def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> 
                     besides = ZERO
                 elif not loan.owed:  # paid off: its indexation too
                     besides = min(ZERO, loan.repaid_all - old.owed)
+                elif besides < 0:  # in part, and the same part of its indexation
+                    with_indexation = besides * old.owed / old.owed_principal
+                    gone = loan.owed + loan.repaid_all - old.owed
+                    besides = min(with_indexation, gone).quantize(CENT)
                 pay(loan, old.owed + besides)
                 ended = not loan.owed and loan.payments
                 day = _paid_off_on(max(loan.payments), drawn, begins) if ended else undated

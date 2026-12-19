@@ -5082,14 +5082,14 @@ export interface components {
       lived_in: boolean;
       /**
        * Owed
-       * @description on its mortgage at the response's end, as a positive amount; 0 without a statement of one. Between two statements it falls with each payment; after the last it stays as it was
+       * @description on its mortgage at the response's end, as a positive amount; 0 without a statement of one, null before `mortgage_known_from` (not known then, so the property counts in no figure). Between two statements it falls with each payment; after the last it stays as it was
        */
-      owed: string;
+      owed: string | null;
       /**
        * Equity
-       * @description value - owed: what it adds to net worth
+       * @description value - owed: what it adds to net worth; null when `owed` is
        */
-      equity: string;
+      equity: string | null;
       /**
        * Mortgage As Of
        * @description the balance day of its last mortgage statement; None without one

@@ -412,6 +412,9 @@ def mortgage_lines(p: PropertyEstimate) -> list[str]:
                 "as if it had none"]  # fmt: skip
     if p.mortgage is None:
         return []
+    if p.owed is None:
+        return ["what was owed on its mortgage then isn't known, so it counts from "
+                f"{p.mortgage.known_from:%d/%m/%Y}"]  # fmt: skip
     out = [f"{p.owed:,.0f} {p.currency} owed on its mortgage (its last statement is of "
            f"{p.mortgage.as_of:%d/%m/%Y}): {p.estimate.value - p.owed:,.0f} {p.currency} of it is "
            "the owner's"]  # fmt: skip
