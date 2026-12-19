@@ -781,6 +781,24 @@ def test_a_random_sequence_keeps_the_rules(desk: Desk, seed: int) -> None:
         pytest.fail(f"sequence {seed}:\n{expected}{done}", pytrace=False)
 
 
+def test_matches_by_a_symbol_taken_back_are_worked_out_again(desk: Desk) -> None:
+    """A manual file was saved on a listing by the symbol an admin had accepted for it, and the
+    answer was taken back since (seed 2208 in short)."""
+    done = run(desk, [
+        Load("first", "bank", "holdings", (Name("ILS", "FNDX", isin=True),), day=1),
+        Load("first", "broker", "both",
+             (Name("USD", "FNDX", isin=True), Name("ILS", isin=True, dividend=True))),
+        Load("first", "broker", "holdings", (Name("USD", "FND", isin=True),)),
+        Load("second", "broker", "holdings",
+             (Name("ILS", isin=True), Name("USD", isin=True)), day=1),
+        Load("first", "broker", "holdings", (Name("ILS", "FND", isin=True),), day=1),
+        Answer(accept=True, which=1),
+        Load("first", "manual", "transactions", (Name("ILS", "FND"),), day=2),
+        Undo(which=3),
+    ])  # fmt: skip
+    assert not done.broken and not done.unrecorded, str(done)
+
+
 def test_a_sequence_prints_as_steps_to_paste(desk: Desk) -> None:
     steps = [
         Load("first", "bank", "holdings", (Name("ILS", isin=True), Name("USD")), day=2),

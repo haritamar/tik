@@ -3113,8 +3113,13 @@ class ImportService:
             named = security.tase_number == name.key
         elif name.isin:
             named = security.isin == name.isin or (bare and self._isin_known(name.isin))
-        else:  # (a merge may have left another symbol)
-            named = not bare or security.symbol == (name.symbol or name.key)
+        else:  # (a merge may have left another symbol, and an answer taken back an older one)
+            symbol = name.symbol or name.key
+            named = (
+                not bare
+                or security.symbol == symbol
+                or self._asked(security, ClaimField.SYMBOL, symbol)
+            )
         if not named:
             return False
         # Another unit is another listing, unless an admin replaced a currency with its unit.
