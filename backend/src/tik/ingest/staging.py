@@ -484,7 +484,6 @@ class ImportService(Matching):
         self.raw = raw_store(settings)
         self.today = today
         self._replaying: int | None = None  # the import a rebuild is committing again
-        self._left_out: set[tuple[int, str]] = set()  # and its rows left out (see `replay`)
 
     # --- helpers -------------------------------------------------------------------------------
 
@@ -554,14 +553,6 @@ class ImportService(Matching):
         if imp.parser_version != CORRECTION_VERSION or imp.account_id is None:
             return
         out = {id(r) for _, rows in self._inside_reports(imp.account_id, result) for r in rows}
-        if not out:
-            return
-        fps = fingerprints(imp.account_id, [RowIdentity.of(r) for r in result.transactions])
-        self._left_out = {
-            (imp.account_id, fp)
-            for fp, r in zip(fps, result.transactions, strict=True)
-            if id(r) in out
-        }
         result.transactions = [r for r in result.transactions if id(r) not in out]
 
     def _as_answered(self, imp: Import, result: ParseResult) -> None:
@@ -2842,17 +2833,16 @@ class ImportService(Matching):
         self._restage(nxt, result)
         self._commit(nxt.id, nested=True)
 
-    def replay(self, imp: Import, *, commit: bool) -> set[tuple[int, str]]:
+    def replay(self, imp: Import, *, commit: bool) -> None:
         """Read a staged import again from its raw file, for a rebuild (its transactions are gone):
         with the account, period, holdings date and row dates it already has, and no backup.
         The rebuild sets the imports it commits again to staged first, so each one sees only
         what was committed before it, as when it was first imported. `commit`: commit it (a
         blocker or a read error raises, ImportError_ or the parser's error); else it stays held.
-        Returns the typed rows it left out (account, fingerprint), as they are inside a
-        report's period (only when committing: a held file still says so in its preview)."""
+        A corrections file committed again goes without its rows inside a report's period; a
+        held one still says so in its preview."""
         if imp.portfolio_id != self.portfolio_id:
             raise ImportError_(f"import {imp.id} belongs to another portfolio")
-        self._left_out = set()
         self._replaying = imp.id if commit else None
         try:
             self._restage(self._import(imp.id), self._parse(imp))
@@ -2862,7 +2852,6 @@ class ImportService(Matching):
                 self._suggest_period(imp)
         finally:
             self._replaying = None
-        return self._left_out
 
     def discard(self, imp_id: int) -> None:
         """Discard a staged file. The change is conditional on it still being staged in the

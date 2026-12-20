@@ -1119,6 +1119,13 @@ def commit_unchecked(
         commit(svc, file, account)
 
 
+def forget_order(session: Session) -> None:
+    """The imports as from before tik kept the order of commits: replayed by id."""
+    for imp in session.scalars(select(Import)):
+        summary = {k: v for k, v in (imp.summary_json or {}).items() if k != "committed_seq"}
+        imp.summary_json = summary
+
+
 @pytest.mark.parametrize("numbered", [True, False])
 def test_a_rebuild_leaves_out_corrections_inside_a_report(
     session: Session,
@@ -1139,10 +1146,8 @@ def test_a_rebuild_leaves_out_corrections_inside_a_report(
     commit_unchecked(svc, correction(*inside, kept), account, monkeypatch)
     assert len(corrections_left(session, account)) == 3
     assert account_health(session, account).status == "fail"  # they count twice
-    if not numbered:  # from before tik kept the order of commits
-        for imp in session.scalars(select(Import)):
-            summary = {k: v for k, v in (imp.summary_json or {}).items() if k != "committed_seq"}
-            imp.summary_json = summary
+    if not numbered:
+        forget_order(session)
     session.commit()
 
     assert rebuild(session, settings).corrections_left_out == 2
@@ -1182,6 +1187,39 @@ def test_a_rebuild_leaves_out_corrections_inside_a_year_with_no_movements(
     assert balance_rows(session) == reported
     health = account_health(session, account)
     assert health.status == "ok" and health.messages == []
+
+
+@pytest.mark.parametrize("earlier_report", [True, False])
+def test_a_rebuild_drops_corrections_staged_before_the_report_they_are_inside(
+    session: Session,
+    settings: Settings,
+    portfolio: Portfolio,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    earlier_report: bool,
+) -> None:
+    """Replayed by id, the corrections come first. With an earlier report they are committed and
+    the later report replaces their row; without one they wait for it and the row is left out."""
+    from tik.cli import main
+
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023)) if earlier_report else None
+    typed = svc.stage(correction("15/06/2024,deposit,,,,,ILS,3500,,,"))
+    account = commit(svc, yearly(2024, CLOSING_2023 if earlier_report else (D(0),) * 3), account)
+    reported = balance_rows(session)
+    svc.update(typed.id, account_id=account.id)
+    with monkeypatch.context() as m:
+        m.setattr("tik.ingest.staging.live_reports", lambda *_: [])
+        svc.commit(typed.id)
+    assert account_health(session, account).status == "fail"
+    forget_order(session)
+    session.commit()
+
+    assert main(["rebuild", "--yes"]) == 0
+    assert "1 row(s) entered by hand fall inside a report's period" in capsys.readouterr().out
+    session.expire_all()
+    assert balance_rows(session) == reported
+    assert account_health(session, account).status != "fail"
 
 
 def test_a_rebuild_after_the_corrections_were_imported_again_without_those_rows(

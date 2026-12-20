@@ -64,7 +64,7 @@ from tik.db.models import (
     StagedTransaction,
     Transaction,
 )
-from tik.importers.manual import MANUAL_PREFIX
+from tik.importers.manual import CORRECTION_ACTION, MANUAL_PREFIX
 from tik.ingest.claims import holders, rows_on
 from tik.ingest.estimates import match_estimated_dates
 from tik.ingest.queue import mark_all_previews_due
@@ -85,7 +85,7 @@ from tik.reconcile.transfers import (
     confirm_pair,
     set_outcome,
 )
-from tik.reconcile.unreported import COMMITTED_SEQ, commit_order, derive_unreported
+from tik.reconcile.unreported import COMMITTED_SEQ, commit_order, derive_unreported, live_reports
 
 Key = tuple[int, str]  # an account and a row's fingerprint: what stays when ids change
 
@@ -462,13 +462,12 @@ def _replay_all(
     service: Callable[[Import], ImportService],
     again: list[Import],
     result: RebuildResult,
-) -> set[Key]:
+) -> None:
     """Replay in commit order. An import older than the commit numbers is replayed by id, which
     was the order the web app staged them in, not always the order they were committed in: one
     that is blocked (a correction before the account's first official report, say) waits, with
     what it wrote undone, and is tried again after the others, until a pass makes no progress;
-    then the first one still waiting fails the rebuild. Returns the typed rows left out."""
-    left_out: set[Key] = set()
+    then the first one still waiting fails the rebuild."""
     waiting = sorted(again, key=commit_order)
     while waiting:
         later: list[Import] = []
@@ -476,7 +475,7 @@ def _replay_all(
         for imp in waiting:
             try:
                 with session.begin_nested():
-                    without = service(imp).replay(imp, commit=True)
+                    service(imp).replay(imp, commit=True)
             except ImportError_ as e:
                 if COMMITTED_SEQ in (imp.summary_json or {}):
                     raise RebuildFailed(f"import {imp.id} ({imp.file_name}): {e}") from e
@@ -486,14 +485,38 @@ def _replay_all(
             except Exception as e:
                 raise RebuildFailed(f"import {imp.id} ({imp.file_name}): {e}") from e
             result.imports_replayed += 1
-            left_out |= without
         if later and len(later) == len(waiting):
             first = later[0]
             raise RebuildFailed(
                 f"import {first.id} ({first.file_name}): {errors[first.id]}"
             ) from errors[first.id]
         waiting = later
-    return left_out
+
+
+def _corrections(session: Session) -> dict[Key, date]:
+    """The stored rows typed as corrections, with their days."""
+    rows = session.execute(
+        select(Transaction.account_id, Transaction.fingerprint, Transaction.value_date).where(
+            Transaction.raw_action.startswith(CORRECTION_ACTION)
+        )
+    )
+    return {(account_id, fingerprint): day for account_id, fingerprint, day in rows}
+
+
+def _gone_inside_reports(session: Session, before: dict[Key, date]) -> int:
+    """How many typed rows that were stored before aren't now, as a report states the figures of
+    their days: left out when their file was replayed, or replaced when the report was."""
+    now = _corrections(session)
+    gone = [(account_id, day) for (account_id, f), day in before.items()
+            if (account_id, f) not in now]  # fmt: skip
+    periods = {
+        account_id: [(r.period_from, r.period_to) for r in live_reports(session, account_id)]
+        for account_id in {account_id for account_id, _ in gone}
+    }
+    return sum(
+        any(start and end and start <= day <= end for start, end in periods[account_id])
+        for account_id, day in gone
+    )
 
 
 def _match_again(session: Session, settings: Settings, portfolio_ids: set[int]) -> None:
@@ -528,9 +551,7 @@ def _remove_empty(session: Session, created: set[int]) -> None:
 
 def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
     answers = _capture(session)
-    had: set[Key] = {
-        (a, f) for a, f in session.execute(select(Transaction.account_id, Transaction.fingerprint))
-    }
+    typed = _corrections(session)
     imports = list(
         session.scalars(
             select(Import)
@@ -568,9 +589,8 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
             )
         return services[imp.portfolio_id]
 
-    left_out = _replay_all(session, service, again, result)
-    # Not those of a file saved again without them, or that a report replaced: nothing changes.
-    result.corrections_left_out = len(left_out & had)
+    _replay_all(session, service, again, result)
+    result.corrections_left_out = _gone_inside_reports(session, typed)
     for imp in held:
         try:
             service(imp).replay(imp, commit=False)  # writes only after the file parsed
