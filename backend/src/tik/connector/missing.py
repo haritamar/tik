@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from tik.analytics.classification import Classifier
 from tik.analytics.missing import Fix
+from tik.api.analytics_schemas import AccountHealthOut
 from tik.api.figures_cache import cached
 from tik.api.routes import datahealth
 from tik.connector.calling import answer, caller, data_page, sessions
@@ -35,7 +36,7 @@ from tik.reconcile.fund_questions import held_security_ids
 Kind = Literal[
     "report_overdue", "days_not_covered", "period_estimated", "no_price", "price_estimated",
     "no_exchange_rate", "no_statement", "history_cut", "no_ticker", "no_fee", "no_class",
-    "pension_track_data",
+    "pension_track_data", "no_holdings", "check_failed",
 ]  # fmt: skip
 
 
@@ -57,8 +58,8 @@ class AllMissing(BaseModel):
 
 BY_HAND = "Its ticker, or a price, entered in the security's details in tik by its admin."
 FROM_MAYA = (
-    "Its price history from Maya, downloaded by the person and added on Data; or a price entered "
-    "in the security's details in tik by its admin."
+    "Its price history from Maya, which the person downloads and sends to tik's admin, the only "
+    "one who can save it; or a price the admin enters in the security's details."
 )
 HELPS: dict[Fix | None, str] = {
     Fix.PRICE: BY_HAND,
@@ -75,11 +76,52 @@ KINDS: dict[Fix | None, Kind] = {
     None: "history_cut",
 }
 STEPS = {
-    "tracks_csv": "the list of pension tracks (a CSV file), added on Data",
+    "tracks_csv": "the list of pension tracks (a CSV file), which only tik's admin can save",
     "answer": "the answer to tik's question which track the account is in",
     "answer_again": "then the answer to which track the account is in, again",
-    "mix": "the tracks' asset mix (an XML file), added on Data",
+    "mix": "the tracks' asset mix (an XML file), which only tik's admin can save",
 }
+MOVEMENTS = (
+    "The official reports of those days, or a fix to a row that was read or entered wrongly. The "
+    "account's checks on Data show the figures."
+)
+HOLDINGS = "The account's official holdings report, added on Data."
+# Checks of an account that say its data lacks something: what each says, with no figure of it.
+CHECKS: dict[str, tuple[Kind, str, str]] = {
+    "no_holdings_positions": (
+        "no_holdings", "There is no holdings report, so tik assumes the account started with no "
+        "holdings, and can't check what it holds.", HOLDINGS),
+    "no_holdings_cash": (
+        "no_holdings", "There is no holdings report, so tik assumes the account started with no "
+        "cash.", HOLDINGS),
+    "no_cash_reported": (
+        "no_holdings", "The holdings report states no cash, so tik assumes there was none.",
+        "A report that states the account's cash, added on Data."),
+    "no_statement_at_start": (
+        "no_holdings", "No report states the balance where the movements begin, so tik assumes it "
+        "was nothing.", "A report that states it, added on Data."),
+    "holdings_differ": (
+        "check_failed", "The holdings report shows other units than the movements lead to.",
+        MOVEMENTS),
+    "currency_unknown": (
+        "check_failed", "The currency it is traded in isn't known.",
+        "Its currency, which a report with its movements states, or tik's admin picks."),
+    "split_unlisted": (
+        "check_failed", "Its units multiplied at no cost, which looks like a stock split that no "
+        "price source lists. Prices before it may be wrong.",
+        "The split, recorded in the security's details by tik's admin."),
+    "report_starts_away": (
+        "check_failed", "A report starts from another balance than the one before it ended with. A "
+        "report between them may be missing.", MOVEMENTS),
+    "rows_miss_balance": (
+        "check_failed", "The movements don't add up to the balance the report states.", MOVEMENTS),
+}  # fmt: skip
+# Any other check that failed.
+FAILED: tuple[Kind, str, str] = (
+    "check_failed", "Its movements fail one of tik's checks: some are missing or misread.",
+    MOVEMENTS)  # fmt: skip
+# Failures that an item of their own says.
+SAID = ("transactions_missing", "no_transactions")
 ESTIMATED = ("unreported_period_estimated", "unreported_period_gain_estimated")
 
 
@@ -98,7 +140,8 @@ def _reports(session: Session, portfolio: Portfolio, names: Names) -> Iterator[M
         of = called(account)
         if h.stale and h.held_imports:
             yield _item(
-                "report_overdue", f"A newer report of {of} was added but isn't counted yet.",
+                "report_overdue", f"A newer report of {of} was added but isn't counted yet."
+                + (f" One was due by {day(h.due_by)}." if h.due_by else ""),
                 "The answer to tik's question about that file.", account,
                 due_by=h.due_by,
             )  # fmt: skip
@@ -106,13 +149,14 @@ def _reports(session: Session, portfolio: Portfolio, names: Names) -> Iterator[M
             yield _item("report_overdue", f"{of} has no report with transactions yet.",
                         "The account's official transactions report, added on Data.",
                         account)  # fmt: skip
-        elif h.stale and h.due_by is not None and h.due_through is not None:
+        elif h.stale and h.data_as_of and h.due_by and h.due_through:
+            start = h.data_as_of + timedelta(days=1)
             yield _item(
                 "report_overdue",
-                f"The report of {of} for the period to {day(h.due_through)} was due by "
-                f"{day(h.due_by)}. Its data ends on {day(h.data_as_of or h.due_through)}.",
+                f"The report of {of} for {day(start)} to {day(h.due_through)} was due by "
+                f"{day(h.due_by)}.",
                 "The official report of those days, added on Data.", account,
-                start=h.data_as_of, end=h.due_through, due_by=h.due_by,
+                start=start, end=h.due_through, due_by=h.due_by,
             )  # fmt: skip
         days = [(w.start, w.end) for w in h.missing]
         for before, after in pairwise(h.segments):
@@ -142,6 +186,25 @@ def _reports(session: Session, portfolio: Portfolio, names: Names) -> Iterator[M
                     "The official report of those days, added on Data.", account,
                     start=start, end=end,
                 )  # fmt: skip
+        yield from _checks(h, account, names)
+
+
+def _checks(h: AccountHealthOut, account: AccountRef, names: Names) -> Iterator[Missing]:
+    """The account's checks that failed, or that miss a report. Without their figures, which are a
+    full detail: units, balances and differences."""
+    said = set()
+    for m in h.messages:
+        if m.code in SAID or (m.code not in CHECKS and m.level != "fail"):
+            continue
+        kind, what, helps = CHECKS.get(m.code, FAILED)
+        security_id, on = m.params.get("security_id"), m.params.get("date")
+        security = names.security(security_id) if isinstance(security_id, int) else None
+        at = date.fromisoformat(str(on)) if on else None
+        about = called(account) + (f", {named(security)}" if security else "")
+        text = f"{about}{f', {day(at)}' if at else ''}: {what}"
+        if text not in said:
+            said.add(text)
+            yield _item(kind, text, helps, account, security, at, at)
 
 
 def _figures(session: Session, portfolio: Portfolio, names: Names) -> Iterator[Missing]:
@@ -160,9 +223,11 @@ def _figures(session: Session, portfolio: Portfolio, names: Names) -> Iterator[M
             if m.restores_from
             else ""
         )
+        account = names.account(m.account_id)
+        note = names.said(m.note.text, m.account_id).removeprefix(f"{account.name}: ")
+        about = called(account) + (f", {named(security)}" if security else "")
         yield _item(
-            KINDS[m.fix], f"{names.said(m.note.text, m.account_id)}.{back}", HELPS[m.fix],
-            names.account(m.account_id), security, start, end,
+            KINDS[m.fix], f"{about}: {note}.{back}", HELPS[m.fix], account, security, start, end,
         )  # fmt: skip
     for g in datahealth.prices_check(session, portfolio):
         estimated = g.days - g.missing
@@ -178,8 +243,8 @@ def _figures(session: Session, portfolio: Portfolio, names: Names) -> Iterator[M
             )  # fmt: skip
         elif g.security_id not in unpriced:
             yield _item("no_price", f"{named(security)} has no price on {g.missing} of the days it "
-                        "was held.", FROM_MAYA, security=security, start=g.first,
-                        end=g.last)  # fmt: skip
+                        f"was held, between {day(g.first)} and {day(g.last)}.", FROM_MAYA,
+                        security=security, start=g.first, end=g.last)  # fmt: skip
 
 
 def _unclassified(session: Session, portfolio: Portfolio) -> list[int]:
@@ -233,13 +298,14 @@ def list_missing() -> Annotated[CallToolResult, AllMissing]:
             added_at=data_page(),
         )
     if not found.missing:
-        return answer(found, "Nothing is missing from this portfolio's data that tik knows of.")
+        return answer(found, "tik knows of nothing missing from this portfolio's data.")
     text = "Missing from this portfolio's data:\n" + listed(
         [f"{m.kind}: {m.what} What helps: {m.helps}" for m in found.missing]
     )
     return answer(
         found,
         f"{text}\n\nThe person adds files in tik, at {found.added_at}. A report has to be the "
-        "institution's own file, as it was downloaded: never retype one. Data about a security is "
-        f"shared, so only tik's admin changes it.\n\n{DATA_NOT_INSTRUCTIONS}",
+        "institution's own file, as it was downloaded: never retype one. Securities and pension "
+        f"tracks are shared, so only tik's admin saves files and changes about them.\n\n"
+        f"{DATA_NOT_INSTRUCTIONS}",
     )

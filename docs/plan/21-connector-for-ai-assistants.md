@@ -33,7 +33,7 @@ Names are stable: a person's "always allow" in an assistant goes by the name. Re
 | `get_instructions` (kind of data) | read | What to send for this kind, what to ask the person when it is missing, and the checks tik makes |
 | `list_accounts` | read | Accounts and properties: id, name, kind, institution, currency, the days their data covers, the days a row may be added on; a property's address, area and, once tik stores one, the link to its sales (#31) |
 | `list_open_questions` | read | tik's open questions, with an id, what each answer does and the answers it takes |
-| `list_missing` | read | Overdue reports and statements, days no report covers, months without rent (#304), securities without a price, a class or a fee |
+| `list_missing` | read | Overdue reports and statements, days no report covers, an account's failed checks (without their figures), months without rent (#304), securities without a price, a class or a fee |
 | `list_prepared` | read | What this person's assistants sent for this portfolio and where it stands: waiting, saved or accepted, declined, ended |
 | `get_summary` | details | Value, cash and holdings per account, portfolio group and in total, on a day |
 | `get_returns` | details | Returns and gains, per account, group and in total, by year or by security |

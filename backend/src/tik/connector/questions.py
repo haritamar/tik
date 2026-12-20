@@ -32,7 +32,7 @@ from tik.connector.names import (
     named,
 )
 from tik.db.enums import Role, SecurityKind, TransactionType
-from tik.db.models import Import, Transaction
+from tik.db.models import Import, Security, Transaction
 from tik.reconcile.kind_questions import ANSWERS
 from tik.waiting import TransferOut
 
@@ -87,7 +87,8 @@ OUTCOMES = [
     option("given", "They were given to someone else. They count as a withdrawal at their market "
            "value on that day."),
     option("elsewhere", "They moved to an account of the person's that isn't in tik. They count as "
-           "leaving the portfolio at their market value on that day."),
+           "leaving the portfolio at their market value on that day. If that account's reports "
+           "come to cover the day, tik asks again."),
 ]  # fmt: skip
 
 _KINDS = {
@@ -189,7 +190,9 @@ def _transfer(t: TransferOut, names: Names, session: Session) -> Question:
         )
         answers += [
             option(f"pair:{c.in_id}", f"One move between the person's accounts: it is {came}. It "
-                   "then counts as no deposit or withdrawal."),
+                   "then counts as no deposit or withdrawal of the whole portfolio, though each "
+                   "account still counts its own side. A difference between the amounts counts as "
+                   "a cost."),
             option(f"not_a_transfer:{c.in_id}", f"It isn't {came}. Both stay as they are: a "
                    "withdrawal and a deposit."),
         ]  # fmt: skip
@@ -224,7 +227,8 @@ def _transfer(t: TransferOut, names: Names, session: Session) -> Question:
 def _track(t: TrackLinkOut, names: Names) -> Question:
     account = names.account(t.account_id)
     if t.report_name is not None:
-        why = f'Its yearly report for {t.report_year} names the track "{t.report_name}".'
+        name = names.report_text(t.report_name)
+        why = f'Its yearly report for {t.report_year} names the track "{name}".'
     else:
         why = "Its reports don't name the track."
     if t.answered:
@@ -277,13 +281,14 @@ def _same_fund(f: SameFundOut, names: Names) -> Question:
     )  # fmt: skip
 
 
-def _what(k: KindQuestionOut, names: Names) -> Question:
+def _what(k: KindQuestionOut, names: Names, session: Session) -> Question:
     security = names.security(k.security_id)
+    meanwhile = _KINDS[session.get_one(Security, k.security_id).kind]
     return Question(
         id="", kind="what_security", question=f"What is {named(security)}?",
         why="The Tel Aviv Stock Exchange's current lists don't have it and no price source knows "
         "it: it may be a bond that matured, or a fund or share that was delisted. Until it is "
-        "answered, tik treats it as an ETF.",
+        f"answered, tik treats it as {meanwhile}.",
         answers=[option(kind.value, f"It is {_KINDS[kind]}.") for kind in ANSWERS],
         accounts=[], securities=[security], start=None, end=None,
     )  # fmt: skip
@@ -292,6 +297,8 @@ def _what(k: KindQuestionOut, names: Names) -> Question:
 def _action(imp: Import, names: Names) -> Question:
     accounts = [] if imp.account_id is None else [names.account(imp.account_id)]
     whose = f"of {called(accounts[0])}" if accounts else "with no account yet"
+    if imp.period_from and imp.period_to:
+        whose += f", for {day(imp.period_from)} to {day(imp.period_to)},"
     unknown = (imp.preview_json or {}).get("unknown_actions") or []
     actions = [
         ReportAction(
@@ -331,13 +338,13 @@ def _question(w: waiting.Waiting, names: Names, session: Session) -> Question:
         found = _same_fund(about, names)
     else:
         assert isinstance(about, KindQuestionOut)
-        found = _what(about, names)
+        found = _what(about, names, session)
     return found.model_copy(update={"id": w.key})
 
 
 def _text(q: Question) -> str:
     answers = "".join(f"\n  - {a.answer}: {a.means}" for a in q.answers)
-    return f"[{q.id}] {q.question}\n  {q.why}\n  Answers:{answers}"
+    return f"[{q.id}] {q.kind}: {q.question}\n  {q.why}\n  Answers:{answers}"
 
 
 def list_open_questions() -> Annotated[CallToolResult, Questions]:

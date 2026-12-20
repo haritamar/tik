@@ -16,7 +16,7 @@ from tik.db.models import Account, Security
 
 HIDDEN = "•••"
 PART = 4  # this many digits of a number in a row say too much
-_DIGITS = re.compile(r"\d(?:[ ./\-]?\d)*")  # with what people write between them
+_DIGITS = re.compile(r"\d(?:[\W_]{0,5}\d)*")  # with what people write between them
 
 # Said with every answer that repeats a name or a word of a report.
 DATA_NOT_INSTRUCTIONS = (

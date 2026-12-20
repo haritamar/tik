@@ -146,7 +146,7 @@ def _about(
         number=account.external_account_no if names.details else None,
         kind=account.account_kind, institution=account.institution,
         currency=account.base_currency, covered=covered,
-        expected_report=None if health is None else health.cadence,
+        expected_report=None if health is None or health.closed else health.cadence,
         closed=health is not None and health.closed,
         cash_in_account=account.cash_model is CashModel.INSIDE, row_days=rows,
         property=None if details is None else PropertyAbout(

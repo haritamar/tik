@@ -4,8 +4,10 @@ full details no balance, return or account number is in any of them. Invented da
 # ruff: noqa: F811  (fixtures imported from test_connector and test_auth)
 from __future__ import annotations
 
+import inspect
 import json
 import re
+from collections.abc import Iterator
 from datetime import date, timedelta
 from typing import Any
 
@@ -15,16 +17,24 @@ from sqlalchemy import select, update
 from tik import waiting
 from tik.api.analytics_schemas import PriceGapOut
 from tik.api.routes import datahealth
-from tik.connector import accounts, tools
+from tik.connector import accounts, missing, tools
 from tik.connector.instructions import ROW_ACTIONS, TEXTS
 from tik.connector.names import HIDDEN, hide_long_numbers, hide_parts
 from tik.connector.permissions import Permission
 from tik.connector.questions import TYPES
 from tik.db.base import Base
-from tik.db.enums import AccountKind, Institution, Role, SecurityKind, TransactionType
-from tik.db.models import Account, Portfolio, Security
+from tik.db.enums import (
+    AccountKind,
+    ImportStatus,
+    Institution,
+    KindSource,
+    Role,
+    SecurityKind,
+    TransactionType,
+)
+from tik.db.models import Account, Import, Portfolio, Security
 from tik.importers.manual import ACTIONS
-from tik.reconcile import fund_questions
+from tik.reconcile import fund_questions, health
 from tik.reconcile.freshness import local_today
 
 from .. import test_same_fund as funds
@@ -36,7 +46,8 @@ from .test_auth import db, fake, hosted  # noqa: F401 (fixtures)
 from .test_connector import OTHER, a, b, documents, pid, share  # noqa: F401 (fixtures)
 from .test_people import ADMIN, MANAGER
 
-pytestmark = pytest.mark.postgres  # access control, and the checks' stored figures
+# Access control; on Postgres the figures are stored, and checked against fresh ones.
+pytestmark = [pytest.mark.postgres, pytest.mark.stored_figures]
 
 NAMES = ["get_instructions", "list_accounts", "list_open_questions", "list_missing",
          "list_prepared"]  # fmt: skip
@@ -74,6 +85,28 @@ def test_the_tools_are_listed_with_what_they_answer(a: Assistant) -> None:
         assert tool["outputSchema"]["type"] == "object" and tool["outputSchema"]["properties"]
 
 
+def says_all(text: str, items: list[dict[str, Any]]) -> None:
+    """Every value of each item is in the item's own part of the text."""
+    parts = re.split(r"\n- ", text)[1:]
+    assert len(parts) == len(items)
+
+    def values(value: Any) -> Iterator[str]:
+        if isinstance(value, dict):
+            for v in value.values():
+                yield from values(v)
+        elif isinstance(value, list):
+            for v in value:
+                yield from values(v)
+        elif value is not None and not isinstance(value, bool):
+            yield str(value)
+
+    for part, item in zip(parts, items, strict=True):
+        for value in values(item):
+            if re.fullmatch(r"\d{4}-\d\d-\d\d", value):
+                value = f"{date.fromisoformat(value):%d/%m/%Y}"
+            assert value in part or value.replace("_", " ") in part, (value, part)
+
+
 def test_an_empty_portfolio(a: Assistant) -> None:
     a.connect(pid(a.browser))
     data, text = result(a, "list_accounts")
@@ -82,7 +115,7 @@ def test_an_empty_portfolio(a: Assistant) -> None:
     data, text = result(a, "list_open_questions")
     assert data["questions"] == [] and "no open questions" in text
     data, text = result(a, "list_missing")
-    assert data["missing"] == [] and "Nothing is missing" in text
+    assert data["missing"] == [] and "nothing missing" in text
     data, text = result(a, "list_prepared")
     assert data == {"prepared": []} and "Nothing was sent" in text
 
@@ -242,6 +275,7 @@ def test_the_questions_are_those_data_counts(a: Assistant) -> None:
         assert len({o["answer"] for o in q["answers"]}) == len(q["answers"]) >= 1
         assert all(f"{o['answer']}: {o['means']}" in text for o in q["answers"])
         assert all(x["name"] in q["question"] for x in q["securities"])
+    says_all(text, data["questions"])
 
 
 def test_each_question_says_what_it_asks_and_what_the_answers_do(a: Assistant) -> None:
@@ -324,8 +358,6 @@ def test_a_viewer_reads_the_questions_and_cant_answer(a: Assistant) -> None:
 
 
 def test_a_file_whose_preview_is_being_made_again_still_asks(a: Assistant) -> None:
-    from tik.db.models import Import
-
     found = made(a)
     with db(a.browser.client).sessions.begin() as s:
         s.execute(update(Import).where(Import.preview_json.is_not(None)).values(preview_json={}))
@@ -411,6 +443,8 @@ def test_an_accounts_text_says_what_its_data_says(a: Assistant) -> None:
     data, text = result(a, "list_accounts")
     [emptied] = [x for x in data["accounts"] if x["name"] == "Emptied"]
     assert emptied["closed"] is True and emptied["cash_in_account"] is False
+    says_all(text, data["accounts"])
+    assert emptied["expected_report"] is None
     assert "closed, so no report is expected" in text
     assert "takes no deposit or withdrawal rows" in text
     assert data["accounts"][0]["id"] == min(found.accounts.values())
@@ -450,10 +484,11 @@ def test_missing_reports_prices_and_facts(a: Assistant, monkeypatch: pytest.Monk
         items.setdefault(m["kind"], []).append(m)
         assert m["what"] in text and m["helps"] in text
 
+    says_all(text, data["missing"])
     overdue = {m["account"]["name"]: m for m in items["report_overdue"]}
     late = overdue["Sent units"]
     assert (late["start"], late["end"], late["due_by"]) == (
-        "2025-12-31", "2026-01-31", "2026-02-10")  # fmt: skip
+        "2026-01-01", "2026-01-31", "2026-02-10")  # fmt: skip
     assert "no report with transactions yet" in overdue["Nothing yet"]["what"]
     assert "isn't counted yet" in overdue["Quiet"]["what"]  # its file waits for an answer
     gap = next(m for m in items["days_not_covered"] if m["account"]["name"] == "Holder")
@@ -470,6 +505,79 @@ def test_missing_reports_prices_and_facts(a: Assistant, monkeypatch: pytest.Monk
     assert unpriced == set(ids.values())
     assert {"Broker", "Holder"} <= {m["account"]["name"] for m in items["no_exchange_rate"]}
     assert data["added_at"].endswith("/#/data") and "never retype one" in text
+
+
+@pytest.mark.parametrize("held", [None, "25"])
+def test_a_failed_check_and_a_missing_holdings_report(a: Assistant, held: str | None) -> None:
+    """Data says the account's data is incomplete, so the tool does: without the figures."""
+    b = a.browser
+    today = local_today()
+    with db(b.client).sessions.begin() as s:
+        w = World(s)
+        s.delete(w.portfolio)
+        w.portfolio = s.get_one(Portfolio, pid(b))
+        w.count = 4000
+        start = today - timedelta(days=100)
+        paper = w.security("7300070", {start: "100"})
+        paper.kind, paper.kind_source = SecurityKind.STOCK, KindSource.CATALOG
+        holder = brokerage(s, w.portfolio, "Holder")
+        file = w.file(holder, period=(start, today))
+        w.row(file, start + timedelta(days=3), TransactionType.CASH_DEPOSIT, "5432")
+        w.row(file, start + timedelta(days=4), TransactionType.BUY, "-1000", paper, "10")
+        if held:
+            w.holdings(holder, today - timedelta(days=30), {paper: "10"}, cash="4432")
+            w.holdings(holder, today - timedelta(days=1), {paper: held}, cash="4432")
+    a.connect(pid(b))
+    data, text = result(a, "list_missing")
+    says_all(text, data["missing"])
+    kinds = [m["kind"] for m in data["missing"]]
+    assert ("check_failed" in kinds, kinds.count("no_holdings")) == (
+        (True, 0) if held else (False, 2)
+    )
+    assert "nothing missing" not in text and "4432" not in text and "15" not in re.sub(
+        r"\d\d/\d\d/\d{4}", "", text)  # fmt: skip
+    if held:
+        [m] = [m for m in data["missing"] if m["kind"] == "check_failed"]
+        assert m["security"]["tase_number"] == "7300070"
+        assert "other units than the movements lead to" in m["what"]
+
+
+def test_every_check_listed_is_one_tik_makes() -> None:
+    source = inspect.getsource(health)
+    assert all(f'"{code}"' in source for code in (*missing.CHECKS, *missing.SAID))
+    assert missing.FAILED[0] == "check_failed"
+
+
+def test_files_only_the_admin_saves_say_so() -> None:
+    for text in (missing.FROM_MAYA, missing.STEPS["tracks_csv"], missing.STEPS["mix"]):
+        assert "admin" in text and "added on Data" not in text
+
+
+def test_an_admins_token_isnt_asked_what_only_an_admin_answers(a: Assistant) -> None:
+    b = a.browser
+    b.enter(ADMIN)
+    mine, second = b.portfolio("Mine"), b.portfolio("Second")
+    with db(b.client).sessions.begin() as s:
+        one = funds.security(s, tase_number="9012345", name="ABCD LN")
+        other = funds.security(s, isin=funds.ISIN, symbol="ABCD", name="Example Index ETF")
+        for i in (mine, second):
+            portfolio = s.get_one(Portfolio, i)
+            funds.buy(s, funds.account(s, portfolio, Institution.EXCELLENCE), one)
+            funds.buy(s, funds.account(s, portfolio, Institution.IBKR), other,
+                      {"symbol": "ABCD", "listingExchange": "LSEETF"})  # fmt: skip
+    asked = b.client.get("/api/health/same-funds", headers={"X-Tik-Portfolio": str(mine)}).json()
+    assert len(asked) == 1  # in the app
+    a.connect(mine)
+    assert result(a, "list_open_questions")[0]["questions"] == []
+
+
+def test_a_file_being_saved_asks_nothing(a: Assistant) -> None:
+    made(a)
+    with db(a.browser.client).sessions.begin() as s:
+        s.execute(update(Import).where(Import.status == ImportStatus.STAGED)
+                  .values(commit_run_id=1))  # fmt: skip
+    a.connect(pid(a.browser))
+    assert "unknown_action" not in by_kind(a)
 
 
 def test_estimated_and_missing_prices(a: Assistant, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -491,7 +599,8 @@ def test_estimated_and_missing_prices(a: Assistant, monkeypatch: pytest.MonkeyPa
              gap(funds_ids[2], 4, 4, False)]  # fmt: skip
     monkeypatch.setattr(datahealth, "prices_check", lambda *_: found)
     a.connect(pid(b))
-    data, _ = result(a, "list_missing")
+    data, text = result(a, "list_missing")
+    says_all(text, data["missing"])
     assert [(m["kind"], m["security"]["id"]) for m in data["missing"]] == [
         ("price_estimated", funds_ids[0]), ("price_estimated", funds_ids[1]),
         ("no_price", funds_ids[2]),
@@ -519,6 +628,7 @@ def test_a_period_tik_estimated_needs_its_report(a: Assistant) -> None:
     data, text = result(a, "list_missing")
     [m] = [m for m in data["missing"] if m["kind"] == "period_estimated"]
     assert (m["start"], m["end"]) == ("2024-01-01", "2024-12-31")
+    says_all(text, data["missing"])
     assert "5678" not in text and "pension_track_data" in text
 
 
@@ -528,7 +638,8 @@ def test_a_period_tik_estimated_needs_its_report(a: Assistant) -> None:
 def test_numbers_are_hidden_in_names() -> None:
     numbers = ["12-345678/90", "U7654321"]
     for name in ("Bank 12-345678/90", "Bank 1234567890", "Bank 345678", "Bank 12 345 678",
-                 "IB u7654321", "IB 4321"):  # fmt: skip
+                 "IB u7654321", "IB 4321", "Bank 345 - 678 - 90", "Bank 345_678",
+                 "Bank 345  678", "Bank 345\u2013678", "Bank 345\u2011678"):  # fmt: skip
         assert hide_parts(name, numbers) == f"{name.split()[0]} {HIDDEN}", name
     for name in ("Savings 2019", "12 Invented St", "Bank 90", "U7"):
         assert hide_parts(name, numbers) == name
