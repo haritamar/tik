@@ -187,6 +187,61 @@ test("several files: the ready ones are approved together, one that asks stays",
   await noSidewaysScroll(page);
 });
 
+test("a mortgage statement: say which property, then dismiss the missing notices", async ({
+  page,
+}, info) => {
+  const language = info.project.name.startsWith("he") ? "he" : "en";
+  const s = (language === "he" ? he : en).data;
+  await openData(page, info, language, "mortgage");
+  const portfolio = await page.evaluate(() => localStorage.getItem("tik-portfolio") ?? "");
+  for (const name of ["Example Street 1", "Example Street 2"]) {
+    const added = await page.request.post("/api/properties", {
+      headers: { ...CSRF, "X-Tik-Portfolio": portfolio },
+      data: {
+        name,
+        country: "IL",
+        occupancy: "lived_in",
+        first_value: { date: "2023-01-01", amount: "1000000", kind: "purchase" },
+      },
+    });
+    expect(added.ok()).toBe(true);
+  }
+  await page.reload();
+
+  const file = "otsar_mortgage_2024.pdf";
+  await page.getByLabel(s.add.pick).setInputFiles(`${SYNTHETIC}/${file}`);
+  const card = page.getByRole("article", { name: file });
+  // The statement names no property, and can't make one: pick from those there are.
+  const property = card.getByLabel(s.import.whichProperty);
+  await expect(property.getByRole("option")).toHaveCount(3); // "choose", and the two
+  await expect(card.getByRole("button", { name: s.import.useProperty })).toBeDisabled();
+  await property.selectOption({ label: "Example Street 2" });
+  await noSidewaysScroll(page);
+  await card.getByRole("button", { name: s.import.useProperty }).click();
+  await expect(property).toBeHidden();
+  await card.getByRole("button", { name: s.import.confirm }).click();
+  await expect(card).toBeHidden();
+
+  // The year's months have no notice yet: they are asked for, until dismissed.
+  const section = page.getByRole("region", { name: s.mortgage.sectionTitle });
+  const missing = section.getByRole("article", { name: "Example Street 2" });
+  await expect(missing).toContainText("2024");
+  await expect(section.getByRole("article")).toHaveCount(1);
+  await noSidewaysScroll(page);
+  await missing
+    .getByRole("button", { name: s.mortgage.dismissFor.replace("{{name}}", "Example Street 2") })
+    .click();
+  await expect(section).toBeHidden();
+  // Not only until the next load.
+  const reloaded = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/api/properties" && r.request().method() === "GET",
+  );
+  await page.reload();
+  await reloaded;
+  await expect(page.getByRole("heading", { name: s.freshness.title })).toBeVisible();
+  await expect(section).toBeHidden();
+});
+
 test.describe("answers", () => {
   // Its own server (ANSWERS_PORT in playwright.config.ts): the Transactions test imports the
   // same Otsar file, and an account number belongs to one portfolio.

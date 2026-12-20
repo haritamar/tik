@@ -37,7 +37,9 @@ class NoticeOfMonth:
 
     interest: Decimal
     fees: Decimal
-    whole: bool = True  # False: an account that has notices before and after has none of it
+    # False: an account that has notices before and after has none of it (a year's statement that
+    # they all add up to says that nothing is missing).
+    whole: bool = True
 
 
 def notices_by_month(
@@ -131,7 +133,12 @@ class LoanInterest:
         loans = self.statements.get(year)
         if loans is not None:  # a month with a part of its notices is a missing one: what is left
             expected = sorted({*expected, *(m for m, n in got.items() if not n.whole)})
-            got = {m: n for m, n in got.items() if n.whole}
+            said = sum((n.interest for n in got.values()), ZERO)
+            left = sum((x.interest for x in loans), ZERO) - said
+            # Unless every month has some and they come to the year's: nothing is missing then (the
+            # mortgage moved to another bank account and back).
+            if abs(left) > ROUNDING or any(m not in got for m in expected):
+                got = {m: n for m, n in got.items() if n.whole}
         in_months = sum((n.interest for n in got.values()), ZERO)
         missing = [m for m in expected if m not in got]
         if loans is None:

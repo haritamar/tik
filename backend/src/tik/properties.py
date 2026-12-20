@@ -303,7 +303,9 @@ def delete_property(
         .values(account_id=None)
     )
     session.flush()
-    mark_previews_due(session, account.portfolio_id, accounts=moved, accountless=True)
+    mark_previews_due(
+        session, account.portfolio_id, accounts=moved, accountless=True, other_accounts=True
+    )
     session.execute(delete(Transaction).where(Transaction.account_id == account.id))
     session.execute(delete(LoanYear).where(LoanYear.account_id == account.id))  # names its import
     session.execute(delete(Import).where(Import.id.in_(gone)))

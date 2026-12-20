@@ -84,6 +84,19 @@ describe("NoteText", () => {
     expect(screen.getByText(/250,000.* still owed on 31\/12\/2023/)).toBeInTheDocument();
   });
 
+  it("formats both amounts when a notice's fees change", () => {
+    renderWithProviders(
+      <NoteText
+        note={{
+          code: "mortgage_notice_fees_replaced",
+          params: { month: "2023-05-01", amount: "4", old_amount: "3.5", currency: "ILS" },
+          text: "x",
+        }}
+      />,
+    );
+    expect(screen.getByText(/₪4\.00, replace the .*₪3\.50 saved for 05\/2023/)).toBeInTheDocument();
+  });
+
   it("picks the plural form by count, and the wording by direction", () => {
     renderWithProviders(
       <>

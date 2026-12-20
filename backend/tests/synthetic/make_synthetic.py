@@ -1532,6 +1532,8 @@ FILES = {
     "clal_policy_residual.pdf": _policy_third_year,
     "clal_policy_quarterly.pdf": policy_quarterly_pdf,
     "otsar_mortgage.pdf": mortgage_pdf,
+    # A year whose notices are all due by now, for the browser test of the missing ones.
+    "otsar_mortgage_2024.pdf": partial(mortgage_pdf, year=2024),
     "otsar_mortgage_notice.pdf": partial(mortgage_notice_pdf, 5, 2031, D("1320.45"), D("3.10")),
     "otsar_mortgage_older.pdf": partial(mortgage_pdf, year=2030, older=True),
     "ibkr_flex.xml": ibkr_flex_xml,

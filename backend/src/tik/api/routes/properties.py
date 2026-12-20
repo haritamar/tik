@@ -330,7 +330,8 @@ def update_property(
         ask(details)
     if body.name is not None and body.name != account.display_name:
         account.display_name = body.name
-        mark_previews_due(session, account.portfolio_id, accountless=True)  # they list its name
+        # The files that list its name, or say that a loan is on it too.
+        mark_previews_due(session, account.portfolio_id, accountless=True, other_accounts=True)
     _save(session)
     preview_again()
     return _out(session, details)

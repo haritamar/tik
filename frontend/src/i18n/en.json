@@ -2239,8 +2239,10 @@
     "two_currencies": "Your report gives <security>{{security_name}}</security> in two currencies: {{first}} and {{second}}. tik keeps one currency for each security: after you save the file, a question on the Data page asks which is right.",
     "two_currencies_notAdmin": "Your report gives <security>{{security_name}}</security> in two currencies: {{first}} and {{second}}. tik keeps one currency for each security: after you save the file, the administrator is asked which is right.",
     "currency_kept": "The report says <security>{{security_name}}</security> is traded in {{reported}}. tik keeps {{stored}}, as the administrator decided.",
-    "mortgage_notice_added": "A notice of another bank account, with {{amount}} for {{month}}, is already saved. The two add up.",
-    "mortgage_notice_replaced": "This replaces the notice saved for {{month}}, which had {{amount}} of interest."
+    "mortgage_notice_added": "Another bank account's notice for {{month}} has {{amount}} of interest. The two add up.",
+    "mortgage_notice_replaced": "This replaces the notice saved for {{month}}, which had {{amount}} of interest.",
+    "mortgage_notice_fees_replaced": "The fees on this notice, {{amount}}, replace the {{old_amount}} saved for {{month}}.",
+    "mortgage_loan_elsewhere": "Loan {{loan}} is also on a statement of {{property_name}}, so both properties would owe it. Is this the right property?"
   },
   "feedback": {
     "button": "Feedback",
