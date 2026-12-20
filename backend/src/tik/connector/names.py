@@ -103,13 +103,13 @@ class Names:
         if len(_digits(name)) < least:
             return True
 
-        def runs(text: str) -> set[str]:
-            return {_digits(run) for run in _DIGITS.findall(text)}
+        def runs(text: str) -> list[str]:
+            return [_digits(run) for run in _DIGITS.findall(text)]
 
-        def words(text: str) -> set[str]:
-            return {re.sub(r"^\W+|\W+$", "", w) for w in text.split() if _digits(w)}
-
-        return runs(name) <= runs(shown) and words(name) <= words(shown)
+        # A number whose digits stand together would be hidden in `shown` with any of them. One with
+        # letters between its digits may be spelled out of what is seen.
+        together = all(len(found := runs(n)) == 1 and len(found[0]) > 1 for n in self._numbers)
+        return together and set(runs(name)) <= set(runs(shown))
 
     def typed(self, name: str) -> str:
         """A name an account has, had or may get."""

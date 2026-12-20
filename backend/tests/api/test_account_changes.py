@@ -275,12 +275,22 @@ def test_a_guess_of_any_number_is_refused_right_or_wrong(
         assert (change["status"], change["now"]) == ("changed", free)
 
 
-def test_digits_it_sees_cant_be_put_together(a: Assistant) -> None:
-    account = new_account(a, external_account_no="A12B34", display_name="12 of 34, 2019")
+@pytest.mark.parametrize(
+    ("number", "seen", "guesses"),
+    [
+        ("A12B34", "12 of 34, 2019", ["12 34", "A12B34", "A12C34", "34 of 12"]),
+        ("12 A 34", "12 B 34", ["12 A 34", "12 C 34"]),
+        ("3/", "3", ["3/", "3-", "Flat 3"]),
+        (NUMBER, "Since 2019", ["2019 5", "20195"]),
+    ],
+)
+def test_what_it_sees_cant_be_put_together_to_a_number(
+    a: Assistant, number: str, seen: str, guesses: list[str]
+) -> None:
+    account = new_account(a, external_account_no=number, display_name=seen)
     a.connect(pid(a.browser), "settings")
-    for guess in ("12 34", "A12B34", "2019 5", "12b of 34"):
+    for guess in guesses:
         assert update_it(a, account, name=guess)[0]["status"] == "refused", guess
-    assert update_it(a, account, name="34, 2019 and 12")[0]["status"] == "changed"
 
 
 # --- undoing -----------------------------------------------------------------------------------
