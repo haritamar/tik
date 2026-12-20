@@ -618,7 +618,14 @@ def test_a_propertys_note_says_what_its_value_rests_on() -> None:
     owing = home(owed="400000", equity="600000", mortgage_as_of="2024-12-31",
                  mortgage_known_from="2024-01-01", mortgage_missing_years=[2022, 2023])  # fmt: skip
     says(_property(owing, "Flat"), "Owed on its mortgage: 400,000.00 ILS", "31/12/2024",
-         "leaves 600,000.00 ILS", "count from 01/01/2024", "of 2022, 2023 are missing")  # fmt: skip
+         "leaves 600,000.00 ILS", "figures start on 01/01/2024",
+         "of 2022, 2023 are missing, so what it owed before then doesn't count")  # fmt: skip
+    assert "no rate" not in _property(owing, "Flat")
+    for owed, equity, why in (("1000000", "0", "fully financed by its mortgage"),
+                              ("1050000", "-50000", "worth less than its mortgage")):  # fmt: skip
+        loan = {"owed": owed, "equity": equity, "mortgage_as_of": "2024-12-31"}
+        says(_property(home(**loan), "Flat"), "no rate of return", why)
+        assert "no rate" not in _property(home(**loan, lived_in=True), "Flat")
     unknown = home(owed=None, equity=None)
     says(_property(unknown, "Flat"), "isn't known on this day")
     says(_property(home(before_mortgage=True, lived_in=True), "Flat"), "as if without it",

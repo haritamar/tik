@@ -296,14 +296,25 @@ def _property(p: PropertyEstimateOut, name: str) -> str:
             f"Owed on its mortgage: {own(p.owed)}, by the statement of {day(p.mortgage_as_of)}, "
             f"which leaves {own(p.equity)}."
         )
+        if p.equity <= 0 and not p.lived_in:
+            said.append(
+                "It has no rate of return, as it is worth less than its mortgage, so there is no "
+                "money of its owner's own in it."
+                if p.equity < 0
+                else "It has no rate of return, as it is fully financed by its mortgage, so none "
+                "of its owner's own money is in it."
+            )
     if p.mortgage_known_from is not None:
         said.append(
-            f"Its value and returns start on {day(p.mortgage_known_from)}, as what was owed "
+            f"Its figures start on {day(p.mortgage_known_from)}, as what was owed "
             "before isn't known."
         )
     if p.mortgage_missing_years:
         years = ", ".join(str(y) for y in p.mortgage_missing_years)
-        said.append(f"The mortgage's statements of {years} are missing.")
+        said.append(
+            f"The mortgage's statements of {years} are missing, so what it owed "
+            "before then doesn't count."
+        )
     return " ".join(said)
 
 
