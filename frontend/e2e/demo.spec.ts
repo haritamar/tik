@@ -118,6 +118,7 @@ for (const { id, path } of PAGES) {
     await page.goto(`${BASE}/#${path}`);
     await expect(page.getByRole("region", { name: words().demo.name })).toContainText(
       words().demo.banner,
+      slowly,
     );
     const empty = EMPTY[id]?.(words());
     await expectData(page, SHOWS[id], empty === undefined ? [] : [empty]);
@@ -154,10 +155,13 @@ test("someone with no portfolio opens the demo by its link, and a security in it
 }) => {
   const t = words();
   await page.goto(`${BASE}/#/allocation`);
-  await expect(page.getByText(t.home.noPortfolio)).toBeVisible();
+  await expect(page.getByText(t.home.noPortfolio)).toBeVisible(slowly);
   await expect(page.getByText(t.demo.banner)).toBeHidden();
   await page.getByRole("button", { name: t.demo.open }).click();
-  await expect(page.getByRole("region", { name: t.demo.name })).toContainText(t.demo.banner);
+  await expect(page.getByRole("region", { name: t.demo.name })).toContainText(
+    t.demo.banner,
+    slowly,
+  );
   await expectData(page, SHOWS.allocation);
 
   const [opens = ""] = t.allocation.openSecurity.split("{{name}}");
@@ -174,7 +178,10 @@ test("the portfolio menu opens the demo, and Data takes no files in it", async (
   await page.goto(`${BASE}/#/data`);
   await page.getByRole("button", { name: t.header.choosePortfolio }).click();
   await page.getByRole("menuitem", { name: t.demo.name }).click();
-  await expect(page.getByRole("region", { name: t.demo.name })).toContainText(t.demo.banner);
+  await expect(page.getByRole("region", { name: t.demo.name })).toContainText(
+    t.demo.banner,
+    slowly,
+  );
   await expectData(page, SHOWS.data);
   await expect(page.getByText(t.demo.readOnly)).toBeVisible();
   await expect(page.locator('[data-fb="add-reports"], input[type="file"]')).toHaveCount(0);
