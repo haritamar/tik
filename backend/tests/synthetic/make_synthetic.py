@@ -1498,6 +1498,52 @@ def pensia_mix_xml(
     ).encode()
 
 
+# The Tax Authority's deals export: an HTML table saved as .xls. A whole sale; one of two halves;
+# one of three thirds (0.999); a quarter sold alone; two halves of which one isn't at a market
+# price; and one the Tax Authority put at more than was declared.
+DEAL_COLUMNS = ["גוש חלקה", "יום מכירה", 'תמורה מוצהרת בש"ח', 'שווי מכירה בש"ח', "מהות",
+                "חלק נמכר", "ישוב", "שנת בניה", "שטח", "חדרים"]  # fmt: skip
+FLAT_KIND = "דירה בבית קומות"
+
+
+def _deal(parcel: str, day: str, price: str, share: str, built: str, area: str, rooms: str,
+          value: str | None = None, kind: str = FLAT_KIND) -> list[str]:  # fmt: skip
+    return [parcel, day, price, value or price, kind, share, "חיפה", built, area, rooms]
+
+
+DEALS = [
+    _deal("10001-0020-003", "12/05/2024", "1,400,000", "1.000", "1985", "70", "3"),
+    *[_deal("10001-0021-005", "03/06/2024", "770,000", "0.500", "1975", "70", "3")] * 2,
+    *[_deal("10001-0022-001", "20/02/2024", "560,000", "0.333", "", "70", "3.5")] * 3,
+    _deal("10002-0007-002", "10/09/2023", "365,000", "0.250", "1990", "73", ""),
+    _deal("10002-0011-009", "15/01/2024", "800,000", "0.500", "1968", "80", "4"),
+    _deal("10002-0011-009", "15/01/2024", "200,000", "0.500", "1968", "80", "4"),
+    _deal("10003-0001-014", "07/07/2024", "1,650,000", "1.000", "2004", "75", "3", "1,720,000",
+          "דירת גן"),
+]  # fmt: skip
+
+
+def tax_deals_xls(
+    rows: list[list[str]] = DEALS,
+    columns: list[str] = DEAL_COLUMNS,
+    count: int | None = None,
+    search: dict[str, str] | None = None,
+) -> bytes:
+    """`count`: what the file says it has (the rows' number when not given)."""
+    if search is None:
+        search = {"סוג נכס": "דירה", "מתאריך": "01/01/2023", "עד תאריך": "31/12/2024",
+                  "ישוב": "חיפה", "רחוב": "הדוגמה"}  # fmt: skip
+    above = "".join(f"<tr><td>{k}:</td><td>{v}</td></tr>" for k, v in search.items())
+    head = "".join(f"<th>{c}</th>" for c in columns)
+    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>\r\n" for r in rows)
+    return (
+        "\ufeff<html><head><meta charset='utf-8'><style>td {mso-number-format: '@'}</style></head>"
+        f"<body dir='rtl'><table>{above}</table>"
+        f"<div>מספר תוצאות: {len(rows) if count is None else count}</div>\r\n"
+        f"<table border='1'><tr>{head}</tr>\r\n{body}</table></body></html>\r\n"
+    ).encode()
+
+
 FILES = {
     "otsar_transactions.xls": otsar_transactions_xls,
     "otsar_transactions_extended.xls": lambda: otsar_transactions_xls(OTSAR_TXS_EXTENDED),
@@ -1536,6 +1582,7 @@ FILES = {
     "otsar_mortgage_2024.pdf": partial(mortgage_pdf, year=2024),
     "otsar_mortgage_notice.pdf": partial(mortgage_notice_pdf, 5, 2031, D("1320.45"), D("3.10")),
     "otsar_mortgage_older.pdf": partial(mortgage_pdf, year=2030, older=True),
+    "tax_deals.xls": tax_deals_xls,
     "ibkr_flex.xml": ibkr_flex_xml,
     "maya_fund_prices.csv": maya_prices_csv,
     "tase_mutual_funds.csv": tase_mutual_funds_csv,

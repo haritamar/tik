@@ -20,9 +20,12 @@ from enum import StrEnum
 from tik.analytics.property_value import BAND, Home, ValueBasis
 
 CENT = Decimal("0.01")
+# Shares are written rounded (a third is 0.333): those of one home add up to 1 within this.
+ROUNDING = Decimal("0.01")
 ENOUGH = 3  # with fewer sales there is no estimate
 
-# A price per m2 this many times the middle one's, or its inverse, is asked about.
+# A price per m2 this many times the middle one's, or its inverse, is asked about. So is a size
+# this many times the property's, and a part this many times as dear as another of its home.
 FAR = Decimal("1.5")
 # A whole home for less than this, by currency, looks like a price per m2 typed as the price.
 LEAST_PRICE = {"ILS": Decimal(200_000), "USD": Decimal(20_000)}
@@ -35,7 +38,21 @@ class SaleCheck(StrEnum):
     SAME_HOME = "same_home"  # two parts of what looks like one home, counted as two sales
     FAR_ABOVE = "far_above"  # the others' price per m2
     FAR_BELOW = "far_below"  # also what a part of a home entered as a whole looks like
+    UNEVEN = "uneven"  # its parts were sold at very different prices: one may not be a market's
+    AREA = "area"  # its size is far from the property's
     PART = "part"  # only a share was sold: said, not asked
+    VALUE = "value"  # the Tax Authority put it at another amount: said, not asked
+
+
+SAID = {SaleCheck.PART, SaleCheck.VALUE}
+
+
+@dataclass(frozen=True)
+class Part:
+    """One part of a home sold in parts, as a list of deals shows it."""
+
+    price: Decimal
+    share: Decimal
 
 
 @dataclass(frozen=True)
@@ -47,6 +64,10 @@ class Sale:
     rooms: Decimal | None = None
     floor: int | None = None
     note: str | None = None
+    # Of a sale read from a file: the rows it was joined from, when they are more than one, and what
+    # the Tax Authority put the share sold at. Neither counts in the estimate.
+    parts: tuple[Part, ...] = ()
+    sale_value: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -54,10 +75,13 @@ class Check:
     code: SaleCheck
     sale: int  # its place in the list, from 0
     other: int | None = None  # the earlier sale it looks the same as, or a part of
+    # Uneven: the whole home's price by its cheapest part, and by its dearest.
+    low: Decimal | None = None
+    high: Decimal | None = None
 
     @property
     def asks(self) -> bool:
-        return self.code is not SaleCheck.PART
+        return self.code not in SAID
 
     @property
     def key(self) -> str:
@@ -110,13 +134,21 @@ def _parts(a: Sale, b: Sale) -> bool:
     more than all of it, but for rounding."""
     return (
         (a.day, a.area_sqm) == (b.day, b.area_sqm)
-        and a.share < 1 and b.share < 1 and a.share + b.share <= Decimal("1.01")
+        and a.share < 1 and b.share < 1 and a.share + b.share <= 1 + ROUNDING
         and not (_differ(a.rooms, b.rooms) or _differ(a.floor, b.floor))
     )  # fmt: skip
 
 
+def _uneven(sale: Sale) -> tuple[Decimal, Decimal] | None:
+    """The lowest and the highest price of the whole home by its parts, where they are far apart."""
+    by_part = [p.price / p.share for p in sale.parts]
+    if not by_part or max(by_part) <= min(by_part) * FAR:
+        return None
+    return min(by_part).quantize(CENT), max(by_part).quantize(CENT)
+
+
 def _checks(sales: Sequence[Sale], brought: Sequence[Brought], currency: str,
-            today: date) -> list[Check]:  # fmt: skip
+            area_sqm: Decimal, today: date) -> list[Check]:  # fmt: skip
     found: list[Check] = []
     least = LEAST_PRICE[currency]
     counted = [b.per_sqm for b in brought if b.whole >= least]
@@ -136,8 +168,14 @@ def _checks(sales: Sequence[Sale], brought: Sequence[Brought], currency: str,
             found.append(Check(SaleCheck.FAR_ABOVE, n))
         elif middle is not None and b.per_sqm * FAR < middle:
             found.append(Check(SaleCheck.FAR_BELOW, n))
+        if uneven := _uneven(sale):
+            found.append(Check(SaleCheck.UNEVEN, n, low=uneven[0], high=uneven[1]))
+        if max(sale.area_sqm, area_sqm) > min(sale.area_sqm, area_sqm) * FAR:
+            found.append(Check(SaleCheck.AREA, n))
         if sale.share < 1:
             found.append(Check(SaleCheck.PART, n))
+        if sale.sale_value is not None and sale.sale_value != sale.price:
+            found.append(Check(SaleCheck.VALUE, n))
     return found
 
 
@@ -158,5 +196,5 @@ def compare(home: Home, area_sqm: Decimal, sales: Sequence[Sale], day: date,
         low = min(low, (amount * (1 - BAND)).quantize(CENT))
         high = max(high, (amount * (1 + BAND)).quantize(CENT))
     basis, index_day = home.carried_by(day)
-    checks = _checks(sales, brought, home.currency, today)
+    checks = _checks(sales, brought, home.currency, area_sqm, today)
     return Comparison(day, basis, index_day, tuple(brought), tuple(checks), amount, low, high)

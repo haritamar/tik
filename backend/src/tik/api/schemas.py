@@ -1233,19 +1233,6 @@ class TrackFileOut(BaseModel):
     first_differing_name: str | None
 
 
-class StagedFileOut(BaseModel):
-    """One uploaded file: staged, or why not. A broker report has `staged`; a Maya price file
-    (`kind` "prices") has `prices` and a pension track file (`kind` "tracks") has `tracks`: each
-    is committed on its own, not as an import."""
-
-    file_name: str
-    staged: ImportOut | None
-    error: ErrorOut | None
-    kind: Literal["report", "prices", "tracks"] = "report"
-    prices: PriceFileOut | None = None
-    tracks: TrackFileOut | None = None
-
-
 class UploadUrlIn(In):
     file_name: Annotated[str, StringConstraints(min_length=1, max_length=500)]
     size: int = Field(ge=1, description="the file's size in bytes")

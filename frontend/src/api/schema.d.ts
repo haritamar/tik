@@ -634,9 +634,9 @@ export interface paths {
      * Upload
      * @description Each file is stored on its own and answered at once: a report is queued (`staged.status`
      *     is `queued`, no preview: the worker reads it, see `GET /imports/pending`); a Maya price file
-     *     or a pension track file is checked here, as before. Hosted, a file over
-     *     `direct_upload_max_bytes` (see `/me`) is refused here: it goes through `/imports/upload-url`
-     *     and `/imports/from-staging`.
+     *     or a pension track file is checked here, as before, and so is the Tax
+     *     Authority's deals export. Hosted, a file over `direct_upload_max_bytes` (see `/me`) is refused
+     *     here: it goes through `/imports/upload-url` and `/imports/from-staging`.
      */
     post: operations["uploadImports"];
     delete?: never;
@@ -2244,6 +2244,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/properties/{account_id}/sales/file": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Read Sales File
+     * @description The sales in the Tax Authority's deals export, checked against this property, for the form.
+     *     Saves nothing. Errors (422): sales_invalid (with the `reason`), not_in_israel.
+     */
+    post: operations["readSalesFile"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/properties/{account_id}/sales/preview": {
     parameters: {
       query?: never;
@@ -2257,7 +2278,7 @@ export interface paths {
      * Preview Sales
      * @description What sales of similar homes say the property is worth, and what to ask about them. Saves
      *     nothing. Errors (422): no_area (the property's own isn't known), bad_area, bad_amount,
-     *     bad_share, too_early.
+     *     bad_share, too_early, bad_parts.
      */
     post: operations["previewComparableSales"];
     delete?: never;
@@ -3177,6 +3198,15 @@ export interface components {
       | "classification"
       | "band"
       | "kind_default";
+    /** Body_readSalesFile */
+    Body_readSalesFile: {
+      /**
+       * File
+       * Format: binary
+       * @description the Tax Authority's deals export
+       */
+      file: string;
+    };
     /** Body_uploadImports */
     Body_uploadImports: {
       /**
@@ -6777,12 +6807,21 @@ export interface components {
      * @enum {string}
      */
     SaleCheck:
-      "future" | "per_sqm" | "same_sale" | "same_home" | "far_above" | "far_below" | "part";
+      | "future"
+      | "per_sqm"
+      | "same_sale"
+      | "same_home"
+      | "far_above"
+      | "far_below"
+      | "uneven"
+      | "area"
+      | "part"
+      | "value";
     /** SaleCheckOut */
     SaleCheckOut: {
       /** Key */
       key: string;
-      /** @description far_above, far_below: its price per m² against the middle one; per_sqm: the price looks like a price per m²; part: only a share was sold, so the price was brought to the whole home */
+      /** @description far_above, far_below: its price per m² against the middle one; per_sqm: the price looks like a price per m²; part: only a share was sold, so the price was brought to the whole home; uneven: its parts were sold at very different prices; area: its size is far from the property's; value: the Tax Authority put it at another amount */
       code: components["schemas"]["SaleCheck"];
       /**
        * Sale
@@ -6799,6 +6838,13 @@ export interface components {
        * @description it waits for an answer; false: only said
        */
       asks: boolean;
+      /**
+       * Low
+       * @description uneven: the whole home's price by its cheapest part; `high`: by its dearest
+       */
+      low: string | null;
+      /** High */
+      high: string | null;
     };
     /**
      * SaleIn
@@ -6832,6 +6878,17 @@ export interface components {
       floor?: number | null;
       /** Note */
       note?: string | null;
+      /**
+       * Parts
+       * @description of a sale read from a file: the rows it was joined from, which add up to its price and share; none when it was one row, or once it was changed
+       * @default []
+       */
+      parts: components["schemas"]["SalePartIn"][];
+      /**
+       * Sale Value
+       * @description of a sale read from a file: what the Tax Authority put the share at
+       */
+      sale_value?: string | null;
     };
     /** SaleOut */
     SaleOut: {
@@ -6852,6 +6909,122 @@ export interface components {
       floor: number | null;
       /** Note */
       note: string | null;
+      /**
+       * Parts
+       * @default []
+       */
+      parts: components["schemas"]["SalePartOut"][];
+      /** Sale Value */
+      sale_value?: string | null;
+    };
+    /** SalePartIn */
+    SalePartIn: {
+      /** Price */
+      price: string;
+      /** Share */
+      share: string;
+    };
+    /** SalePartOut */
+    SalePartOut: {
+      /** Price */
+      price: string;
+      /** Share */
+      share: string;
+    };
+    /** SalesFileApartOut */
+    SalesFileApartOut: {
+      /** Parcel */
+      parcel: string;
+      /**
+       * Day
+       * Format: date
+       */
+      day: string;
+    };
+    /** SalesFileKindOut */
+    SalesFileKindOut: {
+      /** Kind */
+      kind: string;
+      /** Sales */
+      sales: number;
+    };
+    /**
+     * SalesFileOut
+     * @description The Tax Authority's deals export, read into sales for the form. Nothing of it is kept.
+     */
+    SalesFileOut: {
+      /** Sales */
+      sales: components["schemas"]["SaleOut"][];
+      /** Rows */
+      rows: number;
+      /**
+       * Counted
+       * @description the file says how many results it has, and has them all
+       */
+      counted: boolean;
+      /**
+       * Joined
+       * @description how many sales were made of several rows
+       */
+      joined: number;
+      /**
+       * Left Out
+       * @description sales with no price or no size, or too old to compare
+       */
+      left_out: number;
+      /**
+       * Apart
+       * @description rows of one parcel and day that don't make one home, so each is a sale of its own: to be asked about
+       */
+      apart: components["schemas"]["SalesFileApartOut"][];
+      /** Cities */
+      cities: string[];
+      /**
+       * Street
+       * @description what was searched for, where the file says it
+       */
+      street: string | null;
+      /** Property Type */
+      property_type: string | null;
+      /**
+       * Kinds
+       * @description the commonest first
+       */
+      kinds: components["schemas"]["SalesFileKindOut"][];
+      /**
+       * Properties
+       * @description those it can be for; just the one, when the file was given on a property
+       */
+      properties: components["schemas"]["SalesFilePropertyOut"][];
+      /**
+       * Suggested
+       * @description the account id of the only one in the file's city
+       */
+      suggested: number | null;
+    };
+    /**
+     * SalesFilePropertyOut
+     * @description How the file sits with a property it can be for.
+     */
+    SalesFilePropertyOut: {
+      /** Account Id */
+      account_id: number;
+      /** Name */
+      name: string;
+      /** City */
+      city: string | null;
+      /** Street */
+      street: string | null;
+      /**
+       * Same City
+       * @description false: ask before using the sales; null: the property's city isn't known
+       */
+      same_city: boolean | null;
+      /**
+       * Other Street
+       * @description the search was of another street: only mentioned
+       */
+      other_street: boolean;
     };
     /** SalesIn */
     SalesIn: {
@@ -7332,7 +7505,8 @@ export interface components {
      * StagedFileOut
      * @description One uploaded file: staged, or why not. A broker report has `staged`; a Maya price file
      *     (`kind` "prices") has `prices` and a pension track file (`kind` "tracks") has `tracks`: each
-     *     is committed on its own, not as an import.
+     *     is committed on its own, not as an import. The Tax Authority's deals export (`kind` "sales")
+     *     has `sales`, for the form of the property it is for; tik keeps nothing of it.
      */
     StagedFileOut: {
       /** File Name */
@@ -7344,9 +7518,10 @@ export interface components {
        * @default report
        * @enum {string}
        */
-      kind: "report" | "prices" | "tracks";
+      kind: "report" | "prices" | "tracks" | "sales";
       prices?: components["schemas"]["PriceFileOut"] | null;
       tracks?: components["schemas"]["TrackFileOut"] | null;
+      sales?: components["schemas"]["SalesFileOut"] | null;
     };
     /**
      * StockShareOut
@@ -12613,6 +12788,44 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PropertyOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  readSalesFile: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        account_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "multipart/form-data": components["schemas"]["Body_readSalesFile"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SalesFileOut"];
         };
       };
       /** @description Client Error */

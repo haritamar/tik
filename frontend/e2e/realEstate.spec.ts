@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { origin, PORTS } from "../ports";
 import en from "../src/i18n/en.json" with { type: "json" };
 import he from "../src/i18n/he.json" with { type: "json" };
@@ -91,6 +93,20 @@ test("a property is added, valued and shown by year", async ({ page }, info) => 
   await saveSales.click();
   await expect(values).toBeHidden();
   await expect(card.getByText(/₪/).first()).toContainText("1,200,000");
+
+  // The same form from the Tax Authority's file: its ten rows are six sales, two asked about.
+  await card.getByRole("button", { name: s.actions.value }).click();
+  await values.getByRole("button", { name: s.sales.open }).click();
+  await values
+    .locator('input[type="file"]')
+    .setInputFiles(path.join(import.meta.dirname, "../../backend/tests/synthetic/tax_deals.xls"));
+  const sixth = s.sales.sale.replace("{{n}}", "6");
+  await expect(values.getByRole("group", { name: sixth, exact: true })).toBeVisible();
+  await values.getByRole("button", { name: s.sales.check }).click();
+  await expect(values.getByText(/1,470,000/)).toBeVisible();
+  await expect(values.getByRole("checkbox")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(values).toBeHidden();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(card.getByRole("table")).toHaveCount(0);

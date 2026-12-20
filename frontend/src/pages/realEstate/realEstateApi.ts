@@ -15,6 +15,7 @@ export type PropertyValue = S["PropertyValueOut"];
 export type PropertyValueIn = S["PropertyValueIn"];
 export type Sale = S["SaleOut"];
 export type SalesIn = S["SalesIn"];
+export type SalesFile = S["SalesFileOut"];
 export type Comparison = S["ComparisonOut"];
 export type Places = S["PlacesOut"];
 
@@ -120,6 +121,25 @@ export function usePreviewSales(id: number) {
         await api.POST("/api/properties/{account_id}/sales/preview", {
           params: { ...forPortfolio(portfolioId).params, path: { account_id: id } },
           body,
+        }),
+      ),
+  });
+}
+
+/** Reads the Tax Authority's deals export into sales for the form. Nothing is saved. */
+export function useReadSalesFile(id: number) {
+  const { portfolioId } = usePortfolioScope();
+  return useMutation({
+    mutationFn: async (file: File) =>
+      unwrap(
+        await api.POST("/api/properties/{account_id}/sales/file", {
+          params: { ...forPortfolio(portfolioId).params, path: { account_id: id } },
+          body: { file: file as unknown as string },
+          bodySerializer: () => {
+            const form = new FormData();
+            form.append("file", file, file.name);
+            return form;
+          },
         }),
       ),
   });

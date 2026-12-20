@@ -63,22 +63,39 @@ def places() -> Places:
 
 
 @cache
-def _districts() -> dict[str, int]:
-    """Each town's district by the key of its names, and of the first part of a joined name (Tel
-    Aviv for Tel Aviv-Yafo). A key that two districts have is left out."""
+def _towns() -> dict[str, set[int]]:
+    """The towns (their places in the list) by the key of their names, and of the first part of a
+    joined name (Tel Aviv for Tel Aviv-Yafo). A key can be more than one town's."""
     whole: dict[str, set[int]] = {}
     short: dict[str, set[int]] = {}
-    for he, en, district in places()["towns"]:
+    for n, (he, en, _) in enumerate(places()["towns"]):
         for name in (he, en):
             if key := _key(name):
-                whole.setdefault(key, set()).add(district)
-            first, dash, _ = name.partition("-")
+                whole.setdefault(key, set()).add(n)
+            first, dash, _rest = name.partition("-")
             if dash and len(key := _key(first)) > 2:
-                short.setdefault(key, set()).add(district)
+                short.setdefault(key, set()).add(n)
     merged = short | whole  # a town's full name comes before another's first part
     for other, printed in ALSO_CALLED.items():
         merged.setdefault(_key(other), merged[_key(printed)])
-    return {key: next(iter(found)) for key, found in merged.items() if len(found) == 1}
+    return merged
+
+
+@cache
+def _districts() -> dict[str, int]:
+    """Each town's district by its key. A key that two districts have is left out."""
+    towns = places()["towns"]
+    found = {key: {towns[n][2] for n in of} for key, of in _towns().items()}
+    return {key: next(iter(of)) for key, of in found.items() if len(of) == 1}
+
+
+def same_town(a: str, b: str) -> bool:
+    """Whether two names are of one Israeli town, in either language and any of its spellings."""
+    one, other = _key(a), _key(b)
+    if one == other:
+        return bool(one)
+    towns = _towns().get(one, set())
+    return len(towns) == 1 and towns == _towns().get(other)
 
 
 def series_of_town(name: str) -> str | None:

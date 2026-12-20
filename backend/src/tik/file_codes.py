@@ -33,4 +33,6 @@ class FileCode(StrEnum):
     TRACK_INVALID = "track_invalid"
     POLICY_QUARTERLY_NOT_READ = "policy_quarterly_not_read"
     NOTICE_WITHOUT_MORTGAGE = "notice_without_mortgage"  # of a bank account that pays no mortgage
+    SALES_INVALID = "sales_invalid"  # the Tax Authority's deals export, in a form tik can't read
+    SALES_NO_PROPERTY = "sales_no_property"  # the same, with no property in Israel it could be for
     PROPERTY_NOT_ADDED = "property_not_added"  # a property's file, with no property to take it

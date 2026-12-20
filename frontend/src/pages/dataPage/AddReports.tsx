@@ -27,6 +27,7 @@ import {
 import { type FailureDetails, FileFailure } from "./FileFailure";
 import { ImportCard } from "./ImportCard";
 import { failureDetail, PriceFileCard, priceFilesOf } from "./PriceFile";
+import { SalesFileCard, salesFilesOf, type SalesUpload } from "./SalesFile";
 import { TrackFileCard, trackFilesOf } from "./TrackFile";
 import { ActionButton, errorCode, Note, Panel, SectionTitle, STAGED_ID } from "./ui";
 
@@ -182,6 +183,8 @@ export function AddReports() {
   const [priceFiles, setPriceFiles] = useState<PriceFile[]>([]);
   // So do the public pension and gemel track files (Pensia-net, Gemel-net).
   const [trackFiles, setTrackFiles] = useState<TrackFile[]>([]);
+  // And the Tax Authority's list of homes sold, for an estimate of a property.
+  const [salesFiles, setSalesFiles] = useState<SalesUpload[]>([]);
   const [dragging, setDragging] = useState(false);
 
   const send = (files: File[]) => {
@@ -206,6 +209,7 @@ export function AddReports() {
         );
         setPriceFiles((prev) => [...priceFilesOf(results), ...prev]);
         setTrackFiles((prev) => [...trackFilesOf(results), ...prev]);
+        setSalesFiles((prev) => [...salesFilesOf(results), ...prev]);
       },
     });
   };
@@ -264,7 +268,8 @@ export function AddReports() {
           {phone ? t("data.add.dropTitlePhone") : t("data.add.dropTitle")}
         </Text>
         <Text fz={14} c={token("muted")} maw={560} lh={1.5}>
-          {t("data.add.formats")} {t("data.add.pricesHint")} {t("data.add.tracksHint")}
+          {t("data.add.formats")} {t("data.add.pricesHint")} {t("data.add.tracksHint")}{" "}
+          {t("data.add.salesHint")}
         </Text>
         <input
           ref={input}
@@ -331,6 +336,15 @@ export function AddReports() {
           file={file}
           onClose={() => {
             setTrackFiles((prev) => prev.filter((f) => f.key !== file.key));
+          }}
+        />
+      ))}
+      {salesFiles.map((upload_) => (
+        <SalesFileCard
+          key={upload_.key}
+          upload={upload_}
+          onClose={() => {
+            setSalesFiles((prev) => prev.filter((f) => f.key !== upload_.key));
           }}
         />
       ))}

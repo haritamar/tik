@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from tik.analytics.comparable_sales import Comparison, Sale, compare
+from tik.analytics.comparable_sales import ROUNDING, Comparison, Sale, compare
 from tik.analytics.property_value import first_day, load_home
 from tik.config import Settings
 from tik.db.backup import backup_database
@@ -287,9 +287,30 @@ def _stored(sales: Sequence[Sale] | None) -> list[dict[str, Any]] | None:
     return [
         {"date": s.day.isoformat(), "area_sqm": f"{s.area_sqm:f}", "price": f"{s.price:f}",
          "share": f"{s.share:f}", "rooms": None if s.rooms is None else f"{s.rooms:f}",
-         "floor": s.floor, "note": s.note}
+         "floor": s.floor, "note": s.note,
+         "parts": [{"price": f"{p.price:f}", "share": f"{p.share:f}"} for p in s.parts],
+         "sale_value": None if s.sale_value is None else f"{s.sale_value:f}"}
         for s in sales
     ]  # fmt: skip
+
+
+def _check_parts(sale: Sale) -> None:
+    """What a sale was joined from adds up to it, or the question about its parts would be of
+    another sale. Nothing keeps an amount a Money column couldn't."""
+    cents = [p.price for p in sale.parts]
+    if sale.sale_value is not None:
+        cents.append(sale.sale_value)
+    if any(not 0 <= a <= MOST or a != round(a, 2) for a in cents):
+        raise PropertyError("bad_amount", "an amount isn't below zero, and is to the cent")
+    if not sale.parts:
+        return
+    if any(not 0 < p.share <= 1 or p.share != round(p.share, 6) for p in sale.parts):
+        raise PropertyError("bad_share", "the share sold is above 0 and at most 1")
+    if (
+        sum(p.price for p in sale.parts) != sale.price
+        or abs(sum(p.share for p in sale.parts) - sale.share) > ROUNDING
+    ):
+        raise PropertyError("bad_parts", "the parts don't add up to the sale")
 
 
 def compare_sales(
@@ -309,6 +330,7 @@ def compare_sales(
             raise PropertyError("bad_amount", "no home is worth that much")
         if s.day < EARLIEST[details.country]:
             raise PropertyError("too_early", f"not before {EARLIEST[details.country]}")
+        _check_parts(s)
     home = load_home(session, session.get_one(Account, details.account_id))
     assert home is not None  # a property always has a value
     return compare(home, details.area_sqm, sales, day, today)

@@ -1544,7 +1544,7 @@
           "imports"
         ],
         "summary": "Upload",
-        "description": "Each file is stored on its own and answered at once: a report is queued (`staged.status`\nis `queued`, no preview: the worker reads it, see `GET /imports/pending`); a Maya price file\nor a pension track file is checked here, as before. Hosted, a file over\n`direct_upload_max_bytes` (see `/me`) is refused here: it goes through `/imports/upload-url`\nand `/imports/from-staging`.",
+        "description": "Each file is stored on its own and answered at once: a report is queued (`staged.status`\nis `queued`, no preview: the worker reads it, see `GET /imports/pending`); a Maya price file\nor a pension track file is checked here, as before, and so is the Tax\nAuthority's deals export. Hosted, a file over `direct_upload_max_bytes` (see `/me`) is refused\nhere: it goes through `/imports/upload-url` and `/imports/from-staging`.",
         "operationId": "uploadImports",
         "parameters": [
           {
@@ -7757,13 +7757,88 @@
         }
       }
     },
+    "/api/properties/{account_id}/sales/file": {
+      "post": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Read Sales File",
+        "description": "The sales in the Tax Authority's deals export, checked against this property, for the form.\nSaves nothing. Errors (422): sales_invalid (with the `reason`), not_in_israel.",
+        "operationId": "readSalesFile",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_readSalesFile"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesFileOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
     "/api/properties/{account_id}/sales/preview": {
       "post": {
         "tags": [
           "properties"
         ],
         "summary": "Preview Sales",
-        "description": "What sales of similar homes say the property is worth, and what to ask about them. Saves\nnothing. Errors (422): no_area (the property's own isn't known), bad_area, bad_amount,\nbad_share, too_early.",
+        "description": "What sales of similar homes say the property is worth, and what to ask about them. Saves\nnothing. Errors (422): no_area (the property's own isn't known), bad_area, bad_amount,\nbad_share, too_early, bad_parts.",
         "operationId": "previewComparableSales",
         "parameters": [
           {
@@ -9891,6 +9966,22 @@
           "kind_default"
         ],
         "title": "Basis"
+      },
+      "Body_readSalesFile": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "the Tax Authority's deals export"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_readSalesFile"
       },
       "Body_uploadImports": {
         "properties": {
@@ -18160,7 +18251,10 @@
           "same_home",
           "far_above",
           "far_below",
-          "part"
+          "uneven",
+          "area",
+          "part",
+          "value"
         ],
         "title": "SaleCheck"
       },
@@ -18172,7 +18266,7 @@
           },
           "code": {
             "$ref": "#/components/schemas/SaleCheck",
-            "description": "far_above, far_below: its price per m² against the middle one; per_sqm: the price looks like a price per m²; part: only a share was sold, so the price was brought to the whole home"
+            "description": "far_above, far_below: its price per m² against the middle one; per_sqm: the price looks like a price per m²; part: only a share was sold, so the price was brought to the whole home; uneven: its parts were sold at very different prices; area: its size is far from the property's; value: the Tax Authority put it at another amount"
           },
           "sale": {
             "type": "integer",
@@ -18195,6 +18289,29 @@
             "type": "boolean",
             "title": "Asks",
             "description": "it waits for an answer; false: only said"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low",
+            "description": "uneven: the whole home's price by its cheapest part; `high`: by its dearest"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
           }
         },
         "type": "object",
@@ -18203,7 +18320,9 @@
           "code",
           "sale",
           "other",
-          "asks"
+          "asks",
+          "low",
+          "high"
         ],
         "title": "SaleCheckOut"
       },
@@ -18273,6 +18392,30 @@
               }
             ],
             "title": "Note"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/SalePartIn"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Parts",
+            "description": "of a sale read from a file: the rows it was joined from, which add up to its price and share; none when it was one row, or once it was changed",
+            "default": []
+          },
+          "sale_value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Value",
+            "description": "of a sale read from a file: what the Tax Authority put the share at"
           }
         },
         "type": "object",
@@ -18335,6 +18478,25 @@
               }
             ],
             "title": "Note"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/SalePartOut"
+            },
+            "type": "array",
+            "title": "Parts",
+            "default": []
+          },
+          "sale_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Value"
           }
         },
         "type": "object",
@@ -18348,6 +18510,258 @@
           "note"
         ],
         "title": "SaleOut"
+      },
+      "SalePartIn": {
+        "properties": {
+          "price": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Price"
+          },
+          "share": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Share"
+          }
+        },
+        "type": "object",
+        "required": [
+          "price",
+          "share"
+        ],
+        "title": "SalePartIn"
+      },
+      "SalePartOut": {
+        "properties": {
+          "price": {
+            "type": "string",
+            "title": "Price"
+          },
+          "share": {
+            "type": "string",
+            "title": "Share"
+          }
+        },
+        "type": "object",
+        "required": [
+          "price",
+          "share"
+        ],
+        "title": "SalePartOut"
+      },
+      "SalesFileApartOut": {
+        "properties": {
+          "parcel": {
+            "type": "string",
+            "title": "Parcel"
+          },
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          }
+        },
+        "type": "object",
+        "required": [
+          "parcel",
+          "day"
+        ],
+        "title": "SalesFileApartOut"
+      },
+      "SalesFileKindOut": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "sales": {
+            "type": "integer",
+            "title": "Sales"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "sales"
+        ],
+        "title": "SalesFileKindOut"
+      },
+      "SalesFileOut": {
+        "properties": {
+          "sales": {
+            "items": {
+              "$ref": "#/components/schemas/SaleOut"
+            },
+            "type": "array",
+            "title": "Sales"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "counted": {
+            "type": "boolean",
+            "title": "Counted",
+            "description": "the file says how many results it has, and has them all"
+          },
+          "joined": {
+            "type": "integer",
+            "title": "Joined",
+            "description": "how many sales were made of several rows"
+          },
+          "left_out": {
+            "type": "integer",
+            "title": "Left Out",
+            "description": "sales with no price or no size, or too old to compare"
+          },
+          "apart": {
+            "items": {
+              "$ref": "#/components/schemas/SalesFileApartOut"
+            },
+            "type": "array",
+            "title": "Apart",
+            "description": "rows of one parcel and day that don't make one home, so each is a sale of its own: to be asked about"
+          },
+          "cities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cities"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Street",
+            "description": "what was searched for, where the file says it"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Type"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/SalesFileKindOut"
+            },
+            "type": "array",
+            "title": "Kinds",
+            "description": "the commonest first"
+          },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/SalesFilePropertyOut"
+            },
+            "type": "array",
+            "title": "Properties",
+            "description": "those it can be for; just the one, when the file was given on a property"
+          },
+          "suggested": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested",
+            "description": "the account id of the only one in the file's city"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sales",
+          "rows",
+          "counted",
+          "joined",
+          "left_out",
+          "apart",
+          "cities",
+          "street",
+          "property_type",
+          "kinds",
+          "properties",
+          "suggested"
+        ],
+        "title": "SalesFileOut",
+        "description": "The Tax Authority's deals export, read into sales for the form. Nothing of it is kept."
+      },
+      "SalesFilePropertyOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Street"
+          },
+          "same_city": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Same City",
+            "description": "false: ask before using the sales; null: the property's city isn't known"
+          },
+          "other_street": {
+            "type": "boolean",
+            "title": "Other Street",
+            "description": "the search was of another street: only mentioned"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "name",
+          "city",
+          "street",
+          "same_city",
+          "other_street"
+        ],
+        "title": "SalesFilePropertyOut",
+        "description": "How the file sits with a property it can be for."
       },
       "SalesIn": {
         "properties": {
@@ -19471,7 +19885,8 @@
             "enum": [
               "report",
               "prices",
-              "tracks"
+              "tracks",
+              "sales"
             ],
             "title": "Kind",
             "default": "report"
@@ -19495,6 +19910,16 @@
                 "type": "null"
               }
             ]
+          },
+          "sales": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SalesFileOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -19504,7 +19929,7 @@
           "error"
         ],
         "title": "StagedFileOut",
-        "description": "One uploaded file: staged, or why not. A broker report has `staged`; a Maya price file\n(`kind` \"prices\") has `prices` and a pension track file (`kind` \"tracks\") has `tracks`: each\nis committed on its own, not as an import."
+        "description": "One uploaded file: staged, or why not. A broker report has `staged`; a Maya price file\n(`kind` \"prices\") has `prices` and a pension track file (`kind` \"tracks\") has `tracks`: each\nis committed on its own, not as an import. The Tax Authority's deals export (`kind` \"sales\")\nhas `sales`, for the form of the property it is for; tik keeps nothing of it."
       },
       "StockShareOut": {
         "properties": {
