@@ -16,15 +16,34 @@ import {
   type Property,
   type PropertyValue,
   type Sale,
+  type SalesFile,
   type SalesIn,
   usePreviewSales,
   useSaveSales,
 } from "./realEstateApi";
+import { type FileQuestion, questionsOf, SalesFileButton, SalesFileNotes } from "./SalesFileNotes";
 
 const FIELDS = ["date", "sqm", "price", "rooms", "floor", "share"] as const;
 type Field = (typeof FIELDS)[number];
-/** A sale as typed. `note` is only carried along: a sale read from a file can have one. */
-type Row = Record<Field, string> & { key: number; note: string | null };
+/** A sale as typed. The rest is only carried along, of a sale read from a file: its note, the parts
+ * it was joined from and the Tax Authority's value. */
+type Row = Record<Field, string> & {
+  key: number;
+  note: string | null;
+  parts: Sale["parts"];
+  sale_value: string | null;
+  /** The file it was read from, by its id here. */
+  from: number | null;
+};
+
+interface Form {
+  rows: Row[];
+  /** The files read into it, each with what was answered about it. */
+  files: { id: number; file: SalesFile; agreed: ReadonlySet<FileQuestion> }[];
+  nextKey: number;
+  tooMany: boolean;
+}
+const MOST_SALES = 200; // in one estimate, as the API takes them
 
 const PATTERNS = {
   rooms: /^\d{1,3}(\.\d{1,2})?$/,
@@ -32,7 +51,7 @@ const PATTERNS = {
   share: /^(0?\.\d{1,6}|1(\.0{1,6})?)$/,
 };
 
-function rowOf(key: number, sale?: Sale): Row {
+function rowOf(key: number, sale?: Sale, from: number | null = null): Row {
   return {
     key,
     date: sale?.date ?? "",
@@ -42,6 +61,9 @@ function rowOf(key: number, sale?: Sale): Row {
     floor: sale?.floor?.toString() ?? "",
     share: sale && sale.share !== "1" ? sale.share : "",
     note: sale?.note ?? null,
+    parts: sale?.parts ?? [],
+    sale_value: sale?.sale_value ?? null,
+    from,
   };
 }
 
@@ -64,6 +86,8 @@ function saleOf(row: Row): SalesIn["sales"][number] {
     rooms: row.rooms.trim() || null,
     floor: row.floor.trim() === "" ? null : Number(row.floor),
     note: row.note,
+    parts: row.parts,
+    sale_value: row.sale_value,
   };
 }
 
@@ -71,13 +95,15 @@ function saleOf(row: Row): SalesIn["sales"][number] {
  * sale's number in the form. */
 function Result({
   found,
-  currency,
+  property: { currency, area_sqm: own },
+  sales,
   numbers,
   agreed,
   onAgree,
 }: {
   found: Comparison;
-  currency: string;
+  property: Property;
+  sales: SalesIn["sales"];
   numbers: number[];
   agreed: ReadonlySet<string>;
   onAgree: (key: string, yes: boolean) => void;
@@ -91,6 +117,11 @@ function Result({
       other: c.other === null ? "" : numbers[c.other],
       perSqm: money(found.sales[c.sale]?.per_sqm),
       whole: money(found.sales[c.sale]?.whole),
+      low: money(c.low ?? undefined),
+      high: money(c.high ?? undefined),
+      value: money(sales[c.sale]?.sale_value ?? undefined),
+      sqm: sales[c.sale]?.area_sqm,
+      own: own,
     });
   const asked = found.checks.filter((c) => c.asks);
   return (
@@ -160,26 +191,40 @@ function Result({
 /**
  * Estimates a property from sales of similar homes: the sales as typed, then what tik makes of
  * them and asks about, then saving that estimate as a dated value. `value`: the earlier estimate
- * to correct.
+ * to correct. `file`: sales already read from a file, to start with.
  */
 export function SalesDialog({
   property,
   value,
+  file,
   onEdit,
+  onSaved,
   onClose,
 }: {
   property: Property;
   value: PropertyValue | null;
+  file?: SalesFile;
   onEdit: () => void;
+  onSaved?: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const preview = usePreviewSales(property.account_id);
   const save = useSaveSales(property.account_id);
-  const [rows, setRows] = useState<Row[]>(() =>
-    value?.sales ? value.sales.map((s, i) => rowOf(i, s)) : [0, 1, 2].map((i) => rowOf(i)),
-  );
-  const [nextKey, setNextKey] = useState(rows.length);
+  // One state, so that a file that arrives is added to the form as it is then, not as it was when
+  // the file was chosen.
+  const [form, setForm] = useState<Form>(() => {
+    const sales = value?.sales ?? file?.sales ?? [undefined, undefined, undefined];
+    return {
+      rows: sales.map((s, i) => rowOf(i, s, file ? 0 : null)),
+      files: file ? [{ id: 0, file, agreed: new Set() }] : [],
+      nextKey: sales.length,
+      tooMany: false,
+    };
+  });
+  const { rows, nextKey, tooMany } = form;
+  // A file with none of its sales left has nothing more to say or to ask.
+  const files = form.files.filter((f) => rows.some((r) => r.from === f.id));
   const [agreed, setAgreed] = useState<ReadonlySet<string>>(new Set());
   const [tried, setTried] = useState(false);
   const symbol = property.currency === "ILS" ? "₪" : "$";
@@ -188,14 +233,36 @@ export function SalesDialog({
   const body: SalesIn = { sales: filled.map(saleOf), value_id: value?.id ?? null };
   const found = preview.data;
   const amount = found?.amount ?? null;
-  const unanswered = found?.checks.some((c) => c.asks && !agreed.has(c.key)) ?? false;
+  const unanswered =
+    (found?.checks.some((c) => c.asks && !agreed.has(c.key)) ?? false) ||
+    files.some((f) => questionsOf(f.file, property.account_id).some((q) => !f.agreed.has(q)));
 
   /** A change to the sales: what was made of them no longer holds. */
-  function change(next: Row[]) {
-    setRows(next);
+  function forget() {
     setAgreed(new Set());
     preview.reset();
     save.reset();
+  }
+
+  function change(next: Row[]) {
+    setForm((now) => ({ ...now, rows: next, tooMany: false }));
+    forget();
+  }
+
+  /** A file's sales, after those already entered. */
+  function add(read: SalesFile) {
+    forget();
+    setForm((now) => {
+      const entered = now.rows.filter((r) => !isBlank(r));
+      if (entered.length + read.sales.length > MOST_SALES) return { ...now, tooMany: true };
+      const id = now.nextKey;
+      return {
+        rows: [...entered, ...read.sales.map((s, i) => rowOf(id + i, s, id))],
+        files: [...now.files, { id, file: read, agreed: new Set() }],
+        nextKey: id + read.sales.length,
+        tooMany: false,
+      };
+    });
   }
 
   function check() {
@@ -235,6 +302,34 @@ export function SalesDialog({
             </Text>
           )
         )}
+        {property.country === "IL" && property.area_sqm !== null && (
+          <SalesFileButton propertyId={property.account_id} onRead={add} />
+        )}
+        {tooMany && (
+          <Note tone="loss" role="alert">
+            {t("realEstate.sales.file.tooMany", { most: MOST_SALES })}
+          </Note>
+        )}
+        {files.map((f) => (
+          <SalesFileNotes
+            key={f.id}
+            file={f.file}
+            propertyId={property.account_id}
+            agreed={f.agreed}
+            onRemove={() => {
+              change(rows.filter((row) => row.from !== f.id));
+            }}
+            onAgree={(question, yes) => {
+              const next = new Set(f.agreed);
+              if (yes) next.add(question);
+              else next.delete(question);
+              setForm((now) => ({
+                ...now,
+                files: now.files.map((o) => (o.id === f.id ? { ...o, agreed: next } : o)),
+              }));
+            }}
+          />
+        ))}
         {property.area_sqm === null ? (
           <Note tone="soft">
             <Stack gap={8} align="flex-start">
@@ -276,7 +371,14 @@ export function SalesDialog({
                         required={field === "date" || field === "sqm" || field === "price"}
                         onChange={(e) => {
                           const text = e.currentTarget.value;
-                          change(rows.map((r) => (r === row ? { ...r, [field]: text } : r)));
+                          // What the file said of its price no longer holds once that changes.
+                          const own =
+                            field === "price" || field === "share"
+                              ? { parts: [], sale_value: null }
+                              : {};
+                          change(
+                            rows.map((r) => (r === row ? { ...r, ...own, [field]: text } : r)),
+                          );
                         }}
                         error={
                           tried && !isBlank(row) && isWrong(row, field)
@@ -318,7 +420,7 @@ export function SalesDialog({
                 <ActionButton
                   onClick={() => {
                     change([...rows, rowOf(nextKey)]);
-                    setNextKey(nextKey + 1);
+                    setForm((now) => ({ ...now, nextKey: now.nextKey + 1 }));
                   }}
                 >
                   {t("realEstate.sales.add")}
@@ -334,7 +436,8 @@ export function SalesDialog({
         {found && (
           <Result
             found={found}
-            currency={property.currency}
+            property={property}
+            sales={body.sales}
             numbers={numbers}
             agreed={agreed}
             onAgree={(key, yes) => {
@@ -353,7 +456,15 @@ export function SalesDialog({
               disabled={unanswered}
               loading={save.isPending}
               onClick={() => {
-                save.mutate({ ...body, amount, agreed: [...agreed] }, { onSuccess: onClose });
+                save.mutate(
+                  { ...body, amount, agreed: [...agreed] },
+                  {
+                    onSuccess: () => {
+                      onSaved?.();
+                      onClose();
+                    },
+                  },
+                );
               }}
             >
               {t("realEstate.sales.save")}

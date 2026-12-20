@@ -19,8 +19,11 @@ from tik.db.models import FxRate, HouseIndexPoint, PropertyValue
 from tik.marketdata.house_index import NATIONAL
 
 from ..analytics.helpers import flat_cpi
+from ..synthetic.make_synthetic import FLAT_KIND, tax_deals_xls
 from ..test_properties import add_property
 from .test_routes import database, error
+
+TAX_DEALS = tax_deals_xls()
 
 
 @pytest.fixture
@@ -386,6 +389,9 @@ SALES = [  # 20,000, 22,000 and 24,000 per m2
 ]  # fmt: skip
 
 
+TYPED = {"parts": [], "sale_value": None}  # what only a sale read from a file has
+
+
 @pytest.mark.postgres
 def test_an_estimate_from_sales_is_shown_then_saved(client: TestClient) -> None:
     home = add(client, area_sqm="70")
@@ -405,8 +411,8 @@ def test_an_estimate_from_sales_is_shown_then_saved(client: TestClient) -> None:
     value = saved.json()["values"][-1]
     assert (value["kind"], value["amount"]) == ("comparable_sales", "1540000")
     assert value["date"] == shown["day"]
-    assert value["sales"][1] == SALES[1] | {"share": "1", "note": None}
-    assert value["sales"][2] == SALES[2] | {"rooms": None, "floor": None}
+    assert value["sales"][1] == SALES[1] | {"share": "1", "note": None} | TYPED
+    assert value["sales"][2] == SALES[2] | {"rooms": None, "floor": None} | TYPED
     estimate = saved.json()["estimate"]
     assert (estimate["low"], estimate["value"], estimate["high"], estimate["checked_kind"]) == (
         "1463000.00", "1540000.00", "1617000.00", "comparable_sales")  # fmt: skip
@@ -466,6 +472,13 @@ def test_what_cant_be_a_sale_is_refused(client: TestClient) -> None:
     refused("bad_amount", price="1000000000000", share="0.5")
     refused("bad_amount", price="1000000000000", area_sqm="0.01")
     refused("invalid_request", rooms="-1")
+    refused("bad_amount", sale_value="-1")
+    half = {"price": "1000000", "share": "0.5"}
+    refused("bad_parts", parts=[half])
+    refused("bad_parts", parts=[half | {"price": "900000"}, half])
+    refused("bad_parts", parts=[half, half], share="0.9")
+    refused("bad_share", parts=[half, half | {"share": "0"}])
+    refused("bad_amount", parts=[half | {"price": "3000000"}, half | {"price": "-1000000"}])
 
 
 def test_the_index_brings_the_sales_to_today(client: TestClient) -> None:
@@ -503,3 +516,77 @@ def test_only_the_number_of_a_nadlan_link_is_kept(client: TestClient) -> None:
     abroad = add(client, country="US")
     us = client.patch(f"/api/properties/{abroad['account_id']}", json={"nadlan_link": given})
     error(us, 422, "bad_link")
+
+
+def sales_file(client: TestClient, home: dict[str, Any], data: bytes = TAX_DEALS) -> Any:
+    url = f"/api/properties/{home['account_id']}/sales/file"
+    return client.post(url, files={"file": ("deals.xls", data)})
+
+
+@pytest.mark.postgres
+def test_the_tax_authoritys_file_fills_the_form(client: TestClient) -> None:
+    home = add(client, area_sqm="70", city="Haifa", street="Other 1", index_series=None)
+    read = sales_file(client, home).json()
+    assert [(s["price"], s["share"]) for s in read["sales"]] == [
+        ("1400000", "1"), ("1540000", "1"), ("1680000", "1"), ("365000", "0.250"),
+        ("1000000", "1"), ("1650000", "1")]  # fmt: skip
+    assert (read["rows"], read["counted"], read["joined"], read["left_out"]) == (10, True, 3, 0)
+    assert (read["cities"], read["street"], read["apart"]) == (["חיפה"], "הדוגמה", [])
+    assert read["kinds"][0] == {"kind": FLAT_KIND, "sales": 5}
+    [of] = read["properties"]
+    assert (of["account_id"], of["same_city"], of["other_street"]) == (
+        home["account_id"], True, True)  # fmt: skip
+
+    # 20,000, 22,000, 24,000, 20,000 (a quarter, as a whole), 12,500 and 22,000 per m2.
+    url = f"/api/properties/{home['account_id']}/sales"
+    shown = client.post(f"{url}/preview", json={"sales": read["sales"]}).json()
+    assert (shown["low"], shown["amount"], shown["high"]) == (
+        "1396500.00", "1470000.00", "1543500.00")  # fmt: skip
+    assert shown["sales"][3]["whole"] == "1460000.00"
+    assert [(c["key"], c["asks"]) for c in shown["checks"]] == [
+        ("part:3", False), ("far_below:4", True), ("uneven:4", True), ("value:5", False),
+    ]  # fmt: skip
+    assert (shown["checks"][2]["low"], shown["checks"][2]["high"]) == ("400000.00", "1600000.00")
+    given = {"sales": read["sales"], "amount": shown["amount"], "agreed": ["far_below:4"]}
+    error(client.post(url, json=given), 409, "sales_unanswered")
+    given["agreed"].append("uneven:4")
+    saved = client.post(url, json=given).json()["values"][-1]
+    assert saved["sales"][4]["parts"][1] == {"price": "200000", "share": "0.500"}
+    assert saved["sales"][5]["sale_value"] == "1720000"
+
+
+def test_the_file_is_checked_against_the_property(client: TestClient) -> None:
+    def of(**details: Any) -> tuple[bool | None, bool]:
+        [found] = sales_file(client, add(client, index_series=None, **details)).json()["properties"]
+        return found["same_city"], found["other_street"]
+
+    assert of(city="חיפה", street="הדוגמה 12") == (True, False)
+    assert of(city="Acre", street="הדוגמה 12") == (False, False)
+    assert of() == (None, False)
+    wrong = sales_file(client, add(client), b"x").json()
+    assert (wrong["code"], wrong["details"]) == ("sales_invalid", {"reason": "header"})
+    error(sales_file(client, add(client, country="US")), 422, "not_in_israel")
+
+
+def test_the_file_given_on_data_suggests_a_property_or_asks(client: TestClient) -> None:
+    def upload(data: bytes = TAX_DEALS) -> Any:
+        [found] = client.post("/api/imports", files=[("files", ("deals.xls", data))]).json()
+        assert (found["kind"], found["staged"]) == ("sales", None)
+        return found
+
+    assert upload()["error"]["code"] == "sales_no_property"
+    add(client, country="US", city="Haifa")
+    assert upload()["error"]["code"] == "sales_no_property"
+    far = add(client, city="Acre", index_series=None)["account_id"]
+    unsaid = add(client)["account_id"]
+    sales = upload()["sales"]
+    assert sales["suggested"] is None  # never a pick, also with a single property
+    assert [p["account_id"] for p in sales["properties"]] == [far, unsaid]
+    near = add(client, city="Haifa", index_series=None)["account_id"]
+    assert upload()["sales"]["suggested"] == near
+    add(client, city="חיפה", index_series=None)
+    assert upload()["sales"]["suggested"] is None
+    bad = upload(TAX_DEALS.replace("חלק נמכר".encode(), b"x"))["error"]
+    assert bad["code"] == "sales_invalid"
+    assert bad["details"] == {"reason": "unknown_column", "column": "x"}
+    assert client.get("/api/imports").json() == []

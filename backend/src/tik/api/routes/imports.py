@@ -48,6 +48,7 @@ from tik.api.previews import (
     run_out,
     store_preview_on,
 )
+from tik.api.property_schemas import SalesFileOut
 from tik.api.schemas import (
     ApproveIn,
     CommitIn,
@@ -60,12 +61,12 @@ from tik.api.schemas import (
     PriceFileOut,
     PriceMismatchOut,
     QueueCountsOut,
-    StagedFileOut,
     TrackFileOut,
     UploadUrlIn,
     UploadUrlOut,
     note_out,
 )
+from tik.api.upload_schemas import StagedFileOut
 from tik.config import Settings
 from tik.db.enums import ErrorKind, ImportStatus, ReportKind, TransactionType
 from tik.db.models import (
@@ -77,11 +78,13 @@ from tik.db.models import (
 )
 from tik.errorlog import mark_logged, record_error
 from tik.file_codes import FileCode
+from tik.importers import tax_sales
 from tik.importers.base import ParseError, ReportFile
 from tik.ingest import runs
 from tik.ingest.assign import drop_created_account
 from tik.ingest.raw_store import raw_store, sha256_hex
 from tik.ingest.runs import not_ready
+from tik.ingest.sales_file import matches, read_sales
 from tik.ingest.staging import (
     CREATED_ACCOUNT,
     RAW_RESTORED,
@@ -276,12 +279,12 @@ def _track_file_out(found: pension_tracks.TrackPreview) -> TrackFileOut:
 def _guarded(
     session: Session,
     name: str,
-    kind: Literal["prices", "tracks"],
+    kind: Literal["prices", "tracks", "sales"],
     build: Callable[[], StagedFileOut],
     user: User | None = None,
     portfolio: Portfolio | None = None,
 ) -> StagedFileOut:
-    """A price or track file's result; one that crashes is reported as that file's error and
+    """A price, track or sales file's result; one that crashes is reported as that file's error and
     doesn't fail the others in the upload."""
     try:
         return build()
@@ -318,6 +321,27 @@ def _track_file(session: Session, settings: Settings, name: str, data: bytes) ->
         pension_tracks.stage(settings, data)
     return StagedFileOut(file_name=name, kind="tracks", staged=None, error=None,
                          tracks=_track_file_out(found))  # fmt: skip
+
+
+def _sales_file(session: Session, portfolio: Portfolio, name: str, data: bytes) -> StagedFileOut:
+    """The Tax Authority's deals export: its sales, and the properties it can be for. Nothing of it
+    is kept: the form of the property that the user chooses takes the sales from here."""
+    try:
+        read = read_sales(data)
+    except tax_sales.SalesFileError as e:
+        error = ErrorOut(
+            code=FileCode.SALES_INVALID, message=str(e), details={"reason": e.reason, **e.params}
+        )
+        return StagedFileOut(file_name=name, kind="sales", staged=None, error=error)
+    found, suggested = matches(session, portfolio.id, read)
+    if not found:
+        error = ErrorOut(
+            code=FileCode.SALES_NO_PROPERTY,
+            message=f"{name}: sales of homes in Israel, where this portfolio has no property",
+        )
+        return StagedFileOut(file_name=name, kind="sales", staged=None, error=error)
+    return StagedFileOut(file_name=name, kind="sales", staged=None, error=None,
+                         sales=SalesFileOut.of(read, found, suggested))  # fmt: skip
 
 
 @router.post(
@@ -390,6 +414,11 @@ def _stage_file(
     if track_file:
         return _guarded(
             session, name, "tracks", partial(_track_file, session, settings, name, data), user,
+            portfolio,
+        )  # fmt: skip
+    if tax_sales.looks_like_sales(data):
+        return _guarded(
+            session, name, "sales", partial(_sales_file, session, portfolio, name, data), user,
             portfolio,
         )  # fmt: skip
     if maya.looks_like_maya(data):
@@ -478,9 +507,9 @@ def upload(
 ) -> list[StagedFileOut]:
     """Each file is stored on its own and answered at once: a report is queued (`staged.status`
     is `queued`, no preview: the worker reads it, see `GET /imports/pending`); a Maya price file
-    or a pension track file is checked here, as before. Hosted, a file over
-    `direct_upload_max_bytes` (see `/me`) is refused here: it goes through `/imports/upload-url`
-    and `/imports/from-staging`."""
+    or a pension track file is checked here, as before, and so is the Tax
+    Authority's deals export. Hosted, a file over `direct_upload_max_bytes` (see `/me`) is refused
+    here: it goes through `/imports/upload-url` and `/imports/from-staging`."""
     if modified is not None and len(modified) != len(files):
         raise ApiError(422, "modified_mismatch", "give one modified time per file, or none")
     service = _service(session, settings, portfolio, user)

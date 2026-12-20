@@ -7,12 +7,13 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
-from tik.analytics.comparable_sales import SaleCheck
+from tik.analytics.comparable_sales import Sale, SaleCheck
 from tik.analytics.loan_interest import InterestBasis
 from tik.analytics.property_value import ValueBasis
 from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
 from tik.api.schemas import Id, In, Money, MoneyText, Name, Out
 from tik.db.enums import AddressCheck, Occupancy, PropertyValueKind
+from tik.ingest.sales_file import Match, SalesRead
 
 City = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Street = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
@@ -20,6 +21,11 @@ Street = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, m
 
 # In: an amount written as a string; `tik.properties` checks it.
 Amount = Annotated[MoneyText, Field(max_length=32)]
+
+
+class SalePartIn(In):
+    price: Amount
+    share: Amount
 
 
 class SaleIn(In):
@@ -35,6 +41,13 @@ class SaleIn(In):
     rooms: Annotated[Amount, Field(pattern=r"^\d{1,3}(\.\d{1,2})?$")] | None = None
     floor: int | None = Field(None, ge=-20, le=300)
     note: str | None = Field(None, max_length=300)
+    parts: list[SalePartIn] = Field(
+        [], max_length=200, description="of a sale read from a file: the rows it was joined from, "
+        "which add up to its price and share; none when it was one row, or once it was changed"
+    )  # fmt: skip
+    sale_value: Amount | None = Field(
+        None, description="of a sale read from a file: what the Tax Authority put the share at"
+    )
 
 
 class SalesIn(In):
@@ -51,6 +64,11 @@ class SalesSaveIn(SalesIn):
     )
 
 
+class SalePartOut(Out):
+    price: Money
+    share: Money
+
+
 class SaleOut(Out):
     date: date
     area_sqm: Money
@@ -59,6 +77,17 @@ class SaleOut(Out):
     rooms: Money | None
     floor: int | None
     note: str | None
+    # Not in an estimate saved before they were kept.
+    parts: list[SalePartOut] = Field([])
+    sale_value: Money | None = None
+
+    @classmethod
+    def of(cls, sale: Sale) -> SaleOut:
+        return cls(
+            date=sale.day, area_sqm=sale.area_sqm, price=sale.price, share=sale.share,
+            rooms=sale.rooms, floor=sale.floor, note=sale.note,
+            parts=[SalePartOut.model_validate(p) for p in sale.parts], sale_value=sale.sale_value,
+        )  # fmt: skip
 
 
 class SaleCheckOut(Out):
@@ -66,11 +95,16 @@ class SaleCheckOut(Out):
     code: SaleCheck = Field(
         description="far_above, far_below: its price per m² against the middle one; per_sqm: the "
         "price looks like a price per m²; part: only a share was sold, so the price was brought "
-        "to the whole home"
+        "to the whole home; uneven: its parts were sold at very different prices; area: its size "
+        "is far from the property's; value: the Tax Authority put it at another amount"
     )
     sale: int = Field(description="its place in the list, from 0")
     other: int | None = Field(description="the earlier sale it looks the same as, or a part of")
     asks: bool = Field(description="it waits for an answer; false: only said")
+    low: Money | None = Field(
+        description="uneven: the whole home's price by its cheapest part; `high`: by its dearest"
+    )
+    high: Money | None
 
 
 class BroughtOut(Out):
@@ -92,6 +126,64 @@ class ComparisonOut(Out):
     low: Money | None
     high: Money | None
     enough: int
+
+
+class SalesFileKindOut(Out):
+    kind: str
+    sales: int
+
+
+class SalesFileApartOut(Out):
+    parcel: str
+    day: date
+
+
+class SalesFilePropertyOut(Out):
+    """How the file sits with a property it can be for."""
+
+    account_id: int
+    name: str
+    city: str | None
+    street: str | None
+    same_city: bool | None = Field(
+        description="false: ask before using the sales; null: the property's city isn't known"
+    )
+    other_street: bool = Field(description="the search was of another street: only mentioned")
+
+
+class SalesFileOut(Out):
+    """The Tax Authority's deals export, read into sales for the form. Nothing of it is kept."""
+
+    sales: list[SaleOut]
+    rows: int
+    counted: bool = Field(description="the file says how many results it has, and has them all")
+    joined: int = Field(description="how many sales were made of several rows")
+    left_out: int = Field(description="sales with no price or no size, or too old to compare")
+    apart: list[SalesFileApartOut] = Field(
+        description="rows of one parcel and day that don't make one home, so each is a sale of its "
+        "own: to be asked about"
+    )
+    cities: list[str]
+    street: str | None = Field(description="what was searched for, where the file says it")
+    property_type: str | None
+    kinds: list[SalesFileKindOut] = Field(description="the commonest first")
+    properties: list[SalesFilePropertyOut] = Field(
+        description="those it can be for; just the one, when the file was given on a property"
+    )
+    suggested: int | None = Field(description="the account id of the only one in the file's city")
+
+    @classmethod
+    def of(cls, read: SalesRead, properties: list[Match], suggested: int | None) -> SalesFileOut:
+        return cls(
+            sales=[SaleOut.of(s) for s in read.sales], rows=len(read.file.deals),
+            counted=read.file.counted, joined=read.joined, left_out=read.left_out,
+            apart=[SalesFileApartOut.model_validate(a) for a in read.apart],
+            cities=list(read.cities), street=read.file.street,
+            property_type=read.file.property_type,
+            kinds=[SalesFileKindOut(kind=kind, sales=n) for kind, n in read.kinds],
+            properties=[SalesFilePropertyOut.model_validate(m) for m in properties],
+            suggested=suggested,
+        )  # fmt: skip
 
 
 class PropertyValueIn(In):

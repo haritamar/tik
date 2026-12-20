@@ -9,13 +9,13 @@ from decimal import Decimal
 from functools import partial
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tik.access import lock_portfolio
-from tik.analytics.comparable_sales import ENOUGH, Sale
+from tik.analytics.comparable_sales import ENOUGH, Part, Sale
 from tik.analytics.loan_interest import InterestBasis, LoanInterest, last_due
 from tik.analytics.market import Market
 from tik.analytics.property_returns import Figures, property_figures
@@ -54,6 +54,7 @@ from tik.api.property_schemas import (
     PropertyValueIn,
     PropertyValueOut,
     SaleCheckOut,
+    SalesFileOut,
     SalesIn,
     SalesSaveIn,
     TownOut,
@@ -61,7 +62,10 @@ from tik.api.property_schemas import (
 from tik.api.schemas import MAX_ID, Id
 from tik.db.enums import AddressCheck
 from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
+from tik.file_codes import FileCode
+from tik.importers.tax_sales import MAX_BYTES, SalesFileError
 from tik.ingest.queue import mark_previews_due
+from tik.ingest.sales_file import COUNTRY, match, read_sales
 from tik.marketdata.geocode import ask
 from tik.marketdata.house_index import FHFA, ISRAELI, NATIONAL
 from tik.marketdata.house_places import places, series_of_town
@@ -547,13 +551,37 @@ def remove_value(
 def _sales(body: SalesIn) -> list[Sale]:
     return [
         Sale(s.date, Decimal(s.area_sqm), Decimal(s.price), Decimal(s.share),
-             None if s.rooms is None else Decimal(s.rooms), s.floor, s.note)
+             None if s.rooms is None else Decimal(s.rooms), s.floor, s.note,
+             tuple(Part(Decimal(p.price), Decimal(p.share)) for p in s.parts),
+             None if s.sale_value is None else Decimal(s.sale_value))
         for s in body.sales
     ]  # fmt: skip
 
 
 def _corrected(session: Session, details: Property, body: SalesIn) -> PropertyValue | None:
     return None if body.value_id is None else _value(session, details, body.value_id)
+
+
+@router.post(
+    "/properties/{account_id}/sales/file",
+    dependencies=[NoRebuild],
+    operation_id="readSalesFile",
+)
+def read_sales_file(
+    file: Annotated[UploadFile, File(description="the Tax Authority's deals export")],
+    session: WritableSessionDep,
+    details: WritablePropertyDep,
+) -> SalesFileOut:
+    """The sales in the Tax Authority's deals export, checked against this property, for the form.
+    Saves nothing. Errors (422): sales_invalid (with the `reason`), not_in_israel."""
+    if details.country != COUNTRY:
+        raise ApiError(422, "not_in_israel", "the Tax Authority lists sales in Israel only")
+    try:
+        read = read_sales(file.file.read(MAX_BYTES + 1))
+    except SalesFileError as e:
+        details_ = {"reason": e.reason, **e.params}
+        raise ApiError(422, FileCode.SALES_INVALID, str(e), details_) from None
+    return SalesFileOut.of(read, [match(session, details, read)], details.account_id)
 
 
 @router.post(
@@ -566,7 +594,7 @@ def preview_sales(
 ) -> ComparisonOut:
     """What sales of similar homes say the property is worth, and what to ask about them. Saves
     nothing. Errors (422): no_area (the property's own isn't known), bad_area, bad_amount,
-    bad_share, too_early."""
+    bad_share, too_early, bad_parts."""
     old = _corrected(session, details, body)
     today = local_today()
     try:

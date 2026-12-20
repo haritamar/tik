@@ -8,7 +8,7 @@ import openpyxl
 import pytest
 
 from tik.marketdata.house_index import DISTRICTS, NATIONAL
-from tik.marketdata.house_places import build, is_published, places, series_of_town
+from tik.marketdata.house_places import build, is_published, places, same_town, series_of_town
 
 
 @pytest.mark.parametrize(
@@ -65,3 +65,12 @@ def test_the_lists_are_built_from_the_two_files(tmp_path: Path) -> None:
     }
     with pytest.raises(ValueError, match="unknown district 9"):
         build(*_files(tmp_path, 9))
+
+
+def test_the_same_town_by_any_of_its_names() -> None:
+    for a, b in [("חיפה", "Haifa"), ("תל אביב-יפו", "Tel Aviv"), ("Acre", "עכו"),
+                 ("Nowhere", "nowhere"),
+                 ("פתח תקוה", "Petah Tikva")]:  # fmt: skip
+        assert same_town(a, b) and same_town(b, a), a
+    for a, b in [("חיפה", "Acre"), ("Nowhere", "Haifa"), ("Nowhere", "Elsewhere"), ("-", "--")]:
+        assert not same_town(a, b) and not same_town(b, a), a

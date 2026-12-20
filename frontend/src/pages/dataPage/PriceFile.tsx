@@ -8,6 +8,7 @@ import { ApiFailure } from "../../api/client";
 import { useNotAdmin } from "../../auth/useMe";
 import { formatDate } from "../../lib/format";
 import { token } from "../../theme/theme";
+import { salesFileReason } from "../realEstate/SalesFileNotes";
 import {
   type PriceFile,
   type PriceGap,
@@ -38,6 +39,7 @@ export function failureDetail(
   nameOf: SecurityNamer,
 ): string | undefined {
   if (r.error?.code === "track_invalid") return trackFailureDetail(r, t);
+  if (r.error?.code === "sales_invalid") return salesFileReason(t, r.error.details);
   if (r.error?.code !== "maya_invalid") return undefined;
   const { reason, ...params } = r.error.details;
   const key = typeof reason === "string" ? reason : "other";

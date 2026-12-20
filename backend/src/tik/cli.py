@@ -87,17 +87,19 @@ def cmd_migrate(args: argparse.Namespace) -> int:
 
 def cmd_import(args: argparse.Namespace) -> int:
     from tik.importers.base import ParseError, dmy_date
-    from tik.ingest import cli_prices, cli_tracks
+    from tik.ingest import cli_prices, cli_sales, cli_tracks
     from tik.ingest.cli_import import Options, run
     from tik.marketdata.pension_tracks import is_track_file
 
     paths = [Path(p) for p in args.files]
     # A Maya price file goes the same way, but the fund must be one of the portfolio's. A Pensia-net
-    # or Gemel-net track file is public data, shared by all portfolios.
+    # or Gemel-net track file is public data, shared by all portfolios. The Tax Authority's deals
+    # export makes an estimate of a property (which `--account` can name).
     prices = [p for p in paths if cli_prices.is_price_file(p)]
     tracks = [p for p in paths if p not in prices and is_track_file(p)]
-    reports = [p for p in paths if p not in prices and p not in tracks]
-    if args.portfolio is None and (prices or reports):
+    sales = [p for p in paths if p not in prices and p not in tracks and cli_sales.is_sales_file(p)]
+    reports = [p for p in paths if p not in prices and p not in tracks and p not in sales]
+    if args.portfolio is None and (prices or sales or reports):
         print("--portfolio is required unless every file is a Pensia-net or Gemel-net track file")
         return 2
     period = None
@@ -116,6 +118,9 @@ def cmd_import(args: argparse.Namespace) -> int:
         done += cli_prices.run(prices, args.portfolio, get_settings(), input, print, args.yes)
     if tracks:
         done += cli_tracks.run(tracks, get_settings(), input, print, args.yes)
+    if sales:
+        done += cli_sales.run(sales, args.portfolio, get_settings(), input, print, args.yes,
+                              args.account)  # fmt: skip
     if reports:
         options = Options(
             portfolio=args.portfolio,

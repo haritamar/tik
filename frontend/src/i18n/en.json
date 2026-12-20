@@ -282,7 +282,9 @@
       "keepFile_other": "Keep this file for up to {{count}} days so the problem can be fixed",
       "keepFileDeclined": "The file was deleted and won't be kept.",
       "keepFileFailed": "Couldn't delete the file. Try again.",
-      "notice_without_mortgage": "This notice has no interest or fees on a mortgage, so there is nothing to add. It may be of a bank account that doesn't pay the mortgage."
+      "notice_without_mortgage": "This notice has no interest or fees on a mortgage, so there is nothing to add. It may be of a bank account that doesn't pay the mortgage.",
+      "sales_invalid": "tik recognised the Tax Authority's list of deals but can't use it.",
+      "sales_no_property": "This file lists homes sold in Israel, and this portfolio has no property there. Add the property first on the Real estate page, then add the file again."
     },
     "add": {
       "title": "Add reports",
@@ -300,6 +302,7 @@
       "savedPlain": "Saved {{file}}.",
       "pricesHint": "A fund's price history from Maya (CSV) goes in the same place.",
       "tracksHint": "Public pension and gemel track files (Pensia-net, Gemel-net) go in the same place.",
+      "salesHint": "The Tax Authority's list of homes sold, for an estimate of a property, goes in the same place.",
       "sending": "Sending file {{n}} of {{count}}…",
       "queue": "Reading your files: {{done}} of {{total}} done",
       "queueNote": "You can leave this page. tik keeps reading.",
@@ -1088,6 +1091,18 @@
       "decline": "Decline",
       "accepted": "{{field}} of {{security}} is now {{suggested}}, in every portfolio.",
       "declined": "Declined: {{field}} of {{security}}, {{suggested}}. It won't be asked again without another source."
+    },
+    "sales": {
+      "title": "Homes sold, from the Tax Authority",
+      "property": "Which property are they near?",
+      "suggested": "The file doesn't say. This is the only property in its city.",
+      "ask": "The file doesn't say, so choose the property to estimate.",
+      "open": "See the estimate",
+      "saved": "Saved an estimate of {{name}} from these sales.",
+      "toPage": "Go to Real estate",
+      "loadError": "We couldn't load your properties. Try again.",
+      "discard": "Don't use",
+      "nothingKept": "Nothing from the file is kept until you save an estimate."
     }
   },
   "analytics": {
@@ -2797,7 +2812,10 @@
         "too_few_sales": "An estimate needs at least three sales.",
         "sales_unanswered": "Some of the sales still need an answer. Calculate again.",
         "estimate_changed": "The estimate has changed since it was shown. Calculate again.",
-        "not_from_sales": "This value wasn't made from sales, so it can't be corrected here."
+        "not_from_sales": "This value wasn't made from sales, so it can't be corrected here.",
+        "bad_parts": "The parts of one of the sales don't add up to it. Remove that sale and enter it again.",
+        "not_in_israel": "The Tax Authority's file lists sales in Israel, and this property isn't there.",
+        "sales_invalid": "tik can't use this file."
       }
     },
     "values": {
@@ -2868,11 +2886,51 @@
         "far_above": "Sale {{n}} comes to {{perSqm}} per m², far above the others. It is right.",
         "far_below": "Sale {{n}} comes to {{perSqm}} per m², far below the others. It is right, and not a sale of only a part of the home entered without its share.",
         "part": "Only a part of the home was sold in sale {{n}}, so its price was brought to the whole home: {{whole}}. If the other parts are listed as sales of their own, enter them all as one sale, with the prices and the shares added up.",
-        "same_home": "Sale {{n}} and sale {{other}} look like two parts of one home: the same day and size. If so, enter it as one sale, with the prices and the shares added up. Tick only if they are parts of two different homes."
+        "same_home": "Sale {{n}} and sale {{other}} look like two parts of one home: the same day and size. If so, enter it as one sale, with the prices and the shares added up. Tick only if they are parts of two different homes.",
+        "uneven": "The parts of the home in sale {{n}} were sold at very different prices: by one, the whole home is worth {{low}}, and by another {{high}}. A part passed on within a family is often like this. Tick to count them together. Otherwise change the sale to the price and the share of the part sold at a market price, or remove it.",
+        "area": "The home in sale {{n}} is {{sqm}} m², and yours is {{own}} m². It is similar enough to compare.",
+        "value": "The Tax Authority valued sale {{n}} at {{value}}, which isn't the price that was declared. The declared price is the one that counts."
       },
       "save": "Save this estimate",
       "madeOf_one": "From 1 sale.",
-      "madeOf_other": "From {{count}} sales."
+      "madeOf_other": "From {{count}} sales.",
+      "file": {
+        "read": "Read a file from the Tax Authority",
+        "hint": "The Tax Authority's real-estate information system can export the deals of a search to a file. tik reads the sales from it into this form, and joins the parts of one home.",
+        "about": "About the file",
+        "sales_one": "One sale in the file (rows in it: {{rows}}).",
+        "sales_other": "{{count}} sales in the file (rows in it: {{rows}}).",
+        "joined_one": "One home was sold in parts, which tik joined into one sale.",
+        "joined_other": "{{count}} homes were sold in parts, which tik joined into one sale each.",
+        "leftOut_one": "One sale was left out: it has no price or no size, or is too old to compare.",
+        "leftOut_other": "{{count}} sales were left out: they have no price or no size, or are too old to compare.",
+        "notCounted": "The file doesn't say how many results it should have, so tik can't tell whether they are all there.",
+        "searched": "The search was for:",
+        "kinds": "The sales are of:",
+        "kindsNote": "Remove those that aren't like your home.",
+        "street": "The search was of the street {{street}}, and your home is at {{own}}. Sales nearby are fine to compare.",
+        "noCity": "The property has no city in its details, so check that the sales are near it.",
+        "city": "The sales are in {{cities}}, and the property is in {{own}}. Use them anyway.",
+        "apart": "Some rows have the same parcel and day, but don't make up one home, so each is a sale of its own here: {{rows}}. I checked them.",
+        "apartRow": "{{parcel}} on {{date}}",
+        "tooMany": "An estimate takes up to {{most}} sales. Remove some, or search a smaller area.",
+        "invalid": {
+          "header": "This isn't the list of deals that the Tax Authority's site exports.",
+          "tables": "The file has more than one list of deals. Export one search at a time.",
+          "encoding": "The file's text can't be read. Export it again, and don't save it from another program.",
+          "too_large": "The file is larger than 5 MB. Search a smaller area.",
+          "missing_column": "The column \"{{column}}\" is missing.",
+          "unknown_column": "tik doesn't know the column \"{{column}}\", or it appears twice.",
+          "cells": "Row {{row}} doesn't have the same columns as the rest.",
+          "cell": "tik can't read \"{{column}}\" in row {{row}}.",
+          "count": "The file says it has {{count}} results, but {{rows}} are in it. Export it again.",
+          "empty": "There are no sales in the file.",
+          "nothing_to_compare": "No sale in the file can be compared: each lacks a price or a size, or is too old.",
+          "too_many": "The file has {{count}} sales, and an estimate takes up to {{most}}. Search a smaller area or fewer years.",
+          "other": "The file isn't as tik expects it."
+        },
+        "remove": "Remove this file's sales"
+      }
     },
     "mortgage": {
       "title": "What the mortgage cost",

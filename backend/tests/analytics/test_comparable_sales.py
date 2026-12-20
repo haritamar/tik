@@ -8,7 +8,7 @@ from decimal import Decimal as D
 
 import pytest
 
-from tik.analytics.comparable_sales import Comparison, Sale, SaleCheck, compare, percentile
+from tik.analytics.comparable_sales import Comparison, Part, Sale, SaleCheck, compare, percentile
 from tik.analytics.property_value import Entered, Figure, Home, ValueBasis
 from tik.db.enums import PropertyValueKind as Kind
 
@@ -123,7 +123,7 @@ def test_a_price_that_looks_like_a_price_per_sqm() -> None:
     assert asked(found(*THREE, tenth)) == [(SaleCheck.PART, 3, None)]
     cheap = Sale(NOW, D(100), D(150_000))
     abroad = found(
-        *[replace(cheap, area_sqm=D(a)) for a in (90, 100, 110)], of=home(currency="USD")
+        *[replace(cheap, area_sqm=D(a)) for a in (90, 100, 105)], of=home(currency="USD")
     )
     assert asked(abroad) == []
 
@@ -149,3 +149,28 @@ def test_two_parts_of_one_home_are_asked_about() -> None:
 def test_percentiles() -> None:
     assert percentile([D(5)], D("0.75")) == D(5)
     assert percentile([D(4), D(1), D(3), D(2)], D("0.25")) == D("1.75")
+
+
+def test_parts_sold_at_very_different_prices() -> None:
+    def joined(*prices: int) -> Sale:
+        parts = tuple(Part(D(p), D("0.5")) for p in prices)
+        return Sale(NOW, D(80), D(sum(prices)), parts=parts)
+
+    [uneven] = found(*THREE, joined(1_100_000, 600_000)).checks
+    assert (uneven.code, uneven.sale, uneven.asks) == (SaleCheck.UNEVEN, 3, True)
+    assert (uneven.low, uneven.high) == (D(1_200_000), D(2_200_000))  # the whole home by each
+    assert asked(found(*THREE, joined(1_020_000, 680_000))) == []  # one and a half times at most
+    assert asked(found(*THREE, joined(1_700_000, 0))) == [(SaleCheck.UNEVEN, 3, None)]
+
+
+def test_a_home_far_larger_or_smaller_than_the_propertys() -> None:
+    for area, far in ((105, False), (106, True), (47, False), (46, True)):
+        said = asked(found(*THREE, Sale(NOW, D(area), D(22_000 * area))))
+        assert said == ([(SaleCheck.AREA, 3, None)] if far else []), area
+
+
+def test_a_sale_the_tax_authority_valued_otherwise() -> None:
+    c = found(*THREE[:2], replace(THREE[2], sale_value=D(2_000_000)))
+    assert asked(c) == [(SaleCheck.VALUE, 2, None)] and not c.checks[0].asks
+    assert c.amount == D(22_000 * 70)  # the declared price counts
+    assert asked(found(*THREE[:2], replace(THREE[2], sale_value=THREE[2].price))) == []

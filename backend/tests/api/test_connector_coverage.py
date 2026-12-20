@@ -104,6 +104,7 @@ EXEMPT: dict[str, str] = {
     "approveRequest": ACCESS,
     "refuseRequest": ACCESS,
     "previewComparableSales": "saves nothing: the form's preview before saveComparableSales",
+    "readSalesFile": "saves nothing: reads a file into that form",
     "createProperty": PROPERTY,
     "updateProperty": PROPERTY,
     "checkPropertyAddress": PROPERTY,
