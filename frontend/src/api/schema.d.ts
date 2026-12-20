@@ -2057,8 +2057,9 @@ export interface paths {
     post?: never;
     /**
      * Remove Property
-     * @description Delete a property with its values. A file that waits for it asks again which property it is
-     *     for. Error: has_rows (409: rows of a file are recorded on it).
+     * @description Delete a property with its values, the rows recorded on it and the files they came from,
+     *     after a backup. A file that waits for it asks again which property it is for. Error: has_rows
+     *     (409: it has another number of recorded rows than `rows`, so the user hasn't agreed to it).
      */
     delete: operations["deleteProperty"];
     options?: never;
@@ -5714,6 +5715,11 @@ export interface components {
       estimate: components["schemas"]["PropertyEstimateOut"] | null;
       /** @description what its mortgage cost; None with no statement or notice of it */
       mortgage: components["schemas"]["MortgageOut"] | null;
+      /**
+       * Rows
+       * @description how many rows of files are recorded on it, a mortgage's monthly notice counting as one: deleting it deletes them
+       */
+      rows: number;
     };
     /** PropertyPatch */
     PropertyPatch: {
@@ -11321,7 +11327,10 @@ export interface operations {
   };
   deleteProperty: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description the recorded rows the user agreed to delete */
+        rows?: number;
+      };
       header?: {
         /** @description the portfolio's id */
         "x-tik-portfolio"?: number | null;

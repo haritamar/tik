@@ -161,7 +161,8 @@ class PropertyOut(Out):
         description="what its mortgage cost; None with no statement or notice of it"
     )
     rows: int = Field(
-        description="how many rows of files are recorded on it: deleting it deletes them"
+        description="how many rows of files are recorded on it, a mortgage's monthly notice "
+        "counting as one: deleting it deletes them"
     )
 
 

@@ -68,6 +68,7 @@ from tik.properties import (
     delete_value,
     index_of,
     release_files,
+    rows_of,
     set_purchase_costs,
     set_start,
     set_value,
@@ -134,7 +135,7 @@ def _location(details: Property) -> PropertyLocationOut:
 
 def _out(session: Session, details: Property) -> PropertyOut:
     account = session.get_one(Account, details.account_id)
-    rows = session.scalars(select(Transaction).where(Transaction.account_id == account.id)).all()
+    rows = session.scalars(select(Transaction).where(Transaction.account_id == account.id))
     home = load_home(session, account, rows)
     found = None if home is None else PropertyEstimate.of(account.id, home, local_today())
     return PropertyOut(
@@ -147,7 +148,7 @@ def _out(session: Session, details: Property) -> PropertyOut:
         estimate=None if found is None else PropertyEstimateOut.of(found),
         mortgage=None if home is None or home.interest is None
         else _mortgage(home.interest, details.notices_dismissed_to),
-        rows=len(rows),
+        rows=rows_of(session, account.id),
     )  # fmt: skip
 
 

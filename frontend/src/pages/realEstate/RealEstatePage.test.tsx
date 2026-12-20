@@ -461,7 +461,9 @@ describe("the form", () => {
     fireEvent.click(within(box).getByRole("button", { name: "Delete this property" }));
     fireEvent.click(within(box).getByRole("button", { name: "Keep" }));
     fireEvent.click(within(box).getByRole("button", { name: "Delete this property" }));
-    expect(box).toHaveTextContent("its values and the 12 rows (rent, costs) recorded on it");
+    expect(box).toHaveTextContent(
+      "its values and the 12 rows (rent, costs, mortgage) recorded on it",
+    );
     expect(sent).toEqual([]);
     fireEvent.click(within(box).getByRole("button", { name: "Delete" }));
     expect(await within(box).findByRole("alert")).toHaveTextContent("nothing was deleted");

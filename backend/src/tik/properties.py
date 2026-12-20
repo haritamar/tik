@@ -29,6 +29,7 @@ from tik.db.enums import (
 from tik.db.models import (
     Account,
     Import,
+    LoanNotice,
     LoanYear,
     Portfolio,
     Property,
@@ -248,9 +249,12 @@ def delete_value(session: Session, details: Property, value: PropertyValue) -> N
 
 
 def rows_of(session: Session, account_id: int) -> int:
-    """How many rows of files are recorded on the property."""
-    counted = select(func.count()).where(Transaction.account_id == account_id)
-    return session.scalar(counted) or 0
+    """How many rows of files are recorded on the property. A mortgage's monthly notice, which has
+    no transaction, counts as one."""
+    return sum(
+        session.scalar(select(func.count()).where(of == account_id)) or 0
+        for of in (Transaction.account_id, LoanNotice.account_id)
+    )
 
 
 def _forget_refreshed(session: Session, portfolio_id: int, gone: set[int]) -> set[int]:

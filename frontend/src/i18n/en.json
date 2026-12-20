@@ -2645,8 +2645,8 @@
       "nationalChosen": "The national house-price index will carry the value.",
       "delete": "Delete this property",
       "deleteAsk": "Delete {{name}} and its values? This can't be undone.",
-      "deleteAskRows_one": "Delete {{name}}, its values and the 1 row (rent, costs) recorded on it, with the file it came from? This can't be undone.",
-      "deleteAskRows_other": "Delete {{name}}, its values and the {{count}} rows (rent, costs) recorded on it, with the files they came from? This can't be undone.",
+      "deleteAskRows_one": "Delete {{name}}, its values and the 1 row (rent, costs, mortgage) recorded on it, with the file it came from? This can't be undone.",
+      "deleteAskRows_other": "Delete {{name}}, its values and the {{count}} rows (rent, costs, mortgage) recorded on it, with the files they came from? This can't be undone.",
       "deleteYes": "Delete",
       "deleteNo": "Keep",
       "required": {

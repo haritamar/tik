@@ -7018,7 +7018,7 @@
           "properties"
         ],
         "summary": "Remove Property",
-        "description": "Delete a property with its values. A file that waits for it asks again which property it is\nfor. Error: has_rows (409: rows of a file are recorded on it).",
+        "description": "Delete a property with its values, the rows recorded on it and the files they came from,\nafter a backup. A file that waits for it asks again which property it is for. Error: has_rows\n(409: it has another number of recorded rows than `rows`, so the user hasn't agreed to it).",
         "operationId": "deleteProperty",
         "parameters": [
           {
@@ -7031,6 +7031,20 @@
               "minimum": 1,
               "title": "Account Id"
             }
+          },
+          {
+            "name": "rows",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "the recorded rows the user agreed to delete",
+              "default": 0,
+              "title": "Rows"
+            },
+            "description": "the recorded rows the user agreed to delete"
           },
           {
             "name": "x-tik-portfolio",
@@ -15552,6 +15566,11 @@
               }
             ],
             "description": "what its mortgage cost; None with no statement or notice of it"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows",
+            "description": "how many rows of files are recorded on it, a mortgage's monthly notice counting as one: deleting it deletes them"
           }
         },
         "type": "object",
@@ -15570,7 +15589,8 @@
           "location",
           "values",
           "estimate",
-          "mortgage"
+          "mortgage",
+          "rows"
         ],
         "title": "PropertyOut"
       },
