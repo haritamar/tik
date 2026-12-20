@@ -84,7 +84,7 @@ class Figures:
     xirr_ils: Return | None  # in shekels, for a property in another currency
     value_ils: Decimal | None  # None without an exchange rate
     owed_ils: Decimal | None  # on its mortgage; None also while what it owes isn't known
-    cash_on_cash: CashOnCash | None  # None without rent, or with nothing owed
+    cash_on_cash: CashOnCash | None  # None with no such year, or with nothing owed
 
 
 def _weight(day: date, start: date, end: date) -> Decimal:
@@ -166,20 +166,16 @@ def _periods(d: AccountData, home: Home, market: Market, end: date) -> list[Peri
 def _cash_on_cash(
     d: AccountData, home: Home, periods: list[Period], end: date
 ) -> CashOnCash | None:
-    """The latest year with a mortgage statement: only a statement lists the payments."""
-    mortgage = home.mortgage
-    if home.lived_in or mortgage is None or not home.owed(end):
+    """The latest year with both a mortgage statement, as only that lists the payments, and some
+    rent: the statement may be in before the year's rent is, and would show a false shortfall."""
+    mortgage, interest = home.mortgage, home.interest
+    if home.lived_in or mortgage is None or interest is None or not home.owed(end):
         return None
-    year = next((p for p in periods if p.end.year == mortgage.as_of.year), None)
-    if (
-        year is None
-        or year.net_rent is None
-        or not any(
-            t.property_item is PropertyItem.RENT and t.value_date <= year.end
-            for t in d.transactions
-        )
-    ):
-        return None  # with no rent recorded by then, the payments alone would say nothing
+    rented = {t.value_date.year for t in d.transactions if t.property_item is PropertyItem.RENT}
+    year = next((p for p in reversed(periods)
+                 if p.end.year in interest.statements and p.end.year in rented), None)  # fmt: skip
+    if year is None or year.net_rent is None:
+        return None
     paid = sum((t.amount_ccy for t in d.transactions
                 if t.property_item is PropertyItem.MORTGAGE_PAYMENT
                 and year.start <= t.value_date <= year.end), ZERO)  # fmt: skip

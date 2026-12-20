@@ -236,8 +236,8 @@ class PropertyFiguresOut(Out):
     )
     equity_ils: Money | None = Field(description="value_ils - owed_ils")
     cash_on_cash: CashOnCashOut | None = Field(
-        description="of the latest year with a mortgage statement; null for a home its owner "
-        "lives in, with nothing owed today, or with no rent recorded by that year's end"
+        description="of the latest year with a mortgage statement and some rent recorded in it; "
+        "null without one, for a home its owner lives in, or with nothing owed today"
     )
     periods: list[PropertyPeriodOut] = Field(description="by calendar year, the oldest first")
     first_value: Money | None = Field(description="what it starts from, without a purchase")

@@ -5645,7 +5645,7 @@ export interface components {
        * @description value_ils - owed_ils
        */
       equity_ils: string | null;
-      /** @description of the latest year with a mortgage statement; null for a home its owner lives in, with nothing owed today, or with no rent recorded by that year's end */
+      /** @description of the latest year with a mortgage statement and some rent recorded in it; null without one, for a home its owner lives in, or with nothing owed today */
       cash_on_cash: components["schemas"]["CashOnCashOut"] | null;
       /**
        * Periods

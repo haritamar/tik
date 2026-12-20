@@ -1,8 +1,9 @@
 import { Group, Stack, Text } from "@mantine/core";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatMoney, formatPercent } from "../../lib/format";
+import { Isolated } from "../../lib/Isolated";
 import { InfoButton } from "../InfoButton";
 import { periodName } from "./periodName";
 import { isSome, type Property, type PropertyFigures } from "./realEstateApi";
@@ -16,14 +17,18 @@ export function CashOnCash({ property, cash }: { property: Property; cash: Cash 
   const money = (v: string) => formatMoney(v, property.currency, language);
   const short = cash.left.startsWith("-") && isSome(cash.left);
   const share =
-    cash.own_money === null
-      ? t("realEstate.cash.unknown")
-      : cash.rate === null
-        ? t("realEstate.cash.none")
-        : t("realEstate.cash.share", {
-            rate: formatPercent(cash.rate, language),
-            own: money(cash.own_money),
-          });
+    cash.own_money === null ? (
+      t("realEstate.cash.unknown")
+    ) : cash.rate === null ? (
+      t("realEstate.cash.none")
+    ) : (
+      <Trans
+        t={t}
+        i18nKey="realEstate.cash.share"
+        values={{ own: money(cash.own_money) }}
+        components={{ rate: <Isolated>{formatPercent(cash.rate, language)}</Isolated> }}
+      />
+    );
   return (
     <Stack gap={4} data-fb="cash-on-cash">
       <Group gap={4}>

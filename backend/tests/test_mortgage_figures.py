@@ -465,16 +465,37 @@ def test_the_page_shows_what_is_owed_and_the_cash_left(client: TestClient) -> No
         90000, 66000, 24000, 450000]  # fmt: skip
     assert cash["rate"] == pytest.approx(24000 / 450000)
 
-    # The latest statement's year counts. A renovation is the owner's money too; the principal
+    # A statement that is in before its year's rent changes nothing: the last year with both counts.
+    statement(client, home, 2024, "500000", {"2024-07-15": "66000"},
+              principal="50000", interest="16000")  # fmt: skip
+    [p] = get(client, "properties")["properties"]
+    assert (p["cash_on_cash"], D(p["owed_ils"])) == (cash, 500000)
+
+    # A renovation is the owner's money too; the principal
     # repaid by then changes nothing.
     save(client, *rows, "01/02/2024,improvement,owner,ILS,30000,,",
          "01/03/2024,rent,owner,ILS,60000,,")  # fmt: skip
-    statement(client, home, 2024, "500000", {"2024-07-15": "66000"},
-              principal="50000", interest="16000")  # fmt: skip
     [p] = get(client, "properties")["properties"]
     cash = p["cash_on_cash"]
     assert (cash["end"], D(cash["left"]), D(cash["own_money"])) == ("2024-12-31", -6000, 480000)
     assert cash["rate"] == pytest.approx(-6000 / 480000)
+
+
+def test_a_property_whose_balance_or_rate_is_unknown_is_in_no_total(client: TestClient) -> None:
+    """A loan that began this year, not for the purchase, is known from its first balance on."""
+    home = add(client, first_value=BOUGHT)["account_id"]
+    year = date.today().year
+    statement(client, home, year, "300000", {})
+    found = get(client, "properties")
+    [p] = found["properties"]
+    assert (p["owed_ils"], p["equity_ils"]) == (None, None)
+    assert (D(found["value"]), D(found["owed"]), D(found["equity"])) == (1000000, 0, 0)
+    add(client, name="Abroad", country="US", first_value=BOUGHT | {"amount": "200000"})
+    found = get(client, "properties")
+    abroad = found["properties"][1]
+    assert found["left_out"] == [abroad["account_id"]]
+    assert (abroad["owed_ils"], abroad["equity_ils"]) == (None, None)
+    assert (D(found["owed"]), D(found["equity"])) == (0, 0)
 
 
 def test_cash_on_cash_needs_rent_and_what_was_borrowed(client: TestClient) -> None:
