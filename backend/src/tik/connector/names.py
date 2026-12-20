@@ -68,6 +68,15 @@ def hide_long_numbers(text: str) -> str:
     return _DIGITS.sub(lambda m: HIDDEN if len(_digits(m[0])) >= PART else m[0], text)
 
 
+def new_numbers(text: str, shown: str) -> bool:
+    """Whether `text` has `PART` digits or more in a row that `shown` doesn't have."""
+
+    def long(value: str) -> set[str]:
+        return {d for d in map(_digits, _DIGITS.findall(value)) if len(d) >= PART}
+
+    return bool(long(text) - long(shown))
+
+
 class Names:
     """The portfolio's accounts, as the caller may read their names."""
 
@@ -91,9 +100,13 @@ class Names:
         """A note about the account, with its name as shown."""
         return text.replace(self._stored[account_id], self._shown[account_id])
 
+    def typed(self, name: str) -> str:
+        """A name an account has, had or may get."""
+        return name if self.details else hide_parts(name, self._numbers)
+
     def track(self, name: str) -> str:
         """A track's name in a report: its other numbers (ages, a mix) tell tracks apart."""
-        return name if self.details else hide_parts(name, self._numbers)
+        return self.typed(name)
 
     def report_text(self, text: str) -> str:
         return text if self.details else hide_long_numbers(text)

@@ -28,6 +28,12 @@ def strip_nul(value: str) -> str:
     return value.replace("\x00", "")
 
 
+def one_line(value: str) -> str:
+    """A name on one line, with nothing that hides or turns text round."""
+    shown = "".join(" " if unicodedata.category(c).startswith("C") else c for c in value)
+    return " ".join(shown.split())
+
+
 def clean_file_name(name: str, limit: int = 500) -> str:
     """An upload's name as it is stored: no NUL, and cut to the column's length keeping the
     extension."""

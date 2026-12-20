@@ -11,7 +11,7 @@ export type Connection = components["schemas"]["ConnectionOut"];
 export type Permission = components["schemas"]["Permission"];
 
 /** What this page has words for: any other permission isn't offered. */
-export const KNOWN_PERMISSIONS: readonly Permission[] = ["read", "details", "prepare"];
+export const KNOWN_PERMISSIONS: readonly Permission[] = ["read", "details", "prepare", "settings"];
 
 const CONNECTIONS_KEY = ["me", "connections"] as const;
 

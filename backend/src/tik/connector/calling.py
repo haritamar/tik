@@ -41,6 +41,11 @@ def data_page() -> str:
     return f"{settings().auth.public_url}/#/data"
 
 
+def settings_page() -> str:
+    """Where the person sees what an assistant changed at once, and undoes it."""
+    return f"{settings().auth.public_url}/#/settings"
+
+
 def answer(data: BaseModel, text: str) -> CallToolResult:
     """Every answer is both: the structured data, and a text that says all of it. A tool that
     returns this names its model: `Annotated[CallToolResult, Model]`."""

@@ -169,7 +169,7 @@ describe("the consent page", () => {
             id: 1,
             name: "Mine",
             role: "manage",
-            offered: ["read", "details", "prepare"],
+            offered: ["read", "details", "prepare", "settings"],
             has_other_members: false,
           },
         ],
@@ -178,6 +178,8 @@ describe("the consent page", () => {
     const prepare = screen.getByRole("checkbox", { name: c.permissions.prepare.label });
     expect(prepare).not.toBeChecked();
     expect(screen.getByText(c.permissions.prepare.line)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: c.permissions.settings.label })).not.toBeChecked();
+    expect(screen.getByText(c.permissions.settings.line)).toBeInTheDocument();
     expect(screen.getByText(c.consent.asked)).toBeInTheDocument();
     fireEvent.click(prepare);
     fireEvent.click(allow());
@@ -296,7 +298,7 @@ describe("the consent page", () => {
             id: 1,
             name: "Mine",
             role: "manage",
-            offered: ["read", "settings"],
+            offered: ["read", "a_later_one"],
             has_other_members: false,
           },
         ],

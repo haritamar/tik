@@ -51,7 +51,7 @@ test("the consent page, and Settings' connections, on a phone", async ({ page },
             id: portfolio.id,
             name: "Family savings",
             role: "manage",
-            offered: ["read", "details"],
+            offered: ["read", "details", "prepare", "settings"],
             has_other_members: true,
           },
         ],
@@ -78,6 +78,25 @@ test("the consent page, and Settings' connections, on a phone", async ({ page },
           has_other_members: true,
           ...when,
         },
+      ],
+    }),
+  );
+  const long = "An account with quite a long name that the person gave it themselves";
+  const change = {
+    account_id: 1,
+    account_name: long,
+    changed_at: "2026-12-01T10:00:00Z",
+    undone_at: null,
+    can_undo: true,
+    mine: true,
+    sender: "Noa",
+    assistant: name,
+  };
+  await page.route("**/api/assistant-changes", (route) =>
+    route.fulfill({
+      json: [
+        { ...change, id: 2, setting: "expected_report", old_value: null, new_value: "yearly" },
+        { ...change, id: 1, setting: "name", old_value: `${long}, before`, new_value: long },
       ],
     }),
   );
@@ -115,7 +134,9 @@ test("the consent page, and Settings' connections, on a phone", async ({ page },
   await card
     .getByRole("button", { name: s.settings.assistants.turnOffLabel.replace("{{name}}", name) })
     .click();
-  // Seeing details, and preparing, which wasn't allowed.
-  await expect(card.getByText(s.settings.assistants.detailsOff)).toHaveCount(2);
+  // Seeing details, and preparing and changing settings, which weren't allowed.
+  await expect(card.getByText(s.settings.assistants.detailsOff)).toHaveCount(3);
   await expect(card.getByRole("alert")).toHaveCount(0);
+  await expect(card.getByText(s.settings.assistants.changes.undo, { exact: true })).toHaveCount(2);
+  await fits();
 });

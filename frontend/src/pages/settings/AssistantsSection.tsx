@@ -13,10 +13,17 @@ import { formatDate } from "../../lib/format";
 import { token } from "../../theme/theme";
 import { Card, CardSkeleton, CardTitle, ErrorState } from "../common";
 import { ActionButton, errorCode, Note } from "../dataPage/ui";
+import { AssistantChanges } from "./AssistantChanges";
 
 // AI assistants (User interface: Settings): the address to give an assistant, and the person's
 // own connections with what each may do. Works for viewers too: they are the person's own.
 // Turning full details on goes through the consent page again.
+
+const TURN_OFF = {
+  details: "settings.assistants.turnOffLabel",
+  prepare: "settings.assistants.turnOffPrepareLabel",
+  settings: "settings.assistants.turnOffSettingsLabel",
+} as const;
 
 function day(iso: string): string {
   return formatDate(iso.slice(0, 10));
@@ -100,7 +107,7 @@ function ConnectionRow({ connection }: { connection: Connection }) {
         <Text fw={500}>{label("read")}</Text>
         <PermissionLine permission="read" />
       </Stack>
-      {(["details", "prepare"] as const).map((permission) => (
+      {(["details", "prepare", "settings"] as const).map((permission) => (
         <Stack key={permission} gap={4}>
           <Text fw={500}>{label(permission)}</Text>
           <PermissionLine permission={permission} others={connection.has_other_members} />
@@ -108,12 +115,7 @@ function ConnectionRow({ connection }: { connection: Connection }) {
             <Box>
               <ActionButton
                 disabled={busy}
-                aria-label={t(
-                  permission === "details"
-                    ? "settings.assistants.turnOffLabel"
-                    : "settings.assistants.turnOffPrepareLabel",
-                  { name: connection.name },
-                )}
+                aria-label={t(TURN_OFF[permission], { name: connection.name })}
                 onClick={() => {
                   turnOff.mutate({ id: connection.id, permission });
                 }}
@@ -211,6 +213,7 @@ export function AssistantsSection() {
       <Text fz={14} c={token("muted")}>
         {t("settings.assistants.stays")}
       </Text>
+      <AssistantChanges />
     </Card>
   );
 }

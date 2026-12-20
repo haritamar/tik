@@ -17,7 +17,6 @@ import socket
 import ssl
 import threading
 import time
-import unicodedata
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import SplitResult, urlsplit
@@ -25,6 +24,7 @@ from urllib.parse import SplitResult, urlsplit
 import certifi
 
 from tik.config import is_loopback
+from tik.text import one_line
 
 log = logging.getLogger(__name__)
 
@@ -252,8 +252,7 @@ def _name(value: object, host: str) -> str:
     it gives none."""
     if not isinstance(value, str):
         return host
-    shown = "".join(c if not unicodedata.category(c).startswith("C") else " " for c in value)
-    return " ".join(shown.split())[:MAX_NAME].strip() or host
+    return one_line(value)[:MAX_NAME].strip() or host
 
 
 def check_document(address: str, body: Any) -> tuple[str, list[str]]:

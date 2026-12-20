@@ -55,7 +55,7 @@ DATA_VERSION_EXCLUDED = frozenset({
     "allowed_people", "jobs", "feedback", "error_log", "data_version", "analytics_cache",
     "alembic_version", "connector_clients", "connector_requests", "connections", "connector_codes",
     "connector_tokens", "proposals", "security_suggestions", "security_suggestion_links",
-    "security_suggestion_senders",
+    "security_suggestion_senders", "connector_changes",
 })  # fmt: skip
 
 DATA_VERSION_TRIGGER = "tik_data_version"

@@ -123,7 +123,7 @@ def test_the_two_documents_say_where_to_sign_in(b: Browser) -> None:
         "resource": RESOURCE,
         "resource_name": "tik",
         "authorization_servers": [SITE],
-        "scopes_supported": ["read", "details", "prepare"],
+        "scopes_supported": ["read", "details", "prepare", "settings"],
         "bearer_methods_supported": ["header"],
     }
     found = b.client.get("/.well-known/oauth-authorization-server")
@@ -249,7 +249,7 @@ def test_the_consent_page_says_who_asks_and_where_they_are_sent_back(a: Assistan
         "asked": ["read", "details"],
         "portfolios": [
             {"id": pid(b), "name": "Family", "role": "manage",
-             "offered": ["read", "details", "prepare"],
+             "offered": ["read", "details", "prepare", "settings"],
              "has_other_members": True},
         ],
         "connections": [],

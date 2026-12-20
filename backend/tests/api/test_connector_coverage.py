@@ -34,6 +34,7 @@ BUILT: dict[str, str] = {
     "addSecuritySplit": "suggest_security_facts",
     "setFundDetails": "suggest_security_facts",
     "setClassification": "suggest_security_facts",
+    "updateAccount": "update_account",  # its name and expected report only
 }
 
 # operationId -> the tool that will, and the issue that builds it.
@@ -42,7 +43,6 @@ PLANNED: dict[str, tuple[str, int]] = {
     "commitImport": ("stage_rows", 303),
     "addPropertyValue": ("stage_property_values", 305),
     "saveComparableSales": ("stage_comparable_sales", 306),
-    "updateAccount": ("update_account", 309),
 }
 
 UNDO = "takes back what a person decided: only they do, in tik"
@@ -119,6 +119,7 @@ EXEMPT: dict[str, str] = {
     "disconnect": CONNECTOR,
     "approveProposals": CONNECTOR,
     "declineProposal": CONNECTOR,
+    "undoAssistantChange": CONNECTOR,
 }
 
 # What Data asks or lists: its route -> the tool that says it, or why none does.

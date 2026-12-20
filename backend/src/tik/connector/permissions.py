@@ -15,13 +15,13 @@ class Permission(StrEnum):
     SETTINGS = "settings"  # an account's name, how often its report is expected
 
 
-# What each role could ever allow. The consent page offers those of them that a tool needs today
-# (`OFFERED`); the others come with the tools that need them.
+# What each role could ever allow. The consent page offers those of them that a tool needs
+# (`OFFERED`).
 OF_ROLE = {
     Role.VIEW: frozenset({Permission.READ, Permission.DETAILS}),
     Role.MANAGE: frozenset(Permission),
 }
-OFFERED = (Permission.READ, Permission.DETAILS, Permission.PREPARE)
+OFFERED = tuple(Permission)
 
 # Asks for a refresh token. tik always gives one, so it is only accepted and named back: an
 # assistant may look for it before it trusts that it stays connected.

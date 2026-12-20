@@ -60,6 +60,7 @@ PREPARE = [
     "propose_answers",
     "suggest_security_facts",
 ]  # `test_proposals.py`, `test_suggestions.py`
+SETTINGS = ["update_account"]  # `test_account_changes.py`
 
 
 def result(a: Assistant, tool: str, **arguments: Any) -> tuple[dict[str, Any], str]:
@@ -87,10 +88,11 @@ def made(a: Assistant, portfolio_id: int | None = None) -> Made:
 def test_the_tools_are_listed_with_what_they_answer(a: Assistant) -> None:
     a.connect(pid(a.browser))
     found = {t["name"]: t for t in a.rpc("tools/list").json()["result"]["tools"]}
-    assert list(found) == NAMES + DETAILS + PREPARE
+    assert list(found) == NAMES + DETAILS + PREPARE + SETTINGS
     for tool in found.values():
         assert tool["title"] and tool["description"]
-        assert tool["annotations"]["readOnlyHint"] is (tool["name"] not in PREPARE)
+        assert tool["annotations"]["readOnlyHint"] is (tool["name"] in NAMES + DETAILS)
+        assert tool["annotations"].get("destructiveHint") is not True
         assert tool["outputSchema"]["type"] == "object" and tool["outputSchema"]["properties"]
 
 
@@ -772,4 +774,5 @@ def test_what_each_tool_needs() -> None:
     assert [t.name for t in tools.TOOLS if t.needs is Permission.READ] == NAMES
     assert [t.name for t in tools.TOOLS if t.needs is Permission.DETAILS] == DETAILS
     assert [t.name for t in tools.TOOLS if t.needs is Permission.PREPARE] == PREPARE
-    assert len(tools.TOOLS) == len(NAMES + DETAILS + PREPARE)
+    assert [t.name for t in tools.TOOLS if t.needs is Permission.SETTINGS] == SETTINGS
+    assert len(tools.TOOLS) == len(NAMES + DETAILS + PREPARE + SETTINGS)

@@ -60,6 +60,7 @@ NO_DEMO_ROWS = {
     "analytics_cache": "stored figures, made when a page is first opened",
     "connections": "nobody connects an assistant to the demo: the consent page never offers it",
     "connector_codes": "as connections",
+    "connector_changes": "an assistant's change of an account, and the demo can't be changed",
     "connector_tokens": "as connections",
     "error_log": "what went wrong for a user",
     "feedback": "a user's note",
@@ -102,6 +103,7 @@ NO_DEMO_VALUE = {
 }
 
 NOT_COVERED: dict[type[enum.StrEnum], str] = {
+    enums.AccountSetting: "what an assistant may change, and the demo can't be changed",
     enums.AddressCheck: "the demo is never looked up: its homes have a confirmed address",
     enums.CashSource: "where a balance came from: no page shows it",
     enums.ClaimField: "an admin's question about a shared security, which the demo never raises",

@@ -38,7 +38,8 @@ CALLS_A_MINUTE = 60
 
 INSTRUCTIONS = (
     "tik keeps a person's investment portfolio from official reports. You prepare and the person "
-    "approves: nothing you send counts before they approve it in tik. tik computes every figure, "
+    "approves: nothing you send counts before they approve it in tik, except an account's name and "
+    "expected report, which update_account changes at once. tik computes every figure, "
     "so take totals, gains and returns from its tools and never compute one yourself, also not "
     "from rows or other figures. With a figure, say its currency, its view, its days and whether "
     "a return is nominal or real, and repeat tik's notes that concern it. Never guess a figure: "
