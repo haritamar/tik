@@ -528,7 +528,11 @@ def merge(session: Session, old: int, new: int) -> None:
     """Two securities became one (`merge_security`): what was suggested for the duplicate is
     suggested for the survivor. Where both have the same suggestion, the survivor's answer stands,
     with the links and the senders of both, and a source that wasn't there at a decline asks again.
-    What accepting one replaced was the duplicate's own, so that answer can't be changed back."""
+    What accepting one replaced was the duplicate's own, so that answer can't be changed back.
+
+    A value accepted for the duplicate alone, where the survivor's still waits or asks again: it
+    stays accepted if tik uses it for the survivor, else its senders wait for the new answer too.
+    So everything else has moved before this is called."""
     mine = {
         (s.field, s.value): s
         for s in session.scalars(select(Suggestion).where(Suggestion.security_id == new))
@@ -544,6 +548,7 @@ def merge(session: Session, old: int, new: int) -> None:
             (p.user_id, p.portfolio_id): p
             for p in session.scalars(select(Sender).where(Sender.suggestion_id == same.id))
         }
+        moved: list[SecuritySuggestionSender] = []
         for link in session.scalars(select(Link).where(Link.suggestion_id == s.id)).all():
             senders = session.scalars(select(Sender).where(Sender.link_id == link.id)).all()
             own = kept.get(link.url)
@@ -562,8 +567,20 @@ def merge(session: Session, old: int, new: int) -> None:
                 else:
                     sender.suggestion_id = same.id
                     sender.link_id = link.id if own is None else own.id
+                    moved.append(sender)
             if own is None:
                 link.suggestion_id = same.id
         session.flush()
+        if s.status is SuggestionStatus.ACCEPTED and same.status is SuggestionStatus.WAITING:
+            assert s.answered_at is not None
+            security, fact, today = session.get_one(Security, new), _fact(same), Today(session)
+            used = today.fact(security, same.field, fact.day) == fact
+            if used and not today.changes(security, same.field, fact):
+                same.settled_by = s.settled_by
+                _settle(session, same, True, s.answered_at)
+            else:
+                for sender in moved:
+                    if not _declined(session, sender):
+                        sender.accepted_at = None
         session.delete(s)
     session.flush()
