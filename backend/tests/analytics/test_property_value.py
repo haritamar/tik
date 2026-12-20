@@ -173,3 +173,9 @@ def test_an_estimate_from_sales_has_its_own_range() -> None:
     )
     later = wide.estimate(date(2024, 6, 30))
     assert later is not None and (later.low, later.high) == (D(600000), D(1030000))
+    # An amount changed by a release that doesn't know the range.
+    stale = home(
+        BOUGHT, Entered(day, D(1000000), Kind.COMPARABLE_SALES, False, D(600000), D(900000))
+    )
+    usual = stale.estimate(day)
+    assert usual is not None and (usual.low, usual.high) == (D(950000), D(1050000))

@@ -1,7 +1,8 @@
 """comparable sales: a property's page on nadlan.gov.il, and what an estimate was made of (#31)
 
 Nullable columns only. The previous release never names them: after a rollback the estimates it
-finds are plain values with the usual range, and it can't show their sales.
+finds are plain values with the usual range, and it can't show their sales. An
+amount it changes keeps the old range and sales; a range that no longer holds the amount isn't used.
 
 Revision ID: b3e7c1a9d560
 Revises: a6d2f8b41c97

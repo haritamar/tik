@@ -86,7 +86,8 @@ class Entered:
 
     def bands(self) -> tuple[Decimal, Decimal]:
         """How far below and above it the range goes on its day, as shares of it."""
-        if self.low is None or self.high is None:
+        if self.low is None or self.high is None or not self.low <= self.amount <= self.high:
+            # Not around the amount: the release before ranges changed the amount alone.
             return BAND, BAND
         return 1 - self.low / self.amount, self.high / self.amount - 1
 

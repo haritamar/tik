@@ -3,7 +3,8 @@
 
 Each sale's price is that of the share sold, so it is first brought to the whole home (price /
 share), then to the estimate's day with the property's own index. The estimate is the median price
-per m2 times the property's m2, and its range the 25th to the 75th percentile.
+per m2 times the property's m2, and its range the 25th to the 75th percentile, at least as wide as
+any entered value's: a few sales that happen to agree are no surer than an appraisal.
 
 A check never drops or corrects a sale: it asks, and the person answers.
 """
@@ -16,7 +17,7 @@ from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
-from tik.analytics.property_value import Home, ValueBasis
+from tik.analytics.property_value import BAND, Home, ValueBasis
 
 CENT = Decimal("0.01")
 ENOUGH = 3  # with fewer sales there is no estimate
@@ -31,6 +32,7 @@ class SaleCheck(StrEnum):
     FUTURE = "future"
     PER_SQM = "per_sqm"  # the price looks like a price per m2
     SAME_SALE = "same_sale"
+    SAME_HOME = "same_home"  # two parts of what looks like one home, counted as two sales
     FAR_ABOVE = "far_above"  # the others' price per m2
     FAR_BELOW = "far_below"  # also what a part of a home entered as a whole looks like
     PART = "part"  # only a share was sold: said, not asked
@@ -51,7 +53,7 @@ class Sale:
 class Check:
     code: SaleCheck
     sale: int  # its place in the list, from 0
-    other: int | None = None  # the earlier sale it looks the same as
+    other: int | None = None  # the earlier sale it looks the same as, or a part of
 
     @property
     def asks(self) -> bool:
@@ -103,6 +105,16 @@ def _same(a: Sale, b: Sale) -> bool:
     )
 
 
+def _parts(a: Sale, b: Sale) -> bool:
+    """Parts of one home, sold on one day, which a list of deals shows apart. Together they can't be
+    more than all of it, but for rounding."""
+    return (
+        (a.day, a.area_sqm) == (b.day, b.area_sqm)
+        and a.share < 1 and b.share < 1 and a.share + b.share <= Decimal("1.01")
+        and not (_differ(a.rooms, b.rooms) or _differ(a.floor, b.floor))
+    )  # fmt: skip
+
+
 def _checks(sales: Sequence[Sale], brought: Sequence[Brought], currency: str,
             today: date) -> list[Check]:  # fmt: skip
     found: list[Check] = []
@@ -112,8 +124,11 @@ def _checks(sales: Sequence[Sale], brought: Sequence[Brought], currency: str,
     for n, (sale, b) in enumerate(zip(sales, brought, strict=True)):
         if sale.day > today:
             found.append(Check(SaleCheck.FUTURE, n))
+        part = next((m for m in range(n) if _parts(sales[m], sale)), None)
         twin = next((m for m in range(n) if _same(sales[m], sale)), None)
-        if twin is not None:
+        if part is not None:
+            found.append(Check(SaleCheck.SAME_HOME, n, part))
+        elif twin is not None:
             found.append(Check(SaleCheck.SAME_SALE, n, twin))
         if b.whole < least:
             found.append(Check(SaleCheck.PER_SQM, n))
@@ -140,6 +155,8 @@ def compare(home: Home, area_sqm: Decimal, sales: Sequence[Sale], day: date,
             (percentile([b.per_sqm for b in brought], Decimal(at)) * area_sqm).quantize(CENT)
             for at in ("0.25", "0.5", "0.75")
         )
+        low = min(low, (amount * (1 - BAND)).quantize(CENT))
+        high = max(high, (amount * (1 + BAND)).quantize(CENT))
     basis, index_day = home.carried_by(day)
     checks = _checks(sales, brought, home.currency, today)
     return Comparison(day, basis, index_day, tuple(brought), tuple(checks), amount, low, high)

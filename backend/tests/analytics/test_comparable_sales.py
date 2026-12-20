@@ -41,7 +41,7 @@ def asked(c: Comparison) -> list[tuple[SaleCheck, int, int | None]]:
 def test_the_median_price_per_sqm_times_the_homes_own_area() -> None:
     c = found(*THREE)
     assert c.amount == D(22_000 * 70)
-    assert (c.low, c.high) == (D(21_000 * 70), D(23_000 * 70))  # halfway to each neighbour
+    assert (c.low, c.high) == (D(1_463_000), D(1_617_000))  # halfway is 4.5%: 5% at least
     assert (c.basis, c.index_day) == (ValueBasis.DISTRICT_INDEX, date(2022, 6, 30))
     assert c.checks == ()
 
@@ -126,6 +126,24 @@ def test_a_price_that_looks_like_a_price_per_sqm() -> None:
         *[replace(cheap, area_sqm=D(a)) for a in (90, 100, 110)], of=home(currency="USD")
     )
     assert asked(abroad) == []
+
+
+def test_sales_that_agree_are_no_surer_than_an_appraisal() -> None:
+    c = found(*[Sale(NOW, D(a), D(20_000 * a)) for a in (60, 70, 80)])
+    assert (c.low, c.amount, c.high) == (D(1_330_000), D(1_400_000), D(1_470_000))
+
+
+def test_two_parts_of_one_home_are_asked_about() -> None:
+    half = Sale(NOW, D(100), D(1_100_000), share=D("0.5"))
+    part = (SaleCheck.PART, 3, None), (SaleCheck.SAME_HOME, 4, 3), (SaleCheck.PART, 4, None)
+    assert asked(found(*THREE, half, replace(half, price=D(1_000_000)))) == [*part]
+    assert asked(found(*THREE, half, half)) == [*part]  # not "the same sale twice"
+    rest = replace(half, share=D("0.6"), price=D(1_300_000))  # more than one home together
+    assert SaleCheck.SAME_HOME not in [x[0] for x in asked(found(*THREE, half, rest))]
+    above = replace(half, floor=2)
+    assert SaleCheck.SAME_HOME not in [
+        x[0] for x in asked(found(*THREE, replace(half, floor=1), above))
+    ]
 
 
 def test_percentiles() -> None:

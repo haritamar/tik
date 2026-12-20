@@ -28,7 +28,7 @@ type Row = Record<Field, string> & { key: number; note: string | null };
 
 const PATTERNS = {
   rooms: /^\d{1,3}(\.\d{1,2})?$/,
-  floor: /^-?\d{1,2}$/,
+  floor: /^(-\d|-1\d|[12]?\d{1,2})$/,
   share: /^(0?\.\d{1,6}|1(\.0{1,6})?)$/,
 };
 
@@ -104,7 +104,7 @@ function Result({
             <Isolated>{money(found.amount)}</Isolated>
           </Text>
           <Text fz={13} c={token("muted")}>
-            {t("realEstate.sales.range", { low: money(found.low), high: money(found.high) })}
+            {t("property.range", { low: money(found.low), high: money(found.high) })}
           </Text>
         </Stack>
       ) : (
@@ -224,7 +224,9 @@ export function SalesDialog({
             <NadlanLink url={property.nadlan_url} />
           </Box>
         ) : (
-          property.country === "IL" && (
+          // Opening the details leaves this form, so not once sales are typed.
+          property.country === "IL" &&
+          filled.length === 0 && (
             <Text fz={14} c={token("muted")}>
               {t("realEstate.sales.noLink")}{" "}
               <Anchor component="button" type="button" fz={14} c={token("link")} onClick={onEdit}>

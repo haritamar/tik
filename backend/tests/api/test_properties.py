@@ -324,6 +324,10 @@ def test_two_changes_at_once_are_refused_not_failed(
     again = client.post(f"{url}/values", json=body()["first_value"])
     error(again, 409, "property_changed")
     assert len(client.get("/api/properties").json()[0]["values"]) == 1
+    client.patch(url, json={"area_sqm": "70"})
+    sales = {"sales": SALES, "amount": "1540000"}
+    assert client.post(f"{url}/sales", json=sales).status_code == 200
+    error(client.post(f"{url}/sales", json=sales), 409, "property_changed")
 
 
 def test_the_cli_lists_adds_and_values_one(
@@ -388,7 +392,7 @@ def test_an_estimate_from_sales_is_shown_then_saved(client: TestClient) -> None:
     url = f"/api/properties/{home['account_id']}"
     shown = client.post(f"{url}/sales/preview", json={"sales": SALES}).json()
     assert (shown["low"], shown["amount"], shown["high"]) == (
-        "1470000.00", "1540000.00", "1610000.00")  # fmt: skip
+        "1463000.00", "1540000.00", "1617000.00")  # fmt: skip
     assert (shown["basis"], shown["enough"]) == ("flat", 3)
     assert [s["per_sqm"] for s in shown["sales"]] == ["20000.00", "22000.00", "24000.00"]
     assert shown["sales"][2]["whole"] == "1920000.00"
@@ -405,7 +409,7 @@ def test_an_estimate_from_sales_is_shown_then_saved(client: TestClient) -> None:
     assert value["sales"][2] == SALES[2] | {"rooms": None, "floor": None}
     estimate = saved.json()["estimate"]
     assert (estimate["low"], estimate["value"], estimate["high"], estimate["checked_kind"]) == (
-        "1470000.00", "1540000.00", "1610000.00", "comparable_sales")  # fmt: skip
+        "1463000.00", "1540000.00", "1617000.00", "comparable_sales")  # fmt: skip
 
     # Another one of that day, then a correction of the first, which keeps its day.
     again = {"sales": SALES, "amount": shown["amount"]}
@@ -459,6 +463,8 @@ def test_what_cant_be_a_sale_is_refused(client: TestClient) -> None:
     refused("bad_share", share="0")
     refused("bad_share", share="1.5")
     refused("too_early", date="1985-12-31")
+    refused("bad_amount", price="1000000000000", share="0.5")
+    refused("bad_amount", price="1000000000000", area_sqm="0.01")
     refused("invalid_request", rooms="-1")
 
 

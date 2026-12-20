@@ -2801,7 +2801,6 @@
       "check": "Calculate the estimate",
       "none": "Enter the sales first.",
       "estimate": "Estimated value on {{date}}",
-      "range": "Half of the sales would put it between {{low}} and {{high}}.",
       "tooFew": "An estimate needs at least {{count}} sales. Until then the value stays as it was.",
       "brought": "The house-price index brought each price to {{date}}. Its newest figure is of {{month}}.",
       "awaiting": "The prices are as they were on the day of each sale: the house-price index comes with the next update of market data. To bring them to today, calculate again after it.",
@@ -2814,7 +2813,8 @@
         "same_sale": "Sale {{n}} has the same day, size and price as sale {{other}}. They are two different sales.",
         "far_above": "Sale {{n}} comes to {{perSqm}} per m², far above the others. It is right.",
         "far_below": "Sale {{n}} comes to {{perSqm}} per m², far below the others. It is right, and not a sale of only a part of the home entered without its share.",
-        "part": "Only a part of the home was sold in sale {{n}}, so its price was brought to the whole home: {{whole}}. If the other parts are listed as sales of their own, enter them all as one sale, with the prices and the shares added up."
+        "part": "Only a part of the home was sold in sale {{n}}, so its price was brought to the whole home: {{whole}}. If the other parts are listed as sales of their own, enter them all as one sale, with the prices and the shares added up.",
+        "same_home": "Sale {{n}} and sale {{other}} look like two parts of one home: the same day and size. If so, enter it as one sale, with the prices and the shares added up. Tick only if they are parts of two different homes."
       },
       "save": "Save this estimate",
       "madeOf_one": "From 1 sale.",

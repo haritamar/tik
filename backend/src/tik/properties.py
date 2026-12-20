@@ -305,6 +305,8 @@ def compare_sales(
             raise PropertyError("bad_amount", "a price is a positive amount, to the cent")
         if not 0 < s.share <= 1 or s.share != round(s.share, 6):
             raise PropertyError("bad_share", "the share sold is above 0 and at most 1")
+        if s.price / s.share > MOST or s.price / s.share / s.area_sqm * details.area_sqm > MOST:
+            raise PropertyError("bad_amount", "no home is worth that much")
         if s.day < EARLIEST[details.country]:
             raise PropertyError("too_early", f"not before {EARLIEST[details.country]}")
     home = load_home(session, session.get_one(Account, details.account_id))
@@ -326,6 +328,8 @@ def save_sales(
     found = compare_sales(session, details, sales, day, today)
     if found.amount is None:
         raise PropertyError("too_few_sales", "an estimate needs at least three sales")
+    if found.high is not None and found.high > MOST:  # an index can still bring it there
+        raise PropertyError("bad_amount", "no home is worth that much")
     if any(c.asks and c.key not in agreed for c in found.checks):
         raise PropertyError("sales_unanswered", "some of the sales are still asked about")
     if found.amount != amount:

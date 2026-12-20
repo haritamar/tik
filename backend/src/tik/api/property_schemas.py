@@ -69,7 +69,7 @@ class SaleCheckOut(Out):
         "to the whole home"
     )
     sale: int = Field(description="its place in the list, from 0")
-    other: int | None = Field(description="the earlier sale it looks the same as")
+    other: int | None = Field(description="the earlier sale it looks the same as, or a part of")
     asks: bool = Field(description="it waits for an answer; false: only said")
 
 

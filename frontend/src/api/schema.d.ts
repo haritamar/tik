@@ -6449,7 +6449,8 @@ export interface components {
      * SaleCheck
      * @enum {string}
      */
-    SaleCheck: "future" | "per_sqm" | "same_sale" | "far_above" | "far_below" | "part";
+    SaleCheck:
+      "future" | "per_sqm" | "same_sale" | "same_home" | "far_above" | "far_below" | "part";
     /** SaleCheckOut */
     SaleCheckOut: {
       /** Key */
@@ -6463,7 +6464,7 @@ export interface components {
       sale: number;
       /**
        * Other
-       * @description the earlier sale it looks the same as
+       * @description the earlier sale it looks the same as, or a part of
        */
       other: number | null;
       /**

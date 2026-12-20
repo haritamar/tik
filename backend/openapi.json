@@ -17208,6 +17208,7 @@
           "future",
           "per_sqm",
           "same_sale",
+          "same_home",
           "far_above",
           "far_below",
           "part"
@@ -17239,7 +17240,7 @@
               }
             ],
             "title": "Other",
-            "description": "the earlier sale it looks the same as"
+            "description": "the earlier sale it looks the same as, or a part of"
           },
           "asks": {
             "type": "boolean",
