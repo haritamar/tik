@@ -553,6 +553,7 @@ describe("Settings", () => {
           maya_files: 1,
           held_kept: 0,
           securities_merged: 2,
+          corrections_left_out: 3,
         },
       });
       expect(await screen.findByText(r.done, {}, { timeout: 4000 })).toBeInTheDocument();
@@ -563,6 +564,7 @@ describe("Settings", () => {
       expect(
         screen.getByText(/2 securities have no transactions or holdings of their own now/),
       ).toBeInTheDocument();
+      expect(screen.getByText(/3 rows entered by hand fall inside a report/)).toBeInTheDocument();
       expect(screen.queryByText(/waiting for your answer/)).toBeNull();
     });
 

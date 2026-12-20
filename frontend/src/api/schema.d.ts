@@ -6056,6 +6056,12 @@ export interface components {
        * @default 0
        */
       securities_merged: number;
+      /**
+       * Corrections Left Out
+       * @description rows entered by hand that counted before and are now left out, as a report states the figures of their days
+       * @default 0
+       */
+      corrections_left_out: number;
     };
     /**
      * RebuildNoteOut

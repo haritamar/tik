@@ -84,6 +84,7 @@ def test_the_rebuild_runs_as_a_job_and_counts_what_it_did(
         "maya_files": 1,
         "held_kept": 0,
         "securities_merged": 0,
+        "corrections_left_out": 0,
     }
     assert job["started_at"] and job["finished_at"]
     assert same(dump(settings), before)

@@ -570,6 +570,7 @@ const REBUILD_COUNTS = [
   ["kept", "answers_reapplied"],
   ["dropped", "answers_dropped"],
   ["merged", "securities_merged"],
+  ["leftOut", "corrections_left_out"],
   ["held", "held_kept"],
 ] as const;
 

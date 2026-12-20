@@ -1110,6 +1110,140 @@ def test_corrections_inside_an_imported_report_are_blocked(
     assert corrections_left(session, account) == []
 
 
+def commit_unchecked(
+    svc: ImportService, file: ReportFile, account: Account, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Commit corrections as before `corrections_inside_report`: the account's reports unseen."""
+    with monkeypatch.context() as m:
+        m.setattr("tik.ingest.staging.live_reports", lambda *_: [])
+        commit(svc, file, account)
+
+
+def forget_order(session: Session) -> None:
+    """The imports as from before tik kept the order of commits: replayed by id."""
+    for imp in session.scalars(select(Import)):
+        summary = {k: v for k, v in (imp.summary_json or {}).items() if k != "committed_seq"}
+        imp.summary_json = summary
+
+
+@pytest.mark.parametrize("numbered", [True, False])
+def test_a_rebuild_leaves_out_corrections_inside_a_report(
+    session: Session,
+    settings: Settings,
+    portfolio: Portfolio,
+    monkeypatch: pytest.MonkeyPatch,
+    numbered: bool,
+) -> None:
+    """Saved before they were refused, inside a report with movements (one of them on the day of
+    the report's own deposit): the rebuild drops them, and keeps the file's row after it."""
+    from tik.ingest.rebuild import rebuild
+
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023))
+    reported = balance_rows(session)
+    kept = "15/03/2024,deposit,,,,,ILS,100,,,"
+    inside = ["12/03/2023,deposit,,,,,ILS,3000,,,", "15/06/2023,deposit,,,,,ILS,3500,,,"]
+    commit_unchecked(svc, correction(*inside, kept), account, monkeypatch)
+    assert len(corrections_left(session, account)) == 3
+    assert account_health(session, account).status == "fail"  # they count twice
+    if not numbered:
+        forget_order(session)
+    session.commit()
+
+    assert rebuild(session, settings).corrections_left_out == 2
+    session.expire_all()
+    (row,) = corrections_left(session, account)
+    assert (row.value_date, row.amount_ccy) == (date(2024, 3, 15), D("100"))
+    assert [r for r in balance_rows(session) if r[0].year == 2023] == reported
+    assert account_health(session, account).status != "fail"
+    # Nothing is left to leave out, so the next one doesn't say it again.
+    assert rebuild(session, settings).corrections_left_out == 0
+    # A file with rows inside the report is still refused when it is imported.
+    again = service(session, settings, portfolio).stage(correction(inside[0]))
+    svc.update(again.id, account_id=account.id)
+    assert [c.code for c in svc.preview(again.id).conflicts] == ["corrections_inside_report"]
+
+
+def test_a_rebuild_leaves_out_corrections_inside_a_year_with_no_movements(
+    session: Session,
+    settings: Settings,
+    portfolio: Portfolio,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """All of the file's rows are inside: nothing of it stays, and the year keeps its zero."""
+    from tik.ingest.rebuild import rebuild
+
+    svc = service(session, settings, portfolio)
+    account = commit_all(svc, [emptied_then_adjusted()[0], still_year()])
+    reported = balance_rows(session)
+    typed = correction("30/12/2024,deposit,,,,,ILS,200.70,,,")
+    commit_unchecked(svc, typed, account, monkeypatch)
+    assert account_health(session, account).status == "fail"
+    session.commit()
+
+    assert rebuild(session, settings).corrections_left_out == 1
+    session.expire_all()
+    assert corrections_left(session, account) == []
+    assert balance_rows(session) == reported
+    health = account_health(session, account)
+    assert health.status == "ok" and health.messages == []
+
+
+@pytest.mark.parametrize("earlier_report", [True, False])
+def test_a_rebuild_drops_corrections_staged_before_the_report_they_are_inside(
+    session: Session,
+    settings: Settings,
+    portfolio: Portfolio,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    earlier_report: bool,
+) -> None:
+    """Replayed by id, the corrections come first. With an earlier report they are committed and
+    the later report replaces their row; without one they wait for it and the row is left out."""
+    from tik.cli import main
+
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023)) if earlier_report else None
+    typed = svc.stage(correction("15/06/2024,deposit,,,,,ILS,3500,,,"))
+    account = commit(svc, yearly(2024, CLOSING_2023 if earlier_report else (D(0),) * 3), account)
+    reported = balance_rows(session)
+    svc.update(typed.id, account_id=account.id)
+    with monkeypatch.context() as m:
+        m.setattr("tik.ingest.staging.live_reports", lambda *_: [])
+        svc.commit(typed.id)
+    assert account_health(session, account).status == "fail"
+    forget_order(session)
+    session.commit()
+
+    assert main(["rebuild", "--yes"]) == 0
+    assert "1 row(s) entered by hand fall inside a report's period" in capsys.readouterr().out
+    session.expire_all()
+    assert balance_rows(session) == reported
+    assert account_health(session, account).status != "fail"
+
+
+def test_a_rebuild_after_the_corrections_were_imported_again_without_those_rows(
+    session: Session,
+    settings: Settings,
+    portfolio: Portfolio,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The old file is replayed too: it no longer fails, and nothing that counted is left out."""
+    from tik.ingest.rebuild import rebuild
+
+    svc = service(session, settings, portfolio)
+    account = commit(svc, yearly(2023))
+    inside, after = "15/06/2023,deposit,,,,,ILS,3500,,,", "15/03/2024,deposit,,,,,ILS,100,,,"
+    commit_unchecked(svc, correction(inside, after), account, monkeypatch)
+    commit(svc, correction(after), account)
+    before = balance_rows(session)
+    session.commit()
+    assert rebuild(session, settings).corrections_left_out == 0
+    session.expire_all()
+    assert balance_rows(session) == before
+    assert len(corrections_left(session, account)) == 1
+
+
 def test_derived_imports_are_not_listed_as_uploaded_files(settings: Settings) -> None:
     """The derived import of a gap has no file and a new id on every re-derive: it is not in
     `GET /imports` (Data's lists are of what the user uploaded)."""

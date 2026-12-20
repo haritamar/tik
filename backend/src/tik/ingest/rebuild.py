@@ -64,7 +64,7 @@ from tik.db.models import (
     StagedTransaction,
     Transaction,
 )
-from tik.importers.manual import MANUAL_PREFIX
+from tik.importers.manual import CORRECTION_ACTION, MANUAL_PREFIX
 from tik.ingest.claims import holders, rows_on
 from tik.ingest.estimates import match_estimated_dates
 from tik.ingest.queue import mark_all_previews_due
@@ -85,7 +85,7 @@ from tik.reconcile.transfers import (
     confirm_pair,
     set_outcome,
 )
-from tik.reconcile.unreported import COMMITTED_SEQ, commit_order, derive_unreported
+from tik.reconcile.unreported import COMMITTED_SEQ, commit_order, derive_unreported, live_reports
 
 Key = tuple[int, str]  # an account and a row's fingerprint: what stays when ids change
 
@@ -113,6 +113,8 @@ class RebuildResult:
     answers_dropped: int = 0
     maya_files: int = 0
     securities_merged: int = 0  # had rows before, none after: merged into one with the symbol
+    # Typed rows that counted before and are now left out: a report states their days' figures.
+    corrections_left_out: int = 0
     backup: Path | None = None
 
 
@@ -491,6 +493,32 @@ def _replay_all(
         waiting = later
 
 
+def _corrections(session: Session) -> dict[Key, date]:
+    """The stored rows typed as corrections, with their days."""
+    rows = session.execute(
+        select(Transaction.account_id, Transaction.fingerprint, Transaction.value_date).where(
+            Transaction.raw_action.startswith(CORRECTION_ACTION)
+        )
+    )
+    return {(account_id, fingerprint): day for account_id, fingerprint, day in rows}
+
+
+def _gone_inside_reports(session: Session, before: dict[Key, date]) -> int:
+    """How many typed rows that were stored before aren't now, as a report states the figures of
+    their days: left out when their file was replayed, or replaced when the report was."""
+    now = _corrections(session)
+    gone = [(account_id, day) for (account_id, f), day in before.items()
+            if (account_id, f) not in now]  # fmt: skip
+    periods = {
+        account_id: [(r.period_from, r.period_to) for r in live_reports(session, account_id)]
+        for account_id in {account_id for account_id, _ in gone}
+    }
+    return sum(
+        any(start and end and start <= day <= end for start, end in periods[account_id])
+        for account_id, day in gone
+    )
+
+
 def _match_again(session: Session, settings: Settings, portfolio_ids: set[int]) -> None:
     """Before the rows go: every import's stored matches, which say where its rows go back to, as
     the rows say now. Without those that the two repairs Data Health announces
@@ -523,6 +551,7 @@ def _remove_empty(session: Session, created: set[int]) -> None:
 
 def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
     answers = _capture(session)
+    typed = _corrections(session)
     imports = list(
         session.scalars(
             select(Import)
@@ -561,6 +590,7 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
         return services[imp.portfolio_id]
 
     _replay_all(session, service, again, result)
+    result.corrections_left_out = _gone_inside_reports(session, typed)
     for imp in held:
         try:
             service(imp).replay(imp, commit=False)  # writes only after the file parsed

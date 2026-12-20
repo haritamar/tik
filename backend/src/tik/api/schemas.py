@@ -1255,6 +1255,11 @@ class RebuildCountsOut(BaseModel):
         description="securities that had transactions or holdings before and none after: merged "
         "into another with the same symbol",
     )
+    corrections_left_out: int = Field(
+        default=0,
+        description="rows entered by hand that counted before and are now left out, as a report "
+        "states the figures of their days",
+    )
 
 
 class RebuildProblemOut(BaseModel):

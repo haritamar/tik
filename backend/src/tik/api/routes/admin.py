@@ -101,6 +101,7 @@ def run_rebuild(db: Database, settings: Settings, job_id: int) -> None:
                     "maya_files": found.maya_files,
                     "held_kept": found.held_kept,
                     "securities_merged": found.securities_merged,
+                    "corrections_left_out": found.corrections_left_out,
                 }
             except RebuildRefused as e:  # nothing was written
                 error, result["code"] = str(e), "rebuild_refused"
