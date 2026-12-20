@@ -470,7 +470,7 @@ _MORTGAGE_PARTIAL = (
 _MORTGAGE_FEES = "the other payments, early repayment fees and late interest on those statements"
 
 
-class YearCostsOut(BaseModel):
+class YearFiguresOut(BaseModel):
     account_id: int | None = Field(description="None in `totals`: the whole scope")
     year: int
     start: date
@@ -512,6 +512,9 @@ class YearCostsOut(BaseModel):
         "of it: they couldn't be computed and may have been open during it, or their data is "
         "known only to an earlier day. So `total` is at least this. Empty in `rows`"
     )
+
+
+class YearCostsOut(YearFiguresOut):
     funds_without_fee: list[int] = Field(
         description="securities held on a day of this period with no fee figure that day"
     )
@@ -520,7 +523,7 @@ class YearCostsOut(BaseModel):
     )
 
 
-class CostSumOut(BaseModel):
+class SumFiguresOut(BaseModel):
     """Costs over a period of the whole scope."""
 
     start: date
@@ -565,6 +568,11 @@ class CostSumOut(BaseModel):
         "of it: they couldn't be computed and may have been open during it, or their data is "
         "known only to an earlier day. So `total` is at least this. Empty in `rows`"
     )
+
+
+class CostSumOut(SumFiguresOut):
+    """Costs over a period of the whole scope."""
+
     funds_without_fee: list[int] = Field(
         description="securities held on a day of this period with no fee figure that day"
     )
