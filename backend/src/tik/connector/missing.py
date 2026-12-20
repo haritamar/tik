@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import date, timedelta
+from decimal import Decimal
 from itertools import pairwise
 from typing import Annotated, Literal
 
@@ -13,10 +14,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from tik.analytics.classification import Classifier
+from tik.analytics.loans import year_end
 from tik.analytics.missing import Fix
+from tik.analytics.series import month_end
 from tik.api.analytics_schemas import AccountHealthOut
 from tik.api.figures_cache import cached
-from tik.api.routes import datahealth
+from tik.api.routes import datahealth, properties
 from tik.connector.calling import answer, caller, data_page, sessions
 from tik.connector.names import (
     DATA_NOT_INSTRUCTIONS,
@@ -36,7 +39,7 @@ from tik.reconcile.fund_questions import held_security_ids
 Kind = Literal[
     "report_overdue", "days_not_covered", "period_estimated", "no_price", "price_estimated",
     "no_exchange_rate", "no_statement", "history_cut", "no_ticker", "no_fee", "no_class",
-    "pension_track_data", "no_holdings", "check_failed",
+    "pension_track_data", "no_holdings", "check_failed", "mortgage_notices",
 ]  # fmt: skip
 
 
@@ -286,6 +289,46 @@ def _facts(session: Session, portfolio: Portfolio, names: Names) -> Iterator[Mis
                     account)  # fmt: skip
 
 
+def _month_runs(months: list[date]) -> list[tuple[date, date]]:
+    """The first and last day of each run of months in a row; `months` are first days, in order."""
+    runs: list[tuple[date, date]] = []
+    for month in months:
+        if runs and runs[-1][1] + timedelta(days=1) == month:
+            runs[-1] = (runs[-1][0], month_end(month))
+        else:
+            runs.append((month, month_end(month)))
+    return runs
+
+
+def _mortgages(session: Session, portfolio: Portfolio, names: Names) -> Iterator[Missing]:
+    """What Data says of a property's mortgage: the bank's monthly notices it suggests adding, and
+    a year whose notices differ from its statement, without the amount."""
+    for p in properties.list_properties(session, portfolio):
+        if p.mortgage is None:
+            continue
+        account = names.account(p.account_id)
+        of = called(account)
+        for start, end in _month_runs(p.mortgage.missing_notices):
+            yield _item(
+                "mortgage_notices",
+                f"Not all of the bank's monthly notices on the mortgage of {of} are in for "
+                f"{day(start)} to {day(end)}, so tik can't show each month's interest then.",
+                "Only a suggestion, nothing waits on it: the bank's notice of each of those "
+                "months, added on Data. Without them, a year's interest is known only from the "
+                "bank's yearly statement, once that is in.", account, start=start, end=end,
+            )  # fmt: skip
+        for y in p.mortgage.years:
+            if Decimal(y.difference):
+                start, end = date(y.year, 1, 1), year_end(y.year)
+                yield _item(
+                    "check_failed",
+                    f"{of}, {day(start)} to {day(end)}: the monthly mortgage notices come to "
+                    "another interest than the bank's yearly statement, whose figure tik uses.",
+                    "A check that each notice belongs to this property. Data shows the "
+                    "difference.", account, start=start, end=end,
+                )  # fmt: skip
+
+
 def list_missing() -> Annotated[CallToolResult, AllMissing]:
     who = caller()
     with sessions()() as session:
@@ -296,6 +339,7 @@ def list_missing() -> Annotated[CallToolResult, AllMissing]:
                 *_reports(session, portfolio, names),
                 *_figures(session, portfolio, names),
                 *_facts(session, portfolio, names),
+                *_mortgages(session, portfolio, names),
             ],
             added_at=data_page(),
         )

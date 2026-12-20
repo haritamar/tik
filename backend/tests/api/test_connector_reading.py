@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import delete, select, update
 
 from tik import waiting
+from tik.analytics.series import month_end
 from tik.api.analytics_schemas import MessageOut, PriceGapOut
 from tik.api.routes import datahealth
 from tik.connector import accounts, missing, tools
@@ -37,6 +38,7 @@ from tik.importers.manual import ACTIONS
 from tik.reconcile import fund_questions, health
 from tik.reconcile.freshness import local_today
 
+from .. import test_mortgage_notices as mortgages
 from .. import test_same_fund as funds
 from .. import test_track_estimate as pensions
 from ..analytics.test_known import World
@@ -45,6 +47,7 @@ from .connector_portfolio import KINDS, Made, brokerage, questions_of_every_kind
 from .test_auth import db, fake, hosted  # noqa: F401 (fixtures)
 from .test_connector import OTHER, a, b, documents, pid, share  # noqa: F401 (fixtures)
 from .test_people import ADMIN, MANAGER
+from .test_properties import add
 
 # Access control; on Postgres the figures are stored, and checked against fresh ones.
 pytestmark = [pytest.mark.postgres, pytest.mark.stored_figures]
@@ -664,6 +667,72 @@ def test_a_period_tik_estimated_needs_its_report(a: Assistant) -> None:
     assert (m["start"], m["end"]) == ("2024-01-01", "2024-12-31")
     says_all(text, data["missing"])
     assert "5678" not in text and "pension_track_data" in text
+
+
+def test_a_mortgages_missing_notices_are_suggested_as_on_data(a: Assistant) -> None:
+    client = a.browser.client
+    portfolio = pid(a.browser)
+    home = add(client, name="Flat", first_value=mortgages.BOUGHT)["account_id"]
+    add(client, name="No mortgage", first_value=mortgages.BOUGHT)
+    files = {f"n{m}": mortgages.notice(m) for m in (1, 2, 3, 4, 7, 9, 10, 11, 12)}
+    mortgages.imported(client, home, s=mortgages.statement(owed="0"), **files)
+
+    def on_data() -> list[str]:
+        [flat] = [p for p in client.get("/api/properties").json() if p["account_id"] == home]
+        months: list[str] = flat["mortgage"]["missing_notices"]
+        return months
+
+    assert on_data() == ["2023-05-01", "2023-06-01", "2023-08-01"]
+    a.connect(portfolio)
+
+    def suggested() -> list[dict[str, Any]]:
+        data, text = result(a, "list_missing")
+        if data["missing"]:
+            says_all(text, data["missing"])
+        return [m for m in data["missing"] if m["kind"] == "mortgage_notices"]
+
+    found = suggested()
+    assert [(m["account"], m["start"], m["end"]) for m in found] == [
+        ({"id": home, "name": "Flat"}, "2023-05-01", "2023-06-30"),
+        ({"id": home, "name": "Flat"}, "2023-08-01", "2023-08-31"),
+    ]
+    assert all("suggestion" in m["helps"] for m in found)
+
+    assert client.post(f"/api/properties/{home}/notices/dismiss").status_code == 200
+    assert on_data() == [] and suggested() == []
+
+
+def test_notices_of_a_year_with_no_statement_yet(a: Assistant) -> None:
+    client = a.browser.client
+    portfolio = pid(a.browser)
+    home = add(client, name="Flat", first_value=mortgages.BOUGHT)["account_id"]
+    mortgages.imported(client, home, n1=mortgages.notice(1), n4=mortgages.notice(4))
+    [flat] = client.get("/api/properties").json()
+    a.connect(portfolio)
+    found = [m for m in result(a, "list_missing")[0]["missing"] if m["kind"] == "mortgage_notices"]
+    assert found[-2]["start"] == "2023-02-01" and found[-2]["end"] == "2023-03-31"
+    last = date.fromisoformat(flat["mortgage"]["missing_notices"][-1])
+    assert found[-1]["start"] == "2023-05-01"
+    assert date.fromisoformat(found[-1]["end"]) == month_end(last)  # across years
+    assert all("once that is in" in m["helps"] for m in found)
+
+
+def test_notices_that_differ_from_the_statement_are_said_without_the_amount(a: Assistant) -> None:
+    client = a.browser.client
+    portfolio = pid(a.browser)
+    home = add(client, name="Flat", first_value=mortgages.BOUGHT)["account_id"]
+    files = {f"n{m}": mortgages.notice(m, interest="612.34") for m in range(1, 13)}
+    mortgages.imported(client, home, s=mortgages.statement(owed="0"), **files)
+    [flat] = client.get("/api/properties").json()
+    [year] = flat["mortgage"]["years"]
+    assert year["difference"] == "1348.08"
+    a.connect(portfolio)
+    data, text = result(a, "list_missing")
+    says_all(text, data["missing"])
+    [m] = [m for m in data["missing"] if "mortgage" in m["what"]]
+    assert (m["kind"], m["start"], m["end"]) == ("check_failed", "2023-01-01", "2023-12-31")
+    for amount in ("1348", "612", "7348", "6000"):
+        assert amount not in text
 
 
 # --- names and instructions --------------------------------------------------------------------
