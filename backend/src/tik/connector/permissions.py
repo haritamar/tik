@@ -21,7 +21,7 @@ OF_ROLE = {
     Role.VIEW: frozenset({Permission.READ, Permission.DETAILS}),
     Role.MANAGE: frozenset(Permission),
 }
-OFFERED = (Permission.READ, Permission.DETAILS)
+OFFERED = (Permission.READ, Permission.DETAILS, Permission.PREPARE)
 
 # Asks for a refresh token. tik always gives one, so it is only accepted and named back: an
 # assistant may look for it before it trusts that it stays connected.

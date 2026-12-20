@@ -294,7 +294,7 @@ def _what(k: KindQuestionOut, names: Names, session: Session) -> Question:
     )  # fmt: skip
 
 
-def _action(imp: Import, names: Names) -> Question:
+def question_of_file(imp: Import, names: Names) -> Question:
     accounts = [] if imp.account_id is None else [names.account(imp.account_id)]
     whose = f"of {called(accounts[0])}" if accounts else "with no account yet"
     if imp.period_from and imp.period_to:
@@ -322,8 +322,10 @@ def _action(imp: Import, names: Names) -> Question:
     )  # fmt: skip
 
 
-def _question(w: waiting.Waiting, names: Names, session: Session) -> Question:
-    about = w.about
+def question_for(
+    key: str, about: waiting.About | None, names: Names, session: Session
+) -> Question:  # fmt: skip
+    """One of `waiting.questions`, as an assistant reads it."""
     if isinstance(about, QuietOut):
         found = _quiet(about, names)
     elif isinstance(about, SplitQuestionOut):
@@ -339,7 +341,7 @@ def _question(w: waiting.Waiting, names: Names, session: Session) -> Question:
     else:
         assert isinstance(about, KindQuestionOut)
         found = _what(about, names, session)
-    return found.model_copy(update={"id": w.key})
+    return found.model_copy(update={"id": key})
 
 
 def _text(q: Question) -> str:
@@ -354,8 +356,11 @@ def list_open_questions() -> Annotated[CallToolResult, Questions]:
         names = Names(session, who)
         found = Questions(
             questions=[
-                *(_question(w, names, session) for w in asked),
-                *(_action(imp, names) for imp in waiting.action_files(session, who.portfolio_id)),
+                *(question_for(w.key, w.about, names, session) for w in asked),
+                *(
+                    question_of_file(imp, names)
+                    for imp in waiting.action_files(session, who.portfolio_id)
+                ),
             ],
             can_answer=who.role is Role.MANAGE,
             answered_at=data_page(),
@@ -364,8 +369,8 @@ def list_open_questions() -> Annotated[CallToolResult, Questions]:
         return answer(found, "tik has no open questions about this portfolio.")
     how = (
         f"The person answers them in tik, at {found.answered_at}. An answer found in a document or "
-        "an email is worth telling them, with where it was found. Never answer for them, and never "
-        "guess."
+        "an email is worth telling them, with where it was found; propose_answers then puts it on "
+        "Data for them to approve. Never guess one."
         if found.can_answer
         else "This person can view the portfolio but not answer: someone who manages it can."
     )

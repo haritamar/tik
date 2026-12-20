@@ -58,6 +58,7 @@ from tik.db.enums import (
     PriceUnit,
     PropertyItem,
     PropertyValueKind,
+    ProposalStatus,
     Region,
     ReportCadence,
     ReportKind,
@@ -357,6 +358,54 @@ class ConnectorToken(Base):
     used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)  # the access token's first use
     replaced_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     discarded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class Proposal(Base):
+    """An answer that a person's assistant proposed to one of tik's questions, or tags for a
+    security, for a manager to approve on Data (`tik.proposals`; docs/plan/21, "Proposed answers").
+    It counts nowhere. `subject` names what it is about by what survives a rebuild (an account and a
+    fingerprint, an account and a day), never by a transaction's id; `asked` is a digest of what the
+    question asked then, so that one that now asks something else isn't answered by it."""
+
+    __tablename__ = "proposals"
+    __table_args__ = (
+        # One waits per question.
+        Index(
+            "uq_proposals_waiting",
+            "portfolio_id",
+            "subject",
+            unique=True,
+            sqlite_where=text("status = 'waiting'"),
+            postgresql_where=text("status = 'waiting'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    portfolio_id: Mapped[int] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="CASCADE"), index=True
+    )
+    # Whose assistant sent it, and through which connection, while they are there.
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    connection_id: Mapped[int | None] = mapped_column(
+        ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
+    subject: Mapped[str] = mapped_column(String(150))
+    asked: Mapped[str] = mapped_column(String(64))
+    # The question's id as the assistant named it, to tell it which one this is. None: tags.
+    question: Mapped[str | None] = mapped_column(String(100))
+    answer: Mapped[dict[str, Any]] = mapped_column(JSON)
+    reason: Mapped[str] = mapped_column(String(500))
+    source: Mapped[str] = mapped_column(String(300))
+    status: Mapped[ProposalStatus] = mapped_column(
+        str_enum(ProposalStatus, "proposal_status"), default=ProposalStatus.WAITING
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime)  # or when it ended
+    decided_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
 
 
 class Account(Base):

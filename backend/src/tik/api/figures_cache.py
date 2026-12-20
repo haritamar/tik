@@ -187,6 +187,8 @@ def cached[M](
     `compute()`, stored. `model` is the response's type: a model, or a list of one (the Data
     checks, old#557). `session` is the caller's (a request's): it is rolled back after a
     computation, never committed. Never fails because of the cache."""
+    if session.info.get("uncached"):
+        return compute()
     version_token = token(session)
     if version_token is None:
         return compute()
@@ -212,6 +214,18 @@ def cached[M](
         except Exception as e:  # type only: the answer is right, only its storing failed
             log.warning("couldn't store the %s figures (%s)", endpoint, type(e).__name__)
         return found
+
+
+@contextlib.contextmanager
+def uncached(session: Session) -> Iterator[None]:
+    """Within it, `cached` computes from this session's own transaction, and leaves the session
+    alone. For a change that checks under a lock what it is about to answer: a stored answer may
+    be from before the lock, and looking for one ends the transaction and with it the lock."""
+    session.info["uncached"] = True
+    try:
+        yield
+    finally:
+        del session.info["uncached"]
 
 
 def _try_lookup[M](

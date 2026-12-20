@@ -23,6 +23,7 @@ import type {
   Pair,
   PriceFile,
   PriceGap,
+  Proposal,
   Quiet,
   QuietPeriod,
   RebuildNote,
@@ -61,6 +62,7 @@ interface State {
   priceGaps: PriceGap[];
   missing: MissingData[];
   rebuildNotes: RebuildNote[];
+  proposals: Proposal[];
   imports: Import[];
   /** The portfolio's latest run of approved files, as `GET /imports/pending` shows it. */
   run: PendingImports["run"];
@@ -175,6 +177,7 @@ function serve() {
         "/api/health/closed": state.closed,
         "/api/health/same-funds": state.sameFunds,
         "/api/health/kinds": state.kinds,
+        "/api/proposals": state.proposals,
         "/api/securities": state.securities,
         "/api/securities/41/fund": {
           security_id: 41,
@@ -259,6 +262,7 @@ beforeEach(() => {
     priceGaps: [],
     missing: [],
     rebuildNotes: [],
+    proposals: [],
     imports: [],
     run: null,
     fetchSources: [],
@@ -5007,5 +5011,337 @@ describe("pension and gemel track files", () => {
         },
       ),
     ).toBeVisible();
+  });
+});
+
+// What members' assistants suggest (#307).
+describe("suggested answers", () => {
+  const p = s.proposals;
+  const QUIET: Quiet = {
+    account_id: 1,
+    start: "2026-01-01",
+    end: "2026-01-31",
+    last_trade: null,
+  } as Quiet;
+  const GONE: Unmatched = {
+    out_id: 8,
+    sender_id: 1,
+    security_id: 41,
+    quantity: "5",
+    value_date: "2026-02-03",
+  } as Unmatched;
+
+  function proposal(id: number, over: Partial<Proposal>): Proposal {
+    return {
+      id,
+      seen: `seen-${String(id)}`,
+      mine: true,
+      sender: "Dana",
+      reason: "The letter says so",
+      source: "Email of 03/02/2026",
+      created_at: "2026-12-01T10:00:00Z",
+      answer: { answer: "none", types: [], tags: [] },
+      arrivals: [],
+      ...over,
+    };
+  }
+  const given = () =>
+    proposal(2, { unmatched: GONE, answer: { answer: "given", types: [], tags: [] } });
+
+  beforeEach(() => {
+    state.accounts = [account(1, { display_name: "Broker" })];
+    state.securities = [security(41, "Alpha")];
+    state.quiet = [QUIET];
+    state.unmatched = [GONE];
+    state.proposals = [proposal(1, { quiet: QUIET }), given()];
+  });
+
+  const card = async (kind: string) => screen.findByRole("article", { name: kind });
+  const panel = async () => screen.findByRole("region", { name: p.title });
+
+  it("shows one on its question's card, and approving it there records the answer", async () => {
+    state.writes["POST /api/proposals/approve"] = () => {
+      state.proposals = state.proposals.filter((x) => x.id !== 2);
+      state.unmatched = [];
+      return [200, { approved: [2], not_approved: [] }];
+    };
+    renderPage();
+    const found = within(await card(s.transfer.kind));
+    expect(await found.findByText(/Your assistant suggests:/)).toHaveTextContent(s.outcome.given);
+    expect(found.getByText("The letter says so")).toBeInTheDocument();
+    expect(found.getByText("Email of 03/02/2026")).toBeInTheDocument();
+    expect(found.getByText(new RegExp(p.effects.given))).toBeInTheDocument();
+    fireEvent.click(found.getByRole("button", { name: p.approve }));
+    await waitFor(() => {
+      expect(writes("POST")[0]?.body).toEqual({ proposals: [{ id: 2, seen: "seen-2" }] });
+    });
+    // As after the person's own answer: what was recorded, and the way to change it.
+    expect(
+      await found.findByText(s.outcome.done.given.replace("{{date}}", "03/02/2026")),
+    ).toBeInTheDocument();
+    expect(found.getByRole("button", { name: s.questions.changeAnswer })).toBeInTheDocument();
+    expect(found.queryByText(/Your assistant suggests:/)).toBeNull();
+  });
+
+  it("approves those ticked, none beforehand, and says which weren't and why", async () => {
+    state.proposals.push(
+      proposal(3, {
+        mine: false,
+        tags: { security_id: 41, security_name: "Alpha" },
+        answer: { answer: "tags", types: [], tags: ["Goal"] },
+      }),
+    );
+    state.writes["POST /api/proposals/approve"] = () => {
+      state.proposals = state.proposals.filter((x) => x.id === 2);
+      return [200, { approved: [3], not_approved: [{ id: 1, code: "proposal_changed" }] }];
+    };
+    renderPage();
+    const found = within(await panel());
+    const boxes = found.getAllByRole("checkbox");
+    expect(boxes).toHaveLength(3);
+    for (const box of boxes) expect(box).not.toBeChecked();
+    expect(found.getByRole("button", { name: p.approveChosen })).toBeDisabled();
+    expect(found.getByRole("checkbox", { name: /Tags for .*Alpha.*suggests: .*Goal/ })).toBe(
+      boxes[2],
+    );
+    expect(found.getByText(/Dana.*'s assistant suggests:/)).toHaveTextContent("Goal");
+    fireEvent.click(boxes[0] as HTMLElement);
+    fireEvent.click(boxes[1] as HTMLElement);
+    fireEvent.click(boxes[1] as HTMLElement);
+    fireEvent.click(boxes[2] as HTMLElement);
+    fireEvent.click(found.getByRole("button", { name: p.approveChosen }));
+    await waitFor(() => {
+      expect(writes("POST")[0]?.body).toEqual({
+        proposals: [
+          { id: 1, seen: "seen-1" },
+          { id: 3, seen: "seen-3" },
+        ],
+      });
+    });
+    const said = await screen.findByRole("alert");
+    expect(said).toHaveTextContent(p.refused);
+    expect(said).toHaveTextContent("Were there any transactions at Broker");
+    expect(said).toHaveTextContent(s.errors.proposal_changed);
+  });
+
+  it("one whose question changed since it was ticked isn't ticked any more", async () => {
+    const client = renderPage();
+    const found = within(await panel());
+    fireEvent.click(found.getAllByRole("checkbox")[0] as HTMLElement);
+    expect(found.getAllByRole("checkbox")[0]).toBeChecked();
+    state.proposals = [proposal(1, { quiet: QUIET, seen: "seen-1b" }), given()];
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() => {
+      expect(found.getAllByRole("checkbox")[0]).not.toBeChecked();
+    });
+  });
+
+  it("one alone is on its card only", async () => {
+    state.proposals = [given()];
+    renderPage();
+    const found = within(await card(s.transfer.kind));
+    expect(await found.findByText(/Your assistant suggests:/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: p.title })).toBeNull();
+  });
+
+  it("isn't on a card that asks something else than the assistant was asked", async () => {
+    state.proposals = [
+      proposal(2, {
+        unmatched: { ...GONE, quantity: "6" },
+        answer: { answer: "sold", types: [], tags: [] },
+      }),
+    ];
+    renderPage();
+    expect(within(await panel()).getAllByRole("checkbox")).toHaveLength(1);
+    expect(within(await card(s.transfer.kind)).queryByText(/suggests:/)).toBeNull();
+  });
+
+  it("declines one, and the question stays", async () => {
+    state.writes["POST /api/proposals/2/decline"] = () => {
+      state.proposals = state.proposals.filter((x) => x.id !== 2);
+      return [204, null];
+    };
+    renderPage();
+    const found = within(await card(s.transfer.kind));
+    fireEvent.click(await found.findByRole("button", { name: /^Decline the suggestion/ }));
+    await waitFor(() => {
+      expect(found.queryByText(/suggests:/)).toBeNull();
+    });
+    expect(found.getByRole("button", { name: s.outcome.sold })).toBeInTheDocument();
+  });
+
+  it("says why when nothing could be decided", async () => {
+    state.writes["POST /api/proposals/2/decline"] = () => [
+      409,
+      { code: "rebuild_running", message: "", details: {} },
+    ];
+    renderPage();
+    const found = within(await card(s.transfer.kind));
+    fireEvent.click(await found.findByRole("button", { name: /^Decline the suggestion/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(s.errors.rebuild_running);
+  });
+
+  it("a viewer sees it on the card and decides nothing", async () => {
+    state.portfolios = [{ id: 1, name: "Mine", locale: "en", role: "view" }];
+    state.proposals = [{ ...given(), mine: false, sender: null }];
+    renderPage();
+    const found = within(await card(s.transfer.kind));
+    expect(await found.findByText(/An assistant suggests:/)).toBeInTheDocument();
+    expect(found.queryByRole("button", { name: p.approve })).toBeNull();
+    expect(screen.queryByRole("region", { name: p.title })).toBeNull();
+  });
+
+  it("words every kind of answer as its card's buttons do", async () => {
+    const answer = (value: string, over: Partial<Proposal["answer"]> = {}) => ({
+      answer: value,
+      types: [],
+      tags: [],
+      ...over,
+    });
+    const split = {
+      account_id: 1,
+      security_id: 41,
+      security_name: "Alpha",
+      start: "2025-01-31",
+      end: "2025-02-28",
+      units_before: "10",
+      units_after: "100",
+    };
+    const pair = {
+      out_id: 20,
+      in_id: 21,
+      security_id: 41,
+      quantity: "4",
+      business_days: 1,
+    };
+    const cash = {
+      out_id: 30,
+      in_id: 31,
+      currency: "ILS",
+      out_amount: "100",
+      in_amount: "100",
+      sender_id: 1,
+      account_id: 2,
+      out_date: "2026-01-01",
+      in_date: "2026-01-02",
+    } as CashPair;
+    const arrival = {
+      out_id: 40,
+      sender_id: 1,
+      security_id: 41,
+      account_id: 2,
+      accounts: [2],
+      quantity: "5",
+      value_date: "2026-01-01",
+    } as Arrival;
+    const track = {
+      account_id: 2,
+      open: true,
+      candidates: [{ track_id: 5, name: "General", last_month: null }],
+    } as unknown as TrackLink;
+    const closed = { account_id: 2, data_as_of: "2026-01-31", open: true, answer: null } as const;
+    const note = { code: "note", params: {}, text: "A note" };
+    const fund = {
+      survivor_id: 41,
+      duplicate_id: 42,
+      note,
+      shared: false,
+    } as NonNullable<Proposal["same_fund"]>;
+    const kind = {
+      security_id: 41,
+      shared: false,
+      answer: null,
+      note,
+    } as NonNullable<Proposal["security_kind"]>;
+    state.accounts.push(account(2, { display_name: "Other" }));
+    const cases: [Partial<Proposal>, string][] = [
+      [{ split, answer: answer("split") }, s.splits.yes],
+      [{ split, answer: answer("trade") }, s.splits.bought],
+      [{ split: { ...split, units_after: "1" }, answer: answer("trade") }, s.splits.sold],
+      [{ pair, answer: answer("pair") }, s.pair.yes],
+      [{ cash_pair: cash, answer: answer("pair") }, s.cash.yes],
+      [{ cash_pair: cash, answer: answer("not_a_transfer") }, s.cash.no],
+      [{ arrivals: [arrival], answer: answer("arrival", { account_id: 2 }) }, "they arrived at"],
+      [{ arrivals: [arrival], answer: answer("elsewhere") }, s.outcome.elsewhere],
+      [{ track, answer: answer("track", { track_id: 5 }) }, "General"],
+      [{ track, answer: answer("none_of_these") }, s.track.none],
+      [{ closed, answer: answer("closed") }, s.closed.yes],
+      [{ closed, answer: answer("kept_open") }, s.closed.no],
+      [{ same_fund: fund, answer: answer("same") }, s.sameFund.yes],
+      [{ same_fund: fund, answer: answer("different") }, s.sameFund.no],
+      [{ security_kind: kind, answer: answer("bond") }, en.security.kinds.bond],
+    ];
+    state.quiet = [];
+    state.unmatched = [];
+    state.proposals = cases.map(([over], i) => proposal(100 + i, over));
+    state.writes["POST /api/proposals/approve"] = () => [
+      200,
+      { approved: state.proposals.map((x) => x.id), not_approved: [] },
+    ];
+    renderPage();
+    const found = within(await panel());
+    const said = found.getAllByText(/Your assistant suggests:/).map((e) => e.textContent);
+    expect(said).toHaveLength(cases.length);
+    cases.forEach(([, words], i) => {
+      expect(said[i]).toContain(words);
+    });
+    for (const box of found.getAllByRole("checkbox")) fireEvent.click(box);
+    fireEvent.click(found.getByRole("button", { name: p.approveChosen }));
+    // Each leaves its card with what was recorded.
+    expect(await screen.findAllByRole("article")).not.toHaveLength(0);
+  });
+
+  it("shows the types suggested for a file's actions", async () => {
+    const unknown = [
+      { raw_action: "Odd", description: null },
+      { raw_action: "Odder", description: "why" },
+    ];
+    const file = staged({ id: 9, account_id: 1 });
+    state.imports = [
+      { ...file, preview: { ...(file.preview as object), unknown_actions: unknown } } as Import,
+    ];
+    state.proposals = [
+      proposal(1, {
+        actions: { import_id: 9, actions: unknown },
+        answer: {
+          answer: "types",
+          tags: [],
+          types: unknown.map((a) => ({ ...a, type: "FEE_OTHER" as const })),
+        },
+      }),
+      proposal(2, {
+        actions: { import_id: 10, actions: unknown }, // a file that isn't listed yet
+        answer: { answer: "types", tags: [], types: [] },
+      }),
+    ];
+    renderPage();
+    const found = within(await card(s.action.kind));
+    expect(await found.findByText(/Your assistant suggests:/)).toHaveTextContent(
+      /Odd.*Odder · why/,
+    );
+    expect(screen.queryByRole("region", { name: p.title })).toBeNull();
+  });
+
+  it("names each file's action where several are approved at once", async () => {
+    const file = (id: number, raw_action: string) => {
+      const imp = staged({ id, account_id: 1 });
+      const unknown = [{ raw_action, description: null }];
+      const preview = { ...(imp.preview as object), unknown_actions: unknown };
+      return { ...imp, preview } as Import;
+    };
+    state.imports = [file(9, "Odd"), file(10, "Odder")];
+    state.proposals = [9, 10].map((id, i) => {
+      const action = { raw_action: i === 0 ? "Odd" : "Odder", description: null };
+      return proposal(id, {
+        actions: { import_id: id, actions: [action] },
+        answer: { answer: "types", tags: [], types: [{ ...action, type: "FEE_OTHER" }] },
+      });
+    });
+    renderPage();
+    const found = within(await panel());
+    expect(found.getByRole("checkbox", { name: /What is it\? Odd / })).toBeInTheDocument();
+    expect(found.getByRole("checkbox", { name: /What is it\? Odder / })).toBeInTheDocument();
   });
 });

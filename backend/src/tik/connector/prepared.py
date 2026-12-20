@@ -1,23 +1,44 @@
-"""`list_prepared`: what a person's assistants sent for this portfolio. Nothing can be sent yet, so
-nothing is listed; the tools that prepare data add to it."""
+"""`list_prepared`: what a person's assistants sent for this portfolio, and where it stands: the
+answers they proposed (`tik.proposals`). The tools that prepare other data add to it."""
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Annotated, Literal
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
 
 from mcp_types import CallToolResult
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from tik.connector.calling import answer
+from tik import proposals
+from tik.access import portfolio_security_ids
+from tik.connector.calling import answer, caller, data_page, sessions, settings
+from tik.connector.names import day, listed
+from tik.connector.oauth import Caller
+from tik.db.enums import ProposalStatus
+from tik.db.models import Proposal
+from tik.proposals import State
+
+SETTLED = 50  # the latest of those that don't wait any more
+
+Status = Literal["waiting", "saved", "accepted", "declined", "ended"]
+STATUS: dict[ProposalStatus, Status] = {
+    ProposalStatus.WAITING: "waiting",
+    ProposalStatus.APPROVED: "accepted",
+    ProposalStatus.DECLINED: "declined",
+    ProposalStatus.ENDED: "ended",
+}
 
 
 class Prepared(BaseModel):
     id: str
     what: str = Field(description="what was sent, in words")
     sent_at: datetime
-    status: Literal["waiting", "saved", "accepted", "declined", "ended"] = Field(
-        description="waiting: for a person, in tik. Nothing that waits counts in any figure"
+    status: Status = Field(
+        description="waiting: for a person, in tik. Nothing that waits counts in any figure. "
+        "ended: another answer replaced it, its question was answered otherwise, changed or went "
+        "away, or 30 days passed"
     )
 
 
@@ -25,9 +46,52 @@ class AllPrepared(BaseModel):
     prepared: list[Prepared]
 
 
+def _what(p: Proposal) -> str:
+    said: dict[str, Any] = p.answer
+    if "tags" in said:
+        return f"tags for security {proposals.tagged_security(p)}: {', '.join(said['tags'])}"
+    words = ", ".join(t["type"] for t in said["types"]) if "types" in said else said["answer"]
+    for field in ("account", "track"):
+        if field in said:
+            words += f" ({field} {said[field]})"
+    return f"an answer to question [{p.question}]: {words}"
+
+
+def _proposals(session: Session, who: Caller) -> list[tuple[Proposal, Status]]:
+    mine = select(Proposal).where(
+        Proposal.portfolio_id == who.portfolio_id, Proposal.user_id == who.user_id
+    )
+    still = mine.where(Proposal.status == ProposalStatus.WAITING).order_by(Proposal.id.desc())
+    settled = mine.where(Proposal.status != ProposalStatus.WAITING)
+    out: list[tuple[Proposal, Status]] = []
+    if session.scalars(still.limit(1)).first() is not None:
+        now = datetime.now(UTC)
+        asked = proposals.by_subject(proposals.asked_now(session, settings(), who.portfolio_id))
+        held = portfolio_security_ids(session, who.portfolio_id)
+        for p in session.scalars(still).all():
+            gone = proposals.state(session, p, asked, held, now) is State.GONE
+            out.append((p, "ended" if gone else "waiting"))
+    for p in session.scalars(settled.order_by(Proposal.id.desc()).limit(SETTLED)):
+        out.append((p, STATUS[p.status]))
+    return out
+
+
 def list_prepared() -> Annotated[CallToolResult, AllPrepared]:
+    who = caller()
+    with sessions()() as session:
+        found = [
+            Prepared(id=f"proposal:{p.id}", what=_what(p), sent_at=p.created_at, status=status)
+            for p, status in _proposals(session, who)
+        ]
+    if not found:
+        return answer(
+            AllPrepared(prepared=[]),
+            "Nothing was sent to tik by this person's assistants for this portfolio.",
+        )
+    lines = [f"[{f.id}] {f.status}: {f.what}, sent on {day(f.sent_at.date())}" for f in found]
     return answer(
-        AllPrepared(prepared=[]),
-        "Nothing was sent to tik by an assistant for this portfolio. tik can't take data or "
-        "answers from an assistant yet: what you find out, tell the person, who enters it in tik.",
+        AllPrepared(prepared=found),
+        f"What this person's assistants sent, what waits first, then the latest {SETTLED} that "
+        f"don't wait any more:\n{listed(lines)}\n\nWhat waits counts nowhere until someone who "
+        f"manages the portfolio approves it, at {data_page()}.",
     )

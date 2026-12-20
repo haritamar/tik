@@ -115,6 +115,7 @@ test("the consent page, and Settings' connections, on a phone", async ({ page },
   await card
     .getByRole("button", { name: s.settings.assistants.turnOffLabel.replace("{{name}}", name) })
     .click();
-  await expect(card.getByText(s.settings.assistants.detailsOff)).toBeVisible();
+  // Seeing details, and preparing, which wasn't allowed.
+  await expect(card.getByText(s.settings.assistants.detailsOff)).toHaveCount(2);
   await expect(card.getByRole("alert")).toHaveCount(0);
 });

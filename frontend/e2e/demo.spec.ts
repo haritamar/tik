@@ -52,7 +52,7 @@ const SHOWS: Record<PageId, readonly string[]> = {
   ],
   costs: ["kpi", "costs-chart [data-bar]", "costs-table tbody tr", "property-notes li"],
   transactions: ["totals", "transactions-table tbody tr", "pager"],
-  data: ["question-card", "freshness-table tbody tr", "market-data"],
+  data: ["question-card", "suggested-answer", "freshness-table tbody tr", "market-data"],
   settings: ["account-row"],
 };
 

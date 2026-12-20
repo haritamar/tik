@@ -68,7 +68,6 @@ function ConnectionRow({ connection }: { connection: Connection }) {
   const [confirming, setConfirming] = useState(false);
   const busy = turnOff.isPending || disconnect.isPending;
   const error = turnOff.error ?? disconnect.error;
-  const hasDetails = connection.allowed.includes("details");
   return (
     <li
       data-fb="assistant-row"
@@ -101,27 +100,34 @@ function ConnectionRow({ connection }: { connection: Connection }) {
         <Text fw={500}>{label("read")}</Text>
         <PermissionLine permission="read" />
       </Stack>
-      <Stack gap={4}>
-        <Text fw={500}>{label("details")}</Text>
-        <PermissionLine permission="details" others={connection.has_other_members} />
-        {hasDetails ? (
-          <Box>
-            <ActionButton
-              disabled={busy}
-              aria-label={t("settings.assistants.turnOffLabel", { name: connection.name })}
-              onClick={() => {
-                turnOff.mutate({ id: connection.id, permission: "details" });
-              }}
-            >
-              {t("settings.assistants.turnOff")}
-            </ActionButton>
-          </Box>
-        ) : (
-          <Text fz={14} fw={500}>
-            {t("settings.assistants.detailsOff")}
-          </Text>
-        )}
-      </Stack>
+      {(["details", "prepare"] as const).map((permission) => (
+        <Stack key={permission} gap={4}>
+          <Text fw={500}>{label(permission)}</Text>
+          <PermissionLine permission={permission} others={connection.has_other_members} />
+          {connection.allowed.includes(permission) ? (
+            <Box>
+              <ActionButton
+                disabled={busy}
+                aria-label={t(
+                  permission === "details"
+                    ? "settings.assistants.turnOffLabel"
+                    : "settings.assistants.turnOffPrepareLabel",
+                  { name: connection.name },
+                )}
+                onClick={() => {
+                  turnOff.mutate({ id: connection.id, permission });
+                }}
+              >
+                {t("settings.assistants.turnOff")}
+              </ActionButton>
+            </Box>
+          ) : (
+            <Text fz={14} fw={500}>
+              {t("settings.assistants.detailsOff")}
+            </Text>
+          )}
+        </Stack>
+      ))}
       {confirming ? (
         <Note tone="soft" role="alert">
           <Stack gap={10}>

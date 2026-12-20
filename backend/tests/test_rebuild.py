@@ -19,6 +19,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tik import proposals
 from tik.cli import main
 from tik.config import Settings, get_settings
 from tik.db.enums import (
@@ -30,6 +31,7 @@ from tik.db.enums import (
     PortfolioGroup,
     PriceSource,
     PriceUnit,
+    ProposalStatus,
     TransactionType,
     TransferOutcome,
 )
@@ -43,6 +45,7 @@ from tik.db.models import (
     PortfolioTag,
     Price,
     PriceFile,
+    Proposal,
     Security,
     SecurityTag,
     StatementChange,
@@ -73,7 +76,9 @@ from tik.reconcile.transfers import (
     suggest_arrivals,
     suggest_cash_pairs,
     suggest_pairs,
+    undo,
 )
+from tik.waiting import TransferOut
 
 from .synthetic import make_synthetic as ms
 from .test_followups import load, two_accounts
@@ -692,6 +697,38 @@ def test_older_imports_without_a_commit_number_wait_for_the_one_that_blocks_them
     before = dump(settings)
     assert run(settings).imports_replayed == 2  # the corrections wait for the official report
     assert dump(settings) == before
+
+
+def test_a_proposed_answer_outlives_the_rebuild(built: Settings) -> None:
+    """Its question is named by what the rebuild keeps, not by a row's id (#307)."""
+    db = open_database(built)
+
+    def asked(s: Session) -> dict[str, proposals.Asked]:
+        pid = s.scalars(select(Portfolio.id)).one()
+        return proposals.by_subject(proposals.asked_now(s, built, pid))
+
+    with db.sessions.begin() as s:
+        pid = s.scalars(select(Portfolio.id)).one()
+        out = s.scalars(
+            select(Transaction).where(Transaction.transfer_outcome == TransferOutcome.GIVEN)
+        ).one()
+        undo(s, pid, out.id)
+        s.flush()
+        q = asked(s)[proposals.transfer_subject(out)]
+        old_id = out.id
+        s.add(Proposal(
+            portfolio_id=pid, subject=q.subject, asked=q.digest, question=q.key,
+            answer={"answer": "given"}, reason="A letter.", source="Email",
+            created_at=datetime.now(UTC),
+        ))  # fmt: skip
+    run(built)
+    with db.sessions() as s:
+        p, now = s.scalars(select(Proposal)).one(), asked(s)
+        state = proposals.state(s, p, now, set(), datetime.now(UTC))
+        assert (p.status, state) == (ProposalStatus.WAITING, proposals.State.OPEN)
+        about = now[p.subject].about
+        assert isinstance(about, TransferOut) and about.row.id != old_id
+    db.close()
 
 
 def test_an_older_import_that_stays_blocked_fails_the_rebuild(settings: Settings) -> None:

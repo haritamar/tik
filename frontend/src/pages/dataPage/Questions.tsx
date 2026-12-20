@@ -9,7 +9,7 @@ import {
   UnstyledButton,
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { type ReactNode, useState } from "react";
+import { createContext, type ReactNode, useContext, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { useSecurityName, useShownName } from "../../analytics/securityNames";
@@ -39,6 +39,7 @@ import {
   type ClosedQuestion,
   type Import,
   type Pair,
+  type Proposal,
   type Quiet,
   type QuietPeriod,
   type Security,
@@ -56,12 +57,15 @@ import {
   useAnswerSecurity,
   useAnswerSplit,
   useAnswerTrackLink,
+  useApproveProposals,
   useClosedQuestions,
   useConfirmArrival,
   useConfirmedQuiet,
   useConfirmPair,
   useConfirmQuiet,
+  useDeclineProposal,
   usePortfolioScope,
+  useProposals,
   useQuietSuggestions,
   useRecordOutcome,
   useSecurities,
@@ -78,6 +82,7 @@ import {
   useUpdateImport,
 } from "./dataApi";
 import { NoteText, SecurityLink } from "./Notice";
+import { itemOf, type Refused, SuggestedAnswers, Suggestion, toAnswer } from "./Proposals";
 import { ActionButton, errorCode, Note } from "./ui";
 
 // Questions for you: what only the user can answer, as cards with a suggested answer,
@@ -125,7 +130,7 @@ export type QuestionItem =
 const SECURITY_KINDS = ["bond", "mutual_fund", "money_market", "stock", "etf"] as const;
 type SecurityKindAnswer = (typeof SECURITY_KINDS)[number];
 
-type UnknownAction = NonNullable<Import["preview"]>["unknown_actions"][number];
+export type UnknownAction = NonNullable<Import["preview"]>["unknown_actions"][number];
 
 /** What the user said: confirmed through the API, or kept in this page only. */
 export type Answer =
@@ -284,14 +289,14 @@ export function isOpen(answer: Answer | undefined): boolean {
   return answer === undefined || answer.type === "later";
 }
 
-interface Lookups {
+export interface Lookups {
   accounts: Map<number, Account>;
   securities: Map<number, Security>;
   health: Map<number, AccountHealth>;
   tracks: Map<number, TrackLink>;
 }
 
-function accountName(lookups: Lookups, id: number | null): string {
+export function accountName(lookups: Lookups, id: number | null): string {
   const account = id === null ? undefined : lookups.accounts.get(id);
   return account?.display_name ?? "";
 }
@@ -299,6 +304,115 @@ function accountName(lookups: Lookups, id: number | null): string {
 function securityName(lookups: Lookups, id: number): string {
   const s = lookups.securities.get(id);
   return s ? s.name : "";
+}
+
+/** What an assistant suggests for the question of the card inside. */
+const Suggested = createContext<ReactNode>(null);
+
+/** What the report itself says of it, shown as it is there. */
+function rawOf(item: QuestionItem): string | undefined {
+  if (item.kind === "track") return item.link.report_name ?? undefined;
+  const only = item.kind === "action" && item.actions.length === 1 ? item.actions[0] : undefined;
+  return only && rawLabel(only);
+}
+
+/** What a card asks, also where an assistant's answer to it is listed (`Proposals`). */
+function QuestionText({ item, lookups }: { item: QuestionItem; lookups: Lookups }): ReactNode {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  const nameOf = useSecurityName();
+  const units = (value: string) => formatNumber(value, language, decimalsOf(value));
+  switch (item.kind) {
+    case "quiet":
+      return t("data.quiet.question", {
+        account: accountName(lookups, item.quiet.account_id),
+        start: formatDate(item.quiet.start),
+        end: formatDate(item.quiet.end),
+      });
+    case "split": {
+      const s = item.split;
+      return (
+        <Trans
+          t={t}
+          i18nKey="data.splits.question"
+          values={{
+            security_name: nameOf(s.security_id, s.security_name),
+            account: accountName(lookups, s.account_id),
+            start: formatDate(s.start),
+            end: formatDate(s.end),
+            before: formatUnits(s.units_before, language),
+            after: formatUnits(s.units_after, language),
+          }}
+          components={{ security: <SecurityLink id={s.security_id} /> }}
+        />
+      );
+    }
+    case "pair":
+      return t("data.pair.question", {
+        quantity: units(item.pair.quantity),
+        security: securityName(lookups, item.pair.security_id),
+        count: item.pair.business_days,
+      });
+    case "cashPair": {
+      const p = item.pair;
+      const money = (value: string) =>
+        formatMoney(value, p.currency, language, { amount: "single" });
+      return t(p.out_amount === p.in_amount ? "data.cash.question" : "data.cash.questionDiffers", {
+        amount: money(p.out_amount),
+        arrived: money(p.in_amount),
+        sender: accountName(lookups, p.sender_id),
+        account: accountName(lookups, p.account_id),
+        outDate: formatDate(p.out_date),
+        inDate: formatDate(p.in_date),
+      });
+    }
+    case "arrival": {
+      const first = item.arrivals[0];
+      if (!first) return null;
+      const accounts = receivers(item.arrivals);
+      return t(accounts.length === 1 ? "data.arrival.question" : "data.arrival.questionMany", {
+        quantity: units(first.quantity),
+        security: securityName(lookups, first.security_id),
+        sender: accountName(lookups, first.sender_id),
+        date: formatDate(first.value_date),
+        account: accountName(lookups, accounts[0] ?? null),
+      });
+    }
+    case "unmatched": {
+      const u = item.unmatched;
+      return t("data.unmatched.question", {
+        quantity: units(u.quantity),
+        security: securityName(lookups, u.security_id),
+        sender: accountName(lookups, u.sender_id),
+        date: formatDate(u.value_date),
+      });
+    }
+    case "action": {
+      const account = accountName(lookups, item.imp.account_id) || item.imp.file_name;
+      return item.actions.length === 1
+        ? t("data.action.question", { account })
+        : t("data.action.questionMany", { account, count: item.actions.length });
+    }
+    case "track":
+      return t("data.track.question", { account: accountName(lookups, item.link.account_id) });
+    case "closed":
+      return t("data.closed.question", {
+        account: isolate(accountName(lookups, item.closed.account_id)),
+        date: formatDate(item.closed.data_as_of),
+      });
+    case "sameFund":
+    case "whatKind":
+      return <NoteText note={item.question.note} />;
+    case "currency":
+    case "security":
+      return null; // an administrator's, which no assistant answers
+  }
+}
+
+/** Every account that could have received the units (the same list on each row of one transfer). */
+function receivers(arrivals: Arrival[]): number[] {
+  const first = arrivals[0];
+  return first?.accounts.length ? first.accounts : arrivals.map((a) => a.account_id);
 }
 
 function QuestionCard({
@@ -319,6 +433,7 @@ function QuestionCard({
   children: ReactNode;
 }) {
   const { t } = useTranslation();
+  const suggestion = useContext(Suggested);
   return (
     <Box
       id={id}
@@ -371,6 +486,7 @@ function QuestionCard({
         <Text fz={14} c={token("muted")} lh={1.5}>
           {why}
         </Text>
+        {open && suggestion}
         {children}
       </Stack>
     </Box>
@@ -436,7 +552,7 @@ function ReadOnly() {
   );
 }
 
-function Failed({ error }: { error: unknown }) {
+export function Failed({ error }: { error: unknown }) {
   const { t } = useTranslation();
   if (!error) return null;
   return (
@@ -560,7 +676,7 @@ function QuietCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"qu
     <QuestionCard
       id={item.id}
       kind={t("data.quiet.kind")}
-      question={t("data.quiet.question", { account, ...dates })}
+      question={<QuestionText item={item} lookups={lookups} />}
       why={why}
       open={isOpen(answer)}
     >
@@ -571,7 +687,6 @@ function QuietCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"qu
 
 function SplitCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"split">) {
   const { t } = useTranslation();
-  const { language } = useLanguage();
   const send = useAnswerSplit();
   const answers = useSplitQuestions();
   const undo = useUndoSplit();
@@ -655,20 +770,7 @@ function SplitCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"sp
     <QuestionCard
       id={item.id}
       kind={t("data.splits.kind")}
-      question={
-        <Trans
-          t={t}
-          i18nKey="data.splits.question"
-          values={{
-            security_name: name,
-            account,
-            ...dates,
-            before: formatUnits(s.units_before, language),
-            after: formatUnits(s.units_after, language),
-          }}
-          components={{ security: <SecurityLink id={s.security_id} /> }}
-        />
-      }
+      question={<QuestionText item={item} lookups={lookups} />}
       why={t("data.splits.why", { account, end: dates.end })}
       open={isOpen(answer)}
     >
@@ -691,15 +793,9 @@ function sameSplit(
 
 function PairCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"pair">) {
   const { t } = useTranslation();
-  const { language } = useLanguage();
   const confirm = useConfirmPair();
   const p = item.pair;
   const { undo, change } = useChangeTransfer(p.out_id, onAnswer);
-  const values = {
-    quantity: formatNumber(p.quantity, language, decimalsOf(p.quantity)),
-    security: securityName(lookups, p.security_id),
-    count: p.business_days,
-  };
   let body: ReactNode;
   if (answer?.type === "confirmed") {
     body = (
@@ -753,7 +849,7 @@ function PairCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"pai
     <QuestionCard
       id={item.id}
       kind={t("data.transfer.kind")}
-      question={t("data.pair.question", values)}
+      question={<QuestionText item={item} lookups={lookups} />}
       why={t("data.pair.why")}
       open={isOpen(answer)}
     >
@@ -778,7 +874,6 @@ function CashPairCard({ item, answer, onAnswer, lookups, canManage }: CardProps<
     outDate: formatDate(p.out_date),
     inDate: formatDate(p.in_date),
   };
-  const differs = p.out_amount !== p.in_amount;
   let body: ReactNode;
   if (answer?.type === "confirmed") {
     body = (
@@ -853,7 +948,7 @@ function CashPairCard({ item, answer, onAnswer, lookups, canManage }: CardProps<
     <QuestionCard
       id={item.id}
       kind={t("data.transfer.kind")}
-      question={t(differs ? "data.cash.questionDiffers" : "data.cash.question", values)}
+      question={<QuestionText item={item} lookups={lookups} />}
       why={t("data.cash.why")}
       open={isOpen(answer)}
     >
@@ -949,8 +1044,7 @@ function ArrivalCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"
   const { language } = useLanguage();
   const confirm = useConfirmArrival();
   const first = item.arrivals[0];
-  // Every fitting account (the same list on each row of one transfer).
-  const accounts = first?.accounts.length ? first.accounts : item.arrivals.map((a) => a.account_id);
+  const accounts = receivers(item.arrivals);
   const single = accounts.length === 1;
   const [chosen, setChosen] = useState<number | null>(single ? (accounts[0] ?? null) : null);
   const [stage, setStage] = useState<"ask" | "what">("ask");
@@ -1071,9 +1165,7 @@ function ArrivalCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"
     <QuestionCard
       id={item.id}
       kind={t("data.transfer.kind")}
-      question={
-        single ? t("data.arrival.question", values) : t("data.arrival.questionMany", values)
-      }
+      question={<QuestionText item={item} lookups={lookups} />}
       why={t("data.arrival.why")}
       open={isOpen(answer)}
     >
@@ -1122,7 +1214,7 @@ function UnmatchedCard({ item, answer, onAnswer, lookups, canManage }: CardProps
     <QuestionCard
       id={item.id}
       kind={t("data.transfer.kind")}
-      question={t("data.unmatched.question", values)}
+      question={<QuestionText item={item} lookups={lookups} />}
       why={t("data.unmatched.why")}
       open={isOpen(answer)}
     >
@@ -1131,7 +1223,7 @@ function UnmatchedCard({ item, answer, onAnswer, lookups, canManage }: CardProps
   );
 }
 
-function rawLabel(action: UnknownAction): string {
+export function rawLabel(action: UnknownAction): string {
   return action.description ? `${action.raw_action} · ${action.description}` : action.raw_action;
 }
 
@@ -1228,12 +1320,8 @@ function ActionCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"a
     <QuestionCard
       id={item.id}
       kind={t("data.action.kind")}
-      question={
-        single
-          ? t("data.action.question", { account })
-          : t("data.action.questionMany", { account, count: item.actions.length })
-      }
-      raw={single && item.actions[0] ? rawLabel(item.actions[0]) : undefined}
+      question={<QuestionText item={item} lookups={lookups} />}
+      raw={rawOf(item)}
       why={why}
       open={isOpen(answer)}
     >
@@ -1588,8 +1676,8 @@ function TrackCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"tr
     <QuestionCard
       id={item.id}
       kind={t("data.track.kind")}
-      question={t("data.track.question", { account })}
-      raw={link.report_name ?? undefined}
+      question={<QuestionText item={item} lookups={lookups} />}
+      raw={rawOf(item)}
       why={
         link.answered
           ? t("data.track.reask")
@@ -1692,7 +1780,7 @@ function ClosedCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"c
     <QuestionCard
       id={item.id}
       kind={t("data.closed.kind")}
-      question={t("data.closed.question", { account, date })}
+      question={<QuestionText item={item} lookups={lookups} />}
       why={t("data.closed.why")}
       open={isOpen(answer)}
     >
@@ -2393,6 +2481,11 @@ function answerKey(item: QuestionItem): string | null {
   }
 }
 
+function sameQuestion(one: QuestionItem, other: QuestionItem): boolean {
+  const asks = (item: QuestionItem) => JSON.stringify(item.kind === "action" ? item.actions : item);
+  return asks(one) === asks(other);
+}
+
 export function QuestionsSection() {
   const { t } = useTranslation();
   const phone = useMediaQuery(PHONE_QUERY, false, { getInitialValueInEffect: false });
@@ -2413,6 +2506,10 @@ export function QuestionsSection() {
   const kinds = useKindQuestions();
   // The same count as Data's badge in the header (and Home's).
   const open = useOpenQuestions();
+  const proposals = useProposals();
+  const approve = useApproveProposals();
+  const decline = useDeclineProposal();
+  const [refused, setRefused] = useState<Refused[]>([]);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   // Answered cards stay, showing what was recorded, after the suggestion leaves the list.
   const [kept, setKept] = useState<QuestionItem[]>([]);
@@ -2458,6 +2555,57 @@ export function QuestionsSection() {
     securities: new Map((securities.data ?? []).map((s) => [s.id, s])),
     health: new Map((health.data ?? []).map((h) => [h.account_id, h])),
     tracks: new Map((tracks.data ?? []).map((l) => [l.account_id, l])),
+  };
+
+  const waiting = (proposals.data ?? []).map((proposal) => ({
+    proposal,
+    item: itemOf(proposal, staged.imports),
+  }));
+  const decide = {
+    approve: (chosen: Proposal[]) => {
+      approve.mutate(chosen, {
+        onSuccess: ({ approved, not_approved }) => {
+          for (const { proposal, item } of waiting) {
+            const given = toAnswer(proposal);
+            if (item && given && approved.includes(proposal.id)) answer(item)(given);
+          }
+          setRefused(
+            not_approved.flatMap(({ id, code }) => {
+              const found = waiting.find(({ proposal }) => proposal.id === id);
+              return found ? [{ ...found, code }] : [];
+            }),
+          );
+        },
+      });
+    },
+    decline: (proposal: Proposal) => {
+      decline.mutate(proposal.id);
+    },
+    approving: approve.isPending ? approve.variables.map((p) => p.id) : [],
+    declining: decline.isPending ? decline.variables : null,
+  };
+  const questionOf = (item: QuestionItem) => {
+    const raw = rawOf(item);
+    return (
+      <>
+        <QuestionText item={item} lookups={lookups} />
+        {raw !== undefined && (
+          <>
+            {" "}
+            <bdi style={{ color: token("muted") }}>{raw}</bdi>
+          </>
+        )}
+      </>
+    );
+  };
+  /** Beside its card only where the card asks just what the assistant was asked. */
+  const suggestedFor = (item: QuestionItem) =>
+    waiting.find((w) => w.item?.id === item.id && sameQuestion(w.item, item));
+  const suggestionFor = (item: QuestionItem) => {
+    const found = suggestedFor(item);
+    return found ? (
+      <Suggestion proposal={found.proposal} lookups={lookups} decide={canManage ? decide : null} />
+    ) : null;
   };
 
   const answer = (item: QuestionItem) => (value: Answer | undefined) => {
@@ -2520,14 +2668,15 @@ export function QuestionsSection() {
     content = (
       <SimpleGrid cols={phone ? 1 : 2} spacing={16}>
         {shown.map((item) => (
-          <Card
-            key={item.id}
-            item={item}
-            answer={answers[item.id]}
-            onAnswer={answer(item)}
-            lookups={lookups}
-            canManage={canManage}
-          />
+          <Suggested.Provider key={item.id} value={suggestionFor(item)}>
+            <Card
+              item={item}
+              answer={answers[item.id]}
+              onAnswer={answer(item)}
+              lookups={lookups}
+              canManage={canManage}
+            />
+          </Suggested.Provider>
         ))}
       </SimpleGrid>
     );
@@ -2546,6 +2695,17 @@ export function QuestionsSection() {
             </Text>
           )}
         </Box>
+        {!loading && !failed && canManage && (
+          <SuggestedAnswers
+            waiting={waiting}
+            refused={refused}
+            questionOf={questionOf}
+            onCard={(p) => shown.some((item) => suggestedFor(item)?.proposal === p)}
+            lookups={lookups}
+            decide={decide}
+            error={approve.error ?? decline.error}
+          />
+        )}
         {content}
         {!loading && !failed && (
           <EarlierAnswers

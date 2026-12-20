@@ -93,6 +93,20 @@ def questions(session: Session, settings: Settings, portfolio_id: int) -> list[W
     for c in data.closed_check(session, portfolio):
         if c.open:
             found.append((f"closed:{c.account_id}:{c.data_as_of}", c.account_id, c))
+    found += _transfers(session, portfolio)
+    for f in data.same_funds_check(session, portfolio, False):
+        found.append((_fund_key(f.survivor_id, f.duplicate_id), None, f))
+    for k in data.kinds_check(session, portfolio, False):
+        if k.answer is None:
+            found.append((_kind_key(k.security_id), None, k))
+    return _questions(portfolio_id, found)
+
+
+def _transfers(session: Session, portfolio: Portfolio) -> list[tuple[str, int | None, About]]:
+    """One per transfer out that waits for an answer."""
+    from tik.api.routes import datahealth as data  # as in `questions`
+
+    found: list[tuple[str, int | None, About]] = []
     moved = data.transfers_check(session, portfolio)
     sent = data.waiting_outflows(moved)
     rows = select(Transaction).where(Transaction.id.in_(sent)).order_by(Transaction.id)
@@ -106,15 +120,20 @@ def questions(session: Session, settings: Settings, portfolio_id: int) -> list[W
             [u for u in moved.unmatched if u.out_id == row.id],
         )
         found.append((f"transfer:{row.account_id}:{what}:{row.value_date}", row.account_id, out))
-    for f in data.same_funds_check(session, portfolio, False):
-        found.append((_fund_key(f.survivor_id, f.duplicate_id), None, f))
-    for k in data.kinds_check(session, portfolio, False):
-        if k.answer is None:
-            found.append((_kind_key(k.security_id), None, k))
+    return found
+
+
+def _questions(portfolio_id: int, found: Iterable[tuple[str, int | None, About]]) -> list[Waiting]:
     return [
         Waiting(QUESTION, key, portfolio_id=portfolio_id, account_id=account_id, about=about)
         for key, account_id, about in _numbered(found)
     ]
+
+
+def transfers(session: Session, portfolio_id: int) -> list[Waiting]:
+    """The questions about transfers alone."""
+    portfolio = session.get_one(Portfolio, portfolio_id)
+    return _questions(portfolio_id, _transfers(session, portfolio))
 
 
 def _fund_key(one: int, other: int) -> str:

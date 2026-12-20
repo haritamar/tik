@@ -160,6 +160,33 @@ describe("the consent page", () => {
     expect(sent[0]?.body).toEqual({ portfolio_id: 1, allow: ["read", "details"], renew: null });
   });
 
+  it("offers preparing, never ticked, and sends it when the person ticks it", async () => {
+    await open(
+      consent({
+        asked: ["read", "prepare"],
+        portfolios: [
+          {
+            id: 1,
+            name: "Mine",
+            role: "manage",
+            offered: ["read", "details", "prepare"],
+            has_other_members: false,
+          },
+        ],
+      }),
+    );
+    const prepare = screen.getByRole("checkbox", { name: c.permissions.prepare.label });
+    expect(prepare).not.toBeChecked();
+    expect(screen.getByText(c.permissions.prepare.line)).toBeInTheDocument();
+    expect(screen.getByText(c.consent.asked)).toBeInTheDocument();
+    fireEvent.click(prepare);
+    fireEvent.click(allow());
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).toEqual({ portfolio_id: 1, allow: ["read", "prepare"], renew: null });
+  });
+
   it("starts details unticked again when the portfolio changes", async () => {
     await open();
     fireEvent.click(details());
@@ -269,7 +296,7 @@ describe("the consent page", () => {
             id: 1,
             name: "Mine",
             role: "manage",
-            offered: ["read", "prepare"],
+            offered: ["read", "settings"],
             has_other_members: false,
           },
         ],

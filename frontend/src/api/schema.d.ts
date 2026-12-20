@@ -2435,6 +2435,70 @@ export interface paths {
     patch: operations["updateConnection"];
     trace?: never;
   };
+  "/api/proposals": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Proposals
+     * @description The answers that wait for a manager, each with its question as it is asked now. One whose
+     *     question was answered, changed or went away isn't listed, nor one older than 30 days.
+     */
+    get: operations["listProposals"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/proposals/approve": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Approve Proposals
+     * @description Record the chosen answers, each if its question is still open and reads as it was shown.
+     *     One that doesn't, or that can't be recorded any more, is left as it is and listed; the others
+     *     are recorded all the same.
+     */
+    post: operations["approveProposals"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/proposals/{proposal_id}/decline": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Decline Proposal
+     * @description Turn a suggestion down: its question stays open, and the assistant sees that it was
+     *     declined. 409 `proposal_gone` when it doesn't wait any more.
+     */
+    post: operations["declineProposal"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2651,6 +2715,24 @@ export interface components {
       /** Default Name */
       default_name: string;
     };
+    /** ActionTypeOut */
+    ActionTypeOut: {
+      /** Raw Action */
+      raw_action: string;
+      /** Description */
+      description: string | null;
+      type: components["schemas"]["TransactionType"];
+    };
+    /**
+     * ActionsAskedOut
+     * @description The actions a file that waits has, which tik doesn't know.
+     */
+    ActionsAskedOut: {
+      /** Import Id */
+      import_id: number;
+      /** Actions */
+      actions: components["schemas"]["UnknownActionOut"][];
+    };
     /** AddressAnswerIn */
     AddressAnswerIn: {
       /**
@@ -2839,6 +2921,28 @@ export interface components {
        * @description the files approved, any order
        */
       files: components["schemas"]["ApproveFileIn"][];
+    };
+    /** ApproveProposalIn */
+    ApproveProposalIn: {
+      /** Id */
+      id: number;
+      /**
+       * Seen
+       * @description `seen` of the proposal as shown
+       */
+      seen: string;
+    };
+    /** ApproveProposalsIn */
+    ApproveProposalsIn: {
+      /** Proposals */
+      proposals: components["schemas"]["ApproveProposalIn"][];
+    };
+    /** ApprovedOut */
+    ApprovedOut: {
+      /** Approved */
+      approved: number[];
+      /** Not Approved */
+      not_approved: components["schemas"]["NotApprovedOut"][];
     };
     /** ApproximateOut */
     ApproximateOut: {
@@ -5041,6 +5145,16 @@ export interface components {
        */
       account_number?: string | null;
     };
+    /** NotApprovedOut */
+    NotApprovedOut: {
+      /** Id */
+      id: number;
+      /**
+       * Code
+       * @description why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), or what the question's own route answers
+       */
+      code: string;
+    };
     /**
      * NoteOut
      * @description A message the UI translates: `code` names it, `params` fill it in (dates as ISO strings,
@@ -6049,6 +6163,83 @@ export interface components {
        * @description the sales it was made of, as entered; null for an amount that was typed
        */
       sales: components["schemas"]["SaleOut"][] | null;
+    };
+    /**
+     * ProposalOut
+     * @description One of the questions below is set: the one it answers, as Data's own routes give it.
+     */
+    ProposalOut: {
+      /** Id */
+      id: number;
+      /**
+       * Seen
+       * @description names what is shown here: sent back when approving it
+       */
+      seen: string;
+      /**
+       * Mine
+       * @description the signed-in person's own assistant sent it
+       */
+      mine: boolean;
+      /**
+       * Sender
+       * @description whose assistant sent it, where that is known
+       */
+      sender: string | null;
+      /** Reason */
+      reason: string;
+      /** Source */
+      source: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      answer: components["schemas"]["ProposedAnswerOut"];
+      quiet?: components["schemas"]["QuietOut"] | null;
+      split?: components["schemas"]["SplitQuestionOut"] | null;
+      pair?: components["schemas"]["PairOut"] | null;
+      cash_pair?: components["schemas"]["CashPairOut"] | null;
+      /**
+       * Arrivals
+       * @description one for each account that fits
+       * @default []
+       */
+      arrivals: components["schemas"]["ArrivalOut"][];
+      unmatched?: components["schemas"]["UnmatchedOut"] | null;
+      track?: components["schemas"]["TrackLinkOut"] | null;
+      closed?: components["schemas"]["ClosedOut"] | null;
+      same_fund?: components["schemas"]["SameFundOut"] | null;
+      security_kind?: components["schemas"]["KindQuestionOut"] | null;
+      actions?: components["schemas"]["ActionsAskedOut"] | null;
+      tags?: components["schemas"]["TagsAskedOut"] | null;
+    };
+    /** ProposedAnswerOut */
+    ProposedAnswerOut: {
+      /**
+       * Answer
+       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags
+       */
+      answer: string;
+      /**
+       * Account Id
+       * @description arrival: where the units arrived
+       */
+      account_id?: number | null;
+      /** Track Id */
+      track_id?: number | null;
+      /**
+       * Types
+       * @description one for each of the actions
+       * @default []
+       */
+      types: components["schemas"]["ActionTypeOut"][];
+      /**
+       * Tags
+       * @description added to the security's own
+       * @default []
+       */
+      tags: string[];
     };
     /**
      * QueueCountsOut
@@ -7180,6 +7371,16 @@ export interface components {
       security_ids: number[];
       /** @description None for the property and cash rows */
       period: components["schemas"]["PeriodOut"] | null;
+    };
+    /**
+     * TagsAskedOut
+     * @description No question of tik's: tags the assistant suggests putting on a security.
+     */
+    TagsAskedOut: {
+      /** Security Id */
+      security_id: number;
+      /** Security Name */
+      security_name: string;
     };
     /** TagsIn */
     TagsIn: {
@@ -12413,6 +12614,106 @@ export interface operations {
         "application/json": components["schemas"]["ConnectionPatch"];
       };
     };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  listProposals: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProposalOut"][];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  approveProposals: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ApproveProposalsIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApprovedOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  declineProposal: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        proposal_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
     responses: {
       /** @description Successful Response */
       204: {

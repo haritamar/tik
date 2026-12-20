@@ -22,7 +22,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from tik import storage
+from tik import proposals, storage
 from tik.access import lock_portfolio
 from tik.api import previews
 from tik.api.deps import (
@@ -67,7 +67,7 @@ from tik.api.schemas import (
     note_out,
 )
 from tik.config import Settings
-from tik.db.enums import ErrorKind, ImportStatus, ReportKind
+from tik.db.enums import ErrorKind, ImportStatus, ReportKind, TransactionType
 from tik.db.models import (
     Account,
     Import,
@@ -733,6 +733,7 @@ def update_import(
         if body.mappings:
             service.update(imp.id, mappings=[(m.raw_action, m.description, m.type)
                                              for m in body.mappings])  # fmt: skip
+            proposals.answered(session, portfolio.id, proposals.actions_subject(imp.id))
         if body.account_id is not None:
             chosen = session.get(Account, body.account_id)
             if chosen is None or chosen.portfolio_id != portfolio.id:
@@ -794,6 +795,18 @@ def update_import(
     session.commit()
     kick_if_work(tasks, db, settings)  # a new account or mapping changes other files' previews
     return import_out(imp, preview=preview)
+
+
+def answer_actions(
+    session: Session, settings: Settings, portfolio: Portfolio, user: User, import_id: int,
+    types: list[tuple[str, str | None, TransactionType]],
+) -> None:  # fmt: skip
+    """What `update_import` does with an answer about a file's unknown actions, for one that an
+    assistant proposed and a manager approved. Doesn't commit; the caller holds the portfolio."""
+    imp = _staged(session, portfolio, import_id)
+    service = _service(session, settings, portfolio, user)
+    service.update(imp.id, mappings=types)
+    store_preview_on(imp, build_preview(service, imp), by=user.id)
 
 
 def _refuse(

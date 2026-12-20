@@ -74,6 +74,56 @@ def _save(session: Session) -> None:
         raise ApiError(409, "tag_exists", "the portfolio already has a tag with this name") from e
 
 
+def _new_tag(session: Session, portfolio: Portfolio, given: str) -> PortfolioTag:
+    name, key = _clean(given)
+    if _taken(session, portfolio, key):
+        raise ApiError(409, "tag_exists", "the portfolio already has a tag with this name")
+    tag = PortfolioTag(
+        portfolio_id=portfolio.id, name=name, name_key=key, created_at=datetime.now(UTC)
+    )
+    session.add(tag)
+    return tag
+
+
+def _set_tags(session: Session, security_id: int, own: set[int], wanted: set[int]) -> None:
+    """`own`: the portfolio's tags, so that no other portfolio's are touched."""
+    session.execute(
+        delete(SecurityTag).where(
+            SecurityTag.security_id == security_id, SecurityTag.portfolio_tag_id.in_(own)
+        )
+    )
+    session.add_all(
+        SecurityTag(portfolio_tag_id=t, security_id=security_id) for t in sorted(wanted)
+    )
+
+
+def tag_names(names: list[str]) -> dict[str, str]:
+    """The names as kept, by the key that makes each unique."""
+    return {key: name for name, key in map(_clean, names)}
+
+
+def add_tags(session: Session, portfolio: Portfolio, security_id: int, names: list[str]) -> None:
+    """Put tags on a security beside those it has, making those the portfolio doesn't have yet:
+    what approving an assistant's suggestion does. Doesn't commit."""
+    security = _security(session, portfolio, security_id)
+    tags = {t.name_key: t for t in session.scalars(
+        select(PortfolioTag).where(PortfolioTag.portfolio_id == portfolio.id))}  # fmt: skip
+    for key, name in tag_names(names).items():
+        if key not in tags:
+            tags[key] = _new_tag(session, portfolio, name)
+    session.flush()
+    own = {t.id for t in tags.values()}
+    has = set(
+        session.scalars(
+            select(SecurityTag.portfolio_tag_id).where(
+                SecurityTag.security_id == security.id, SecurityTag.portfolio_tag_id.in_(own)
+            )
+        )
+    )
+    _set_tags(session, security.id, own, has | {tags[k].id for k in tag_names(names)})
+    session.flush()
+
+
 @router.get("/tags", operation_id="listTags")
 def list_tags(session: SessionDep, portfolio: PortfolioDep) -> list[TagOut]:
     """The portfolio's tags by name, each with the securities it labels."""
@@ -84,13 +134,7 @@ def list_tags(session: SessionDep, portfolio: PortfolioDep) -> list[TagOut]:
 def create_tag(body: TagIn, session: WritableSessionDep, portfolio: WritablePortfolioDep) -> TagOut:
     """A new tag. Errors: bad_tag_name (blank, or over 50 characters), tag_exists (409: the
     name, ignoring case, is taken)."""
-    name, key = _clean(body.name)
-    if _taken(session, portfolio, key):
-        raise ApiError(409, "tag_exists", "the portfolio already has a tag with this name")
-    tag = PortfolioTag(
-        portfolio_id=portfolio.id, name=name, name_key=key, created_at=datetime.now(UTC)
-    )
-    session.add(tag)
+    tag = _new_tag(session, portfolio, body.name)
     _save(session)
     return TagOut(id=tag.id, name=tag.name, security_ids=[])
 
@@ -138,14 +182,7 @@ def set_security_tags(
     wanted = set(body.tag_ids)
     if not wanted <= own:
         raise ApiError(422, "unknown_tag", "a tag isn't one of this portfolio's")
-    session.execute(
-        delete(SecurityTag).where(
-            SecurityTag.security_id == security.id, SecurityTag.portfolio_tag_id.in_(own)
-        )
-    )
-    session.add_all(
-        SecurityTag(portfolio_tag_id=t, security_id=security.id) for t in sorted(wanted)
-    )
+    _set_tags(session, security.id, own, wanted)
     try:
         session.commit()
     except IntegrityError as e:  # a tag deleted, or the same link set, by another request

@@ -10,8 +10,8 @@ export type ConsentBody = components["schemas"]["ConsentIn"];
 export type Connection = components["schemas"]["ConnectionOut"];
 export type Permission = components["schemas"]["Permission"];
 
-/** The two kinds of reading are all the connector offers so far; any other permission has no words yet. */
-export const KNOWN_PERMISSIONS: readonly Permission[] = ["read", "details"];
+/** What this page has words for: any other permission isn't offered. */
+export const KNOWN_PERMISSIONS: readonly Permission[] = ["read", "details", "prepare"];
 
 const CONNECTIONS_KEY = ["me", "connections"] as const;
 
