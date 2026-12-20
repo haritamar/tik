@@ -66,11 +66,12 @@ test("a property is added, valued and shown by year", async ({ page }, info) => 
   const more = page.getByRole("dialog", { name: all.nav.more });
   await expect(more.getByRole("link", { name: all.nav.realEstate })).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(more).toBeHidden();
 
   await card
     .getByRole("button", { name: s.actions.editOf.replace("{{name}}", "Example Street 1") })
     .click();
-  const edit = page.getByRole("dialog");
+  const edit = page.getByRole("dialog", { name: s.form.editTitle });
   await edit.getByRole("button", { name: s.form.delete }).click();
   await expect(edit).toContainText(s.form.deleteAsk.replace("{{name}}", "Example Street 1"));
   await edit.getByRole("button", { name: s.form.deleteYes, exact: true }).click();
