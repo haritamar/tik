@@ -160,6 +160,10 @@ class PropertyOut(Out):
     mortgage: MortgageOut | None = Field(
         description="what its mortgage cost; None with no statement or notice of it"
     )
+    rows: int = Field(
+        description="how many rows of files are recorded on it, a mortgage's monthly notice "
+        "and a loan's yearly figures counting as one each: deleting it deletes them"
+    )
 
 
 class TownOut(Out):

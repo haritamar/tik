@@ -42,7 +42,7 @@ function serve(
   vi.stubGlobal(
     "fetch",
     vi.fn(async (request: Request) => {
-      const path = new URL(request.url).pathname;
+      const { pathname: path, search } = new URL(request.url);
       const json = (body: unknown, status: number) =>
         new Response(JSON.stringify(body), {
           status,
@@ -51,7 +51,7 @@ function serve(
       if (request.method !== "GET") {
         const text = await request.text();
         const body: unknown = text === "" ? null : JSON.parse(text);
-        sent.push({ method: request.method, path, body });
+        sent.push({ method: request.method, path: path + search, body });
         const code = codes.shift();
         return code
           ? json({ code, message: "x", details: {} }, 422)
@@ -453,19 +453,34 @@ describe("the form", () => {
     expect(sent[0]?.body).not.toHaveProperty("purchase_costs");
   });
 
-  it("deletes a property after asking, and says why it can't", async () => {
-    serve([FLAT], [FLAT_FIGURES], { change: ["has_rows"] });
+  it("says how many recorded rows go with a property, and deletes just those", async () => {
+    serve([{ ...FLAT, rows: 12 }], [FLAT_FIGURES], { change: ["has_rows"] });
     renderWithProviders(<RealEstatePage />);
     fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
     const box = await screen.findByRole("dialog");
     fireEvent.click(within(box).getByRole("button", { name: "Delete this property" }));
     fireEvent.click(within(box).getByRole("button", { name: "Keep" }));
     fireEvent.click(within(box).getByRole("button", { name: "Delete this property" }));
-    expect(box).toHaveTextContent("Delete The flat and its values?");
+    expect(box).toHaveTextContent(
+      "its values and the 12 rows (rent, costs, mortgage) recorded on it",
+    );
     expect(sent).toEqual([]);
     fireEvent.click(within(box).getByRole("button", { name: "Delete" }));
-    expect(await within(box).findByRole("alert")).toHaveTextContent("so it can't be deleted");
-    expect(sent).toEqual([{ method: "DELETE", path: "/api/properties/5", body: null }]);
+    expect(await within(box).findByRole("alert")).toHaveTextContent("nothing was deleted");
+    expect(sent).toEqual([{ method: "DELETE", path: "/api/properties/5?rows=12", body: null }]);
+  });
+
+  it("deletes a property with no rows after asking", async () => {
+    serve([FLAT], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
+    const box = await screen.findByRole("dialog");
+    fireEvent.click(within(box).getByRole("button", { name: "Delete this property" }));
+    expect(box).toHaveTextContent("Delete The flat and its values?");
+    fireEvent.click(within(box).getByRole("button", { name: "Delete" }));
+    await waitFor(() => {
+      expect(sent).toEqual([{ method: "DELETE", path: "/api/properties/5?rows=0", body: null }]);
+    });
   });
 });
 

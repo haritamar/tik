@@ -499,10 +499,20 @@ export function PropertyForm({
               <Stack gap={8} align="flex-start">
                 <ConfirmDelete
                   label={t("realEstate.form.delete")}
-                  question={t("realEstate.form.deleteAsk", { name: property.name })}
+                  question={
+                    property.rows === 0
+                      ? t("realEstate.form.deleteAsk", { name: property.name })
+                      : t("realEstate.form.deleteAskRows", {
+                          name: property.name,
+                          count: property.rows,
+                        })
+                  }
                   busy={remove.isPending}
                   onDelete={() => {
-                    remove.mutate(property.account_id, { onSuccess: onClose });
+                    remove.mutate(
+                      { id: property.account_id, rows: property.rows },
+                      { onSuccess: onClose },
+                    );
                   }}
                 />
                 <ChangeError error={remove.error} />

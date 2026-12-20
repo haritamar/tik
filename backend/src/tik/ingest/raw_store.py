@@ -98,7 +98,8 @@ class BucketRawStore(RawStore):
     def has_kept(self, key: str) -> bool:
         """`has()`, remembered once true: Data Health asks about every committed import's file
         on each page view, one request each (old#556). Only for files of committed imports, which
-        nothing deletes while they are listed (a failed or discarded import's copy goes only when
+        nothing deletes while they are listed (the copy of a failed or discarded import, or of one
+        that went with a deleted property, goes only when
         no committed or waiting import shares its key, `ingest/queue.raw_wanted`); another process's
         `delete()` isn't seen here, nor one in this process that lands between the request and
         remembering the answer (neither can happen to a committed import's file)."""

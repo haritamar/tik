@@ -9,11 +9,12 @@ from decimal import Decimal
 from functools import partial
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from tik.access import lock_portfolio
 from tik.analytics.loan_interest import InterestBasis, LoanInterest, last_due
 from tik.analytics.market import Market
 from tik.analytics.property_returns import Figures, property_figures
@@ -50,7 +51,7 @@ from tik.api.property_schemas import (
     PropertyValueOut,
     TownOut,
 )
-from tik.api.schemas import Id
+from tik.api.schemas import MAX_ID, Id
 from tik.db.enums import AddressCheck
 from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
 from tik.ingest.queue import mark_previews_due
@@ -66,6 +67,8 @@ from tik.properties import (
     delete_property,
     delete_value,
     index_of,
+    release_files,
+    rows_of,
     set_purchase_costs,
     set_start,
     set_value,
@@ -145,6 +148,7 @@ def _out(session: Session, details: Property) -> PropertyOut:
         estimate=None if found is None else PropertyEstimateOut.of(found),
         mortgage=None if home is None or home.interest is None
         else _mortgage(home.interest, details.notices_dismissed_to),
+        rows=rows_of(session, account.id),
     )  # fmt: skip
 
 
@@ -339,19 +343,33 @@ def update_property(
     operation_id="deleteProperty",
 )
 def remove_property(
-    session: WritableSessionDep, details: WritablePropertyDep, preview_again: PreviewAgainDep
+    account_id: Id,
+    session: WritableSessionDep,
+    portfolio: WritablePortfolioDep,
+    settings: SettingsDep,
+    preview_again: PreviewAgainDep,
+    rows: Annotated[
+        int, Query(ge=0, le=MAX_ID, description="the recorded rows the user agreed to delete")
+    ] = 0,
 ) -> None:
-    """Delete a property with its values. A file that waits for it asks again which property it is
-    for. Error: has_rows (409: rows of a file are recorded on it)."""
+    """Delete a property with its values, the rows recorded on it and the files they came from,
+    after a backup. A file that waits for it asks again which property it is for. Error: has_rows
+    (409: it has another number of recorded rows than `rows`, so the user hasn't agreed to it)."""
+    # Files are saved under the portfolio's lock: what is counted is what goes.
+    lock_portfolio(session, portfolio)
+    session.expire_all()
+    details = _details(session, portfolio.id, account_id)
     try:
-        delete_property(session, details)
+        raw_files = delete_property(session, settings, details, rows=rows)
     except PropertyError as e:
+        session.rollback()
         raise _refused(e) from e
-    except IntegrityError as e:  # a row arrived meanwhile
+    except IntegrityError as e:  # a file came in for it meanwhile
         session.rollback()
         raise ApiError(409, "property_changed", "it changed at the same time: try again") from e
     _save(session)
     preview_again()
+    release_files(session, settings, raw_files)
 
 
 @router.post(

@@ -311,6 +311,26 @@ def test_missing_notices_are_suggested_until_dismissed(client: TestClient) -> No
     assert D(year["rest"]) == 0
 
 
+@pytest.mark.postgres
+def test_a_property_is_deleted_with_its_notices(client: TestClient) -> None:
+    """A notice has no row among the transactions, and is still said to go."""
+    home = add(client, first_value=BOUGHT)["account_id"]
+    imported(client, home, n1=notice(1), n2=notice(2))
+    waits = staged(upload(client, **{"n3.pdf": notice(3)})["n3.pdf"])
+    assert waits["account_id"] == home and home_now(client)["rows"] == 2
+    refused = client.delete(f"/api/properties/{home}")
+    assert refused.status_code == 409 and refused.json()["code"] == "has_rows"
+    other = add(client, name="Other", first_value=BOUGHT)["account_id"]
+    assert client.delete(f"/api/properties/{home}?rows=2").status_code == 204
+    with database(client).sessions() as session:
+        assert session.scalars(select(LoanNotice)).all() == []
+        assert session.scalars(select(Import.id)).all() == [waits["id"]]
+    assert client.get(f"/api/imports/{waits['id']}").json()["account_id"] is None
+    assert assign(client, waits, other)["preview"]["ready"]
+    assert commit(client, waits["id"]).status_code == 200
+    assert home_now(client)["rows"] == 1
+
+
 def test_typed_rows_and_the_statement_leave_each_other_alone(client: TestClient) -> None:
     """A property's own file covers the same days as a statement, in either order."""
     home = add(client, first_value=BOUGHT)["account_id"]

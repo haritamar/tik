@@ -2645,6 +2645,8 @@
       "nationalChosen": "The national house-price index will carry the value.",
       "delete": "Delete this property",
       "deleteAsk": "Delete {{name}} and its values? This can't be undone.",
+      "deleteAskRows_one": "Delete {{name}}, its values and the 1 row (rent, costs, mortgage) recorded on it, with the file it came from? This can't be undone.",
+      "deleteAskRows_other": "Delete {{name}}, its values and the {{count}} rows (rent, costs, mortgage) recorded on it, with the files they came from? This can't be undone.",
       "deleteYes": "Delete",
       "deleteNo": "Keep",
       "required": {
@@ -2671,7 +2673,7 @@
         "purchase_exists": "The property already has a purchase.",
         "value_exists": "There is already a value of this kind on that day.",
         "last_value": "A property needs at least one value.",
-        "has_rows": "Rent or costs are recorded on this property, so it can't be deleted.",
+        "has_rows": "The number of rows recorded on this property has changed, so nothing was deleted. Check the number and try again.",
         "rows_before": "Rent or costs are recorded from before this date, so the property can't start after them.",
         "property_changed": "Something else changed this property at the same time. Try again."
       }

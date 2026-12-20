@@ -291,13 +291,18 @@ def test_costs_leave_out_a_property_without_any_rate(
     assert "skipped Abroad" in capsys.readouterr().out
 
 
-def test_rows_of_a_file_keep_a_property(client: TestClient) -> None:
+def test_recorded_rows_are_deleted_only_when_agreed_to(client: TestClient) -> None:
     with database(client).sessions() as session:
         home = add_property(session, 1).id
         session.commit()
     [found] = client.get("/api/properties").json()
     assert found["estimate"]["value"] == "1550000.25"  # with its renovation
-    error(client.delete(f"/api/properties/{home}"), 409, "has_rows")
+    assert found["rows"] == 2
+    for agreed in ("", "?rows=1", "?rows=3"):
+        error(client.delete(f"/api/properties/{home}{agreed}"), 409, "has_rows")
+    assert client.get("/api/properties").json() == [found]
+    assert client.delete(f"/api/properties/{home}?rows=2").status_code == 204
+    assert client.get("/api/properties").json() == client.get("/api/accounts").json() == []
 
 
 def test_a_property_with_no_value_is_left_out_by_name(client: TestClient) -> None:

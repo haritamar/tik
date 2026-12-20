@@ -306,6 +306,19 @@ def statement(
         session.commit()
 
 
+@pytest.mark.postgres
+def test_a_property_is_deleted_with_its_mortgage(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    statement(client, home, 2023, "500000", {"2023-02-01": "5000", "2023-03-01": "5000"})
+    statement(client, home, 2022, "510000", {})  # taken late in the year: nothing paid yet
+    assert client.delete(f"/api/properties/{home}?rows=2").status_code == 409
+    gone = client.delete(f"/api/properties/{home}?rows=4")
+    assert gone.status_code == 204, gone.text
+    with database(client).sessions() as session:
+        for left in (LoanYear, Transaction, Import, Account):
+            assert session.scalar(select(func.count()).select_from(left)) == 0
+
+
 def test_the_owners_return_counts_the_loan(client: TestClient) -> None:
     """1,000,000 bought with 600,000 borrowed. The owner puts 400,000 in on 01/01/2023, pays
     132,000 over two years and receives 100,000 of rent on 01/01/2024. At the end it is worth
