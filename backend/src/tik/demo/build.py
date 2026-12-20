@@ -20,6 +20,7 @@ from sqlalchemy import Connection, delete, event, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
+from tik.analytics.comparable_sales import Sale
 from tik.api.routes.tags import create_tag, set_security_tags
 from tik.api.schemas import TagIn, TagsIn
 from tik.config import Settings
@@ -53,7 +54,15 @@ from tik.marketdata.prices import (
     PriceTable,
 )
 from tik.marketdata.splits import split_factor
-from tik.properties import Value, add_property, index_of, set_purchase_costs, set_value
+from tik.properties import (
+    Value,
+    add_property,
+    compare_sales,
+    index_of,
+    save_sales,
+    set_purchase_costs,
+    set_value,
+)
 from tik.reconcile.closed import answer_closed
 from tik.reconcile.freshness import data_as_of
 from tik.reconcile.health import account_health
@@ -343,6 +352,17 @@ def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
         first=Value(flat_since(today), Decimal(890_000), PropertyValueKind.PURCHASE),
     )  # fmt: skip
     set_purchase_costs(session, flat, Decimal(31_500))
+    checked = add_months(today, -2)
+    sales = [
+        Sale(add_months(checked, -months), Decimal(area), Decimal(price), rooms=Decimal(rooms))
+        for months, area, price, rooms in [
+            (2, 60, 876_000, 3), (4, 66, 957_000, 3), (5, 71, 1_058_000, 4),
+            (8, 58, 818_000, 3),
+        ]
+    ]  # fmt: skip
+    worth = compare_sales(session, flat, sales, checked, today).amount
+    assert worth is not None
+    save_sales(session, flat, sales, today, amount=worth, day=checked)
     flat.notices_dismissed_to = today.replace(day=1)  # it has only the yearly statements
     _place(flat, 31.2439, 34.7939)
     session.commit()

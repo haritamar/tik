@@ -127,6 +127,7 @@ export function PropertyForm({
   const [national, setNational] = useState(false);
   const [area, setArea] = useState(property?.index_series ?? null);
   const [street, setStreet] = useState(property?.street ?? "");
+  const [nadlan, setNadlan] = useState(property?.nadlan_url ?? "");
   const [sqm, setSqm] = useState(property?.area_sqm ?? "");
   const [costs, setCosts] = useState(property?.purchase_costs ?? "");
   const [current, setCurrent] = useState("");
@@ -184,6 +185,7 @@ export function PropertyForm({
       city: city.trim() || null,
       street: street.trim() || null,
       area_sqm: amountOf(sqm),
+      ...(country === "IL" ? { nadlan_link: nadlan.trim() || null } : {}),
       has_mortgage: mortgage === "unknown" ? null : mortgage === "yes",
       ...(asksCosts ? { purchase_costs: amountOf(costs) } : {}),
       ...series,
@@ -435,6 +437,19 @@ export function PropertyForm({
             }}
             error={wrong("sqm", amountText)}
           />
+          {country === "IL" && (
+            <TextInput
+              type="url"
+              label={t("realEstate.form.nadlan")}
+              description={t("realEstate.form.nadlanHint")}
+              value={nadlan}
+              dir="ltr"
+              maxLength={2000}
+              onChange={(e) => {
+                setNadlan(e.currentTarget.value);
+              }}
+            />
+          )}
           {!property && (
             <Group gap={12} align="flex-end">
               <TextInput

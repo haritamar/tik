@@ -1994,8 +1994,8 @@ export interface paths {
      * Create Property
      * @description Add a property, starting at its purchase or at a value known on a day. Errors (422):
      *     unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
-     *     unknown_index, bad_amount, bad_area, bad_costs, costs_without_purchase, future_date,
-     *     too_early, before_purchase (the current value).
+     *     unknown_index, bad_amount, bad_area, bad_costs, bad_link, costs_without_purchase,
+     *     future_date, too_early, before_purchase (the current value).
      */
     post: operations["createProperty"];
     delete?: never;
@@ -2069,7 +2069,8 @@ export interface paths {
      * @description Change a property's details, all or none. A new city moves it to that city's index unless
      *     `index_series` is given too. A purchase before the known value the property started from
      *     leaves that value in place; a start that is no purchase drops the purchase costs. Errors:
-     *     unknown_city, unknown_index, bad_area, bad_costs, costs_without_purchase, occupancy_required,
+     *     unknown_city, unknown_index, bad_area, bad_costs, bad_link (not an address's page on
+     *     nadlan.gov.il, or not in Israel), costs_without_purchase, occupancy_required,
      *     and a value's (422); rows_before, value_exists (409).
      */
     patch: operations["updateProperty"];
@@ -2144,6 +2145,50 @@ export interface paths {
      *     would start after a recorded row).
      */
     delete: operations["deletePropertyValue"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/properties/{account_id}/sales/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Preview Sales
+     * @description What sales of similar homes say the property is worth, and what to ask about them. Saves
+     *     nothing. Errors (422): no_area (the property's own isn't known), bad_area, bad_amount,
+     *     bad_share, too_early.
+     */
+    post: operations["previewComparableSales"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/properties/{account_id}/sales": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Save Comparable Sales
+     * @description Save the estimate from sales as today's value, or correct an earlier estimate. Errors: the
+     *     preview's, too_few_sales, not_from_sales (422); sales_unanswered, estimate_changed (the index
+     *     or the day moved since the preview), value_exists (409).
+     */
+    post: operations["saveComparableSales"];
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -2936,6 +2981,21 @@ export interface components {
        */
       modified?: number[] | null;
     };
+    /** BroughtOut */
+    BroughtOut: {
+      /**
+       * Whole
+       * @description the whole home's price on the day of the sale
+       */
+      whole: string;
+      /**
+       * Price
+       * @description that, brought to the estimate's day by the index
+       */
+      price: string;
+      /** Per Sqm */
+      per_sqm: string;
+    };
     /** BucketOut */
     BucketOut: {
       /** Value */
@@ -3305,6 +3365,37 @@ export interface components {
        * @description the `token` of the preview the user approved. Also for a file saved on its own: 409 `preview_changed` when it would now change a security that others hold, replace a currency or a kind the user picked, or move dividends to another security, and that preview didn't say so
        */
       seen?: string | null;
+    };
+    /** ComparisonOut */
+    ComparisonOut: {
+      /**
+       * Day
+       * Format: date
+       * @description the estimate's
+       */
+      day: string;
+      /** @description the index that brought the prices to the day; awaiting_index or flat: none, so they are as they were */
+      basis: components["schemas"]["ValueBasis"];
+      /** Index Day */
+      index_day: string | null;
+      /**
+       * Sales
+       * @description in the order given
+       */
+      sales: components["schemas"]["BroughtOut"][];
+      /** Checks */
+      checks: components["schemas"]["SaleCheckOut"][];
+      /**
+       * Amount
+       * @description the estimate; null with fewer than `enough` sales
+       */
+      amount: string | null;
+      /** Low */
+      low: string | null;
+      /** High */
+      high: string | null;
+      /** Enough */
+      enough: number;
     };
     /** ConcentrationLineOut */
     ConcentrationLineOut: {
@@ -5725,6 +5816,11 @@ export interface components {
        */
       index_series?: string | null;
       /**
+       * Nadlan Link
+       * @description a link to the address's page on nadlan.gov.il, of which only the number is kept; only in Israel
+       */
+      nadlan_link?: string | null;
+      /**
        * Purchase Costs
        * @description purchase tax, lawyer, broker: only with a purchase
        */
@@ -5797,6 +5893,11 @@ export interface components {
        * @description as typed with the purchase; a file's rows of them count instead
        */
       purchase_costs: string | null;
+      /**
+       * Nadlan Url
+       * @description its address's page of deals on nadlan.gov.il
+       */
+      nadlan_url: string | null;
       location: components["schemas"]["PropertyLocationOut"];
       /**
        * Values
@@ -5832,6 +5933,11 @@ export interface components {
       has_mortgage?: boolean | null;
       /** Index Series */
       index_series?: string | null;
+      /**
+       * Nadlan Link
+       * @description a link to the address's page on nadlan.gov.il, of which only the number is kept; only in Israel
+       */
+      nadlan_link?: string | null;
     };
     /**
      * PropertyPeriodOut
@@ -5931,6 +6037,18 @@ export interface components {
       /** Amount */
       amount: string;
       kind: components["schemas"]["PropertyValueKind"];
+      /**
+       * Low
+       * @description its own range: only of an estimate tik made from sales
+       */
+      low: string | null;
+      /** High */
+      high: string | null;
+      /**
+       * Sales
+       * @description the sales it was made of, as entered; null for an amount that was typed
+       */
+      sales: components["schemas"]["SaleOut"][] | null;
     };
     /**
      * QueueCountsOut
@@ -6326,6 +6444,118 @@ export interface components {
        * @default false
        */
       outside_cash: boolean;
+    };
+    /**
+     * SaleCheck
+     * @enum {string}
+     */
+    SaleCheck:
+      "future" | "per_sqm" | "same_sale" | "same_home" | "far_above" | "far_below" | "part";
+    /** SaleCheckOut */
+    SaleCheckOut: {
+      /** Key */
+      key: string;
+      /** @description far_above, far_below: its price per m² against the middle one; per_sqm: the price looks like a price per m²; part: only a share was sold, so the price was brought to the whole home */
+      code: components["schemas"]["SaleCheck"];
+      /**
+       * Sale
+       * @description its place in the list, from 0
+       */
+      sale: number;
+      /**
+       * Other
+       * @description the earlier sale it looks the same as, or a part of
+       */
+      other: number | null;
+      /**
+       * Asks
+       * @description it waits for an answer; false: only said
+       */
+      asks: boolean;
+    };
+    /**
+     * SaleIn
+     * @description A similar home that was sold, as a list of deals shows it.
+     */
+    SaleIn: {
+      /**
+       * Date
+       * Format: date
+       */
+      date: string;
+      /**
+       * Area Sqm
+       * @description the whole home's, also when only a part was sold
+       */
+      area_sqm: string;
+      /**
+       * Price
+       * @description what was paid for the share sold, in the property's currency; tik brings it to the whole home
+       */
+      price: string;
+      /**
+       * Share
+       * @description of the ownership that was sold, such as 0.5
+       * @default 1
+       */
+      share: string;
+      /** Rooms */
+      rooms?: string | null;
+      /** Floor */
+      floor?: number | null;
+      /** Note */
+      note?: string | null;
+    };
+    /** SaleOut */
+    SaleOut: {
+      /**
+       * Date
+       * Format: date
+       */
+      date: string;
+      /** Area Sqm */
+      area_sqm: string;
+      /** Price */
+      price: string;
+      /** Share */
+      share: string;
+      /** Rooms */
+      rooms: string | null;
+      /** Floor */
+      floor: number | null;
+      /** Note */
+      note: string | null;
+    };
+    /** SalesIn */
+    SalesIn: {
+      /** Sales */
+      sales: components["schemas"]["SaleIn"][];
+      /**
+       * Value Id
+       * @description the earlier estimate to correct, which keeps its day; null: a new one
+       */
+      value_id?: number | null;
+    };
+    /** SalesSaveIn */
+    SalesSaveIn: {
+      /** Sales */
+      sales: components["schemas"]["SaleIn"][];
+      /**
+       * Value Id
+       * @description the earlier estimate to correct, which keeps its day; null: a new one
+       */
+      value_id?: number | null;
+      /**
+       * Amount
+       * @description the estimate the user was shown
+       */
+      amount: string;
+      /**
+       * Agreed
+       * @description the `key` of every check the user answered
+       * @default []
+       */
+      agreed: string[];
     };
     /**
      * SameFundIn
@@ -11699,6 +11929,82 @@ export interface operations {
       cookie?: never;
     };
     requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PropertyOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  previewComparableSales: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        account_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SalesIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ComparisonOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  saveComparableSales: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        account_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SalesSaveIn"];
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {

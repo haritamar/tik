@@ -750,6 +750,9 @@ export const RETURNS: S["ReturnsOut"] = {
 };
 
 /** A rented flat bought in March 2023, with two years and a half of its own return. */
+/** What only an estimate from sales has. */
+export const TYPED = { low: null, high: null, sales: null };
+
 export const FLAT: S["PropertyOut"] = {
   account_id: 5,
   name: "The flat",
@@ -763,10 +766,18 @@ export const FLAT: S["PropertyOut"] = {
   index_series: "cbs:1",
   mortgage: null,
   purchase_costs: "30000",
+  nadlan_url: null,
   location: { check: null, matched: null, latitude: null, longitude: null },
   values: [
-    { id: 1, date: "2022-03-01", month_only: true, amount: "900000", kind: "purchase" },
-    { id: 2, date: "2026-05-20", month_only: false, amount: "1100000", kind: "appraisal" },
+    { id: 1, date: "2022-03-01", month_only: true, amount: "900000", kind: "purchase", ...TYPED },
+    {
+      id: 2,
+      date: "2026-05-20",
+      month_only: false,
+      amount: "1100000",
+      kind: "appraisal",
+      ...TYPED,
+    },
   ],
   estimate: {
     account_id: 5,

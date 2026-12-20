@@ -10,6 +10,7 @@ import {
   PORTFOLIOS,
   renderWithProviders,
   ret,
+  TYPED,
 } from "../../testing/fakeApi";
 import { missingOf, missingStatements } from "./PropertyCard";
 import { amountOf, type Property, type PropertyFigures } from "./realEstateApi";
@@ -306,7 +307,14 @@ describe("what is missing", () => {
       index_series: null,
       has_mortgage: null,
       values: [
-        { id: 2, date: "2026-05-20", month_only: false, amount: "1100000", kind: "known_value" },
+        {
+          id: 2,
+          date: "2026-05-20",
+          month_only: false,
+          amount: "1100000",
+          kind: "known_value",
+          ...TYPED,
+        },
       ],
     };
     expect(missingOf(bare, { ...FLAT_FIGURES, last_rent: null }, "2027-05-21")).toEqual([
@@ -412,6 +420,7 @@ describe("the form", () => {
           street: "Example 2",
           area_sqm: null,
           has_mortgage: true,
+          nadlan_link: null,
           purchase_costs: "40000.50",
           first_value: {
             date: "2020-05-10",
@@ -514,6 +523,7 @@ describe("the form", () => {
         street: "Example 1",
         area_sqm: "64",
         has_mortgage: false,
+        nadlan_link: null,
         purchase_costs: "30000",
       },
     });
@@ -523,7 +533,14 @@ describe("the form", () => {
     const known: Property = {
       ...FLAT,
       values: [
-        { id: 2, date: "2020-01-01", month_only: true, amount: "1100000", kind: "known_value" },
+        {
+          id: 2,
+          date: "2020-01-01",
+          month_only: true,
+          amount: "1100000",
+          kind: "known_value",
+          ...TYPED,
+        },
       ],
     };
     serve([known], [FLAT_FIGURES]);

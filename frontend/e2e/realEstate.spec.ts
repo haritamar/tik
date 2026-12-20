@@ -58,6 +58,40 @@ test("a property is added, valued and shown by year", async ({ page }, info) => 
   await page.keyboard.press("Escape");
   await expect(bought).toContainText("+10.0%");
 
+  // An estimate from sales: the size first, then three sales, one asked about.
+  await card
+    .getByRole("button", { name: s.actions.editOf.replace("{{name}}", "Example Street 1") })
+    .click();
+  const details = page.getByRole("dialog", { name: s.form.editTitle });
+  await details.getByLabel(s.form.sqm).fill("70");
+  await details
+    .getByLabel(s.form.nadlan)
+    .fill("https://www.nadlan.gov.il/?view=address&id=1&page=rent");
+  await details.getByRole("button", { name: s.form.save }).click();
+  await expect(details).toBeHidden();
+  await expect(card.getByRole("link", { name: s.sales.link })).toHaveAttribute(
+    "href",
+    "https://www.nadlan.gov.il/?view=address&id=1&page=deals",
+  );
+  await card.getByRole("button", { name: s.actions.value }).click();
+  await values.getByRole("button", { name: s.sales.open }).click();
+  for (const [i, price] of ["1100000", "1200000", "2600000"].entries()) {
+    const sale = values.getByRole("group", {
+      name: s.sales.sale.replace("{{n}}", String(i + 1)),
+      exact: true,
+    });
+    await sale.getByLabel(s.sales.fields.date).fill("2023-05-01");
+    await sale.getByLabel(s.sales.fields.sqm).fill("70");
+    await sale.getByLabel(s.sales.fields.price.replace("{{currency}}", "₪")).fill(price);
+  }
+  await values.getByRole("button", { name: s.sales.check }).click();
+  const saveSales = values.getByRole("button", { name: s.sales.save });
+  await expect(saveSales).toBeDisabled();
+  await values.getByRole("checkbox").check();
+  await saveSales.click();
+  await expect(values).toBeHidden();
+  await expect(card.getByText(/₪/).first()).toContainText("1,200,000");
+
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(card.getByRole("table")).toHaveCount(0);
   await card.getByRole("button", { name: s.years.help }).click();

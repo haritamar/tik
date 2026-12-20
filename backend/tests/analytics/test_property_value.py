@@ -153,3 +153,29 @@ def test_which_series_is_used() -> None:
     # A district alone starts at its own first figure.
     alone = index_figures("cbs:60400", {"cbs:60400": {day: D(3)}})
     assert alone == [Figure(day, D(3), ValueBasis.DISTRICT_INDEX)]
+
+
+def test_an_estimate_from_sales_has_its_own_range() -> None:
+    day = date(2022, 6, 30)
+    sold = Entered(day, D(1000000), Kind.COMPARABLE_SALES, low=D(900000), high=D(1200000))
+    h = home(BOUGHT, sold)
+
+    def found(day: date) -> tuple[D, D]:
+        e = h.estimate(day)
+        assert e is not None
+        return e.low, e.high
+
+    assert found(day) == (D(900000), D(1200000))
+    assert found(date(2024, 6, 30)) == (D(880000), D(1220000))  # a point more for each year
+    assert found(date(2032, 6, 30)) == (D(800000), D(1250000))  # a quarter at most
+    wide = home(
+        BOUGHT, Entered(day, D(1000000), Kind.COMPARABLE_SALES, False, D(600000), D(1010000))
+    )
+    later = wide.estimate(date(2024, 6, 30))
+    assert later is not None and (later.low, later.high) == (D(600000), D(1030000))
+    # An amount changed by a release that doesn't know the range.
+    stale = home(
+        BOUGHT, Entered(day, D(1000000), Kind.COMPARABLE_SALES, False, D(600000), D(900000))
+    )
+    usual = stale.estimate(day)
+    assert usual is not None and (usual.low, usual.high) == (D(950000), D(1050000))
