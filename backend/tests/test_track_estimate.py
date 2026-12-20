@@ -403,7 +403,7 @@ def test_a_correction_that_isnt_a_deposit_keeps_the_estimated_deposit(
 def test_a_later_report_without_rows_leaves_no_stretch_behind_it(
     session: Session, portfolio: Portfolio
 ) -> None:
-    add_track(session, RETURNS)
+    add_track(session, {**RETURNS, "2026-03": "1.00"})  # its month has a return
     account = base(session, portfolio)
     page = report(
         session, account, date(2026, 1, 1), date(2026, 3, 15), "100000.00",

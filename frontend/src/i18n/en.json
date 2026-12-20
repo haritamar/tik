@@ -1535,6 +1535,8 @@
       "dropped_other": "{{count}} answers no longer fit their rows and were dropped; their questions are back on the Data page",
       "merged_one": "{{count}} security has no transactions or holdings of its own now (usually merged into another with the same symbol)",
       "merged_other": "{{count}} securities have no transactions or holdings of their own now (usually merged into others with the same symbol)",
+      "leftOut_one": "{{count}} row entered by hand falls inside a report's period and was left out; the report's own figures count instead",
+      "leftOut_other": "{{count}} rows entered by hand fall inside a report's period and were left out; the report's own figures count instead",
       "held_one": "{{count}} file waiting for your answer couldn't be read again and was left as it was",
       "held_other": "{{count}} files waiting for your answer couldn't be read again and were left as they were",
       "failed": "The rebuild failed. Nothing was changed.",

@@ -865,7 +865,7 @@ class FakeService:
         self.session, self.needs, self.write = session, needs, write
         self.order: list[int] = []
 
-    def replay(self, imp: Import, *, commit: bool) -> None:
+    def replay(self, imp: Import, *, commit: bool) -> set[tuple[int, str]]:
         if self.write:
             self.session.add(Portfolio(name=f"partial {imp.id}"))
             self.session.flush()
@@ -873,6 +873,7 @@ class FakeService:
         if need is not None and need not in self.order:
             raise ImportError_("can't commit yet: a blocker")
         self.order.append(imp.id)
+        return set()
 
 
 def legacy(n: int) -> list[Import]:

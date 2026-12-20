@@ -483,6 +483,8 @@ class ImportService(Matching):
         self.settings = settings
         self.raw = raw_store(settings)
         self.today = today
+        self._replaying: int | None = None  # the import a rebuild is committing again
+        self._left_out: set[tuple[int, str]] = set()  # and its rows left out (see `replay`)
 
     # --- helpers -------------------------------------------------------------------------------
 
@@ -524,7 +526,43 @@ class ImportService(Matching):
             result.transactions.sort(key=lambda t: (t.value_date, t.file_row_index))
         self._restate(imp, result)
         self._as_answered(imp, result)
+        if self._replaying is not None and self._replaying == imp.id:
+            self._leave_out_inside_reports(imp, result)
         return result
+
+    def _inside_reports(
+        self, account_id: int, result: ParseResult
+    ) -> list[tuple[Import, list[ParsedTransaction]]]:
+        """The file's rows inside a period whose balances a committed report of the account
+        states, by that report."""
+        found = []
+        for report in live_reports(self.session, account_id):
+            assert report.period_from and report.period_to
+            inside = [
+                r
+                for r in result.transactions
+                if report.period_from <= r.value_date <= report.period_to
+            ]
+            if inside:
+                found.append((report, inside))
+        return found
+
+    def _leave_out_inside_reports(self, imp: Import, result: ParseResult) -> None:
+        """A corrections file saved before `corrections_inside_report` existed can have rows
+        inside a report's period. A rebuild leaves them out, as saving the report after the file
+        does: its own figures already hold them."""
+        if imp.parser_version != CORRECTION_VERSION or imp.account_id is None:
+            return
+        out = {id(r) for _, rows in self._inside_reports(imp.account_id, result) for r in rows}
+        if not out:
+            return
+        fps = fingerprints(imp.account_id, [RowIdentity.of(r) for r in result.transactions])
+        self._left_out = {
+            (imp.account_id, fp)
+            for fp, r in zip(fps, result.transactions, strict=True)
+            if id(r) in out
+        }
+        result.transactions = [r for r in result.transactions if id(r) not in out]
 
     def _as_answered(self, imp: Import, result: ParseResult) -> None:
         """A batch's rows as answered: without those left out, each as history or a correction.
@@ -1484,28 +1522,21 @@ class ImportService(Matching):
                         preview.warnings.append(replaced)
                 if imp.parser_version == CORRECTION_VERSION:
                     blocked = len(preview.conflicts)
-                    for report in live_reports(self.session, imp.account_id):
-                        assert report.period_from and report.period_to
-                        inside = [
-                            r.file_row_index
-                            for r in result.transactions
-                            if report.period_from <= r.value_date <= report.period_to
-                        ]
-                        if inside:
-                            rows = ", ".join(map(str, inside))
-                            preview.conflicts.append(
-                                Note(
-                                    "corrections_inside_report",
-                                    f"rows {rows} fall inside {report.file_name} "
-                                    f"({report.period_from:%d/%m/%Y}-{report.period_to:%d/%m/%Y}), "
-                                    "which already gives the fund's balances and deposits for "
-                                    "those days: remove them from this file",
-                                    rows=rows,
-                                    file_name=report.file_name,
-                                    first=report.period_from,
-                                    last=report.period_to,
-                                )
+                    for report, inside in self._inside_reports(imp.account_id, result):
+                        rows = ", ".join(str(r.file_row_index) for r in inside)
+                        preview.conflicts.append(
+                            Note(
+                                "corrections_inside_report",
+                                f"rows {rows} fall inside {report.file_name} "
+                                f"({report.period_from:%d/%m/%Y}-{report.period_to:%d/%m/%Y}), "
+                                "which already gives the fund's balances and deposits for "
+                                "those days: remove them from this file",
+                                rows=rows,
+                                file_name=report.file_name,
+                                first=report.period_from,
+                                last=report.period_to,
                             )
+                        )
                     if len(preview.conflicts) > blocked:
                         return preview
                 official = self._official_start(imp.account_id)
@@ -2811,19 +2842,27 @@ class ImportService(Matching):
         self._restage(nxt, result)
         self._commit(nxt.id, nested=True)
 
-    def replay(self, imp: Import, *, commit: bool) -> None:
+    def replay(self, imp: Import, *, commit: bool) -> set[tuple[int, str]]:
         """Read a staged import again from its raw file, for a rebuild (its transactions are gone):
         with the account, period, holdings date and row dates it already has, and no backup.
         The rebuild sets the imports it commits again to staged first, so each one sees only
         what was committed before it, as when it was first imported. `commit`: commit it (a
-        blocker or a read error raises, ImportError_ or the parser's error); else it stays held."""
+        blocker or a read error raises, ImportError_ or the parser's error); else it stays held.
+        Returns the typed rows it left out (account, fingerprint), as they are inside a
+        report's period (only when committing: a held file still says so in its preview)."""
         if imp.portfolio_id != self.portfolio_id:
             raise ImportError_(f"import {imp.id} belongs to another portfolio")
-        self._restage(self._import(imp.id), self._parse(imp))
-        if commit:
-            self._commit(imp.id, nested=False, replay=True)
-        else:  # its rows may read differently now: a period tik suggested follows them
-            self._suggest_period(imp)
+        self._left_out = set()
+        self._replaying = imp.id if commit else None
+        try:
+            self._restage(self._import(imp.id), self._parse(imp))
+            if commit:
+                self._commit(imp.id, nested=False, replay=True)
+            else:  # its rows may read differently now: a period tik suggested follows them
+                self._suggest_period(imp)
+        finally:
+            self._replaying = None
+        return self._left_out
 
     def discard(self, imp_id: int) -> None:
         """Discard a staged file. The change is conditional on it still being staged in the

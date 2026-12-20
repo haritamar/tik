@@ -16149,6 +16149,12 @@
             "title": "Securities Merged",
             "description": "securities that had transactions or holdings before and none after: merged into another with the same symbol",
             "default": 0
+          },
+          "corrections_left_out": {
+            "type": "integer",
+            "title": "Corrections Left Out",
+            "description": "rows entered by hand that counted before and are now left out, as a report states the figures of their days",
+            "default": 0
           }
         },
         "type": "object",

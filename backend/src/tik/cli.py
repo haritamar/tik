@@ -814,6 +814,11 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
                     f"{found.securities_merged} security(ies) have no transactions or holdings "
                     "of their own now (usually merged into another with the same symbol)"
                 )
+            if found.corrections_left_out:
+                print(
+                    f"{found.corrections_left_out} row(s) entered by hand fall inside a report's "
+                    "period and are left out: the report's own figures count instead"
+                )
             if found.held_kept:
                 print(
                     f"{found.held_kept} held file(s) could not be read again and stay as they were"

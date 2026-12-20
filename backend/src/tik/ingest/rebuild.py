@@ -113,6 +113,8 @@ class RebuildResult:
     answers_dropped: int = 0
     maya_files: int = 0
     securities_merged: int = 0  # had rows before, none after: merged into one with the symbol
+    # Typed rows that counted before and are now left out: a report states their days' figures.
+    corrections_left_out: int = 0
     backup: Path | None = None
 
 
@@ -460,12 +462,13 @@ def _replay_all(
     service: Callable[[Import], ImportService],
     again: list[Import],
     result: RebuildResult,
-) -> None:
+) -> set[Key]:
     """Replay in commit order. An import older than the commit numbers is replayed by id, which
     was the order the web app staged them in, not always the order they were committed in: one
     that is blocked (a correction before the account's first official report, say) waits, with
     what it wrote undone, and is tried again after the others, until a pass makes no progress;
-    then the first one still waiting fails the rebuild."""
+    then the first one still waiting fails the rebuild. Returns the typed rows left out."""
+    left_out: set[Key] = set()
     waiting = sorted(again, key=commit_order)
     while waiting:
         later: list[Import] = []
@@ -473,7 +476,7 @@ def _replay_all(
         for imp in waiting:
             try:
                 with session.begin_nested():
-                    service(imp).replay(imp, commit=True)
+                    without = service(imp).replay(imp, commit=True)
             except ImportError_ as e:
                 if COMMITTED_SEQ in (imp.summary_json or {}):
                     raise RebuildFailed(f"import {imp.id} ({imp.file_name}): {e}") from e
@@ -483,12 +486,14 @@ def _replay_all(
             except Exception as e:
                 raise RebuildFailed(f"import {imp.id} ({imp.file_name}): {e}") from e
             result.imports_replayed += 1
+            left_out |= without
         if later and len(later) == len(waiting):
             first = later[0]
             raise RebuildFailed(
                 f"import {first.id} ({first.file_name}): {errors[first.id]}"
             ) from errors[first.id]
         waiting = later
+    return left_out
 
 
 def _match_again(session: Session, settings: Settings, portfolio_ids: set[int]) -> None:
@@ -523,6 +528,9 @@ def _remove_empty(session: Session, created: set[int]) -> None:
 
 def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
     answers = _capture(session)
+    had: set[Key] = {
+        (a, f) for a, f in session.execute(select(Transaction.account_id, Transaction.fingerprint))
+    }
     imports = list(
         session.scalars(
             select(Import)
@@ -560,7 +568,9 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
             )
         return services[imp.portfolio_id]
 
-    _replay_all(session, service, again, result)
+    left_out = _replay_all(session, service, again, result)
+    # Not those of a file saved again without them, or that a report replaced: nothing changes.
+    result.corrections_left_out = len(left_out & had)
     for imp in held:
         try:
             service(imp).replay(imp, commit=False)  # writes only after the file parsed
