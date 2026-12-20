@@ -227,7 +227,7 @@ def _transfer(t: TransferOut, names: Names, session: Session) -> Question:
 def _track(t: TrackLinkOut, names: Names) -> Question:
     account = names.account(t.account_id)
     if t.report_name is not None:
-        name = names.report_text(t.report_name)
+        name = names.track(t.report_name)
         why = f'Its yearly report for {t.report_year} names the track "{name}".'
     else:
         why = "Its reports don't name the track."

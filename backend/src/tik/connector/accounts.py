@@ -70,7 +70,7 @@ class AccountAbout(BaseModel):
         description="the days its data covers; a property is known from its first value on"
     )
     expected_report: ReportCadence | None = Field(
-        description="how often a report is expected; null for a property"
+        description="how often a report is expected; null for a property or a closed account"
     )
     closed: bool = Field(description="the person said it is closed, so no report is expected")
     cash_in_account: bool = Field(

@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import select, update
 
 from tik import waiting
-from tik.api.analytics_schemas import PriceGapOut
+from tik.api.analytics_schemas import MessageOut, PriceGapOut
 from tik.api.routes import datahealth
 from tik.connector import accounts, missing, tools
 from tik.connector.instructions import ROW_ACTIONS, TEXTS
@@ -336,11 +336,13 @@ def test_a_pension_that_names_no_track_or_another_than_before(a: Assistant) -> N
         portfolio = s.get_one(Portfolio, pid(b))
         pensions.add_track(s, {"2026-01": "1.0"}, 5001, name="A general track")
         pensions.base(s, portfolio)
+        pensions.base(s, portfolio, track_name="Ages 50-60")
         moved = pensions.base(s, portfolio, track_name="A general track")
         pensions.add_track(s, {"2026-01": "1.0"}, 5002, name="Another track")
         pensions.link(s, moved, 5002)
         moved.pension_track_asked_name = "Another track"
     a.connect(pid(b))
+    assert any('"Ages 50-60"' in q["why"] for q in by_kind(a)["pension_track"])
     whys = [q["why"] for q in by_kind(a)["pension_track"]]
     assert "Its reports don't name the track." in whys[0]
 
@@ -540,6 +542,27 @@ def test_a_failed_check_and_a_missing_holdings_report(a: Assistant, held: str | 
         [m] = [m for m in data["missing"] if m["kind"] == "check_failed"]
         assert m["security"]["tase_number"] == "7300070"
         assert "other units than the movements lead to" in m["what"]
+
+
+def test_any_other_failed_check_is_listed_without_its_figures(
+    a: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = a.browser
+    with db(b.client).sessions.begin() as s:
+        brokerage(s, s.get_one(Portfolio, pid(b)), "Holder")
+        [found] = datahealth._accounts(s, s.get_one(Portfolio, pid(b)))
+    failed = [MessageOut(level=level, text="by 98765", code=code, params=params)
+              for level, code, params in (
+                  ("fail", "ledger_final_mismatch", {"asset": "XYZ", "amount": "98765"}),
+                  ("fail", "transactions_before_opened", {"count": 98765, "date": "2025-02-03"}),
+                  ("warning", "adjustment_typed", {"amount": "98765"}))]  # fmt: skip
+    changed = found.model_copy(update={"messages": failed, "stale": False})
+    monkeypatch.setattr(datahealth, "accounts_check", lambda *_: [changed])
+    a.connect(pid(b))
+    data, text = result(a, "list_missing")
+    says_all(text, data["missing"])
+    assert [m["kind"] for m in data["missing"]] == ["check_failed"] * 2
+    assert "XYZ" in text and "03/02/2025" in text and "98765" not in text
 
 
 def test_every_check_listed_is_one_tik_makes() -> None:

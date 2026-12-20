@@ -82,8 +82,8 @@ STEPS = {
     "mix": "the tracks' asset mix (an XML file), which only tik's admin can save",
 }
 MOVEMENTS = (
-    "The official reports of those days, or a fix to a row that was read or entered wrongly. The "
-    "account's checks on Data show the figures."
+    "The official report of the days it is about, or a fix to a row that was read or entered "
+    "wrongly. The account's checks on Data show the figures."
 )
 HOLDINGS = "The account's official holdings report, added on Data."
 # Checks of an account that say its data lacks something: what each says, with no figure of it.
@@ -118,7 +118,7 @@ CHECKS: dict[str, tuple[Kind, str, str]] = {
 }  # fmt: skip
 # Any other check that failed.
 FAILED: tuple[Kind, str, str] = (
-    "check_failed", "Its movements fail one of tik's checks: some are missing or misread.",
+    "check_failed", "Its movements fail one of tik's checks: some may be missing or misread.",
     MOVEMENTS)  # fmt: skip
 # Failures that an item of their own says.
 SAID = ("transactions_missing", "no_transactions")
@@ -201,6 +201,8 @@ def _checks(h: AccountHealthOut, account: AccountRef, names: Names) -> Iterator[
         security = names.security(security_id) if isinstance(security_id, int) else None
         at = date.fromisoformat(str(on)) if on else None
         about = called(account) + (f", {named(security)}" if security else "")
+        if asset := m.params.get("asset"):
+            about += f", {asset}"
         text = f"{about}{f', {day(at)}' if at else ''}: {what}"
         if text not in said:
             said.add(text)

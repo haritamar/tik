@@ -77,10 +77,10 @@ class Names:
         accounts = session.scalars(
             select(Account).where(Account.portfolio_id == who.portfolio_id).order_by(Account.id)
         ).all()
-        numbers = [a.external_account_no for a in accounts if a.external_account_no]
+        self._numbers = [a.external_account_no for a in accounts if a.external_account_no]
         self._stored = {a.id: a.display_name for a in accounts}
         self._shown = {
-            i: name if self.details else hide_parts(name, numbers)
+            i: name if self.details else hide_parts(name, self._numbers)
             for i, name in self._stored.items()
         }
 
@@ -90,6 +90,10 @@ class Names:
     def said(self, text: str, account_id: int) -> str:
         """A note about the account, with its name as shown."""
         return text.replace(self._stored[account_id], self._shown[account_id])
+
+    def track(self, name: str) -> str:
+        """A track's name in a report: its other numbers (ages, a mix) tell tracks apart."""
+        return name if self.details else hide_parts(name, self._numbers)
 
     def report_text(self, text: str) -> str:
         return text if self.details else hide_long_numbers(text)
