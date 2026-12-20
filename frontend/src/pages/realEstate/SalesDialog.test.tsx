@@ -298,7 +298,7 @@ describe("similar homes sold", () => {
     await open();
     enter(1, "2026-05-01", "60", "1000000");
     choose();
-    expect(await screen.findByText("2 sales in the file, from 4 rows.")).toBeInTheDocument();
+    expect(await screen.findByText("2 sales in the file (rows in it: 4).")).toBeInTheDocument();
     expect(files).toEqual(["deals.xls"]);
     expect(screen.getByText(/One home was sold in parts/)).toBeInTheDocument();
     expect(screen.getByText("Flat (2)")).toBeInTheDocument();
@@ -371,6 +371,31 @@ describe("similar homes sold", () => {
     expect(await screen.findByText(/has no city in its details/)).toBeInTheDocument();
   });
 
+  it("keeps what is typed while a file is being read", async () => {
+    serve(FLAT, [FOUND]);
+    await open();
+    enter(1, "2026-05-01", "60", "1000000");
+    choose();
+    type(1, /Price/, "1234567");
+    await screen.findByText(/2 sales in the file/);
+    expect(sale(1).getByLabelText(/Price/)).toHaveValue("1234567");
+    expect(sale(3).getByLabelText(/Price/)).toHaveValue("1300000");
+  });
+
+  it("asks nothing more about a file once its sales are removed", async () => {
+    const apart = [{ parcel: "7-8-9", day: "2026-03-04" }];
+    serve(FLAT, [FOUND], undefined, { ...READ, apart });
+    await open();
+    enter(1, "2026-05-01", "60", "1000000");
+    choose();
+    await screen.findByRole("checkbox", { name: /7-8-9/ });
+    fireEvent.click(screen.getByRole("button", { name: "Remove this file's sales" }));
+    expect(screen.queryByRole("group", { name: "About the file" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Sale 2" })).not.toBeInTheDocument();
+    calculate();
+    expect(await screen.findByRole("button", { name: "Save this estimate" })).toBeEnabled();
+  });
+
   it("says why a file can't be used, and keeps what was typed", async () => {
     const details = { reason: "missing_column", column: "X" };
     const body = { code: "sales_invalid", message: "x", details };
@@ -390,6 +415,8 @@ describe("similar homes sold", () => {
     choose();
     expect(await screen.findByText(/takes up to 200 sales/)).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Sale 4" })).not.toBeInTheDocument();
+    type(1, /Price/, "1100000");
+    expect(screen.queryByText(/takes up to 200 sales/)).not.toBeInTheDocument();
   });
 
   it("reads no file for a property abroad", async () => {

@@ -14,6 +14,7 @@ from sqlalchemy import select
 from tik.access import create_portfolio, local_user
 from tik.cli import main
 from tik.config import get_settings
+from tik.db import lock
 from tik.db.enums import Occupancy, PropertyValueKind
 from tik.db.migrate import migrate
 from tik.db.models import Portfolio, PropertyValue
@@ -89,6 +90,8 @@ def test_the_property_in_the_files_city_is_suggested_and_every_check_asked(
     assert done == 1 and saved() == [(home, D(1_470_000))]
     for line in (
         "6 sale(s) from 10 row(s), in חיפה; 3 joined from several rows",
+        "the search was for: דירה",
+        "דירת גן (1); check that they are like the property",
         "The only property in the file's city is Home",
         "the search was of the street הדוגמה; Home is at Other 1",
         "sale 4 (10/09/2023, 73 m2) is of a part of the home",
@@ -156,5 +159,10 @@ def test_the_command_knows_the_file(
     assert main(["import", str(path), "--portfolio", "Dana", "--yes"]) == 0
     assert saved() == [(home, D(1_540_000))]
     assert not cli_sales.is_sales_file(tmp_path / "none.xls")
+    lock_path = get_settings().lock_path
+    lock.acquire(lock_path, lock.LockInfo("another-machine", 1))
+    with pytest.raises(SystemExit, match="in use on another-machine"):
+        use(tmp_path)
+    lock_path.unlink()
     with pytest.raises(SystemExit, match="no portfolio named"):
         main(["import", str(path), "--portfolio", "Nobody"])

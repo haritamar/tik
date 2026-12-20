@@ -85,11 +85,13 @@ export function SalesFileNotes({
   propertyId,
   agreed,
   onAgree,
+  onRemove,
 }: {
   file: SalesFile;
   propertyId: number;
   agreed: ReadonlySet<FileQuestion>;
   onAgree: (question: FileQuestion, yes: boolean) => void;
+  onRemove: () => void;
 }) {
   const { t } = useTranslation();
   const of = file.properties.find((p) => p.account_id === propertyId);
@@ -142,6 +144,9 @@ export function SalesFileNotes({
             }}
           />
         ))}
+        <span>
+          <ActionButton onClick={onRemove}>{t("realEstate.sales.file.remove")}</ActionButton>
+        </span>
       </Stack>
     </Note>
   );

@@ -45,8 +45,11 @@ _STREET = ("רחוב", "שם רחוב")
 _TYPE = ("סוג נכס", "סוג הנכס", "מהות")
 _RESULTS = r"(?:תוצאות|עסקאות|רשומות)"
 _COUNT = re.compile(
-    rf"(?:{_RESULTS}[^\d:]{{0,20}}:?|נמצאו) ?([\d,]+)$|(?:^|\D )([\d,]+) {_RESULTS}"
+    # "מספר תוצאות: 10" or with no colon, "נמצאו 10", "עסקאות: 10"; but not "עסקאות 2024", a title.
+    rf"(?:(?:מספר|כמות|סה\"כ) ה?{_RESULTS}[^\d:/]{{0,20}}:?|נמצאו|^{_RESULTS} ?:|^תוצאות)"
+    rf" ?\(?([\d,]+)\)?\.?$|(?:^|\D )([\d,]+) {_RESULTS}"
 )
+_OF = "מתוך"  # "10 results of 50": which of the two the rows are isn't clear, so neither is used
 
 _NUMBER = re.compile(r"(\d{1,3}(?:,\d{3})+|\d{1,15})(\.\d{1,6})?")
 _DAY = re.compile(r"\d{1,2}/\d{1,2}/\d{4}")
@@ -286,6 +289,8 @@ def _said(texts: Sequence[str], labels: Sequence[str]) -> str | None:
 
 def _count(texts: Sequence[str]) -> int | None:
     """How many results the file says it has. The label and its number can be apart."""
+    if any(_OF in text for text in texts):
+        return None
     for n, text in enumerate(texts):
         for said in (text, " ".join(texts[n : n + 2])):
             if match := _COUNT.search(said):

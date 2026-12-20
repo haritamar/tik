@@ -2897,10 +2897,9 @@
       "file": {
         "read": "Read a file from the Tax Authority",
         "hint": "The Tax Authority's real-estate information system can export the deals of a search to a file. tik reads the sales from it into this form, and joins the parts of one home.",
-        "reading": "Reading the file…",
         "about": "About the file",
-        "sales_one": "One sale in the file, from {{rows}} rows.",
-        "sales_other": "{{count}} sales in the file, from {{rows}} rows.",
+        "sales_one": "One sale in the file (rows in it: {{rows}}).",
+        "sales_other": "{{count}} sales in the file (rows in it: {{rows}}).",
         "joined_one": "One home was sold in parts, which tik joined into one sale.",
         "joined_other": "{{count}} homes were sold in parts, which tik joined into one sale each.",
         "leftOut_one": "One sale was left out: it has no price or no size, or is too old to compare.",
@@ -2912,7 +2911,7 @@
         "street": "The search was of the street {{street}}, and your home is at {{own}}. Sales nearby are fine to compare.",
         "noCity": "The property has no city in its details, so check that the sales are near it.",
         "city": "The sales are in {{cities}}, and the property is in {{own}}. Use them anyway.",
-        "apart": "Some rows have the same parcel and day, but don't make up one home, so each is a sale of its own. They are different homes: {{rows}}.",
+        "apart": "Some rows have the same parcel and day, but don't make up one home, so each is a sale of its own here: {{rows}}. I checked them.",
         "apartRow": "{{parcel}} on {{date}}",
         "tooMany": "An estimate takes up to {{most}} sales. Remove some, or search a smaller area.",
         "invalid": {
@@ -2929,7 +2928,8 @@
           "nothing_to_compare": "No sale in the file can be compared: each lacks a price or a size, or is too old.",
           "too_many": "The file has {{count}} sales, and an estimate takes up to {{most}}. Search a smaller area or fewer years.",
           "other": "The file isn't as tik expects it."
-        }
+        },
+        "remove": "Remove this file's sales"
       }
     },
     "mortgage": {

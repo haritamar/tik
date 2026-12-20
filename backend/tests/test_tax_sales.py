@@ -90,6 +90,12 @@ def test_rows_that_dont_make_one_home_stay_apart_and_are_named(rows: list[list[s
     assert read.apart == (Apart(rows[0][0], day),) and read.joined == 0
 
 
+def test_rows_left_out_are_not_asked_about() -> None:
+    blank = [changed(HALF, price="")] * 3
+    read = read_sales(ms.tax_deals_xls([*blank, WHOLE]))
+    assert (len(read.sales), read.left_out, read.apart) == (1, 3, ())
+
+
 def test_another_day_or_parcel_is_another_sale() -> None:
     read = read_sales(ms.tax_deals_xls(
         [HALF, changed(HALF, day="04/06/2024"), changed(HALF, parcel="10001-0021-006")]
@@ -171,6 +177,14 @@ def test_the_file_must_have_all_the_results_it_says() -> None:
         assert parse(FILE.replace("מספר תוצאות: 10".encode(), said.encode())).counted
         fewer = said.replace("10", "1,000").encode()
         assert refused(FILE.replace("מספר תוצאות: 10".encode(), fewer))[0] == "count"
+
+
+def test_a_number_that_may_not_be_the_count_isnt_used() -> None:
+    label = "מספר תוצאות: 10".encode()
+    for said in ("עסקאות 2024", "מוצגות 10 תוצאות מתוך 50", "10 תוצאות</div><div>מתוך 50"):
+        assert not parse(FILE.replace(label, said.encode())).counted, said
+    for said in ("מספר תוצאות: 12.", "מספר תוצאות (12)", "עסקאות: 12"):
+        assert refused(FILE.replace(label, said.encode()))[0] == "count", said
 
 
 def test_a_search_that_isnt_said() -> None:

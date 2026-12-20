@@ -96,8 +96,11 @@ def _about(read: SalesRead, out: Out) -> None:
         out(f"{read.left_out} left out: no price or no size, or too old to compare")
     if not read.file.counted:
         out("the file doesn't say how many results it has, so tik can't tell whether all are there")
+    if read.file.property_type:
+        out(f"the search was for: {read.file.property_type}")
     if read.kinds:
-        out("kinds: " + ", ".join(f"{kind} ({n})" for kind, n in read.kinds))
+        kinds = ", ".join(f"{kind} ({n})" for kind, n in read.kinds)
+        out(f"the sales are of: {kinds}; check that they are like the property")
 
 
 def _asked(read: SalesRead, of: Match, found: Comparison, ask: Ask, out: Out,

@@ -110,12 +110,12 @@ def read_sales(data: bytes) -> SalesRead:
     for deal in file.deals:
         homes.setdefault((deal.parcel, deal.day), []).append(deal)
     groups: list[list[Deal]] = []
-    apart: list[Apart] = []
+    split: set[Apart] = set()
     for (parcel, day), rows in homes.items():
         if _one_home(rows):
             groups.append(rows)
         else:
-            apart.append(Apart(parcel, day))
+            split.add(Apart(parcel, day))
             groups += [[r] for r in rows]
     made = [(rows, sale) for rows in groups if (sale := _sale(rows)) is not None]
     if not made:
@@ -125,13 +125,15 @@ def read_sales(data: bytes) -> SalesRead:
             f"{len(made)} sales are more than the {MOST_SALES} an estimate takes: search a smaller "
             "area or fewer years", "too_many", count=len(made), most=MOST_SALES,
         )  # fmt: skip
+    # Only those with a sale in the list: nothing is asked about what was left out.
+    used = dict.fromkeys(Apart(rows[0].parcel, rows[0].day) for rows, _ in made)
     kinds = Counter(rows[0].kind for rows, _ in made if rows[0].kind)
     return SalesRead(
         file=file,
         sales=tuple(sale for _, sale in made),
         joined=sum(len(rows) > 1 for rows, _ in made),
         left_out=len(groups) - len(made),
-        apart=tuple(apart),
+        apart=tuple(a for a in used if a in split),
         cities=tuple(dict.fromkeys(rows[0].city for rows, _ in made)),
         kinds=tuple(kinds.most_common()),
     )
