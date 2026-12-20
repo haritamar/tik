@@ -17,12 +17,18 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from tik.connector import calling
 from tik.connector.accounts import list_accounts
+from tik.connector.allocation import get_allocation
+from tik.connector.costs import get_costs
+from tik.connector.figures import HOW_TO_ALLOW
 from tik.connector.instructions import get_instructions
 from tik.connector.missing import list_missing
 from tik.connector.oauth import Caller
 from tik.connector.permissions import OF_ROLE, Permission
 from tik.connector.prepared import list_prepared
 from tik.connector.questions import list_open_questions
+from tik.connector.returns import get_returns
+from tik.connector.summary import get_summary
+from tik.connector.transactions import list_transactions
 from tik.db.enums import ErrorKind
 from tik.errorlog import record_error
 
@@ -84,6 +90,50 @@ TOOLS: list[ConnectorTool] = [
         "waiting for the person, saved, declined or ended.",
         Permission.READ,
         list_prepared,
+    ),
+    ConnectorTool(
+        "get_summary",
+        "Show value and holdings",
+        "The value, cash and gain this year of each account, of each portfolio group and in total, "
+        f"and every holding, on a day. {HOW_TO_ALLOW}",
+        Permission.DETAILS,
+        get_summary,
+    ),
+    ConnectorTool(
+        "get_returns",
+        "Show returns",
+        "Returns in percent, of the total and each account by calendar year, or of each security; "
+        "and what was gained in money from 1 January of the last day's year to that day. For what "
+        "was gained in an earlier year, give its 31 December as `end`. "
+        f"{HOW_TO_ALLOW}",
+        Permission.DETAILS,
+        get_returns,
+    ),
+    ConnectorTool(
+        "get_costs",
+        "Show costs",
+        "What the investments cost, by year and by account: commissions and fees paid, a "
+        "property's running costs, a mortgage's interest, and an estimate of the fees inside the "
+        f"funds' prices. {HOW_TO_ALLOW}",
+        Permission.DETAILS,
+        get_costs,
+    ),
+    ConnectorTool(
+        "get_allocation",
+        "Show the allocation",
+        "What the value is made of on a day: by class, currency, region, style, manager, account "
+        "and the portfolio's own tags, and what it leans on most. get_summary lists the holdings. "
+        f"{HOW_TO_ALLOW}",
+        Permission.DETAILS,
+        get_allocation,
+    ),
+    ConnectorTool(
+        "list_transactions",
+        "List transactions",
+        "Transactions by account, security, type, days or words, 50 a page, with how many match "
+        f"and the totals of all of them. {HOW_TO_ALLOW}",
+        Permission.DETAILS,
+        list_transactions,
     ),
 ]
 
