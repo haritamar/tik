@@ -35,10 +35,11 @@ from tik.ingest.staging import (
 )
 from tik.reconcile.health import account_health
 from tik.reconcile.track_estimate import DERIVED_PARSERS
+from tik.reconcile.unreported import UNREPORTED_RETURN
 
 from .synthetic import make_synthetic as ms
 from .test_manual import correction, manual, official_otsar
-from .test_unreported import CLOSING_2023, yearly
+from .test_unreported import CLOSING_2023, balance_rows, estimated, raised, yearly
 from .test_unreported import correction as pension_correction
 
 T = TransactionType
@@ -351,6 +352,55 @@ def test_a_pensions_rows_by_day(svc: ImportService, session: Session, settings: 
     before = stored(session)
     rebuilt(session, settings)  # its day is inside a report by now: not asked again
     assert stored(session) == before
+
+
+@pytest.mark.parametrize(
+    "order", [("batch", 2021, 2025), ("batch", 2025, 2021), (2025, "batch", 2021)]
+)
+def test_a_batch_in_a_pensions_gaps_is_the_owners_deposits(
+    svc: ImportService, session: Session, settings: Settings, order: tuple[str | int, ...]
+) -> None:
+    """One batch, a row before the 2023 report (history) and one after it (a correction): once the
+    reports of 2021 and 2025 are there, the typed rows are their gaps' only deposits, and the
+    return is the rest of each jump."""
+    opening_2023 = raised(D(20000))  # 2021 closes as CLOSING_2023, and 2023 opens 20,000 above
+    closing_2023 = ms.clal_yearly_closing(year=2023, opening=opening_2023)
+    opening_2025 = (closing_2023[0] + D(40000), closing_2023[1], closing_2023[2])
+    first = svc.stage(yearly(2023, opening_2023))
+    account = svc.create_account(first.id, ms.CLAL_FUND)
+    svc.commit(first.id)
+    # 2022 is covered first: a batch with a row outside its own `covers` is refused.
+    early = deposit("2022-02-15", "700")
+    add(svc, batch(account.id, early, institution="clal", covers=["2022-01-01", "2022-12-31"]))
+    reports = {2021: yearly(2021), 2025: yearly(2025, opening_2025)}
+    for name in order:
+        if isinstance(name, int):
+            later = svc.stage(reports[name])
+            svc.update(later.id, account_id=account.id)
+            svc.commit(later.id)
+        else:
+            rows = deposit("2022-03-15", "300"), deposit("2024-03-15", "5000")
+            add(svc, batch(account.id, *rows, institution="clal"))
+
+    def check() -> None:
+        # Nothing else is in the gaps: no estimated deposits beside the typed ones.
+        assert [r for r in balance_rows(session) if r[0].year in (2022, 2024)] == [
+            (date(2022, 2, 15), "manual: deposit", D(700)),
+            (date(2022, 3, 15), "manual: deposit", D(300)),
+            (date(2022, 12, 31), UNREPORTED_RETURN, D(19000)),
+            (date(2024, 3, 15), "correction: deposit", D(5000)),
+            (date(2024, 12, 31), UNREPORTED_RETURN, D(35000)),
+        ]
+        assert len(estimated(session)) == 2
+        for year, opening in ((2023, opening_2023), (2025, opening_2025)):
+            before = [a for day, _, a in balance_rows(session) if day < date(year, 1, 1)]
+            assert sum(before, D(0)) == sum(opening, D(0))
+        health = account_health(session, account)
+        assert [m.code for m in health.messages] == ["unreported_period_gain_estimated"] * 2
+
+    check()
+    rebuilt(session, settings)
+    check()
 
 
 def test_a_conversion_keeps_both_its_rows(svc: ImportService) -> None:
