@@ -210,6 +210,9 @@ REPLACING_NOTES = FOR_ALL_NOTES | {
     "next_restated",
     "next_restatement_goes",
 }
+# Warnings that only tell of another file, and change nothing this one does: one that came after the
+# preview was seen is no reason to ask again.
+ONLY_TOLD = {"mortgage_notice_added"}
 
 
 @dataclass(frozen=True)
@@ -302,11 +305,12 @@ class Preview:
 
     def still_as_seen(self, token: str) -> bool:
         """Whether the file does what the preview with this token said: the same rows to the same
-        place, with no warning that wasn't shown. One that is gone, or rows another file has
-        added meanwhile, don't matter."""
+        place, with no warning that wasn't shown (but for ONLY_TOLD). One that is gone, or rows
+        another file has added meanwhile, don't matter."""
         seen_content, *seen = token.split(".")
-        content, *warnings = self.token.split(".")
-        return content == seen_content and set(warnings) <= set(seen)
+        content = self.token.split(".")[0]
+        warnings = {_digest([w.code, w]) for w in self.warnings if w.code not in ONLY_TOLD}
+        return content == seen_content and warnings <= set(seen)
 
 
 def _digest(value: object) -> str:
@@ -2635,19 +2639,21 @@ class ImportService(Matching):
 
     def _waiting_mortgage_files(self) -> Sequence[Import]:
         return self.session.scalars(
-            select(Import).where(
+            select(Import)
+            .where(
                 Import.portfolio_id == self.portfolio_id,
                 Import.account_id.is_not(None),
                 Import.parser_version.startswith(MORTGAGE_PREFIX),
                 Import.status == ImportStatus.STAGED,
             )
+            .order_by(Import.id)
         ).all()
 
     def _other_notices(self, account: Account, notice: NoticeRead) -> list[Decimal]:
         """The interest on the same month's notices of the property's other bank accounts, saved
-        or waiting. Said the same for both, so saving one doesn't change the other's preview."""
+        or waiting. One for each account: a waiting notice replaces the saved one."""
         found = {
-            (old.bank_account, old.interest)
+            old.bank_account: old.interest
             for old in self.session.scalars(
                 select(LoanNotice).where(
                     LoanNotice.account_id == account.id, LoanNotice.month == notice.month
@@ -2657,8 +2663,8 @@ class ImportService(Matching):
         for other in self._waiting_mortgage_files():
             said = (other.summary_json or {}).get(MORTGAGE_NOTICE)
             if said and other.account_id == account.id and said["month"] == str(notice.month):
-                found.add((said["bank_account"], Decimal(said["interest"])))
-        return [amount for bank, amount in sorted(found) if bank != notice.bank_account]
+                found[said["bank_account"]] = Decimal(said["interest"])
+        return [amount for bank, amount in sorted(found.items()) if bank != notice.bank_account]
 
     def _loans_elsewhere(self, account: Account, result: ParseResult) -> list[Note]:
         """The statement's loans that another property's files have too, saved or waiting: both

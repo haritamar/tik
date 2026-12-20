@@ -450,6 +450,39 @@ def test_two_accounts_waiting_notices_are_approved_at_once(client: TestClient) -
     assert (run["saved"], run["not_saved"]) == (3, [])
 
 
+def stop_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """From here on only `work` runs one, so that something can happen before it does."""
+    for name in ("kick", "kick_if_work"):
+        monkeypatch.setattr(f"tik.api.routes.imports.{name}", lambda *_args: None)
+
+
+def test_a_notice_that_arrives_meanwhile_does_not_stop_an_approved_one(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    imps = staged_all(client, {
+        "a.pdf": notice(1), "b.pdf": notice(1, interest="300", account="777777")})  # fmt: skip
+    approved = assign(client, imps["a.pdf"], home)
+    stop_worker(monkeypatch)
+    assert client.post("/api/imports/approve", json=body(approved)).status_code == 201
+    assign(client, imps["b.pdf"], home)
+    work(client)
+    run = pending(client)["run"]
+    assert (run["saved"], run["not_saved"]) == (1, [])
+
+
+def test_a_waiting_correction_is_said_instead_of_the_saved_notice(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    imported(client, home, a=notice(1))
+    staged(upload(client, **{"fixed.pdf": notice(1, interest="510")})["fixed.pdf"])
+    other = staged(upload(client, **{"b.pdf": notice(1, account="777777")})["b.pdf"])
+    assign(client, other, home)
+    work(client)
+    warnings = client.get(f"/api/imports/{other['id']}").json()["preview"]["warnings"]
+    amounts = [D(w["params"]["amount"]) for w in warnings if w["code"] == "mortgage_notice_added"]
+    assert amounts == [510]
+
+
 def test_a_discarded_notice_is_no_longer_said_to_wait(client: TestClient) -> None:
     home = add(client, first_value=BOUGHT)["account_id"]
     imps = staged_all(client, {
@@ -507,6 +540,14 @@ def test_a_loan_of_two_properties_is_warned_about(client: TestClient, saved: boo
     assert found["loan"] == "12-3456789-01" and found["property_name"] == home_name(client, first)
     if not saved:
         assert said(client, a)["mortgage_loan_elsewhere"]["property_name"] == "Other"
+        # Seen on both, they can be approved together: saving one changes nothing the other says.
+        with database(client).sessions() as session:
+            session.get_one(Import, a["id"]).commit_run_id = None
+            session.commit()
+        files = [client.get(f"/api/imports/{i['id']}").json() for i in (a, b)]
+        assert client.post("/api/imports/approve", json=body(*files)).status_code == 201
+        work(client)
+        assert pending(client)["run"]["not_saved"] == []
         return
 
     # It says the property's name as it is now, and nothing once that one is deleted.
