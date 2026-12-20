@@ -151,7 +151,7 @@ An account left out of the valuation (it never had a value; `AllocationOut.left_
 - **Never guessed.** Under 24 months there are no figures (`risk_too_short`). A month without a rate removes the Sharpe ratio alone (`risk_no_rate`), and a period the price index doesn't cover the real figures alone. A value that moves as steadily as the rate itself has no ratio (`risk_steady`). A month end that can't be valued gives the returns' own reason.
 - **Accounts left out, named with the reason** (`left_out`): the figures of a wider scope are the other accounts', and such an account alone says why it has none.
   - A property (`risk_property`): its value is an estimate that follows an index.
-  - An account whose reports book a whole period's gain on its last day (`risk_gain_in_one_sum`: a `FUND_RETURN` in the period that isn't a linked track's monthly estimate; pension funds and managers' policies). Its months would be flat with one jump: ups and downs that never happened, and no fall where there was one.
+  - An account whose reports book a whole period's gain on its last day (`risk_gain_in_one_sum`: a `FUND_RETURN` in the period that isn't a linked track's monthly estimate; pension funds and managers' policies). Its months would be flat with one jump: ups and downs that never happened, and no fall where there was one. Decided with the maintainer on 20/12/2026 (#335), over counting them with a warning: a made-up figure is worse than none.
 - `tik report` prints the same figures after the returns.
 
 **A property's mortgage (`loans.py`, #30).** What is owed lowers the property's value to the owner's part of it, its equity, in every figure, like a margin loan. Allocation's exposure counts the property in full, and the loan is a holding of its own, below zero.
