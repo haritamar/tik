@@ -10,6 +10,7 @@ from functools import cache
 from tik.db.seed import SEED_MAPPINGS
 from tik.diagnostics import vocabulary
 from tik.importers import (
+    added,
     clal,
     clal_policy,
     excellence,
@@ -26,6 +27,7 @@ from tik.importers import (
 from tik.marketdata import catalog, fund_catalog, maya, pension_tracks
 
 PARSER_VOCABULARIES: dict[str, frozenset[str]] = {
+    "added": added.VOCABULARY,
     "clal": clal.VOCABULARY,
     "clal_policy": clal_policy.VOCABULARY,
     "excellence": excellence.VOCABULARY,

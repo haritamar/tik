@@ -222,6 +222,37 @@ class ParsedLoan:
 
 
 @dataclass(frozen=True)
+class StatedTotal:
+    """A total that the document of a batch states: of an action, or one of `added.TOTALS`."""
+
+    what: str
+    currency: str
+    amount: Decimal
+
+
+@dataclass(frozen=True)
+class UnclearRow:
+    """A row of a batch that the assistant couldn't read with confidence: shown, never saved."""
+
+    file_row_index: int
+    cells: dict[str, str]
+    fields: tuple[str, ...]  # the unclear ones
+    source_text: str | None = None
+
+
+@dataclass
+class AddedBatch:
+    """What a batch prepared by an assistant says beside its rows (importers/added.py)."""
+
+    account_id: int
+    source: str
+    period: tuple[date, date] | None = None  # what the statement is about
+    rows_seen: int | None = None
+    totals: list[StatedTotal] = field(default_factory=list)
+    unclear: list[UnclearRow] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class PdfPiece:
     """A piece of a PDF page's text and where it begins, in points from the bottom left."""
 
@@ -274,6 +305,7 @@ class ParseResult:
     # A pension yearly report's investment track, as the report words it (None when not found):
     # the link to the regulator's tracks is made from it (reconcile/track_link.py).
     track_name: str | None = None
+    added: AddedBatch | None = None  # a batch prepared by an assistant (importers/added.py)
 
 
 ROW_HEIGHT = 2.0  # points between the heights of one row's pieces
