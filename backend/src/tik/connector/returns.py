@@ -123,7 +123,8 @@ class Period(BaseModel):
     inflation: float | None = Field(description="over the same days, as a fraction")
     risk: Risk | None = Field(
         description="volatility, the worst fall and the Sharpe ratio of a whole period. null for "
-        "a calendar year, and by security when `yearly` is asked for"
+        "a calendar year, by security when `yearly` is asked for, and when nothing they can "
+        "count was held in the period"
     )
 
 

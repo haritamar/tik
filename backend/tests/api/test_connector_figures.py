@@ -447,6 +447,16 @@ def test_the_words_of_risk_figures_that_are_missing() -> None:
         "risk, from 24 whole months since 01/01/2024: nominal volatility 10.00% a year, worst "
         "fall 0.00%; real not available (one); Sharpe ratio 0.00"
     )
+    real = MovesOut(volatility=0.2, fall=-0.3, peak=date(2024, 2, 29), trough=date(2024, 5, 31))
+    moved = moves.model_copy(update={"fall": -0.25, "peak": date(2024, 3, 31),
+                                     "trough": date(2024, 4, 30)})  # fmt: skip
+    both = found.model_copy(update={"nominal": moved, "real": real, "no_real": None,
+                                    "sharpe": 1.5})  # fmt: skip
+    assert returns._risk_text(both, None) == (
+        "risk, from 24 whole months since 01/01/2024: nominal volatility 10.00% a year, worst "
+        "fall -25.00% from 31/03/2024 to 30/04/2024; real volatility 20.00% a year, worst fall "
+        "-30.00% from 29/02/2024 to 31/05/2024; Sharpe ratio 1.50"
+    )
 
 
 def test_the_costs_are_the_costs_pages(
