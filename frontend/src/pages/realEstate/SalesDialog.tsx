@@ -1,5 +1,5 @@
 import { Anchor, Box, Checkbox, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { todayIso } from "../../analytics/dates";
@@ -19,6 +19,7 @@ import {
   type SalesFile,
   type SalesIn,
   usePreviewSales,
+  useReadSalesFile,
   useSaveSales,
 } from "./realEstateApi";
 import { type FileQuestion, questionsOf, SalesFileButton, SalesFileNotes } from "./SalesFileNotes";
@@ -211,8 +212,7 @@ export function SalesDialog({
   const { t } = useTranslation();
   const preview = usePreviewSales(property.account_id);
   const save = useSaveSales(property.account_id);
-  // One state, so that a file that arrives is added to the form as it is then, not as it was when
-  // the file was chosen.
+  const read = useReadSalesFile(property.account_id);
   const [form, setForm] = useState<Form>(() => {
     const sales = value?.sales ?? file?.sales ?? [undefined, undefined, undefined];
     return {
@@ -222,6 +222,11 @@ export function SalesDialog({
       tooMany: false,
     };
   });
+  // A file that arrives is added to the form as it is then, not as it was when the file was chosen.
+  const latest = useRef(form);
+  useLayoutEffect(() => {
+    latest.current = form;
+  }, [form]);
   const { rows, nextKey, tooMany } = form;
   // A file with none of its sales left has nothing more to say or to ask.
   const files = form.files.filter((f) => rows.some((r) => r.from === f.id));
@@ -249,20 +254,23 @@ export function SalesDialog({
     forget();
   }
 
-  /** A file's sales, after those already entered. */
-  function add(read: SalesFile) {
-    forget();
-    setForm((now) => {
-      const entered = now.rows.filter((r) => !isBlank(r));
-      if (entered.length + read.sales.length > MOST_SALES) return { ...now, tooMany: true };
-      const id = now.nextKey;
-      return {
-        rows: [...entered, ...read.sales.map((s, i) => rowOf(id + i, s, id))],
-        files: [...now.files, { id, file: read, agreed: new Set() }],
-        nextKey: id + read.sales.length,
-        tooMany: false,
-      };
+  /** A file's sales, after those already entered. One with too many changes nothing, so the
+   * estimate and its answers stay. */
+  function add(added: SalesFile) {
+    const now = latest.current;
+    const entered = now.rows.filter((r) => !isBlank(r));
+    if (entered.length + added.sales.length > MOST_SALES) {
+      setForm({ ...now, tooMany: true });
+      return;
+    }
+    const id = now.nextKey;
+    setForm({
+      rows: [...entered, ...added.sales.map((s, i) => rowOf(id + i, s, id))],
+      files: [...now.files, { id, file: added, agreed: new Set() }],
+      nextKey: id + added.sales.length,
+      tooMany: false,
     });
+    forget();
   }
 
   function check() {
@@ -303,7 +311,14 @@ export function SalesDialog({
           )
         )}
         {property.country === "IL" && property.area_sqm !== null && (
-          <SalesFileButton propertyId={property.account_id} onRead={add} />
+          <SalesFileButton
+            reading={read.isPending}
+            error={read.error}
+            disabled={save.isPending}
+            onChoose={(chosen) => {
+              read.mutate(chosen, { onSuccess: add });
+            }}
+          />
         )}
         {tooMany && (
           <Note tone="loss" role="alert">
@@ -453,7 +468,8 @@ export function SalesDialog({
           <Group gap={8}>
             <ActionButton
               primary
-              disabled={unanswered}
+              // A file that arrives starts the estimate over, so not while one is being read.
+              disabled={unanswered || read.isPending}
               loading={save.isPending}
               onClick={() => {
                 save.mutate(
