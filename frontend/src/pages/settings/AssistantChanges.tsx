@@ -21,7 +21,7 @@ function ChangeRow({ change, canManage }: { change: AssistantChange; canManage: 
   const { setting } = change;
   const said = (value: string | null): string => {
     if (setting === "name") return isolate(value ?? "");
-    return value === null ? t("settings.cadenceDetected") : t(`data.cadence.${value}`);
+    return value === null ? t("settings.assistants.changes.detected") : t(`data.cadence.${value}`);
   };
   const what = t(`settings.assistants.changes.${setting}`, {
     account: isolate(change.account_name),

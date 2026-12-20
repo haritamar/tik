@@ -1161,7 +1161,7 @@
           "portfolios"
         ],
         "summary": "List Assistant Changes",
-        "description": "What members' assistants changed at once in the portfolio's accounts, the newest first (the\nlast 100). Which assistant it was is said only to the person who connected it.",
+        "description": "What members' assistants changed at once in the portfolio's accounts, the newest first (the\nlast 100). Which assistant it was is said only to the person who connected it, and whose, while\nthey are a member.",
         "operationId": "listAssistantChanges",
         "parameters": [
           {
@@ -10138,7 +10138,7 @@
           "can_undo": {
             "type": "boolean",
             "title": "Can Undo",
-            "description": "false once undone, or when the account has another value"
+            "description": "false once undone, or when the setting changed since"
           },
           "mine": {
             "type": "boolean",
@@ -10155,7 +10155,7 @@
               }
             ],
             "title": "Sender",
-            "description": "whose assistant made it, where that is known"
+            "description": "whose assistant made it, while they are a member"
           },
           "assistant": {
             "anyOf": [

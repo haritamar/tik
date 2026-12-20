@@ -392,9 +392,9 @@ class AssistantChangeOut(Out):
     new_value: str | None
     changed_at: datetime
     undone_at: datetime | None
-    can_undo: bool = Field(description="false once undone, or when the account has another value")
+    can_undo: bool = Field(description="false once undone, or when the setting changed since")
     mine: bool = Field(description="the signed-in person's own assistant made it")
-    sender: str | None = Field(description="whose assistant made it, where that is known")
+    sender: str | None = Field(description="whose assistant made it, while they are a member")
     assistant: str | None = Field(description="its name, for the person who connected it only")
 
 

@@ -96,14 +96,27 @@ def last_of(session: Session, account_id: int, user_id: int) -> list[ConnectorCh
     return list(session.scalars(standing.where(ConnectorChange.created_at == last.created_at)))
 
 
-def stands(change: ConnectorChange, account: Account) -> bool:
-    """Whether it can be undone."""
-    return change.undone_at is None and value_of(account, change.setting) == change.new_value
+def standing(session: Session, changes: list[ConnectorChange]) -> set[int]:
+    """The ids of those that can be undone: the account has what the change set, and no later one
+    of the same setting stands (the same value may have been set again after another)."""
+    found = set()
+    for change in changes:
+        account = session.get_one(Account, change.account_id)
+        if change.undone_at is None and value_of(account, change.setting) == change.new_value:
+            later = select(ConnectorChange.id).where(
+                ConnectorChange.account_id == change.account_id,
+                ConnectorChange.setting == change.setting,
+                ConnectorChange.undone_at.is_(None),
+                ConnectorChange.id > change.id,
+            )
+            if session.scalar(later.limit(1)) is None:
+                found.add(change.id)
+    return found
 
 
 def undo(session: Session, change: ConnectorChange, account: Account, now: datetime) -> None:
     """Put back what was there. `account` is held (`held`), and the portfolio locked."""
-    if not stands(change, account):
+    if change.id not in standing(session, [change]):
         raise ChangedSinceError
     put(session, account, change.setting, change.old_value)
     change.undone_at = now

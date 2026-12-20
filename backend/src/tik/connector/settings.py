@@ -18,7 +18,7 @@ from tik.account_changes import ChangedSinceError, value_of
 from tik.connections import lock_user
 from tik.connector import calling
 from tik.connector.calling import answer, caller, sessions, settings_page
-from tik.connector.names import DATA_NOT_INSTRUCTIONS, HIDDEN, Names, listed, new_numbers
+from tik.connector.names import DATA_NOT_INSTRUCTIONS, HIDDEN, Names, listed
 from tik.connector.oauth import Caller
 from tik.connector.permissions import Permission
 from tik.connector.proposing import still_allowed
@@ -71,12 +71,10 @@ def _why_not(
                 f"{HIDDEN} stands for a number that the person didn't let you see, so it can't be "
                 "in a name. Ask them for the whole name."
             )
-        # list_accounts hides what is a part of an account's number, so a guess put in a name
-        # would be told apart from what isn't one.
-        if new_numbers(value, names.account(account.id).name):
+        if not names.may_type(value, names.account(account.id).name):
             return (
-                "The person didn't let you see account numbers, so you can't put a number of four "
-                "digits or more in a name. They can, in Settings in tik."
+                "The person didn't let you see account numbers, so this name can't come from you: "
+                "it has digits, or a word, that could be one. They can give it, in Settings in tik."
             )
         return None
     if account.account_kind is AccountKind.PROPERTY:

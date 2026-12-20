@@ -298,7 +298,7 @@ describe("what assistants changed", () => {
     const third = row(2);
     expect(plain(first)).toContain("Renamed “Broker” to “Main”Helper · 05/12/2026");
     expect(plain(second)).toContain(
-      "Expected report of “Main”: from detected from the source to YearlyDan's assistant",
+      "Expected report of “Main”: was detected from the source, now YearlyDan's assistant",
     );
     expect(plain(third)).toContain(c.anyone);
     expect(plain(third)).toContain(c.since);

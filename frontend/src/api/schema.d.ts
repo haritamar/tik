@@ -456,7 +456,8 @@ export interface paths {
     /**
      * List Assistant Changes
      * @description What members' assistants changed at once in the portfolio's accounts, the newest first (the
-     *     last 100). Which assistant it was is said only to the person who connected it.
+     *     last 100). Which assistant it was is said only to the person who connected it, and whose, while
+     *     they are a member.
      */
     get: operations["listAssistantChanges"];
     put?: never;
@@ -3263,7 +3264,7 @@ export interface components {
       undone_at: string | null;
       /**
        * Can Undo
-       * @description false once undone, or when the account has another value
+       * @description false once undone, or when the setting changed since
        */
       can_undo: boolean;
       /**
@@ -3273,7 +3274,7 @@ export interface components {
       mine: boolean;
       /**
        * Sender
-       * @description whose assistant made it, where that is known
+       * @description whose assistant made it, while they are a member
        */
       sender: string | null;
       /**

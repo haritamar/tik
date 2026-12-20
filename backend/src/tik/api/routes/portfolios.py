@@ -252,16 +252,20 @@ def list_assistant_changes(
     session: SessionDep, portfolio: PortfolioDep, user: UserDep
 ) -> list[AssistantChangeOut]:
     """What members' assistants changed at once in the portfolio's accounts, the newest first (the
-    last 100). Which assistant it was is said only to the person who connected it."""
+    last 100). Which assistant it was is said only to the person who connected it, and whose, while
+    they are a member."""
     out = []
-    for c in account_changes.newest(session, portfolio.id):
+    changes = account_changes.newest(session, portfolio.id)
+    standing = account_changes.standing(session, changes)
+    people = {u.id: u for u, _ in access.members(session, portfolio)}
+    for c in changes:
         account = session.get_one(Account, c.account_id)
-        sender = session.get(User, c.user_id) if c.user_id is not None else None
+        sender = people.get(c.user_id or 0)
         mine = sender is not None and sender.id == user.id
         out.append(AssistantChangeOut(
             id=c.id, account_id=account.id, account_name=account.display_name, setting=c.setting,
             old_value=c.old_value, new_value=c.new_value, changed_at=c.created_at,
-            undone_at=c.undone_at, can_undo=account_changes.stands(c, account), mine=mine,
+            undone_at=c.undone_at, can_undo=c.id in standing, mine=mine,
             sender=None if sender is None else sender.name or sender.email,
             assistant=c.assistant if mine else None,
         ))  # fmt: skip

@@ -1767,13 +1767,14 @@
       "changes": {
         "title": "מה עוזרים שינו בתיק {{name}}",
         "name": "השם ״{{from}}״ שונה ל־״{{to}}״",
-        "expected_report": "הדוח הצפוי של ״{{account}}״: היה {{from}}, ועכשיו {{to}}",
+        "expected_report": "הדוח הצפוי של ״{{account}}״: קודם {{from}}, עכשיו {{to}}",
         "anyone": "עוזר",
         "theirs": "העוזר של {{name}}",
         "undo": "ביטול השינוי",
         "undoLabel": "ביטול השינוי: {{what}}",
         "undone": "בוטל",
-        "since": "השתנה שוב מאז"
+        "since": "השתנה שוב מאז",
+        "detected": "לפי המקור"
       }
     }
   },

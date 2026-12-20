@@ -1691,13 +1691,14 @@
       "changes": {
         "title": "What assistants changed in {{name}}",
         "name": "Renamed “{{from}}” to “{{to}}”",
-        "expected_report": "Expected report of “{{account}}”: from {{from}} to {{to}}",
+        "expected_report": "Expected report of “{{account}}”: was {{from}}, now {{to}}",
         "anyone": "An assistant",
         "theirs": "{{name}}'s assistant",
         "undo": "Undo",
         "undoLabel": "Undo: {{what}}",
         "undone": "Undone",
-        "since": "Changed again since"
+        "since": "Changed again since",
+        "detected": "detected from the source"
       }
     }
   },

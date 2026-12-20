@@ -68,15 +68,6 @@ def hide_long_numbers(text: str) -> str:
     return _DIGITS.sub(lambda m: HIDDEN if len(_digits(m[0])) >= PART else m[0], text)
 
 
-def new_numbers(text: str, shown: str) -> bool:
-    """Whether `text` has `PART` digits or more in a row that `shown` doesn't have."""
-
-    def long(value: str) -> set[str]:
-        return {d for d in map(_digits, _DIGITS.findall(value)) if len(d) >= PART}
-
-    return bool(long(text) - long(shown))
-
-
 class Names:
     """The portfolio's accounts, as the caller may read their names."""
 
@@ -99,6 +90,26 @@ class Names:
     def said(self, text: str, account_id: int) -> str:
         """A note about the account, with its name as shown."""
         return text.replace(self._stored[account_id], self._shown[account_id])
+
+    def may_type(self, name: str, shown: str) -> bool:
+        """Whether an assistant without full details may put `name` where it reads `shown`. A name
+        is read back with the account numbers in it hidden, so a guess would be told apart from what
+        isn't a number. So a name may have fewer digits than the shortest number has (and fewer than
+        `PART`), or only what stands in `shown`, where nothing of a number does. The answer goes by
+        the numbers' lengths, never by whether the guess is right."""
+        least = min([PART, *(len(_digits(n)) for n in self._numbers)])
+        if least == 0:  # a number of letters only: any word may be it
+            return False
+        if len(_digits(name)) < least:
+            return True
+
+        def runs(text: str) -> set[str]:
+            return {_digits(run) for run in _DIGITS.findall(text)}
+
+        def words(text: str) -> set[str]:
+            return {re.sub(r"^\W+|\W+$", "", w) for w in text.split() if _digits(w)}
+
+        return runs(name) <= runs(shown) and words(name) <= words(shown)
 
     def typed(self, name: str) -> str:
         """A name an account has, had or may get."""

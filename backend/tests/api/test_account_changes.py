@@ -9,13 +9,13 @@ from threading import Thread
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from tik import account_changes
 from tik.api.routes import portfolios
 from tik.connector import settings as tool
-from tik.connector.names import HIDDEN, new_numbers
+from tik.connector.names import HIDDEN
 from tik.db.base import Base
 from tik.db.enums import (
     AccountKind,
@@ -26,7 +26,7 @@ from tik.db.enums import (
     ReportCadence,
     Role,
 )
-from tik.db.models import Account, Connection, ConnectorChange, Import, Portfolio, User
+from tik.db.models import Account, Connection, ConnectorChange, Import, Membership, Portfolio, User
 from tik.ingest.fetch import has_api
 
 from .connector import Assistant
@@ -252,9 +252,35 @@ def test_with_full_details_any_name(a: Assistant, account: int) -> None:
     assert change["status"] == "changed" and change["now"] == f"Broker {NUMBER}"
 
 
-def test_numbers_new_to_a_name() -> None:
-    assert new_numbers("a 12-34", "a 123") and not new_numbers("b 12-34", "a 1234")
-    assert not new_numbers("a 123 b 456", "")
+@pytest.mark.parametrize(
+    ("number", "guesses", "free"),
+    [
+        ("385", ["350a351a385", "385", "999"], "Savings 2"),  # its parts are hidden too
+        ("AB-12", ["x AB-11 y AB-12", "ab-12", "12"], "Savings 2"),
+        ("A1B2", ["A1B2", "a1 b3"], "Savings 2"),
+        ("7x", ["7x", "8x"], "Savings"),
+        ("MAIN", ["main", "Savings"], None),  # any word may be it
+        (NUMBER, ["1234", "1 x 2 y 3 z 4"], "Savings 200"),
+    ],
+)
+def test_a_guess_of_any_number_is_refused_right_or_wrong(
+    a: Assistant, number: str, guesses: list[str], free: str | None
+) -> None:
+    account = new_account(a, external_account_no=number)
+    a.connect(pid(a.browser), "settings")
+    said = [update_it(a, account, name=g)[0] for g in guesses]
+    assert {c["status"] for c in said} == {"refused"} and len({c["says"] for c in said}) == 1
+    if free is not None:
+        [change] = update_it(a, account, name=free)
+        assert (change["status"], change["now"]) == ("changed", free)
+
+
+def test_digits_it_sees_cant_be_put_together(a: Assistant) -> None:
+    account = new_account(a, external_account_no="A12B34", display_name="12 of 34, 2019")
+    a.connect(pid(a.browser), "settings")
+    for guess in ("12 34", "A12B34", "2019 5", "12b of 34"):
+        assert update_it(a, account, name=guess)[0]["status"] == "refused", guess
+    assert update_it(a, account, name="34, 2019 and 12")[0]["status"] == "changed"
 
 
 # --- undoing -----------------------------------------------------------------------------------
@@ -305,6 +331,20 @@ def test_an_older_change_is_undone_after_the_newer_one(a: Assistant, account: in
     assert now(a, account)[0] == "Broker"
 
 
+def test_a_value_set_again_is_undone_by_its_last_change(a: Assistant, account: int) -> None:
+    """What the person set in between comes back, not what was there before the first change."""
+    update_it(a, account, name="Main")
+    path = f"/api/accounts/{account}"
+    assert a.browser.client.patch(path, json={"display_name": "Mine"}).status_code == 200
+    update_it(a, account, name="Main")
+    last, first = listed(a)
+    assert (last["can_undo"], first["can_undo"]) == (True, False)
+    error(undo(a, first), 409, "changed_since")
+    assert undo(a, last).status_code == 204
+    assert now(a, account)[0] == "Mine"
+    assert not any(c["can_undo"] for c in listed(a))
+
+
 # --- who may -----------------------------------------------------------------------------------
 
 
@@ -313,8 +353,6 @@ def test_it_needs_the_permission_and_a_manager(a: Assistant) -> None:
     a.connect(pid(b), "details", "prepare")
     assert a.call("update_account", account_id=account, name="X").status_code == 403
     a.connect(pid(b), "settings")
-    from tik.db.models import Membership
-
     with db(b.client).sessions.begin() as s:
         me = s.execute(select(User.id).where(User.email == MANAGER)).scalar_one()
         s.execute(update(Membership).where(Membership.user_id == me).values(role=Role.VIEW))
@@ -369,6 +407,17 @@ def test_a_viewer_sees_whose_but_not_which_and_undoes_nothing(a: Assistant, acco
     [change] = listed(a)
     assert change["mine"] is False and change["sender"] and change["assistant"] is None
     error(undo(a, change), 403, "forbidden")
+
+
+def test_someone_who_left_isnt_named(a: Assistant, account: int) -> None:
+    update_it(a, account, name="Main")
+    share(a.browser, OTHER, Role.MANAGE)
+    a.browser.enter(OTHER)
+    assert listed(a)[0]["sender"]
+    with db(a.browser.client).sessions.begin() as s:
+        me = s.execute(select(User.id).where(User.email == MANAGER)).scalar_one()
+        s.execute(delete(Membership).where(Membership.user_id == me))
+    assert listed(a)[0]["sender"] is None
 
 
 def test_another_manager_undoes_it_and_their_assistant_doesnt(a: Assistant, account: int) -> None:
