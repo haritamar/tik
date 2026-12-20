@@ -612,6 +612,13 @@ def risk_text(risk: Risk) -> str:
     return f"{out} (over {risk.months} whole months)"
 
 
+def _behind_lines(risk: Risk, behind: set[ApproximateKey]) -> list[str]:
+    """The line that follows risk figures resting on approximate values; none without figures."""
+    if risk.nominal is None or not behind:
+        return []
+    return [f"  note: kinds of approximate values behind it: {len(behind)}"]
+
+
 def risk_lines(report: PortfolioReport, loaded: list[AccountData], market: Market) -> list[str]:
     """The risk figures of each account, of each group where the report has group totals, and of
     the total: the same as the Returns page's. `loaded`: the accounts from `settled_daily`.
@@ -631,8 +638,7 @@ def risk_lines(report: PortfolioReport, loaded: list[AccountData], market: Marke
         if risk is None:
             continue
         out.append(f"{name}: {risk_text(risk)}")
-        if behind:
-            out.append(f"  note: kinds of approximate values behind it: {len(behind)}")
+        out += _behind_lines(risk, behind)
         if risk.left_out and risk.nominal is not None:
             names = {d.account.id: d.account.display_name for d in scope}
             out += [f"  note: without {names[i]}: {why}" for i, why in risk.left_out]
@@ -662,10 +668,11 @@ def returns_by_security(
             continue
         if found is not None:
             out.append(_period(name, found, currency == "ILS"))
-            with market.recorded_apart():  # the account's lines count them (`risk_lines`)
+            with market.recorded_apart() as behind:  # counted apart, as in `risk_lines`
                 risk = period_risk(loaded, market, date.min, end, currency, view, security_id)
             if risk is not None:
                 out.append(f"  risk: {risk_text(risk)}")
+                out += _behind_lines(risk, behind)
     return out
 
 

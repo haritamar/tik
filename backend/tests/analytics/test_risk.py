@@ -291,8 +291,47 @@ def test_the_report_counts_apart_what_the_risk_figures_rest_on(session: Session)
     lines = risk_lines(PortfolioReport(END, "ILS", View.NET), b.loaded(), market)
     assert lines[-1] == "  note: kinds of approximate values behind it: 1"
     assert market.approximate == set()
-    returns_by_security(session, b.loaded(), market, END, "ILS", View.NET)
+    lines = returns_by_security(session, b.loaded(), market, END, "ILS", View.NET)
+    assert lines[-2].startswith("  risk: volatility")
+    assert lines[-1] == "  note: kinds of approximate values behind it: 1"
     assert market.approximate == set()
+
+
+def test_a_security_says_what_its_figures_rest_on_when_its_account_has_none(
+    session: Session,
+) -> None:
+    b = Book(session)
+    found = prices(EVEN)
+    found[date(2024, 6, 10)] = found.pop(ENDS[5])
+    a = b.security("1100001", found)
+    other = b.security("1100002", prices(EVEN))
+    other.currency = "EUR"  # no euro rate is stored: its month ends can't be valued
+    for row in session.query(Price).filter_by(security_id=other.id):
+        row.currency = "EUR"
+    session.flush()
+    b.add(b.account, a, BEGIN, BUY, "10", "-1000")
+    b.add(b.account, other, BEGIN, BUY, "10", "-1000")
+    market = Market(session, b.portfolio.id)
+    account = risk_lines(PortfolioReport(END, "ILS", View.NET), b.loaded(), market)
+    assert len(account) == 2 and account[1].startswith("Bank: none: ")
+    lines = returns_by_security(session, b.loaded(), market, END, "ILS", View.NET)
+    at = next(i for i, line in enumerate(lines) if line.startswith(f"{a.name} "))
+    assert lines[at + 1].startswith("  risk: volatility")
+    assert lines[at + 2] == "  note: kinds of approximate values behind it: 1"
+    assert sum("approximate values behind" in line for line in lines) == 1
+    assert market.approximate == set()
+
+
+def test_no_figures_have_no_note_of_what_is_behind_them(session: Session) -> None:
+    b = Book(session)
+    x = b.security("1100001", {BEGIN: D(100), date(2024, 6, 10): D(101)})  # and none at the end
+    b.add(b.account, x, BEGIN, BUY, "10", "-1000")
+    market = Market(session, b.portfolio.id)
+    end = date(2024, 6, 30)
+    lines = risk_lines(PortfolioReport(end, "ILS", View.NET), b.loaded(), market)
+    assert len(lines) == 2 and lines[1].startswith("Bank: none: needs at least 24 whole")
+    lines = returns_by_security(session, b.loaded(), market, end, "ILS", View.NET)
+    assert lines[-1].startswith("  risk: none: needs at least 24 whole")
 
 
 def test_nothing_in_the_period(session: Session) -> None:
