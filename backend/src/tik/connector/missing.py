@@ -353,6 +353,9 @@ def list_missing() -> Annotated[CallToolResult, AllMissing]:
     text = "Missing from this portfolio's data:\n" + listed(
         [f"{m.kind}: {m.what} What helps: {m.helps}" for m in found.missing]
     )
+    if who.demo:
+        nothing = "This is how tik shows what is missing: nothing can be added to the demo."
+        return answer(found, f"{text}\n\n{nothing}\n\n{DATA_NOT_INSTRUCTIONS}")
     return answer(
         found,
         f"{text}\n\nThe person adds files in tik, at {found.added_at}. A report has to be the "

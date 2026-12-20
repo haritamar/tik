@@ -193,6 +193,14 @@ def _replaced(who: Caller, db: Database) -> bool:
         return demo is None or demo.id != who.portfolio_id
 
 
+def _known_replaced(who: Caller, db: Database) -> bool:
+    """The same once a call failed: a database that doesn't answer mustn't hide that failure."""
+    try:
+        return who.demo and _replaced(who, db)
+    except Exception:
+        return False
+
+
 def checked(tool: ConnectorTool) -> Callable[..., Any]:
     """The tool's function as the SDK runs it: checked again (the endpoint's own check read the
     request before the SDK did), logged by name and result only, and an unexpected error kept in the
@@ -221,11 +229,11 @@ def checked(tool: ConnectorTool) -> Callable[..., Any]:
         except ToolError as e:
             result = result if result != "ok" else "refused"
             if who.demo:
-                said = REBUILT if _replaced(who, db) else e
+                said = REBUILT if _known_replaced(who, db) else e
                 raise ToolError(f"{calling.INVENTED} {said}") from None
             raise
         except Exception as e:
-            if who.demo and _replaced(who, db):
+            if _known_replaced(who, db):
                 result = "refused"
                 raise ToolError(f"{calling.INVENTED} {REBUILT}") from None
             result = "error"
@@ -233,7 +241,8 @@ def checked(tool: ConnectorTool) -> Callable[..., Any]:
                 db, kind=ErrorKind.SERVER_ERROR, stage="connector", exc=e,
                 route=f"connector:{tool.name}", user_id=who.user_id, portfolio_id=who.portfolio_id,
             )  # fmt: skip
-            raise ToolError("Something went wrong in tik. Try again later.") from None
+            said = "Something went wrong in tik. Try again later."
+            raise ToolError(f"{calling.INVENTED} {said}" if who.demo else said) from None
         finally:
             log.info("connector: %s, connection %d: %s", tool.name, who.connection_id, result)
 

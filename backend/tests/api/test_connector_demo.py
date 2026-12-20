@@ -260,6 +260,41 @@ def test_a_demo_replaced_during_a_call_answers_nothing_of_it(a: Assistant, how: 
         assert s.scalar(select(func.count()).select_from(ErrorLog)) == 0
 
 
+def test_an_error_in_the_demo_is_logged_also_when_the_database_fails_again(
+    a: Assistant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    b = a.browser
+    demo = build_demo(b)
+
+    def fail(*_: Any) -> Any:
+        raise RuntimeError("the database is away")
+
+    monkeypatch.setattr(tools, "demo_portfolio", fail)
+    caplog.set_level("INFO", logger="tik.connector.tools")
+    tool = tools.ConnectorTool("slow", "Slow", "A test's tool.", Permission.READ, fail)
+    who = Caller(1, 1, demo, Role.VIEW, frozenset({Permission.READ}), "x", demo=True)
+    token = calling.current.set(calling.Calling(who, db(b.client), get_settings()))
+    try:
+        with pytest.raises(ToolError) as refusal:
+            tools.checked(tool)()
+    finally:
+        calling.current.reset(token)
+    said = "Something went wrong in tik. Try again later."
+    assert str(refusal.value) == f"{calling.INVENTED} {said}"
+    assert caplog.messages[-1] == "connector: slow, connection 1: error"
+    with db(b.client).sessions() as s:
+        assert s.scalar(select(func.count()).select_from(ErrorLog)) == 1
+
+
+def test_what_is_missing_in_the_demo_is_nothing_to_add(a: Assistant) -> None:
+    build_demo(a.browser)
+    a.connect(None)
+    found = said(a, "list_missing")
+    text = found["content"][0]["text"]
+    assert found["structuredContent"]["missing"] and "nothing can be added to the demo" in text
+    assert "The person adds files" not in text
+
+
 def test_signing_out_everywhere_ends_it(a: Assistant) -> None:
     b = a.browser
     build_demo(b)
