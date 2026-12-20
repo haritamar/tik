@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from tik import proposals, suggestions
 from tik.access import portfolio_security_ids
-from tik.connector.calling import answer, caller, data_page, sessions, settings
+from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
 from tik.connector.names import day, listed
 from tik.connector.oauth import Caller
 from tik.connector.suggesting import in_words
@@ -45,7 +45,7 @@ class Prepared(BaseModel):
     )
 
 
-class AllPrepared(BaseModel):
+class AllPrepared(ToolAnswer):
     prepared: list[Prepared]
 
 

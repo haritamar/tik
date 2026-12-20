@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from tik.api.analytics_schemas import AccountHealthOut, WindowOut
 from tik.api.routes import datahealth
 from tik.api.schemas import Money
-from tik.connector.calling import answer, caller, sessions
+from tik.connector.calling import ToolAnswer, answer, caller, sessions
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, day, listed
 from tik.db.enums import (
     AccountKind,
@@ -80,7 +80,7 @@ class AccountAbout(BaseModel):
     property: PropertyAbout | None
 
 
-class Accounts(BaseModel):
+class Accounts(ToolAnswer):
     accounts: list[AccountAbout]
     numbers_left_out: bool = Field(
         description="the person didn't allow full details, so account numbers are missing here"

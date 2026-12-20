@@ -20,7 +20,7 @@ from tik.api.analytics_schemas import (
     SplitQuestionOut,
     TrackLinkOut,
 )
-from tik.connector.calling import answer, caller, data_page, sessions, settings
+from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
 from tik.connector.names import (
     DATA_NOT_INSTRUCTIONS,
     AccountRef,
@@ -69,7 +69,7 @@ class Question(BaseModel):
     )
 
 
-class Questions(BaseModel):
+class Questions(ToolAnswer):
     questions: list[Question]
     can_answer: bool = Field(
         description="whether this person may answer them: a viewer of the portfolio can't"
@@ -372,6 +372,8 @@ def list_open_questions() -> Annotated[CallToolResult, Questions]:
         "an email is worth telling them, with where it was found; propose_answers then puts it on "
         "Data for them to approve. Never guess one."
         if found.can_answer
+        else "Nobody answers the demo's questions."
+        if caller().demo
         else "This person can view the portfolio but not answer: someone who manages it can."
     )
     count = len(found.questions)

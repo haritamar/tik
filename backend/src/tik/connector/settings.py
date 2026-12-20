@@ -17,7 +17,7 @@ from tik.access import lock_portfolio
 from tik.account_changes import ChangedSinceError, value_of
 from tik.connections import lock_user
 from tik.connector import calling
-from tik.connector.calling import answer, caller, sessions, settings_page
+from tik.connector.calling import ToolAnswer, answer, caller, sessions, settings_page
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, HIDDEN, Names, listed
 from tik.connector.oauth import Caller
 from tik.connector.permissions import Permission
@@ -39,7 +39,7 @@ class SettingChange(BaseModel):
     says: str = Field(description="what happened, or why not")
 
 
-class UpdatedAccount(BaseModel):
+class UpdatedAccount(ToolAnswer):
     account_id: int
     name: str = Field(description="the account's name now")
     changes: list[SettingChange]

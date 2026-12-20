@@ -20,7 +20,7 @@ from tik.analytics.series import month_end
 from tik.api.analytics_schemas import AccountHealthOut
 from tik.api.figures_cache import cached
 from tik.api.routes import datahealth, properties
-from tik.connector.calling import answer, caller, data_page, sessions
+from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions
 from tik.connector.names import (
     DATA_NOT_INSTRUCTIONS,
     AccountRef,
@@ -54,7 +54,7 @@ class Missing(BaseModel):
     due_by: date | None = Field(description="report_overdue: when it was due")
 
 
-class AllMissing(BaseModel):
+class AllMissing(ToolAnswer):
     missing: list[Missing]
     added_at: str = Field(description="the page in tik where files are added")
 

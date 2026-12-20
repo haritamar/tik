@@ -73,6 +73,9 @@ function ConnectionRow({ connection }: { connection: Connection }) {
   const label = usePermissionLabel();
   const { turnOff, disconnect } = useConnectionChanges();
   const [confirming, setConfirming] = useState(false);
+  const isDemo = connection.portfolio_id === null;
+  // Nothing in the demo can be prepared or changed, so only reading is listed for it.
+  const choices = isDemo ? (["details"] as const) : (["details", "prepare", "settings"] as const);
   const busy = turnOff.isPending || disconnect.isPending;
   const error = turnOff.error ?? disconnect.error;
   return (
@@ -94,7 +97,9 @@ function ConnectionRow({ connection }: { connection: Connection }) {
           <bdi dir="ltr">{connection.host}</bdi>
         </span>
         <span style={{ fontSize: 13, color: token("muted") }}>
-          {t("settings.assistants.portfolio", { name: connection.portfolio_name })}
+          {t("settings.assistants.portfolio", {
+            name: isDemo ? t("connector.demo.name") : connection.portfolio_name,
+          })}
           {" · "}
           {t("settings.assistants.allowedOn", { date: day(connection.agreed_at) })}
           {" · "}
@@ -104,13 +109,17 @@ function ConnectionRow({ connection }: { connection: Connection }) {
         </span>
       </Box>
       <Stack gap={2}>
-        <Text fw={500}>{label("read")}</Text>
-        <PermissionLine permission="read" />
+        <Text fw={500}>{label("read", isDemo)}</Text>
+        <PermissionLine permission="read" demo={isDemo} />
       </Stack>
-      {(["details", "prepare", "settings"] as const).map((permission) => (
+      {choices.map((permission) => (
         <Stack key={permission} gap={4}>
-          <Text fw={500}>{label(permission)}</Text>
-          <PermissionLine permission={permission} others={connection.has_other_members} />
+          <Text fw={500}>{label(permission, isDemo)}</Text>
+          <PermissionLine
+            permission={permission}
+            others={connection.has_other_members}
+            demo={isDemo}
+          />
           {connection.allowed.includes(permission) ? (
             <Box>
               <ActionButton

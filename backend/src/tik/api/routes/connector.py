@@ -21,7 +21,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from tik import connections
-from tik.access import members, portfolios, role_in
+from tik.access import demo_portfolio, members, portfolios, role_in
 from tik.api.deps import (
     DatabaseDep,
     SessionDep,
@@ -192,7 +192,7 @@ class ConsentConnectionOut(Out):
     """A connection this assistant already has, which agreeing can renew."""
 
     id: int
-    portfolio_id: int
+    portfolio_id: int | None = Field(description="null: the demo")
     allowed: list[Permission]
     agreed_at: datetime
     last_used_at: datetime | None
@@ -213,13 +213,17 @@ class ConsentOut(Out):
     host: str = Field(description="where the person is sent back to")
     on_this_computer: bool = Field(description="that host is the person's own computer")
     asked: list[Permission] = Field(description="what the assistant asked for, of what tik knows")
-    portfolios: list[ConsentPortfolioOut]
+    portfolios: list[ConsentPortfolioOut] = Field(description="the person's own, never the demo")
+    demo: list[Permission] | None = Field(
+        description="what the person may allow in the demo, which anyone may connect; null when "
+        "there is none"
+    )
     connections: list[ConsentConnectionOut]
     full: bool = Field(description="the person has as many connections as they may have")
 
 
 class ConsentIn(In):
-    portfolio_id: Id
+    portfolio_id: Id | None = Field(description="null: the demo")
     allow: list[Permission] = Field(max_length=len(Permission))
     renew: Id | None = Field(
         None, description="the connection to renew; null adds one, beside any there is"
@@ -237,18 +241,29 @@ def _waiting(session: Session, user: User, key: str) -> ConnectorRequest:
     return found
 
 
-def _open(session: Session, user: User) -> list[tuple[Connection, ConnectorClient, Portfolio]]:
-    """The person's open connections to portfolios they can open."""
+def _open(
+    session: Session, user: User
+) -> list[tuple[Connection, ConnectorClient, Portfolio | None]]:
+    """The person's open connections to portfolios they can open, and to the demo (None), also
+    while there is none: it can be disconnected then too."""
 
     rows = session.execute(
         select(Connection, ConnectorClient, Portfolio)
         .join(User, User.id == Connection.user_id)
         .join(ConnectorClient, ConnectorClient.id == Connection.client_id)
-        .join(Portfolio, Portfolio.id == Connection.portfolio_id)
+        .outerjoin(Portfolio, Portfolio.id == Connection.portfolio_id)
         .where(Connection.user_id == user.id, connections.is_open(datetime.now(UTC)))
         .order_by(Connection.agreed_at.desc(), Connection.id.desc())
     )
-    return [(c, a, p) for c, a, p in rows if role_in(session, user, p.id) is not None]
+    return [
+        (c, a, p)
+        for c, a, p in rows
+        if c.portfolio_id is None or role_in(session, user, c.portfolio_id) is not None
+    ]
+
+
+def _offered(role: Role) -> list[Permission]:
+    return [o for o in OFFERED if o in OF_ROLE[role]]
 
 
 def _pairs(request: ConnectorRequest) -> list[tuple[str, str]]:
@@ -272,11 +287,12 @@ def get_request(key: Key, session: SessionDep, user: UserDep, _auth: PersonDep) 
                 id=p.id,
                 name=p.name,
                 role=role,
-                offered=[o for o in OFFERED if o in OF_ROLE[role]],
+                offered=_offered(role),
                 has_other_members=len(members(session, p)) > 1,
             )
             for p, role in portfolios(session, user)
         ],
+        demo=_offered(Role.VIEW) if demo_portfolio(session) is not None else None,
         connections=[
             ConsentConnectionOut(
                 id=c.id,
@@ -312,14 +328,19 @@ def _send_back(
 def agree(
     key: Key, body: ConsentIn, session: WritableSessionDep, user: WritableUserDep, auth: PersonDep
 ) -> SendBackOut:
-    """Let the assistant do what the person ticked, in one portfolio of theirs. Nothing is
+    """Let the assistant do what the person ticked, in one portfolio of theirs or in the demo, which
+    everyone views (named as the demo: its id is refused, as each build changes it). Nothing is
     connected, and nothing that is changes, until the assistant exchanges the code it gets."""
     connections.lock_user(session, user.id)
     request = _waiting(session, user, key)
-    roles = {p.id: role for p, role in portfolios(session, user)}  # never the demo
-    role = roles.get(body.portfolio_id)
+    if body.portfolio_id is None:
+        role = Role.VIEW if demo_portfolio(session) is not None else None
+    else:
+        roles = {p.id: role for p, role in portfolios(session, user)}  # never the demo
+        role = roles.get(body.portfolio_id)
     if role is None:
-        raise ApiError(404, "portfolio_not_found", f"no portfolio {body.portfolio_id}")
+        named = "the demo" if body.portfolio_id is None else body.portfolio_id
+        raise ApiError(404, "portfolio_not_found", f"no portfolio {named}")
     allowed = {Permission.READ, *body.allow}
     if not allowed <= OF_ROLE[role] & set(OFFERED):
         raise ApiError(422, "not_offered", "this can't be allowed in this portfolio")
@@ -353,8 +374,8 @@ class ConnectionOut(Out):
     id: int
     name: str
     host: str
-    portfolio_id: int
-    portfolio_name: str
+    portfolio_id: int | None = Field(description="null: the demo")
+    portfolio_name: str | None = Field(description="null: the demo")
     allowed: list[Permission]
     agreed_at: datetime
     last_used_at: datetime | None
@@ -371,18 +392,18 @@ def _no_connection(connection_id: int) -> ApiError:
 
 @router.get("/connections", operation_id="listConnections")
 def list_connections(session: SessionDep, user: UserDep, _auth: PersonDep) -> list[ConnectionOut]:
-    """The signed-in person's own connections, of every portfolio."""
+    """The signed-in person's own connections, of every portfolio and of the demo."""
     return [
         ConnectionOut(
             id=c.id,
             name=a.name,
             host=c.host,
-            portfolio_id=p.id,
-            portfolio_name=p.name,
+            portfolio_id=c.portfolio_id,
+            portfolio_name=p.name if p is not None else None,
             allowed=[o for o in Permission if o in parse(c.allowed)],
             agreed_at=c.agreed_at,
             last_used_at=c.last_used_at,
-            has_other_members=len(members(session, p)) > 1,
+            has_other_members=p is not None and len(members(session, p)) > 1,
         )
         for c, a, p in _open(session, user)
     ]

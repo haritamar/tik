@@ -8423,7 +8423,7 @@
           "connector"
         ],
         "summary": "Agree",
-        "description": "Let the assistant do what the person ticked, in one portfolio of theirs. Nothing is\nconnected, and nothing that is changes, until the assistant exchanges the code it gets.",
+        "description": "Let the assistant do what the person ticked, in one portfolio of theirs or in the demo, which\neveryone views (named as the demo: its id is refused, as each build changes it). Nothing is\nconnected, and nothing that is changes, until the assistant exchanges the code it gets.",
         "operationId": "agreeToConnect",
         "parameters": [
           {
@@ -8523,7 +8523,7 @@
           "connector"
         ],
         "summary": "List Connections",
-        "description": "The signed-in person's own connections, of every portfolio.",
+        "description": "The signed-in person's own connections, of every portfolio and of the demo.",
         "operationId": "listConnections",
         "responses": {
           "200": {
@@ -11280,12 +11280,28 @@
             "title": "Host"
           },
           "portfolio_id": {
-            "type": "integer",
-            "title": "Portfolio Id"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Id",
+            "description": "null: the demo"
           },
           "portfolio_name": {
-            "type": "string",
-            "title": "Portfolio Name"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Name",
+            "description": "null: the demo"
           },
           "allowed": {
             "items": {
@@ -11350,8 +11366,16 @@
             "title": "Id"
           },
           "portfolio_id": {
-            "type": "integer",
-            "title": "Portfolio Id"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Id",
+            "description": "null: the demo"
           },
           "allowed": {
             "items": {
@@ -11392,10 +11416,18 @@
       "ConsentIn": {
         "properties": {
           "portfolio_id": {
-            "type": "integer",
-            "maximum": 2147483647.0,
-            "minimum": 1.0,
-            "title": "Portfolio Id"
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Id",
+            "description": "null: the demo"
           },
           "allow": {
             "items": {
@@ -11457,7 +11489,23 @@
               "$ref": "#/components/schemas/ConsentPortfolioOut"
             },
             "type": "array",
-            "title": "Portfolios"
+            "title": "Portfolios",
+            "description": "the person's own, never the demo"
+          },
+          "demo": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Permission"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demo",
+            "description": "what the person may allow in the demo, which anyone may connect; null when there is none"
           },
           "connections": {
             "items": {
@@ -11479,6 +11527,7 @@
           "on_this_computer",
           "asked",
           "portfolios",
+          "demo",
           "connections",
           "full"
         ],

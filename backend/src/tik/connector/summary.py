@@ -15,7 +15,7 @@ from tik.analytics.flows import View
 from tik.api.analytics_schemas import ChangeOut, HoldingOut, ReturnOut, SummaryLineOut
 from tik.api.routes.analytics import allocation_figures, summary_figures
 from tik.api.schemas import Money
-from tik.connector.calling import answer
+from tik.connector.calling import ToolAnswer, answer
 from tik.connector.figures import (
     DEPOSITS,
     Currency,
@@ -95,7 +95,7 @@ class Held(BaseModel):
     weight: float | None = Field(description="of the total value, as a fraction")
 
 
-class Summary(BaseModel):
+class Summary(ToolAnswer):
     stated: Stated
     total: Line | None
     groups: list[Line] = Field(description="empty when every account is in one group")

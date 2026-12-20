@@ -55,6 +55,7 @@ test("the consent page, and Settings' connections, on a phone", async ({ page },
             has_other_members: true,
           },
         ],
+        demo: ["read", "details"],
         connections: [{ id: 7, portfolio_id: portfolio.id, allowed, ...when }],
         full: false,
       },
@@ -76,6 +77,16 @@ test("the consent page, and Settings' connections, on a phone", async ({ page },
           portfolio_name: "Family savings",
           allowed,
           has_other_members: true,
+          ...when,
+        },
+        {
+          id: 8,
+          name: "Another assistant",
+          host: "other.example.com",
+          portfolio_id: null,
+          portfolio_name: null,
+          allowed: ["read", "details"],
+          has_other_members: false,
           ...when,
         },
       ],
@@ -124,12 +135,20 @@ test("the consent page, and Settings' connections, on a phone", async ({ page },
   await expect(details).not.toBeChecked();
   await expect(page.getByText(s.connector.consent.allowedNow)).toBeVisible();
   await fits();
+  // The demo, apart from the person's own portfolios.
+  const portfolios = page.getByRole("combobox");
+  await portfolios.selectOption({ label: s.connector.demo.name });
+  await expect(page.getByText(s.connector.demo.note)).toBeVisible();
+  await expect(page.getByRole("checkbox")).toHaveCount(2);
+  await fits();
+  await portfolios.selectOption(String(portfolio.id));
   await details.check();
   await page.getByRole("button", { name: s.connector.consent.allow }).click();
 
   const card = page.getByRole("region", { name: s.settings.assistants.title });
   await expect(card.getByText(host)).toBeVisible();
   expect(agreed).toEqual({ portfolio_id: portfolio.id, allow: ["read", "details"], renew: 7 });
+  await expect(card.getByText(s.connector.demo.details.label)).toBeVisible();
   await fits();
   await card
     .getByRole("button", { name: s.settings.assistants.turnOffLabel.replace("{{name}}", name) })

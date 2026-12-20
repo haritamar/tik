@@ -15,6 +15,7 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from tik.access import demo_portfolio
 from tik.connector import calling
 from tik.connector.accounts import list_accounts
 from tik.connector.allocation import get_allocation
@@ -33,6 +34,7 @@ from tik.connector.suggesting import suggest_security_facts
 from tik.connector.summary import get_summary
 from tik.connector.transactions import list_transactions
 from tik.db.enums import ErrorKind
+from tik.db.session import Database
 from tik.errorlog import record_error
 
 log = logging.getLogger(__name__)
@@ -179,6 +181,18 @@ def for_role(who: Caller, tool: ConnectorTool) -> bool:
     return tool.needs in OF_ROLE[who.role]
 
 
+NOT_IN_DEMO = "Nobody can change the demo, and no assistant can prepare anything in it."
+REBUILT = "tik has just built the demo anew. Ask again."
+
+
+def _replaced(who: Caller, db: Database) -> bool:
+    """Whether another demo took the place of the one this call opened, so that what was read of it
+    may be half deleted."""
+    with db.sessions() as session:
+        demo = demo_portfolio(session)
+        return demo is None or demo.id != who.portfolio_id
+
+
 def checked(tool: ConnectorTool) -> Callable[..., Any]:
     """The tool's function as the SDK runs it: checked again (the endpoint's own check read the
     request before the SDK did), logged by name and result only, and an unexpected error kept in the
@@ -192,17 +206,28 @@ def checked(tool: ConnectorTool) -> Callable[..., Any]:
             if not for_role(who, tool):
                 result = "role"
                 raise ToolError(
-                    "This person can view this portfolio but not change it, so this can't be done "
-                    "for them. Someone who manages the portfolio can."
+                    NOT_IN_DEMO
+                    if who.demo
+                    else "This person can view this portfolio but not change it, so this can't be "
+                    "done for them. Someone who manages the portfolio can."
                 )
             if tool.needs not in who.allowed:
                 result = "insufficient_scope"
                 raise ToolError("The person hasn't allowed this.")
-            return tool.run(**arguments)
-        except ToolError:
+            found = tool.run(**arguments)
+            if who.demo and _replaced(who, db):
+                raise ToolError(REBUILT)
+            return found
+        except ToolError as e:
             result = result if result != "ok" else "refused"
+            if who.demo:
+                said = REBUILT if _replaced(who, db) else e
+                raise ToolError(f"{calling.INVENTED} {said}") from None
             raise
         except Exception as e:
+            if who.demo and _replaced(who, db):
+                result = "refused"
+                raise ToolError(f"{calling.INVENTED} {REBUILT}") from None
             result = "error"
             record_error(
                 db, kind=ErrorKind.SERVER_ERROR, stage="connector", exc=e,

@@ -8,9 +8,9 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from mcp_types import CallToolResult
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from tik.connector.calling import answer
+from tik.connector.calling import ToolAnswer, answer
 from tik.importers.manual import CURRENCIES
 
 About = Literal["reports", "rows", "answers", "security_facts"]
@@ -37,7 +37,7 @@ ROW_ACTIONS = {
 }
 
 
-class Instructions(BaseModel):
+class Instructions(ToolAnswer):
     about: About
     send: list[str] = Field(description="what tik needs")
     ask: list[str] = Field(description="what to ask the person when it is missing")

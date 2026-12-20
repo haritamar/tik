@@ -23,7 +23,7 @@ from tik.api.analytics_schemas import (
 )
 from tik.api.routes.analytics import allocation_figures, returns_figures
 from tik.api.schemas import Money
-from tik.connector.calling import answer
+from tik.connector.calling import ToolAnswer, answer
 from tik.connector.figures import (
     Currency,
     End,
@@ -57,7 +57,7 @@ class TagValue(BaseModel):
     security_ids: list[int] = Field(description="a tag's securities, held or once traded")
 
 
-class Allocation(BaseModel):
+class Allocation(ToolAnswer):
     stated: Stated
     total: Money = Field(description="net worth: exposure plus loans")
     exposure: Money = Field(

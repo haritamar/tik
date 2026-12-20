@@ -296,13 +296,16 @@ class ConnectorRequest(Base):
 class Connection(Base):
     """A person's assistant connected to one portfolio. What it may do is read from here on every
     request (`allowed`: permissions by name, space-separated; `tik.connector.permissions`), never
-    from its token. Disconnecting deletes the row, and its tokens and codes with it."""
+    from its token. Disconnecting deletes the row, and its tokens and codes with it.
+
+    `portfolio_id` of None is the demo, whichever portfolio that is now: each build replaces it and
+    deletes the old one with all that points at it."""
 
     __tablename__ = "connections"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    portfolio_id: Mapped[int] = mapped_column(
+    portfolio_id: Mapped[int | None] = mapped_column(
         ForeignKey("portfolios.id", ondelete="CASCADE"), index=True
     )
     client_id: Mapped[int] = mapped_column(ForeignKey("connector_clients.id"), index=True)
@@ -320,14 +323,15 @@ class Connection(Base):
 class ConnectorCode(Base):
     """An authorization code: what the person agreed to, until the assistant exchanges it (60
     seconds). `connection_id` is the connection it renews, or once used the one it made; a used
-    code stays while that consent does, since using it again ends the connection."""
+    code stays while that consent does, since using it again ends the connection. `portfolio_id` of
+    None is the demo, as in `Connection`."""
 
     __tablename__ = "connector_codes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     code_hash: Mapped[str] = mapped_column(String(64), unique=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    portfolio_id: Mapped[int] = mapped_column(
+    portfolio_id: Mapped[int | None] = mapped_column(
         ForeignKey("portfolios.id", ondelete="CASCADE"), index=True
     )
     client_id: Mapped[int] = mapped_column(ForeignKey("connector_clients.id"), index=True)

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.script import ScriptDirectory
-from sqlalchemy import inspect, select, text
+from sqlalchemy import Connection, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1334,3 +1334,58 @@ def test_accounts_there_are_save_their_fetches_and_the_previous_release_still_ad
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM accounts")).scalar_one() == 2
     engine.dispose()
+
+
+@pytest.mark.postgres
+def test_connections_stay_when_their_portfolio_may_be_missing() -> None:
+    """Existing connections, with their tokens and codes, are as they were; going back disconnects
+    only those to the demo (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "8395184b210f")
+    engine = make_engine(settings.db_url)
+    day = "'2026-12-01 10:00:00'"
+
+    def connect(conn: Connection, n: int, portfolio: str) -> None:
+        conn.execute(text(
+            "INSERT INTO connections (id, user_id, portfolio_id, client_id, host, allowed,"
+            f" session_version, agreed_at) VALUES ({n}, 7, {portfolio}, 1, 'h', 'read', 0, {day})"
+        ))  # fmt: skip
+        conn.execute(text(
+            "INSERT INTO connector_tokens (id, connection_id, access_hash, refresh_hash,"
+            f" created_at, access_until) VALUES ({n}, {n}, 'a{n}', 'r{n}', {day}, {day})"
+        ))  # fmt: skip
+        conn.execute(text(
+            "INSERT INTO connector_codes (id, code_hash, user_id, portfolio_id, client_id,"
+            " connection_id, allowed, redirect_uri, code_challenge, session_version, created_at)"
+            f" VALUES ({n}, 'c{n}', 7, {portfolio}, 1, {n}, 'read', 'u', 'c', 0, {day})"
+        ))  # fmt: skip
+
+    def there() -> list[list[int]]:
+        with engine.connect() as conn:
+            return [
+                list(conn.execute(text(f"SELECT id FROM {t} ORDER BY id")).scalars())
+                for t in ("connections", "connector_tokens", "connector_codes")
+            ]
+
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO portfolios (id, name, locale) VALUES (5, 'o', 'he')"))
+        conn.execute(
+            text(
+                "INSERT INTO users (id, email, name, locale, is_local, session_version)"
+                " VALUES (7, 'n@example.com', 'N', 'he', false, 0)"
+            )
+        )
+        conn.execute(text(
+            "INSERT INTO connector_clients (id, address, name, redirect_uris, fresh_until)"
+            f" VALUES (1, 'https://a.example/c', 'A', '[]', {day})"
+        ))  # fmt: skip
+        connect(conn, 1, "5")
+    command.upgrade(cfg, "7380d8d2352e")
+    assert there() == [[1]] * 3
+    with engine.begin() as conn:
+        connect(conn, 2, "NULL")
+    command.downgrade(cfg, "8395184b210f")
+    assert there() == [[1]] * 3
+    engine.dispose()
+    command.upgrade(cfg, "head")

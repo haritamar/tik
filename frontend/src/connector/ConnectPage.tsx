@@ -24,7 +24,8 @@ import { sendBack } from "./sendBack";
 
 // The consent page (docs/plan/21-connector-for-ai-assistants.md, "Sign-in and access"): an
 // assistant sends the person here through the server, to say which portfolio it may use and
-// what it may do. A page of its own, outside the shell, like the sign-in page.
+// what it may do. A page of its own, outside the shell, like the sign-in page. The demo is offered
+// apart from the person's own portfolios, and has no id: the API names it by null.
 
 const MAX_CONNECTIONS = 10;
 const KNOWN_ERRORS = ["unknown_assistant", "bad_request", "request_too_long"] as const;
@@ -114,20 +115,29 @@ function whenText(iso: string): string {
   return formatDate(iso.slice(0, 10));
 }
 
+const DEMO = "demo";
+
 function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Consent }) {
   const { t } = useTranslation();
   const label = usePermissionLabel();
   const { current } = usePortfolio();
   const { agree, decline } = useAnswerRequest(requestKey);
   const { portfolios, connections } = consent;
+  const hasDemo = consent.demo != null; // the release before this one doesn't name it
+  const nothing = portfolios.length === 0 && !hasDemo;
+  // Null is the demo, also when there is nothing to choose: then the page offers nothing.
   const [portfolioId, setPortfolioId] = useState<number | null>(() => {
     const latest = newest(
-      connections.filter((c) => portfolios.some((p) => p.id === c.portfolio_id)),
+      connections.filter((c) =>
+        c.portfolio_id === null ? hasDemo : portfolios.some((p) => p.id === c.portfolio_id),
+      ),
     );
     if (latest) return latest.portfolio_id;
+    if (hasDemo && current?.is_demo === true) return null;
     if (current && portfolios.some((p) => p.id === current.id)) return current.id;
     return portfolios[0]?.id ?? null;
   });
+  const isDemo = portfolioId === null;
   const portfolio: ConsentPortfolio | undefined = portfolios.find((p) => p.id === portfolioId);
   const here = connections.filter((c) => c.portfolio_id === portfolioId);
   // The connection being renewed, or null to add one. With none here, there is nothing to choose.
@@ -142,13 +152,15 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
   const renewing = here.find((c) => c.id === renew);
   const cannotAdd = consent.full;
   // Adding is the only choice when nothing is here to renew; when it is refused too, nothing can be agreed.
-  const cannotAgree = portfolio === undefined || (renewing === undefined && cannotAdd);
+  const cannotAgree = nothing || (renewing === undefined && cannotAdd);
   const pending = agree.isPending || decline.isPending;
   const locked = pending || sent;
 
-  const offered = portfolio?.offered.filter((p) => KNOWN_PERMISSIONS.includes(p)) ?? [];
+  const offered = ((isDemo ? consent.demo : portfolio?.offered) ?? []).filter((p) =>
+    KNOWN_PERMISSIONS.includes(p),
+  );
 
-  function choosePortfolio(id: number) {
+  function choosePortfolio(id: number | null) {
     setPortfolioId(id);
     setRenew(newest(connections.filter((c) => c.portfolio_id === id))?.id ?? null);
     setTicked([]);
@@ -183,6 +195,12 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
     return null;
   };
 
+  const own = portfolios.map((p) => (
+    <option key={p.id} value={p.id}>
+      {p.name}
+    </option>
+  ));
+
   return (
     <Frame>
       <Title order={1} fz={24}>
@@ -212,7 +230,7 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
       )}
       <Note tone="soft">{t("connector.consent.shared")}</Note>
 
-      {portfolios.length === 0 ? (
+      {nothing ? (
         <Text>{t("connector.consent.noPortfolios")}</Text>
       ) : (
         <>
@@ -221,10 +239,11 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
               {t("connector.consent.portfolio")}
             </span>
             <select
-              value={portfolioId ?? ""}
+              value={portfolioId ?? DEMO}
               disabled={locked}
               onChange={(e) => {
-                choosePortfolio(Number(e.currentTarget.value));
+                const { value } = e.currentTarget;
+                choosePortfolio(value === DEMO ? null : Number(value));
               }}
               style={{
                 minHeight: 44,
@@ -236,13 +255,15 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
                 color: token("text"),
               }}
             >
-              {portfolios.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
+              {hasDemo && portfolios.length > 0 ? (
+                <optgroup label={t("connector.consent.own")}>{own}</optgroup>
+              ) : (
+                own
+              )}
+              {hasDemo && <option value={DEMO}>{t("connector.demo.name")}</option>}
             </select>
           </Box>
+          {isDemo && <Note tone="soft">{t("connector.demo.note")}</Note>}
 
           {here.length > 0 && (
             <Radio.Group
@@ -295,7 +316,7 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
               return (
                 <Stack key={permission} gap={2}>
                   <Checkbox
-                    label={label(permission)}
+                    label={label(permission, isDemo)}
                     checked={isRead || ticked.includes(permission)}
                     disabled={isRead || locked}
                     onChange={(e) => {
@@ -310,6 +331,7 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
                     permission={permission}
                     manager={portfolio?.role === "manage"}
                     others={portfolio?.has_other_members === true}
+                    demo={isDemo}
                   />
                   {note !== null && (
                     <Text fz={14} fw={500} role="note">
@@ -329,7 +351,7 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
         </Alert>
       )}
       <Box style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        {portfolios.length > 0 && !gone && (
+        {!nothing && !gone && (
           <ActionButton
             primary
             loading={agree.isPending}
@@ -337,7 +359,7 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
             onClick={() => {
               answer(() =>
                 agree.mutateAsync({
-                  portfolio_id: portfolio?.id ?? 0,
+                  portfolio_id: portfolioId,
                   allow: ["read", ...offered.filter((p) => p !== "read" && ticked.includes(p))],
                   renew: renewing?.id ?? null,
                 }),

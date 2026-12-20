@@ -2978,6 +2978,18 @@
   },
   "connector": {
     "home": "Back to tik",
+    "demo": {
+      "name": "Demo (invented data)",
+      "note": "Everything in the demo is invented, and nobody can change it. The assistant sees nothing of your own portfolios through this connection.",
+      "read": {
+        "label": "See the demo's accounts and open questions",
+        "line": "The names of its accounts, what's missing, and the questions tik asks about it."
+      },
+      "details": {
+        "label": "See the demo's balances, returns and transactions",
+        "line": "Also its holdings, costs, allocation and account numbers. Allow this to ask things like “How much did the demo earn this year?”. You can turn this off in Settings."
+      }
+    },
     "permissions": {
       "read": {
         "label": "See what it needs to prepare data",
@@ -3005,6 +3017,7 @@
       "hostNote": "Anyone can use any name, so check this address: it should be the assistant you meant to connect.",
       "computerWarning": "This address is on this computer. Any program running on this computer can claim it, so go on only if you started this connection yourself.",
       "shared": "Whatever the assistant sees is sent to the company that runs it. Nothing it prepares counts in tik before you approve it in tik.",
+      "own": "Your portfolios",
       "noPortfolios": "You have no portfolio to connect yet. Add one in tik first, then connect again from the assistant.",
       "portfolio": "Portfolio",
       "permissions": "What it may do",

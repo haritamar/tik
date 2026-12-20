@@ -17,7 +17,7 @@ from tik import proposals
 from tik.access import lock_portfolio, portfolio_security_ids, role_in
 from tik.connections import lock_user
 from tik.connector import questions
-from tik.connector.calling import answer, caller, data_page, sessions, settings
+from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, Names, listed
 from tik.connector.oauth import Caller
 from tik.connector.permissions import Permission, parse
@@ -73,7 +73,7 @@ class Proposed(BaseModel):
     says: str = Field(description="what waits, or why it was refused")
 
 
-class AllProposed(BaseModel):
+class AllProposed(ToolAnswer):
     results: list[Proposed]
     approved_at: str = Field(description="the page in tik where the person approves them")
 
