@@ -5,21 +5,23 @@ it is invented."""
 # ruff: noqa: F811  (fixtures imported from test_connector and test_auth)
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from typing import Any
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from tik.analytics.flows import View
 from tik.api.analytics_schemas import PropertyEstimateOut
+from tik.api.routes import analytics
 from tik.config import get_settings
 from tik.connector import costs, server, tools, transactions
 from tik.connector.figures import APPROXIMATE, _property, money, percent
 from tik.connector.permissions import Permission
 from tik.db.enums import FxSource, PortfolioGroup, PriceUnit, Role, TransactionType
-from tik.db.models import FxRate, Membership, Portfolio, PortfolioTag, User
+from tik.db.models import FxRate, Membership, Portfolio, PortfolioTag, SecurityTag, User
 from tik.demo.build import build_demo
 
 from ..analytics.helpers import flat_cpi
@@ -35,7 +37,6 @@ pytestmark = [pytest.mark.postgres, pytest.mark.stored_figures]
 
 NAMES = ["get_summary", "get_returns", "get_costs", "get_allocation", "list_transactions"]
 GROUPS = [None, *PortfolioGroup]
-USD_RATE = "3.7"
 
 
 @pytest.fixture(autouse=True)
@@ -44,27 +45,72 @@ def _many_calls(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def demo(a: Assistant) -> int:
-    """The demo's portfolio as one of the person's own, with the assistant connected to it, and
-    with a price index and exchange rates, so that there are real returns and dollars."""
+def once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each figure computed once for its parameters: the demo's take seconds, and a tool that asked
+    for others than the page would still get others."""
+    kept: dict[tuple[Any, ...], Any] = {}
+
+    def keeping(name: str) -> None:
+        real = getattr(analytics, name)
+
+        def compute(session: Any, portfolio: Any, *asked: Any) -> Any:
+            key = (name, portfolio.id, *asked)
+            if key not in kept:
+                kept[key] = real(session, portfolio, *asked)
+            return kept[key]
+
+        monkeypatch.setattr(analytics, name, compute)
+
+    for name in ("_compute_summary", "_compute_returns", "_compute_costs", "_compute_allocation"):
+        keeping(name)
+
+
+def index_and_rates(s: Session) -> None:
+    """So that there are real returns and dollars."""
+    flat_cpi(s)
+    s.add_all(
+        FxRate(currency="USD", date=date.today() - timedelta(days=i), source=FxSource.BOI,
+               rate_to_ils=D("3.7"))
+        for i in range(6 * 366)
+    )  # fmt: skip
+
+
+@pytest.fixture
+def demo(a: Assistant, once: None) -> int:
+    """The demo's portfolio as one of the person's own, with the assistant connected to it."""
     found = db(a.browser.client)
-    today = date.today()
-    portfolio_id = build_demo(found.sessions, get_settings(), today).portfolio_id
+    portfolio_id = build_demo(found.sessions, get_settings(), date.today()).portfolio_id
     with found.sessions.begin() as s:
         s.get_one(Portfolio, portfolio_id).is_demo = False
         me = s.scalars(select(User).where(User.email == MANAGER)).one()
         s.add(Membership(user_id=me.id, portfolio_id=portfolio_id, role=Role.MANAGE))
-        flat_cpi(s)
-        s.add_all(
-            FxRate(currency="USD", date=today - timedelta(days=i), source=FxSource.BOI,
-                   rate_to_ils=D(USD_RATE))
-            for i in range(6 * 366)
-        )  # fmt: skip
+        index_and_rates(s)
     a.connect(portfolio_id, "details")
     return portfolio_id
 
 
-def get(a: Assistant, portfolio_id: int, page: str, **params: Any) -> Any:
+@pytest.fixture
+def small(a: Assistant) -> int:
+    """A few accounts in every group, some with problems, with a property and tags."""
+    found, portfolio_id = made(a), pid(a.browser)
+    home = a.browser.client.post("/api/properties", json={
+        "name": "Flat", "country": "IL", "occupancy": "rented", "city": "Haifa",
+        "first_value": {"date": "2023-05-01", "amount": "1234567", "kind": "purchase"},
+    })  # fmt: skip
+    assert home.status_code == 201, home.text
+    with db(a.browser.client).sessions.begin() as s:
+        index_and_rates(s)
+        for name in ("First", "Second"):
+            tag = PortfolioTag(portfolio_id=portfolio_id, name=name, name_key=name.lower(),
+                               created_at=datetime.now(UTC))  # fmt: skip
+            s.add(tag)
+            s.flush()
+            s.add(SecurityTag(portfolio_tag_id=tag.id, security_id=found.securities["split"]))
+    a.connect(portfolio_id, "details")
+    return portfolio_id
+
+
+def get(a: Assistant, portfolio_id: int, page: str, /, **params: Any) -> Any:
     resp = a.browser.client.get(
         f"/api/{page}", params=given(**params), headers={"X-Tik-Portfolio": str(portfolio_id)}
     )
@@ -81,7 +127,7 @@ def refusal(a: Assistant, tool: str, **arguments: Any) -> str:
     assert resp.status_code == 200, resp.text
     found = resp.json()["result"]
     assert found["isError"] is True
-    return str(found["content"][0]["text"])
+    return str(found["content"][0]["text"]).removeprefix(f"Error executing tool {tool}: ")
 
 
 def same(mine: dict[str, Any], page: dict[str, Any], *fields: str) -> None:
@@ -125,63 +171,72 @@ def says(text: str, *values: str) -> None:
         assert value in text, value
 
 
-def test_the_summary_is_the_home_pages(a: Assistant, demo: int) -> None:
+def test_the_summary_is_the_home_pages(a: Assistant, small: int) -> None:
     for view in View:
         for group in GROUPS:
-            for currency in ("ILS", "USD"):
-                asked = given(view=view, group=group, currency=currency)
-                page = get(a, demo, "analytics/summary", **asked)
-                held = get(a, demo, "analytics/allocation", **given(group=group, currency=currency))
-                data, text = result(a, "get_summary", **asked)
-                same(data["stated"], page, "currency", "view", "end")
-                assert data["stated"]["group"] == group
-                assert (data["stated"]["returns"] == "nominal") == (currency == "USD")
-                pairs = list(zip([data["total"], *data["groups"], *data["accounts"]],
-                                 [page["total"], *page["group_totals"], *page["lines"]],
-                                 strict=True))  # fmt: skip
-                for mine, line in pairs:
-                    same(mine, line, "value", "share", "group", "since", "nominal", "real",
-                         "this_year", "valued_to", "exact_from")  # fmt: skip
-                    assert (mine["account"] or {}).get("id") == line["account_id"]
-                    says(text, money(D(line["value"]), currency))
-                    if line["nominal"]["rate"] is not None:
-                        says(text, percent(line["nominal"]["rate"]))
-                    if line["real"] and line["real"]["rate"] is not None:
-                        says(text, f"real {percent(line['real']['rate'])}")
-                    if line["this_year"]:
-                        says(text, f"gained {money(D(line['this_year']['gain']), currency)}")
-                    for n in line["notes"]:
-                        assert any(x["code"] == n["code"] and x["text"].endswith(n["text"])
-                                   for x in data["notes"])  # fmt: skip
-                    for w in line["warnings"]:
-                        assert any(x["text"].endswith(w) for x in data["notes"])
-                for mine, h in zip(data["holdings"], held["holdings"], strict=True):
-                    same(mine, h, "account_id", "currency", "value", "quantity", "price", "weight")
-                    assert (mine["security"] or {}).get("id") == h["security_id"]
-                    says(text, money(D(h["value"]), currency))
-                assert (
-                    D(data["total"]["cash"])
-                    == sum((D(h["value"]) for h in data["holdings"] if h["what"] == "cash"), D())
-                    == sum((D(x["cash"]) for x in data["accounts"]), D())
-                )
-                every_note(data, text, page, held)
+            check_summary(a, small, **given(view=view, group=group))
+    check_summary(a, small, currency="USD")
+    check_summary(a, small, currency="USD", group="investments", view="pre_tax", end="2025-12-31")
     data, text = result(a, "get_summary")
-    assert {h["what"] for h in data["holdings"]} >= {"security", "cash", "fund_balance", "property"}
+    assert {h["what"] for h in data["holdings"]} >= {"security", "cash", "property"}
     assert len(data["groups"]) == 3 and "view: net (after costs and tax)" in text
     assert "Never compute a total" in text
 
 
+def check_summary(a: Assistant, demo: int, **asked: Any) -> None:
+    currency = asked.get("currency", "ILS")
+    page = get(a, demo, "analytics/summary", **asked)
+    held = get(
+        a,
+        demo,
+        "analytics/allocation",
+        **{"day" if k == "end" else k: v for k, v in asked.items() if k != "view"},
+    )
+    data, text = result(a, "get_summary", **asked)
+    same(data["stated"], page, "currency", "view", "end")
+    assert data["stated"]["group"] == asked.get("group")
+    assert (data["stated"]["returns"] == "nominal") == (currency == "USD")
+    pairs = list(zip([data["total"], *data["groups"], *data["accounts"]],
+                     [page["total"], *page["group_totals"], *page["lines"]],
+                     strict=True))  # fmt: skip
+    for mine, line in pairs:
+        same(mine, line, "value", "share", "group", "since", "nominal", "real",
+             "this_year", "valued_to", "exact_from")  # fmt: skip
+        assert (mine["account"] or {}).get("id") == line["account_id"]
+        says(text, money(D(line["value"]), currency))
+        if line["nominal"]["rate"] is not None:
+            says(text, percent(line["nominal"]["rate"]))
+        if line["real"] and line["real"]["rate"] is not None:
+            says(text, f"real {percent(line['real']['rate'])}")
+        if line["this_year"]:
+            says(text, f"gained {money(D(line['this_year']['gain']), currency)}")
+        for n in line["notes"]:
+            assert any(x["code"] == n["code"] and x["text"].endswith(n["text"])
+                       for x in data["notes"])  # fmt: skip
+        for w in line["warnings"]:
+            assert any(x["text"].endswith(w) for x in data["notes"])
+    for mine, h in zip(data["holdings"], held["holdings"], strict=True):
+        same(mine, h, "account_id", "currency", "value", "quantity", "price", "weight")
+        assert (mine["security"] or {}).get("id") == h["security_id"]
+        says(text, money(D(h["value"]), currency))
+    assert (
+        D(data["total"]["cash"])
+        == sum((D(h["value"]) for h in data["holdings"] if h["what"] == "cash"), D())
+        == sum((D(x["cash"]) for x in data["accounts"]), D())
+    )
+    every_note(data, text, page, held)
+
+
 @pytest.mark.parametrize("by", ["year", "security"])
-def test_the_returns_are_the_returns_pages(a: Assistant, demo: int, by: str) -> None:
+def test_the_returns_are_the_returns_pages(a: Assistant, small: int, by: str) -> None:
     for view in View:
         for group in GROUPS:
-            for currency in ("ILS", "USD") if view is View.NET else ("ILS",):
-                asked = given(view=view, group=group, currency=currency)
-                check_returns(a, demo, by=by, **asked)
+            check_returns(a, small, by=by, **given(view=view, group=group))
+    check_returns(a, small, by=by, currency="USD")
     one = result(a, "list_accounts")[0]["accounts"][0]["id"]
-    check_returns(a, demo, by=by, account_id=one, start="2024-03-01", end="2025-06-30")
+    check_returns(a, small, by=by, account_id=one, start="2024-03-01", end="2025-06-30")
     if by == "security":
-        check_returns(a, demo, by=by, account_id=one, yearly=True)
+        check_returns(a, small, by=by, yearly=True)
 
 
 def check_returns(a: Assistant, demo: int, **asked: Any) -> None:
@@ -238,68 +293,89 @@ def check_returns(a: Assistant, demo: int, **asked: Any) -> None:
 
 
 def test_the_costs_are_the_costs_pages(
-    a: Assistant, demo: int, monkeypatch: pytest.MonkeyPatch
+    a: Assistant, small: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(costs, "ROWS", 7)
     one = result(a, "list_accounts")[0]["accounts"][0]["id"]
     asks = [given(group=g, currency=c) for g in GROUPS for c in ("ILS", "USD")]
     for asked in [*asks, {"account_id": one, "end": "2025-06-30"}]:
-        page = get(a, demo, "analytics/costs", **asked)
-        data, text = result(a, "get_costs", **asked)
-        same(data["stated"], page, "currency", "end")
-        assert data["stated"]["view"] is None and "view: none" in text
-        assert data["this_year"] == page["to_date"] and data["all_time"] == page["all_time"]
-        assert data["same_days_last_year"] == page["same_period_last_year"]
-        assert data["years"] == page["totals"]
-        rows, part, n = data["by_account"], data["page"], 1
-        while part["more"]:
-            n += 1
-            more, _ = result(a, "get_costs", **asked, page=n)
-            rows, part = rows + more["by_account"], more["page"]
-        assert len(rows) == part["matching"] and [r["year"] for r in rows] == sorted(
-            (r["year"] for r in rows), reverse=True)  # fmt: skip
-        assert sorted(rows, key=repr) == sorted(page["rows"], key=repr)
-        currency = page["currency"]
-        for c in [data["this_year"], data["all_time"], *data["years"], *data["by_account"]]:
-            least = "at least " if c["total_is_minimum"] else ""
-            says(text, f": {least}{money(D(c['total']), currency)}")
-            says(text, *(money(D(c[k]), currency) for k in (
-                "trading", "account_fees", "crypto", "property_costs", "mortgage_interest",
-                "mortgage_fees", "fund_fees") if D(c[k] or 0)))  # fmt: skip
-        every_note(data, text, page)
+        check_costs(a, small, **asked)
 
 
-def test_the_allocation_is_the_allocation_pages(a: Assistant, demo: int) -> None:
+def check_costs(a: Assistant, demo: int, **asked: Any) -> None:
+    page = get(a, demo, "analytics/costs", **asked)
+    data, text = result(a, "get_costs", **asked)
+    same(data["stated"], page, "currency", "end")
+    assert data["stated"]["view"] is None and "view: none" in text
+    assert data["this_year"] == page["to_date"] and data["all_time"] == page["all_time"]
+    assert data["same_days_last_year"] == page["same_period_last_year"]
+    assert data["years"] == page["totals"]
+    rows, part, n = data["by_account"], data["page"], 1
+    while part["more"]:
+        n += 1
+        more, _ = result(a, "get_costs", **asked, page=n)
+        rows, part = rows + more["by_account"], more["page"]
+    assert len(rows) == part["matching"] and [r["year"] for r in rows] == sorted(
+        (r["year"] for r in rows), reverse=True)  # fmt: skip
+    assert sorted(rows, key=repr) == sorted(page["rows"], key=repr)
+    currency = page["currency"]
+    for c in [data["this_year"], data["all_time"], *data["years"], *data["by_account"]]:
+        least = "at least " if c["total_is_minimum"] else ""
+        says(text, f": {least}{money(D(c['total']), currency)}")
+        says(text, *(money(D(c[k]), currency) for k in (
+            "trading", "account_fees", "crypto", "property_costs", "mortgage_interest",
+            "mortgage_fees", "fund_fees") if D(c[k] or 0)))  # fmt: skip
+    every_note(data, text, page)
+
+
+def test_the_allocation_is_the_allocation_pages(a: Assistant, small: int) -> None:
     one = result(a, "list_accounts")[0]["accounts"][0]["id"]
     asks = [given(group=g, currency=c) for g in GROUPS for c in ("ILS", "USD")]
     for asked in [*asks, {"account_id": one, "day": "2025-06-30"}]:
-        page = get(a, demo, "analytics/allocation", **asked)
-        data, text = result(a, "get_allocation", **asked)
-        slices = ("by_class", "by_region", "by_style", "by_manager", "by_currency",
-                  "by_currency_exposure", "by_account")  # fmt: skip
-        same(data, page, "total", "exposure", "margin", "mortgages", "stocks", "concentration",
-             *slices)  # fmt: skip
-        day = page["day"]
-        assert (data["stated"]["start"], data["stated"]["end"]) == (day, day)
-        assert f"days: {date.fromisoformat(day):%d/%m/%Y};" in text
-        currency = page["currency"]
-        for s in [x for name in slices for x in page[name]]:
-            says(text, money(D(s["value"]), currency))
-        tags = get(a, demo, "analytics/returns", by="tag", **{
-            "end" if k == "day" else k: v for k, v in asked.items()
-        })  # fmt: skip
-        assert [(t["kind"], t["name"], t["value"]) for t in data["by_tag"]] == [
-            (t["kind"], t["name"], t["value"]) for t in tags["tags"]
-        ]
-        assert data["tags_overlap"] is tags["overlap"]
-        assert all(f'Tag "{t["name"]}"' in text for t in data["by_tag"] if t["kind"] == "tag")
-        every_note(data, text, page)
-        named = {s["id"] for s in data["securities"]}
-        assert {i for t in data["by_tag"] for i in t["security_ids"]} <= named
+        check_allocation(a, small, **asked)
     with db(a.browser.client).sessions.begin() as s:
+        s.query(SecurityTag).delete()
         s.query(PortfolioTag).delete()
     data, text = result(a, "get_allocation")
     assert data["by_tag"] == [] and "the portfolio has no tags" in text
+
+
+def check_allocation(a: Assistant, demo: int, **asked: Any) -> None:
+    page = get(a, demo, "analytics/allocation", **asked)
+    data, text = result(a, "get_allocation", **asked)
+    slices = ("by_class", "by_region", "by_style", "by_manager", "by_currency",
+              "by_currency_exposure", "by_account")  # fmt: skip
+    same(data, page, "total", "exposure", "margin", "mortgages", "stocks", "concentration",
+         *slices)  # fmt: skip
+    day = page["day"]
+    assert (data["stated"]["start"], data["stated"]["end"]) == (day, day)
+    assert f"days: {date.fromisoformat(day):%d/%m/%Y};" in text
+    currency = page["currency"]
+    for s in [x for name in slices for x in page[name]]:
+        says(text, money(D(s["value"]), currency))
+    tags = get(a, demo, "analytics/returns", by="tag", **{
+        "end" if k == "day" else k: v for k, v in asked.items()
+    })  # fmt: skip
+    assert [(t["kind"], t["name"], t["value"]) for t in data["by_tag"]] == [
+        (t["kind"], t["name"], t["value"]) for t in tags["tags"]
+    ]
+    assert data["tags_overlap"] is tags["overlap"]
+    assert all(f'Tag "{t["name"]}"' in text for t in data["by_tag"] if t["kind"] == "tag")
+    every_note(data, text, page)
+    named = {s["id"] for s in data["securities"]}
+    assert {i for t in data["by_tag"] for i in t["security_ids"]} <= named
+
+
+def test_the_demos_figures_are_the_pages(a: Assistant, demo: int) -> None:
+    """A portfolio with everything pages show: tracks, history typed by hand, tags, homes."""
+    check_summary(a, demo)
+    check_returns(a, demo, by="year")
+    check_returns(a, demo, by="security")
+    check_costs(a, demo)
+    check_allocation(a, demo)
+    data, text = result(a, "get_summary")
+    assert "fund_balance" in {h["what"] for h in data["holdings"]}
+    assert "includes manual history" in text
 
 
 def test_the_transactions_are_the_transactions_pages(
