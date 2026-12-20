@@ -38,7 +38,7 @@ from tik.db.models import (
 )
 from tik.db.session import open_database
 from tik.importers.base import ReportFile
-from tik.importers.manual import CORRECTION_ACTION
+from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION
 from tik.importers.phoenix import CURRENT_DEPOSITS, YEARLY_DEPOSITS
 from tik.ingest.rebuild import rebuild
 from tik.ingest.staging import ImportService
@@ -319,8 +319,9 @@ def test_the_stretch_stops_at_the_first_month_without_a_return(
     assert imp.report_kind is None and imp.status is ImportStatus.COMMITTED
 
 
-def test_an_owner_correction_replaces_that_months_deposit(
-    session: Session, portfolio: Portfolio
+@pytest.mark.parametrize("prefix", [CORRECTION_ACTION, HISTORY_ACTION])
+def test_a_row_the_owner_typed_replaces_that_months_deposit(
+    session: Session, portfolio: Portfolio, prefix: str
 ) -> None:
     add_track(session, RETURNS)
     account = base(session, portfolio)
@@ -340,7 +341,7 @@ def test_an_owner_correction_replaces_that_months_deposit(
             fingerprint="own",
             value_date=date(2026, 1, 10),
             type=T.CASH_DEPOSIT,
-            raw_action=f"{CORRECTION_ACTION} deposit",
+            raw_action=f"{prefix}deposit",
             currency="ILS",
             amount_ccy=D("2000.00"),
             amount_ils=D("2000.00"),

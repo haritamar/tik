@@ -21,7 +21,7 @@ from tik.db.migrate import migrate
 from tik.db.models import Account, Import, Portfolio, Transaction
 from tik.db.session import open_database
 from tik.importers.base import ReportFile
-from tik.importers.manual import CORRECTION_ACTION, CORRECTION_VERSION
+from tik.importers.manual import CORRECTION_ACTION, CORRECTION_VERSION, HISTORY_ACTION
 from tik.importers.phoenix import RESTATED
 from tik.ingest.estimates import _official
 from tik.ingest.staging import ImportService
@@ -342,6 +342,96 @@ def test_the_owners_deposits_replace_the_estimated_ones(
     assert gain.amount_ccy == D("39000.00")
 
 
+def history(covers: str, *rows: str) -> ReportFile:
+    head = ["tik manual history,1", "institution,clal", f"covers,{covers}"]
+    cols = "date,action,security,name,quantity,price,currency,amount,fee,tax,note"
+    return ReportFile("h.csv", ("\n".join([*head, "", cols, *rows]) + "\n").encode("utf-8-sig"))
+
+
+@pytest.mark.parametrize(
+    "order", [("history", 2023, 2025), ("history", 2025, 2023), (2025, "history", 2023)]
+)
+def test_manual_history_left_in_a_gap_is_the_owners_deposits(
+    session: Session, settings: Settings, portfolio: Portfolio, order: tuple[str | int, ...]
+) -> None:
+    """The 2023 report arrives after a history file that runs over 2023 and 2024: it replaces the
+    2023 rows, and those of 2024 are the gap's own deposits, not money on top of the estimate."""
+    from tik.ingest.rebuild import rebuild
+
+    opening = raised(D("40000"))
+    files: dict[str | int, ReportFile] = {
+        2023: yearly(2023),
+        2025: yearly(2025, opening),
+        "history": history("01/01/2023,31/12/2024", "15/05/2023,deposit,,,,,ILS,700,,,",
+                           "15/03/2024,deposit,,,,,ILS,5000,,,"),
+    }  # fmt: skip
+    account = commit_all(service(session, settings, portfolio), [files[name] for name in order])
+
+    def check() -> None:
+        (typed,) = [r for r in balance_rows(session) if r[1].startswith(HISTORY_ACTION)]
+        assert (typed[0], typed[2]) == (date(2024, 3, 15), D(5000))
+        (gain,) = estimated(session)  # no estimated deposits beside the typed one
+        assert (gain.raw_action, gain.amount_ccy) == (UNREPORTED_RETURN, D("35000.00"))
+        # The rows before 2025 add up to what its report opens with.
+        before = [amount for day, _, amount in balance_rows(session) if day < date(2025, 1, 1)]
+        assert sum(before, D(0)) == sum(opening, D(0))
+        health = account_health(session, account)
+        assert [m.code for m in health.messages] == ["unreported_period_gain_estimated"]
+
+    check()
+    session.commit()
+    rebuild(session, settings)
+    session.expire_all()
+    check()
+
+
+@pytest.mark.parametrize("kind", ["history", "correction"])
+def test_a_typed_row_in_another_currency_fails_health(
+    session: Session, settings: Settings, portfolio: Portfolio, kind: str
+) -> None:
+    """Dollars can't be taken off a jump in shekels: said, rather than valued wrong."""
+    row = "15/03/2024,deposit,,,,,USD,1000,,,"
+    later = yearly(2025, raised(D("40000")))
+    files = (
+        [history("01/01/2023,31/12/2024", row), yearly(2023), later]
+        if kind == "history"
+        else [yearly(2023), later, correction(row)]
+    )
+    account = commit_all(service(session, settings, portfolio), files)
+    assert sum(t.amount_ccy for t in estimated(session)) == D(40000)  # as with nothing typed
+    health = account_health(session, account)
+    assert health.status == "fail"
+    assert "report_starts_away" in [m.code for m in health.messages]
+
+
+@pytest.mark.parametrize("prefix", [HISTORY_ACTION, CORRECTION_ACTION])
+def test_typed_rows_count_by_their_action_whatever_file_holds_them(
+    session: Session, settings: Settings, portfolio: Portfolio, prefix: str
+) -> None:
+    """A batch of added rows can hold both kinds, and has no period of its own."""
+    _, account = two_reports(session, settings, portfolio)
+    batch = Import(
+        portfolio_id=portfolio.id, account_id=account.id, institution=account.institution,
+        report_kind=ReportKind.TRANSACTIONS, file_name="added.json", file_sha256="a" * 64,
+        raw_path="x", imported_at=datetime.now(UTC), parser_version="manual-added-1",
+        status=ImportStatus.COMMITTED, summary_json={},
+    )  # fmt: skip
+    session.add(batch)
+    session.flush()
+    session.add(
+        Transaction(
+            account_id=account.id, import_id=batch.id, fingerprint="added",
+            value_date=date(2024, 3, 15), type=T.CASH_DEPOSIT, raw_action=f"{prefix}deposit",
+            currency="ILS", amount_ccy=D(5000), amount_ils=D(5000), raw_json={},
+        )
+    )  # fmt: skip
+    session.flush()
+    derive_unreported(session, portfolio.id)
+    assert [(t.raw_action, t.amount_ccy) for t in estimated(session)] == [
+        (UNREPORTED_RETURN, D("35000.00"))
+    ]
+
+
 def test_a_rebuild_derives_the_estimate_again(
     session: Session, settings: Settings, portfolio: Portfolio
 ) -> None:
@@ -391,6 +481,41 @@ def test_a_gap_between_two_zero_balances_is_bridged_without_rows(
     )
     assert not report.problems and len(report.lines) == 1
     assert not any("unreported" in n for n in report.lines[0].notes)  # no estimate to label
+
+
+@pytest.mark.parametrize(
+    ("typed", "gain", "code"),
+    [
+        (["deposit,,,,,ILS,100"], ["-100.00"], "unreported_period_gain_estimated"),
+        (["deposit,,,,,ILS,100", "withdrawal,,,,,ILS,100"], [], "account_empty_between"),
+    ],
+)
+def test_rows_typed_between_two_zero_balances_end_at_zero(
+    session: Session, settings: Settings, portfolio: Portfolio,
+    typed: list[str], gain: list[str], code: str,
+) -> None:  # fmt: skip
+    """The balances on both sides agree with the reports, whatever was typed between them."""
+    rows = [f"{n + 1}/03/2022,{row},,," for n, row in enumerate(typed)]
+    account = commit_all(
+        service(session, settings, portfolio),
+        [yearly(2021, close_out=True), yearly(2023), correction(*rows)],
+    )
+    assert [t.amount_ccy for t in estimated(session)] == [D(x) for x in gain]
+    assert [m.code for m in account_health(session, account).messages] == [code]
+
+
+def test_a_row_typed_in_a_long_gap_between_zero_balances_fails_health(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """Too long to estimate: the history before it isn't dropped, and health says what is off."""
+    files = [yearly(2020, close_out=True), yearly(2023)]
+    typed = correction("01/03/2021,deposit,,,,,ILS,100,,,")
+    account = commit_all(service(session, settings, portfolio), [*files, typed])
+    assert estimated(session) == []
+    health = account_health(session, account)
+    assert health.status == "fail" and health.coverage.start == date(2020, 1, 1)
+    (off,) = [m for m in health.messages if m.code == "report_starts_away"]
+    assert off.params["amount"] == "100.00"
 
 
 def test_a_phoenix_fund_emptied_and_refilled_is_bridged_too(
