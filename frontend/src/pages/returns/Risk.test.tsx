@@ -65,8 +65,11 @@ function show(risk: Partial<RiskOut> = {}, real = false, currency = "ILS") {
   );
 }
 
+// In the order the page shows them.
+const KINDS = ["volatility", "fall", "sharpe"];
+
 const card = (kind: string) => {
-  const found = document.querySelector(`[data-fb="risk-${kind}"]`);
+  const found = document.querySelectorAll('[data-fb="risk-figure"]')[KINDS.indexOf(kind)];
   if (!found) throw new Error(`no ${kind}`);
   return found;
 };
@@ -133,7 +136,7 @@ describe("The risk figures", () => {
     window.localStorage.setItem("tik-language", "en");
     show(none("risk_too_short"));
     expect(screen.getByText(/at least 24 whole months in the period/)).toHaveTextContent("12");
-    expect(document.querySelector('[data-fb="risk-sharpe"]')).toBeNull();
+    expect(document.querySelector('[data-fb="risk-figure"]')).toBeNull();
   });
 
   it("names the accounts left out, those with one reason together", () => {
@@ -186,7 +189,7 @@ describe("The risk figures", () => {
   it("is nothing where the server sends none", () => {
     fakeApi(portfolioRoutes());
     renderWithProviders(<RiskFigures row={{ ...row(), risk: null }} real={false} currency="ILS" />);
-    expect(document.querySelector('[data-fb="risk-sharpe"]')).toBeNull();
+    expect(document.querySelector('[data-fb="risk-figure"]')).toBeNull();
   });
 
   it("fills a table's row: figures, or one short reason across", () => {

@@ -129,7 +129,7 @@ export function RiskFigures({
         <>
           <Group gap={24} align="flex-start" wrap="wrap">
             {figuresOf(risk, real, language).map((f) => (
-              <Stack key={f.kind} gap={2} style={{ flex: "1 1 180px" }} data-fb={`risk-${f.kind}`}>
+              <Stack key={f.kind} gap={2} style={{ flex: "1 1 180px" }} data-fb="risk-figure">
                 <Text fz={14} c={token("muted")}>
                   {t(`returns.risk.${f.kind}`)}
                 </Text>

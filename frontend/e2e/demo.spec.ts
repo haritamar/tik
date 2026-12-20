@@ -28,7 +28,7 @@ const SHOWS: Record<PageId, readonly string[]> = {
   ],
   returns: [
     "kpi",
-    "risk-sharpe",
+    "risk-figure",
     "annual-returns-chart [data-bar]",
     "accounts-table tbody tr",
     "tags-table tbody tr",
