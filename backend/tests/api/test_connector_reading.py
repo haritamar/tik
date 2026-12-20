@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from tik import waiting
 from tik.api.analytics_schemas import MessageOut, PriceGapOut
@@ -32,7 +32,7 @@ from tik.db.enums import (
     SecurityKind,
     TransactionType,
 )
-from tik.db.models import Account, Import, Portfolio, Security
+from tik.db.models import Account, Import, Portfolio, Security, Transaction
 from tik.importers.manual import ACTIONS
 from tik.reconcile import fund_questions, health
 from tik.reconcile.freshness import local_today
@@ -398,6 +398,9 @@ def test_the_days_a_row_may_be_added_on(a: Assistant, monkeypatch: pytest.Monkey
         for start, end in ((date(2023, 1, 1), date(2023, 12, 31)),
                            (date(2025, 1, 1), date(2025, 12, 31))):  # fmt: skip
             pensions.report(s, pension, start, end, "1000.00")
+        still = pensions.pension_account(s, portfolio, "No movements")
+        quiet = pensions.report(s, still, date(2024, 1, 1), date(2024, 12, 31), "0")
+        s.execute(delete(Transaction).where(Transaction.import_id == quiet.id))
     home = b.client.post("/api/properties", json={
         "name": "Flat", "country": "IL", "occupancy": "rented", "city": "Haifa",
         "street": "5 Invented St", "area_sqm": "71.5",
@@ -422,6 +425,10 @@ def test_the_days_a_row_may_be_added_on(a: Assistant, monkeypatch: pytest.Monkey
         (None, "2022-12-31", "history"),
         ("2024-01-01", "2024-12-31", "correction"),
         ("2026-01-01", "2026-12-01", "correction"),
+    ]
+    assert days("No movements") == [
+        (None, "2023-12-31", "history"),
+        ("2025-01-01", "2026-12-01", "correction"),
     ]
     assert days("Flat") == [("2023-05-01", "2026-12-01", "property")]
     assert by_name["Flat"]["property"] == {
