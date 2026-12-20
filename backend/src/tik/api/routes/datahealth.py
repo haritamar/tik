@@ -97,7 +97,7 @@ from tik.reconcile.fund_questions import (
     ticker_questions,
     yahoo_ticker,
 )
-from tik.reconcile.health import account_health, portfolio_health
+from tik.reconcile.health import AccountHealth, account_health, portfolio_health
 from tik.reconcile.kind_questions import (
     KindClosedError,
     KindNotAManagerError,
@@ -648,8 +648,12 @@ def transfers_check(session: Session, portfolio: Portfolio) -> TransfersOut:
     )
 
 
-def _transfers(session: Session, portfolio: Portfolio) -> TransfersOut:
-    found = transfer_questions(session, portfolio.id)  # each suggestion computed once
+def transfers_open(
+    session: Session, portfolio: Portfolio, healths: dict[int, AccountHealth] | None = None
+) -> TransfersOut:
+    """The open questions alone (`answered` is empty). `healths`: the accounts' health now, when
+    the caller has it."""
+    found = transfer_questions(session, portfolio.id, healths)  # each suggestion computed once
     pairs = [PairOut(out_id=p.out_id, in_id=p.in_id, security_id=p.security_id,
                      quantity=p.quantity, business_days=p.business_days)
              for p in found.pairs]  # fmt: skip
@@ -663,19 +667,19 @@ def _transfers(session: Session, portfolio: Portfolio) -> TransfersOut:
                               quantity=u.quantity, value_date=u.value_date,
                               question=unmatched_question(session, u))
                  for u in found.unmatched]  # fmt: skip
+    return TransfersOut(
+        pairs=pairs, cash_pairs=cash_pairs, arrivals=arrivals, unmatched=unmatched, answered=[]
+    )
+
+
+def _transfers(session: Session, portfolio: Portfolio) -> TransfersOut:
     answered = [AnswerOut(out_id=a.out_id, kind=a.kind, in_id=a.in_id,
                           account_id=a.account_id, outcome=a.outcome, security_id=a.security_id,
                           quantity=a.quantity, value_date=a.value_date, amount=a.amount,
                           currency=a.currency, deposit_account_id=a.deposit_account_id,
                           deposit_date=a.deposit_date, deposit_amount=a.deposit_amount)
                 for a in answers(session, portfolio.id)]  # fmt: skip
-    return TransfersOut(
-        pairs=pairs,
-        cash_pairs=cash_pairs,
-        arrivals=arrivals,
-        unmatched=unmatched,
-        answered=answered,
-    )
+    return transfers_open(session, portfolio).model_copy(update={"answered": answered})
 
 
 @router.post(
@@ -743,15 +747,19 @@ def confirm_transfer_arrival(
 def add_arrival(
     session: Session, portfolio_id: int, out_id: int, account_id: int,
     before: Callable[[], object] = lambda: None,
+    healths: dict[int, AccountHealth] | None = None,
 ) -> None:  # fmt: skip
-    """Record an arrival tik suggests, as `link_pair`."""
-    suggested = {(a.out_id, a.account_id) for a in suggest_arrivals(session, portfolio_id)}
+    """Record an arrival tik suggests, as `link_pair`. `healths`: the accounts' health now, when
+    the caller has it."""
+    found = suggest_arrivals(session, portfolio_id, healths=healths)
+    suggested = {(a.out_id, a.account_id) for a in found}
     if (out_id, account_id) not in suggested:
         raise ApiError(
             409, "not_suggested", "not an arrival tik suggests (see GET /health/transfers)"
         )
     before()
-    confirm_arrival(session, portfolio_id, out_id, account_id)  # likewise
+    health = None if healths is None else healths[account_id]
+    confirm_arrival(session, portfolio_id, out_id, account_id, health)  # likewise
 
 
 @router.post(

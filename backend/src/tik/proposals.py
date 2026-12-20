@@ -39,6 +39,7 @@ if TYPE_CHECKING:
         SplitQuestionOut,
         TrackLinkOut,
     )
+    from tik.reconcile.health import AccountHealth
 
     type About = (
         QuietOut | SplitQuestionOut | TrackLinkOut | ClosedOut | SameFundOut | KindQuestionOut
@@ -228,10 +229,17 @@ def asked_now(session: Session, settings: Settings, portfolio_id: int) -> list[A
     ]
 
 
-def transfers_now(session: Session, portfolio_id: int) -> list[Asked]:
-    """Those about transfers alone: an answer to another question can change them (a quiet period
-    makes an account's opening known, say)."""
-    return [_asked(session, w) for w in waiting.transfers(session, portfolio_id)]
+def transfer_now(
+    session: Session, portfolio_id: int, subject: str, healths: dict[int, AccountHealth]
+) -> dict[str, Asked]:
+    """The question about one transfer as it is asked now, by its subject (empty: it isn't asked):
+    an answer to another question can change it (a quiet period makes an account's opening known,
+    say). `healths`: the accounts' health now (`transfers.healths_of`)."""
+    return by_subject(
+        _asked(session, w)
+        for w in waiting.transfers(session, portfolio_id, healths)
+        if isinstance(w.about, TransferOut) and transfer_subject(w.about.row) == subject
+    )
 
 
 def by_subject(found: Iterable[Asked]) -> dict[str, Asked]:
