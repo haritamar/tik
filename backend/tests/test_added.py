@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.report import manual_history_note
+from tik.api.previews import previewed
 from tik.config import Settings, get_settings
 from tik.db.enums import ImportStatus, Institution, PropertyItem, TransactionType
 from tik.db.migrate import migrate
@@ -26,6 +27,7 @@ from tik.importers.detect import UnrecognizedFormatError, detect, parse_file
 from tik.ingest.added_rows import ADDED, Kind, Refusal, Reports
 from tik.ingest.rebuild import rebuild
 from tik.ingest.staging import (
+    COMMITTED_SEQ,
     AlreadyImportedError,
     AlreadyWaitingError,
     ImportError_,
@@ -196,6 +198,8 @@ GOOD = row("2024-12-10")
         ([], {}, "no movements"),
         (["x"], {}, "row 1: not an object"),
         ([row("10/12/2024")], {}, "row 1: a date must be written YYYY-MM-DD"),
+        ([row("20241210")], {}, "row 1: a date must be written YYYY-MM-DD"),
+        ([row("2024-12-10", note="a\0b")], {}, "can't be kept"),
         ([row("2024-12-10", through="owner")], {}, "row 1: unknown field 'through'"),
         ([row("2024-12-10", quantity=10)], {}, "'quantity' must be text"),
         ([row("2024-12-10", unclear=["colour"])], {}, "must list fields of the row"),
@@ -379,9 +383,43 @@ def test_rows_left_out_stay_out_in_a_rebuild(
     assert (imp.summary_json or {})[ADDED] == {"left_out": [2, 3], "kinds": {"1": "correction"}}
 
 
+def test_a_rebuild_does_not_decide_again(
+    svc: ImportService, session: Session, settings: Settings
+) -> None:
+    """Each row stays what it was saved as, and is taken without asking where it may go, also when
+    the report or the history that decided it isn't there as the batch is read again."""
+    account = official_otsar(svc)
+    typed = svc.stage(
+        manual(["10/12/2024,buy,2222222,ETF,1,15,ILS,,,,"], covers="01/12/2024,31/12/2024")
+    )
+    svc.commit(typed.id)
+    add(svc, batch(account.id, row("2024-12-20"), row("2025-01-20")))
+    saved = added(session)
+    assert sorted(saved.values()) == ["correction: buy", "manual: buy"]
+    typed.status = ImportStatus.DISCARDED
+    report = session.scalars(select(Import).where(Import.file_name == "o.xls")).one()
+    report.summary_json = {**(report.summary_json or {}), COMMITTED_SEQ: 100}  # read last
+    rebuilt(session, settings)
+    assert added(session) == saved
+
+
+def test_the_preview_of_a_second_copy_asks_for_no_period(
+    svc: ImportService, session: Session
+) -> None:
+    account = official_otsar(svc)
+    file = batch(account.id, row("2025-01-10"))
+    one = svc.stage(file, added=True)
+    one.status = ImportStatus.DISCARDED
+    session.flush()
+    add(svc, file)
+    one.status = ImportStatus.STAGED
+    assert previewed(svc, one).blockers == ["these rows were already added"]
+
+
 def test_sent_twice_it_is_one_batch(svc: ImportService, session: Session) -> None:
     account = official_otsar(svc)
-    file = batch(account.id, row("2025-01-10"), row("2025-01-11"))
+    covers = ["2024-12-01", "2024-12-31"]  # with a period, as a file that would be read again
+    file = batch(account.id, row("2024-12-10"), row("2024-12-11"), covers=covers)
     waiting = svc.stage(file, added=True)
     with pytest.raises(AlreadyWaitingError) as again:
         svc.stage(file, added=True)

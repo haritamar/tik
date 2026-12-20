@@ -163,6 +163,8 @@ def _text(found: Mapping[str, object], key: str, where: str) -> str:
         return ""
     if not isinstance(value, str):
         raise ParseError(f"{where}: {key!r} must be text")
+    if "\0" in value:  # Postgres can't keep it
+        raise ParseError(f"{where}: {key!r} has a character that can't be kept")
     return value.strip()
 
 
@@ -179,9 +181,12 @@ def _institution(value: str) -> Institution:
 
 def _day(text: object, where: str) -> date:
     try:
-        return date.fromisoformat(text if isinstance(text, str) else "")
+        day = date.fromisoformat(text if isinstance(text, str) else "")
     except ValueError:
-        raise ParseError(f"{where}: a date must be written YYYY-MM-DD") from None
+        day = None
+    if day is None or day.isoformat() != text:  # Python also reads 20241210 and 2024-W50-2
+        raise ParseError(f"{where}: a date must be written YYYY-MM-DD")
+    return day
 
 
 def _days(data: Mapping[str, object], key: str) -> tuple[date, date] | None:
