@@ -22,7 +22,16 @@ const KINDS = ["appraisal", "comparable_sales", "known_value", "tax_assessment"]
 type Kind = PropertyValue["kind"];
 
 /** Enters what a property was worth on a day, and corrects or deletes a value entered before. */
-export function ValuesDialog({ property, onClose }: { property: Property; onClose: () => void }) {
+export function ValuesDialog({
+  property,
+  onSales,
+  onClose,
+}: {
+  property: Property;
+  /** Opens the form of similar homes sold: for a new estimate, or to correct one made there. */
+  onSales: (value: PropertyValue | null) => void;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const { language } = useLanguage();
   const save = useSaveValue(property.account_id);
@@ -62,6 +71,15 @@ export function ValuesDialog({ property, onClose }: { property: Property; onClos
         <Text fz={14} c={token("muted")}>
           {t("realEstate.values.note")}
         </Text>
+        <Group gap={8}>
+          <ActionButton
+            onClick={() => {
+              onSales(null);
+            }}
+          >
+            {t("realEstate.sales.open")}
+          </ActionButton>
+        </Group>
         <form
           noValidate
           onSubmit={(e) => {
@@ -157,13 +175,23 @@ export function ValuesDialog({ property, onClose }: { property: Property; onClos
                     {t(`realEstate.values.kinds.${v.kind}`)}, <Isolated>{dayOf(v)}</Isolated>
                     {v.id === start?.id && ` · ${t("realEstate.values.start")}`}
                   </span>
+                  {v.sales && v.low !== null && v.high !== null && (
+                    <span style={{ color: token("muted") }}>
+                      {t("realEstate.sales.madeOf", { count: v.sales.length })}{" "}
+                      {t("property.range", {
+                        low: formatMoney(v.low, property.currency, language),
+                        high: formatMoney(v.high, property.currency, language),
+                      })}
+                    </span>
+                  )}
                 </Stack>
                 {v.id !== start?.id && (
                   <Group gap={8}>
                     <ActionButton
                       aria-label={t("realEstate.values.editOf", { date: dayOf(v) })}
                       onClick={() => {
-                        fill(v);
+                        if (v.sales) onSales(v);
+                        else fill(v);
                       }}
                     >
                       {t("realEstate.values.edit")}

@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tik.access import lock_portfolio
+from tik.analytics.comparable_sales import ENOUGH, Sale
 from tik.analytics.loan_interest import InterestBasis, LoanInterest, last_due
 from tik.analytics.market import Market
 from tik.analytics.property_returns import Figures, property_figures
@@ -35,7 +36,9 @@ from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
 from tik.api.property_schemas import (
     AddressAnswerIn,
+    BroughtOut,
     CashOnCashOut,
+    ComparisonOut,
     IndexAreaOut,
     MortgageMonthOut,
     MortgageOut,
@@ -50,6 +53,9 @@ from tik.api.property_schemas import (
     PropertyPeriodOut,
     PropertyValueIn,
     PropertyValueOut,
+    SaleCheckOut,
+    SalesIn,
+    SalesSaveIn,
     TownOut,
 )
 from tik.api.schemas import MAX_ID, Id
@@ -65,11 +71,15 @@ from tik.properties import (
     add_property,
     check_area,
     check_index,
+    compare_sales,
     delete_property,
     delete_value,
     index_of,
+    nadlan_page,
+    nadlan_url,
     release_files,
     rows_of,
+    save_sales,
     set_purchase_costs,
     set_start,
     set_value,
@@ -80,9 +90,14 @@ from tik.reconcile.freshness import local_today
 router = APIRouter(tags=["properties"])
 
 
+CONFLICTS = {
+    "purchase_exists", "value_exists", "last_value", "has_rows", "rows_before",
+    "sales_unanswered", "estimate_changed",
+}  # fmt: skip
+
+
 def _refused(e: PropertyError) -> ApiError:
-    taken = e.code in ("purchase_exists", "value_exists", "last_value", "has_rows", "rows_before")
-    return ApiError(409 if taken else 422, e.code, str(e))
+    return ApiError(409 if e.code in CONFLICTS else 422, e.code, str(e))
 
 
 def _save(session: Session) -> None:
@@ -144,7 +159,8 @@ def _out(session: Session, details: Property) -> PropertyOut:
         currency=account.base_currency, city=details.city, street=details.street,
         area_sqm=details.area_sqm, occupancy=details.occupancy,
         has_mortgage=details.has_mortgage, index_series=details.index_series,
-        purchase_costs=details.purchase_costs, location=_location(details),
+        purchase_costs=details.purchase_costs, nadlan_url=nadlan_url(details.nadlan_page),
+        location=_location(details),
         values=[PropertyValueOut.model_validate(v) for v in values_of(session, account.id)],
         estimate=None if found is None else PropertyEstimateOut.of(found),
         mortgage=None if home is None or home.interest is None
@@ -184,6 +200,10 @@ def _costs(text: str | None) -> Decimal | None:
 
 def _area(text: str | None) -> Decimal | None:
     return None if text is None else check_area(Decimal(text))
+
+
+def _page(country: str, link: str | None) -> str | None:
+    return None if link is None else nadlan_page(country, link)
 
 
 @router.get("/properties", operation_id="listProperties")
@@ -269,8 +289,8 @@ def create_property(
 ) -> PropertyOut:
     """Add a property, starting at its purchase or at a value known on a day. Errors (422):
     unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
-    unknown_index, bad_amount, bad_area, bad_costs, costs_without_purchase, future_date,
-    too_early, before_purchase (the current value)."""
+    unknown_index, bad_amount, bad_area, bad_costs, bad_link, costs_without_purchase,
+    future_date, too_early, before_purchase (the current value)."""
     try:
         details = add_property(
             session, portfolio, name=body.name, country=body.country, occupancy=body.occupancy,
@@ -280,6 +300,7 @@ def create_property(
             else index_of(body.country, body.city),
         )  # fmt: skip
         set_purchase_costs(session, details, _costs(body.purchase_costs))
+        details.nadlan_page = _page(details.country, body.nadlan_link)
         if body.current_value is not None:
             set_value(session, details, _given(body.current_value), local_today())
     except PropertyError as e:
@@ -301,7 +322,8 @@ def update_property(
     """Change a property's details, all or none. A new city moves it to that city's index unless
     `index_series` is given too. A purchase before the known value the property started from
     leaves that value in place; a start that is no purchase drops the purchase costs. Errors:
-    unknown_city, unknown_index, bad_area, bad_costs, costs_without_purchase, occupancy_required,
+    unknown_city, unknown_index, bad_area, bad_costs, bad_link (not an address's page on
+    nadlan.gov.il, or not in Israel), costs_without_purchase, occupancy_required,
     and a value's (422); rows_before, value_exists (409)."""
     given = body.model_fields_set
     account = session.get_one(Account, details.account_id)
@@ -319,6 +341,8 @@ def update_property(
             details.index_series = index_of(details.country, body.city)
         if "area_sqm" in given:
             details.area_sqm = _area(body.area_sqm)
+        if "nadlan_link" in given:
+            details.nadlan_page = _page(details.country, body.nadlan_link)
     except PropertyError as e:
         raise _refused(e) from e
     except IntegrityError as e:  # the same value came in from another request
@@ -516,6 +540,71 @@ def remove_value(
         delete_value(session, details, _value(session, details, value_id))
     except PropertyError as e:
         raise _refused(e) from e
+    _values_changed(session, details, preview_again)
+    return _out(session, details)
+
+
+def _sales(body: SalesIn) -> list[Sale]:
+    return [
+        Sale(s.date, Decimal(s.area_sqm), Decimal(s.price), Decimal(s.share),
+             None if s.rooms is None else Decimal(s.rooms), s.floor, s.note)
+        for s in body.sales
+    ]  # fmt: skip
+
+
+def _corrected(session: Session, details: Property, body: SalesIn) -> PropertyValue | None:
+    return None if body.value_id is None else _value(session, details, body.value_id)
+
+
+@router.post(
+    "/properties/{account_id}/sales/preview",
+    dependencies=[NoRebuild],
+    operation_id="previewComparableSales",
+)
+def preview_sales(
+    body: SalesIn, session: WritableSessionDep, details: WritablePropertyDep
+) -> ComparisonOut:
+    """What sales of similar homes say the property is worth, and what to ask about them. Saves
+    nothing. Errors (422): no_area (the property's own isn't known), bad_area, bad_amount,
+    bad_share, too_early."""
+    old = _corrected(session, details, body)
+    today = local_today()
+    try:
+        found = compare_sales(session, details, _sales(body), old.date if old else today, today)
+    except PropertyError as e:
+        raise _refused(e) from e
+    cents = Decimal("0.01")
+    return ComparisonOut(
+        day=found.day, basis=found.basis, index_day=found.index_day,
+        sales=[BroughtOut(whole=b.whole.quantize(cents), price=b.price.quantize(cents),
+                          per_sqm=b.per_sqm.quantize(cents)) for b in found.sales],
+        checks=[SaleCheckOut.model_validate(c) for c in found.checks],
+        amount=found.amount, low=found.low, high=found.high, enough=ENOUGH,
+    )  # fmt: skip
+
+
+@router.post(
+    "/properties/{account_id}/sales",
+    dependencies=[NoRebuild],
+    operation_id="saveComparableSales",
+)
+def save_comparable_sales(
+    body: SalesSaveIn,
+    session: WritableSessionDep,
+    details: WritablePropertyDep,
+    preview_again: PreviewAgainDep,
+) -> PropertyOut:
+    """Save the estimate from sales as today's value, or correct an earlier estimate. Errors: the
+    preview's, too_few_sales, not_from_sales (422); sales_unanswered, estimate_changed (the index
+    or the day moved since the preview), value_exists (409)."""
+    try:
+        save_sales(session, details, _sales(body), local_today(), amount=Decimal(body.amount),
+                   agreed=body.agreed, old=_corrected(session, details, body))  # fmt: skip
+    except PropertyError as e:
+        raise _refused(e) from e
+    except IntegrityError as e:  # the same value came in from another request
+        session.rollback()
+        raise ApiError(409, "property_changed", "it changed at the same time: try again") from e
     _values_changed(session, details, preview_again)
     return _out(session, details)
 

@@ -452,6 +452,9 @@ class Property(Base):
     matched_address: Mapped[str | None] = mapped_column(String(600))
     latitude: Mapped[float | None] = mapped_column(Float)
     longitude: Mapped[float | None] = mapped_column(Float)
+    # Its page on nadlan.gov.il, e.g. "address:123" (`tik.properties.nadlan_url`): only a link, as
+    # tik never reads the site.
+    nadlan_page: Mapped[str | None] = mapped_column(String(32))
 
 
 class PropertyValue(Base):
@@ -479,6 +482,11 @@ class PropertyValue(Base):
     kind: Mapped[PropertyValueKind] = mapped_column(
         str_enum(PropertyValueKind, "property_value_kind")
     )
+    # Of an estimate tik made from sales (`tik.analytics.comparable_sales`): its range, and the
+    # sales as entered. None for an amount the user typed.
+    low: Mapped[Decimal | None] = mapped_column(Money)
+    high: Mapped[Decimal | None] = mapped_column(Money)
+    sales: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class LoanYear(Base):

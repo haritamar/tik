@@ -13,6 +13,9 @@ export type PropertyIn = S["PropertyIn"];
 export type PropertyPatch = S["PropertyPatch"];
 export type PropertyValue = S["PropertyValueOut"];
 export type PropertyValueIn = S["PropertyValueIn"];
+export type Sale = S["SaleOut"];
+export type SalesIn = S["SalesIn"];
+export type Comparison = S["ComparisonOut"];
 export type Places = S["PlacesOut"];
 
 export function useProperties() {
@@ -105,6 +108,32 @@ export function useSaveValue(id: number) {
               body,
             }),
           ),
+  );
+}
+
+/** What sales of similar homes say the property is worth. Nothing is saved, so no figure moves. */
+export function usePreviewSales(id: number) {
+  const { portfolioId } = usePortfolioScope();
+  return useMutation({
+    mutationFn: async (body: SalesIn) =>
+      unwrap(
+        await api.POST("/api/properties/{account_id}/sales/preview", {
+          params: { ...forPortfolio(portfolioId).params, path: { account_id: id } },
+          body,
+        }),
+      ),
+  });
+}
+
+/** Saves the estimate that was shown, with the checks that were answered. */
+export function useSaveSales(id: number) {
+  return usePropertyChange(async ({ params }, body: S["SalesSaveIn"]) =>
+    unwrap(
+      await api.POST("/api/properties/{account_id}/sales", {
+        params: { ...params, path: { account_id: id } },
+        body,
+      }),
+    ),
   );
 }
 

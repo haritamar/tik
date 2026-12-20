@@ -16,10 +16,21 @@ import { ActionButton } from "../dataPage/ui";
 import { PageTitle, PortfolioGate } from "../Page";
 import { PropertyCard } from "./PropertyCard";
 import { PropertyForm } from "./PropertyForm";
-import { owesOn, type Property, useProperties, usePropertyFigures } from "./realEstateApi";
+import {
+  owesOn,
+  type Property,
+  type PropertyValue,
+  useProperties,
+  usePropertyFigures,
+} from "./realEstateApi";
+import { SalesDialog } from "./SalesDialog";
 import { ValuesDialog } from "./ValuesDialog";
 
-type Dialog = { kind: "add" } | { kind: "edit" | "values"; id: number } | null;
+type Dialog =
+  | { kind: "add" }
+  | { kind: "edit" | "values"; id: number }
+  | { kind: "sales"; id: number; value: PropertyValue | null }
+  | null;
 
 function Tile({ label, value, children }: { label: string; value: string; children: ReactNode }) {
   return (
@@ -177,6 +188,9 @@ function RealEstateContent() {
               onValue={() => {
                 setDialog({ kind: "values", id: p.account_id });
               }}
+              onSales={() => {
+                setDialog({ kind: "sales", id: p.account_id, value: null });
+              }}
             />
           ))}
         </>
@@ -189,7 +203,25 @@ function RealEstateContent() {
           onClose={close}
         />
       )}
-      {dialog?.kind === "values" && chosen && <ValuesDialog property={chosen} onClose={close} />}
+      {dialog?.kind === "values" && chosen && (
+        <ValuesDialog
+          property={chosen}
+          onSales={(value) => {
+            setDialog({ kind: "sales", id: chosen.account_id, value });
+          }}
+          onClose={close}
+        />
+      )}
+      {dialog?.kind === "sales" && chosen && (
+        <SalesDialog
+          property={chosen}
+          value={dialog.value}
+          onEdit={() => {
+            setDialog({ kind: "edit", id: chosen.account_id });
+          }}
+          onClose={close}
+        />
+      )}
     </Stack>
   );
 }

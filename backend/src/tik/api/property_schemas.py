@@ -7,9 +7,11 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
+from tik.analytics.comparable_sales import SaleCheck
 from tik.analytics.loan_interest import InterestBasis
+from tik.analytics.property_value import ValueBasis
 from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
-from tik.api.schemas import In, Money, MoneyText, Name, Out
+from tik.api.schemas import Id, In, Money, MoneyText, Name, Out
 from tik.db.enums import AddressCheck, Occupancy, PropertyValueKind
 
 City = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -18,6 +20,78 @@ Street = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, m
 
 # In: an amount written as a string; `tik.properties` checks it.
 Amount = Annotated[MoneyText, Field(max_length=32)]
+
+
+class SaleIn(In):
+    """A similar home that was sold, as a list of deals shows it."""
+
+    date: date
+    area_sqm: Amount = Field(description="the whole home's, also when only a part was sold")
+    price: Amount = Field(
+        description="what was paid for the share sold, in the property's currency; tik brings it "
+        "to the whole home"
+    )
+    share: Amount = Field("1", description="of the ownership that was sold, such as 0.5")
+    rooms: Annotated[Amount, Field(pattern=r"^\d{1,3}(\.\d{1,2})?$")] | None = None
+    floor: int | None = Field(None, ge=-20, le=300)
+    note: str | None = Field(None, max_length=300)
+
+
+class SalesIn(In):
+    sales: list[SaleIn] = Field(min_length=1, max_length=200)
+    value_id: Id | None = Field(
+        None, description="the earlier estimate to correct, which keeps its day; null: a new one"
+    )
+
+
+class SalesSaveIn(SalesIn):
+    amount: Amount = Field(description="the estimate the user was shown")
+    agreed: list[Annotated[str, Field(max_length=40)]] = Field(
+        [], max_length=1000, description="the `key` of every check the user answered"
+    )
+
+
+class SaleOut(Out):
+    date: date
+    area_sqm: Money
+    price: Money
+    share: Money
+    rooms: Money | None
+    floor: int | None
+    note: str | None
+
+
+class SaleCheckOut(Out):
+    key: str
+    code: SaleCheck = Field(
+        description="far_above, far_below: its price per m² against the middle one; per_sqm: the "
+        "price looks like a price per m²; part: only a share was sold, so the price was brought "
+        "to the whole home"
+    )
+    sale: int = Field(description="its place in the list, from 0")
+    other: int | None = Field(description="the earlier sale it looks the same as")
+    asks: bool = Field(description="it waits for an answer; false: only said")
+
+
+class BroughtOut(Out):
+    whole: Money = Field(description="the whole home's price on the day of the sale")
+    price: Money = Field(description="that, brought to the estimate's day by the index")
+    per_sqm: Money
+
+
+class ComparisonOut(Out):
+    day: date = Field(description="the estimate's")
+    basis: ValueBasis = Field(
+        description="the index that brought the prices to the day; awaiting_index or flat: none, "
+        "so they are as they were"
+    )
+    index_day: date | None
+    sales: list[BroughtOut] = Field(description="in the order given")
+    checks: list[SaleCheckOut]
+    amount: Money | None = Field(description="the estimate; null with fewer than `enough` sales")
+    low: Money | None
+    high: Money | None
+    enough: int
 
 
 class PropertyValueIn(In):
@@ -37,6 +111,11 @@ class PropertyValueOut(Out):
     month_only: bool
     amount: Money
     kind: PropertyValueKind
+    low: Money | None = Field(description="its own range: only of an estimate tik made from sales")
+    high: Money | None
+    sales: list[SaleOut] | None = Field(
+        description="the sales it was made of, as entered; null for an amount that was typed"
+    )
 
 
 class PropertyIn(In):
@@ -62,6 +141,12 @@ class PropertyIn(In):
         "out: the city's; null: none, so the value stays flat",
     )
 
+    nadlan_link: str | None = Field(
+        None,
+        max_length=2000,
+        description="a link to the address's page on nadlan.gov.il, of which only the number is "
+        "kept; only in Israel",
+    )
     purchase_costs: Amount | None = Field(
         None, description="purchase tax, lawyer, broker: only with a purchase"
     )
@@ -82,6 +167,12 @@ class PropertyPatch(In):
     area_sqm: Amount | None = None
     has_mortgage: bool | None = None
     index_series: str | None = Field(None, max_length=32)
+    nadlan_link: str | None = Field(
+        None,
+        max_length=2000,
+        description="a link to the address's page on nadlan.gov.il, of which only the number is "
+        "kept; only in Israel",
+    )
 
 
 class PropertyLocationOut(Out):
@@ -154,6 +245,7 @@ class PropertyOut(Out):
     purchase_costs: Money | None = Field(
         description="as typed with the purchase; a file's rows of them count instead"
     )
+    nadlan_url: str | None = Field(description="its address's page of deals on nadlan.gov.il")
     location: PropertyLocationOut
     values: list[PropertyValueOut] = Field(description="the entered ones, the oldest first")
     estimate: PropertyEstimateOut | None = Field(description="what it is worth today")

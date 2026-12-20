@@ -2618,6 +2618,7 @@
       "city": "The city, so that a house-price index carries the value.",
       "area": "The metropolitan area, so that a house-price index carries the value.",
       "value": "A newer value: the last one entered is over a year old.",
+      "sales": "Recent sales near it: the last value was entered over a year ago.",
       "rent": "The rent and the costs, in a file you add on Data.",
       "mortgage": "Whether it has a mortgage.",
       "statement": "The bank's yearly mortgage statement, to take what is owed off the value.",
@@ -2684,6 +2685,8 @@
       "streetHint": "For the map. The street and the city are looked up with OpenStreetMap, or in the United States with the Census Bureau.",
       "sqm": "Area in square metres",
       "sqmHint": "Helps compare it with homes sold nearby.",
+      "nadlan": "Link to the address on nadlan.gov.il",
+      "nadlanHint": "Find the address there and paste its link. tik keeps only the link and never reads the site.",
       "costs": "Costs of buying ({{currency}})",
       "costsHint": "Purchase tax, lawyer, broker. They make the return more accurate.",
       "costsInFile": "A file you added lists these costs ({{amount}}), and they count.",
@@ -2733,7 +2736,14 @@
         "last_value": "A property needs at least one value.",
         "has_rows": "The number of rows recorded on this property has changed, so nothing was deleted. Check the number and try again.",
         "rows_before": "Rent or costs are recorded from before this date, so the property can't start after them.",
-        "property_changed": "Something else changed this property at the same time. Try again."
+        "property_changed": "Something else changed this property at the same time. Try again.",
+        "bad_link": "This isn't a link to an address on nadlan.gov.il. Open the address's page there and copy its link.",
+        "no_area": "Add the property's size in its details first: the estimate is by size.",
+        "bad_share": "The share sold must be a number above 0 and at most 1.",
+        "too_few_sales": "An estimate needs at least three sales.",
+        "sales_unanswered": "Some of the sales still need an answer. Calculate again.",
+        "estimate_changed": "The estimate has changed since it was shown. Calculate again.",
+        "not_from_sales": "This value wasn't made from sales, so it can't be corrected here."
       }
     },
     "values": {
@@ -2760,6 +2770,55 @@
       "save": "Save",
       "cancel": "Cancel",
       "close": "Close"
+    },
+    "sales": {
+      "open": "Estimate from similar homes sold",
+      "title": "Similar homes sold near {{name}}",
+      "note": "Enter at least three recent sales of similar homes nearby. tik brings each price to today and estimates your home by its size, from the middle price per m².",
+      "link": "Sales at this address on nadlan.gov.il",
+      "noLink": "In Israel, nadlan.gov.il lists the sales near an address. Its link can be kept in the property's details.",
+      "sale": "Sale {{n}}",
+      "fields": {
+        "date": "Date of sale",
+        "sqm": "Size (m²)",
+        "price": "Price ({{currency}})",
+        "rooms": "Rooms",
+        "floor": "Floor",
+        "share": "Share sold"
+      },
+      "wrong": {
+        "date": "Enter a date.",
+        "sqm": "Enter the size, with at most two decimals.",
+        "price": "Enter the price, with at most two decimals.",
+        "rooms": "Enter a number, such as 3.5.",
+        "floor": "Enter a whole number.",
+        "share": "Enter a number up to 1, such as 0.5."
+      },
+      "shareHint": "Share sold: only when a part of a home was sold, as the list shows it, such as 0.5 for half. Enter the price of that part and the size of the whole home.",
+      "remove": "Remove",
+      "removeOf": "Remove sale {{n}}",
+      "add": "Add a sale",
+      "check": "Calculate the estimate",
+      "none": "Enter the sales first.",
+      "estimate": "Estimated value on {{date}}",
+      "range": "Half of the sales would put it between {{low}} and {{high}}.",
+      "tooFew": "An estimate needs at least {{count}} sales. Until then the value stays as it was.",
+      "brought": "The house-price index brought each price to {{date}}. Its newest figure is of {{month}}.",
+      "awaiting": "The prices are as they were on the day of each sale: the house-price index comes with the next update of market data. To bring them to today, calculate again after it.",
+      "notBrought": "The prices are as they were on the day of each sale: this property has no house-price index.",
+      "perSqm": "Sale {{n}}: {{amount}} per m²",
+      "ask": "Tick each one that is right, or correct the sale above.",
+      "checks": {
+        "future": "Sale {{n}} is dated after today. The date is right.",
+        "per_sqm": "The price of sale {{n}} looks like a price per m². It is the full price.",
+        "same_sale": "Sale {{n}} has the same day, size and price as sale {{other}}. They are two different sales.",
+        "far_above": "Sale {{n}} comes to {{perSqm}} per m², far above the others. It is right.",
+        "far_below": "Sale {{n}} comes to {{perSqm}} per m², far below the others. It is right, and not a sale of only a part of the home entered without its share.",
+        "part": "Only a part of the home was sold in sale {{n}}, so its price was brought to the whole home: {{whole}}. If the other parts are listed as sales of their own, enter them all as one sale, with the prices and the shares added up."
+      },
+      "save": "Save this estimate",
+      "madeOf_one": "From 1 sale.",
+      "madeOf_other": "From {{count}} sales."
     },
     "mortgage": {
       "title": "What the mortgage cost",

@@ -1817,3 +1817,7 @@ def test_the_demos_mortgage_asks_for_one_notice(
     assert flat["mortgage"]["missing_notices"] == []
     assert figures["cash_on_cash"]["end"] == f"{TODAY.year - 1}-12-31"
     assert figures["cash_on_cash"]["rate"] is not None
+    # It was last checked against sales of similar homes.
+    sold = flat["values"][-1]
+    assert sold["kind"] == flat["estimate"]["checked_kind"] == "comparable_sales"
+    assert len(sold["sales"]) == 4 and float(sold["low"]) < float(sold["amount"])

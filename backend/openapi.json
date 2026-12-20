@@ -6773,7 +6773,7 @@
           "properties"
         ],
         "summary": "Create Property",
-        "description": "Add a property, starting at its purchase or at a value known on a day. Errors (422):\nunknown_city (an Israeli town tik doesn't know, when no `index_series` is given),\nunknown_index, bad_amount, bad_area, bad_costs, costs_without_purchase, future_date,\ntoo_early, before_purchase (the current value).",
+        "description": "Add a property, starting at its purchase or at a value known on a day. Errors (422):\nunknown_city (an Israeli town tik doesn't know, when no `index_series` is given),\nunknown_index, bad_amount, bad_area, bad_costs, bad_link, costs_without_purchase,\nfuture_date, too_early, before_purchase (the current value).",
         "operationId": "createProperty",
         "parameters": [
           {
@@ -6945,7 +6945,7 @@
           "properties"
         ],
         "summary": "Update Property",
-        "description": "Change a property's details, all or none. A new city moves it to that city's index unless\n`index_series` is given too. A purchase before the known value the property started from\nleaves that value in place; a start that is no purchase drops the purchase costs. Errors:\nunknown_city, unknown_index, bad_area, bad_costs, costs_without_purchase, occupancy_required,\nand a value's (422); rows_before, value_exists (409).",
+        "description": "Change a property's details, all or none. A new city moves it to that city's index unless\n`index_series` is given too. A purchase before the known value the property started from\nleaves that value in place; a start that is no purchase drops the purchase costs. Errors:\nunknown_city, unknown_index, bad_area, bad_costs, bad_link (not an address's page on\nnadlan.gov.il, or not in Israel), costs_without_purchase, occupancy_required,\nand a value's (422); rows_before, value_exists (409).",
         "operationId": "updateProperty",
         "parameters": [
           {
@@ -7433,6 +7433,156 @@
             "description": "the portfolio's id"
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/properties/{account_id}/sales/preview": {
+      "post": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Preview Sales",
+        "description": "What sales of similar homes say the property is worth, and what to ask about them. Saves\nnothing. Errors (422): no_area (the property's own isn't known), bad_area, bad_amount,\nbad_share, too_early.",
+        "operationId": "previewComparableSales",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalesIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/properties/{account_id}/sales": {
+      "post": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Save Comparable Sales",
+        "description": "Save the estimate from sales as today's value, or correct an earlier estimate. Errors: the\npreview's, too_few_sales, not_from_sales (422); sales_unanswered, estimate_changed (the index\nor the day moved since the preview), value_exists (409).",
+        "operationId": "saveComparableSales",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalesSaveIn"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -9156,6 +9306,31 @@
         ],
         "title": "Body_uploadImports"
       },
+      "BroughtOut": {
+        "properties": {
+          "whole": {
+            "type": "string",
+            "title": "Whole",
+            "description": "the whole home's price on the day of the sale"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price",
+            "description": "that, brought to the estimate's day by the index"
+          },
+          "per_sqm": {
+            "type": "string",
+            "title": "Per Sqm"
+          }
+        },
+        "type": "object",
+        "required": [
+          "whole",
+          "price",
+          "per_sqm"
+        ],
+        "title": "BroughtOut"
+      },
       "BucketOut": {
         "properties": {
           "value": {
@@ -9922,6 +10097,98 @@
         },
         "type": "object",
         "title": "CommitIn"
+      },
+      "ComparisonOut": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day",
+            "description": "the estimate's"
+          },
+          "basis": {
+            "$ref": "#/components/schemas/ValueBasis",
+            "description": "the index that brought the prices to the day; awaiting_index or flat: none, so they are as they were"
+          },
+          "index_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Day"
+          },
+          "sales": {
+            "items": {
+              "$ref": "#/components/schemas/BroughtOut"
+            },
+            "type": "array",
+            "title": "Sales",
+            "description": "in the order given"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/SaleCheckOut"
+            },
+            "type": "array",
+            "title": "Checks"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "the estimate; null with fewer than `enough` sales"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          },
+          "enough": {
+            "type": "integer",
+            "title": "Enough"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "basis",
+          "index_day",
+          "sales",
+          "checks",
+          "amount",
+          "low",
+          "high",
+          "enough"
+        ],
+        "title": "ComparisonOut"
       },
       "ConcentrationLineOut": {
         "properties": {
@@ -15508,6 +15775,19 @@
             "title": "Index Series",
             "description": "the house-price index that carries the value (`/properties/places`); left out: the city's; null: none, so the value stays flat"
           },
+          "nadlan_link": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nadlan Link",
+            "description": "a link to the address's page on nadlan.gov.il, of which only the number is kept; only in Israel"
+          },
           "purchase_costs": {
             "anyOf": [
               {
@@ -15709,6 +15989,18 @@
             "title": "Purchase Costs",
             "description": "as typed with the purchase; a file's rows of them count instead"
           },
+          "nadlan_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nadlan Url",
+            "description": "its address's page of deals on nadlan.gov.il"
+          },
           "location": {
             "$ref": "#/components/schemas/PropertyLocationOut"
           },
@@ -15761,6 +16053,7 @@
           "has_mortgage",
           "index_series",
           "purchase_costs",
+          "nadlan_url",
           "location",
           "values",
           "estimate",
@@ -15879,6 +16172,19 @@
               }
             ],
             "title": "Index Series"
+          },
+          "nadlan_link": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nadlan Link",
+            "description": "a link to the address's page on nadlan.gov.il, of which only the number is kept; only in Israel"
           }
         },
         "type": "object",
@@ -16065,6 +16371,44 @@
           },
           "kind": {
             "$ref": "#/components/schemas/PropertyValueKind"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low",
+            "description": "its own range: only of an estimate tik made from sales"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          },
+          "sales": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SaleOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sales",
+            "description": "the sales it was made of, as entered; null for an amount that was typed"
           }
         },
         "type": "object",
@@ -16073,7 +16417,10 @@
           "date",
           "month_only",
           "amount",
-          "kind"
+          "kind",
+          "low",
+          "high",
+          "sales"
         ],
         "title": "PropertyValueOut"
       },
@@ -16854,6 +17201,286 @@
         ],
         "title": "RowOut",
         "description": "A row as the diff compares it."
+      },
+      "SaleCheck": {
+        "type": "string",
+        "enum": [
+          "future",
+          "per_sqm",
+          "same_sale",
+          "far_above",
+          "far_below",
+          "part"
+        ],
+        "title": "SaleCheck"
+      },
+      "SaleCheckOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "code": {
+            "$ref": "#/components/schemas/SaleCheck",
+            "description": "far_above, far_below: its price per m² against the middle one; per_sqm: the price looks like a price per m²; part: only a share was sold, so the price was brought to the whole home"
+          },
+          "sale": {
+            "type": "integer",
+            "title": "Sale",
+            "description": "its place in the list, from 0"
+          },
+          "other": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other",
+            "description": "the earlier sale it looks the same as"
+          },
+          "asks": {
+            "type": "boolean",
+            "title": "Asks",
+            "description": "it waits for an answer; false: only said"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "code",
+          "sale",
+          "other",
+          "asks"
+        ],
+        "title": "SaleCheckOut"
+      },
+      "SaleIn": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "area_sqm": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Area Sqm",
+            "description": "the whole home's, also when only a part was sold"
+          },
+          "price": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Price",
+            "description": "what was paid for the share sold, in the property's currency; tik brings it to the whole home"
+          },
+          "share": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Share",
+            "description": "of the ownership that was sold, such as 0.5",
+            "default": "1"
+          },
+          "rooms": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^\\d{1,3}(\\.\\d{1,2})?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rooms"
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 300.0,
+                "minimum": -20.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "area_sqm",
+          "price"
+        ],
+        "title": "SaleIn",
+        "description": "A similar home that was sold, as a list of deals shows it."
+      },
+      "SaleOut": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "area_sqm": {
+            "type": "string",
+            "title": "Area Sqm"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price"
+          },
+          "share": {
+            "type": "string",
+            "title": "Share"
+          },
+          "rooms": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rooms"
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "area_sqm",
+          "price",
+          "share",
+          "rooms",
+          "floor",
+          "note"
+        ],
+        "title": "SaleOut"
+      },
+      "SalesIn": {
+        "properties": {
+          "sales": {
+            "items": {
+              "$ref": "#/components/schemas/SaleIn"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Sales"
+          },
+          "value_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Id",
+            "description": "the earlier estimate to correct, which keeps its day; null: a new one"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sales"
+        ],
+        "title": "SalesIn"
+      },
+      "SalesSaveIn": {
+        "properties": {
+          "sales": {
+            "items": {
+              "$ref": "#/components/schemas/SaleIn"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Sales"
+          },
+          "value_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Id",
+            "description": "the earlier estimate to correct, which keeps its day; null: a new one"
+          },
+          "amount": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Amount",
+            "description": "the estimate the user was shown"
+          },
+          "agreed": {
+            "items": {
+              "type": "string",
+              "maxLength": 40
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Agreed",
+            "description": "the `key` of every check the user answered",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "sales",
+          "amount"
+        ],
+        "title": "SalesSaveIn"
       },
       "SameFundIn": {
         "properties": {

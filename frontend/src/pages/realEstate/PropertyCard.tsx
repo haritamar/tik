@@ -13,6 +13,7 @@ import { ActionButton } from "../dataPage/ui";
 import { CashOnCash } from "./CashOnCash";
 import { Location } from "./Location";
 import { MortgageYears } from "./MortgageYears";
+import { NadlanLink } from "./NadlanLink";
 import { isSome, owesOn, type Property, type PropertyFigures, startOf } from "./realEstateApi";
 import { YearsTable } from "./YearsTable";
 
@@ -64,6 +65,7 @@ type MissingKey =
   | "city"
   | "area"
   | "value"
+  | "sales"
   | "rent"
   | "mortgage"
   | "statement"
@@ -97,7 +99,9 @@ export function missingOf(
     ...(property.index_series === null
       ? [property.country === "IL" ? ("city" as const) : ("area" as const)]
       : []),
-    ...(checked !== undefined && checked < yearsBefore(today, 1) ? (["value"] as const) : []),
+    ...(checked !== undefined && checked < yearsBefore(today, 1)
+      ? [property.nadlan_url === null ? ("value" as const) : ("sales" as const)]
+      : []),
     ...(rented && figures?.last_rent === null ? (["rent"] as const) : []),
     ...(property.has_mortgage === null && !property.estimate?.mortgage_as_of
       ? (["mortgage"] as const)
@@ -116,6 +120,7 @@ export function PropertyCard({
   short,
   onEdit,
   onValue,
+  onSales,
 }: {
   property: Property;
   figures: PropertyFigures | undefined;
@@ -123,6 +128,7 @@ export function PropertyCard({
   short: boolean;
   onEdit: () => void;
   onValue: () => void;
+  onSales: () => void;
 }) {
   const { t } = useTranslation();
   const { language } = useLanguage();
@@ -194,6 +200,11 @@ export function PropertyCard({
                       : formatDate(estimate.checked_day),
                   })}
                 </Line>
+                {property.nadlan_url && (
+                  <Line>
+                    <NadlanLink url={property.nadlan_url} />
+                  </Line>
+                )}
                 {mortgageParts(estimate, true, money, t, !owes).map((said) => (
                   <Line key={said} fb="property-mortgage">
                     {said}
@@ -326,7 +337,7 @@ export function PropertyCard({
                     c={token("link")}
                     fz={14}
                     style={LINK}
-                    onClick={k === "value" ? onValue : onEdit}
+                    onClick={k === "value" ? onValue : k === "sales" ? onSales : onEdit}
                   >
                     {t(`realEstate.missing.${k}`)}
                   </UnstyledButton>

@@ -370,3 +370,130 @@ def test_the_cli_lists_adds_and_values_one(
     assert "note: Home is lived in" in capsys.readouterr().out
     assert main(["report", "--portfolio", "Dana", "--allocation"]) == 0
     assert "Home" in capsys.readouterr().out
+
+
+def sale(day: str, area: int, price: int, **more: Any) -> dict[str, Any]:
+    return {"date": day, "area_sqm": str(area), "price": str(price)} | more
+
+
+SALES = [  # 20,000, 22,000 and 24,000 per m2
+    sale("2024-02-01", 100, 2_000_000), sale("2024-03-01", 50, 1_100_000, rooms="2.5", floor=3),
+    sale("2024-04-01", 80, 960_000, share="0.5", note="half"),
+]  # fmt: skip
+
+
+@pytest.mark.postgres
+def test_an_estimate_from_sales_is_shown_then_saved(client: TestClient) -> None:
+    home = add(client, area_sqm="70")
+    url = f"/api/properties/{home['account_id']}"
+    shown = client.post(f"{url}/sales/preview", json={"sales": SALES}).json()
+    assert (shown["low"], shown["amount"], shown["high"]) == (
+        "1470000.00", "1540000.00", "1610000.00")  # fmt: skip
+    assert (shown["basis"], shown["enough"]) == ("flat", 3)
+    assert [s["per_sqm"] for s in shown["sales"]] == ["20000.00", "22000.00", "24000.00"]
+    assert shown["sales"][2]["whole"] == "1920000.00"
+    [part] = shown["checks"]
+    assert (part["code"], part["sale"], part["asks"]) == ("part", 2, False)
+    assert len(client.get("/api/properties").json()[0]["values"]) == 1  # nothing saved yet
+
+    saved = client.post(f"{url}/sales", json={"sales": SALES, "amount": shown["amount"]})
+    assert saved.status_code == 200, saved.text
+    value = saved.json()["values"][-1]
+    assert (value["kind"], value["amount"]) == ("comparable_sales", "1540000")
+    assert value["date"] == shown["day"]
+    assert value["sales"][1] == SALES[1] | {"share": "1", "note": None}
+    assert value["sales"][2] == SALES[2] | {"rooms": None, "floor": None}
+    estimate = saved.json()["estimate"]
+    assert (estimate["low"], estimate["value"], estimate["high"], estimate["checked_kind"]) == (
+        "1470000.00", "1540000.00", "1610000.00", "comparable_sales")  # fmt: skip
+
+    # Another one of that day, then a correction of the first, which keeps its day.
+    again = {"sales": SALES, "amount": shown["amount"]}
+    error(client.post(f"{url}/sales", json=again), 409, "value_exists")
+    corrected = {"sales": [*SALES[:2], SALES[0] | {"date": "2024-05-01"}], "value_id": value["id"]}
+    amount = client.post(f"{url}/sales/preview", json=corrected).json()["amount"]
+    home = client.post(f"{url}/sales", json=corrected | {"amount": amount}).json()
+    assert [v["amount"] for v in home["values"]] == ["1000000", "1400000"]
+    # An amount typed over it is no estimate from sales any more.
+    typed = {"date": value["date"], "amount": "1500000", "kind": "comparable_sales"}
+    home = client.put(f"{url}/values/{value['id']}", json=typed).json()
+    assert [home["values"][1][k] for k in ("sales", "low", "high")] == [None] * 3
+    assert home["estimate"]["low"] == "1425000.00"
+
+
+def test_an_estimate_is_saved_only_as_it_was_shown_and_answered(client: TestClient) -> None:
+    home = add(client, area_sqm="70")
+    url = f"/api/properties/{home['account_id']}/sales"
+    asked = [*SALES, SALES[0]]
+    shown = client.post(f"{url}/preview", json={"sales": asked}).json()
+    keys = [c["key"] for c in shown["checks"] if c["asks"]]
+    assert keys == ["same_sale:3"] and shown["checks"][-1]["other"] == 0
+    given = {"sales": asked, "amount": shown["amount"]}
+    error(client.post(url, json=given), 409, "sales_unanswered")
+    error(client.post(url, json=given | {"agreed": ["same_sale:2"]}), 409, "sales_unanswered")
+    other = given | {"agreed": keys, "amount": "1"}
+    error(client.post(url, json=other), 409, "estimate_changed")
+    assert client.post(url, json=given | {"agreed": keys}).status_code == 200
+
+    few = client.post(f"{url}/preview", json={"sales": SALES[:2]}).json()
+    assert (few["amount"], few["low"], few["high"]) == (None, None, None)
+    error(client.post(url, json={"sales": SALES[:2], "amount": "1"}), 422, "too_few_sales")
+    first = {"sales": SALES, "amount": "1", "value_id": home["values"][0]["id"]}
+    error(client.post(url, json=first), 422, "not_from_sales")
+    error(client.post(url, json=first | {"value_id": 999}), 404, "value_not_found")
+
+
+def test_what_cant_be_a_sale_is_refused(client: TestClient) -> None:
+    home = add(client)
+    url = f"/api/properties/{home['account_id']}"
+
+    def refused(code: str, **changes: Any) -> None:
+        sales = {"sales": [SALES[0] | changes]}
+        error(client.post(f"{url}/sales/preview", json=sales), 422, code)
+
+    refused("no_area")
+    client.patch(url, json={"area_sqm": "70"})
+    refused("bad_area", area_sqm="0")
+    refused("bad_amount", price="0")
+    refused("bad_amount", price="1000.001")
+    refused("bad_share", share="0")
+    refused("bad_share", share="1.5")
+    refused("too_early", date="1985-12-31")
+    refused("invalid_request", rooms="-1")
+
+
+def test_the_index_brings_the_sales_to_today(client: TestClient) -> None:
+    home = add(client, area_sqm="70", index_series=NATIONAL)
+    index(client, NATIONAL, _2024_01_31="200", _2024_06_30="220")
+    url = f"/api/properties/{home['account_id']}/sales/preview"
+    shown = client.post(url, json={"sales": SALES}).json()
+    assert (shown["amount"], shown["basis"], shown["index_day"]) == (
+        "1694000.00", "national_index", "2024-06-30")  # fmt: skip
+
+
+def test_only_the_number_of_a_nadlan_link_is_kept(client: TestClient) -> None:
+    given = "https://www.nadlan.gov.il/?view=address&id=123456&page=rent&x=1#top"
+    kept = "https://www.nadlan.gov.il/?view=address&id=123456&page=deals"
+    home = add(client, nadlan_link=given)
+    assert home["nadlan_url"] == kept
+    url = f"/api/properties/{home['account_id']}"
+    assert client.patch(url, json={"nadlan_link": None}).json()["nadlan_url"] is None
+    assert client.patch(url, json={"nadlan_link": kept}).json()["nadlan_url"] == kept
+    assert client.patch(url, json={"name": "Flat"}).json()["nadlan_url"] == kept
+    for bad in (
+        "https://nadlan.gov.il.example.com/?view=address&id=1",
+        "https://www.nadlan.gov.il@example.com/?view=address&id=1",
+        "https://example.com/?view=address&id=1",
+        "javascript://www.nadlan.gov.il/?view=address&id=1",
+        "https://www.nadlan.gov.il/?view=street&id=1",
+        "https://www.nadlan.gov.il/?view=address&id=1&id=2",
+        "https://www.nadlan.gov.il/?view=address&id=1a",
+        "https://www.nadlan.gov.il/?view=address&id=\u0661",
+        "https://www.nadlan.gov.il/?view=address",
+        "https://[www.nadlan.gov.il/?view=address&id=1",
+        "somewhere",
+    ):
+        error(client.patch(url, json={"nadlan_link": bad}), 422, "bad_link")
+    abroad = add(client, country="US")
+    us = client.patch(f"/api/properties/{abroad['account_id']}", json={"nadlan_link": given})
+    error(us, 422, "bad_link")

@@ -7,14 +7,19 @@ Nothing here commits: the caller does. A refusal is a `PropertyError`, whose cod
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from tik.analytics.property_value import first_day
+from tik.analytics.comparable_sales import Comparison, Sale, compare
+from tik.analytics.property_value import first_day, load_home
 from tik.config import Settings
 from tik.db.backup import backup_database
 from tik.db.enums import (
@@ -61,6 +66,41 @@ class Value:
     amount: Decimal
     kind: PropertyValueKind
     month_only: bool = False
+    # Of an estimate from sales: its range, and the sales it was made of.
+    low: Decimal | None = None
+    high: Decimal | None = None
+    sales: tuple[Sale, ...] | None = None
+
+
+NADLAN = "www.nadlan.gov.il"
+
+
+def nadlan_page(country: str, link: str) -> str:
+    """The property's page on nadlan.gov.il that a pasted link is of, as stored: only its number,
+    so that nothing else of the link is kept or opened."""
+    try:
+        parts = urlsplit(link.strip())
+        scheme, host, query = parts.scheme, parts.hostname, parse_qs(parts.query)
+    except ValueError:
+        scheme, host, query = "", None, {}
+    ids = query.get("id", [])
+    if (
+        country != "IL"
+        or scheme not in ("http", "https")
+        or host != NADLAN
+        or query.get("view") != ["address"]
+        or len(ids) != 1
+        or not re.fullmatch(r"[0-9]{1,20}", ids[0])
+    ):
+        raise PropertyError("bad_link", "that isn't a link to an address's page on nadlan.gov.il")
+    return f"address:{ids[0]}"
+
+
+def nadlan_url(page: str | None) -> str | None:
+    if page is None:
+        return None
+    view, _, number = page.partition(":")
+    return f"https://{NADLAN}/?view={view}&id={number}&page=deals"
 
 
 def index_of(country: str, city: str | None) -> str | None:
@@ -224,7 +264,8 @@ def set_value(
     """Add a dated value, or correct `old`."""
     value = _checked(details.country, value, today)
     new = PropertyValue(account_id=details.account_id, date=value.day, amount=value.amount,
-                        kind=value.kind, month_only=value.month_only)  # fmt: skip
+                        kind=value.kind, month_only=value.month_only, low=value.low,
+                        high=value.high, sales=_stored(value.sales))  # fmt: skip
     values = [*(v for v in values_of(session, details.account_id) if v is not old), new]
     _fits(values)
     _keeps_rows(session, details.account_id, values)
@@ -232,10 +273,66 @@ def set_value(
         session.add(new)
     else:
         old.date, old.amount, old.kind = new.date, new.amount, new.kind
+        old.low, old.high, old.sales = new.low, new.high, new.sales  # none, for a typed amount
         old.month_only, new = new.month_only, old
     session.flush()
     _drop_costs(session, details)
     return new
+
+
+def _stored(sales: Sequence[Sale] | None) -> list[dict[str, Any]] | None:
+    """The sales as JSON, with exact decimals as text."""
+    if sales is None:
+        return None
+    return [
+        {"date": s.day.isoformat(), "area_sqm": f"{s.area_sqm:f}", "price": f"{s.price:f}",
+         "share": f"{s.share:f}", "rooms": None if s.rooms is None else f"{s.rooms:f}",
+         "floor": s.floor, "note": s.note}
+        for s in sales
+    ]  # fmt: skip
+
+
+def compare_sales(
+    session: Session, details: Property, sales: Sequence[Sale], day: date, today: date
+) -> Comparison:
+    """What sales of similar homes say the property is worth on `day`, with what to ask about
+    them. Only what can't be a sale at all is refused here."""
+    if details.area_sqm is None:
+        raise PropertyError("no_area", "comparing needs the property's own area")
+    for s in sales:
+        check_area(s.area_sqm)
+        if not 0 < s.price <= MOST or s.price != round(s.price, 2):
+            raise PropertyError("bad_amount", "a price is a positive amount, to the cent")
+        if not 0 < s.share <= 1 or s.share != round(s.share, 6):
+            raise PropertyError("bad_share", "the share sold is above 0 and at most 1")
+        if s.day < EARLIEST[details.country]:
+            raise PropertyError("too_early", f"not before {EARLIEST[details.country]}")
+    home = load_home(session, session.get_one(Account, details.account_id))
+    assert home is not None  # a property always has a value
+    return compare(home, details.area_sqm, sales, day, today)
+
+
+def save_sales(
+    session: Session, details: Property, sales: Sequence[Sale], today: date, *,
+    amount: Decimal, agreed: Collection[str] = (), day: date | None = None,
+    old: PropertyValue | None = None,
+) -> PropertyValue:  # fmt: skip
+    """Store the estimate from sales as a value of `day` (today; `old`'s own day when that is
+    corrected). `amount` is the estimate the user was shown and `agreed` the keys of the checks they
+    answered: where either isn't what comes out now, nothing is saved."""
+    if old is not None and old.kind is not PropertyValueKind.COMPARABLE_SALES:
+        raise PropertyError("not_from_sales", "that value isn't an estimate from sales")
+    day = old.date if old is not None else day or today
+    found = compare_sales(session, details, sales, day, today)
+    if found.amount is None:
+        raise PropertyError("too_few_sales", "an estimate needs at least three sales")
+    if any(c.asks and c.key not in agreed for c in found.checks):
+        raise PropertyError("sales_unanswered", "some of the sales are still asked about")
+    if found.amount != amount:
+        raise PropertyError("estimate_changed", "the estimate isn't the one that was shown")
+    value = Value(day, found.amount, PropertyValueKind.COMPARABLE_SALES, low=found.low,
+                  high=found.high, sales=tuple(sales))  # fmt: skip
+    return set_value(session, details, value, today, old)
 
 
 def delete_value(session: Session, details: Property, value: PropertyValue) -> None:

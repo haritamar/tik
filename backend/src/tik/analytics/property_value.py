@@ -81,6 +81,14 @@ class Entered:
     amount: Decimal
     kind: PropertyValueKind
     month_only: bool = False
+    low: Decimal | None = None  # its own range, of an estimate from sales
+    high: Decimal | None = None
+
+    def bands(self) -> tuple[Decimal, Decimal]:
+        """How far below and above it the range goes on its day, as shares of it."""
+        if self.low is None or self.high is None:
+            return BAND, BAND
+        return 1 - self.low / self.amount, self.high / self.amount - 1
 
 
 @dataclass(frozen=True)
@@ -183,6 +191,21 @@ class Home:
         found = self._figure(day) or (self.figures[0] if self.figures else None)
         return found.value if found else Decimal(1)
 
+    def index_ratio(self, start: date, end: date) -> Decimal:
+        """What the index multiplies a price of `start` by to bring it to `end`; 1 without one."""
+        return self._index(end) / self._index(start)
+
+    def _basis(self, figure: Figure | None) -> ValueBasis:
+        if figure is not None:
+            return figure.basis
+        waits = self.has_series and not self.figures
+        return ValueBasis.AWAITING_INDEX if waits else ValueBasis.FLAT
+
+    def carried_by(self, day: date) -> tuple[ValueBasis, date | None]:
+        """What carries a price to a day, and the day of the index figure, if one does."""
+        figure = self._figure(day)
+        return self._basis(figure), figure.day if figure else None
+
     def _steps(self) -> Iterable[_Step]:
         start = self.start
         counted: dict[date, Entered] = {}
@@ -231,15 +254,14 @@ class Home:
         if checked.day == day:
             basis, figure = ValueBasis.ENTERED, None
         else:
-            waits = self.has_series and not self.figures
-            none = ValueBasis.AWAITING_INDEX if waits else ValueBasis.FLAT
-            basis = none if figure is None else figure.basis
+            basis = self._basis(figure)
         years = day.year - checked.day.year - ((day.month, day.day)
                                                < (checked.day.month, checked.day.day))  # fmt: skip
         yearly = BAND_PER_YEAR_FLAT if figure is None else BAND_PER_YEAR
-        band = min(BAND + yearly * years, BAND_MOST)
-        return Estimate(day, value, (value * (1 - band)).quantize(CENT),
-                        (value * (1 + band)).quantize(CENT), basis,
+        # A range that starts wider than the most the years add up to stays as it is.
+        below, above = (max(b, min(b + yearly * years, BAND_MOST)) for b in checked.bands())
+        return Estimate(day, value, (value * (1 - below)).quantize(CENT),
+                        (value * (1 + above)).quantize(CENT), basis,
                         figure.day if figure else None, checked)  # fmt: skip
 
 
@@ -302,7 +324,7 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
     if details is None:
         return None
     entered = tuple(
-        Entered(v.date, v.amount, v.kind, v.month_only)
+        Entered(v.date, v.amount, v.kind, v.month_only, v.low, v.high)
         for v in session.scalars(
             select(PropertyValue)
             .where(PropertyValue.account_id == account.id)
