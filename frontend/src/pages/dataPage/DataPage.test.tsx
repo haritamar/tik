@@ -3697,10 +3697,13 @@ describe("the Data page", () => {
       const listed = questions.map((q) => ({ ...q, display_names: { he: q.name, en: q.name } }));
       state.writes["GET /api/admin/currency-questions"] = () => [200, listed];
       state.writes["GET /api/admin/security-questions"] = () => [200, facts];
+      state.writes["GET /api/admin/suggestions"] = () => [200, suggested];
     };
+    let suggested: components["schemas"]["SuggestionQuestionOut"][] = [];
     let facts: components["schemas"]["SecurityQuestionOut"][] = [];
     beforeEach(() => {
       facts = [];
+      suggested = [];
     });
 
     it("is asked of the administrator, whichever portfolio holds it, saved, and said so", async () => {
@@ -3759,6 +3762,159 @@ describe("the Data page", () => {
       );
     });
 
+    describe("what people suggest for a shared security", () => {
+      type Question = (typeof suggested)[number];
+      const value = (text: string, over: object = {}) => ({
+        value: text,
+        day: null,
+        unit: null,
+        currency: null,
+        ...over,
+      });
+      const question = (over: Partial<Question> = {}): Question => ({
+        id: 3,
+        seen: "a token",
+        security_id: 40,
+        name: "Global Fund",
+        display_names: { he: "Global Fund", en: "Global Fund" },
+        tase_number: "1111111",
+        isin: null,
+        symbol: null,
+        field: "fee",
+        stored: value("0.4"),
+        suggested: value("0.5"),
+        links: [{ url: "https://fund.example.com/fees", domain: "fund.example.com" }],
+        far_from: null,
+        status: "waiting",
+        previous: null,
+        ...over,
+      });
+      const plain = (text: string | null) => (text ?? "").replace(/[\u2068\u2069]/g, "");
+      const url = "/api/admin/suggestions/3";
+      const card = () => screen.findByRole("article", { name: s.suggested.kind });
+
+      it("is the administrator's to accept, with its source, and to change back", async () => {
+        admin();
+        suggested = [question()];
+        asked();
+        state.writes[`POST ${url}`] = () => {
+          suggested = [];
+          return [204, null];
+        };
+        state.writes[`DELETE ${url}/answer`] = () => {
+          suggested = [question()];
+          return [204, null];
+        };
+        renderPage();
+        const shown = await card();
+        expect(plain(shown.textContent)).toContain(
+          "Yearly fee of Global Fund: 0.5% is suggested, and tik has 0.4%.",
+        );
+        const link = within(shown).getByRole("link", { name: "fund.example.com" });
+        expect(link).toHaveAttribute("href", "https://fund.example.com/fees");
+        expect(link).toHaveAttribute("rel", "noopener noreferrer");
+        expect(await screen.findByText("1 open question")).toBeInTheDocument();
+        fireEvent.click(within(shown).getByRole("button", { name: s.suggested.accept }));
+        await waitFor(() => {
+          expect(plain(document.body.textContent)).toContain(
+            "Yearly fee of Global Fund is now 0.5%, in every portfolio.",
+          );
+        });
+        expect(writes("POST")[0]?.body).toEqual({ answer: "accept", seen: "a token" });
+        fireEvent.click(screen.getByRole("button", { name: s.questions.changeAnswer }));
+        expect(await screen.findByRole("button", { name: s.suggested.decline })).toBeEnabled();
+      });
+
+      it("is declined, and says when it changed since it was shown", async () => {
+        admin();
+        suggested = [question({ stored: null })];
+        asked();
+        let closed = true;
+        state.writes[`POST ${url}`] = () =>
+          closed ? [409, { code: "question_changed", message: "", details: {} }] : [204, null];
+        renderPage();
+        const shown = await card();
+        expect(plain(shown.textContent)).toContain("and tik has none");
+        fireEvent.click(within(shown).getByRole("button", { name: s.suggested.decline }));
+        expect(await within(shown).findByRole("alert")).toHaveTextContent(
+          s.errors.question_changed,
+        );
+        closed = false;
+        fireEvent.click(within(shown).getByRole("button", { name: s.suggested.decline }));
+        await waitFor(() => {
+          expect(plain(document.body.textContent)).toContain("Declined: Yearly fee of Global Fund");
+        });
+        expect(writes("POST")[1]?.body).toEqual({ answer: "decline", seen: "a token" });
+      });
+
+      it("warns of a price far from the others, and of a ticker's prices", async () => {
+        admin();
+        suggested = [
+          question({
+            field: "price",
+            stored: null,
+            suggested: value("12.5", { day: "2025-02-03", unit: "agorot", currency: "ILS" }),
+            far_from: { date: "2025-02-02", close: "1250", unit: "agorot", currency: "ILS" },
+          }),
+          question({ id: 4, field: "ticker", stored: value("OLD"), suggested: value("NEW") }),
+        ];
+        asked();
+        renderPage();
+        const [price, ticker] = await screen.findAllByRole("article", { name: s.suggested.kind });
+        expect(plain(price?.textContent ?? "")).toContain("12.5 agorot");
+        expect(plain(price?.textContent ?? "")).toContain("1,250 agorot");
+        expect(ticker).toHaveTextContent(en.security.pricesGoUnlessSame);
+      });
+
+      it("lists earlier answers, each of which can be changed back", async () => {
+        admin();
+        suggested = [
+          question({ status: "accepted", links: [] }),
+          question({
+            id: 4,
+            status: "declined",
+            field: "asset_class",
+            suggested: value("guaranteed_bonds"),
+            links: [],
+          }),
+        ];
+        asked();
+        state.writes[`DELETE ${url}/answer`] = () => [
+          409,
+          { code: "cannot_undo", message: "", details: {} },
+        ];
+        renderPage();
+        fireEvent.click(await screen.findByRole("button", { name: "Your earlier answers (2)" }));
+        const list = screen.getByRole("list", { name: s.answered.title });
+        expect(plain(list.textContent)).toContain("Yearly fee of Global Fund is now 0.5%");
+        expect(plain(list.textContent)).toContain(en.suggestions.guaranteedBonds);
+        const [first] = within(list).getAllByRole("button", { name: s.questions.changeAnswer });
+        if (first) fireEvent.click(first);
+        expect(await screen.findByText(s.errors.cannot_undo)).toBeInTheDocument();
+      });
+
+      it("shows its source on the card of a report that says the same", async () => {
+        admin();
+        facts = [
+          {
+            ...question(),
+            field: "currency",
+            stored: "ILS",
+            reported: "USD",
+            merge: null,
+            status: "pending",
+            previous: null,
+            settles_kind: null,
+          },
+        ];
+        asked();
+        renderPage();
+        const shown = await screen.findByRole("article", { name: s.sharedSecurity.kind });
+        expect(shown).toHaveTextContent(s.sharedSecurity.alsoSuggested);
+        expect(within(shown).getByRole("link", { name: "fund.example.com" })).toBeInTheDocument();
+      });
+    });
+
     describe("what a report says about a shared security", () => {
       const fact = (over: Partial<(typeof facts)[number]> = {}): (typeof facts)[number] => ({
         id: 7,
@@ -3775,6 +3931,7 @@ describe("the Data page", () => {
         status: "pending",
         previous: null,
         settles_kind: null,
+        links: [],
         ...over,
       });
       const twin = {

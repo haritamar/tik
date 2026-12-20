@@ -97,6 +97,26 @@ def check_redirect(uri: str) -> SplitResult:
     return parts
 
 
+# Names that no public site has (RFC 2606, 6761, 6762, 8375 and what home routers use).
+_PRIVATE_ENDINGS = ("local", "localhost", "internal", "intranet", "lan", "home", "corp", "arpa",
+                    "test", "invalid", "onion")  # fmt: skip
+
+
+def check_link(url: str) -> str:
+    """The host of a link a person gives as a source, for another to open: https on a public host
+    name, with no user name. tik itself never reads it."""
+    before, mark, _ = url.partition("#")
+    if len(url) > MAX_ADDRESS or (mark and not re.fullmatch(r"[!-~]+", url)):
+        raise DocumentError("not a plain address")
+    parts = _plain(before, MAX_ADDRESS)
+    host = parts.hostname or ""
+    if parts.scheme != "https" or parts.port not in (None, 443):
+        raise DocumentError("not https on port 443")
+    if not _HOST.fullmatch(host) or host.rpartition(".")[2] in _PRIVATE_ENDINGS:
+        raise DocumentError("not a public host name")
+    return host
+
+
 def same_redirect(listed: str, asked: str) -> bool:
     """Whether the address asked for is one the document lists: exactly, but for the port of an http
     one on the person's own computer, which a program there can't know ahead."""

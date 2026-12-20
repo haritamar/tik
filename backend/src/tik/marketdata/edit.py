@@ -198,6 +198,41 @@ def nearest_price(
     return min(rows, key=lambda p: PRIORITY[p.source])
 
 
+def check_manual_price(security: Security, day: date, close: Decimal) -> str:
+    """The currency a manual price is in, once it can be stored (PriceError when it can't)."""
+    if security.currency is None:
+        raise PriceError("the security has no currency yet")
+    if not close.is_finite() or close <= 0:
+        raise PriceError("give a positive price")
+    if close.normalize().as_tuple().exponent < -12:  # type: ignore[operator]
+        raise PriceError("at most 12 decimal places")
+    if day > datetime.now(ISRAEL).date():
+        raise PriceDateError("the date can't be in the future", future=True)
+    if day < EARLIEST_PRICE:
+        raise PriceDateError(f"the date can't be before {EARLIEST_PRICE:%d/%m/%Y}", future=False)
+    return security.currency
+
+
+def far_from(
+    session: Session, security: Security, day: date, close: Decimal, unit: PriceUnit
+) -> Price | None:
+    """The stored price nearest `day`, when this one is more than MISMATCH_FACTOR times off it."""
+    nearest = nearest_price(
+        session, security, day, besides=(day, PriceSource.MANUAL), currency=security.currency
+    )
+    if nearest is None:
+        return None
+    # The nearest price in the terms of `day`: Yahoo's closes are split-adjusted (as of today),
+    # everything else as traded on its own day.
+    splits = [(sp.date, sp.ratio) for sp in session.scalars(
+        select(SecuritySplit).where(SecuritySplit.security_id == security.id))]  # fmt: skip
+    factor = split_factor(day, splits)
+    if nearest.source not in ADJUSTED_SOURCES:
+        factor /= split_factor(nearest.date, splits)
+    ratio = in_major(close, unit) / (in_major(nearest.close, nearest.unit) * factor)
+    return nearest if ratio > MISMATCH_FACTOR or ratio * MISMATCH_FACTOR < 1 else None
+
+
 def set_manual_price(
     session: Session,
     security: Security,
@@ -209,38 +244,17 @@ def set_manual_price(
     """Record (or replace) the portfolio's price for a day, in the security's currency. Raises
     PriceError when it can't be stored, and UnitMismatchError, unless `confirm`, when it is more
     than MISMATCH_FACTOR times off the stored price nearest `day`. Doesn't commit."""
-    if security.currency is None:
-        raise PriceError("the security has no currency yet")
-    if not close.is_finite() or close <= 0:
-        raise PriceError("give a positive price")
-    if close.normalize().as_tuple().exponent < -12:  # type: ignore[operator]
-        raise PriceError("at most 12 decimal places")
-    if day > datetime.now(ISRAEL).date():
-        raise PriceDateError("the date can't be in the future", future=True)
-    if day < EARLIEST_PRICE:
-        raise PriceDateError(f"the date can't be before {EARLIEST_PRICE:%d/%m/%Y}", future=False)
+    currency = check_manual_price(security, day, close)
     unit = unit or security.price_unit
-    nearest = nearest_price(
-        session, security, day, besides=(day, PriceSource.MANUAL), currency=security.currency
-    )
-    if not confirm and nearest is not None:
-        # The nearest price in the terms of `day`: Yahoo's closes are split-adjusted (as of today),
-        # everything else as traded on its own day.
-        splits = [(sp.date, sp.ratio) for sp in session.scalars(
-            select(SecuritySplit).where(SecuritySplit.security_id == security.id))]  # fmt: skip
-        factor = split_factor(day, splits)
-        if nearest.source not in ADJUSTED_SOURCES:
-            factor /= split_factor(nearest.date, splits)
-        ratio = in_major(close, unit) / (in_major(nearest.close, nearest.unit) * factor)
-        if ratio > MISMATCH_FACTOR or ratio * MISMATCH_FACTOR < 1:
-            raise UnitMismatchError(nearest, unit)
+    if not confirm and (nearest := far_from(session, security, day, close, unit)) is not None:
+        raise UnitMismatchError(nearest, unit)
     price = session.get(Price, (security.id, day, PriceSource.MANUAL))
     if price is None:
         price = Price(security_id=security.id, date=day, source=PriceSource.MANUAL,
-                      close=close, currency=security.currency, unit=unit)  # fmt: skip
+                      close=close, currency=currency, unit=unit)  # fmt: skip
         session.add(price)
     else:
-        price.close, price.unit, price.currency = close, unit, security.currency
+        price.close, price.unit, price.currency = close, unit, currency
     return price
 
 
@@ -252,12 +266,10 @@ class SplitRefused(PriceError):
         self.code = code
 
 
-def set_manual_split(session: Session, security: Security, day: date, ratio: Decimal) -> None:
-    """Record (or replace) a split by hand: `ratio` new units per old one, from `day`, the first
-    day trading at the new terms. For one Yahoo doesn't list: a day Yahoo lists a split for keeps
-    that one (the same ratio is fine, another is refused: removing the override would otherwise
-    leave the day without the listed split until the next refresh). Not for crypto or cash, which
-    have no splits. Doesn't commit."""
+def check_manual_split(
+    session: Session, security: Security, day: date, ratio: Decimal
+) -> SecuritySplit | None:
+    """The split stored on the day, once this one can be recorded there (PriceError when not)."""
     if security.kind in (SecurityKind.CRYPTO, SecurityKind.CASH) or (
         security.price_unit is PriceUnit.CRYPTO
     ):
@@ -271,17 +283,26 @@ def set_manual_split(session: Session, security: Security, day: date, ratio: Dec
     if day < EARLIEST_PRICE or day > datetime.now(ISRAEL).date():
         raise PriceDateError("the date must be a past day", future=day >= EARLIEST_PRICE)
     split = session.get(SecuritySplit, (security.id, day))
+    if split is not None and split.source is SplitSource.YFINANCE and split.ratio != ratio:
+        raise SplitRefused(
+            f"the price source already lists a split on that day, of {split.ratio}. If that "
+            "ratio is wrong, tell us through the app's feedback button",
+            "split_listed",
+        )
+    return split
+
+
+def set_manual_split(session: Session, security: Security, day: date, ratio: Decimal) -> None:
+    """Record (or replace) a split by hand: `ratio` new units per old one, from `day`, the first
+    day trading at the new terms. For one Yahoo doesn't list: a day Yahoo lists a split for keeps
+    that one (the same ratio is fine, another is refused: removing the override would otherwise
+    leave the day without the listed split until the next refresh). Not for crypto or cash, which
+    have no splits. Doesn't commit."""
+    split = check_manual_split(session, security, day, ratio)
     if split is None:
         session.add(SecuritySplit(security_id=security.id, date=day, ratio=ratio,
                                   source=SplitSource.MANUAL))  # fmt: skip
-    elif split.source is SplitSource.YFINANCE:
-        if split.ratio != ratio:
-            raise SplitRefused(
-                f"the price source already lists a split on that day, of {split.ratio}. If that "
-                "ratio is wrong, tell us through the app's feedback button",
-                "split_listed",
-            )
-    else:
+    elif split.source is not SplitSource.YFINANCE:
         split.ratio, split.source = ratio, SplitSource.MANUAL
 
 

@@ -28,6 +28,12 @@ BUILT: dict[str, str] = {
     "updateImport": "propose_answers",  # an unknown action's type
     "setSecurityTags": "propose_answers",
     "createTag": "propose_answers",
+    "suggestSecurityFact": "suggest_security_facts",
+    "updateSecurity": "suggest_security_facts",
+    "addSecurityPrice": "suggest_security_facts",
+    "addSecuritySplit": "suggest_security_facts",
+    "setFundDetails": "suggest_security_facts",
+    "setClassification": "suggest_security_facts",
 }
 
 # operationId -> the tool that will, and the issue that builds it.
@@ -36,11 +42,6 @@ PLANNED: dict[str, tuple[str, int]] = {
     "commitImport": ("stage_rows", 303),
     "addPropertyValue": ("stage_property_values", 305),
     "saveComparableSales": ("stage_comparable_sales", 306),
-    "updateSecurity": ("suggest_security_facts", 308),
-    "addSecurityPrice": ("suggest_security_facts", 308),
-    "addSecuritySplit": ("suggest_security_facts", 308),
-    "setFundDetails": ("suggest_security_facts", 308),
-    "setClassification": ("suggest_security_facts", 308),
     "updateAccount": ("update_account", 309),
 }
 
@@ -57,6 +58,8 @@ EXEMPT: dict[str, str] = {
     "answerCurrencyQuestion": ADMIN,
     "answerSecurityQuestion": ADMIN,
     "undoSecurityAnswer": ADMIN,
+    "answerSuggestion": ADMIN,
+    "undoSuggestionAnswer": ADMIN,
     "signOut": SIGN_IN,
     "signOutEverywhere": SIGN_IN,
     "updateMe": SIGN_IN,
@@ -140,6 +143,7 @@ NOT_ASKED = {
     "getOpenCounts": "only counts what list_open_questions lists",
     "listCurrencyQuestions": ADMIN,
     "listSecurityQuestions": ADMIN,
+    "listSuggestionQuestions": ADMIN,
 }
 
 # What a question's key starts with (`tik.waiting`) -> its kind in list_open_questions.
@@ -205,5 +209,5 @@ def test_every_kind_of_question_is_listed() -> None:
     """`tests/api/test_connector_reading.py` asks one of every kind, and compares them to Data's."""
     assert set(KEYS.values()) == set(get_args(questions.Kind))
     keys = set(re.findall(r'f"([a-z_]+):\{', inspect.getsource(waiting)))
-    # Two are an admin's, and a whole file that waits isn't a question.
-    assert keys == KEYS.keys() | {"claim", "currency", "import"}
+    # Three are an admin's, and a whole file that waits isn't a question.
+    assert keys == KEYS.keys() | {"claim", "currency", "suggestion", "import"}

@@ -1369,7 +1369,7 @@ def test_everything_about_a_security_is_replaced() -> None:
         and _rows_of(t, 1) is None
     }
     replaced = set(copy_db.REPLACED_TABLES)
-    assert tied <= replaced
+    assert tied - copy_db.NOT_COPIED <= replaced  # (those that aren't copied go with the security)
     own = replaced - tied - {"securities", "security_pair_answers"}
     assert own == set(copy_db.REFRESH_TABLES) - {"prices"}
 

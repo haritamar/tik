@@ -131,7 +131,8 @@ class CopyReport:
 
 # Not copied: the target's own data version (its triggers move it with the copy) and the stored
 # figures (computed from the target's data, never carried over), and the connected assistants, as a
-# connection belongs to the address it was made at, with what they proposed.
+# connection belongs to the address it was made at, with what they proposed. A local tik has no
+# suggestions: its one user is the admin.
 NOT_COPIED = frozenset(
     {
         "data_version",
@@ -142,6 +143,9 @@ NOT_COPIED = frozenset(
         "connector_codes",
         "connector_tokens",
         "proposals",
+        "security_suggestions",
+        "security_suggestion_links",
+        "security_suggestion_senders",
     }
 )
 

@@ -111,15 +111,26 @@ TEXTS: dict[About, Instructions] = {
     "security_facts": Instructions(
         about="security_facts",
         send=[
-            "For a security that list_missing names: its ticker on Yahoo Finance, its price on a "
-            "day, a fund's yearly fee in percent, or what a fund invests in.",
+            "For a security that list_missing names, or whose data in tik is wrong: its ticker on "
+            "Yahoo Finance, its currency, its price on a day, a split, a fund's whole yearly fee "
+            "in percent, what a fund invests in, or its class, region, style and manager.",
+            "A price with its day and its unit: whole shekels or dollars, or hundredths (agorot, "
+            "pence), as the page states it.",
             "A link to the page that states it: the fund's or the exchange's own page, or a "
-            "prospectus. Read only pages whose terms allow it; otherwise the person opens them.",
+            "prospectus. It starts with https:// and opens for anyone, without signing in. Read "
+            "only pages whose terms allow it; otherwise the person opens them.",
         ],
         ask=["For the document or the page, when you can't read one that states it."],
-        checks=["That the ticker's prices are in the security's own currency."],
-        how="A security is shared by everyone who uses this tik, so only its admin enters such "
-        f"data, in the security's details. {NOT_YET}",
+        checks=[
+            "That the portfolio holds the security, and that tik doesn't have this value already.",
+            "That the value is one tik can keep: a ticker's form, a figure in its range, a class "
+            "from its list.",
+        ],
+        how="Send it with suggest_security_facts. A security is shared by everyone who uses this "
+        "tik, so its admin accepts or declines it, and until then it counts nowhere. The admin "
+        "sees the value and the link, and not who sent it or why, so never put anything about the "
+        "person in a link. list_prepared says what became of it, which can take a day or two. One "
+        "that was declined isn't sent again without another source.",
     ),
 }
 

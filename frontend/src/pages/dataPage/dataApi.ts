@@ -194,6 +194,37 @@ export function useUndoSecurityAnswer() {
   });
 }
 
+/** An administrator's answer to a suggested value, as it was shown. */
+export function useAnswerSuggestion(question: Schemas["SuggestionQuestionOut"]) {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (answer: "accept" | "decline") => {
+      unwrapEmpty(
+        await api.POST("/api/admin/suggestions/{suggestion_id}", {
+          params: { path: { suggestion_id: question.id } },
+          body: { answer, seen: question.seen },
+        }),
+      );
+    },
+    // Also after a refusal: the question may have closed or changed meanwhile.
+    onSettled: refresh,
+  });
+}
+
+export function useUndoSuggestionAnswer() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (suggestionId: number) => {
+      unwrapEmpty(
+        await api.DELETE("/api/admin/suggestions/{suggestion_id}/answer", {
+          params: { path: { suggestion_id: suggestionId } },
+        }),
+      );
+    },
+    onSettled: refresh,
+  });
+}
+
 /** Answers that members' assistants suggest, each with its question. Read again on every visit:
  * an assistant sends them while the page may be open elsewhere. */
 export function useProposals() {

@@ -233,7 +233,7 @@
           "admin"
         ],
         "summary": "Answer Security Question",
-        "description": "Accept what the report says, which changes the security (or merges the two) for everyone, or\nkeep what tik has, and a report that says the same doesn't ask again. A question that closed\nmeanwhile answers `question_closed`, one that isn't what was shown `question_changed`, and two\nsecurities one account holds on the same day `merge_conflict`: nothing is written.",
+        "description": "Accept what the report says, which changes the security (or merges the two) for everyone, or\nkeep what tik has, and a report that says the same doesn't ask again. A question that closed\nmeanwhile answers `question_closed`, one that isn't what was shown `question_changed`, and two\nsecurities one account holds on the same day `merge_conflict`: nothing is written. The same\nvalue that someone suggested gets the same answer.",
         "operationId": "answerSecurityQuestion",
         "parameters": [
           {
@@ -313,6 +313,168 @@
               "maximum": 2147483647,
               "minimum": 1,
               "title": "Claim Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/admin/suggestions": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Suggestion Questions",
+        "description": "What people suggest for securities that every portfolio shares: the open ones, then the\nanswers that can be changed back, the newest first. One that a report says too is asked there\n(`listSecurityQuestions`).",
+        "operationId": "listSuggestionQuestions",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SuggestionQuestionOut"
+                  },
+                  "type": "array",
+                  "title": "Response Listsuggestionquestions"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/suggestions/{suggestion_id}": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Answer Suggestion",
+        "description": "Accept the value, which enters it by hand for everyone who holds the security, or decline\nit, and it isn't asked again without another source. One that closed meanwhile answers\n`question_closed`, and one that isn't what was shown `question_changed`: nothing is written.",
+        "operationId": "answerSuggestion",
+        "parameters": [
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Suggestion Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestionAnswerIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/admin/suggestions/{suggestion_id}/answer": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Undo Suggestion Answer",
+        "description": "Change an answer back: the security gets what it had, and the question returns. A value that\nwas changed again since answers `cannot_undo`.",
+        "operationId": "undoSuggestionAnswer",
+        "parameters": [
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Suggestion Id"
             }
           },
           {
@@ -2924,6 +3086,144 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ClassificationDetailsOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/securities/{security_id}/suggestions": {
+      "get": {
+        "tags": [
+          "securities"
+        ],
+        "summary": "List Suggestions",
+        "description": "What may be suggested for the security, what the signed-in person suggested from this\nportfolio, and which values in use an admin approved.",
+        "operationId": "listSuggestions",
+        "parameters": [
+          {
+            "name": "security_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Security Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionsOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "securities"
+        ],
+        "summary": "Suggest",
+        "description": "Suggest a value for a fact that every portfolio shares. Nothing changes until an admin\naccepts it. Errors: those of the admin's own forms, `bad_link`, `unknown_manager`,\n`day_not_needed` (a price from before the portfolio held the security), `already_known`,\n`declined` (the same value with the same source) and `too_many_open` (20 for each person).",
+        "operationId": "suggestSecurityFact",
+        "parameters": [
+          {
+            "name": "security_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Security Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionsOut"
                 }
               }
             }
@@ -9329,6 +9629,31 @@
         ],
         "title": "ApproveProposalsIn"
       },
+      "ApprovedFactOut": {
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/SuggestionField"
+          },
+          "value": {
+            "$ref": "#/components/schemas/FactOut"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/SourceLinkOut"
+            },
+            "type": "array",
+            "title": "Links"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "value",
+          "links"
+        ],
+        "title": "ApprovedFactOut",
+        "description": "A value in use that an admin approved. `links`: every one for an admin, for anyone else only\nwhat they sent themselves."
+      },
       "ApprovedOut": {
         "properties": {
           "approved": {
@@ -11760,6 +12085,55 @@
         ],
         "title": "EstimatedRowOut",
         "description": "A row the report dates only by its period (a pension's transfer), dated by an estimate;\n`row_dates` in the PATCH replaces it."
+      },
+      "FactOut": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriceUnit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a price's"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency",
+            "description": "a price's"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "title": "FactOut",
+        "description": "A shared fact's value: a code (a ticker, a currency, `stocks`, a manager's name) or a decimal\nstring, with the day of a price or a split."
       },
       "FeedbackElementIn": {
         "properties": {
@@ -14387,6 +14761,34 @@
         ],
         "title": "MyInvitationOut",
         "description": "An invitation addressed to the signed-in user, to accept or decline."
+      },
+      "NearPriceOut": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "close": {
+            "type": "string",
+            "title": "Close"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/PriceUnit"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "close",
+          "unit",
+          "currency"
+        ],
+        "title": "NearPriceOut"
       },
       "NewAccountIn": {
         "properties": {
@@ -18532,6 +18934,14 @@
               }
             ],
             "description": "a currency: the kind that the same report says, set with it if accepted (open) or taken back with it if undone (accepted)"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/SourceLinkOut"
+            },
+            "type": "array",
+            "title": "Links",
+            "description": "open: where the same value is stated, when someone suggested it too"
           }
         },
         "type": "object",
@@ -18549,7 +18959,8 @@
           "merge",
           "status",
           "previous",
-          "settles_kind"
+          "settles_kind",
+          "links"
         ],
         "title": "SecurityQuestionOut",
         "description": "What a report says about a security that others hold too, for an admin to decide: what it\nis, never whose report it was or who holds it."
@@ -18787,6 +19198,24 @@
           "none"
         ],
         "title": "Source"
+      },
+      "SourceLinkOut": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "domain": {
+            "type": "string",
+            "title": "Domain"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "domain"
+        ],
+        "title": "SourceLinkOut"
       },
       "SplitAnswerIn": {
         "properties": {
@@ -19118,6 +19547,350 @@
           "unclassified"
         ],
         "title": "Style"
+      },
+      "SuggestionAnswerIn": {
+        "properties": {
+          "answer": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "decline"
+            ],
+            "title": "Answer"
+          },
+          "seen": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Seen",
+            "description": "`seen` of the question as shown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "answer",
+          "seen"
+        ],
+        "title": "SuggestionAnswerIn"
+      },
+      "SuggestionField": {
+        "type": "string",
+        "enum": [
+          "ticker",
+          "currency",
+          "price",
+          "split",
+          "fee",
+          "equity",
+          "fx",
+          "bonds",
+          "asset_class",
+          "region",
+          "style",
+          "manager"
+        ],
+        "title": "SuggestionField",
+        "description": "A shared fact of a security that a person may suggest (#308; `tik.shared_facts`)."
+      },
+      "SuggestionIn": {
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/SuggestionField"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Value",
+            "description": "a ticker, a currency's code, a decimal string (a price, a split's new units per old one, percent points) or a choice: one of `choices`, or of `managers`"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day",
+            "description": "a price's, or the first day after a split"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriceUnit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a price's; the security's own when left out"
+          },
+          "link": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Link",
+            "description": "https, on a public website"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Reason",
+            "description": "for the sender's own list only",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "value",
+          "link"
+        ],
+        "title": "SuggestionIn",
+        "description": "A value for one shared fact, with a link to where it is stated."
+      },
+      "SuggestionOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "field": {
+            "$ref": "#/components/schemas/SuggestionField"
+          },
+          "suggested": {
+            "$ref": "#/components/schemas/FactOut"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sent At"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "accepted",
+              "declined",
+              "ended"
+            ],
+            "title": "Status",
+            "description": "declined shows a day or two after it was sent. ended: tik has this value from elsewhere, or the portfolio doesn't hold the security any more"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "field",
+          "suggested",
+          "link",
+          "reason",
+          "sent_at",
+          "status"
+        ],
+        "title": "SuggestionOut",
+        "description": "What the signed-in person suggested, and where it stands for them."
+      },
+      "SuggestionQuestionOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "seen": {
+            "type": "string",
+            "title": "Seen",
+            "description": "names what is shown here: sent back with the answer"
+          },
+          "security_id": {
+            "type": "integer",
+            "title": "Security Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "display_names": {
+            "$ref": "#/components/schemas/DisplayNamesOut"
+          },
+          "tase_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tase Number"
+          },
+          "isin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isin"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "field": {
+            "$ref": "#/components/schemas/SuggestionField"
+          },
+          "stored": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FactOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what tik has now; a class of `mixed` is a fund's, by what it holds"
+          },
+          "suggested": {
+            "$ref": "#/components/schemas/FactOut"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/SourceLinkOut"
+            },
+            "type": "array",
+            "title": "Links"
+          },
+          "far_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NearPriceOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a price: the nearest stored one, when it is over 20x off (a wrong unit?)"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SuggestionStatus"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FactOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "accepted: what it replaced (null: nothing)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "seen",
+          "security_id",
+          "name",
+          "display_names",
+          "tase_number",
+          "isin",
+          "symbol",
+          "field",
+          "stored",
+          "suggested",
+          "links",
+          "far_from",
+          "status",
+          "previous"
+        ],
+        "title": "SuggestionQuestionOut",
+        "description": "A value someone suggests for a security that every portfolio shares, for an admin to decide:\nwhat it is and where it is stated, never who sent it, how many did, whose it is or why."
+      },
+      "SuggestionStatus": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "accepted",
+          "declined"
+        ],
+        "title": "SuggestionStatus",
+        "description": "Where a suggestion stands for the admin. What its senders see is `suggestions.Seen`."
+      },
+      "SuggestionsOut": {
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestionField"
+            },
+            "type": "array",
+            "title": "Fields",
+            "description": "what may be suggested for this security"
+          },
+          "choices": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/SuggestionField"
+            },
+            "type": "object",
+            "title": "Choices",
+            "description": "the fields chosen from a list"
+          },
+          "managers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Managers",
+            "description": "the fund managers to choose from"
+          },
+          "mine": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestionOut"
+            },
+            "type": "array",
+            "title": "Mine"
+          },
+          "approved": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovedFactOut"
+            },
+            "type": "array",
+            "title": "Approved"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fields",
+          "choices",
+          "managers",
+          "mine",
+          "approved"
+        ],
+        "title": "SuggestionsOut"
       },
       "SummaryLineOut": {
         "properties": {

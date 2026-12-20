@@ -395,6 +395,31 @@ class ProposalStatus(StrEnum):
     ENDED = "ended"  # its question was answered otherwise, changed or went away, or 30 days passed
 
 
+class SuggestionField(StrEnum):
+    """A shared fact of a security that a person may suggest (#308; `tik.shared_facts`)."""
+
+    TICKER = "ticker"
+    CURRENCY = "currency"
+    PRICE = "price"  # on a day
+    SPLIT = "split"
+    FEE = "fee"
+    EQUITY = "equity"
+    FX = "fx"
+    BONDS = "bonds"
+    ASSET_CLASS = "asset_class"
+    REGION = "region"
+    STYLE = "style"
+    MANAGER = "manager"
+
+
+class SuggestionStatus(StrEnum):
+    """Where a suggestion stands for the admin. What its senders see is `suggestions.Seen`."""
+
+    WAITING = "waiting"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+
+
 class FeedbackStatus(StrEnum):
     """Where a feedback item or a logged error stands: open, fixed (with its PR), or won't fix
     (with a reason)."""

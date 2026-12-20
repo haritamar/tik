@@ -50,6 +50,8 @@ from tik.db.enums import (
     SecurityKind,
     SplitSource,
     Style,
+    SuggestionField,
+    SuggestionStatus,
     TransactionType,
 )
 from tik.errorlog import CRASH_PATH_MAX, CRASH_ROUTES
@@ -505,6 +507,105 @@ class MergeOut(Out):
     )
 
 
+class SourceLinkOut(Out):
+    url: str
+    domain: str
+
+
+class FactOut(Out):
+    """A shared fact's value: a code (a ticker, a currency, `stocks`, a manager's name) or a decimal
+    string, with the day of a price or a split."""
+
+    value: str
+    day: date | None = None
+    unit: PriceUnit | None = Field(None, description="a price's")
+    currency: str | None = Field(None, description="a price's")
+
+
+class NearPriceOut(Out):
+    date: date
+    close: Money
+    unit: PriceUnit
+    currency: str
+
+
+class SuggestionQuestionOut(Out):
+    """A value someone suggests for a security that every portfolio shares, for an admin to decide:
+    what it is and where it is stated, never who sent it, how many did, whose it is or why."""
+
+    id: int
+    seen: str = Field(description="names what is shown here: sent back with the answer")
+    security_id: int
+    name: str
+    display_names: DisplayNamesOut
+    tase_number: str | None
+    isin: str | None
+    symbol: str | None
+    field: SuggestionField
+    stored: FactOut | None = Field(
+        description="what tik has now; a class of `mixed` is a fund's, by what it holds"
+    )
+    suggested: FactOut
+    links: list[SourceLinkOut]
+    far_from: NearPriceOut | None = Field(
+        description="a price: the nearest stored one, when it is over 20x off (a wrong unit?)"
+    )
+    status: SuggestionStatus
+    previous: FactOut | None = Field(description="accepted: what it replaced (null: nothing)")
+
+
+class SuggestionAnswerIn(In):
+    answer: Literal["accept", "decline"]
+    seen: Annotated[str, Field(max_length=64, description="`seen` of the question as shown")]
+
+
+class SuggestionIn(In):
+    """A value for one shared fact, with a link to where it is stated."""
+
+    field: SuggestionField
+    value: str = Field(
+        max_length=100,
+        description="a ticker, a currency's code, a decimal string (a price, a split's new units "
+        "per old one, percent points) or a choice: one of `choices`, or of `managers`",
+    )
+    day: date | None = Field(None, description="a price's, or the first day after a split")
+    unit: PriceUnit | None = Field(None, description="a price's; the security's own when left out")
+    link: str = Field(max_length=500, description="https, on a public website")
+    reason: str = Field("", max_length=500, description="for the sender's own list only")
+
+
+class SuggestionOut(Out):
+    """What the signed-in person suggested, and where it stands for them."""
+
+    id: int
+    field: SuggestionField
+    suggested: FactOut
+    link: str
+    reason: str
+    sent_at: datetime
+    status: Literal["waiting", "accepted", "declined", "ended"] = Field(
+        description="declined shows a day or two after it was sent. ended: tik has this value from "
+        "elsewhere, or the portfolio doesn't hold the security any more"
+    )
+
+
+class ApprovedFactOut(Out):
+    """A value in use that an admin approved. `links`: every one for an admin, for anyone else only
+    what they sent themselves."""
+
+    field: SuggestionField
+    value: FactOut
+    links: list[SourceLinkOut]
+
+
+class SuggestionsOut(Out):
+    fields: list[SuggestionField] = Field(description="what may be suggested for this security")
+    choices: dict[SuggestionField, list[str]] = Field(description="the fields chosen from a list")
+    managers: list[str] = Field(description="the fund managers to choose from")
+    mine: list[SuggestionOut]
+    approved: list[ApprovedFactOut]
+
+
 class SecurityQuestionOut(Out):
     """What a report says about a security that others hold too, for an admin to decide: what it
     is, never whose report it was or who holds it."""
@@ -525,6 +626,9 @@ class SecurityQuestionOut(Out):
     settles_kind: SecurityKind | None = Field(
         description="a currency: the kind that the same report says, set with it if accepted "
         "(open) or taken back with it if undone (accepted)"
+    )
+    links: list[SourceLinkOut] = Field(
+        description="open: where the same value is stated, when someone suggested it too"
     )
 
 

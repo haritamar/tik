@@ -202,6 +202,17 @@ def lookup(number: str) -> FundEntry | None:
 
 
 @cache
+def managers() -> tuple[str, ...]:
+    """The fund managers the lists name, each once whatever its case or spacing, by name."""
+    found: dict[str, str] = {}
+    for raw in _body()["funds"].values():
+        name = " ".join((raw.get("manager") or "").split())
+        if name:
+            found.setdefault(name.casefold(), name)
+    return tuple(sorted(found.values(), key=str.casefold))
+
+
+@cache
 def _foreign_by_isin() -> dict[str, str | None]:
     """ISIN -> the number of the one Foreign ETFs entry with it (None: more than one has it).
     An entry that left the list counts only for an ISIN the list no longer has."""

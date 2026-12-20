@@ -248,7 +248,7 @@ def test_what_a_report_says_of_a_shared_security_is_the_admins_question(
         "id": cur, "security_id": fund_id, "name": "S5555555", "tase_number": "5555555",
         "display_names": {"he": "S5555555", "en": "S5555555"},
         "isin": None, "symbol": None, "field": "currency", "stored": "ILS", "reported": "USD",
-        "merge": None, "status": "pending", "previous": None, "settles_kind": None,
+        "merge": None, "status": "pending", "previous": None, "settles_kind": None, "links": [],
     }  # fmt: skip
     assert found[isin]["merge"] == {
         "security_id": twin_id, "name": "Twin", "tase_number": None, "symbol": None,
