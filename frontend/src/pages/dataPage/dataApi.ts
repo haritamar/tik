@@ -32,6 +32,7 @@ export type Estimate = Schemas["EstimateOut"];
 export type Arrival = Schemas["ArrivalOut"];
 export type Pair = Schemas["PairOut"];
 export type CashPair = Schemas["CashPairOut"];
+export type Proposal = Schemas["ProposalOut"];
 export type Unmatched = Schemas["UnmatchedOut"];
 export type Answered = Schemas["AnswerOut"];
 export type QuietPeriod = Schemas["QuietPeriodOut"];
@@ -186,6 +187,50 @@ export function useUndoSecurityAnswer() {
       unwrapEmpty(
         await api.DELETE("/api/admin/security-questions/{claim_id}/answer", {
           params: { path: { claim_id: claimId } },
+        }),
+      );
+    },
+    onSettled: refresh,
+  });
+}
+
+/** Answers that members' assistants suggest, each with its question. Read again on every visit:
+ * an assistant sends them while the page may be open elsewhere. */
+export function useProposals() {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: portfolioKey(portfolioId, "data", "proposals"),
+    enabled: portfolioId !== null,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    queryFn: async () => unwrap(await api.GET("/api/proposals", forPortfolio(portfolioId))),
+  });
+}
+
+/** Approve the chosen ones as they are shown; the answer says which couldn't be, and why. */
+export function useApproveProposals() {
+  const { portfolioId } = usePortfolioScope();
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (chosen: Proposal[]) =>
+      unwrap(
+        await api.POST("/api/proposals/approve", {
+          ...forPortfolio(portfolioId),
+          body: { proposals: chosen.map(({ id, seen }) => ({ id, seen })) },
+        }),
+      ),
+    onSettled: refresh,
+  });
+}
+
+export function useDeclineProposal() {
+  const { portfolioId } = usePortfolioScope();
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (proposalId: number) => {
+      unwrapEmpty(
+        await api.POST("/api/proposals/{proposal_id}/decline", {
+          params: { ...forPortfolio(portfolioId).params, path: { proposal_id: proposalId } },
         }),
       );
     },

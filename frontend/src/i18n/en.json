@@ -250,7 +250,9 @@
       "too_many_connections": "You already have 10 connections, the most there can be. Disconnect one in Settings.",
       "portfolio_not_found": "This portfolio can't be found. Choose another.",
       "connection_not_found": "That connection doesn't exist any more. Choose another option.",
-      "not_offered": "One of the things you ticked isn't available in this portfolio. Reload the page and try again."
+      "not_offered": "One of the things you ticked isn't available in this portfolio. Reload the page and try again.",
+      "proposal_gone": "This suggestion ended: its question was answered, changed or is no longer asked.",
+      "proposal_changed": "The question or the suggestion changed since you saw it. Read it again before you approve."
     },
     "upload": {
       "unrecognized_file": "tik doesn't recognise this file. Is it a report from a supported institution?",
@@ -1035,6 +1037,45 @@
       "refused": "{{reported}} isn't the {{field}} of {{security}}. Reports that say so won't ask again.",
       "merged": "{{security}} and {{other}} are now one security.",
       "notMerged": "{{security}} and {{other}} stay two securities. Reports that say otherwise won't ask again."
+    },
+    "proposals": {
+      "title": "Answers your assistant suggests",
+      "note": "Nothing here counts until you approve it. Check each reason, and where it was found.",
+      "mine": "Your assistant suggests:",
+      "theirs": "{{name}}'s assistant suggests:",
+      "anyone": "An assistant suggests:",
+      "reason": "Why:",
+      "source": "Where it found it:",
+      "effect": "If you approve:",
+      "approve": "Approve",
+      "approveChosen": "Approve suggested answers",
+      "decline": "Decline",
+      "declineLabel": "Decline the suggestion: {{answer}}",
+      "pick": "Choose the ones to approve.",
+      "tagsQuestion": "Tags for {{security}}",
+      "tags": "Add: {{tags}}",
+      "typeOf": "{{action}}: {{type}}",
+      "refused": "These weren't approved, and nothing about them changed:",
+      "effects": {
+        "none": "the account counts as covered on these days, with no activity.",
+        "split": "the change counts as a split or bonus shares, and no money moved.",
+        "trade": "the change counts as a purchase or sale on those days.",
+        "pair": "it counts as one move between your accounts, not as a deposit or withdrawal of the portfolio.",
+        "not_a_transfer": "it counts as money out of one account and money into the other.",
+        "arrival": "it counts as a transfer between your accounts, not as a deposit or withdrawal of the portfolio.",
+        "sold": "the units count as a withdrawal at their market value that day.",
+        "given": "the units count as a withdrawal at their market value that day.",
+        "elsewhere": "the units count as leaving the portfolio at their market value that day.",
+        "track": "tik estimates the account's value after its latest report from this track's returns.",
+        "none_of_these": "the account's value stays as of its latest report.",
+        "closed": "tik stops expecting reports for this account.",
+        "kept_open": "tik keeps expecting this account's reports.",
+        "same": "tik joins the two into one entry. This can't be undone.",
+        "different": "tik keeps them apart and doesn't ask again.",
+        "kind": "tik counts the security as this kind.",
+        "types": "tik reads these actions this way, in this file and in future ones. The file still waits for you to save it.",
+        "tags": "the tags are added to those the security has. They change no figure."
+      }
     }
   },
   "analytics": {
@@ -1610,12 +1651,13 @@
       "neverUsed": "Not used yet",
       "turnOff": "Turn off",
       "turnOffLabel": "Turn off seeing the portfolio's balances, returns and transactions for {{name}}",
-      "detailsOff": "Not allowed. To allow it, connect again from the assistant.",
       "disconnect": "Disconnect",
       "disconnectLabel": "Disconnect {{name}}",
       "confirm": "Disconnect {{name}}? It stops working at its next request.",
       "confirmYes": "Yes, disconnect",
-      "stays": "What an assistant has already read stays with the company that runs it."
+      "stays": "What an assistant has already read stays with the company that runs it.",
+      "turnOffPrepareLabel": "Turn off preparing answers and tags for {{name}}",
+      "detailsOff": "Not allowed. To allow it, connect again from the assistant."
     }
   },
   "fund": {
@@ -2861,6 +2903,10 @@
         "line": "Also its holdings, costs, allocation and full account numbers. Allow this to ask things like “How much did I earn this year?”. The assistant can look whenever you use it, including at data added later, until you turn this off in Settings.",
         "withoutIt": "Without it, the assistant can still prepare data for you.",
         "managers": "The portfolio's managers can see that you allowed this."
+      },
+      "prepare": {
+        "label": "Prepare answers and tags for you to approve",
+        "line": "It puts its suggestions on Data in tik. They count nowhere until someone who manages the portfolio approves them there."
       }
     },
     "consent": {

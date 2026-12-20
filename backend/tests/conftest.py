@@ -325,6 +325,8 @@ def no_stored_figures(
         model: Any,
         compute: Callable[[], Any],
     ) -> Any:
+        if session.info.get("uncached"):  # nothing stored to check, and its transaction goes on
+            return compute()
         adapter = figures_cache._adapter(model)
         for _ in range(CHECK_TRIES):
             before = figures_cache.token(session)

@@ -94,11 +94,19 @@ TEXTS: dict[About, Instructions] = {
         send=[
             "For a question of list_open_questions: which of its answers is right, why, and where "
             "that is written (such as an email of the bank, with its date).",
+            "Tags for a security the portfolio holds, when the person asks for them: each is a "
+            "short label of their own, such as a theme or a goal. They are added to those it has.",
         ],
         ask=["What happened, when no document says. An answer changes the person's figures."],
-        checks=["That the question is still open, and reads the same as when it was answered."],
-        how="Only the person answers, on Data in tik, where each question says what its answers "
-        f"do. {NOT_YET}",
+        checks=[
+            "That the question is still open and takes that answer.",
+            "That the security of a tag is one the portfolio holds.",
+            "When a person approves it: that the question still reads as it was shown to them.",
+        ],
+        how="Send it with propose_answers. It then waits on Data in tik, beside its question, "
+        "until someone who manages the portfolio approves or declines it there; until then it "
+        "counts nowhere. One answer waits per question: another of yours replaces it. One that was "
+        "declined isn't sent again unless the person asks. list_prepared says what became of it.",
     ),
     "security_facts": Instructions(
         about="security_facts",

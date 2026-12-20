@@ -26,7 +26,7 @@ from tik import __version__
 from tik.config import AuthConfig, Settings
 from tik.connector import MAX_BODY, MCP_PATH, address, calling, oauth, tools
 from tik.connector.oauth import Caller
-from tik.connector.permissions import Permission, write
+from tik.connector.permissions import OFFERED, Permission, write
 from tik.db.session import Database
 
 # The SDK's own lines can hold arguments (one that doesn't fit the schema) and messages.
@@ -76,7 +76,7 @@ def resource_metadata(auth: AuthConfig) -> dict[str, Any]:
         "resource": address(auth),
         "resource_name": "tik",
         "authorization_servers": [auth.public_url],
-        "scopes_supported": [Permission.READ.value, Permission.DETAILS.value],
+        "scopes_supported": [p.value for p in OFFERED],
         "bearer_methods_supported": ["header"],
     }
 

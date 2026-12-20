@@ -386,6 +386,15 @@ class FetchStatus(StrEnum):
     ERROR = "error"
 
 
+class ProposalStatus(StrEnum):
+    """Where an answer that an assistant proposed stands (docs/plan/21, "Proposed answers")."""
+
+    WAITING = "waiting"
+    APPROVED = "approved"
+    DECLINED = "declined"
+    ENDED = "ended"  # its question was answered otherwise, changed or went away, or 30 days passed
+
+
 class FeedbackStatus(StrEnum):
     """Where a feedback item or a logged error stands: open, fixed (with its PR), or won't fix
     (with a reason)."""

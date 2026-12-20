@@ -136,7 +136,7 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
     return latest?.id ?? null;
   });
   // Never ticked beforehand, whatever was asked or is allowed now.
-  const [details, setDetails] = useState(false);
+  const [ticked, setTicked] = useState<readonly Permission[]>([]);
   const [sent, setSent] = useState(false);
 
   const renewing = here.find((c) => c.id === renew);
@@ -147,17 +147,16 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
   const locked = pending || sent;
 
   const offered = portfolio?.offered.filter((p) => KNOWN_PERMISSIONS.includes(p)) ?? [];
-  const offersDetails = offered.includes("details");
 
   function choosePortfolio(id: number) {
     setPortfolioId(id);
     setRenew(newest(connections.filter((c) => c.portfolio_id === id))?.id ?? null);
-    setDetails(false);
+    setTicked([]);
   }
 
   function chooseConnection(id: number | null) {
     setRenew(id);
-    setDetails(false);
+    setTicked([]);
   }
 
   function answer(send: () => Promise<string>) {
@@ -178,9 +177,9 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
   const gone = error instanceof ApiFailure && error.code === "connect_request_not_found";
 
   const noteFor = (permission: Permission): string | null => {
-    if (permission !== "details") return null;
-    if (renewing?.allowed.includes("details") === true) return t("connector.consent.allowedNow");
-    if (consent.asked.includes("details")) return t("connector.consent.asked");
+    if (permission === "read") return null;
+    if (renewing?.allowed.includes(permission) === true) return t("connector.consent.allowedNow");
+    if (consent.asked.includes(permission)) return t("connector.consent.asked");
     return null;
   };
 
@@ -297,10 +296,14 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
                 <Stack key={permission} gap={2}>
                   <Checkbox
                     label={label(permission)}
-                    checked={isRead || details}
+                    checked={isRead || ticked.includes(permission)}
                     disabled={isRead || locked}
                     onChange={(e) => {
-                      if (permission === "details") setDetails(e.currentTarget.checked);
+                      const on = e.currentTarget.checked;
+                      setTicked((prev) => [
+                        ...prev.filter((p) => p !== permission),
+                        ...(on ? [permission] : []),
+                      ]);
                     }}
                   />
                   <PermissionLine
@@ -335,10 +338,7 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
               answer(() =>
                 agree.mutateAsync({
                   portfolio_id: portfolio?.id ?? 0,
-                  allow: [
-                    "read",
-                    ...(offersDetails && details ? (["details"] as Permission[]) : []),
-                  ],
+                  allow: ["read", ...offered.filter((p) => p !== "read" && ticked.includes(p))],
                   renew: renewing?.id ?? null,
                 }),
               );

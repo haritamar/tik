@@ -40,6 +40,7 @@ from tik.api.routes import (
     people,
     portfolios,
     properties,
+    proposals,
     securities,
     settings,
     tags,
@@ -85,7 +86,7 @@ def health() -> HealthResponse:
 for _area in (
     admin, auth, me, portfolios, dataversion, feedback, imports, fetches, securities, transactions,
     analytics, datahealth, marketdata, settings, tags, members, people, properties,
-    notifications, hosting, connector,
+    notifications, hosting, connector, proposals,
 ):  # fmt: skip
     router.include_router(_area.router)
 

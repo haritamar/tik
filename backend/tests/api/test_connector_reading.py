@@ -56,6 +56,7 @@ NAMES = ["get_instructions", "list_accounts", "list_open_questions", "list_missi
          "list_prepared"]  # fmt: skip
 # Those that need full details: `test_connector_figures.py`.
 DETAILS = ["get_summary", "get_returns", "get_costs", "get_allocation", "list_transactions"]
+PREPARE = ["propose_answers"]  # `test_proposals.py`
 
 
 def result(a: Assistant, tool: str, **arguments: Any) -> tuple[dict[str, Any], str]:
@@ -83,10 +84,10 @@ def made(a: Assistant, portfolio_id: int | None = None) -> Made:
 def test_the_tools_are_listed_with_what_they_answer(a: Assistant) -> None:
     a.connect(pid(a.browser))
     found = {t["name"]: t for t in a.rpc("tools/list").json()["result"]["tools"]}
-    assert list(found) == NAMES + DETAILS
+    assert list(found) == NAMES + DETAILS + PREPARE
     for tool in found.values():
         assert tool["title"] and tool["description"]
-        assert tool["annotations"]["readOnlyHint"] is True
+        assert tool["annotations"]["readOnlyHint"] is (tool["name"] not in PREPARE)
         assert tool["outputSchema"]["type"] == "object" and tool["outputSchema"]["properties"]
 
 
@@ -767,4 +768,5 @@ def test_the_instructions(a: Assistant) -> None:
 def test_what_each_tool_needs() -> None:
     assert [t.name for t in tools.TOOLS if t.needs is Permission.READ] == NAMES
     assert [t.name for t in tools.TOOLS if t.needs is Permission.DETAILS] == DETAILS
-    assert len(tools.TOOLS) == len(NAMES + DETAILS)
+    assert [t.name for t in tools.TOOLS if t.needs is Permission.PREPARE] == PREPARE
+    assert len(tools.TOOLS) == len(NAMES + DETAILS + PREPARE)

@@ -15,7 +15,20 @@ from tik.connector import questions
 from tik.connector.tools import TOOLS
 
 # operationId -> the connector's tool that does it, or prepares it for a person to approve.
-BUILT: dict[str, str] = {}
+BUILT: dict[str, str] = {
+    "confirmQuiet": "propose_answers",
+    "answerSplit": "propose_answers",
+    "confirmTransferPair": "propose_answers",
+    "confirmTransferArrival": "propose_answers",
+    "setTransferOutcome": "propose_answers",
+    "answerTrackLink": "propose_answers",
+    "answerClosed": "propose_answers",
+    "answerSameFund": "propose_answers",
+    "answerKindQuestion": "propose_answers",
+    "updateImport": "propose_answers",  # an unknown action's type
+    "setSecurityTags": "propose_answers",
+    "createTag": "propose_answers",
+}
 
 # operationId -> the tool that will, and the issue that builds it.
 PLANNED: dict[str, tuple[str, int]] = {
@@ -23,18 +36,6 @@ PLANNED: dict[str, tuple[str, int]] = {
     "commitImport": ("stage_rows", 303),
     "addPropertyValue": ("stage_property_values", 305),
     "saveComparableSales": ("stage_comparable_sales", 306),
-    "confirmQuiet": ("propose_answers", 307),
-    "answerSplit": ("propose_answers", 307),
-    "confirmTransferPair": ("propose_answers", 307),
-    "confirmTransferArrival": ("propose_answers", 307),
-    "setTransferOutcome": ("propose_answers", 307),
-    "answerTrackLink": ("propose_answers", 307),
-    "answerClosed": ("propose_answers", 307),
-    "answerSameFund": ("propose_answers", 307),
-    "answerKindQuestion": ("propose_answers", 307),
-    "updateImport": ("propose_answers", 307),  # an unknown action's type
-    "setSecurityTags": ("propose_answers", 307),
-    "createTag": ("propose_answers", 307),
     "updateSecurity": ("suggest_security_facts", 308),
     "addSecurityPrice": ("suggest_security_facts", 308),
     "addSecuritySplit": ("suggest_security_facts", 308),
@@ -112,6 +113,8 @@ EXEMPT: dict[str, str] = {
     "declineToConnect": CONNECTOR,
     "updateConnection": CONNECTOR,
     "disconnect": CONNECTOR,
+    "approveProposals": CONNECTOR,
+    "declineProposal": CONNECTOR,
 }
 
 # What Data asks or lists: its route -> the tool that says it, or why none does.

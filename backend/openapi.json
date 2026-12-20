@@ -8145,6 +8145,186 @@
           }
         }
       }
+    },
+    "/api/proposals": {
+      "get": {
+        "tags": [
+          "proposals"
+        ],
+        "summary": "List Proposals",
+        "description": "The answers that wait for a manager, each with its question as it is asked now. One whose\nquestion was answered, changed or went away isn't listed, nor one older than 30 days.",
+        "operationId": "listProposals",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProposalOut"
+                  },
+                  "title": "Response Listproposals"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/proposals/approve": {
+      "post": {
+        "tags": [
+          "proposals"
+        ],
+        "summary": "Approve Proposals",
+        "description": "Record the chosen answers, each if its question is still open and reads as it was shown.\nOne that doesn't, or that can't be recorded any more, is left as it is and listed; the others\nare recorded all the same.",
+        "operationId": "approveProposals",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveProposalsIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovedOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/proposals/{proposal_id}/decline": {
+      "post": {
+        "tags": [
+          "proposals"
+        ],
+        "summary": "Decline Proposal",
+        "description": "Turn a suggestion down: its question stays open, and the assistant sees that it was\ndeclined. 409 `proposal_gone` when it doesn't wait any more.",
+        "operationId": "declineProposal",
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Proposal Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8642,6 +8822,57 @@
         "title": "AccountQuestionOut",
         "description": "What to ask about the account, when tik couldn't decide alone."
       },
+      "ActionTypeOut": {
+        "properties": {
+          "raw_action": {
+            "type": "string",
+            "title": "Raw Action"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TransactionType"
+          }
+        },
+        "type": "object",
+        "required": [
+          "raw_action",
+          "description",
+          "type"
+        ],
+        "title": "ActionTypeOut"
+      },
+      "ActionsAskedOut": {
+        "properties": {
+          "import_id": {
+            "type": "integer",
+            "title": "Import Id"
+          },
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/UnknownActionOut"
+            },
+            "type": "array",
+            "title": "Actions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "import_id",
+          "actions"
+        ],
+        "title": "ActionsAskedOut",
+        "description": "The actions a file that waits has, which tik doesn't know."
+      },
       "AddressAnswerIn": {
         "properties": {
           "matched": {
@@ -9057,6 +9288,70 @@
           "files"
         ],
         "title": "ApproveIn"
+      },
+      "ApproveProposalIn": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Id"
+          },
+          "seen": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Seen",
+            "description": "`seen` of the proposal as shown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "seen"
+        ],
+        "title": "ApproveProposalIn"
+      },
+      "ApproveProposalsIn": {
+        "properties": {
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ApproveProposalIn"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Proposals"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proposals"
+        ],
+        "title": "ApproveProposalsIn"
+      },
+      "ApprovedOut": {
+        "properties": {
+          "approved": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Approved"
+          },
+          "not_approved": {
+            "items": {
+              "$ref": "#/components/schemas/NotApprovedOut"
+            },
+            "type": "array",
+            "title": "Not Approved"
+          }
+        },
+        "type": "object",
+        "required": [
+          "approved",
+          "not_approved"
+        ],
+        "title": "ApprovedOut"
       },
       "ApproximateOut": {
         "properties": {
@@ -14138,6 +14433,25 @@
         "type": "object",
         "title": "NewAccountIn"
       },
+      "NotApprovedOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), or what the question's own route answers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "code"
+        ],
+        "title": "NotApprovedOut"
+      },
       "NoteOut": {
         "properties": {
           "code": {
@@ -16423,6 +16737,239 @@
           "sales"
         ],
         "title": "PropertyValueOut"
+      },
+      "ProposalOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "seen": {
+            "type": "string",
+            "title": "Seen",
+            "description": "names what is shown here: sent back when approving it"
+          },
+          "mine": {
+            "type": "boolean",
+            "title": "Mine",
+            "description": "the signed-in person's own assistant sent it"
+          },
+          "sender": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender",
+            "description": "whose assistant sent it, where that is known"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "answer": {
+            "$ref": "#/components/schemas/ProposedAnswerOut"
+          },
+          "quiet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuietOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "split": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SplitQuestionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pair": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PairOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cash_pair": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashPairOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "arrivals": {
+            "items": {
+              "$ref": "#/components/schemas/ArrivalOut"
+            },
+            "type": "array",
+            "title": "Arrivals",
+            "description": "one for each account that fits",
+            "default": []
+          },
+          "unmatched": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnmatchedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "track": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackLinkOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "closed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClosedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "same_fund": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SameFundOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "security_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KindQuestionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionsAskedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TagsAskedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "seen",
+          "mine",
+          "sender",
+          "reason",
+          "source",
+          "created_at",
+          "answer"
+        ],
+        "title": "ProposalOut",
+        "description": "One of the questions below is set: the one it answers, as Data's own routes give it."
+      },
+      "ProposedAnswerOut": {
+        "properties": {
+          "answer": {
+            "type": "string",
+            "title": "Answer",
+            "description": "none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags"
+          },
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id",
+            "description": "arrival: where the units arrived"
+          },
+          "track_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Id"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/ActionTypeOut"
+            },
+            "type": "array",
+            "title": "Types",
+            "description": "one for each of the actions",
+            "default": []
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags",
+            "description": "added to the security's own",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "answer"
+        ],
+        "title": "ProposedAnswerOut"
       },
       "QueueCountsOut": {
         "properties": {
@@ -18936,6 +19483,25 @@
           "period"
         ],
         "title": "TagReturnOut"
+      },
+      "TagsAskedOut": {
+        "properties": {
+          "security_id": {
+            "type": "integer",
+            "title": "Security Id"
+          },
+          "security_name": {
+            "type": "string",
+            "title": "Security Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "security_id",
+          "security_name"
+        ],
+        "title": "TagsAskedOut",
+        "description": "No question of tik's: tags the assistant suggests putting on a security."
       },
       "TagsIn": {
         "properties": {

@@ -137,7 +137,9 @@ describe("AI assistants in Settings", () => {
   it("turns details off, then says how to turn it on", async () => {
     renderWithProviders(<AssistantsSection />);
     fireEvent.click(await screen.findByRole("button", { name: /^Turn off/ }));
-    expect(await screen.findByText(a.detailsOff)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getAllByText(a.detailsOff)).toHaveLength(2); // and preparing, never allowed
+    });
     expect(calls[0]).toEqual({
       method: "PATCH",
       path: "/api/connector/connections/5",
@@ -152,7 +154,17 @@ describe("AI assistants in Settings", () => {
     renderWithProviders(<AssistantsSection />);
     expect(await screen.findByText(new RegExp(a.neverUsed))).toBeInTheDocument();
     expect(screen.queryByText(new RegExp(p.details.managers))).toBeNull();
-    expect(screen.getByText(a.detailsOff)).toBeInTheDocument();
+    expect(screen.getAllByText(a.detailsOff)).toHaveLength(2);
+  });
+
+  it("turns preparing off on its own", async () => {
+    connections = [conn({ allowed: ["read", "details", "prepare"] })];
+    renderWithProviders(<AssistantsSection />);
+    const name = a.turnOffPrepareLabel.replace("{{name}}", "Helper");
+    fireEvent.click(await screen.findByRole("button", { name }));
+    await waitFor(() => {
+      expect(calls[0]?.body).toEqual({ turn_off: "prepare" });
+    });
   });
 
   it("disconnects after asking, and can be cancelled", async () => {

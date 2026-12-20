@@ -119,6 +119,7 @@ NOT_COVERED: dict[type[enum.StrEnum], str] = {
     enums.MappingCondition: "how tik reads an action: no page shows it",
     enums.NotificationKind: "a user's switches",
     enums.Occupancy: "the demo has a home of each, and the page words a lived-in one",
+    enums.ProposalStatus: "Data shows those that wait alone: the demo has one",
     enums.PropertyValueKind: "a wording each, in one sentence of the notes",
     enums.PriceSource: "prices are shared, and come from the refresh job",
     enums.Region: "Allocation draws each value as one more slice, from the public fund lists",

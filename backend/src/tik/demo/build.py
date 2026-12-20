@@ -20,7 +20,9 @@ from sqlalchemy import Connection, delete, event, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
+from tik import proposals
 from tik.analytics.comparable_sales import Sale
+from tik.api.figures_cache import uncached
 from tik.api.routes.tags import create_tag, set_security_tags
 from tik.api.schemas import TagIn, TagsIn
 from tik.config import Settings
@@ -33,6 +35,7 @@ from tik.db.models import (
     Portfolio,
     Price,
     Property,
+    Proposal,
     Security,
     SecuritySplit,
 )
@@ -310,6 +313,24 @@ def _answer(
     session.commit()
 
 
+def _propose(session: Session, settings: Settings, portfolio_id: int) -> None:
+    """What an assistant would suggest for the one question left open, waiting for an approval.
+    Nobody's assistant: the demo has no members. Doesn't commit: shared prices that the build has
+    just added wait for the swap, so the checks are read without ending the transaction."""
+    with uncached(session):
+        asked = proposals.asked_now(session, settings, portfolio_id)
+    for q in asked:
+        if {"answer": "given"} in q.offers and q.subject is not None:
+            session.add(Proposal(
+                portfolio_id=portfolio_id, subject=q.subject, asked=q.digest, question=q.key,
+                answer={"answer": "given"},
+                reason="לפי מכתב מהבנק, היחידות האלה ניתנו במתנה לבן משפחה.",
+                source="מכתב מהבנק על ההעברה (מומצא, לתיק ההדגמה)",
+                created_at=datetime.now(UTC),
+            ))  # fmt: skip
+    session.flush()
+
+
 def _tag(session: Session, demo: Demo, portfolio: Portfolio) -> None:
     """Make the demo's tags and label its securities, with the app's own code."""
     tags = {name: create_tag(TagIn(name=name), session, portfolio).id for name in demo.tags}
@@ -536,6 +557,7 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
                 _add_homes(session, portfolio, today)
                 _import_home_files(session, service, demo, check_lock)
                 _import_fund_prices(session, settings, demo, portfolio_id)
+                _propose(session, settings, portfolio_id)
                 check_lock()
                 check_ours()  # and it isn't deleted until the swap commits
             swapping = True
