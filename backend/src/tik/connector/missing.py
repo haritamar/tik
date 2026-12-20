@@ -314,8 +314,8 @@ def _mortgages(session: Session, portfolio: Portfolio, names: Names) -> Iterator
                 f"Not all of the bank's monthly notices on the mortgage of {of} are in for "
                 f"{day(start)} to {day(end)}, so tik can't show each month's interest then.",
                 "Only a suggestion, nothing waits on it: the bank's notice of each of those "
-                "months, added on Data. Without them, the year's interest comes from the bank's "
-                "yearly statement.", account, start=start, end=end,
+                "months, added on Data. Without them, a year's interest is known only from the "
+                "bank's yearly statement, once that is in.", account, start=start, end=end,
             )  # fmt: skip
         for y in p.mortgage.years:
             if Decimal(y.difference):

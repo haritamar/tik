@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import delete, select, update
 
 from tik import waiting
+from tik.analytics.series import month_end
 from tik.api.analytics_schemas import MessageOut, PriceGapOut
 from tik.api.routes import datahealth
 from tik.connector import accounts, missing, tools
@@ -699,6 +700,21 @@ def test_a_mortgages_missing_notices_are_suggested_as_on_data(a: Assistant) -> N
 
     assert client.post(f"/api/properties/{home}/notices/dismiss").status_code == 200
     assert on_data() == [] and suggested() == []
+
+
+def test_notices_of_a_year_with_no_statement_yet(a: Assistant) -> None:
+    client = a.browser.client
+    portfolio = pid(a.browser)
+    home = add(client, name="Flat", first_value=mortgages.BOUGHT)["account_id"]
+    mortgages.imported(client, home, n1=mortgages.notice(1), n4=mortgages.notice(4))
+    [flat] = client.get("/api/properties").json()
+    a.connect(portfolio)
+    found = [m for m in result(a, "list_missing")[0]["missing"] if m["kind"] == "mortgage_notices"]
+    assert found[-2]["start"] == "2023-02-01" and found[-2]["end"] == "2023-03-31"
+    last = date.fromisoformat(flat["mortgage"]["missing_notices"][-1])
+    assert found[-1]["start"] == "2023-05-01"
+    assert date.fromisoformat(found[-1]["end"]) == month_end(last)  # across years
+    assert all("once that is in" in m["helps"] for m in found)
 
 
 def test_notices_that_differ_from_the_statement_are_said_without_the_amount(a: Assistant) -> None:
