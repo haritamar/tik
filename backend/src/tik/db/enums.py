@@ -395,6 +395,13 @@ class ProposalStatus(StrEnum):
     ENDED = "ended"  # its question was answered otherwise, changed or went away, or 30 days passed
 
 
+class AccountSetting(StrEnum):
+    """What an assistant may change of an account at once (#309; `tik.account_changes`)."""
+
+    NAME = "name"
+    EXPECTED_REPORT = "expected_report"
+
+
 class SuggestionField(StrEnum):
     """A shared fact of a security that a person may suggest (#308; `tik.shared_facts`)."""
 

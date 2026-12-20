@@ -446,6 +446,49 @@ export interface paths {
     patch: operations["updateAccount"];
     trace?: never;
   };
+  "/api/assistant-changes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Assistant Changes
+     * @description What members' assistants changed at once in the portfolio's accounts, the newest first (the
+     *     last 100). Which assistant it was is said only to the person who connected it, and whose, while
+     *     they are a member.
+     */
+    get: operations["listAssistantChanges"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/assistant-changes/{change_id}/undo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Undo Assistant Change
+     * @description Put back what was there before. 409 `changed_since` when the account has another value now,
+     *     or the change was undone already.
+     */
+    post: operations["undoAssistantChange"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/data-version": {
     parameters: {
       query?: never;
@@ -2830,6 +2873,12 @@ export interface components {
       /** Default Name */
       default_name: string;
     };
+    /**
+     * AccountSetting
+     * @description What an assistant may change of an account at once (#309; `tik.account_changes`).
+     * @enum {string}
+     */
+    AccountSetting: "name" | "expected_report";
     /** ActionTypeOut */
     ActionTypeOut: {
       /** Raw Action */
@@ -3184,6 +3233,56 @@ export interface components {
       | "commodities"
       | "real_estate"
       | "unclassified";
+    /**
+     * AssistantChangeOut
+     * @description A setting of an account that a member's assistant changed at once.
+     */
+    AssistantChangeOut: {
+      /** Id */
+      id: number;
+      /** Account Id */
+      account_id: number;
+      /**
+       * Account Name
+       * @description its name now
+       */
+      account_name: string;
+      setting: components["schemas"]["AccountSetting"];
+      /**
+       * Old Value
+       * @description a name, or an expected report (a `ReportCadence`); null: as detected from the source
+       */
+      old_value: string | null;
+      /** New Value */
+      new_value: string | null;
+      /**
+       * Changed At
+       * Format: date-time
+       */
+      changed_at: string;
+      /** Undone At */
+      undone_at: string | null;
+      /**
+       * Can Undo
+       * @description false once undone, or when the setting changed since
+       */
+      can_undo: boolean;
+      /**
+       * Mine
+       * @description the signed-in person's own assistant made it
+       */
+      mine: boolean;
+      /**
+       * Sender
+       * @description whose assistant made it, while they are a member
+       */
+      sender: string | null;
+      /**
+       * Assistant
+       * @description its name, for the person who connected it only
+       */
+      assistant: string | null;
+    };
     /**
      * Basis
      * @enum {string}
@@ -9274,6 +9373,70 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["AccountOut"];
         };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  listAssistantChanges: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AssistantChangeOut"][];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  undoAssistantChange: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        change_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Client Error */
       "4XX": {

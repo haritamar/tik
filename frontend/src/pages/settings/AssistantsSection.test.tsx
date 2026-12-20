@@ -43,6 +43,9 @@ let connections: Conn[];
 let members: Record<string, unknown>[];
 let calls: { method: string; path: string; body: unknown }[];
 let failList = false;
+let changes: Record<string, unknown>[] = [];
+let failChanges = false;
+let role = "manage";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -59,11 +62,24 @@ function serve() {
       const path = new URL(req.url).pathname;
       if (path === "/api/me") return json(me);
       if (path === "/api/portfolios")
-        return json([{ id: 1, name: "Mine", locale: "en", role: "manage", is_demo: false }]);
+        return json([{ id: 1, name: "Mine", locale: "en", role, is_demo: false }]);
       if (path === "/api/portfolios/1/members") return json(members);
       if (path === "/api/portfolios/1/invitations") return json([]);
       if (path === "/api/connector/connections") {
         return failList ? json({ code: "x", message: "", details: {} }, 500) : json(connections);
+      }
+      if (path === "/api/assistant-changes")
+        return failChanges ? json({ code: "x", message: "", details: {} }, 500) : json(changes);
+      if (path.startsWith("/api/assistant-changes/")) {
+        calls.push({ method: req.method, path, body: null });
+        if (path.includes("/9/"))
+          return json({ code: "changed_since", message: "", details: {} }, 409);
+        changes = changes.map((c) =>
+          path.includes(`/${String(c.id)}/`)
+            ? { ...c, can_undo: false, undone_at: "2026-12-06T10:00:00Z" }
+            : c,
+        );
+        return new Response(null, { status: 204 });
       }
       const id = /^\/api\/connector\/connections\/(\d+)$/.exec(path)?.[1];
       if (id) {
@@ -99,6 +115,9 @@ describe("AI assistants in Settings", () => {
     };
     connections = [conn()];
     failList = false;
+    changes = [];
+    failChanges = false;
+    role = "manage";
     serve();
   });
   afterEach(() => {
@@ -138,7 +157,7 @@ describe("AI assistants in Settings", () => {
     renderWithProviders(<AssistantsSection />);
     fireEvent.click(await screen.findByRole("button", { name: /^Turn off/ }));
     await waitFor(() => {
-      expect(screen.getAllByText(a.detailsOff)).toHaveLength(2); // and preparing, never allowed
+      expect(screen.getAllByText(a.detailsOff)).toHaveLength(3); // and the two never allowed
     });
     expect(calls[0]).toEqual({
       method: "PATCH",
@@ -154,7 +173,7 @@ describe("AI assistants in Settings", () => {
     renderWithProviders(<AssistantsSection />);
     expect(await screen.findByText(new RegExp(a.neverUsed))).toBeInTheDocument();
     expect(screen.queryByText(new RegExp(p.details.managers))).toBeNull();
-    expect(screen.getAllByText(a.detailsOff)).toHaveLength(2);
+    expect(screen.getAllByText(a.detailsOff)).toHaveLength(3);
   });
 
   it("turns preparing off on its own", async () => {
@@ -164,6 +183,17 @@ describe("AI assistants in Settings", () => {
     fireEvent.click(await screen.findByRole("button", { name }));
     await waitFor(() => {
       expect(calls[0]?.body).toEqual({ turn_off: "prepare" });
+    });
+  });
+
+  it("turns changing settings off on its own", async () => {
+    connections = [conn({ allowed: ["read", "settings"] })];
+    renderWithProviders(<AssistantsSection />);
+    expect(await screen.findByText(p.settings.line)).toBeInTheDocument();
+    const name = a.turnOffSettingsLabel.replace("{{name}}", "Helper");
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => {
+      expect(calls[0]?.body).toEqual({ turn_off: "settings" });
     });
   });
 
@@ -199,6 +229,111 @@ describe("AI assistants in Settings", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: en.errors.retry })).toBeInTheDocument();
     });
+  });
+});
+
+function change(over: Record<string, unknown> = {}) {
+  return {
+    id: 3,
+    account_id: 1,
+    account_name: "Main",
+    setting: "name",
+    old_value: "Broker",
+    new_value: "Main",
+    changed_at: "2026-12-05T10:00:00Z",
+    undone_at: null,
+    can_undo: true,
+    mine: true,
+    sender: "Noa",
+    assistant: "Helper",
+    ...over,
+  };
+}
+
+describe("what assistants changed", () => {
+  const c = a.changes;
+  const plain = (li: HTMLElement) => li.textContent.replace(/[\u2068\u2069]/g, "");
+  const items = async () =>
+    (await screen.findByRole("list", { name: /What assistants changed/ })).querySelectorAll("li");
+
+  beforeEach(() => {
+    window.localStorage.setItem("tik-language", "en");
+    me = {
+      id: 1,
+      locale: "en",
+      is_local: false,
+      is_admin: false,
+      connector_address: "https://tik.example/api/connector/mcp",
+    };
+    connections = [];
+    failList = false;
+    failChanges = false;
+    role = "manage";
+    serve();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("lists each with whose assistant, and undoes one", async () => {
+    changes = [
+      change(),
+      change({
+        id: 2,
+        setting: "expected_report",
+        old_value: null,
+        new_value: "yearly",
+        mine: false,
+        sender: "Dan",
+        assistant: null,
+      }),
+      change({ id: 1, can_undo: false, mine: false, sender: null, assistant: null }),
+    ];
+    renderWithProviders(<AssistantsSection />);
+    const rows = await items();
+    const row = (i: number) => rows[i] as HTMLElement;
+    const first = row(0);
+    const second = row(1);
+    const third = row(2);
+    expect(plain(first)).toContain("Renamed “Broker” to “Main”Helper · 05/12/2026");
+    expect(plain(second)).toContain(
+      "Expected report of “Main”: was detected from the source, now YearlyDan's assistant",
+    );
+    expect(plain(third)).toContain(c.anyone);
+    expect(plain(third)).toContain(c.since);
+    expect(within(third).queryByRole("button")).toBeNull();
+    fireEvent.click(within(first).getByRole("button", { name: /^Undo: / }));
+    expect(await screen.findByText(c.undone)).toBeInTheDocument();
+    expect(calls).toEqual([{ method: "POST", path: "/api/assistant-changes/3/undo", body: null }]);
+  });
+
+  it("says why one can't be undone", async () => {
+    changes = [change({ id: 9 })];
+    renderWithProviders(<AssistantsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Undo: / }));
+    expect(await screen.findByText(en.data.errors.changed_since)).toBeInTheDocument();
+  });
+
+  it("shows a viewer the list without the button", async () => {
+    role = "view";
+    changes = [change()];
+    renderWithProviders(<AssistantsSection />);
+    expect(await items()).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  });
+
+  it("is not there when nothing changed, and can be read again", async () => {
+    changes = [];
+    renderWithProviders(<AssistantsSection />);
+    expect(await screen.findByText(a.empty)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText(/What assistants changed/)).toBeNull();
+    });
+    cleanup();
+    failChanges = true;
+    renderWithProviders(<AssistantsSection />);
+    expect(await screen.findByRole("button", { name: en.errors.retry })).toBeInTheDocument();
   });
 });
 

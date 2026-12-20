@@ -26,6 +26,7 @@ from tik.api.errors import ErrorOut
 from tik.db.enums import (
     NOT_OFFERED,
     AccountKind,
+    AccountSetting,
     AssetClass,
     CashModel,
     ClaimField,
@@ -375,6 +376,26 @@ class AccountPatch(In):
         description="save fetched reports that only add rows without a click; null returns it to "
         "the default (on). Only for an account whose source has an API (422 `not_fetched`)",
     )
+
+
+class AssistantChangeOut(Out):
+    """A setting of an account that a member's assistant changed at once."""
+
+    id: int
+    account_id: int
+    account_name: str = Field(description="its name now")
+    setting: AccountSetting
+    old_value: str | None = Field(
+        description="a name, or an expected report (a `ReportCadence`); null: as detected from the "
+        "source"
+    )
+    new_value: str | None
+    changed_at: datetime
+    undone_at: datetime | None
+    can_undo: bool = Field(description="false once undone, or when the setting changed since")
+    mine: bool = Field(description="the signed-in person's own assistant made it")
+    sender: str | None = Field(description="whose assistant made it, while they are a member")
+    assistant: str | None = Field(description="its name, for the person who connected it only")
 
 
 class AbroadPricesOut(Out):

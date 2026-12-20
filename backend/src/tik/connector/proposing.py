@@ -174,11 +174,13 @@ def _ready_tags(session: Session, who: Caller, held: set[int], sent: ProposedTag
     )  # fmt: skip
 
 
-def still_allowed(session: Session, who: Caller) -> None:
+def still_allowed(
+    session: Session, who: Caller, needs: Permission = Permission.PREPARE
+) -> None:  # fmt: skip
     """Again, now that nothing can end the connection or the person's role before the commit."""
     connection = session.get(Connection, who.connection_id)
     role = role_in(session, session.get_one(User, who.user_id), who.portfolio_id)
-    if connection is None or Permission.PREPARE not in parse(connection.allowed):
+    if connection is None or needs not in parse(connection.allowed):
         raise ToolError("The person hasn't allowed this.")
     if role is not Role.MANAGE:
         raise ToolError("This person can view this portfolio but not change it.")

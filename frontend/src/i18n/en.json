@@ -252,7 +252,9 @@
       "connection_not_found": "That connection doesn't exist any more. Choose another option.",
       "not_offered": "One of the things you ticked isn't available in this portfolio. Reload the page and try again.",
       "proposal_gone": "This suggestion ended: its question was answered, changed or is no longer asked.",
-      "proposal_changed": "The question or the suggestion changed since you saw it. Read it again before you approve."
+      "proposal_changed": "The question or the suggestion changed since you saw it. Read it again before you approve.",
+      "changed_since": "This changed again since, or was already undone. The list has been refreshed.",
+      "change_not_found": "This change is no longer listed. The list has been refreshed."
     },
     "upload": {
       "unrecognized_file": "tik doesn't recognise this file. Is it a report from a supported institution?",
@@ -1684,7 +1686,20 @@
       "confirmYes": "Yes, disconnect",
       "stays": "What an assistant has already read stays with the company that runs it.",
       "turnOffPrepareLabel": "Turn off preparing answers and tags for {{name}}",
-      "detailsOff": "Not allowed. To allow it, connect again from the assistant."
+      "detailsOff": "Not allowed. To allow it, connect again from the assistant.",
+      "turnOffSettingsLabel": "Turn off changing accounts' settings for {{name}}",
+      "changes": {
+        "title": "What assistants changed in {{name}}",
+        "name": "Renamed “{{from}}” to “{{to}}”",
+        "expected_report": "Expected report of “{{account}}”: was {{from}}, now {{to}}",
+        "anyone": "An assistant",
+        "theirs": "{{name}}'s assistant",
+        "undo": "Undo",
+        "undoLabel": "Undo: {{what}}",
+        "undone": "Undone",
+        "since": "Changed again since",
+        "detected": "detected from the source"
+      }
     }
   },
   "fund": {
@@ -2977,6 +2992,10 @@
       "prepare": {
         "label": "Prepare answers, tags and security data for approval",
         "line": "It puts answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
+      },
+      "settings": {
+        "label": "Rename accounts and set how often their reports are expected",
+        "line": "It changes these two settings at once, without an approval in tik. Settings lists each change, and anyone who manages the portfolio can undo it there. It can't change anything else about an account."
       }
     },
     "consent": {

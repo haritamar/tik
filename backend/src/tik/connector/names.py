@@ -91,9 +91,33 @@ class Names:
         """A note about the account, with its name as shown."""
         return text.replace(self._stored[account_id], self._shown[account_id])
 
+    def may_type(self, name: str, shown: str) -> bool:
+        """Whether an assistant without full details may put `name` where it reads `shown`. A name
+        is read back with the account numbers in it hidden, so a guess would be told apart from what
+        isn't a number. So a name may have fewer digits than the shortest number has (and fewer than
+        `PART`), or only what stands in `shown`, where nothing of a number does. The answer goes by
+        the numbers' lengths, never by whether the guess is right."""
+        least = min([PART, *(len(_digits(n)) for n in self._numbers)])
+        if least == 0:  # a number of letters only: any word may be it
+            return False
+        if len(_digits(name)) < least:
+            return True
+
+        def runs(text: str) -> list[str]:
+            return [_digits(run) for run in _DIGITS.findall(text)]
+
+        # A number whose digits stand together would be hidden in `shown` with any of them. One with
+        # letters between its digits may be spelled out of what is seen.
+        together = all(len(found := runs(n)) == 1 and len(found[0]) > 1 for n in self._numbers)
+        return together and set(runs(name)) <= set(runs(shown))
+
+    def typed(self, name: str) -> str:
+        """A name an account has, had or may get."""
+        return name if self.details else hide_parts(name, self._numbers)
+
     def track(self, name: str) -> str:
         """A track's name in a report: its other numbers (ages, a mix) tell tracks apart."""
-        return name if self.details else hide_parts(name, self._numbers)
+        return self.typed(name)
 
     def report_text(self, text: str) -> str:
         return text if self.details else hide_long_numbers(text)

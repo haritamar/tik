@@ -5,14 +5,15 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, BackgroundTasks
 from sqlalchemy import select
 from sqlalchemy import text as sql
 from sqlalchemy.orm import Session
 
-from tik import access, user_keys
-from tik.access import name_taken, portfolios, role_in
+from tik import access, account_changes, user_keys
+from tik.access import lock_portfolio, name_taken, portfolios, role_in
 from tik.analytics.classification import ira_accounts
 from tik.api.deps import (
     DatabaseDep,
@@ -31,13 +32,14 @@ from tik.api.schemas import (
     AccountIn,
     AccountOut,
     AccountPatch,
+    AssistantChangeOut,
     Id,
     PortfolioIn,
     PortfolioOut,
     PortfolioPatch,
 )
-from tik.db.enums import Role
-from tik.db.models import Account, Portfolio, Transaction, User
+from tik.db.enums import AccountSetting, Role
+from tik.db.models import Account, ConnectorChange, Portfolio, Transaction, User
 from tik.ingest.fetch import fetchable, has_api, may_fetch_hosted
 from tik.ingest.queue import mark_previews_due
 from tik.ingest.staging import ACCOUNT_DEFAULTS
@@ -230,9 +232,7 @@ def update_account(
     if "display_name" in body.model_fields_set:
         if body.display_name is None:
             raise ApiError(422, "name_required", "a name can't be empty")
-        account.display_name = body.display_name
-        # The name is in the account question of the staged files with no account.
-        mark_previews_due(session, portfolio.id, accountless=True)
+        account_changes.put(session, account, AccountSetting.NAME, body.display_name)
     if "portfolio_group" in body.model_fields_set:
         account.portfolio_group = body.portfolio_group
     if "report_cadence" in body.model_fields_set:
@@ -245,3 +245,60 @@ def update_account(
     session.commit()
     kick_if_work(tasks, db, settings)
     return account_out(session, account, user)
+
+
+@router.get("/assistant-changes", operation_id="listAssistantChanges")
+def list_assistant_changes(
+    session: SessionDep, portfolio: PortfolioDep, user: UserDep
+) -> list[AssistantChangeOut]:
+    """What members' assistants changed at once in the portfolio's accounts, the newest first (the
+    last 100). Which assistant it was is said only to the person who connected it, and whose, while
+    they are a member."""
+    out = []
+    changes = account_changes.newest(session, portfolio.id)
+    standing = account_changes.standing(session, changes)
+    people = {u.id: u for u, _ in access.members(session, portfolio)}
+    for c in changes:
+        account = session.get_one(Account, c.account_id)
+        sender = people.get(c.user_id or 0)
+        mine = sender is not None and sender.id == user.id
+        out.append(AssistantChangeOut(
+            id=c.id, account_id=account.id, account_name=account.display_name, setting=c.setting,
+            old_value=c.old_value, new_value=c.new_value, changed_at=c.created_at,
+            undone_at=c.undone_at, can_undo=c.id in standing, mine=mine,
+            sender=None if sender is None else sender.name or sender.email,
+            assistant=c.assistant if mine else None,
+        ))  # fmt: skip
+    return out
+
+
+@router.post(
+    "/assistant-changes/{change_id}/undo",
+    dependencies=[NoRebuild],
+    operation_id="undoAssistantChange",
+    status_code=204,
+)
+def undo_assistant_change(
+    change_id: Id,
+    session: WritableSessionDep,
+    portfolio: WritablePortfolioDep,
+    db: DatabaseDep,
+    settings: SettingsDep,
+    tasks: BackgroundTasks,
+) -> None:
+    """Put back what was there before. 409 `changed_since` when the account has another value now,
+    or the change was undone already."""
+    portfolio_id = portfolio.id
+    lock_portfolio(session, portfolio)
+    session.expire_all()
+    change = session.get(ConnectorChange, change_id)
+    if change is None or change.portfolio_id != portfolio_id:
+        raise not_found("change", change_id)
+    account = account_changes.held(session, portfolio_id, change.account_id)
+    assert account is not None  # the change goes with it
+    try:
+        account_changes.undo(session, change, account, datetime.now(UTC))
+    except account_changes.ChangedSinceError:
+        raise ApiError(409, "changed_since", "it changed again since, or was undone") from None
+    session.commit()
+    kick_if_work(tasks, db, settings)

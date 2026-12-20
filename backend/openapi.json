@@ -1155,6 +1155,122 @@
         }
       }
     },
+    "/api/assistant-changes": {
+      "get": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "List Assistant Changes",
+        "description": "What members' assistants changed at once in the portfolio's accounts, the newest first (the\nlast 100). Which assistant it was is said only to the person who connected it, and whose, while\nthey are a member.",
+        "operationId": "listAssistantChanges",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssistantChangeOut"
+                  },
+                  "title": "Response Listassistantchanges"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/assistant-changes/{change_id}/undo": {
+      "post": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "Undo Assistant Change",
+        "description": "Put back what was there before. 409 `changed_since` when the account has another value now,\nor the change was undone already.",
+        "operationId": "undoAssistantChange",
+        "parameters": [
+          {
+            "name": "change_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Change Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
     "/api/data-version": {
       "get": {
         "tags": [
@@ -9197,6 +9313,15 @@
         "title": "AccountQuestionOut",
         "description": "What to ask about the account, when tik couldn't decide alone."
       },
+      "AccountSetting": {
+        "type": "string",
+        "enum": [
+          "name",
+          "expected_report"
+        ],
+        "title": "AccountSetting",
+        "description": "What an assistant may change of an account at once (#309; `tik.account_changes`)."
+      },
       "ActionTypeOut": {
         "properties": {
           "raw_action": {
@@ -9951,6 +10076,117 @@
         ],
         "title": "AssetClass",
         "description": "What a holding is made of, for the allocation (see \"Classification\"). `UNCLASSIFIED` is\nunknown, never a guess; a designated (guaranteed) bond is `BONDS` with a flag."
+      },
+      "AssistantChangeOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "account_name": {
+            "type": "string",
+            "title": "Account Name",
+            "description": "its name now"
+          },
+          "setting": {
+            "$ref": "#/components/schemas/AccountSetting"
+          },
+          "old_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Value",
+            "description": "a name, or an expected report (a `ReportCadence`); null: as detected from the source"
+          },
+          "new_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Value"
+          },
+          "changed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Changed At"
+          },
+          "undone_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undone At"
+          },
+          "can_undo": {
+            "type": "boolean",
+            "title": "Can Undo",
+            "description": "false once undone, or when the setting changed since"
+          },
+          "mine": {
+            "type": "boolean",
+            "title": "Mine",
+            "description": "the signed-in person's own assistant made it"
+          },
+          "sender": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender",
+            "description": "whose assistant made it, while they are a member"
+          },
+          "assistant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant",
+            "description": "its name, for the person who connected it only"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "account_id",
+          "account_name",
+          "setting",
+          "old_value",
+          "new_value",
+          "changed_at",
+          "undone_at",
+          "can_undo",
+          "mine",
+          "sender",
+          "assistant"
+        ],
+        "title": "AssistantChangeOut",
+        "description": "A setting of an account that a member's assistant changed at once."
       },
       "Basis": {
         "type": "string",

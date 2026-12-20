@@ -43,6 +43,34 @@ export function useUpdateAccount() {
   });
 }
 
+export type AssistantChange = components["schemas"]["AssistantChangeOut"];
+
+/** What members' assistants changed at once in the portfolio's accounts, the newest first. */
+export function useAssistantChanges() {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: portfolioKey(portfolioId, "settings", "assistant-changes"),
+    enabled: portfolioId !== null,
+    queryFn: async () => unwrap(await api.GET("/api/assistant-changes", forPortfolio(portfolioId))),
+  });
+}
+
+/** Puts back what was there. Also when refused, all that shows the account is read again. */
+export function useUndoChange() {
+  const { portfolioId } = usePortfolioScope();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) => {
+      unwrapEmpty(
+        await api.POST("/api/assistant-changes/{change_id}/undo", {
+          params: { ...forPortfolio(portfolioId).params, path: { change_id: id } },
+        }),
+      );
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: portfolioKey(portfolioId) }),
+  });
+}
+
 /** Whether this user is an admin (the local user always is): the only one who may rebuild from the files. */
 export function useIsAdmin(): boolean {
   return useMe().data?.is_admin === true;

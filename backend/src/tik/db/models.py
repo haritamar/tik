@@ -33,6 +33,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from tik.db.base import Base, str_enum
 from tik.db.enums import (
     AccountKind,
+    AccountSetting,
     AddressCheck,
     AssetClass,
     CashModel,
@@ -408,6 +409,35 @@ class Proposal(Base):
     decided_by: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), index=True
     )
+
+
+class ConnectorChange(Base):
+    """A setting of an account that a person's assistant changed at once (`tik.account_changes`;
+    docs/plan/21, "Settings changed directly"), to list in Settings and to undo. An expected report
+    of None is the one its source gives."""
+
+    __tablename__ = "connector_changes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    portfolio_id: Mapped[int] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="CASCADE"), index=True
+    )
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    # Whose assistant, and through which connection, while they are there.
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    connection_id: Mapped[int | None] = mapped_column(
+        ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
+    assistant: Mapped[str] = mapped_column(String(100))  # its name then: a connection may end
+    setting: Mapped[AccountSetting] = mapped_column(str_enum(AccountSetting, "account_setting"))
+    old_value: Mapped[str | None] = mapped_column(String(200))
+    new_value: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    undone_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class Account(Base):
