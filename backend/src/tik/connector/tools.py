@@ -104,6 +104,7 @@ TOOLS: list[ConnectorTool] = [
         "get_returns",
         "Show returns",
         "Returns in percent, of the total and each account by calendar year, or of each security; "
+        "how bumpy the whole period was (volatility, the worst fall, the Sharpe ratio); "
         "and what was gained in money from 1 January of the last day's year to that day. For what "
         "was gained in an earlier year, give its 31 December as `end`. "
         f"{HOW_TO_ALLOW}",
