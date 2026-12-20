@@ -1,0 +1,140 @@
+"""`get_instructions`: what an assistant has to know before it prepares a kind of data. The issues
+that let an assistant send a kind write its tool into the text here, and add the kinds they need
+(docs/plan/21-connector-for-ai-assistants.md, "Tools"). Nothing here may tell an assistant to
+collect data from a website whose terms forbid it."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from mcp_types import CallToolResult
+from pydantic import BaseModel, Field
+
+from tik.connector.calling import answer
+from tik.importers.manual import CURRENCIES
+
+About = Literal["reports", "rows", "answers", "security_facts"]
+
+NOT_YET = (
+    "tik can't take this from an assistant yet. Tell the person what you found, and where, and "
+    "that nothing was sent to tik."
+)
+
+# A row's action, and what it is. A test holds it equal to what tik reads.
+ROW_ACTIONS = {
+    "buy": "a purchase of a security",
+    "sell": "a sale of a security",
+    "deposit": "money put into the account",
+    "withdrawal": "money taken out of the account",
+    "transfer_in": "units that arrived from another account",
+    "transfer_out": "units that left to another account",
+    "dividend": "a dividend received",
+    "interest": "interest received",
+    "fee": "a fee paid, as a movement of its own",
+    "tax": "a tax paid, as a movement of its own",
+    "conversion_out": "the currency paid in a conversion",
+    "conversion_in": "the currency received in a conversion, as a second row on the same day",
+}
+
+
+class Instructions(BaseModel):
+    about: About
+    send: list[str] = Field(description="what tik needs")
+    ask: list[str] = Field(description="what to ask the person when it is missing")
+    checks: list[str] = Field(description="what tik checks, or refuses")
+    how: str = Field(description="how it gets into tik")
+
+
+TEXTS: dict[About, Instructions] = {
+    "reports": Instructions(
+        about="reports",
+        send=[
+            "Nothing: tik reads the institution's own file, exactly as it was downloaded. Never "
+            "retype a report or make a file that looks like one.",
+            "list_missing says which reports are overdue and which days no report covers.",
+        ],
+        ask=[
+            "To download the transactions report from the day after the account's data ends to "
+            "today, and a holdings report of today where the institution gives one.",
+        ],
+        checks=[
+            "Which institution and account the file is of, and the period it covers.",
+            "That the movements lead to the holdings the institution reports.",
+        ],
+        how="The person adds the file on Data in tik, sees what it changes, and approves it.",
+    ),
+    "rows": Instructions(
+        about="rows",
+        send=[
+            "Movements that no official report holds, for one account, as a document states them.",
+            "For each: its date, its action, its currency and its amount.",
+            "Actions: " + "; ".join(f"{k}: {v}" for k, v in ROW_ACTIONS.items()) + ".",
+            "For buy, sell, transfer_in and transfer_out also the security (its number at the "
+            "bank, or its symbol) and the number of units; for a trade the price of one unit too.",
+            "Amounts and prices are positive, in whole shekels or dollars and never in agorot or "
+            f"cents. Currencies: {', '.join(sorted(CURRENCIES))}.",
+            "The fee and the tax of a trade go with the trade, and not as rows of their own.",
+            "Where each was read: the words or the line of the document.",
+        ],
+        ask=[
+            "Which account it is, when the document doesn't say.",
+            "Any figure that is unclear. Say that it is unclear, and never guess it.",
+            "Whether the document lists everything that happened in its period.",
+        ],
+        checks=[
+            "The day: list_accounts says on which days a row may be added to each account. On "
+            "other days the official report of those days is needed.",
+            "That a trade's amount is the units times the price, within 0.5%.",
+            "That an account whose cash is outside it gets no deposit or withdrawal.",
+        ],
+        how=NOT_YET,
+    ),
+    "answers": Instructions(
+        about="answers",
+        send=[
+            "For a question of list_open_questions: which of its answers is right, why, and where "
+            "that is written (such as an email of the bank, with its date).",
+        ],
+        ask=["What happened, when no document says. An answer changes the person's figures."],
+        checks=["That the question is still open, and reads the same as when it was answered."],
+        how="Only the person answers, on Data in tik, where each question says what its answers "
+        f"do. {NOT_YET}",
+    ),
+    "security_facts": Instructions(
+        about="security_facts",
+        send=[
+            "For a security that list_missing names: its ticker on Yahoo Finance, its price on a "
+            "day, a fund's yearly fee in percent, or what a fund invests in.",
+            "A link to the page that states it: the fund's or the exchange's own page, or a "
+            "prospectus. Read only pages whose terms allow it; otherwise the person opens them.",
+        ],
+        ask=["For the document or the page, when you can't read one that states it."],
+        checks=["That the ticker's prices are in the security's own currency."],
+        how="A security is shared by everyone who uses this tik, so only its admin enters such "
+        f"data, in the security's details. {NOT_YET}",
+    ),
+}
+
+
+def _text(i: Instructions) -> str:
+    parts = [
+        ("What to send", i.send),
+        ("What to ask the person", i.ask),
+        ("What tik checks", i.checks),
+    ]
+    lists = [f"{title}:\n" + "\n".join(f"- {line}" for line in lines) for title, lines in parts]
+    return "\n\n".join([*lists, f"How it gets into tik: {i.how}"])
+
+
+def get_instructions(
+    about: Annotated[
+        About,
+        Field(
+            description="reports: an institution's own files. rows: movements read from another "
+            "document. answers: tik's open questions. security_facts: a security's ticker, price, "
+            "fee or class"
+        ),
+    ],
+) -> Annotated[CallToolResult, Instructions]:
+    found = TEXTS[about]
+    return answer(found, _text(found))

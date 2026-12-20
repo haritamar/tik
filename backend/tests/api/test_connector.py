@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from tik import access, connections
 from tik.api.main import create_app
 from tik.config import REPO_ROOT, connector_enabled, get_auth_config, get_settings
-from tik.connector import clients, oauth, server, tools
+from tik.connector import calling, clients, oauth, server, tools
 from tik.connector.permissions import Permission, parse, write
 from tik.connector.tools import ConnectorTool
 from tik.db.enums import Role
@@ -918,12 +918,12 @@ RAN: list[str] = []
 def _tool(name: str, needs: Permission) -> ConnectorTool:
     def run(word: str = "") -> dict[str, Any]:
         RAN.append(name)
-        who = tools.caller()
+        who = calling.caller()
         if word == "refuse":
             raise ToolError("Say which account.")
         if word == "break":
             raise RuntimeError("secret words")
-        with tools.sessions()() as s:
+        with calling.sessions()() as s:
             names = list(s.scalars(select(Portfolio.name).where(Portfolio.id == who.portfolio_id)))
         return {"portfolio": names[0], "word": word}
 
@@ -1038,12 +1038,12 @@ def test_a_role_taken_away_counts_at_the_next_request(a: Assistant) -> None:
 def test_a_tool_checks_again_what_the_request_said_another_way(a: Assistant) -> None:
     """A body the SDK reads otherwise than the endpoint's own check gains nothing."""
     who = oauth.Caller(1, 1, 1, Role.MANAGE, frozenset({Permission.READ}), "x")
-    token = tools._calling.set((who, db(a.browser.client)))
+    token = calling.current.set(calling.Calling(who, db(a.browser.client), get_settings()))
     try:
         with pytest.raises(ToolError, match="hasn't allowed"):
             tools.checked(_tool("other", Permission.DETAILS))()
     finally:
-        tools._calling.reset(token)
+        calling.current.reset(token)
     assert RAN == []
 
 
