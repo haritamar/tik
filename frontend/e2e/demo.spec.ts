@@ -42,7 +42,13 @@ const SHOWS: Record<PageId, readonly string[]> = {
     "holdings-table tbody tr",
     "property-notes li",
   ],
-  realEstate: ["kpi", "property-years tbody tr", "property-basis", "property-map img"],
+  realEstate: [
+    "kpi",
+    "property-years tbody tr",
+    "property-basis",
+    "property-map img",
+    "mortgage-years li",
+  ],
   costs: ["kpi", "costs-chart [data-bar]", "costs-table tbody tr", "property-notes li"],
   transactions: ["totals", "transactions-table tbody tr", "pager"],
   data: ["question-card", "freshness-table tbody tr", "market-data"],
@@ -116,6 +122,19 @@ for (const { id, path } of PAGES) {
     await expectData(page, SHOWS[id], empty === undefined ? [] : [empty]);
   });
 }
+
+test("a year of the demo's mortgage opens to its months, one of them worked out", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem("tik-portfolio", "demo");
+  });
+  await page.goto(`${BASE}/#/real-estate`);
+  const years = page.locator('[data-fb="mortgage-years"]');
+  await years.getByRole("button").nth(1).click(slowly); // last year: its statement is in
+  await expect(years.getByRole("table").getByRole("row")).toHaveCount(13);
+  await expect(years.getByText(words().realEstate.mortgage.workedOut)).toHaveCount(1);
+});
 
 test("someone with no portfolio opens the demo by its link, and a security in it", async ({
   page,

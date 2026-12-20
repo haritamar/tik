@@ -57,6 +57,63 @@ describe("PropertyNotes", () => {
     expect(item).toHaveTextContent("No purchase history. A home you live in");
   });
 
+  it("words a mortgage: what is owed, where the figures start, the missing years", async () => {
+    renderWithProviders(
+      <PropertyNotes
+        properties={[
+          {
+            ...PROPERTY,
+            lived_in: false,
+            owed: "300000",
+            equity: "900000",
+            mortgage_as_of: "2025-12-31",
+            mortgage_known_from: "2024-01-01",
+            mortgage_missing_years: [2022, 2023],
+          },
+        ]}
+      />,
+    );
+    const item = await screen.findByRole("listitem");
+    expect(item).toHaveTextContent("Still owed on its mortgage: ₪300,000 on 31/12/2025");
+    expect(item).toHaveTextContent("you own ₪900,000 of it");
+    expect(item).toHaveTextContent("Its figures start on 01/01/2024");
+    expect(item).toHaveTextContent("statements for 2022, 2023 are missing");
+    expect(item).not.toHaveTextContent("No rate");
+  });
+
+  it("asks for the statement of a mortgage that has none yet", async () => {
+    renderWithProviders(
+      <PropertyNotes properties={[{ ...PROPERTY, lived_in: false, before_mortgage: true }]} />,
+    );
+    expect(await screen.findByRole("listitem")).toHaveTextContent(
+      "Before its mortgage: add the bank's yearly statement to count it.",
+    );
+  });
+
+  it("says why there is no rate on the returns page, never for a home lived in", async () => {
+    const financed = {
+      ...PROPERTY,
+      lived_in: false,
+      owed: "1200000",
+      equity: "0",
+      mortgage_as_of: "2025-12-31",
+    };
+    const { unmount } = renderWithProviders(<PropertyNotes properties={[financed]} returns />);
+    expect(await screen.findByRole("listitem")).toHaveTextContent("fully financed");
+    unmount();
+    const negative = { ...financed, owed: "1500000", equity: "-300000" };
+    const second = renderWithProviders(<PropertyNotes properties={[negative]} returns />);
+    expect(await screen.findByRole("listitem")).toHaveTextContent("worth less than its mortgage");
+    second.unmount();
+    const third = renderWithProviders(
+      <PropertyNotes properties={[{ ...negative, lived_in: true }]} returns />,
+    );
+    expect(await screen.findByRole("listitem")).not.toHaveTextContent("No rate");
+    third.unmount();
+    renderWithProviders(<PropertyNotes properties={[financed]} />);
+    expect(await screen.findByRole("listitem")).not.toHaveTextContent("No rate");
+  });
+
   it("shows no number in place of a name it doesn't have", async () => {
     renderWithProviders(<PropertyNotes properties={[{ ...PROPERTY, account_id: 987 }]} />);
     const item = await screen.findByRole("listitem");

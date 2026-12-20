@@ -33,7 +33,7 @@ A reference like `docs/PLAN.md, "Version pins"` names a heading or a paragraph's
   - [Otsar Ha-Hayal: monthly holdings statement (`.xls`, older layout)](plan/05-parsers/18-otsar-monthly-holdings-statement.md)
   - [History before the transactions (Otsar monthly statements, `analytics/early.py`, old#285)](plan/05-parsers/19-history-before-the-transactions.md)
   - [Phoenix: managers' insurance policy (PDF, `importers/phoenix_policy.py`, old#429)](plan/05-parsers/20-phoenix-managers-insurance-policy.md)
-  - [Otsar Ha-Hayal: yearly mortgage statement (PDF, `importers/otsar_mortgage.py`, #30)](plan/05-parsers/21-otsar-mortgage.md)
+  - [Otsar Ha-Hayal: mortgage statements and notices (PDF, `importers/otsar_mortgage*.py`, #30)](plan/05-parsers/21-otsar-mortgage.md)
 - [Import pipeline](plan/06-import-pipeline.md)
 - [Anchoring and start date](plan/07-anchoring-and-start-date.md)
 - [Market data](plan/08-market-data.md)

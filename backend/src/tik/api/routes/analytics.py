@@ -834,6 +834,7 @@ def _fund_fee_fields(c: Costs, average: Decimal | None) -> dict[str, Any]:
         "property_costs_by_item": [PropertyCostOut(item=item, amount=c.property_items[item])
                                    for item in PropertyItem if item in c.property_items],
         "mortgage_interest": c.mortgage_interest, "mortgage_fees": c.mortgage_fees,
+        "mortgage_partial": c.mortgage_partial,
         "fund_fees": None if unknown else c.fund_fees,
         "fund_fees_state": c.fund_fees_state.value, "total": c.total,
         "fund_fees_share": None if unknown else _share(c.fund_fees, average, bool(c.left_out)),

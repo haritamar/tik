@@ -44,7 +44,8 @@ class LoanOfYear:
     year: int
     repaid: Decimal  # principal in the year's payments, without its indexation
     repaid_indexation: Decimal
-    interest: Decimal  # with its indexation
+    interest: Decimal  # without its indexation
+    interest_indexation: Decimal
     fees: Decimal  # other payments, early repayment fees, late interest
     owed_principal: Decimal  # at the year's end, without its indexation
     owed: Decimal  # at the year's end, all of it
@@ -75,16 +76,6 @@ class LoanOfYear:
 
 
 @dataclass(frozen=True)
-class LoanCost:
-    """What a year's payments cost besides the principal. Dated at the year's end: the statement
-    doesn't say which month paid what."""
-
-    day: date
-    interest: Decimal
-    fees: Decimal
-
-
-@dataclass(frozen=True)
 class Mortgage:
     """The loans of one property as one balance."""
 
@@ -95,7 +86,6 @@ class Mortgage:
     # went to the owner, or came from them.
     moves: tuple[tuple[date, Decimal], ...]
     lowered: Mapping[tuple[str, date], Decimal]  # by a loan's payment of a day, its balance
-    costs: tuple[LoanCost, ...]
     as_of: date  # the last statement's balance day
     missing: tuple[int, ...]  # years without a statement between two that have one
 
@@ -177,6 +167,15 @@ def _opens_exactly(loan: LoanOfYear, start: date, bought: bool) -> bool:
     if bought and _for_purchase(loan, start):
         return True
     return loan.first_month == 1 and not loan.linked
+
+
+def runs_before(loans: Sequence[LoanOfYear], start: date, bought: bool) -> bool:
+    """Whether a loan on the first statement was already running before it: paid from January on
+    (a running loan is paid every month), or not at all, and not taken for the purchase."""
+    return any(
+        loan.first_month in (None, 1) and not (bought and _for_purchase(loan, start))
+        for loan in loans
+    )
 
 
 def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> Mortgage | None:
@@ -265,17 +264,10 @@ def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> 
     for day in sorted(changes):
         owed += changes[day]
         steps.append((day, owed))
-    costs = []
-    for year, loans in sorted(by_year.items()):
-        shares = [(x, x.paid_share(start)) for x in loans]
-        costs.append(LoanCost(
-            year_end(year), sum((x.interest * share for x, share in shares), ZERO).quantize(CENT),
-            sum((x.fees * share for x, share in shares), ZERO).quantize(CENT),
-        ))  # fmt: skip
     return Mortgage(
         known_from=known_from, opening=opening, steps=tuple(steps),
         moves=tuple((day, amount) for day, amount in sorted(moves.items()) if day > start),
-        lowered=lowered, costs=tuple(costs), as_of=year_end(run[-1]),
+        lowered=lowered, as_of=year_end(run[-1]),
         missing=tuple(y for y in range(min(by_year), max(by_year)) if y not in by_year),
     )  # fmt: skip
 
@@ -285,11 +277,11 @@ def loan_of(row: Transaction) -> str:
     return str((row.raw_json or {}).get("loan"))
 
 
-def load_mortgage(session: Session, account_id: int, start: date, bought: bool) -> Mortgage | None:
-    """The mortgage of a property, from its imported statements; None without one."""
+def load_statements(session: Session, account_id: int) -> list[LoanOfYear]:
+    """The loans of a property, from its imported statements."""
     stored = session.scalars(select(LoanYear).where(LoanYear.account_id == account_id)).all()
     if not stored:
-        return None
+        return []
     payments: dict[tuple[str, int], dict[date, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
     for t in session.scalars(
         select(Transaction).where(
@@ -298,12 +290,11 @@ def load_mortgage(session: Session, account_id: int, start: date, bought: bool) 
         )
     ):
         payments[loan_of(t), t.value_date.year][t.value_date] += t.amount_ccy
-    return mortgage_of(
-        [
+    return [
             LoanOfYear(
                 number=s.number, year=s.year, repaid=s.principal,
                 repaid_indexation=s.principal_indexation,
-                interest=s.interest + s.interest_indexation,
+                interest=s.interest, interest_indexation=s.interest_indexation,
                 fees=s.other_payments + s.early_repayment_fees + s.late_interest,
                 owed_principal=s.owed_principal, owed=s.owed,
                 repaid_early=bool(s.early_repayment_fees),
@@ -311,6 +302,4 @@ def load_mortgage(session: Session, account_id: int, start: date, bought: bool) 
                 payments=payments[s.number, s.year],
             )
             for s in stored
-        ],
-        start, bought,
-    )  # fmt: skip
+        ]  # fmt: skip

@@ -73,6 +73,9 @@ function AccountStep({ imp, accounts }: { imp: Import; accounts: Map<number, Acc
   const [kind, setKind] = useState<AccountKind | "">("");
   const needsKind = q?.needs_kind ?? false;
   const label = (id: number, fallback: string) => accounts.get(id)?.display_name ?? fallback;
+  // A mortgage file belongs to a property that is already added: a file can't make one.
+  const property = q !== null && !q.may_create;
+  const word = (key: string) => t(`data.import.${key}${property ? "Property" : "Account"}`);
 
   if (mode === "answer" && q?.suggested_account_id != null) {
     const suggested = q.suggested_account_id;
@@ -89,14 +92,14 @@ function AccountStep({ imp, accounts }: { imp: Import; accounts: Map<number, Acc
               update.mutate({ account_id: suggested });
             }}
           >
-            {t("data.import.yesThisAccount")}
+            {word("yesThis")}
           </ActionButton>
           <ActionButton
             onClick={() => {
               setMode("choose");
             }}
           >
-            {t("data.import.anotherAccount")}
+            {word("another")}
           </ActionButton>
         </Buttons>
         <ErrorNote error={update.error} />
@@ -113,7 +116,7 @@ function AccountStep({ imp, accounts }: { imp: Import; accounts: Map<number, Acc
             setChosen(e.currentTarget.value);
           }}
           data={[
-            { value: "", label: t("data.import.chooseAccount") },
+            { value: "", label: word("choose") },
             ...q.candidates.map((c) => ({
               value: String(c.account_id),
               label: label(c.account_id, c.label),
@@ -132,13 +135,30 @@ function AccountStep({ imp, accounts }: { imp: Import; accounts: Map<number, Acc
               else update.mutate({ account_id: Number(chosen) });
             }}
           >
-            {t("data.import.useAccount")}
+            {word("use")}
           </ActionButton>
         </Buttons>
         <ErrorNote error={update.error} />
       </Stack>
     );
   }
+  if (property)
+    return (
+      <Stack gap={8}>
+        <Text fz={15}>{t("data.import.addPropertyFirst")}</Text>
+        {q.candidates.length > 0 && (
+          <Buttons>
+            <ActionButton
+              onClick={() => {
+                setMode("choose");
+              }}
+            >
+              {word("another")}
+            </ActionButton>
+          </Buttons>
+        )}
+      </Stack>
+    );
   return (
     <Stack gap={8}>
       <Text fz={14} c={token("muted")}>

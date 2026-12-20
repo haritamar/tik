@@ -134,8 +134,35 @@ describe("the Real estate page", () => {
     expect(card).not.toHaveTextContent("XIRR since");
   });
 
+  it("says what is owed once a mortgage statement is in", async () => {
+    const estimate = FLAT.estimate && {
+      ...FLAT.estimate,
+      owed: "500000",
+      equity: "620000",
+      mortgage_as_of: "2025-12-31",
+      mortgage_known_from: "2024-01-01",
+    };
+    serve([{ ...FLAT, has_mortgage: true, estimate }], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(card).toHaveTextContent("Still owed on its mortgage: ₪500,000 on 31/12/2025");
+    expect(card).toHaveTextContent("Its figures start on 01/01/2024");
+    expect(card).not.toHaveTextContent("before the mortgage");
+  });
+
   it("shows a property in dollars in both currencies, and says what it can't", async () => {
-    const abroad: Property = { ...FLAT, country: "US", currency: "USD", has_mortgage: true };
+    const estimate = FLAT.estimate && {
+      ...FLAT.estimate,
+      currency: "USD",
+      before_mortgage: true,
+    };
+    const abroad: Property = {
+      ...FLAT,
+      country: "US",
+      currency: "USD",
+      has_mortgage: true,
+      estimate,
+    };
     const figures: PropertyFigures = {
       ...FLAT_FIGURES,
       held: "-400",
@@ -156,7 +183,7 @@ describe("the Real estate page", () => {
     const second = screen.getByRole("region", { name: "Other" });
     expect(second).toHaveTextContent("There is no figure in shekels");
     expect(second).toHaveTextContent("It can't be worked out");
-    expect(screen.getByText(/Mortgages aren't taken off yet/)).toHaveTextContent("1 property");
+    expect(screen.getByText(/This is before mortgages/)).toHaveTextContent("1 property");
     expect(screen.getByText(/an exchange rate is missing/)).toHaveTextContent("Without Other");
   });
 

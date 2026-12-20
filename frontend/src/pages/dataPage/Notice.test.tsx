@@ -51,6 +51,39 @@ describe("NoteText", () => {
     ).toBeInTheDocument();
   });
 
+  it("words a mortgage file's notes", () => {
+    renderWithProviders(
+      <>
+        <p>
+          <NoteText note={{ code: "mortgage_currency", params: { currency: "USD" }, text: "x" }} />
+        </p>
+        <p>
+          <NoteText
+            note={{
+              code: "mortgage_notice",
+              params: { month: "2023-05-01", amount: "1234.5", currency: "ILS" },
+              text: "x",
+            }}
+          />
+        </p>
+        <p>
+          <NoteText
+            note={{
+              code: "mortgage_statement",
+              params: { day: "2023-12-31", amount: "250000", currency: "ILS" },
+              text: "x",
+            }}
+          />
+        </p>
+      </>,
+    );
+    expect(
+      screen.getByText(/in shekels, while the property's amounts are all in USD/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/notice for 05\/2023: .*1,234\.50.* of interest/)).toBeInTheDocument();
+    expect(screen.getByText(/250,000.* still owed on 31\/12\/2023/)).toBeInTheDocument();
+  });
+
   it("picks the plural form by count, and the wording by direction", () => {
     renderWithProviders(
       <>

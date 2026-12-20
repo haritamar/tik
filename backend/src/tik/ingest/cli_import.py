@@ -294,11 +294,13 @@ def _assign_account(
     if options.assume_yes:
         raise Stop("no confident account match; pass --account")
     accounts = plan.candidates
-    out(f"Which {preview.institution.value} account is this file from?")
+    new = may_create(service._import(imp_id))
+    kind = f"{preview.institution.value} account is this file from" if new else (
+        "property is this file of")  # fmt: skip
+    out(f"Which {kind}?")
     for i, a in enumerate(accounts, 1):
         score = f", {plan.scores[a.id]:.0%} of the overlapping rows" if a.id in plan.scores else ""
         out(f"  [{i}] {account_label(session, a)}{score}")
-    new = may_create(preview.institution)
     or_new = ", or 'n' for a new account" if new else ""
     answer = ask(f"Its number in the list above{or_new}: ").strip().lower()
     if answer == "n" and new:

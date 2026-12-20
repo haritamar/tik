@@ -102,6 +102,7 @@ EXEMPT: dict[str, str] = {
     "updateProperty": PROPERTY,
     "checkPropertyAddress": PROPERTY,
     "answerPropertyAddress": PROPERTY,
+    "dismissMortgageNotices": "only hides a suggestion on Data: the person's own choice",
     "updatePropertyValue": "changes a value a person entered or approved: they do, in tik",
     "deletePropertyValue": DELETE,
     "deleteProperty": DELETE,

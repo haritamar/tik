@@ -7443,6 +7443,71 @@
         }
       }
     },
+    "/api/properties/{account_id}/notices/dismiss": {
+      "post": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Dismiss Notices",
+        "description": "Stop suggesting the mortgage notices that are missing now (the bank may not offer old ones\nany more). A later month that is missing is suggested again.",
+        "operationId": "dismissMortgageNotices",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
     "/api/notifications": {
       "get": {
         "tags": [
@@ -10203,12 +10268,17 @@
           "mortgage_interest": {
             "type": "string",
             "title": "Mortgage Interest",
-            "description": "interest paid on mortgages, with its indexation, from the bank's yearly statements: counted at the year's end, so a part of a year has none"
+            "description": "interest paid on mortgages, with its indexation: each month's where the bank's notice gives it, and the rest of a statement's year at its end"
           },
           "mortgage_fees": {
             "type": "string",
             "title": "Mortgage Fees",
             "description": "the other payments, early repayment fees and late interest on those statements"
+          },
+          "mortgage_partial": {
+            "type": "boolean",
+            "title": "Mortgage Partial",
+            "description": "some of what the mortgages cost isn't known for these days: a month with no notice and no statement yet, or a year's amount that only counts at its end; `total` is then a minimum"
           },
           "fund_fees": {
             "anyOf": [
@@ -10327,6 +10397,7 @@
           "property_costs_by_item",
           "mortgage_interest",
           "mortgage_fees",
+          "mortgage_partial",
           "fund_fees",
           "fund_fees_state",
           "fund_fees_share",
@@ -12638,6 +12709,15 @@
         ],
         "title": "Institution"
       },
+      "InterestBasis": {
+        "type": "string",
+        "enum": [
+          "notice",
+          "worked_out",
+          "unknown"
+        ],
+        "title": "InterestBasis"
+      },
       "InvitationOut": {
         "properties": {
           "id": {
@@ -13375,6 +13455,176 @@
         ],
         "title": "MissingOut",
         "description": "Something the figures can't count an account's days without, and what would bring it."
+      },
+      "MortgageMonthOut": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "format": "date",
+            "title": "Month",
+            "description": "its first day"
+          },
+          "paid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid",
+            "description": "all its loans' payments; None without a statement"
+          },
+          "interest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest",
+            "description": "without indexation; None when not known. With the basis unknown it is at least this: another bank account's notice of the month is missing"
+          },
+          "basis": {
+            "$ref": "#/components/schemas/InterestBasis",
+            "description": "notice (the bank's), worked_out (the year's statement less the other months') or unknown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "paid",
+          "interest",
+          "basis"
+        ],
+        "title": "MortgageMonthOut"
+      },
+      "MortgageOut": {
+        "properties": {
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/MortgageYearOut"
+            },
+            "type": "array",
+            "title": "Years",
+            "description": "the newest first"
+          },
+          "missing_notices": {
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "type": "array",
+            "title": "Missing Notices",
+            "description": "the months (first days) whose notice would show their interest: out by now, and not dismissed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "years",
+          "missing_notices"
+        ],
+        "title": "MortgageOut"
+      },
+      "MortgageYearOut": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "statement": {
+            "type": "boolean",
+            "title": "Statement",
+            "description": "whether the year's statement is in"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/MortgageMonthOut"
+            },
+            "type": "array",
+            "title": "Months",
+            "description": "those with a payment or a notice"
+          },
+          "paid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid",
+            "description": "None without a statement, like the next two"
+          },
+          "principal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal",
+            "description": "repaid, with its indexation"
+          },
+          "indexation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexation",
+            "description": "of the interest"
+          },
+          "interest": {
+            "type": "string",
+            "title": "Interest",
+            "description": "the statement's, else what the notices add up to; without indexation"
+          },
+          "fees": {
+            "type": "string",
+            "title": "Fees"
+          },
+          "rest": {
+            "type": "string",
+            "title": "Rest",
+            "description": "the part of `interest` that no month has"
+          },
+          "rest_months": {
+            "type": "integer",
+            "title": "Rest Months",
+            "description": "how many months `rest` is of"
+          },
+          "difference": {
+            "type": "string",
+            "title": "Difference",
+            "description": "the year's notices less the statement's interest, when that is more than rounding; the statement counts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "year",
+          "statement",
+          "months",
+          "paid",
+          "principal",
+          "indexation",
+          "interest",
+          "fees",
+          "rest",
+          "rest_months",
+          "difference"
+        ],
+        "title": "MortgageYearOut",
+        "description": "A year of a property's mortgage, all its loans together."
       },
       "MyFeedbackOut": {
         "properties": {
@@ -14812,7 +15062,7 @@
               }
             ],
             "title": "Mortgage Known From",
-            "description": "the first day its returns count from, as what it owed before isn't known"
+            "description": "where its value and returns start, when that is after its own first day: what it owed before isn't known. Null when it is known from the first day"
           },
           "mortgage_missing_years": {
             "items": {
@@ -15291,6 +15541,17 @@
               }
             ],
             "description": "what it is worth today"
+          },
+          "mortgage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MortgageOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what its mortgage cost; None with no statement or notice of it"
           }
         },
         "type": "object",
@@ -15308,7 +15569,8 @@
           "purchase_costs",
           "location",
           "values",
-          "estimate"
+          "estimate",
+          "mortgage"
         ],
         "title": "PropertyOut"
       },
@@ -18933,12 +19195,17 @@
           "mortgage_interest": {
             "type": "string",
             "title": "Mortgage Interest",
-            "description": "interest paid on mortgages, with its indexation, from the bank's yearly statements: counted at the year's end, so a part of a year has none"
+            "description": "interest paid on mortgages, with its indexation: each month's where the bank's notice gives it, and the rest of a statement's year at its end"
           },
           "mortgage_fees": {
             "type": "string",
             "title": "Mortgage Fees",
             "description": "the other payments, early repayment fees and late interest on those statements"
+          },
+          "mortgage_partial": {
+            "type": "boolean",
+            "title": "Mortgage Partial",
+            "description": "some of what the mortgages cost isn't known for these days: a month with no notice and no statement yet, or a year's amount that only counts at its end; `total` is then a minimum"
           },
           "fund_fees": {
             "anyOf": [
@@ -19046,6 +19313,7 @@
           "property_costs_by_item",
           "mortgage_interest",
           "mortgage_fees",
+          "mortgage_partial",
           "fund_fees",
           "fund_fees_state",
           "fund_fees_share",

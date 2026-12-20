@@ -231,7 +231,12 @@ def _import_home_files(
         note = note_raw_file(service.portfolio_id, _file_key(file))
         session.add(note)
         session.commit()
-        _commit(session, service, service.stage(ReportFile(file.name, file.data)), note)
+        imp = service.stage(ReportFile(file.name, file.data))
+        if imp.account_id is None:  # a mortgage's file names no home: a user is asked, once
+            service.update(imp.id, account_id=session.scalars(
+                select(Account.id).where(Account.portfolio_id == service.portfolio_id,
+                                         Account.display_name == file.account)).one())  # fmt: skip
+        _commit(session, service, imp, note)
 
 
 def _import_fund_prices(
@@ -329,6 +334,8 @@ def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
     appraisal = Value(seen, Decimal(2_100_000), PropertyValueKind.APPRAISAL)
     set_value(session, home, appraisal, today)
     _place(home, 32.8115, 34.9986)
+    # Older notices aren't asked for, as after a click on Data.
+    home.notices_dismissed_to = date(today.year - 2, 12, 1)
     flat = add_property(
         session, portfolio, name=FLAT, country="IL", city="Be'er Sheva",
         occupancy=Occupancy.RENTED, has_mortgage=False, area_sqm=Decimal(64), today=today,

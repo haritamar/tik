@@ -518,6 +518,7 @@ function yearCosts(
     property_costs_by_item: [],
     mortgage_interest: "0",
     mortgage_fees: "0",
+    mortgage_partial: false,
     fund_fees: "10",
     fund_fees_state: "full",
     fund_fees_share: 0.0002,
@@ -575,6 +576,7 @@ function costSum(over: Partial<S["CostSumOut"]>): S["CostSumOut"] {
     property_costs_by_item: [],
     mortgage_interest: "0",
     mortgage_fees: "0",
+    mortgage_partial: false,
     fund_fees: "20",
     fund_fees_state: "full",
     fund_fees_share: 0.0002,
@@ -759,6 +761,7 @@ export const FLAT: S["PropertyOut"] = {
   occupancy: "rented",
   has_mortgage: false,
   index_series: "cbs:1",
+  mortgage: null,
   purchase_costs: "30000",
   location: { check: null, matched: null, latitude: null, longitude: null },
   values: [

@@ -122,7 +122,8 @@ class PropertyEstimateOut(BaseModel):
         description="the balance day of its last mortgage statement; None without one"
     )
     mortgage_known_from: date | None = Field(
-        description="the first day its returns count from, as what it owed before isn't known"
+        description="where its value and returns start, when that is after its own first day: what "
+        "it owed before isn't known. Null when it is known from the first day"
     )
     mortgage_missing_years: list[int] = Field(
         description="years without a statement between two that have one: its returns start after "
@@ -141,7 +142,7 @@ class PropertyEstimateOut(BaseModel):
                    has_purchase=p.has_purchase, lived_in=p.lived_in, owed=p.owed,
                    equity=None if p.owed is None else e.value - p.owed,
                    mortgage_as_of=p.mortgage.as_of if p.mortgage else None,
-                   mortgage_known_from=p.mortgage.known_from if p.mortgage else None,
+                   mortgage_known_from=p.mortgage_from,
                    mortgage_missing_years=list(p.mortgage.missing) if p.mortgage else [],
                    before_mortgage=p.before_mortgage)  # fmt: skip
 
@@ -397,8 +398,12 @@ _PROPERTY_COSTS = (
 
 
 _MORTGAGE_INTEREST = (
-    "interest paid on mortgages, with its indexation, from the bank's yearly statements: counted "
-    "at the year's end, so a part of a year has none"
+    "interest paid on mortgages, with its indexation: each month's where the bank's notice gives "
+    "it, and the rest of a statement's year at its end"
+)
+_MORTGAGE_PARTIAL = (
+    "some of what the mortgages cost isn't known for these days: a month with no notice and no "
+    "statement yet, or a year's amount that only counts at its end; `total` is then a minimum"
 )
 _MORTGAGE_FEES = "the other payments, early repayment fees and late interest on those statements"
 
@@ -417,6 +422,7 @@ class YearCostsOut(BaseModel):
     )
     mortgage_interest: Money = Field(description=_MORTGAGE_INTEREST)
     mortgage_fees: Money = Field(description=_MORTGAGE_FEES)
+    mortgage_partial: bool = Field(description=_MORTGAGE_PARTIAL)
     fund_fees: Money | None = Field(description=_FUND_FEES)
     fund_fees_state: FundFeeStateOut = Field(description=_FUND_FEES_STATE)
     fund_fees_share: float | None = Field(
@@ -466,6 +472,7 @@ class CostSumOut(BaseModel):
     )
     mortgage_interest: Money = Field(description=_MORTGAGE_INTEREST)
     mortgage_fees: Money = Field(description=_MORTGAGE_FEES)
+    mortgage_partial: bool = Field(description=_MORTGAGE_PARTIAL)
     fund_fees: Money | None = Field(description=_FUND_FEES)
     fund_fees_state: FundFeeStateOut = Field(description=_FUND_FEES_STATE)
     fund_fees_share: float | None = Field(

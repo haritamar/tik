@@ -960,3 +960,28 @@ export function useFetchSources() {
       unwrap(await api.GET("/api/imports/fetch/sources", forPortfolio(portfolioId))),
   });
 }
+
+/** The portfolio's properties, for what their mortgages still ask for (a notice, a check). */
+export function useMortgageProperties() {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: portfolioKey(portfolioId, "data", "mortgage-notices"),
+    enabled: portfolioId !== null,
+    queryFn: async () => unwrap(await api.GET("/api/properties", forPortfolio(portfolioId))),
+  });
+}
+
+/** Stop suggesting the monthly notices that are missing now (the bank may not offer old ones). */
+export function useDismissMortgageNotices(accountId: number) {
+  const { portfolioId } = usePortfolioScope();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await api.POST("/api/properties/{account_id}/notices/dismiss", {
+          params: { ...forPortfolio(portfolioId).params, path: { account_id: accountId } },
+        }),
+      ),
+    onSuccess: () => client.invalidateQueries({ queryKey: portfolioKey(portfolioId, "data") }),
+  });
+}

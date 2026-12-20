@@ -67,6 +67,9 @@ class Costs:
     # fees. Like a margin loan's interest it is in no view of the returns added back.
     mortgage_interest: Decimal = ZERO
     mortgage_fees: Decimal = ZERO
+    # Some of that isn't known for these days: a month with no notice and no statement yet, or a
+    # year's amount that only counts at its end.
+    mortgage_partial: bool = False
 
     @property
     def property_costs(self) -> Decimal:
@@ -84,10 +87,16 @@ class Costs:
 
     @property
     def minimum(self) -> bool:
-        """Whether `total` is a minimum: fund fees are not complete, or an account is missing."""
-        return bool(self.left_out) or self.fund_fees_state in (
-            FundFeeState.MINIMUM,
-            FundFeeState.UNKNOWN,
+        """Whether `total` is a minimum: fund fees or a mortgage's interest are not complete, or an
+        account is missing."""
+        return (
+            bool(self.left_out)
+            or self.mortgage_partial
+            or self.fund_fees_state
+            in (
+                FundFeeState.MINIMUM,
+                FundFeeState.UNKNOWN,
+            )
         )
 
     @property
@@ -273,14 +282,16 @@ def fund_fees(
 def _charge_mortgage(
     out: Costs, d: AccountData, first: date, last: date, market: Market, currency: str
 ) -> None:
-    """Add what a property's mortgage cost, by the statements whose year ends in these days."""
-    if d.home is None or d.home.mortgage is None:
+    """Add what a property's mortgage cost, on these days."""
+    if d.home is None or d.home.interest is None:
         return
     ccy = d.home.currency
-    for cost in d.home.mortgage.costs:
-        if first <= cost.day <= last:
-            out.mortgage_interest += market.convert(cost.interest, ccy, cost.day, currency)
-            out.mortgage_fees += market.convert(cost.fees, ccy, cost.day, currency)
+    for year in range(first.year, last.year + 1):
+        for cost in d.home.interest.costs(year):
+            if first <= cost.day <= last:
+                out.mortgage_interest += market.convert(cost.interest, ccy, cost.day, currency)
+                out.mortgage_fees += market.convert(cost.fees, ccy, cost.day, currency)
+    out.mortgage_partial |= d.home.interest.partial(first, last)
 
 
 def account_costs(
@@ -440,6 +451,6 @@ def scope_years(
                                  found.fund_fees_missing, found.fund_fees_unvalued,
                                  left_out_by(left or [], found.start, last),
                                  found.property_items, found.mortgage_interest,
-                                 found.mortgage_fees, year=year,
+                                 found.mortgage_fees, found.mortgage_partial, year=year,
                                  average_value=average))  # fmt: skip
     return out

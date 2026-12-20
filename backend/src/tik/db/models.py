@@ -439,6 +439,8 @@ class Property(Base):
     # The house-price index that carries its value, e.g. "cbs:60400" (`tik.marketdata.house_index`);
     # None: no index, so the value stays flat.
     index_series: Mapped[str | None] = mapped_column(String(32))
+    # The last month whose missing mortgage notice the user doesn't want to be asked for.
+    notices_dismissed_to: Mapped[date | None] = mapped_column(Date)
     # The costs of buying it, as typed with its purchase. They count only while no row of a file
     # states them (`analytics.property_value.load_home`); None: not said.
     purchase_costs: Mapped[Decimal | None] = mapped_column(Money)
@@ -509,6 +511,22 @@ class LoanYear(Base):
     def owed(self) -> Decimal:
         return (self.owed_principal + self.owed_indexation + self.owed_arrears
                 + self.owed_late_interest)  # fmt: skip
+
+
+class LoanNotice(Base):
+    """What a month's notice says a property's mortgage cost, for all the loans paid from one bank
+    account. A mortgage can be paid from several: their notices add up."""
+
+    __tablename__ = "loan_notices"
+    __table_args__ = (UniqueConstraint("account_id", "bank_account", "month"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("properties.account_id", ondelete="CASCADE"))
+    import_id: Mapped[int] = mapped_column(ForeignKey("imports.id", ondelete="CASCADE"))
+    bank_account: Mapped[str] = mapped_column(String(12))
+    month: Mapped[date] = mapped_column(Date)  # its first day
+    interest: Mapped[Decimal] = mapped_column(Money)  # without its indexation
+    fees: Mapped[Decimal] = mapped_column(Money)
 
 
 class Security(Base):

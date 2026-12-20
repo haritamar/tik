@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from tik.db.enums import AccountKind, ImportStatus, Institution
 from tik.db.models import Account, CashSnapshot, HoldingsSnapshot, Import, QuietPeriod, Transaction
+from tik.importers.base import is_mortgage
 from tik.importers.manual import MANUAL_PREFIX
 from tik.ingest.account_match import Match, other_product
 from tik.ingest.queue import mark_previews_due
@@ -63,9 +64,9 @@ def needs_kind(institution: Institution) -> bool:
     return institution in ACCOUNT_DEFAULTS and ACCOUNT_DEFAULTS[institution][0] is None
 
 
-def may_create(institution: Institution) -> bool:
+def may_create(imp: Import) -> bool:
     """Whether a file can make its account: a property is added with its details first."""
-    return institution in ACCOUNT_DEFAULTS
+    return imp.institution in ACCOUNT_DEFAULTS and not is_mortgage(imp.parser_version)
 
 
 def default_name(
@@ -89,13 +90,15 @@ def decide(service: ImportService, imp_id: int, preview: Preview) -> Assignment:
     imp = service._import(imp_id)
     numbered = bool(service._summary(imp).get("external_account_no"))
     typed = (imp.parser_version or "").startswith(MANUAL_PREFIX)  # a number typed by hand
+    of_kind = (
+        Account.account_kind == AccountKind.PROPERTY
+        if is_mortgage(imp.parser_version)  # a bank's report, of a property
+        else Account.institution == preview.institution
+    )
     accounts = list(
         session.scalars(
             select(Account)
-            .where(
-                Account.portfolio_id == service.portfolio_id,
-                Account.institution == preview.institution,
-            )
+            .where(Account.portfolio_id == service.portfolio_id, of_kind)
             .order_by(Account.id)
         )
     )
@@ -111,7 +114,7 @@ def decide(service: ImportService, imp_id: int, preview: Preview) -> Assignment:
         if match.method not in CONFIRM_REASONS:
             return Assignment(Decision.ASSIGN, match)
         return Assignment(Decision.CONFIRM, match, accounts, scores)
-    if not accounts and may_create(preview.institution):
+    if not accounts and may_create(imp):
         return Assignment(Decision.CREATE)
     return Assignment(Decision.CHOOSE, candidates=accounts, scores=scores)
 
