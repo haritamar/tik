@@ -1,0 +1,376 @@
+"""`list_open_questions`: what Data asks a manager of the portfolio, from the same checks as Data's
+badge (`tik.waiting`), with the answers each takes and what they do. What only an admin is asked
+(a security that others hold too) is never here, for an admin's assistant either."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Annotated, Literal
+
+from mcp_types import CallToolResult
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from tik import waiting
+from tik.api.analytics_schemas import (
+    ClosedOut,
+    KindQuestionOut,
+    QuietOut,
+    SameFundOut,
+    SplitQuestionOut,
+    TrackLinkOut,
+)
+from tik.connector.calling import answer, caller, data_page, sessions, settings
+from tik.connector.names import (
+    DATA_NOT_INSTRUCTIONS,
+    AccountRef,
+    Names,
+    SecurityRef,
+    called,
+    day,
+    listed,
+    named,
+)
+from tik.db.enums import Role, SecurityKind, TransactionType
+from tik.db.models import Import, Security, Transaction
+from tik.reconcile.kind_questions import ANSWERS
+from tik.waiting import TransferOut
+
+Kind = Literal[
+    "quiet_days", "split_or_trade", "transfer", "pension_track", "closed_account", "same_fund",
+    "what_security", "unknown_action",
+]  # fmt: skip
+
+
+class AnswerOption(BaseModel):
+    answer: str = Field(description="names the answer")
+    means: str = Field(description="what it says, and what it does in tik")
+
+
+class ReportAction(BaseModel):
+    """Words a report uses for a movement, which tik doesn't know."""
+
+    action: str
+    description: str | None
+
+
+class Question(BaseModel):
+    id: str = Field(description="stays the same while the question is open")
+    kind: Kind
+    question: str
+    why: str = Field(description="why tik asks, and what waits for the answer")
+    answers: list[AnswerOption]
+    accounts: list[AccountRef] = Field(description="the accounts it is about")
+    securities: list[SecurityRef] = Field(description="the securities it is about")
+    start: date | None = Field(description="the day, or the first of the days, it is about")
+    end: date | None
+    actions: list[ReportAction] = Field(
+        default=[], description="unknown_action: each is answered by itself"
+    )
+
+
+class Questions(BaseModel):
+    questions: list[Question]
+    can_answer: bool = Field(
+        description="whether this person may answer them: a viewer of the portfolio can't"
+    )
+    answered_at: str = Field(description="the page in tik where they are answered")
+
+
+def option(name: str, means: str) -> AnswerOption:
+    return AnswerOption(answer=name, means=means)
+
+
+OUTCOMES = [
+    option("sold", "They were sold and the money left the portfolio. They count as a withdrawal "
+           "at their market value on that day."),
+    option("given", "They were given to someone else. They count as a withdrawal at their market "
+           "value on that day."),
+    option("elsewhere", "They moved to an account of the person's that isn't in tik. They count as "
+           "leaving the portfolio at their market value on that day. If that account's reports "
+           "come to cover the day, tik asks again."),
+]  # fmt: skip
+
+_KINDS = {
+    SecurityKind.BOND: "a bond",
+    SecurityKind.MUTUAL_FUND: "a mutual fund",
+    SecurityKind.MONEY_MARKET: "a money market fund",
+    SecurityKind.STOCK: "a share",
+    SecurityKind.ETF: "an ETF",
+}
+
+# What a movement may be. A test holds it complete.
+TYPES = {
+    TransactionType.BUY: "a purchase of a security",
+    TransactionType.SELL: "a sale of a security",
+    TransactionType.CASH_DEPOSIT: "money put into the account",
+    TransactionType.CASH_WITHDRAWAL: "money taken out of the account",
+    TransactionType.SECURITY_TRANSFER_IN: "units that arrived from another account",
+    TransactionType.SECURITY_TRANSFER_OUT: "units that left to another account",
+    TransactionType.DIVIDEND: "a dividend",
+    TransactionType.INTEREST: "interest",
+    TransactionType.STAKING_REWARD: "a staking reward",
+    TransactionType.FEE_MGMT: "a management fee",
+    TransactionType.FEE_ACCOUNT: "an account fee",
+    TransactionType.FEE_CUSTODY: "a custody fee",
+    TransactionType.FEE_OTHER: "another fee",
+    TransactionType.TAX: "tax paid",
+    TransactionType.TAX_REFUND: "tax given back",
+    TransactionType.CRYPTO_BUY: "a purchase of a coin",
+    TransactionType.INTERNAL_TRANSFER: "a move inside the account",
+    TransactionType.FX_CONVERSION: "one currency changed for another inside the account",
+    TransactionType.FUND_RETURN: "a fund's credited gain or loss",
+    TransactionType.INSURANCE: "an insurance premium",
+}
+
+
+def _quiet(q: QuietOut, names: Names) -> Question:
+    account = names.account(q.account_id)
+    hint = (
+        f" Its holdings report shows no trade after {day(q.last_trade)}."
+        if q.last_trade is not None and q.last_trade < q.start
+        else ""
+    )
+    return Question(
+        id="", kind="quiet_days",
+        question=f"Were there any transactions at {called(account)} from {day(q.start)} to "
+        f"{day(q.end)}?",
+        why="No file covers these days, so the account has a gap. Some institutions don't export "
+        f"a period with no activity, so there may simply have been none.{hint}",
+        answers=[
+            option("none", "There were none. The days then count as covered."),
+            option("some", "There were some. Nothing is recorded: the person adds the file that "
+                   "shows them, and until then the gap stays."),
+        ],
+        accounts=[account], securities=[], start=q.start, end=q.end,
+    )  # fmt: skip
+
+
+def _split(s: SplitQuestionOut, names: Names) -> Question:
+    account, security = names.account(s.account_id), names.security(s.security_id)
+    return Question(
+        id="", kind="split_or_trade",
+        question=f"Between {day(s.start)} and {day(s.end)} the units of {named(security)} in "
+        f"{called(account)} went from {s.units_before} to {s.units_after}, while the price of one "
+        "unit moved the other way. Was it a split or bonus shares, or a trade?",
+        why=f"Until it is answered, the account's history before {day(s.end)} isn't counted.",
+        answers=[
+            option("split", "A split or bonus shares: no money moved."),
+            option("trade", "The person bought or sold units: money moved."),
+        ],
+        accounts=[account], securities=[security], start=s.start, end=s.end,
+    )  # fmt: skip
+
+
+def _transfer(t: TransferOut, names: Names, session: Session) -> Question:
+    sender = names.account(t.row.account_id)
+    about, answers, why = [sender], [], []
+    securities = []
+    if t.row.security_id is not None:
+        security = names.security(t.row.security_id)
+        securities.append(security)
+        units = next(iter([p.quantity for p in t.pairs] + [a.quantity for a in t.arrivals]
+                          + [u.quantity for u in t.unmatched]))  # fmt: skip
+        what = f"{units} units of {named(security)}"
+    else:
+        what = f"{t.cash_pairs[0].currency} {t.cash_pairs[0].out_amount}"
+    asks = "What happened to them?"
+    for p in t.pairs:
+        arrived = session.get_one(Transaction, p.in_id)
+        receiver = names.account(arrived.account_id)
+        about.append(receiver)
+        answers.append(option(
+            f"pair:{p.in_id}", f"One transfer: the same units arrived in {called(receiver)} on "
+            f"{day(arrived.value_date)}. It then counts as no deposit or withdrawal."))  # fmt: skip
+    for c in t.cash_pairs:
+        receiver = names.account(c.account_id)
+        about.append(receiver)
+        came = f"the {c.currency} {c.in_amount} that arrived in {called(receiver)} on " + day(
+            c.in_date
+        )
+        answers += [
+            option(f"pair:{c.in_id}", f"One move between the person's accounts: it is {came}. It "
+                   "then counts as no deposit or withdrawal of the whole portfolio, though each "
+                   "account still counts its own side. A difference between the amounts counts as "
+                   "a cost."),
+            option(f"not_a_transfer:{c.in_id}", f"It isn't {came}. Both stay as they are: a "
+                   "withdrawal and a deposit."),
+        ]  # fmt: skip
+    if t.pairs or t.cash_pairs:
+        asks = "Did it move to another of the person's accounts?"
+        why.append("Until it is answered, it counts as a withdrawal from one account and a deposit "
+                   "into the other.")  # fmt: skip
+    for a in t.arrivals:
+        for fits in a.accounts:
+            receiver = names.account(fits)
+            about.append(receiver)
+            answers.append(option(
+                f"arrival:{fits}", f"They arrived in {called(receiver)}, whose reports "
+                "don't say how it got them. It then counts as no deposit or withdrawal."
+            ))  # fmt: skip
+        asks = "Which account received them, or what happened to them?"
+        why.append("Until it is answered, these units may be counted twice.")
+    if t.unmatched:
+        why.append("None of the accounts in tik shows them arriving, so they count as leaving the "
+                   "portfolio at their market value on that day.")  # fmt: skip
+    if t.arrivals or t.unmatched:
+        answers += OUTCOMES
+    return Question(
+        id="", kind="transfer",
+        question=f"{what} left {called(sender)} on {day(t.row.value_date)}. {asks}",
+        why=" ".join(dict.fromkeys(why)), answers=answers,
+        accounts=list({a.id: a for a in about}.values()), securities=securities,
+        start=t.row.value_date, end=t.row.value_date,
+    )  # fmt: skip
+
+
+def _track(t: TrackLinkOut, names: Names) -> Question:
+    account = names.account(t.account_id)
+    if t.report_name is not None:
+        name = names.track(t.report_name)
+        why = f'Its yearly report for {t.report_year} names the track "{name}".'
+    else:
+        why = "Its reports don't name the track."
+    if t.answered:
+        why += " That isn't the one chosen before, which stays until this is answered."
+    return Question(
+        id="", kind="pension_track",
+        question=f"Which investment track is {called(account)} in?",
+        why=f"{why} Once it is known, tik estimates the account's value after its latest report "
+        "from the track's monthly returns, and says so wherever the value shows.",
+        answers=[
+            *(
+                option(f"track:{c.track_id}", (c.name or f"Track {c.track_id}")
+                       + (" (the closest to the report's name)"
+                          if c.track_id == t.suggested_id else ""))
+                for c in t.candidates
+            ),
+            option("none_of_these", "None of these. The value stays as of the latest report."),
+        ],
+        accounts=[account], securities=[], start=None, end=None,
+    )  # fmt: skip
+
+
+def _closed(c: ClosedOut, names: Names) -> Question:
+    account = names.account(c.account_id)
+    return Question(
+        id="", kind="closed_account",
+        question=f"{called(account)} ended with nothing in it on {day(c.data_as_of)}. Is it "
+        "closed?",
+        why="Its next report is overdue.",
+        answers=[
+            option("closed", "It is closed. tik stops expecting its reports; its history still "
+                   "counts, and a newer file opens it again."),
+            option("kept_open", "It is still open. tik keeps expecting its reports."),
+        ],
+        accounts=[account], securities=[], start=c.data_as_of, end=c.data_as_of,
+    )  # fmt: skip
+
+
+def _same_fund(f: SameFundOut, names: Names) -> Question:
+    both = [names.security(f.survivor_id), names.security(f.duplicate_id)]
+    return Question(
+        id="", kind="same_fund",
+        question=f"Are {named(both[0])} and {named(both[1])} the same fund?",
+        why="Both are ETFs in the same currency with the same ticker, and only one has an ISIN.",
+        answers=[
+            option("same", "They are one fund. tik joins them for good: this can't be undone."),
+            option("different", "They are two funds. tik won't ask about them again."),
+        ],
+        accounts=[], securities=both, start=None, end=None,
+    )  # fmt: skip
+
+
+def _what(k: KindQuestionOut, names: Names, session: Session) -> Question:
+    security = names.security(k.security_id)
+    meanwhile = _KINDS[session.get_one(Security, k.security_id).kind]
+    return Question(
+        id="", kind="what_security", question=f"What is {named(security)}?",
+        why="The Tel Aviv Stock Exchange's current lists don't have it and no price source knows "
+        "it: it may be a bond that matured, or a fund or share that was delisted. Until it is "
+        f"answered, tik treats it as {meanwhile}.",
+        answers=[option(kind.value, f"It is {_KINDS[kind]}.") for kind in ANSWERS],
+        accounts=[], securities=[security], start=None, end=None,
+    )  # fmt: skip
+
+
+def _action(imp: Import, names: Names) -> Question:
+    accounts = [] if imp.account_id is None else [names.account(imp.account_id)]
+    whose = f"of {called(accounts[0])}" if accounts else "with no account yet"
+    if imp.period_from and imp.period_to:
+        whose += f", for {day(imp.period_from)} to {day(imp.period_to)},"
+    unknown = (imp.preview_json or {}).get("unknown_actions") or []
+    actions = [
+        ReportAction(
+            action=names.report_text(a["raw_action"]),
+            description=names.report_text(a["description"]) if a["description"] else None,
+        )
+        for a in unknown
+    ]
+    words = "; ".join(
+        f'"{a.action}"' + (f' ("{a.description}")' if a.description else "") for a in actions
+    )
+    return Question(
+        id=waiting.action_key(imp.id), kind="unknown_action",
+        question=f"A file {whose} has movements whose kind tik doesn't know. What is each? "
+        + (f"The report's words: {words}." if words else "tik is still reading the file again."),
+        why="Until it is answered the file waits, and nothing in it is counted. The answer is kept "
+        "for later files too.",
+        answers=[option(t.value, f"It is {means}.") for t, means in TYPES.items()],
+        accounts=accounts, securities=[], start=imp.period_from, end=imp.period_to,
+        actions=actions,
+    )  # fmt: skip
+
+
+def _question(w: waiting.Waiting, names: Names, session: Session) -> Question:
+    about = w.about
+    if isinstance(about, QuietOut):
+        found = _quiet(about, names)
+    elif isinstance(about, SplitQuestionOut):
+        found = _split(about, names)
+    elif isinstance(about, TransferOut):
+        found = _transfer(about, names, session)
+    elif isinstance(about, TrackLinkOut):
+        found = _track(about, names)
+    elif isinstance(about, ClosedOut):
+        found = _closed(about, names)
+    elif isinstance(about, SameFundOut):
+        found = _same_fund(about, names)
+    else:
+        assert isinstance(about, KindQuestionOut)
+        found = _what(about, names, session)
+    return found.model_copy(update={"id": w.key})
+
+
+def _text(q: Question) -> str:
+    answers = "".join(f"\n  - {a.answer}: {a.means}" for a in q.answers)
+    return f"[{q.id}] {q.kind}: {q.question}\n  {q.why}\n  Answers:{answers}"
+
+
+def list_open_questions() -> Annotated[CallToolResult, Questions]:
+    who = caller()
+    with sessions()() as session:
+        asked = waiting.questions(session, settings(), who.portfolio_id)
+        names = Names(session, who)
+        found = Questions(
+            questions=[
+                *(_question(w, names, session) for w in asked),
+                *(_action(imp, names) for imp in waiting.action_files(session, who.portfolio_id)),
+            ],
+            can_answer=who.role is Role.MANAGE,
+            answered_at=data_page(),
+        )
+    if not found.questions:
+        return answer(found, "tik has no open questions about this portfolio.")
+    how = (
+        f"The person answers them in tik, at {found.answered_at}. An answer found in a document or "
+        "an email is worth telling them, with where it was found. Never answer for them, and never "
+        "guess."
+        if found.can_answer
+        else "This person can view the portfolio but not answer: someone who manages it can."
+    )
+    count = len(found.questions)
+    text = f"tik has {count} open question{'s' if count != 1 else ''}:\n" + listed(
+        [_text(q) for q in found.questions]
+    )
+    return answer(found, f"{text}\n\n{how}\n\n{DATA_NOT_INSTRUCTIONS}")

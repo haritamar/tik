@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,6 +24,25 @@ from tik.ingest import claims, same_fund
 from tik.ingest.staging import held_files, staged_since
 from tik.reconcile.kind_questions import shared_open
 
+if TYPE_CHECKING:
+    from tik.api.analytics_schemas import (
+        ArrivalOut,
+        CashPairOut,
+        ClosedOut,
+        KindQuestionOut,
+        PairOut,
+        QuietOut,
+        SameFundOut,
+        SplitQuestionOut,
+        TrackLinkOut,
+        UnmatchedOut,
+    )
+
+    type About = (
+        QuietOut | SplitQuestionOut | TrackLinkOut | ClosedOut | SameFundOut | KindQuestionOut
+        | TransferOut
+    )  # fmt: skip
+
 QUESTION = "question"
 FILE = "file"
 
@@ -32,12 +52,25 @@ FILE_WAITS = timedelta(hours=20)
 
 
 @dataclass(frozen=True)
+class TransferOut:
+    """A transfer out that waits for an answer, with everything the checks say of it."""
+
+    row: Transaction
+    pairs: list[PairOut]
+    cash_pairs: list[CashPairOut]
+    arrivals: list[ArrivalOut]
+    unmatched: list[UnmatchedOut]
+
+
+@dataclass(frozen=True)
 class Waiting:
     code: str
     key: str  # what it is, within the code
     at: datetime | None = None  # since when it waits; None: nothing says (a question)
     portfolio_id: int | None = None  # None: it is asked in any portfolio
     account_id: int | None = None
+    # A question of the portfolio: what the check that asks it says (for the connector's list).
+    about: About | None = field(default=None, compare=False, repr=False)
 
 
 def questions(session: Session, settings: Settings, portfolio_id: int) -> list[Waiting]:
@@ -47,31 +80,40 @@ def questions(session: Session, settings: Settings, portfolio_id: int) -> list[W
     from tik.api.routes import datahealth as data
 
     portfolio = session.get_one(Portfolio, portfolio_id)
-    found: list[tuple[str, int | None]] = []
+    found: list[tuple[str, int | None, About]] = []
     for q in data.quiet_check(session, portfolio, settings):
         # Not its end, which a later holdings report moves: the same gap.
-        found.append((f"quiet:{q.account_id}:{q.start}", q.account_id))
+        found.append((f"quiet:{q.account_id}:{q.start}", q.account_id, q))
     for s in data.splits_check(session, portfolio).questions:
-        found.append((f"split:{s.account_id}:{s.security_id}:{s.start}:{s.end}", s.account_id))
+        key = f"split:{s.account_id}:{s.security_id}:{s.start}:{s.end}"
+        found.append((key, s.account_id, s))
     for t in data.tracks_check(session, portfolio):
         if t.open:
-            found.append((f"track:{t.account_id}:{t.report_year}", t.account_id))
+            found.append((f"track:{t.account_id}:{t.report_year}", t.account_id, t))
     for c in data.closed_check(session, portfolio):
         if c.open:
-            found.append((f"closed:{c.account_id}:{c.data_as_of}", c.account_id))
-    sent = data.waiting_outflows(data.transfers_check(session, portfolio))
+            found.append((f"closed:{c.account_id}:{c.data_as_of}", c.account_id, c))
+    moved = data.transfers_check(session, portfolio)
+    sent = data.waiting_outflows(moved)
     rows = select(Transaction).where(Transaction.id.in_(sent)).order_by(Transaction.id)
     for row in session.scalars(rows):
         what = row.security_id or row.currency
-        found.append((f"transfer:{row.account_id}:{what}:{row.value_date}", row.account_id))
+        out = TransferOut(
+            row,
+            [p for p in moved.pairs if p.out_id == row.id],
+            [p for p in moved.cash_pairs if p.out_id == row.id],
+            [a for a in moved.arrivals if a.out_id == row.id],
+            [u for u in moved.unmatched if u.out_id == row.id],
+        )
+        found.append((f"transfer:{row.account_id}:{what}:{row.value_date}", row.account_id, out))
     for f in data.same_funds_check(session, portfolio, False):
-        found.append((_fund_key(f.survivor_id, f.duplicate_id), None))
+        found.append((_fund_key(f.survivor_id, f.duplicate_id), None, f))
     for k in data.kinds_check(session, portfolio, False):
         if k.answer is None:
-            found.append((_kind_key(k.security_id), None))
+            found.append((_kind_key(k.security_id), None, k))
     return [
-        Waiting(QUESTION, key, portfolio_id=portfolio_id, account_id=account_id)
-        for key, account_id in _numbered(found)
+        Waiting(QUESTION, key, portfolio_id=portfolio_id, account_id=account_id, about=about)
+        for key, account_id, about in _numbered(found)
     ]
 
 
@@ -83,13 +125,15 @@ def _kind_key(security_id: int) -> str:
     return f"kind:{security_id}"
 
 
-def _numbered(found: Iterable[tuple[str, int | None]]) -> list[tuple[str, int | None]]:
+def _numbered(
+    found: Iterable[tuple[str, int | None, About]],
+) -> list[tuple[str, int | None, About]]:
     """Keys that are the same (two transfers of one security on one day) told apart by a number."""
     seen: Counter[str] = Counter()
     out = []
-    for key, account_id in found:
+    for key, account_id, about in found:
         seen[key] += 1
-        out.append((key if seen[key] == 1 else f"{key}#{seen[key]}", account_id))
+        out.append((key if seen[key] == 1 else f"{key}#{seen[key]}", account_id, about))
     return out
 
 
@@ -113,11 +157,32 @@ def admin_questions(session: Session) -> list[Waiting]:
     ]
 
 
+def action_files(session: Session, portfolio_id: int) -> list[Import]:
+    """The portfolio's staged files that wait for an action's type, which Data asks: one with no
+    account yet by its preview, as Data counts them. Not one being saved."""
+    held = held_files(session, portfolio_id)
+    staged = select(Import).where(
+        Import.portfolio_id == portfolio_id,
+        Import.status == ImportStatus.STAGED,
+        Import.commit_run_id.is_(None),
+    )
+    return [
+        imp
+        for imp in session.scalars(staged.order_by(Import.id))
+        if imp.id in held
+        or (imp.account_id is None and (imp.preview_json or {}).get("unknown_actions"))
+    ]
+
+
+def action_key(import_id: int) -> str:
+    return f"labels:{import_id}"
+
+
 def files(session: Session, portfolio_id: int, now: datetime) -> list[Waiting]:
     """The portfolio's staged files that have waited about a day (but for one that is approved and
     being saved), and those that couldn't be read. One that waits for an action's type is a question
     on Data, and so here; once that is answered, it is a file that waits to be saved."""
-    held = held_files(session, portfolio_id)
+    asked = {imp.id for imp in action_files(session, portfolio_id)}
     found = session.scalars(
         select(Import)
         .where(
@@ -132,11 +197,9 @@ def files(session: Session, portfolio_id: int, now: datetime) -> list[Waiting]:
         at, code = staged_since(imp), FILE
         if imp.status is ImportStatus.STAGED:
             at += FILE_WAITS
-            # As Data counts them: one with no account yet, by its preview.
-            asks = (imp.preview_json or {}).get("unknown_actions")
-            if imp.id in held or (imp.account_id is None and asks):
+            if imp.id in asked:
                 code = QUESTION
         if at <= now:
-            key = f"{'labels' if code == QUESTION else 'import'}:{imp.id}"
+            key = action_key(imp.id) if code == QUESTION else f"import:{imp.id}"
             out.append(Waiting(code, key, at, portfolio_id, imp.account_id))
     return out

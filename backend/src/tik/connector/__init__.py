@@ -1,6 +1,6 @@
 """The connector for AI assistants (docs/plan/21-connector-for-ai-assistants.md): tik's own OAuth
 server (`oauth`, with the assistants' documents in `clients`), what a connection may do
-(`permissions`) and the MCP endpoint (`server`, `tools`)."""
+(`permissions`), the MCP endpoint (`server`) and its tools (`tools` lists them)."""
 
 from __future__ import annotations
 
