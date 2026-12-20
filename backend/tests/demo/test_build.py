@@ -229,8 +229,11 @@ def test_every_page_of_the_demo_has_data(
             assert allocation["holdings"]
             by_fx = {x["key"]: x for x in allocation["by_currency_exposure"]}
             assert by_fx["foreign"]["estimated"]  # funds' bands split, not all "unknown"
-        years = get("analytics/returns", end=end, by="year")["rows"]
+        returns = get("analytics/returns", end=end, by="year")
+        years = returns["rows"]
         assert all(abs(r["mwr"]["rate"]) < 2 for r in years if r["mwr"])  # plausible, every year
+        (total,) = (r["risk"] for r in returns["all_time"] if r["account_id"] is None)
+        assert total["nominal"] and total["real"] and total["sharpe"] is not None
         assert len(get("analytics/returns", end=end, by="security")["rows"]) == 16
         # Data Health: the reports agree; one statement is overdue and one transfer is asked about.
         health = get("health/accounts")

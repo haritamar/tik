@@ -209,7 +209,8 @@ KEPT_TABLES = ("users", "user_secrets", "allowed_people", "push_devices", "notif
 # - error_log and feedback rows with no portfolio (from trying the app out, the demo included);
 # - Maya files recorded with no portfolio: only `backfill_price_files` does that, for a file whose
 #   prices are stored. Here it is a demo's: a copy that failed may have left the source's file.
-REFRESH_TABLES = ("cpi", "fx_rates", "house_index", "prices", "marketdata_fetches")
+REFRESH_TABLES = ("cpi", "risk_free_rates", "fx_rates", "house_index", "prices",
+                  "marketdata_fetches")  # fmt: skip
 SECURITY_TABLES = (
     "securities",
     "security_splits",

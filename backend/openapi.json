@@ -13640,6 +13640,55 @@
         "title": "MortgageYearOut",
         "description": "A year of a property's mortgage, all its loans together."
       },
+      "MovesOut": {
+        "properties": {
+          "volatility": {
+            "type": "number",
+            "title": "Volatility",
+            "description": "the standard deviation of the monthly returns, a year (times the root of 12)"
+          },
+          "fall": {
+            "type": "number",
+            "title": "Fall",
+            "description": "the largest fall from a high to a later low, 0 or below"
+          },
+          "peak": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak",
+            "description": "the day of that high (a month's end, or the period's first); None: no fall"
+          },
+          "trough": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trough",
+            "description": "the day of that low"
+          }
+        },
+        "type": "object",
+        "required": [
+          "volatility",
+          "fall",
+          "peak",
+          "trough"
+        ],
+        "title": "MovesOut",
+        "description": "How much the time-weighted value moved, from its month ends."
+      },
       "MyFeedbackOut": {
         "properties": {
           "feedback": {
@@ -14204,6 +14253,17 @@
             ],
             "title": "Held At End",
             "description": "by security: whether it has units at `end` in the scope (inside the account when asked within one); None for year, total and account rows"
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "on whole-period rows of an account, the total and a security; None on calendar years and tags"
           }
         },
         "type": "object",
@@ -16442,6 +16502,131 @@
           "approximate"
         ],
         "title": "ReturnsOut"
+      },
+      "RiskLeftOutOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "why": {
+            "$ref": "#/components/schemas/NoteOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "why"
+        ],
+        "title": "RiskLeftOutOut"
+      },
+      "RiskOut": {
+        "properties": {
+          "start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start",
+            "description": "the first day with money in the period"
+          },
+          "months": {
+            "type": "integer",
+            "title": "Months",
+            "description": "whole months with something held throughout"
+          },
+          "nominal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MovesOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "real": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MovesOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None outside shekels, or with `no_real`"
+          },
+          "sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharpe",
+            "description": "the monthly returns less the risk-free rate of the currency they are in, over how much they vary, a year; the same nominal and real"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoteOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why there are no figures at all"
+          },
+          "no_real": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoteOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "no_sharpe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoteOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/RiskLeftOutOut"
+            },
+            "type": "array",
+            "title": "Left Out",
+            "description": "the accounts in scope these figures leave out: no monthly return of them is known (a property, a pension whose reports give a whole period's gain in one sum)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "months",
+          "nominal",
+          "real",
+          "sharpe",
+          "why",
+          "no_real",
+          "no_sharpe",
+          "left_out"
+        ],
+        "title": "RiskOut",
+        "description": "How bumpy the way was, from whole months of time-weighted returns. A figure that can't be\ncomputed is None, with the reason beside it."
       },
       "Role": {
         "type": "string",

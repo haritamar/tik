@@ -4842,6 +4842,32 @@ export interface components {
        */
       difference: string;
     };
+    /**
+     * MovesOut
+     * @description How much the time-weighted value moved, from its month ends.
+     */
+    MovesOut: {
+      /**
+       * Volatility
+       * @description the standard deviation of the monthly returns, a year (times the root of 12)
+       */
+      volatility: number;
+      /**
+       * Fall
+       * @description the largest fall from a high to a later low, 0 or below
+       */
+      fall: number;
+      /**
+       * Peak
+       * @description the day of that high (a month's end, or the period's first); None: no fall
+       */
+      peak: string | null;
+      /**
+       * Trough
+       * @description the day of that low
+       */
+      trough: string | null;
+    };
     /** MyFeedbackOut */
     MyFeedbackOut: {
       /** Feedback */
@@ -5092,6 +5118,8 @@ export interface components {
        * @description by security: whether it has units at `end` in the scope (inside the account when asked within one); None for year, total and account rows
        */
       held_at_end?: boolean | null;
+      /** @description on whole-period rows of an account, the total and a security; None on calendar years and tags */
+      risk?: components["schemas"]["RiskOut"] | null;
     };
     /**
      * Permission
@@ -6141,6 +6169,46 @@ export interface components {
        * @description prices and rates that were estimated, grouped by security or currency
        */
       approximate: components["schemas"]["ApproximateOut"][];
+    };
+    /** RiskLeftOutOut */
+    RiskLeftOutOut: {
+      /** Account Id */
+      account_id: number;
+      why: components["schemas"]["NoteOut"];
+    };
+    /**
+     * RiskOut
+     * @description How bumpy the way was, from whole months of time-weighted returns. A figure that can't be
+     *     computed is None, with the reason beside it.
+     */
+    RiskOut: {
+      /**
+       * Start
+       * @description the first day with money in the period
+       */
+      start: string | null;
+      /**
+       * Months
+       * @description whole months with something held throughout
+       */
+      months: number;
+      nominal: components["schemas"]["MovesOut"] | null;
+      /** @description None outside shekels, or with `no_real` */
+      real: components["schemas"]["MovesOut"] | null;
+      /**
+       * Sharpe
+       * @description the monthly returns less the risk-free rate of the currency they are in, over how much they vary, a year; the same nominal and real
+       */
+      sharpe: number | null;
+      /** @description why there are no figures at all */
+      why: components["schemas"]["NoteOut"] | null;
+      no_real: components["schemas"]["NoteOut"] | null;
+      no_sharpe: components["schemas"]["NoteOut"] | null;
+      /**
+       * Left Out
+       * @description the accounts in scope these figures leave out: no monthly return of them is known (a property, a pension whose reports give a whole period's gain in one sum)
+       */
+      left_out: components["schemas"]["RiskLeftOutOut"][];
     };
     /**
      * Role

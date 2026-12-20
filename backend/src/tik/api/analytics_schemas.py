@@ -13,6 +13,7 @@ from tik.analytics.flows import View
 from tik.analytics.known import Outdated
 from tik.analytics.missing import Fix
 from tik.analytics.property_value import PropertyEstimate, ValueBasis
+from tik.analytics.risk import Moves, Risk
 from tik.api.schemas import FundFigureOut, Id, In, ManagerOut, Money, NoteOut, Notes, note_out
 from tik.db.enums import (
     AssetClass,
@@ -276,6 +277,62 @@ class SummaryOut(BaseModel):
     )
 
 
+class MovesOut(BaseModel):
+    """How much the time-weighted value moved, from its month ends."""
+
+    volatility: float = Field(
+        description="the standard deviation of the monthly returns, a year (times the root of 12)"
+    )
+    fall: float = Field(description="the largest fall from a high to a later low, 0 or below")
+    peak: date | None = Field(
+        description="the day of that high (a month's end, or the period's first); None: no fall"
+    )
+    trough: date | None = Field(description="the day of that low")
+
+    @classmethod
+    def of(cls, m: Moves) -> MovesOut:
+        return cls(volatility=m.volatility, fall=m.fall.rate, peak=m.fall.peak,
+                   trough=m.fall.trough)  # fmt: skip
+
+
+class RiskLeftOutOut(BaseModel):
+    account_id: int
+    why: NoteOut
+
+
+class RiskOut(BaseModel):
+    """How bumpy the way was, from whole months of time-weighted returns. A figure that can't be
+    computed is None, with the reason beside it."""
+
+    start: date | None = Field(description="the first day with money in the period")
+    months: int = Field(description="whole months with something held throughout")
+    nominal: MovesOut | None
+    real: MovesOut | None = Field(description="None outside shekels, or with `no_real`")
+    sharpe: float | None = Field(
+        description="the monthly returns less the risk-free rate of the currency they are in, over "
+        "how much they vary, a year; the same nominal and real"
+    )
+    why: NoteOut | None = Field(description="why there are no figures at all")
+    no_real: NoteOut | None
+    no_sharpe: NoteOut | None
+    left_out: list[RiskLeftOutOut] = Field(
+        description="the accounts in scope these figures leave out: no monthly return of them is "
+        "known (a property, a pension whose reports give a whole period's gain in one sum)"
+    )
+
+    @classmethod
+    def of(cls, r: Risk) -> RiskOut:
+        def note(n: str | None) -> NoteOut | None:
+            return None if n is None else note_out(n)
+
+        return cls(start=r.start, months=r.months,
+                   nominal=r.nominal and MovesOut.of(r.nominal),
+                   real=r.real and MovesOut.of(r.real), sharpe=r.sharpe, why=note(r.why),
+                   no_real=note(r.no_real), no_sharpe=note(r.no_sharpe),
+                   left_out=[RiskLeftOutOut(account_id=i, why=note_out(w))
+                             for i, w in r.left_out])  # fmt: skip
+
+
 class PeriodOut(BaseModel):
     account_id: int | None = Field(
         description="the account (by security: when asked within one); None for the total or "
@@ -307,6 +364,11 @@ class PeriodOut(BaseModel):
         default=None,
         description="by security: whether it has units at `end` in the scope (inside the account "
         "when asked within one); None for year, total and account rows",
+    )
+    risk: RiskOut | None = Field(
+        default=None,
+        description="on whole-period rows of an account, the total and a security; None on "
+        "calendar years and tags",
     )
 
 

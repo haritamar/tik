@@ -119,6 +119,7 @@ REASONED = frozenset(
         "ter_failed",
         "mix_failed",
         "house_index_failed",
+        "risk_free_failed",
     }
 )
 

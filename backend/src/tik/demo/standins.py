@@ -36,6 +36,7 @@ class Shape:
 RATES = {"USD": Shape(3.65, 0.0, 0.05, 0.003), "EUR": Shape(3.95, 0.0, 0.05, 0.003)}
 DEFAULT_RATE = Shape(4.0, 0.0, 0.05, 0.003)
 CPI = Shape(100.0, 0.028, 0.002, 0.0)
+RISK_FREE = {"ILS": Shape(3.5, 0.0, 0.3, 0.0), "USD": Shape(4.0, 0.0, 0.3, 0.0)}  # % a year
 
 
 def _unit(*parts: object) -> float:
@@ -81,3 +82,9 @@ def index_before(stored: Mapping[str, Decimal], months: list[str]) -> dict[str, 
     return {
         m: (index(m) * scale).quantize(Decimal("0.1")) for m in months if first is None or m < first
     }
+
+
+def risk_free(currency: str, month: str) -> Decimal:
+    """What money in the currency earned without risk in a month (YYYY-MM), in percent a year."""
+    day = date.fromisoformat(f"{month}-01")
+    return rounded(level(f"risk-free {currency}", RISK_FREE[currency], day), "0.01")

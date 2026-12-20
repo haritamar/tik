@@ -1,6 +1,6 @@
 ## Market data
 
-All market data is stored persistently in the DB (`prices`, `fx_rates`, `cpi`, `house_index`), and the app works fully offline from what is stored. External APIs are called only by the refresh job, never while serving a page or computing analytics.
+All market data is stored persistently in the DB (`prices`, `fx_rates`, `cpi`, `house_index`, `risk_free_rates`), and the app works fully offline from what is stored. External APIs are called only by the refresh job, never while serving a page or computing analytics.
 
 **Caching rules:**
 
@@ -69,6 +69,15 @@ They carry a property's value between the days it is known (`marketdata/house_in
 - **Stored whole, replaced whole** (`house_index`: series, date, value): CBS revises its latest figures and FHFA its whole history, so past figures aren't final here. An answer that ends earlier than what is stored or leaves out more than four of its figures, or a CBS series in more than one base, is refused, and what is stored stays.
 - **When:** CBS on the 15th, three months after the month the figure is labelled by (August's on 15 November); FHFA about eight weeks after the quarter. A series is asked for when its next figure should be out (or nothing of it is stored); after an answer with nothing to add (nothing newer, no figures, or a refused one) it isn't asked for again for three days.
 - **A failure** is one warning that names no series (`house_index_failed`), since every portfolio reads the refresh's general lines, and it doesn't fail the refresh. The fetch log has the detail.
+
+**Risk-free rates (#335)**
+
+What money earns without risk, which the Sharpe ratio compares returns with (`marketdata/risk_free.py`; `docs/plan/10-analytics.md`, "Risk").
+
+- **Shekels:** the Bank of Israel's policy rate, from its statistics API (dataflow `BR`, series `MNT_RIB_BOI_D`: a rate for every day since 27/01/1994). **Dollars:** the 3-month US Treasury bill, Yahoo's `^IRX`, for every trading day.
+- **One rate a month** (`risk_free_rates`: currency, month, percent a year), from February 1994: the one in force on the month's first day, so the latest figure on or before it. One older than ten days is a gap, not a weekend. What money put aside for that month would have earned is known when it starts and never changes, so a stored month is final.
+- **When:** each refresh asks for the months missing since the last one stored; once this month is there, it asks for nothing.
+- **An answer with a gap, or with a rate that can't be one, stores nothing.** A failure is one warning (`risk_free_failed`), doesn't fail the refresh, and the fetch log has the detail. A month that isn't stored leaves the Sharpe ratio out, with the reason.
 
 **Looking an address up (#34)**
 

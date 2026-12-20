@@ -142,6 +142,18 @@ An account left out of the valuation (it never had a value; `AllocationOut.left_
 - Expected values: 1,050,000 put in on 1 January (50,000 of it costs), 52,500 of net rent and a value of 1,071,000 at the year's end are 5% + 2% = 7%. Then 100,000 of renovation with half of the year left, 56,050 of net rent and 1,227,050 at the end are 5% + 5% of D = 1,121,000.
 - A mortgage isn't in these figures (#30): they are before it, and a payment of it is neither money put into the property nor a cost of it. The XIRR is the account's, so it is the owner's money, after the mortgage.
 
+**Risk (`risk.py`, #335).** Three figures beside the XIRR and TWR of a whole period, so that two accounts with the same return but a different way there don't look alike. They follow the period, scope, currency and view of the returns; volatility and the worst fall also follow nominal or real. Calendar years and tags have none.
+
+- **The series** is the TWR's growth at month ends (`periods.chained_growth`), so money put in or taken out never moves a figure, and a deposit can't hide a fall. A month counts when it is whole (the period covers it) and something was held at both its ends; a month whose first day is the first buy counts too.
+- **Volatility:** the standard deviation (sample, n − 1) of the monthly returns × √12.
+- **Worst fall:** the largest fall of the growth from a high to a later low, read at the period's start, its month ends and its end, with the two months.
+- **Sharpe ratio:** the mean of (a month's return − that month's risk-free rate) over the standard deviation of the same, × √12. The yearly rate is divided by 12. The rate goes with the currency of the returns, never the security's own: the Bank of Israel's for shekels, the 3-month US Treasury bill for dollars (`docs/plan/08-market-data.md`, "Risk-free rates"). It is the same nominal and real: inflation is in both the return and the rate.
+- **Never guessed.** Under 24 months there are no figures (`risk_too_short`). A month without a rate removes the Sharpe ratio alone (`risk_no_rate`), and a period the price index doesn't cover the real figures alone. A value that moves as steadily as the rate itself has no ratio (`risk_steady`). A month end that can't be valued gives the returns' own reason.
+- **Accounts left out, named with the reason** (`left_out`): the figures of a wider scope are the other accounts', and such an account alone says why it has none.
+  - A property (`risk_property`): its value is an estimate that follows an index.
+  - An account whose reports book a whole period's gain on its last day (`risk_gain_in_one_sum`: a `FUND_RETURN` in the period that isn't a linked track's monthly estimate; pension funds and managers' policies). Its months would be flat with one jump: ups and downs that never happened, and no fall where there was one. Decided with the maintainer on 20/12/2026 (#335), over counting them with a warning: a made-up figure is worse than none.
+- `tik report` prints the same figures after the returns.
+
 **A property's mortgage (`loans.py`, #30).** What is owed lowers the property's value to the owner's part of it, its equity, in every figure, like a margin loan. Allocation's exposure counts the property in full, and the loan is a holding of its own, below zero.
 
 - **The balance** at a year's end is the bank's. Within a year it falls with each payment, by that payment's share of the year's whole change, so it ends exactly at the statement's. It is worked out between two known balances, never from an interest rate. One step at the year's end instead would show the year's principal as a gain on one day. After the last statement it stays as it was, with that statement's date beside it.

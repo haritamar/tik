@@ -7,6 +7,7 @@ import {
   type Lens,
   type SeriesOut,
   useAllocation,
+  useSecurityReturns,
   useSecurityTrades,
   useSecurityYears,
   useValueSeries,
@@ -21,6 +22,7 @@ import { formatMoney, formatPrice, formatUnits } from "../../lib/format";
 import { Isolated } from "../../lib/Isolated";
 import { token } from "../../theme/theme";
 import { CardSkeleton, CardTitle, EmptyState, ErrorState } from "../common";
+import { RiskFigures } from "./Risk";
 import { SecurityEdits } from "./SecurityEdits";
 import { measure, yearLabel } from "./shape";
 
@@ -140,11 +142,16 @@ export function SecurityDrawer({
   security,
   lens,
   accountName,
+  real = false,
+  start = null,
   onClose,
 }: {
   security: { id: number; name: string; accountId: number } | null;
   lens: Lens;
   accountName: string;
+  /** The page's choices, which the risk figures follow as the security's row does. */
+  real?: boolean;
+  start?: string | null;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -156,6 +163,9 @@ export function SecurityDrawer({
   const enabled = security !== null;
   const series = useValueSeries(null, lens, scope, id, { enabled });
   const years = useSecurityYears(id, lens, scope);
+  // The request behind the security's row in the table, so both show the same figures.
+  const period = useSecurityReturns(security?.accountId ?? null, lens, start);
+  const row = period.data?.rows.find((r) => r.security_id === id);
   // The units held now in this account come with the account's allocation: no route of their own.
   const allocation = useAllocation(lens.currency, scope, { enabled });
   const held = allocation.data?.holdings.find(
@@ -251,6 +261,13 @@ export function SecurityDrawer({
             )}
             {years.data && <EstimatedNote history={years.data.estimated_history} />}
           </Stack>
+          {period.isPending && <CardSkeleton lines={2} />}
+          {period.isError && <ErrorState retry={() => void period.refetch()} />}
+          {row?.risk && (
+            <div data-fb="risk">
+              <RiskFigures row={row} real={real} currency={lens.currency} />
+            </div>
+          )}
           <SecurityEdits securityId={security.id} />
         </Stack>
       )}

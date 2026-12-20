@@ -53,6 +53,7 @@ import {
 } from "../RangeControl";
 import { GROWTH_KEYS, PERIOD_KEYS, RETURNS_PARAMS, YEARS_KEYS } from "../routeParams";
 import { todayIso } from "../transactions/filters";
+import { RiskFigures } from "./Risk";
 import { accountTable, lastYears, measure, scopeRows, spanFromParams, yearLabel } from "./shape";
 import { TagTable } from "./TagTable";
 import { YearTable } from "./YearTable";
@@ -675,6 +676,16 @@ function ReturnsContent() {
           ) : (
             <>
               <Kpis returns={data} real={real} currency={currency} />
+              {scopeRows(data.all_time)[0]?.risk && (
+                <Card fb="risk">
+                  <RiskFigures
+                    row={scopeRows(data.all_time)[0]}
+                    real={real}
+                    currency={currency}
+                    accounts={accounts.data ?? []}
+                  />
+                </Card>
+              )}
               <AnnualBars returns={data} real={real} />
             </>
           )}

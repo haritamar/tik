@@ -73,7 +73,15 @@ describe("Returns", () => {
     const heads = within(table)
       .getAllByRole("columnheader")
       .map((h) => h.textContent);
-    expect(heads).toEqual(["חשבון", "כל התקופה", "2026*", "2025*"]);
+    expect(heads).toEqual([
+      "חשבון",
+      "כל התקופה",
+      "עליות וירידות (תנודתיות)",
+      "הירידה הגדולה ביותר",
+      "תשואה ליחידת סיכון",
+      "2026*",
+      "2025*",
+    ]);
     expect(within(table).getByText("עד 30/09/2026")).toBeInTheDocument();
   });
 

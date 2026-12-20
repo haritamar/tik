@@ -1427,6 +1427,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         portfolio_report,
         returns_by_security,
         returns_by_year,
+        risk_lines,
         settled_daily,
     )
     from tik.db.session import open_database
@@ -1450,9 +1451,10 @@ def cmd_report(args: argparse.Namespace) -> int:
             group = PortfolioGroup(args.group) if args.group else None
             report = portfolio_report(session, market, portfolio, end, args.currency, view, group)
             loaded, others = checked_accounts(session, portfolio, group)
-            lines: list[str] = []
+            daily = settled_daily(report, market)
+            risk = risk_lines(report, daily, market)
+            lines = ["", *risk] if risk else []
             if args.by == "year":
-                daily = settled_daily(report, market)
                 lines += ["", *returns_by_year(daily, market, end, args.currency, view)]
             elif args.by == "security":
                 lines += ["", *returns_by_security(session, loaded, market, end, args.currency,
