@@ -309,15 +309,16 @@ def _property(p: PropertyEstimateOut, name: str) -> str:
 
 def approximate_notes(*lists: Iterable[ApproximateOut]) -> list[Said]:
     """The prices and rates the figures of one answer took as approximate: a note for each way one
-    was found, naming each security or currency once, whatever number of figures used it."""
-    merged: dict[tuple[str, str, str], ApproximateOut] = {}
+    was found, naming each security or currency once (and again for another day its price is
+    from), whatever number of figures used it."""
+    merged: dict[tuple[str, str, str, date | None], ApproximateOut] = {}
     for a in (a for found in lists for a in found):
-        before = merged.get((a.what, a.kind, a.name))
+        before = merged.get((a.what, a.kind, a.name, a.as_of))
         if before is not None:
             latest = max(before, a, key=lambda x: x.last)
             a = latest.model_copy(update={"first": min(before.first, a.first),
                                           "in_value": before.in_value or a.in_value})  # fmt: skip
-        merged[a.what, a.kind, a.name] = a
+        merged[a.what, a.kind, a.name, a.as_of] = a
     grouped: dict[tuple[bool, str, str], list[ApproximateOut]] = {}
     for a in merged.values():
         grouped.setdefault((not a.in_value, a.what, a.kind), []).append(a)
@@ -338,7 +339,11 @@ def approximate_notes(*lists: Iterable[ApproximateOut]) -> list[Said]:
 def plain(text: str) -> str:
     """A note's English without the command line's commands, which the person has no use for."""
     text = text.replace("(see `tik health`)", "(tik's Data page says what is missing)")
-    text = re.sub(r"record it with `tik split [^`]*`", "tik's admin can record it there", text)
+    text = re.sub(
+        r"record it with `tik split [^`]*`",
+        "tik's admin can record it in the security's details in tik",
+        text,
+    )
     return re.sub(r"`tik [^`]*`", "tik's Data page", text)
 
 

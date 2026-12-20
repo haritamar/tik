@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from tik.analytics.flows import View, incomplete
 from tik.api.analytics_schemas import (
+    ApproximateOut,
     ChangeOut,
     ClassSliceOut,
     HoldingOut,
@@ -30,6 +31,7 @@ from tik.connector.figures import (
     APPROXIMATE,
     _outdated,
     _property,
+    approximate_notes,
     gain_text,
     money,
     percent,
@@ -639,10 +641,34 @@ def test_a_years_gain_in_words() -> None:
 
 def test_no_command_is_passed_on() -> None:
     split = "Yahoo doesn't list this split: record it with `tik split 1 02/03/2025 2`, or set"
-    assert plain(split) == "Yahoo doesn't list this split: tik's admin can record it there, or set"
+    assert (
+        plain(split)
+        == "Yahoo doesn't list this split: tik's admin can record it in the security's "
+        "details in tik, or set"
+    )
     assert plain(str(incomplete(Account(display_name="Broker")))) == (
         "Broker: its data isn't complete (tik's Data page says what is missing)")  # fmt: skip
     assert plain("see `tik anything --new`") == "see tik's Data page"
+
+
+def test_approximate_prices_are_merged_into_a_note_for_each_way() -> None:
+    def price(last: date, as_of: date | None, in_value: bool, kind: str = "last_price") -> Any:
+        return ApproximateOut.model_validate({
+            "what": "price", "name": "A fund (1)", "kind": kind, "days": 1, "first": last,
+            "last": last, "security_id": 1, "as_of": as_of, "in_value": in_value,
+        })  # fmt: skip
+
+    early, late = date(2025, 1, 2), date(2025, 3, 4)
+    [note] = approximate_notes([price(late, early, True)], [price(early, early, False)])
+    assert note.text == (
+        "Approximate prices (on days from 02/01/2025 to 04/03/2025, and the value at the end "
+        "rests on it): the last known price. For: A fund (1), of 02/01/2025."
+    )
+    [note] = approximate_notes([price(late, early, True), price(late, late, True)])
+    assert "A fund (1), of 02/01/2025; A fund (1), of 04/03/2025." in note.text
+    assert (
+        len(approximate_notes([price(late, early, True), price(late, None, False, "trade")])) == 2
+    )
 
 
 def test_the_less_usual_lines() -> None:
