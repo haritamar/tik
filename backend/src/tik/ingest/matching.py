@@ -643,9 +643,10 @@ class Matching(ABC):
         if stored == value or self._asked(security, field, value):
             return False
         if field is ClaimField.CURRENCY:
-            # A pick by hand may be newer than the file, which agreed with an earlier one (#384).
+            # A pick by hand may be newer than the file, which agreed with an earlier one (#384): by
+            # its ISIN it would be another listing now. A TASE number finds it all the same.
             picked = security.currency_source is CurrencySource.MANUAL
-            return not picked and security.price_unit is not PriceUnit.CRYPTO
+            return (numbered or not picked) and security.price_unit is not PriceUnit.CRYPTO
         if field is ClaimField.KIND:
             return security.kind in DERIVED_KINDS
         # (a missing symbol says nothing: taking an answer back leaves none and asks no one else)

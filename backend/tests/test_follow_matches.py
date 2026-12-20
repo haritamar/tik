@@ -18,6 +18,7 @@ from tik.db.models import Import, ImportSecurity, Portfolio, Security, Transacti
 from tik.importers.base import ParseResult, ReportFile, SecurityRef
 from tik.ingest import claims
 from tik.ingest.merge_securities import real_symbol
+from tik.ingest.rebuild import rebuild
 from tik.ingest.staging import AlreadyImportedError, ImportService, PreviewChangedError
 from tik.ingest.stored_matches import UNMATCHED
 from tik.reconcile.rebuild_notes import same_symbol_pairs
@@ -417,12 +418,13 @@ def test_a_dividend_file_then_both_currencies_in_a_random_sequence(desk: Desk) -
     assert done.broken == {} and not done.unrecorded, str(done)
 
 
-def picked_euros(desk: Desk, security: Security, suggested: bool) -> Callable[[], None]:
-    """An admin changes a security's currency, entered by hand, to euros. Returns what changes it
-    back."""
-    security.currency, security.currency_source = "USD", CurrencySource.MANUAL
+def picked_euros(desk: Desk, security: Security, how: str) -> Callable[[], None]:
+    """An admin changes a security's currency to euros, by hand or as suggested: from dollars
+    entered by hand, or ("unknown") from none. Returns what changes it back."""
+    if how != "suggested, unknown":
+        security.currency, security.currency_source = "USD", CurrencySource.MANUAL
     desk.session.commit()
-    if not suggested:
+    if how == "hand":
 
         def pick(currency: str, replaces: str) -> None:
             body = CurrencyAnswerIn(currency=currency, replaces=replaces)
@@ -442,10 +444,10 @@ def picked_euros(desk: Desk, security: Security, suggested: bool) -> Callable[[]
     return lambda: suggestions.undo(desk.session, asked.id)
 
 
-@pytest.mark.parametrize("suggested", [False, True])
+@pytest.mark.parametrize("how", ["hand", "suggested", "suggested, unknown"])
 @pytest.mark.parametrize("matched", [False, True])
 def test_a_report_stays_when_the_picked_currency_that_found_it_is_changed_back(
-    desk: Desk, suggested: bool, matched: bool
+    desk: Desk, how: str, matched: bool
 ) -> None:
     """#384. The security's currency goes back to what it was before another portfolio's report
     found it by its ISIN: that portfolio's next reports, also of another account or under another
@@ -454,13 +456,14 @@ def test_a_report_stays_when_the_picked_currency_that_found_it_is_changed_back(
     euros = replace(ABROAD, currency="EUR")
     desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
     security = desk.session.scalars(select(Security)).one()
-    change_back = picked_euros(desk, security, suggested)
+    before = security.currency if how == "suggested, unknown" else "USD"
+    change_back = picked_euros(desk, security, how)
     desk.load(desk.second, euros, trades=True)
     assert securities_of(desk, desk.second) == {security.id}
     change_back()
     desk.session.commit()
     desk.session.refresh(security)
-    assert (security.currency, security.currency_source) == ("USD", CurrencySource.MANUAL)
+    assert security.currency == before
     if not matched:
         desk.session.execute(delete(ImportSecurity))
         desk.session.commit()
@@ -469,5 +472,27 @@ def test_a_report_stays_when_the_picked_currency_that_found_it_is_changed_back(
     assert desk.session.scalars(select(Security)).one() is security
     # The report's currency is the admin's question now, and tik keeps theirs meanwhile.
     assert (ClaimField.CURRENCY, "EUR") in desk.open()
-    assert security.currency == "USD"
+    assert security.currency == before
     rebuild_changes_nothing(desk)
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_number_whose_currency_a_fix_reads_still_yields_or_asks_after_a_pick(
+    desk: Desk, shared: bool
+) -> None:
+    """From before the stored matches: a currency picked by hand doesn't hide what the file states
+    since a parser fix."""
+    if shared:
+        desk.load(desk.second, replace(BY_NUMBER, **NO_CURRENCY))
+    desk.load(desk.first, replace(BY_NUMBER, **NO_CURRENCY))
+    said, fund = desk.said, desk.number()
+    fund.currency, fund.currency_source = "EUR", CurrencySource.MANUAL
+    desk.session.execute(delete(ImportSecurity))
+    desk.session.commit()
+    said[0] = replace(BY_NUMBER, currency="USD")
+    rebuild(desk.session, desk.settings)
+    desk.session.refresh(fund)
+    if shared:
+        assert (fund.currency, desk.open()) == ("EUR", [(ClaimField.CURRENCY, "USD")])
+    else:
+        assert (fund.currency, fund.currency_source) == ("USD", CurrencySource.REPORT)
