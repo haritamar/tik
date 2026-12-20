@@ -2295,8 +2295,10 @@
     "two_currencies": "הדוח מציג את <security>{{security_name}}</security> בשני מטבעות: {{first}} ו־{{second}}. tik שומר מטבע אחד לכל נייר: אחרי שמירת הקובץ, שאלה בדף הנתונים תברר מה נכון.",
     "two_currencies_notAdmin": "הדוח מציג את <security>{{security_name}}</security> בשני מטבעות: {{first}} ו־{{second}}. tik שומר מטבע אחד לכל נייר: אחרי שמירת הקובץ, מנהל המערכת יישאל מה נכון.",
     "currency_kept": "לפי הדוח, <security>{{security_name}}</security> נסחר ב־{{reported}}. tik משאיר {{stored}}, כפי שהחליט מנהל המערכת.",
-    "mortgage_notice_added": "כבר שמורה הודעה של חשבון בנק אחר, עם {{amount}} לחודש {{month}}. שתי ההודעות מצטברות.",
-    "mortgage_notice_replaced": "ההודעה הזאת מחליפה את ההודעה השמורה לחודש {{month}}, שבה הייתה ריבית של {{amount}}."
+    "mortgage_notice_added": "בהודעה של חשבון בנק אחר לחודש {{month}} יש ריבית של {{amount}}. שתי ההודעות מצטברות.",
+    "mortgage_notice_replaced": "ההודעה הזאת מחליפה את ההודעה השמורה לחודש {{month}}, שבה הייתה ריבית של {{amount}}.",
+    "mortgage_notice_fees_replaced": "העמלות בהודעה הזאת, {{amount}}, מחליפות את העמלות השמורות לחודש {{month}}, {{old_amount}}.",
+    "mortgage_loan_elsewhere": "הלוואה {{loan}} מופיעה גם בדוח של {{property_name}}, ולכן היא תיחשב כחוב של שני הנכסים. זה הנכס הנכון?"
   },
   "feedback": {
     "button": "משוב",

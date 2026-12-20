@@ -63,11 +63,14 @@ def test_a_statement_of_one_loan() -> None:
     assert loan.owed_principal == D("582000.00")
 
 
+MINE = ("otsar_mortgage.pdf", "otsar_mortgage_2024.pdf", "otsar_mortgage_older.pdf")
+
+
 def test_no_other_parser_takes_it_and_it_takes_no_other_file() -> None:
     file = ReportFile("m.pdf", ms.mortgage_pdf())
     assert max(p.detect(file) for p in all_parsers() if p.version != PARSER.version) < 0.5
     for path in sorted(HERE.glob("*.pdf")):
-        if path.name not in ("otsar_mortgage.pdf", "otsar_mortgage_older.pdf"):
+        if path.name not in MINE:
             assert PARSER.detect(ReportFile.from_path(path)) == 0, path.name
 
 

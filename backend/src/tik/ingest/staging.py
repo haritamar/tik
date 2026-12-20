@@ -74,6 +74,7 @@ from tik.importers.base import (
     UnreadReportError,
     is_mortgage,
 )
+from tik.importers.base import LoanNotice as NoticeRead
 from tik.importers.detect import UnrecognizedFormatError, parse_file
 from tik.importers.kraken import LOCAL_TZ
 from tik.importers.manual import (
@@ -172,6 +173,7 @@ FETCHED_BY = "fetched_by"  # hosted: the id of the user whose keys fetched it
 RAW_RESTORED = "raw_restored"  # an upload put back a missing raw copy of an imported file
 CREATED_ACCOUNT = "created_account_id"  # in summary_json: the account made for this file
 MORTGAGE_KEYS = "mortgage_keys"  # in summary_json: whose mortgage the file is of
+MORTGAGE_NOTICE = "mortgage_notice"  # in summary_json: a notice's month and its interest
 
 
 # Defaults when an account is created from a file.
@@ -1345,12 +1347,24 @@ class ImportService(Matching):
             "account_name": result.account_name,
             **({MORTGAGE_KEYS: keys} if (keys := mortgage_keys(result)) else {}),
             **(
+                {
+                    MORTGAGE_NOTICE: {
+                        "bank_account": notice.bank_account,
+                        "month": str(notice.month),
+                        "interest": format(notice.interest, "f"),
+                    }
+                }
+                if (notice := result.notice)
+                else {}
+            ),
+            **(
                 {"track_name": result.track_name}
                 if result.parser_version.startswith(TRACK_REPORTS)
                 else {}
             ),
         }
         self.session.flush()
+        self._mark_mortgage_alike(imp)
 
     def _manual_end(self, account_id: int) -> date | None:
         """Where the account's committed manual history ends, if it has any: its files, and the
@@ -2558,23 +2572,44 @@ class ImportService(Matching):
                     currency=ccy,
                 )
             ]
-            for old in self.session.scalars(
-                select(LoanNotice).where(
-                    LoanNotice.account_id == account.id, LoanNotice.month == notice.month
-                )
-            ):
-                if old.bank_account != notice.bank_account:
-                    code, said = "mortgage_notice_added", "another bank account's notice has"
-                elif (old.interest, old.fees) != (notice.interest, notice.fees):
-                    code, said = "mortgage_notice_replaced", "this replaces the saved notice's"
-                else:
-                    continue
+            for amount in self._other_notices(account, notice):
                 notes.append(
                     Note(
-                        code,
-                        f"{said} {old.interest:,.2f} {ccy} for that month",
+                        "mortgage_notice_added",
+                        f"another bank account's notice has {amount:,.2f} {ccy} for that month, "
+                        "and the two add up",
+                        month=notice.month,
+                        amount=amount,
+                        currency=ccy,
+                    )
+                )
+            old = self.session.scalar(
+                select(LoanNotice).where(
+                    LoanNotice.account_id == account.id,
+                    LoanNotice.bank_account == notice.bank_account,
+                    LoanNotice.month == notice.month,
+                )
+            )
+            if old is not None and old.interest != notice.interest:
+                notes.append(
+                    Note(
+                        "mortgage_notice_replaced",
+                        f"this replaces the saved notice's {old.interest:,.2f} {ccy} for that "
+                        "month",
                         month=notice.month,
                         amount=old.interest,
+                        currency=ccy,
+                    )
+                )
+            if old is not None and old.fees != notice.fees:
+                notes.append(
+                    Note(
+                        "mortgage_notice_fees_replaced",
+                        f"its fees of {notice.fees:,.2f} {ccy} replace the saved notice's "
+                        f"{old.fees:,.2f} {ccy} for that month",
+                        month=notice.month,
+                        amount=notice.fees,
+                        old_amount=old.fees,
                         currency=ccy,
                     )
                 )
@@ -2594,8 +2629,84 @@ class ImportService(Matching):
                 day=date(year, 12, 31),
                 amount=owed,
                 currency=ccy,
-            )
+            ),
+            *self._loans_elsewhere(account, result),
         ]
+
+    def _waiting_mortgage_files(self) -> Sequence[Import]:
+        return self.session.scalars(
+            select(Import).where(
+                Import.portfolio_id == self.portfolio_id,
+                Import.account_id.is_not(None),
+                Import.parser_version.startswith(MORTGAGE_PREFIX),
+                Import.status == ImportStatus.STAGED,
+            )
+        ).all()
+
+    def _other_notices(self, account: Account, notice: NoticeRead) -> list[Decimal]:
+        """The interest on the same month's notices of the property's other bank accounts, saved
+        or waiting. Said the same for both, so saving one doesn't change the other's preview."""
+        found = {
+            (old.bank_account, old.interest)
+            for old in self.session.scalars(
+                select(LoanNotice).where(
+                    LoanNotice.account_id == account.id, LoanNotice.month == notice.month
+                )
+            )
+        }
+        for other in self._waiting_mortgage_files():
+            said = (other.summary_json or {}).get(MORTGAGE_NOTICE)
+            if said and other.account_id == account.id and said["month"] == str(notice.month):
+                found.add((said["bank_account"], Decimal(said["interest"])))
+        return [amount for bank, amount in sorted(found) if bank != notice.bank_account]
+
+    def _loans_elsewhere(self, account: Account, result: ParseResult) -> list[Note]:
+        """The statement's loans that another property's files have too, saved or waiting: both
+        properties would owe them."""
+        keys = dict(zip(mortgage_keys(result), (x.number for x in result.loans), strict=True))
+        saved = self.session.execute(
+            select(LoanYear.number, Account.id, Account.display_name)
+            .join(Account, Account.id == LoanYear.account_id)
+            .where(
+                Account.portfolio_id == self.portfolio_id,
+                Account.id != account.id,
+                LoanYear.number.in_(keys.values()),
+            )
+        )
+        found = {(number, home, name) for number, home, name in saved}
+        for other in self._waiting_mortgage_files():
+            if other.account_id != account.id and other.account_id is not None:
+                name = self._account(other.account_id).display_name
+                shared = keys.keys() & set((other.summary_json or {}).get(MORTGAGE_KEYS) or [])
+                found |= {(keys[key], other.account_id, name) for key in shared}
+        return [
+            Note(
+                "mortgage_loan_elsewhere",
+                f"loan {number} is also on a statement of {name}: both would owe it. Is this the "
+                "right property?",
+                loan=number,
+                property_name=name,
+            )
+            for number, _, name in sorted(found)
+        ]
+
+    def _mark_mortgage_alike(self, imp: Import) -> None:
+        """Other waiting mortgage files may say something of this one, which was just read, moved
+        or discarded: a notice of the same month, a statement with one of its loans."""
+        if not is_mortgage(imp.parser_version):
+            return
+        mine = self._summary(imp)
+        keys = set(mine.get(MORTGAGE_KEYS) or [])
+        month = (mine.get(MORTGAGE_NOTICE) or {}).get("month")
+        alike = []
+        for other in self._waiting_mortgage_files():
+            theirs = self._summary(other)
+            if other.id != imp.id and (
+                keys & set(theirs.get(MORTGAGE_KEYS) or [])
+                or (month and (theirs.get(MORTGAGE_NOTICE) or {}).get("month") == month)
+            ):
+                alike.append(other.id)
+        mark_previews_due(self.session, self.portfolio_id, imports=alike)
 
     def _taken_over(self, imp: Import) -> bool:
         """Whether this is a rebuild and a report still to be read again replaces all of this
@@ -2727,6 +2838,7 @@ class ImportService(Matching):
             raise ImportError_(f"import {imp_id} is no longer staged")
         self.session.execute(delete(StagedTransaction).where(StagedTransaction.import_id == imp.id))
         self.session.flush()
+        self._mark_mortgage_alike(imp)
 
     def discard_unread(self, imp_id: int) -> bool:
         """Discard a file nothing has staged: queued (no worker has it) or failed (only a notice),

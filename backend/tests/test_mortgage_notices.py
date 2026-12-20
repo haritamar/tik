@@ -4,7 +4,7 @@ notices missing, and importing a mortgage's files. Everything here is invented."
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal as D
 from pathlib import Path
 from typing import Any
@@ -23,7 +23,7 @@ from tik.analytics.loan_interest import (
 )
 from tik.api.main import create_app
 from tik.cli import main
-from tik.db.models import Import, LoanNotice, LoanYear
+from tik.db.models import Import, ImportRun, LoanNotice, LoanYear
 from tik.demo.writers.mortgages import Loan, mortgage_notice_pdf, mortgage_yearly_pdf
 from tik.demo.writers.pdf import placed_pdf
 from tik.importers.base import ParseError, ReportFile
@@ -31,6 +31,8 @@ from tik.importers.detect import detect
 from tik.importers.otsar_mortgage_notice import OtsarMortgageNotice
 from tik.ingest.staging import ImportService
 
+from .api.test_import_queue import pending, work
+from .api.test_import_runs import body
 from .api.test_imports import commit, staged, upload
 from .api.test_properties import add, get
 from .api.test_routes import database
@@ -215,8 +217,9 @@ def statement(year: int = 2023, owed: str = "588000", number: str = "12-3456789-
               owed_principal=D(owed))], year)  # fmt: skip
 
 
-def notice(month: int, year: int = 2023, interest: str = "500", account: str = "123456") -> bytes:
-    return mortgage_notice_pdf(month, year, D(interest), account=account)
+def notice(month: int, year: int = 2023, interest: str = "500", account: str = "123456",
+           fees: str = "0") -> bytes:  # fmt: skip
+    return mortgage_notice_pdf(month, year, D(interest), D(fees), account=account)
 
 
 def staged_all(client: TestClient, files: dict[str, bytes]) -> dict[str, dict[str, Any]]:
@@ -420,6 +423,118 @@ def test_notices_of_two_bank_accounts_add_up(client: TestClient) -> None:
     assert D(year["interest"]) == 810
 
 
+def said(client: TestClient, imp: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """A waiting file's stored preview, as the Data page has it: its warnings by code."""
+    work(client)
+    now = client.get(f"/api/imports/{imp['id']}").json()
+    return {w["code"]: w["params"] for w in now["preview"]["warnings"]}
+
+
+def test_two_accounts_waiting_notices_are_approved_at_once(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    imps = staged_all(client, {
+        "a.pdf": notice(1), "b.pdf": notice(1, interest="300", account="777777"),
+        "later.pdf": notice(2, interest="290", account="777777")})  # fmt: skip
+    assign(client, imps["a.pdf"], home)
+    assert "mortgage_notice_added" not in said(client, imps["a.pdf"])
+    assign(client, imps["b.pdf"], home)
+    # Each says the other waits, also the one answered first; another month's says neither.
+    assert D(said(client, imps["a.pdf"])["mortgage_notice_added"]["amount"]) == 300
+    assert D(said(client, imps["b.pdf"])["mortgage_notice_added"]["amount"]) == 500
+    assert set(said(client, imps["later.pdf"])) == {"mortgage_notice"}
+
+    files = [client.get(f"/api/imports/{i['id']}").json() for i in imps.values()]
+    assert client.post("/api/imports/approve", json=body(*files)).status_code == 201
+    work(client)
+    run = pending(client)["run"]
+    assert (run["saved"], run["not_saved"]) == (3, [])
+
+
+def test_a_discarded_notice_is_no_longer_said_to_wait(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    imps = staged_all(client, {
+        "a.pdf": notice(1), "b.pdf": notice(1, account="777777")})  # fmt: skip
+    for imp in imps.values():
+        assign(client, imp, home)
+    assert "mortgage_notice_added" in said(client, imps["a.pdf"])
+    assert client.delete(f"/api/imports/{imps['b.pdf']['id']}").status_code == 204
+    assert "mortgage_notice_added" not in said(client, imps["a.pdf"])
+
+
+def test_a_replaced_notice_names_what_changed(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    imported(client, home, a=notice(1, fees="3"))
+
+    def replaced(**changed: str) -> dict[str, dict[str, Any]]:
+        imp = staged(upload(client, **{"b.pdf": notice(1, **changed)})["b.pdf"])  # type: ignore[arg-type]
+        found = said(client, imp)
+        assert client.delete(f"/api/imports/{imp['id']}").status_code == 204
+        assert found.pop("mortgage_notice")
+        return found
+
+    fees = replaced(fees="4")
+    assert set(fees) == {"mortgage_notice_fees_replaced"}
+    of = fees["mortgage_notice_fees_replaced"]
+    assert (D(of["old_amount"]), D(of["amount"])) == (3, 4)
+    interest = replaced(fees="3", interest="510")
+    assert set(interest) == {"mortgage_notice_replaced"}
+    assert D(interest["mortgage_notice_replaced"]["amount"]) == 500
+    assert set(replaced(interest="510")) == {
+        "mortgage_notice_replaced", "mortgage_notice_fees_replaced"}  # fmt: skip
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_a_loan_of_two_properties_is_warned_about(client: TestClient, saved: bool) -> None:
+    """One year's statement is the first property's, another's is answered as the second's."""
+    first = add(client, first_value=BOUGHT)["account_id"]
+    second = add(client, name="Other", first_value=BOUGHT)["account_id"]
+    a = staged(upload(client, **{"a.pdf": statement()})["a.pdf"])
+    assign(client, a, first)
+    if saved:
+        assert commit(client, a["id"]).status_code == 200
+    b = staged(upload(client, **{"b.pdf": statement(2024, "576000")})["b.pdf"])
+    assert b["account_id"] == first and "mortgage_loan_elsewhere" not in said(client, b)
+    if not saved:  # being saved: the second answer no longer moves it
+        with database(client).sessions() as session:
+            run = ImportRun(portfolio_id=1, count=1, created_at=datetime.now(UTC),
+                            finished_at=datetime.now(UTC))  # fmt: skip
+            session.add(run)
+            session.flush()
+            session.get_one(Import, a["id"]).commit_run_id = run.id
+            session.commit()
+    assign(client, b, second)
+    found = said(client, b)["mortgage_loan_elsewhere"]
+    assert found["loan"] == "12-3456789-01" and found["property_name"] == home_name(client, first)
+    if not saved:
+        assert said(client, a)["mortgage_loan_elsewhere"]["property_name"] == "Other"
+        return
+
+    # It says the property's name as it is now, and nothing once that one is deleted.
+    renamed = client.patch(f"/api/properties/{first}", json={"name": "Renamed"})
+    assert renamed.status_code == 200
+    assert said(client, b)["mortgage_loan_elsewhere"]["property_name"] == "Renamed"
+    rows = next(p["rows"] for p in client.get("/api/properties").json()
+                if p["account_id"] == first)  # fmt: skip
+    assert client.delete(f"/api/properties/{first}?rows={rows}").status_code == 204
+    assert "mortgage_loan_elsewhere" not in said(client, b)
+
+
+def home_name(client: TestClient, home: int) -> str:
+    return next(str(p["name"]) for p in client.get("/api/properties").json()
+                if p["account_id"] == home)  # fmt: skip
+
+
+def test_another_portfolios_loan_is_not_mentioned(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    imported(client, home, s=statement())
+    other = client.post("/api/portfolios", json={"name": "Noa"}).json()["id"]
+    client.headers["X-Tik-Portfolio"] = str(other)
+    theirs = add(client, name="Theirs", first_value=BOUGHT)["account_id"]
+    imp = staged(upload(client, **{"b.pdf": statement(2024)})["b.pdf"])
+    assign(client, imp, theirs)
+    assert set(said(client, imp)) == {"mortgage_statement"}
+
+
 def test_a_notice_with_no_mortgage_is_refused(client: TestClient) -> None:
     add(client, first_value=BOUGHT)
     out = upload(client, **{"n.pdf": notice(1, interest="0")})["n.pdf"]
@@ -497,3 +612,33 @@ def test_a_mortgage_that_moved_to_another_account_misses_nothing() -> None:
     assert found is not None
     assert not found.partial(date(2023, 1, 1), date(2023, 12, 31))
     assert found.missing(date(2024, 2, 29)) == []
+
+
+def test_a_mortgage_that_moved_away_and_back_misses_nothing_once_it_adds_up() -> None:
+    """From January to April and again from September it was paid from one account, from May to
+    August from another."""
+
+    def given(*left_out: int) -> Mapping[date, NoticeOfMonth]:
+        return notices_by_month([
+            ("y" if 5 <= n <= 8 else "x", date(2023, n, 1), D(100), ZERO)
+            for n in range(1, 13) if n not in left_out])  # fmt: skip
+
+    end = date(2023, 12, 31)
+    found = cost(loan(2023, "88000", "12000", interest="1200.3"), given=given())
+    y = found.year(2023, end)
+    assert {m.basis for m in y.months} == {NOTICE} and {m.interest for m in y.months} == {100}
+    assert (y.missing, y.difference, y.rest) == ([], 0, D("0.3"))
+    assert found.missing(date(2024, 2, 29)) == []
+    assert not found.partial(date(2023, 1, 1), end)
+    assert sum(days(found).values()) == D("1200.3")
+
+    # More than rounding away: one of those months may lack the first account's notice.
+    short = cost(loan(2023, "88000", "12000", interest="1300"), given=given())
+    assert [m.month.month for m in short.year(2023, end).months if m.interest is None] == [
+        5, 6, 7, 8]  # fmt: skip
+    # A month with no notice at all is missing, whatever the others come to.
+    gap = cost(loan(2023, "88000", "12000", interest="1100"), given=given(11)).year(2023, end)
+    assert 11 in [m.month.month for m in gap.months if m.basis is not NOTICE]
+    # Without a statement nothing says whether they are all there.
+    alone = interest_of([], given(), date(2023, 1, 5), True)
+    assert alone is not None and alone.partial(date(2023, 1, 1), end)
