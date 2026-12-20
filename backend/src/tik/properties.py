@@ -249,11 +249,12 @@ def delete_value(session: Session, details: Property, value: PropertyValue) -> N
 
 
 def rows_of(session: Session, account_id: int) -> int:
-    """How many rows of files are recorded on the property. A mortgage's monthly notice, which has
-    no transaction, counts as one."""
+    """How many rows of files are recorded on the property. What a mortgage's statement says
+    of a loan's year counts as one beside its payments, and so does a monthly notice: a file of
+    either can have no transaction."""
     return sum(
         session.scalar(select(func.count()).where(of == account_id)) or 0
-        for of in (Transaction.account_id, LoanNotice.account_id)
+        for of in (Transaction.account_id, LoanYear.account_id, LoanNotice.account_id)
     )
 
 

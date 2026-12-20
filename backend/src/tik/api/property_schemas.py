@@ -162,7 +162,7 @@ class PropertyOut(Out):
     )
     rows: int = Field(
         description="how many rows of files are recorded on it, a mortgage's monthly notice "
-        "counting as one: deleting it deletes them"
+        "and a loan's yearly figures counting as one each: deleting it deletes them"
     )
 
 

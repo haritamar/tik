@@ -310,7 +310,9 @@ def statement(
 def test_a_property_is_deleted_with_its_mortgage(client: TestClient) -> None:
     home = add(client, first_value=BOUGHT)["account_id"]
     statement(client, home, 2023, "500000", {"2023-02-01": "5000", "2023-03-01": "5000"})
-    gone = client.delete(f"/api/properties/{home}?rows=2")
+    statement(client, home, 2022, "510000", {})  # taken late in the year: nothing paid yet
+    assert client.delete(f"/api/properties/{home}?rows=2").status_code == 409
+    gone = client.delete(f"/api/properties/{home}?rows=4")
     assert gone.status_code == 204, gone.text
     with database(client).sessions() as session:
         for left in (LoanYear, Transaction, Import, Account):

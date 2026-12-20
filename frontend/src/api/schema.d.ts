@@ -5717,7 +5717,7 @@ export interface components {
       mortgage: components["schemas"]["MortgageOut"] | null;
       /**
        * Rows
-       * @description how many rows of files are recorded on it, a mortgage's monthly notice counting as one: deleting it deletes them
+       * @description how many rows of files are recorded on it, a mortgage's monthly notice and a loan's yearly figures counting as one each: deleting it deletes them
        */
       rows: number;
     };
