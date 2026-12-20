@@ -35,6 +35,7 @@ from tik.importers.base import (
     ReportFile,
     located,
     number,
+    pdf_rows,
 )
 
 VERSION = "otsar-mortgage-yearly-1"
@@ -83,7 +84,6 @@ PARTS = ("principal", "principal_indexation", "interest", "interest_indexation",
          "other_payments", "early_repayment_fees", "late_interest")  # fmt: skip
 OWED_PARTS = ("owed_principal", "owed_indexation", "owed_arrears", "owed_late_interest")
 
-SAME_LINE = 2.0  # points between the heights of one row's pieces (rows are at least 8 apart)
 LEFT_OF_COLUMN = 8.0  # a number may begin this far left of its loan's number
 COLUMN_WIDTH = 80.0  # and this far right of it (columns are 88 apart)
 
@@ -107,15 +107,9 @@ class _Line:
 
 
 def _lines(page: Sequence[PdfPiece]) -> Iterator[_Line]:
-    """The rows of a page, top down. A row's numbers can sit a little above or below its label."""
-    groups: list[list[tuple[int, PdfPiece]]] = []
-    for item in sorted(enumerate(page), key=lambda p: -p[1].y):
-        if groups and groups[-1][0][1].y - item[1].y <= SAME_LINE:
-            groups[-1].append(item)
-        else:
-            groups.append([item])
-    for group in groups:
-        pieces = [p for _, p in sorted(group)]
+    """The rows of a page, top down."""
+    for group in pdf_rows(page):
+        pieces = [p for _, p in group]
         hebrew = [p for p in pieces if _HEBREW.search(p.text)]
         right = min((p.x for p in hebrew), default=float("inf"))
         yield _Line(

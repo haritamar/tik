@@ -3,6 +3,7 @@ import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { todayIso, yearsBefore } from "../../analytics/dates";
+import { mortgageParts } from "../../analytics/mortgageParts";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatMonth, formatPercent } from "../../lib/format";
 import { Isolated } from "../../lib/Isolated";
@@ -137,6 +138,11 @@ export function PropertyCard({
                       : formatDate(estimate.checked_day),
                   })}
                 </Line>
+                {mortgageParts(estimate, true, money, t).map((said) => (
+                  <Line key={said} fb="property-mortgage">
+                    {said}
+                  </Line>
+                ))}
                 {abroad && figures?.value_ils && (
                   <Line>
                     {t("realEstate.inShekels", {
@@ -157,7 +163,7 @@ export function PropertyCard({
         )}
         {figures && !livedIn && (
           <Stat
-            label={t(property.has_mortgage ? "realEstate.xirrMortgage" : "realEstate.xirr", {
+            label={t(estimate?.before_mortgage ? "realEstate.xirrMortgage" : "realEstate.xirr", {
               date: since,
             })}
             value={xirr === null ? "—" : pct(xirr)}

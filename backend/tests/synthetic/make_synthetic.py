@@ -35,7 +35,7 @@ import yaml
 
 from tik.demo.writers import feeds, pensions, policies, sheets
 from tik.demo.writers.feeds import MAYA_HEADER
-from tik.demo.writers.mortgages import Loan, mortgage_yearly_pdf
+from tik.demo.writers.mortgages import Loan, mortgage_notice_pdf, mortgage_yearly_pdf
 from tik.demo.writers.pdf import money as _money  # noqa: F401 - for the tests
 from tik.demo.writers.pdf import pdf as _pdf
 from tik.demo.writers.pdf import vis as _vis
@@ -1532,6 +1532,7 @@ FILES = {
     "clal_policy_residual.pdf": _policy_third_year,
     "clal_policy_quarterly.pdf": policy_quarterly_pdf,
     "otsar_mortgage.pdf": mortgage_pdf,
+    "otsar_mortgage_notice.pdf": partial(mortgage_notice_pdf, 5, 2031, D("1320.45"), D("3.10")),
     "otsar_mortgage_older.pdf": partial(mortgage_pdf, year=2030, older=True),
     "ibkr_flex.xml": ibkr_flex_xml,
     "maya_fund_prices.csv": maya_prices_csv,

@@ -69,6 +69,17 @@ describe("cash moved between the portfolio's accounts", () => {
   });
 });
 
+describe("a property's mortgage payment", () => {
+  it("has its own explanation", () => {
+    const payment = tx(1, {
+      type: "CASH_DEPOSIT",
+      property_item: "mortgage_payment",
+      direction: "in",
+    });
+    expect(why(payment, false)).toBe("propertyMortgage");
+  });
+});
+
 describe("raw values", () => {
   it("are tagged Hebrew or English", () => {
     expect(langOf("קניה רצף")).toBe("he");

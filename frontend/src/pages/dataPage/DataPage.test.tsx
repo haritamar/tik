@@ -1076,6 +1076,42 @@ describe("the Data page", () => {
     expect(screen.queryByText(s.import.whichAccount)).not.toBeInTheDocument();
   });
 
+  it("tells a mortgage file with no property to add it first, and words a refusal", async () => {
+    const question = {
+      decision: "create" as const,
+      suggested_account_id: null,
+      candidates: [],
+      needs_kind: false,
+      may_create: false,
+      default_name: "Mortgage",
+    };
+    state.imports = [
+      staged({ id: 5, account_id: null }, { account_question: question, diff: null }),
+      staged(
+        { id: 6, file_name: "second.xlsx", account_id: null },
+        {
+          account_question: {
+            ...question,
+            decision: "confirm" as const,
+            suggested_account_id: 7,
+            candidates: [{ account_id: 7, label: "Flat", score: 0.9 }],
+          },
+          diff: null,
+        },
+      ),
+    ];
+    state.writes["PATCH /api/imports/6"] = () => [409, { code: "property_not_added" }];
+    renderPage();
+    const card = await screen.findByRole("article", { name: "report.xlsx" });
+    expect(await within(card).findByText(s.import.addPropertyFirst)).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: s.import.createAccount })).toBeNull();
+    const other = screen.getByRole("article", { name: "second.xlsx" });
+    fireEvent.click(within(other).getByRole("button", { name: s.import.yesThisProperty }));
+    expect(await within(other).findByText(s.errors.property_not_added)).toBeInTheDocument();
+    expect(en.data.upload.property_not_added).toMatch(/Add the property first/);
+    expect(he.data.upload.property_not_added.length).toBeGreaterThan(10);
+  });
+
   it.each([
     ["rows", s.import.periodSuggested_rows],
     ["upload", s.import.periodSuggested_upload],

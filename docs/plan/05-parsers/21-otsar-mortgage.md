@@ -1,4 +1,6 @@
-### Otsar Ha-Hayal: yearly mortgage statement (PDF, `importers/otsar_mortgage.py`, #30)
+### Otsar Ha-Hayal: mortgage statements and notices (PDF, `importers/otsar_mortgage*.py`, #30)
+
+#### The yearly statement (`otsar_mortgage.py`)
 
 The bank's yearly statement of a person's mortgages (משכנתאות): one page, with a table that has a column per loan. One parser reads both layouts.
 
@@ -10,4 +12,15 @@ The bank's yearly statement of a person's mortgages (משכנתאות): one page
 - **What comes out:** for each month with a payment, a row of the property, `CASH_DEPOSIT` with the item `mortgage_payment` and the loan's number. The statement gives the month and not the day, so the row is dated the 15th. And for each loan, the year's parts and balance (`loan_years`, docs/plan/03-data-model.md).
 - **The monthly split isn't in it:** only the year's interest is known from this file.
 
-The parser isn't offered on import yet: a release that can read these rows goes out before one that writes them.
+#### The monthly notice (`otsar_mortgage_notice.py`)
+
+The bank's monthly notice of fees and interest (הודעה בגין סיכום עמלות וריביות חודשי): one page, for a bank account and not for a loan.
+
+- **What it has:** the month, the bank account's number, and four sums: the account's own fees and interest, and the housing loans' fees and interest (`ריביות בגין הלוואות לדיור`). Only the last two are the property's; the first two belong to the bank account and are never read as the mortgage's. A table below splits the interest by kind, with a total.
+- **Read by place,** like the statement: the amount is the number on its label's row.
+- **Checks, each of which fails the file:** a whole month, one month in a file, an account number, both sums there, and the interest equal to the table's total.
+- **What comes out:** the month's interest and fees (`loan_notices`), and no row: the payment itself is on the yearly statement. It doesn't name a loan, so one notice is all of the account's loans together, and it doesn't split indexation from the interest.
+
+#### Which property
+
+Neither file names a property. tik asks once: "Which property is this?", with the portfolio's properties to pick from, and never makes one. After that a statement is known by its loans' numbers and a notice by its bank account's number, from the files already saved; an answer also settles the other files waiting with the same number. A portfolio with no property gets an error that says to add it first (`property_not_added`).

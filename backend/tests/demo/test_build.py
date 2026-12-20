@@ -1791,3 +1791,21 @@ def test_files_that_do_not_fit_stop_the_build(
     broken(lambda d: replace(d, accounts=[*d.accounts, spark], files=[
         *d.files, *(replace(f, as_of=None) for f in full.files if "spark-holdings" in f.name)
     ]))  # fmt: skip
+
+
+def test_the_demos_mortgage_asks_for_one_notice(
+    db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(build, "generate", lambda today, book: replace(
+        bank_only(today, book), home_files=generate(today, book).home_files))  # fmt: skip
+    built = build_demo(db.sessions, settings, TODAY)
+    monkeypatch.setattr("tik.api.routes.properties.local_today", lambda: TODAY)
+    with TestClient(create_app()) as client:
+        headers = {"X-Tik-Portfolio": str(built.portfolio_id)}
+        home, _ = client.get("/api/properties", headers=headers).json()
+    mortgage = home["mortgage"]
+    assert mortgage["missing_notices"] == [f"{TODAY.year}-02-01"]
+    last = next(y for y in mortgage["years"] if y["year"] == TODAY.year - 1)
+    assert [m["basis"] for m in last["months"]].count("worked_out") == 1
+    assert float(last["difference"]) == 0
+    assert home["estimate"]["mortgage_known_from"] is None  # from the purchase on

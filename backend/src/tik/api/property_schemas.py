@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
+from tik.analytics.loan_interest import InterestBasis
 from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
 from tik.api.schemas import In, Money, MoneyText, Name, Out
 from tik.db.enums import AddressCheck, Occupancy, PropertyValueKind
@@ -97,6 +98,45 @@ class AddressAnswerIn(In):
     correct: bool
 
 
+class MortgageMonthOut(Out):
+    month: date = Field(description="its first day")
+    paid: Money | None = Field(description="all its loans' payments; None without a statement")
+    interest: Money | None = Field(description="without indexation; None when not known")
+    basis: InterestBasis = Field(
+        description="notice (the bank's), worked_out (the year's statement less the other months') "
+        "or unknown"
+    )
+
+
+class MortgageYearOut(Out):
+    """A year of a property's mortgage, all its loans together."""
+
+    year: int
+    statement: bool = Field(description="whether the year's statement is in")
+    months: list[MortgageMonthOut] = Field(description="those with a payment or a notice")
+    paid: Money | None = Field(description="None without a statement, like the next two")
+    principal: Money | None = Field(description="repaid, with its indexation")
+    indexation: Money | None = Field(description="of the interest")
+    interest: Money = Field(
+        description="the statement's, else what the notices add up to; without indexation"
+    )
+    fees: Money
+    rest: Money = Field(description="the part of `interest` that no month has")
+    rest_months: int = Field(description="how many months `rest` is of")
+    difference: Money = Field(
+        description="the year's notices less the statement's interest, when that is more than "
+        "rounding; the statement counts"
+    )
+
+
+class MortgageOut(Out):
+    years: list[MortgageYearOut] = Field(description="the newest first")
+    missing_notices: list[date] = Field(
+        description="the months (first days) whose notice would show their interest: out by now, "
+        "and not dismissed"
+    )
+
+
 class PropertyOut(Out):
     account_id: int = Field(description="the property is this account; its id names it here")
     name: str
@@ -114,6 +154,9 @@ class PropertyOut(Out):
     location: PropertyLocationOut
     values: list[PropertyValueOut] = Field(description="the entered ones, the oldest first")
     estimate: PropertyEstimateOut | None = Field(description="what it is worth today")
+    mortgage: MortgageOut | None = Field(
+        description="what its mortgage cost; None with no statement or notice of it"
+    )
 
 
 class TownOut(Out):

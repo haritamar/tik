@@ -312,11 +312,13 @@ describe("the Transactions page", () => {
       row(5, { type: "CASH_DEPOSIT", property_item: "purchase_costs", direction: "in" }),
       row(6, { type: "CASH_DEPOSIT", property_item: "deposit", direction: "in" }),
       row(7, { type: "CASH_WITHDRAWAL", property_item: "withdrawal", direction: "out" }),
+      row(8, { type: "CASH_DEPOSIT", property_item: "mortgage_payment", direction: "in" }),
     ];
     state.page = () => txPage(rows);
     renderPage();
     const table = await screen.findByRole("table");
     expect(within(table).getByText(items.rent)).toBeInTheDocument();
+    expect(within(table).getByText(items.mortgage_payment)).toBeInTheDocument();
     expect(within(table).queryByText(en.data.types.DIVIDEND)).toBeNull();
     for (const open of within(table).getAllByRole("button", { expanded: false }))
       if (open.getAttribute("aria-label")) fireEvent.click(open);
@@ -328,6 +330,7 @@ describe("the Transactions page", () => {
       s.why.propertyCosts,
       s.why.propertyDeposit,
       s.why.propertyWithdrawal,
+      s.why.propertyMortgage,
     ])
       expect(within(table).getByText(why)).toBeInTheDocument();
 

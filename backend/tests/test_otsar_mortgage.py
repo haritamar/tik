@@ -67,7 +67,7 @@ def test_no_other_parser_takes_it_and_it_takes_no_other_file() -> None:
     file = ReportFile("m.pdf", ms.mortgage_pdf())
     assert max(p.detect(file) for p in all_parsers() if p.version != PARSER.version) < 0.5
     for path in sorted(HERE.glob("*.pdf")):
-        if not path.name.startswith("otsar_mortgage"):
+        if path.name not in ("otsar_mortgage.pdf", "otsar_mortgage_older.pdf"):
             assert PARSER.detect(ReportFile.from_path(path)) == 0, path.name
 
 

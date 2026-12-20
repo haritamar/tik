@@ -49,7 +49,8 @@ def loan(
     whole = D(repaid) + D(paid_linked) + D(interest)
     return LoanOfYear(
         number=number, year=year, repaid=D(repaid), repaid_indexation=D(paid_linked),
-        interest=D(interest), fees=ZERO, owed_principal=D(owed) - D(linked), owed=D(owed),
+        interest=D(interest), interest_indexation=ZERO, fees=ZERO,
+        owed_principal=D(owed) - D(linked), owed=D(owed),
         linked=bool(D(linked) or D(paid_linked)),
         payments={date(year, m, 15): whole / len(months) for m in months} if whole else {},
     )  # fmt: skip
@@ -257,7 +258,6 @@ def test_a_year_without_a_statement_starts_the_figures_after_it() -> None:
     m = known(loan(2020, "95000", "5000", range(8, 13)), loan(2022, "75000", "10000"))
     assert (m.known_from, m.missing) == (date(2022, 1, 1), (2021,))
     assert owed(m, "2022-01-01", "2022-12-31") == [85000, 75000]
-    assert [c.day.year for c in m.costs] == [2020, 2022]
 
 
 # --- the figures -----------------------------------------------------------------------------
@@ -457,7 +457,7 @@ def test_negative_equity_and_nothing_put_in_have_no_rate(client: TestClient) -> 
     assert D(get(client, "allocation", day="2023-12-31")["total"]) == -100000
 
 
-def test_interest_is_a_cost_at_the_years_end(
+def test_interest_is_a_cost_and_so_are_the_fees(
     client: TestClient, capsys: pytest.CaptureFixture[str]
 ) -> None:
     home = add(client, first_value=BOUGHT)["account_id"]
@@ -467,8 +467,11 @@ def test_interest_is_a_cost_at_the_years_end(
     [year] = get(client, "costs", end="2023-12-31")["totals"]
     assert (D(year["mortgage_interest"]), D(year["mortgage_fees"])) == (15500, 500)
     assert (D(year["property_costs"]), D(year["total"])) == (900, 16900)
+    assert year["mortgage_partial"] is year["total_is_minimum"] is False
+    # Its one payment holds all the interest; the fees' month isn't known.
     [part] = get(client, "costs", end="2023-12-30")["totals"]
-    assert (D(part["mortgage_interest"]), D(part["total"])) == (0, 900)
+    assert (D(part["mortgage_interest"]), D(part["mortgage_fees"])) == (15500, 0)
+    assert part["mortgage_partial"] is part["total_is_minimum"] is True
     # Like a margin loan's interest, it stays in the return before costs; the insurance doesn't.
     gross = rate(client, view="gross_of_fees")
     assert 0 > gross > rate(client)
@@ -553,6 +556,12 @@ def test_the_migration_keeps_every_row_and_goes_back() -> None:
     with engine.begin() as conn:
         conn.execute(text(f"INSERT INTO loan_years (account_id, import_id, number, year, {names})"
                           f" SELECT account_id, id, '1', 2023, {ones} FROM imports"))  # fmt: skip
+
+    command.upgrade(cfg, "e2a6c8d4f015")
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO loan_notices (account_id, import_id, month, interest, fees)"
+                          " SELECT account_id, id, '2023-05-01', 1, 1 FROM imports"))  # fmt: skip
+        conn.execute(text("UPDATE properties SET notices_dismissed_to = '2023-05-01'"))
 
     command.downgrade(cfg, "c4d9a7e2b618")
     assert items() == ["rent"]

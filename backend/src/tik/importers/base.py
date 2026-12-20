@@ -16,7 +16,7 @@ from __future__ import annotations
 import io
 import re
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
@@ -230,6 +230,24 @@ class PdfPiece:
     text: str
 
 
+@dataclass(frozen=True)
+class LoanNotice:
+    """A month's notice of what a bank account's housing loans cost, for all of them together."""
+
+    month: date  # its first day
+    bank_account: str
+    interest: Decimal  # without its indexation
+    fees: Decimal
+
+
+# A mortgage's files (`importers/otsar_mortgage*.py`) are a property's, though a bank's reports.
+MORTGAGE_PREFIX = "otsar-mortgage-"
+
+
+def is_mortgage(parser_version: str | None) -> bool:
+    return (parser_version or "").startswith(MORTGAGE_PREFIX)
+
+
 @dataclass
 class ParseResult:
     institution: Institution
@@ -250,11 +268,27 @@ class ParseResult:
     preclassified: bool = False
     statement: Statement | None = None
     loans: list[ParsedLoan] = field(default_factory=list)  # a mortgage statement's
+    notice: LoanNotice | None = None  # a mortgage notice's
     account_name: str | None = None  # a default name for a new account (e.g. the fund's name)
     opened: date | None = None  # the account's opening day, when the report states it (IBKR)
     # A pension yearly report's investment track, as the report words it (None when not found):
     # the link to the regulator's tracks is made from it (reconcile/track_link.py).
     track_name: str | None = None
+
+
+ROW_HEIGHT = 2.0  # points between the heights of one row's pieces
+
+
+def pdf_rows(page: Sequence[PdfPiece]) -> list[list[tuple[int, PdfPiece]]]:
+    """A page's pieces by row, top down, each with its index on the page: the pieces of one row
+    can sit a little above or below each other."""
+    rows: list[list[tuple[int, PdfPiece]]] = []
+    for item in sorted(enumerate(page), key=lambda p: -p[1].y):
+        if rows and rows[-1][0][1].y - item[1].y <= ROW_HEIGHT:
+            rows[-1].append(item)
+        else:
+            rows.append([item])
+    return [sorted(row) for row in rows]
 
 
 def clear_income_quantities(result: ParseResult) -> None:

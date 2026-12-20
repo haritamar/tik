@@ -50,6 +50,7 @@ from tik.db.models import (
     FxRate,
     Import,
     Job,
+    LoanNotice,
     LoanYear,
     MarketdataFetch,
     Portfolio,
@@ -147,6 +148,15 @@ def source(tmp_path: Path) -> Source:
             )
         )
         session.add(
+            LoanNotice(
+                account_id=home.id,
+                import_id=session.scalars(select(Import.id)).first(),
+                month=date(2025, 5, 1),
+                interest=PRICE,
+                fees=PRICE,
+            )
+        )
+        session.add(
             LoanYear(
                 account_id=home.id,
                 import_id=session.scalars(select(Import.id)).first(),
@@ -216,6 +226,7 @@ def test_copies_every_table_exactly(
         assert session.scalar(select(Price.close)) == PRICE
         assert session.scalar(select(PropertyValue.amount)) == PRICE
         assert session.scalar(select(LoanYear.owed_principal)) == PRICE
+        assert session.scalar(select(LoanNotice.interest)) == PRICE
         assert session.scalar(select(FxRate.rate_to_ils)) == FX
         assert session.scalar(select(User.is_local)) is True
         imported = session.scalars(select(Transaction.amount_ccy)).all()

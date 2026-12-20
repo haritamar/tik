@@ -6,6 +6,7 @@ import { useLanguage } from "../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatMonth } from "../lib/format";
 import { Isolated } from "../lib/Isolated";
 import { token } from "../theme/theme";
+import { mortgageParts } from "./mortgageParts";
 import { useAccounts } from "./queries";
 
 export type PropertyEstimate = components["schemas"]["PropertyEstimateOut"];
@@ -15,7 +16,14 @@ export type PropertyEstimate = components["schemas"]["PropertyEstimateOut"];
  * its newest figure is, the last value the user entered, and a range. A property's value is
  * always an estimate, so every card that counts one says this. Nothing when there is none.
  */
-export function PropertyNotes({ properties }: { properties: readonly PropertyEstimate[] }) {
+export function PropertyNotes({
+  properties,
+  returns = false,
+}: {
+  properties: readonly PropertyEstimate[];
+  /** On the returns page: say why a home with nothing of its owner's in it has no rate. */
+  returns?: boolean;
+}) {
   const { t } = useTranslation();
   const { language } = useLanguage();
   const accounts = useAccounts();
@@ -38,6 +46,7 @@ export function PropertyNotes({ properties }: { properties: readonly PropertyEst
               ? []
               : [t(p.lived_in ? "property.noPurchaseLivedIn" : "property.noPurchase")]),
             ...(p.lived_in ? [t("property.livedIn")] : []),
+            ...mortgageParts(p, returns, (v) => money(p, v), t),
           ];
           const name = names.get(p.account_id); // not known yet, or the accounts failed to load
           return (

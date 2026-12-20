@@ -2148,6 +2148,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/properties/{account_id}/notices/dismiss": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Dismiss Notices
+     * @description Stop suggesting the mortgage notices that are missing now (the bank may not offer old ones
+     *     any more). A later month that is missing is suggested again.
+     */
+    post: operations["dismissMortgageNotices"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/notifications": {
     parameters: {
       query?: never;
@@ -3433,7 +3454,7 @@ export interface components {
       property_costs_by_item: components["schemas"]["PropertyCostOut"][];
       /**
        * Mortgage Interest
-       * @description interest paid on mortgages, with its indexation, from the bank's yearly statements: counted at the year's end, so a part of a year has none
+       * @description interest paid on mortgages, with its indexation: each month's where the bank's notice gives it, and the rest of a statement's year at its end
        */
       mortgage_interest: string;
       /**
@@ -3441,6 +3462,11 @@ export interface components {
        * @description the other payments, early repayment fees and late interest on those statements
        */
       mortgage_fees: string;
+      /**
+       * Mortgage Partial
+       * @description some of what the mortgages cost isn't known for these days: a month with no notice and no statement yet, or a year's amount that only counts at its end; `total` is then a minimum
+       */
+      mortgage_partial: boolean;
       /**
        * Fund Fees
        * @description estimated fund fees inside the prices over the same days (daily value x yearly fee % / 365), part of `total`; None when `fund_fees_state` is `unknown` (funds held, none of it could be counted: `total` is then the paid costs alone)
@@ -4435,6 +4461,11 @@ export interface components {
     Institution:
       "otsar" | "excellence" | "spark" | "kraken" | "phoenix" | "ibkr" | "clal" | "manual";
     /**
+     * InterestBasis
+     * @enum {string}
+     */
+    InterestBasis: "notice" | "worked_out" | "unknown";
+    /**
      * InvitationOut
      * @description A pending invitation, as the portfolio's members see it: the email and role only, never
      *     whether the address is known to tik.
@@ -4720,6 +4751,95 @@ export interface components {
        * @description the day the account's history would start from with a price for the security, when that alone cuts it and the day doesn't depend on what the price is
        */
       restores_from: string | null;
+    };
+    /** MortgageMonthOut */
+    MortgageMonthOut: {
+      /**
+       * Month
+       * Format: date
+       * @description its first day
+       */
+      month: string;
+      /**
+       * Paid
+       * @description all its loans' payments; None without a statement
+       */
+      paid: string | null;
+      /**
+       * Interest
+       * @description without indexation; None when not known
+       */
+      interest: string | null;
+      /** @description notice (the bank's), worked_out (the year's statement less the other months') or unknown */
+      basis: components["schemas"]["InterestBasis"];
+    };
+    /** MortgageOut */
+    MortgageOut: {
+      /**
+       * Years
+       * @description the newest first
+       */
+      years: components["schemas"]["MortgageYearOut"][];
+      /**
+       * Missing Notices
+       * @description the months (first days) whose notice would show their interest: out by now, and not dismissed
+       */
+      missing_notices: string[];
+    };
+    /**
+     * MortgageYearOut
+     * @description A year of a property's mortgage, all its loans together.
+     */
+    MortgageYearOut: {
+      /** Year */
+      year: number;
+      /**
+       * Statement
+       * @description whether the year's statement is in
+       */
+      statement: boolean;
+      /**
+       * Months
+       * @description those with a payment or a notice
+       */
+      months: components["schemas"]["MortgageMonthOut"][];
+      /**
+       * Paid
+       * @description None without a statement, like the next two
+       */
+      paid: string | null;
+      /**
+       * Principal
+       * @description repaid, with its indexation
+       */
+      principal: string | null;
+      /**
+       * Indexation
+       * @description of the interest
+       */
+      indexation: string | null;
+      /**
+       * Interest
+       * @description the statement's, else what the notices add up to; without indexation
+       */
+      interest: string;
+      /** Fees */
+      fees: string;
+      /**
+       * Rest
+       * @description the part of `interest` that no month has
+       */
+      rest: string;
+      /**
+       * Rest Months
+       * @description how many months `rest` is of
+       */
+      rest_months: number;
+      /**
+       * Difference
+       * @description the year's notices less the statement's interest, when that is more than rounding; the statement counts
+       */
+      difference: string;
     };
     /** MyFeedbackOut */
     MyFeedbackOut: {
@@ -5411,7 +5531,7 @@ export interface components {
       mortgage_as_of: string | null;
       /**
        * Mortgage Known From
-       * @description the first day its returns count from, as what it owed before isn't known
+       * @description where its value and returns start, when that is after its own first day: what it owed before isn't known. Null when it is known from the first day
        */
       mortgage_known_from: string | null;
       /**
@@ -5592,6 +5712,8 @@ export interface components {
       values: components["schemas"]["PropertyValueOut"][];
       /** @description what it is worth today */
       estimate: components["schemas"]["PropertyEstimateOut"] | null;
+      /** @description what its mortgage cost; None with no statement or notice of it */
+      mortgage: components["schemas"]["MortgageOut"] | null;
     };
     /** PropertyPatch */
     PropertyPatch: {
@@ -7247,7 +7369,7 @@ export interface components {
       property_costs_by_item: components["schemas"]["PropertyCostOut"][];
       /**
        * Mortgage Interest
-       * @description interest paid on mortgages, with its indexation, from the bank's yearly statements: counted at the year's end, so a part of a year has none
+       * @description interest paid on mortgages, with its indexation: each month's where the bank's notice gives it, and the rest of a statement's year at its end
        */
       mortgage_interest: string;
       /**
@@ -7255,6 +7377,11 @@ export interface components {
        * @description the other payments, early repayment fees and late interest on those statements
        */
       mortgage_fees: string;
+      /**
+       * Mortgage Partial
+       * @description some of what the mortgages cost isn't known for these days: a month with no notice and no statement yet, or a year's amount that only counts at its end; `total` is then a minimum
+       */
+      mortgage_partial: boolean;
       /**
        * Fund Fees
        * @description estimated fund fees inside the prices over the same days (daily value x yearly fee % / 365), part of `total`; None when `fund_fees_state` is `unknown` (funds held, none of it could be counted: `total` is then the paid costs alone)
@@ -11420,6 +11547,40 @@ export interface operations {
       };
       path: {
         value_id: number;
+        account_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PropertyOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  dismissMortgageNotices: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
         account_id: number;
       };
       cookie?: never;

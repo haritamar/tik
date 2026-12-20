@@ -115,3 +115,25 @@ def mortgage_yearly_pdf(loans: Sequence[Loan], year: int, *, older: bool = False
     else:  # row by row
         pieces += sorted((p for column in cells for p in column), key=lambda p: -p[1])
     return placed_pdf([pieces])
+
+
+def mortgage_notice_pdf(
+    month: int, year: int, interest: D, fees: D = ZERO, account: str = "123456"
+) -> bytes:
+    """Otsar's monthly notice of fees and interest. The account's own fees and interest (invented
+    here) come first; only the housing loans' are the property's."""
+
+    def row(y: float, label: str, value: D) -> list[Placed]:
+        # A character with no letter stands where the shekel sign is, and a point after it.
+        return [(434, y, label), (408, y, "בסך"), (370, y, money(value)), (365, y, ".")]
+
+    return placed_pdf([[
+        (421, 656, "סיכום עמלות וריביות חודשי"), (500, 656, "הודעה בגין"),
+        (492, 638, "להלן: בסכומים"), (441, 638, "חודש במהלך"),
+        (425, 638, f"{month:02}/{year}"), (346, 638, "מספר חשבונך חויב"), (314, 638, account),
+        *row(628, "עמלות", D("12.30")), *row(618, "ריביות", D("4.56")),
+        *row(608, "עמלות בגין הלוואות לדיור", fees),
+        *row(598, "ריביות בגין הלוואות לדיור", interest),
+        (496, 560, "סוג הריבית"), (285, 560, "סכום"),
+        (440, 540, 'סה"כ ריביות בגין הלוואות לדיור בש"ח'), (288, 540, money(interest)),
+    ]])  # fmt: skip

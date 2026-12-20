@@ -29,7 +29,7 @@ import { ProblemList } from "../Problems";
 import { scopeRows } from "../returns/shape";
 import { Breakdown, ClassDonut } from "./Breakdown";
 import { Dagger, HeldNotice } from "./HeldNotice";
-import { heldAccounts, marginLoans } from "./rows";
+import { heldAccounts, loanKey, marginLoans } from "./rows";
 import { StagedNotice } from "./StagedNotice";
 import { WealthCard } from "./WealthCard";
 
@@ -113,13 +113,13 @@ function NetWorthCard({
       )}
       {marginLoans(allocation).map((loan) => (
         <Anchor
-          key={`${String(loan.account_id)}-${loan.currency}`}
+          key={`${String(loan.account_id)}-${loan.currency}-${loan.is_mortgage ? "mortgage" : "cash"}`}
           href="#/allocation"
           fz={14}
           c={token("muted")}
           style={LINK_STYLE}
         >
-          {t(homes.has(loan.account_id) ? "home.managerOwed" : "home.margin", {
+          {t(loanKey(loan, homes), {
             amount: formatMoney(
               loan.value.replace(/^-/, ""),
               allocation?.currency ?? "ILS",

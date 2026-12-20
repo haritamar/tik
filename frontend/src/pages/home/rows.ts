@@ -187,12 +187,21 @@ export function heldAccounts(summary: SummaryOut): SummaryLine[] {
   );
 }
 
-/** Negative cash in an account: its margin loan, or what a property's manager is owed (net worth
- * counts both). */
+/** Negative cash in an account: its margin loan, what a property's manager is owed, or a
+ * property's mortgage (net worth counts all of them). */
 export function marginLoans(allocation: AllocationOut | undefined) {
   return (allocation?.holdings ?? []).filter(
     (h) => h.security_id === null && h.value.startsWith("-"),
   );
+}
+
+/** The wording of a loan line: a mortgage is a mortgage, not a margin loan nor the manager's. */
+export function loanKey(
+  loan: ReturnType<typeof marginLoans>[number],
+  properties: ReadonlySet<number>,
+): "home.mortgage" | "home.managerOwed" | "home.margin" {
+  if (loan.is_mortgage) return "home.mortgage";
+  return properties.has(loan.account_id) ? "home.managerOwed" : "home.margin";
 }
 
 /** The codes of the notes an account's summary line carries that the UI words (the others say

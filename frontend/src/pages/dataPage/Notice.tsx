@@ -6,7 +6,7 @@ import { useSecurityName } from "../../analytics/securityNames";
 import type { components } from "../../api/schema";
 import { useNotAdmin } from "../../auth/useMe";
 import { useLanguage } from "../../i18n/LanguageProvider";
-import { formatDate, formatMoney } from "../../lib/format";
+import { formatDate, formatMoney, formatMonth } from "../../lib/format";
 import { Isolated } from "../../lib/Isolated";
 import { token } from "../../theme/theme";
 import { SecurityEdits } from "../returns/SecurityEdits";
@@ -58,6 +58,7 @@ export function useNoteValues(params: NoteData["params"]): Record<string, string
       if (typeof value !== "string") return [key, value];
       if (key === "security_name") return [key, nameOf(params.security_id, value)];
       if (key === "other_name") return [key, nameOf(params.other_id, value)];
+      if (key === "month" && ISO_DATE.test(value)) return [key, formatMonth(value)];
       if (ISO_DATE.test(value)) return [key, formatDate(value)];
       if (key === "amount" || key === "typed_amount")
         return [key, formatMoney(value, noteCurrency(params), language, { amount: "single" })];

@@ -33,7 +33,15 @@ import { PageTitle, PortfolioGate } from "../Page";
 import { ProblemList, Problems } from "../Problems";
 
 /** The cost types, in the order of the stack: what was paid, then the estimated fund fees. */
-const COST_TYPES = ["account_fees", "trading", "crypto", "property_costs", "fund_fees"] as const;
+const COST_TYPES = [
+  "account_fees",
+  "trading",
+  "crypto",
+  "property_costs",
+  "mortgage_interest",
+  "mortgage_fees",
+  "fund_fees",
+] as const;
 export type CostType = (typeof COST_TYPES)[number];
 type Unit = "ils" | "pct";
 type YearRow = CostsOut["rows"][number];
@@ -47,13 +55,25 @@ const TYPE_COLOR: Record<CostType, string> = {
   trading: token("series-2"),
   crypto: token("series-4"),
   property_costs: token("series-3"),
+  mortgage_interest: token("series-6"),
+  mortgage_fees: token("series-7"),
   fund_fees: token("series-5"),
 };
 
-/** The types shown: the properties' costs only where a property had some. */
+const NONZERO = /[1-9]/;
+
+/** The types shown: the properties' costs and the mortgages' interest and fees only where there
+ * were some (a mortgage whose interest isn't known yet still shows its note, not a column). */
 export function typesIn(costs: CostsOut): CostType[] {
-  const some = costs.totals.some((r) => r.property_costs_by_item.length > 0);
-  return COST_TYPES.filter((k) => k !== "property_costs" || some);
+  const some = (k: "mortgage_interest" | "mortgage_fees") =>
+    costs.totals.some((r) => NONZERO.test(r[k]));
+  const hasProperty = costs.totals.some((r) => r.property_costs_by_item.length > 0);
+  return COST_TYPES.filter(
+    (k) =>
+      (k !== "property_costs" || hasProperty) &&
+      (k !== "mortgage_interest" || some(k)) &&
+      (k !== "mortgage_fees" || some(k)),
+  );
 }
 
 /** "2025"; "2026 to 15/11" for a year that stops early; "2024 from 10/06" for one that
@@ -208,6 +228,11 @@ function FeeNotes({
       {line && (
         <Text fz={13} c={token("muted")}>
           <Isolated>{line}</Isolated>
+        </Text>
+      )}
+      {f.mortgage_partial && (
+        <Text fz={13} c={token("warn")}>
+          {t("costs.mortgagePartial")}
         </Text>
       )}
       {f.total_is_minimum && f.fund_fees === null && !noShare && (

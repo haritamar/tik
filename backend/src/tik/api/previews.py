@@ -142,7 +142,7 @@ def question(service: ImportService, imp: Import, preview: Preview) -> AccountQu
         suggested_account_id=plan.match.account_id if plan.match else None,
         candidates=candidates,
         needs_kind=needs_kind(preview.institution),
-        may_create=may_create(preview.institution),
+        may_create=may_create(imp),
         default_name=default_name(preview.institution, None, preview.account_name),
     )
 
@@ -394,7 +394,7 @@ def create_account(
     service: ImportService, imp: Import, name: str | None, kind: Any, number: str | None
 ) -> None:
     assert imp.institution is not None
-    if not may_create(imp.institution):
+    if not may_create(imp):
         raise ApiError(409, "property_not_added", "add the property first: a file can't make one")
     if needs_kind(imp.institution) and kind is None:
         raise ApiError(422, "account_kind_required", "choose the account kind")

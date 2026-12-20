@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from tik.analytics.loan_interest import InterestBasis, LoanInterest, last_due
 from tik.analytics.market import Market
 from tik.analytics.property_returns import Figures, property_figures
 from tik.analytics.property_value import PropertyEstimate, load_home
@@ -34,6 +35,9 @@ from tik.api.import_queue import kick_if_work
 from tik.api.property_schemas import (
     AddressAnswerIn,
     IndexAreaOut,
+    MortgageMonthOut,
+    MortgageOut,
+    MortgageYearOut,
     PlacesOut,
     PropertiesFiguresOut,
     PropertyFiguresOut,
@@ -139,7 +143,30 @@ def _out(session: Session, details: Property) -> PropertyOut:
         purchase_costs=details.purchase_costs, location=_location(details),
         values=[PropertyValueOut.model_validate(v) for v in values_of(session, account.id)],
         estimate=None if found is None else PropertyEstimateOut.of(found),
+        mortgage=None if home is None or home.interest is None
+        else _mortgage(home.interest, details.notices_dismissed_to),
     )  # fmt: skip
+
+
+def _missing(interest: LoanInterest, dismissed_to: date | None) -> list[date]:
+    found = interest.missing(local_today())
+    return [m for m in found if dismissed_to is None or m > dismissed_to]
+
+
+def _mortgage(interest: LoanInterest, dismissed_to: date | None) -> MortgageOut:
+    years = [
+        MortgageYearOut(
+            year=y.year, statement=y.statement,
+            months=[MortgageMonthOut(month=m.month, paid=m.paid, interest=m.interest,
+                                     basis=m.basis) for m in y.months],
+            paid=y.paid, principal=y.principal, indexation=y.indexation, interest=y.interest,
+            fees=y.fees, rest=y.rest,
+            rest_months=sum(m.basis is InterestBasis.UNKNOWN for m in y.months),
+            difference=y.difference,
+        )
+        for y in reversed(interest.years(last_due(local_today())))
+    ]  # fmt: skip
+    return MortgageOut(years=years, missing_notices=_missing(interest, dismissed_to))
 
 
 def _given(body: PropertyValueIn) -> Value:
@@ -465,4 +492,21 @@ def remove_value(
     except PropertyError as e:
         raise _refused(e) from e
     _values_changed(session, details, preview_again)
+    return _out(session, details)
+
+
+@router.post(
+    "/properties/{account_id}/notices/dismiss",
+    dependencies=[NoRebuild],
+    operation_id="dismissMortgageNotices",
+)
+def dismiss_notices(session: WritableSessionDep, details: WritablePropertyDep) -> PropertyOut:
+    """Stop suggesting the mortgage notices that are missing now (the bank may not offer old ones
+    any more). A later month that is missing is suggested again."""
+    home = load_home(session, session.get_one(Account, details.account_id))
+    if home is not None and home.interest is not None:
+        missing = _missing(home.interest, details.notices_dismissed_to)
+        if missing:
+            details.notices_dismissed_to = missing[-1]
+            _save(session)
     return _out(session, details)

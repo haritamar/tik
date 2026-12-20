@@ -75,6 +75,7 @@ export type Why =
   | "withdraw"
   | "propertyCosts"
   | "propertyImprovement"
+  | "propertyMortgage"
   | "propertyHeld"
   | "propertyPaid"
   | "propertyReceived"
@@ -86,6 +87,7 @@ export type Why =
 function whyProperty(t: Transaction): Why {
   if (t.property_item === "improvement") return "propertyImprovement";
   if (t.property_item === "purchase_costs") return "propertyCosts";
+  if (t.property_item === "mortgage_payment") return "propertyMortgage";
   if (t.property_item === "deposit") return "propertyDeposit";
   if (t.property_item === "withdrawal") return "propertyWithdrawal";
   if (!t.direction) return "propertyHeld";

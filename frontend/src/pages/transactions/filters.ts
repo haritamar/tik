@@ -19,6 +19,7 @@ export const PROPERTY_ITEMS: readonly PropertyItem[] = [
   "other_cost",
   "improvement",
   "purchase_costs",
+  "mortgage_payment",
   "withdrawal",
   "deposit",
 ];

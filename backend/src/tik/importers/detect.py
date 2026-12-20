@@ -32,6 +32,8 @@ def all_parsers() -> list[Parser]:
     from tik.importers.kraken import KrakenLedgers
     from tik.importers.manual import ManualHistory
     from tik.importers.otsar import OtsarHoldings, OtsarStatement, OtsarTransactions
+    from tik.importers.otsar_mortgage import OtsarMortgageYearly
+    from tik.importers.otsar_mortgage_notice import OtsarMortgageNotice
     from tik.importers.phoenix import PhoenixCurrent, PhoenixQuarterly, PhoenixYearly
     from tik.importers.phoenix_policy import PhoenixPolicyYearly
     from tik.importers.spark import SparkHoldings, SparkTransactions
@@ -56,6 +58,8 @@ def all_parsers() -> list[Parser]:
         ClalPolicyYearly(),
         ClalPolicyQuarterly(),
         IbkrFlex(),
+        OtsarMortgageYearly(),
+        OtsarMortgageNotice(),
     ]
 
 

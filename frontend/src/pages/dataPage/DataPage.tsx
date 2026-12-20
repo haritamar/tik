@@ -13,6 +13,7 @@ import { freshnessRows } from "./freshnessRows";
 import { FundFeesSection } from "./FundFees";
 import { MarketDataSection } from "./MarketData";
 import { MissingDataSection } from "./MissingData";
+import { MortgageNoticesSection } from "./MortgageNotices";
 import { PriceSuggestionsSection } from "./PriceSuggestions";
 import { QuestionsSection } from "./Questions";
 import { RebuildNotesSection } from "./RebuildNotes";
@@ -78,6 +79,7 @@ export function DataPage() {
         <FundFeesSection />
         <TrackFilesSection />
         <PriceSuggestionsSection />
+        <MortgageNoticesSection />
         {canManage && <RebuildNotesSection />}
         {canManage ? (
           <AddReports />

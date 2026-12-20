@@ -55,6 +55,7 @@ from tik.db.models import (
     Import,
     ImportSecurity,
     Job,
+    LoanNotice,
     LoanYear,
     Portfolio,
     Price,
@@ -260,6 +261,7 @@ def _delete_imported(session: Session) -> None:
     session.execute(delete(CashSnapshot).where(CashSnapshot.source != CashSource.MANUAL))
     session.execute(delete(Transaction))
     session.execute(delete(LoanYear))
+    session.execute(delete(LoanNotice))
     session.execute(delete(Import).where(Import.parser_version.in_(DERIVED_PARSERS)))
     session.execute(delete(Price).where(Price.source == PriceSource.MAYA_FILE))
     session.execute(delete(FundFee).where(FundFee.source == FeeSource.MAYA_FILE))

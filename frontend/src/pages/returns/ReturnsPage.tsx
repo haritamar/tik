@@ -645,7 +645,7 @@ function ReturnsContent() {
           </EmptyState>
         </Card>
         {why && <Caveats returns={returns.data} accounts={accounts.data ?? []} />}
-        <PropertyNotes properties={returns.data.properties} />
+        <PropertyNotes properties={returns.data.properties} returns />
       </>
     );
   } else {
@@ -679,7 +679,7 @@ function ReturnsContent() {
             </>
           )}
           <Caveats returns={data} accounts={accounts.data ?? []} />
-          <PropertyNotes properties={data.properties} />
+          <PropertyNotes properties={data.properties} returns />
           <YearTable
             returns={data}
             real={real}

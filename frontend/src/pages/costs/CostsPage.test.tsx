@@ -516,6 +516,30 @@ describe("Costs", () => {
     expect(typesIn(COSTS)).not.toContain("property_costs");
   });
 
+  it("shows a mortgage interest and fees only where there are some", async () => {
+    const over = { mortgage_interest: "8000", mortgage_fees: "300", mortgage_partial: true };
+    const last = (r: (typeof COSTS.rows)[number]) =>
+      r.year === 2026 && r.account_id !== 1 ? { ...r, ...over } : r;
+    const costs = {
+      ...COSTS,
+      rows: COSTS.rows.map(last),
+      totals: COSTS.totals.map(last),
+      to_date: { ...COSTS.to_date, ...over } as typeof COSTS.to_date,
+    };
+    fakeApi(portfolioRoutes({ "/api/analytics/costs": costs }));
+    renderWithProviders(<CostsPage />);
+    expect(await screen.findByRole("columnheader", { name: "ריבית משכנתה" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "עמלות משכנתה" })).toBeInTheDocument();
+    expect(screen.getAllByText(/הריבית על המשכנתה בחלק מהחודשים/).length).toBeGreaterThan(0);
+    const t = createI18n("en").t;
+    expect(costBars(costs, "ils", t, "en")[1]?.values).toMatchObject({
+      mortgage_interest: 8000,
+      mortgage_fees: 300,
+    });
+    expect(typesIn(COSTS)).not.toContain("mortgage_interest");
+    expect(typesIn(COSTS)).not.toContain("mortgage_fees");
+  });
+
   it("shapes the bars", () => {
     const t = createI18n("en").t;
     const ils = costBars(COSTS, "ils", t, "en");

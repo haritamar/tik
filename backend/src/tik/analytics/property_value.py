@@ -27,9 +27,10 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.analytics.loans import Mortgage, load_mortgage
+from tik.analytics.loan_interest import LoanInterest, NoticeOfMonth, interest_of
+from tik.analytics.loans import Mortgage, load_statements, mortgage_of
 from tik.db.enums import Occupancy, PropertyItem, PropertyValueKind, TransactionType
-from tik.db.models import Account, HouseIndexPoint, Property, PropertyValue, Transaction
+from tik.db.models import Account, HouseIndexPoint, LoanNotice, Property, PropertyValue, Transaction
 from tik.marketdata.house_index import ISRAELI, NATIONAL, Points
 
 if TYPE_CHECKING:
@@ -151,6 +152,7 @@ class Home:
     purchase_costs: Decimal = ZERO
     mortgage: Mortgage | None = None  # from the bank's statements
     has_mortgage: bool = False  # the user says there is one
+    interest: LoanInterest | None = None  # what its mortgage cost, from the statements and notices
     steps: tuple[_Step, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -253,6 +255,8 @@ class PropertyEstimate:
     # On its mortgage, that day; None while that isn't known: the property then counts in nothing.
     owed: Decimal | None = ZERO
     mortgage: Mortgage | None = None
+    # Where its figures start, when that is after its first day: what it owed before isn't known.
+    mortgage_from: date | None = None
     # It has a mortgage and no statement of it is in: its figures are as if it had none.
     before_mortgage: bool = False
 
@@ -261,9 +265,10 @@ class PropertyEstimate:
         found = home.estimate(day)
         if found is None:
             return None
-        unknown = home.mortgage is not None and day < home.mortgage.known_from
+        known = home.start if home.mortgage is None else home.mortgage.known_from
         return cls(account_id, home.currency, home.lived_in, home.has_purchase, found,
-                   None if unknown else home.owed(day), home.mortgage,
+                   None if day < known else home.owed(day), home.mortgage,
+                   known if known > home.start else None,
                    home.has_mortgage and home.mortgage is None)  # fmt: skip
 
 
@@ -323,11 +328,16 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
         if t.property_item is PropertyItem.IMPROVEMENT:
             renovations[t.value_date] += abs(t.amount_ccy)  # paid from a manager's cash: negative
     bought = any(e.kind is PropertyValueKind.PURCHASE for e in entered)
+    start, loans = first_day(entered), load_statements(session, account.id)
+    notices = {
+        n.month: NoticeOfMonth(n.interest, n.fees)
+        for n in session.scalars(select(LoanNotice).where(LoanNotice.account_id == account.id))
+    }
     return Home(account.base_currency, details.country, details.occupancy is Occupancy.LIVED_IN,
                 entered, tuple(index_figures(details.index_series, stored)),
                 dict(renovations), details.index_series is not None, costs,
-                load_mortgage(session, account.id, first_day(entered), bought),
-                bool(details.has_mortgage))  # fmt: skip
+                mortgage_of(loans, start, bought), bool(details.has_mortgage),
+                interest_of(loans, notices, start, bought))  # fmt: skip
 
 
 def _derived(
