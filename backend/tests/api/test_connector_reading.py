@@ -762,7 +762,9 @@ def test_the_instructions(a: Assistant) -> None:
     a.connect(pid(a.browser))
     for about, stored in TEXTS.items():
         data, text = result(a, "get_instructions", about=about)
-        assert data == stored.model_dump(mode="json") and data["about"] == about
+        assert (
+            data == stored.model_dump(mode="json", exclude={"invented"}) and data["about"] == about
+        )
         for line in (*stored.send, *stored.ask, *stored.checks, stored.how):
             assert line in text
     assert ROW_ACTIONS.keys() == ACTIONS.keys()

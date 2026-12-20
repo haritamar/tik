@@ -46,7 +46,8 @@ def end(session: Session, connection_id: int) -> None:
 
 
 def end_all(session: Session, user_id: int, portfolio_id: int | None = None) -> None:
-    """End the person's connections, and the codes that would make one: all, or a portfolio's."""
+    """End the person's connections, and the codes that would make one: all (those to the demo too),
+    or a portfolio's."""
     lock_user(session, user_id)
     mine = select(Connection.id).where(Connection.user_id == user_id)
     codes = delete(ConnectorCode).where(ConnectorCode.user_id == user_id)

@@ -15,8 +15,8 @@ interface Conn {
   id: number;
   name: string;
   host: string;
-  portfolio_id: number;
-  portfolio_name: string;
+  portfolio_id: number | null;
+  portfolio_name: string | null;
   allowed: string[];
   agreed_at: string;
   last_used_at: string | null;
@@ -174,6 +174,20 @@ describe("AI assistants in Settings", () => {
     expect(await screen.findByText(new RegExp(a.neverUsed))).toBeInTheDocument();
     expect(screen.queryByText(new RegExp(p.details.managers))).toBeNull();
     expect(screen.getAllByText(a.detailsOff)).toHaveLength(3);
+  });
+
+  it("lists a connection to the demo with what it may read, and nothing it can't do", async () => {
+    connections = [conn({ portfolio_id: null, portfolio_name: null })];
+    renderWithProviders(<AssistantsSection />);
+    expect(await screen.findByText(/Portfolio: Demo \(invented data\)/)).toBeInTheDocument();
+    expect(screen.getByText(en.connector.demo.read.label)).toBeInTheDocument();
+    expect(screen.getByText(en.connector.demo.details.line)).toBeInTheDocument();
+    for (const other of [p.read, p.details, p.prepare, p.settings])
+      expect(screen.queryByText(other.label)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Turn off/ }));
+    await waitFor(() => {
+      expect(calls[0]?.body).toEqual({ turn_off: "details" });
+    });
   });
 
   it("turns preparing off on its own", async () => {

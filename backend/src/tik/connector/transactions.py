@@ -18,7 +18,7 @@ from tik.api.schemas import (
     TransactionPage,
     TransactionTotals,
 )
-from tik.connector.calling import answer, settings
+from tik.connector.calling import ToolAnswer, answer, settings
 from tik.connector.figures import (
     OneAccount,
     Paged,
@@ -84,7 +84,7 @@ class Row(BaseModel):
     notes: str | None
 
 
-class Transactions(BaseModel):
+class Transactions(ToolAnswer):
     stated: Stated
     transactions: list[Row]
     page: Paged

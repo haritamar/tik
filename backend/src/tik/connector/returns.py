@@ -20,7 +20,7 @@ from tik.api.analytics_schemas import (
 )
 from tik.api.routes.analytics import returns_figures, summary_figures
 from tik.api.schemas import NoteOut
-from tik.connector.calling import answer
+from tik.connector.calling import ToolAnswer, answer
 from tik.connector.figures import (
     DEPOSITS,
     Currency,
@@ -128,7 +128,7 @@ class Period(BaseModel):
     )
 
 
-class Returns(BaseModel):
+class Returns(ToolAnswer):
     stated: Stated
     by: Literal["year", "security"]
     gains: list[Gain] = Field(

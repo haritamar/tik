@@ -2518,7 +2518,8 @@ export interface paths {
     put?: never;
     /**
      * Agree
-     * @description Let the assistant do what the person ticked, in one portfolio of theirs. Nothing is
+     * @description Let the assistant do what the person ticked, in one portfolio of theirs or in the demo, which
+     *     everyone views (named as the demo: its id is refused, as each build changes it). Nothing is
      *     connected, and nothing that is changes, until the assistant exchanges the code it gets.
      */
     post: operations["agreeToConnect"];
@@ -2557,7 +2558,7 @@ export interface paths {
     };
     /**
      * List Connections
-     * @description The signed-in person's own connections, of every portfolio.
+     * @description The signed-in person's own connections, of every portfolio and of the demo.
      */
     get: operations["listConnections"];
     put?: never;
@@ -3791,10 +3792,16 @@ export interface components {
       name: string;
       /** Host */
       host: string;
-      /** Portfolio Id */
-      portfolio_id: number;
-      /** Portfolio Name */
-      portfolio_name: string;
+      /**
+       * Portfolio Id
+       * @description null: the demo
+       */
+      portfolio_id: number | null;
+      /**
+       * Portfolio Name
+       * @description null: the demo
+       */
+      portfolio_name: string | null;
       /** Allowed */
       allowed: components["schemas"]["Permission"][];
       /**
@@ -3819,8 +3826,11 @@ export interface components {
     ConsentConnectionOut: {
       /** Id */
       id: number;
-      /** Portfolio Id */
-      portfolio_id: number;
+      /**
+       * Portfolio Id
+       * @description null: the demo
+       */
+      portfolio_id: number | null;
       /** Allowed */
       allowed: components["schemas"]["Permission"][];
       /**
@@ -3833,8 +3843,11 @@ export interface components {
     };
     /** ConsentIn */
     ConsentIn: {
-      /** Portfolio Id */
-      portfolio_id: number;
+      /**
+       * Portfolio Id
+       * @description null: the demo
+       */
+      portfolio_id: number | null;
       /** Allow */
       allow: components["schemas"]["Permission"][];
       /**
@@ -3868,8 +3881,16 @@ export interface components {
        * @description what the assistant asked for, of what tik knows
        */
       asked: components["schemas"]["Permission"][];
-      /** Portfolios */
+      /**
+       * Portfolios
+       * @description the person's own, never the demo
+       */
       portfolios: components["schemas"]["ConsentPortfolioOut"][];
+      /**
+       * Demo
+       * @description what the person may allow in the demo, which anyone may connect; null when there is none
+       */
+      demo: components["schemas"]["Permission"][] | null;
       /** Connections */
       connections: components["schemas"]["ConsentConnectionOut"][];
       /**

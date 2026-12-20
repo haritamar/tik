@@ -36,7 +36,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from tik import connections
-from tik.access import role_in
+from tik.access import demo_portfolio, role_in
 from tik.config import AuthConfig
 from tik.connector import AUTHORIZE_PATH, TOKEN_PATH, address, clients
 from tik.connector.permissions import OF_ROLE, OFFLINE, Permission, parse, write
@@ -215,7 +215,7 @@ class Agreed:
     """What a person agreed to on the consent page."""
 
     user: User
-    portfolio_id: int
+    portfolio_id: int | None  # None: the demo
     allowed: frozenset[Permission]
     connection_id: int | None  # the connection it renews; None makes one
 
@@ -270,7 +270,7 @@ class _CodeGrant(AuthorizationCodeGrant):  # type: ignore[misc]
         user = session.get(User, code.user_id, populate_existing=True)
         if user is None or user.session_version != code.session_version:
             return None
-        if usable_role(session, self.server.auth, user, code.portfolio_id) is None:
+        if opened(session, self.server.auth, user, code.portfolio_id) is None:
             return None
         if code.connection_id is None and open_count(session, user.id) >= MAX_CONNECTIONS:
             return None
@@ -292,7 +292,7 @@ class _RefreshGrant(RefreshTokenGrant):  # type: ignore[misc]
             return None
         if token.connection.client_id != self.request.client.row.id:
             return None
-        if usable(session, self.server.auth, token.connection.id)[0] is None:
+        if usable(session, self.server.auth, token.connection.id) is None:
             return None  # refused as any other bad token, so the assistant asks to sign in again
         if token.row.discarded_at is None and token.row.replaced_at is None:
             return token
@@ -377,22 +377,29 @@ def end_for_reuse(session: Session, connection_id: int) -> None:
     log.warning("connector: connection %d ended, as a replaced token was used", connection_id)
 
 
-def usable_role(session: Session, auth: AuthConfig, user: User, portfolio_id: int) -> Role | None:
-    """The person's role in the portfolio now, None when a connection to it may not be used: they
-    may no longer sign in or open it, or it is the demo, which nobody connects."""
+def opened(
+    session: Session, auth: AuthConfig, user: User, portfolio_id: int | None
+) -> tuple[int, Role] | None:
+    """The portfolio a connection opens now and the person's role in it; None when it may not be
+    used: they may no longer sign in or open the portfolio. A connection to the demo (None) opens
+    the one shown now, and never another; one to a portfolio never opens the demo."""
     if user.is_local or not is_allowed(session, auth, user.email):
         return None
+    if portfolio_id is None:
+        demo = demo_portfolio(session)
+        return None if demo is None else (demo.id, Role.VIEW)
     portfolio = session.get(Portfolio, portfolio_id)
     if portfolio is None or portfolio.is_demo:
         return None
-    return role_in(session, user, portfolio_id)
+    role = role_in(session, user, portfolio_id)
+    return None if role is None else (portfolio_id, role)
 
 
 def usable(
     session: Session, auth: AuthConfig, connection_id: int
-) -> tuple[User | None, Connection | None, Role | None]:
-    """The person, connection and role behind an open connection; None for each when it may not be
-    used now."""
+) -> tuple[User, Connection, int, Role] | None:
+    """The person and connection behind an open connection, with the portfolio it opens now and the
+    person's role there; None when it may not be used now."""
     found = session.execute(
         select(User, Connection)
         .join(Connection, Connection.user_id == User.id)
@@ -400,9 +407,9 @@ def usable(
         .execution_options(populate_existing=True)
     ).first()
     if found is None:
-        return None, None, None
-    role = usable_role(session, auth, found[0], found[1].portfolio_id)
-    return (found[0], found[1], role) if role is not None else (None, None, None)
+        return None
+    opens = opened(session, auth, found[0], found[1].portfolio_id)
+    return (found[0], found[1], *opens) if opens is not None else None
 
 
 def open_count(session: Session, user_id: int) -> int:
@@ -710,6 +717,7 @@ class Caller:
     role: Role
     allowed: frozenset[Permission]
     client: str
+    demo: bool  # the connection is to the demo: `portfolio_id` is the one shown now
 
 
 def call(session: Session, auth: AuthConfig, access_token: str) -> Caller | None:
@@ -743,17 +751,19 @@ def call(session: Session, auth: AuthConfig, access_token: str) -> Caller | None
         return None
     if found.access_until <= now:
         return None
-    user, connection, role = usable(session, auth, found.connection_id)
-    if user is None or connection is None or role is None:
+    behind = usable(session, auth, found.connection_id)
+    if behind is None:
         return None
+    user, connection, portfolio_id, role = behind
     client = session.get_one(ConnectorClient, connection.client_id)
     return Caller(
         connection_id=connection.id,
         user_id=user.id,
-        portfolio_id=connection.portfolio_id,
+        portfolio_id=portfolio_id,
         role=role,
         allowed=parse(connection.allowed) & OF_ROLE[role],
         client=client.address,
+        demo=connection.portfolio_id is None,
     )
 
 

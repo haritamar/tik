@@ -32,6 +32,7 @@ function consent(over: Record<string, unknown> = {}) {
       { id: 1, name: "Mine", role: "manage", offered: ALL, has_other_members: false },
       { id: 2, name: "Shared", role: "view", offered: ALL, has_other_members: true },
     ] satisfies Portfolio[],
+    demo: null,
     connections: [],
     full: false,
     ...over,
@@ -40,7 +41,7 @@ function consent(over: Record<string, unknown> = {}) {
 
 function connection(
   id: number,
-  portfolio: number,
+  portfolio: number | null,
   allowed: string[],
   agreed: string,
   used: string | null,
@@ -288,6 +289,59 @@ describe("the consent page", () => {
     expect(screen.getByText(c.consent.noPortfolios)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: c.consent.allow })).toBeNull();
     expect(screen.getByRole("button", { name: c.consent.decline })).toBeEnabled();
+  });
+
+  it("offers the demo apart from the person's own portfolios, to read only", async () => {
+    await open(consent({ demo: ALL, asked: ["read", "details", "prepare"] }));
+    const select = screen.getByRole("combobox");
+    expect(select).toHaveValue("1"); // never the demo by itself
+    expect(screen.queryByText(c.demo.note)).toBeNull();
+    const own = within(select).getByRole("group", { name: c.consent.own });
+    expect(
+      within(own)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Mine", "Shared"]);
+    fireEvent.click(details());
+    fireEvent.change(select, { target: { value: "demo" } });
+    expect(select).toHaveDisplayValue(c.demo.name);
+    expect(screen.getByText(c.demo.note)).toBeInTheDocument();
+    expect(screen.getByText(c.demo.read.line)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(c.permissions.details.withoutIt))).toBeNull();
+    const boxes = screen.getAllByRole("checkbox");
+    expect(boxes).toHaveLength(2);
+    const ofDemo = screen.getByRole("checkbox", { name: c.demo.details.label });
+    expect(ofDemo).not.toBeChecked();
+    fireEvent.click(ofDemo);
+    fireEvent.click(allow());
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).toEqual({ portfolio_id: null, allow: ["read", "details"], renew: null });
+  });
+
+  it("offers the demo to someone with no portfolio, and renews a connection to it", async () => {
+    await open(
+      consent({
+        portfolios: [],
+        demo: ALL,
+        connections: [connection(8, null, ALL, "2026-12-01T10:00:00Z", null)],
+      }),
+    );
+    expect(screen.queryByText(c.consent.noPortfolios)).toBeNull();
+    expect(screen.getByRole("combobox")).toHaveDisplayValue(c.demo.name);
+    expect(screen.getByText(c.consent.allowedNow)).toBeInTheDocument();
+    fireEvent.click(allow());
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).toEqual({ portfolio_id: null, allow: ["read"], renew: 8 });
+  });
+
+  it("doesn't choose a demo that is gone, though a connection to it is there", async () => {
+    await open(consent({ connections: [connection(8, null, ALL, "2026-12-01T10:00:00Z", null)] }));
+    expect(screen.getByRole("combobox")).toHaveValue("1");
+    expect(screen.queryByText(c.demo.name)).toBeNull();
   });
 
   it("only offers what it has words for", async () => {

@@ -252,6 +252,7 @@ def test_the_consent_page_says_who_asks_and_where_they_are_sent_back(a: Assistan
              "offered": ["read", "details", "prepare", "settings"],
              "has_other_members": True},
         ],
+        "demo": None,
         "connections": [],
         "full": False,
     }  # fmt: skip
@@ -406,7 +407,7 @@ def test_a_viewer_may_allow_both_kinds_of_reading_and_nothing_else(a: Assistant)
     assert listed(b)[0]["allowed"] == ["read", "details"]
 
 
-def test_only_a_portfolio_of_theirs_and_never_the_demo(a: Assistant) -> None:
+def test_only_a_portfolio_of_theirs_and_never_the_demo_by_its_id(a: Assistant) -> None:
     b = a.browser
     with db(b.client).sessions.begin() as s:
         s.add_all([Portfolio(name="Demo", is_demo=True), Portfolio(name="Not theirs")])
@@ -1038,7 +1039,7 @@ def test_a_role_taken_away_counts_at_the_next_request(a: Assistant) -> None:
 
 def test_a_tool_checks_again_what_the_request_said_another_way(a: Assistant) -> None:
     """A body the SDK reads otherwise than the endpoint's own check gains nothing."""
-    who = oauth.Caller(1, 1, 1, Role.MANAGE, frozenset({Permission.READ}), "x")
+    who = oauth.Caller(1, 1, 1, Role.MANAGE, frozenset({Permission.READ}), "x", demo=False)
     token = calling.current.set(calling.Calling(who, db(a.browser.client), get_settings()))
     try:
         with pytest.raises(ToolError, match="hasn't allowed"):

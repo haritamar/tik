@@ -103,8 +103,10 @@ class Assistant:
         assert to.startswith("/#/connect/"), to
         return to.removeprefix("/#/connect/")
 
-    def agree(self, portfolio_id: int, *allow: str, renew: int | None = None, **over: Any) -> str:
-        """The person agrees; the code."""
+    def agree(
+        self, portfolio_id: int | None, *allow: str, renew: int | None = None, **over: Any
+    ) -> str:
+        """The person agrees, to a portfolio or to the demo (None); the code."""
         body = {"portfolio_id": portfolio_id, "allow": list(allow), "renew": renew}
         url = f"/api/connector/requests/{self.key(**over)}/agree"
         resp = self.browser.client.post(url, json=body)
@@ -148,7 +150,7 @@ class Assistant:
             self.refresh = resp.json()["refresh_token"]
         return resp
 
-    def connect(self, portfolio_id: int, *allow: str, renew: int | None = None) -> None:
+    def connect(self, portfolio_id: int | None, *allow: str, renew: int | None = None) -> None:
         resp = self.exchange(self.agree(portfolio_id, *allow, renew=renew))
         assert resp.status_code == 200, resp.text
 

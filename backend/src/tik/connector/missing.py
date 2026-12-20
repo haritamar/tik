@@ -20,7 +20,7 @@ from tik.analytics.series import month_end
 from tik.api.analytics_schemas import AccountHealthOut
 from tik.api.figures_cache import cached
 from tik.api.routes import datahealth, properties
-from tik.connector.calling import answer, caller, data_page, sessions
+from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions
 from tik.connector.names import (
     DATA_NOT_INSTRUCTIONS,
     AccountRef,
@@ -54,7 +54,7 @@ class Missing(BaseModel):
     due_by: date | None = Field(description="report_overdue: when it was due")
 
 
-class AllMissing(BaseModel):
+class AllMissing(ToolAnswer):
     missing: list[Missing]
     added_at: str = Field(description="the page in tik where files are added")
 
@@ -353,6 +353,9 @@ def list_missing() -> Annotated[CallToolResult, AllMissing]:
     text = "Missing from this portfolio's data:\n" + listed(
         [f"{m.kind}: {m.what} What helps: {m.helps}" for m in found.missing]
     )
+    if who.demo:
+        nothing = "This is how tik shows what is missing: nothing can be added to the demo."
+        return answer(found, f"{text}\n\n{nothing}\n\n{DATA_NOT_INSTRUCTIONS}")
     return answer(
         found,
         f"{text}\n\nThe person adds files in tik, at {found.added_at}. A report has to be the "

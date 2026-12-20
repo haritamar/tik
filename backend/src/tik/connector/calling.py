@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from typing import NamedTuple
 
 from mcp_types import CallToolResult, TextContent
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, sessionmaker
 
 from tik.config import Settings
@@ -18,6 +18,20 @@ class Calling(NamedTuple):
     who: Caller
     db: Database
     settings: Settings
+
+
+INVENTED = (
+    "This is tik's demo portfolio. All of its data is invented: none of it is this person's own, "
+    "so say so with anything you tell from it."
+)
+
+
+class ToolAnswer(BaseModel):
+    """What every tool's answer is built on."""
+
+    invented: str | None = Field(
+        None, description="given when the data is the demo's: invented, and not the person's own"
+    )
 
 
 # Set for each request by the endpoint; a tool runs in a thread that has a copy.
@@ -46,10 +60,11 @@ def settings_page() -> str:
     return f"{settings().auth.public_url}/#/settings"
 
 
-def answer(data: BaseModel, text: str) -> CallToolResult:
+def answer(data: ToolAnswer, text: str) -> CallToolResult:
     """Every answer is both: the structured data, and a text that says all of it. A tool that
-    returns this names its model: `Annotated[CallToolResult, Model]`."""
-    return CallToolResult(
-        content=[TextContent(type="text", text=text)],
-        structured_content=data.model_dump(mode="json"),
-    )
+    returns this names its model: `Annotated[CallToolResult, Model]`. One about the demo starts by
+    saying, in both, that the data is invented."""
+    found = data.model_dump(mode="json", exclude={"invented"})
+    if caller().demo:
+        found, text = {"invented": INVENTED, **found}, f"{INVENTED}\n\n{text}"
+    return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=found)

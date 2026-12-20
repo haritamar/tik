@@ -896,7 +896,7 @@ def test_the_funds_not_counted_are_grouped_by_their_years(a: Assistant) -> None:
         s.flush()
         one, two, both, late = (x.id for x in found)
         who = Caller(connection_id=0, user_id=0, portfolio_id=pid(a.browser), role=Role.MANAGE,
-                     allowed=frozenset({Permission.DETAILS}), client="")  # fmt: skip
+                     allowed=frozenset({Permission.DETAILS}), client="", demo=False)  # fmt: skip
         groups = costs._not_counted(s, Names(s, who), [
             year(2023, [one], []), year(2024, [one, both], [two, both]),
             year(2026, [one], [two, late]),

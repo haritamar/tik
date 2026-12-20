@@ -58,7 +58,7 @@ TABLES = {t.name: t for t in Base.metadata.sorted_tables}  # parents before chil
 NO_DEMO_ROWS = {
     "action_mappings": "a choice for an action tik doesn't know: the demo's files have none",
     "analytics_cache": "stored figures, made when a page is first opened",
-    "connections": "nobody connects an assistant to the demo: the consent page never offers it",
+    "connections": "one to the demo follows whichever is shown, so it names no portfolio",
     "connector_codes": "as connections",
     "connector_changes": "an assistant's change of an account, and the demo can't be changed",
     "connector_tokens": "as connections",

@@ -17,7 +17,7 @@ from tik.api.analytics_schemas import (
     YearFiguresOut,
 )
 from tik.api.routes.analytics import costs_figures
-from tik.connector.calling import answer
+from tik.connector.calling import ToolAnswer, answer
 from tik.connector.figures import (
     Currency,
     End,
@@ -89,7 +89,7 @@ class FundsNotCounted(BaseModel):
     funds: list[FundRef]
 
 
-class AllCosts(BaseModel):
+class AllCosts(ToolAnswer):
     stated: Stated
     this_year: PeriodCosts | None = Field(description="from 1 January to the end")
     same_days_last_year: PeriodCosts | None = Field(

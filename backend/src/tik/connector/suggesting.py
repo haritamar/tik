@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from tik import shared_facts, suggestions
 from tik.access import portfolio_security_ids
 from tik.connections import lock_user
-from tik.connector.calling import answer, caller, sessions
+from tik.connector.calling import ToolAnswer, answer, caller, sessions
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, SecurityRef, listed, named
 from tik.connector.proposing import still_allowed
 from tik.db.enums import PriceUnit, SecurityKind, SuggestionField
@@ -77,7 +77,7 @@ class Suggested(BaseModel):
     says: str = Field(description="what waits, or why it was refused")
 
 
-class AllSuggested(BaseModel):
+class AllSuggested(ToolAnswer):
     results: list[Suggested]
 
 
