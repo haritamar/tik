@@ -107,8 +107,8 @@ def list_prepared() -> Annotated[CallToolResult, AllPrepared]:
     if not found:
         return answer(
             AllPrepared(prepared=[]),
-            "Neither this person nor their assistants sent tik anything to approve for this "
-            "portfolio.",
+            "Nothing was sent to tik for approval in this portfolio, by this person or their "
+            "assistants.",
         )
     lines = [f"[{f.id}] {f.status}: {f.what}, sent on {day(f.sent_at.date())}" for f in found]
     return answer(
