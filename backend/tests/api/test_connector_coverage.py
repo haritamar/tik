@@ -126,6 +126,7 @@ ASKED = {
     "listPriceGaps": "list_missing",
     "listFundFeeQuestions": "list_missing",
     "listTrackFileSuggestions": "list_missing",
+    "listProperties": "list_missing",  # what their mortgages ask for
 }
 NOT_ASKED = {
     "getHealth": "whether the server runs",
@@ -188,7 +189,7 @@ def test_every_question_data_asks_is_listed() -> None:
     _, reading = operations()
     of_data = {
         name for path, name in reading.items()
-        if path.startswith(("/api/health", "/api/admin"))
+        if path.startswith(("/api/health", "/api/admin")) or path == "/api/properties"
     }  # fmt: skip
     assert ASKED.keys() & NOT_ASKED.keys() == set()
     assert of_data == ASKED.keys() | NOT_ASKED.keys()

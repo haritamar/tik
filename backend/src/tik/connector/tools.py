@@ -79,7 +79,8 @@ TOOLS: list[ConnectorTool] = [
         "list_missing",
         "List missing data",
         "What tik lacks to show the portfolio in full, and what would help: overdue reports, days "
-        "no report covers, and securities without a price, a ticker, a fee or a class.",
+        "no report covers, securities without a price, a ticker, a fee or a class, and a "
+        "mortgage's monthly notices.",
         Permission.READ,
         list_missing,
     ),
