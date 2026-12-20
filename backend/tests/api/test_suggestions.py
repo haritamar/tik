@@ -393,7 +393,7 @@ def test_funder_prices_need_a_number_of_the_exchange(a: Assistant, fund: int) ->
 def test_a_source_given_to_the_fee_since_stays(a: Assistant, fund: int) -> None:
     b = a.browser
     with db(b.client).sessions.begin() as s:
-        s.add(FundMetadata(security_id=fund, is_manual=True, ter_pct=D("0.4"), source="Old"))
+        s.add(FundMetadata(security_id=fund, is_manual=True, mgmt_fee_pct=D("0.4"), source="Old"))
     sent(b, fund)
     q = decided(b, "accept")
     with db(b.client).sessions.begin() as s:
@@ -401,7 +401,7 @@ def test_a_source_given_to_the_fee_since_stays(a: Assistant, fund: int) -> None:
     assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
     with db(b.client).sessions() as s:
         row = s.get_one(FundMetadata, fund)
-        assert (row.ter_pct, row.source) == (D("0.4"), "New")
+        assert (row.mgmt_fee_pct, row.ter_pct, row.source) == (D("0.4"), None, "New")
 
 
 def test_a_suggestion_ends_when_it_can_no_longer_be_entered(a: Assistant, fund: int) -> None:

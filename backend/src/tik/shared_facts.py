@@ -66,7 +66,8 @@ FUND_COLUMNS = {
     F.BONDS: "bond_exposure_pct",
 }
 # What the row says of its fee: gone with the fee that they described.
-OF_THE_FEE = ("mgmt_fee_pct", "source", "source_url", "as_of")
+SOURCE_OF_FEE = ("source", "source_url", "as_of")
+OF_THE_FEE = ("mgmt_fee_pct", *SOURCE_OF_FEE)
 CHOICES: dict[SuggestionField, tuple[str, ...]] = {
     F.ASSET_CLASS: (
         *(c.value for c in AssetClass if c is not AssetClass.UNCLASSIFIED),
@@ -457,8 +458,8 @@ def take_back(
             split.ratio = Decimal(undo["ratio"])
     elif field in FUND_COLUMNS:
         row = session.get_one(FundMetadata, security.id)
-        if field is F.FEE and any(getattr(row, c) is not None for c in OF_THE_FEE):
-            undo = {FUND_COLUMNS[field]: undo[FUND_COLUMNS[field]]}  # described anew since
+        if field is F.FEE and any(getattr(row, c) is not None for c in SOURCE_OF_FEE):
+            undo = {c: old for c, old in undo.items() if c not in SOURCE_OF_FEE}  # described anew
         for column, old in undo.items():
             if old is not None and column == "as_of":
                 old = date.fromisoformat(old)
