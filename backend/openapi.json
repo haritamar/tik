@@ -18543,6 +18543,15 @@
               }
             ],
             "description": "to accept a merge: the `merges_as` of `merge`"
+          },
+          "links": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Links",
+            "description": "the address of each of the question's `links`",
+            "default": []
           }
         },
         "type": "object",

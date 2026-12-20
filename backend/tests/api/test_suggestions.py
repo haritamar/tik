@@ -20,7 +20,6 @@ from tik.db.enums import (
     AssetClass,
     CashModel,
     ClaimField,
-    ClaimStatus,
     CurrencySource,
     ImportStatus,
     Institution,
@@ -30,6 +29,7 @@ from tik.db.enums import (
     SecurityKind,
     SplitSource,
     SuggestionField,
+    SuggestionStatus,
 )
 from tik.db.models import (
     Account,
@@ -40,7 +40,6 @@ from tik.db.models import (
     Portfolio,
     Price,
     Security,
-    SecurityClaim,
     SecurityClassification,
     SecuritySplit,
     SecuritySuggestion,
@@ -389,6 +388,45 @@ def test_funder_prices_need_a_number_of_the_exchange(a: Assistant, fund: int) ->
         s.get_one(Security, bare).tase_number = None
     hold(b, pid(b), bare)
     code(send(b, bare, "ticker", "funder"), "bad_ticker")
+
+
+def test_a_source_given_to_the_fee_since_stays(a: Assistant, fund: int) -> None:
+    b = a.browser
+    with db(b.client).sessions.begin() as s:
+        s.add(FundMetadata(security_id=fund, is_manual=True, ter_pct=D("0.4"), source="Old"))
+    sent(b, fund)
+    q = decided(b, "accept")
+    with db(b.client).sessions.begin() as s:
+        s.get_one(FundMetadata, fund).source = "New"
+    assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
+    with db(b.client).sessions() as s:
+        row = s.get_one(FundMetadata, fund)
+        assert (row.ter_pct, row.source) == (D("0.4"), "New")
+
+
+def test_a_suggestion_ends_when_it_can_no_longer_be_entered(a: Assistant, fund: int) -> None:
+    b = a.browser
+    with db(b.client).sessions.begin() as s:
+        s.get_one(Security, fund).ticker = "ABC"
+    sent(b, fund, "ticker", "funder")
+    sent(b, fund, "price", **price())
+    with db(b.client).sessions.begin() as s:
+        sec = s.get_one(Security, fund)
+        sec.tase_number, sec.isin, sec.currency = None, "IE00000000X1", "USD"
+    assert statuses(b, fund) == ["ended", "ended"]
+    assert asked(b) == []
+
+
+def test_a_link_declined_before_isnt_asked_about_again(a: Assistant, fund: int) -> None:
+    """Somebody's new source asks again; going back to the declined one leaves nothing to ask."""
+    b = a.browser
+    sent(b, fund)
+    decided(b, "decline")
+    second(b, fund)
+    sent(b, fund, link=OTHER_PAGE)
+    sent(b, fund)
+    assert statuses(b, fund) == ["waiting"]
+    assert asked(b) == []
 
 
 def test_a_value_changed_again_since_isnt_taken_back(a: Assistant, fund: int) -> None:
@@ -758,6 +796,8 @@ def test_what_a_report_says_too_is_one_question(
     [q] = b.client.get(url).json()
     assert (q["id"], q["links"]) == (claim, [{"url": PAGE, "domain": "fund.example.com"}])
     body = {"answer": answer, "stored": "ILS", "merges_with": None}
+    error(b.client.post(f"{url}/{claim}", json=body), 409, "question_changed")  # no links shown
+    body["links"] = [PAGE]
     resp = b.client.post(f"{url}/{claim}", json=body)
     assert resp.status_code == 204, resp.text
     assert b.client.get(URL).json() == []  # changed back there too
@@ -801,6 +841,68 @@ def test_two_securities_that_become_one_keep_what_was_suggested(a: Assistant, fu
     assert {k["url"] for k in fee["links"]} == {PAGE, OTHER_PAGE}
     b.enter(MANAGER)
     assert sorted(statuses(b, fund)) == ["waiting", "waiting"]
+
+
+def merged(b: Browser, twin: int, fund: int) -> None:
+    with db(b.client).sessions.begin() as s:
+        merge_security(s, s.get_one(Security, twin), s.get_one(Security, fund))
+
+
+def test_an_answer_about_a_duplicate_cant_be_taken_back_from_the_survivor(
+    a: Assistant, fund: int
+) -> None:
+    """What accepting replaced was the duplicate's: the survivor's own entry stays."""
+    b = a.browser
+    twin = security(b, "6666666")
+    hold(b, pid(b), twin, date(2025, 2, 28))
+    with db(b.client).sessions.begin() as s:
+        s.add(FundMetadata(security_id=fund, is_manual=True, ter_pct=D("0.5"), source="Leaflet"))
+        s.add(FundMetadata(security_id=twin, is_manual=True, ter_pct=D("0.9")))
+    sent(b, twin)
+    q = decided(b, "accept")
+    merged(b, twin, fund)
+    assert b.client.get(URL).json() == []
+    error(b.client.delete(f"{URL}/{q['id']}/answer"), 409, "cannot_undo")
+    with db(b.client).sessions() as s:
+        row = s.get_one(FundMetadata, fund)
+        assert (row.ter_pct, row.source) == (D("0.5"), "Leaflet")
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["accepted"] and len(details(b, fund)["approved"]) == 1
+
+
+def test_a_merge_asks_again_about_a_source_that_wasnt_declined(a: Assistant, fund: int) -> None:
+    b = a.browser
+    twin = security(b, "6666666")
+    hold(b, pid(b), twin, date(2025, 2, 28))
+    sent(b, fund)
+    decided(b, "decline")
+    b.enter(MANAGER)
+    sent(b, twin, link=OTHER_PAGE)
+    merged(b, twin, fund)
+    earlier(b, timedelta(hours=48))
+    assert [(m["status"], m["link"]) for m in details(b, fund)["mine"]] == [("waiting", OTHER_PAGE)]
+    [q] = asked(b)
+    assert q["status"] == "waiting" and [k["url"] for k in q["links"]] == [OTHER_PAGE]
+
+
+def test_an_approved_price_from_before_they_held_it_isnt_shown(a: Assistant, fund: int) -> None:
+    """It would say that another portfolio held the security then."""
+    b = a.browser
+    b.enter(OTHER)
+    hold(b, b.portfolio("Theirs"), fund, date(2016, 1, 31))
+    sent(b, fund, "price", **price(day="2016-03-01"))
+    decided(b, "accept")
+    b.enter(OTHER)
+    assert len(details(b, fund)["approved"]) == 1
+    b.enter(MANAGER)
+    assert details(b, fund)["approved"] == []
+    # One from since then shows, without its source.
+    b.enter(OTHER)
+    sent(b, fund, "price", **price())
+    decided(b, "accept")
+    b.enter(MANAGER)
+    [seen] = details(b, fund)["approved"]
+    assert (seen["value"]["day"], seen["links"]) == ("2025-02-03", [])
 
 
 def test_what_a_person_or_a_portfolio_sent_goes_with_them(a: Assistant, fund: int) -> None:
@@ -863,6 +965,18 @@ def test_an_assistant_suggests_and_the_admin_decides(a: Assistant, fund: int) ->
     assert {p["status"] for p in data["prepared"]} == {"accepted"}
 
 
+def test_a_coins_price_is_in_whole_units(a: Assistant) -> None:
+    b = a.browser
+    coin = security(b, "7777777", kind=SecurityKind.CRYPTO, price_unit=PriceUnit.CRYPTO,
+                    currency="USD")  # fmt: skip
+    hold(b, pid(b), coin)
+    a.connect(pid(b), "prepare")
+    one = {"security_id": coin, "fact": "price", "value": "5", "day": "2025-02-03"}
+    cents, whole = suggest(a, one | {"unit": "hundredths"}, one | {"unit": "whole"})
+    assert cents["status"] == "refused" and "whole units" in cents["says"]
+    assert (whole["status"], whole["says"]) == ("waiting", "price on 03/02/2025: 5 USD")
+
+
 def test_an_assistant_needs_the_permission_and_the_role(a: Assistant, fund: int) -> None:
     b = a.browser
     one = {"security_id": fund, "fact": "fee", "value": "0.5", "link": PAGE, "reason": WHY}
@@ -917,4 +1031,4 @@ def test_two_answers_at_once_write_one(
     assert codes == [409]
     with db(b.client).sessions() as s:
         assert s.get_one(FundMetadata, fund).ter_pct == D("0.5")
-        assert s.scalars(select(SecurityClaim.status)).all() in ([], [ClaimStatus.OPEN])
+        assert s.scalars(select(SecuritySuggestion.status)).all() == [SuggestionStatus.ACCEPTED]

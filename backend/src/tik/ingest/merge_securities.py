@@ -40,6 +40,7 @@ from tik.db.models import (
     SecurityClaimSource,
     SecurityClassification,
     SecuritySplit,
+    SecuritySuggestion,
     SecurityTag,
     StagedTransaction,
     StatementChange,
@@ -249,6 +250,11 @@ def _merge_claims(session: Session, old: int, new: int) -> None:
         session.execute(
             update(SecurityClaim)
             .where(SecurityClaim.settled_by == claim.id)
+            .values(settled_by=same.id)
+        )
+        session.execute(
+            update(SecuritySuggestion)
+            .where(SecuritySuggestion.settled_by == claim.id)
             .values(settled_by=same.id)
         )
         have = select(SecurityClaimSource.import_id).where(SecurityClaimSource.claim_id == same.id)

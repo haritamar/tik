@@ -6937,6 +6937,12 @@ export interface components {
       settles_kind?: components["schemas"]["SecurityKind"] | null;
       /** @description to accept a merge: the `merges_as` of `merge` */
       merges_as?: components["schemas"]["SecurityKind"] | null;
+      /**
+       * Links
+       * @description the address of each of the question's `links`
+       * @default []
+       */
+      links: string[];
     };
     /**
      * SecurityKind

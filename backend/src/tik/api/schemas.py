@@ -645,6 +645,7 @@ class SecurityAnswerIn(In):
     merges_as: SecurityKind | None = Field(
         None, description="to accept a merge: the `merges_as` of `merge`"
     )
+    links: list[str] = Field([], description="the address of each of the question's `links`")
 
 
 class PriceIn(In):

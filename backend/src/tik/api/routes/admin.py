@@ -287,13 +287,17 @@ def answer_security_question(
     meanwhile answers `question_closed`, one that isn't what was shown `question_changed`, and two
     securities one account holds on the same day `merge_conflict`: nothing is written. The same
     value that someone suggested gets the same answer."""
+    if body.answer == "accept":
+        backup_database(session, settings, "answer")
     claim = session.get(SecurityClaim, claim_id)
     beside = None
-    if claim is not None:
+    if claim is not None and claim.field is ClaimField.CURRENCY:
+        claims.lock_securities(session, claim.security_id)
         beside = suggestions.beside_claims(session, [claim]).get(claim_id)
+    if {k.url for k in beside.links} != set(body.links) if beside else body.links:
+        raise ApiError(409, "question_changed", "the question changed: look again")
     try:
         if body.answer == "accept":
-            backup_database(session, settings, "answer")
             claims.accept(
                 session, claim_id, body.stored, body.merges_with,
                 kind=body.settles_kind, merges_as=body.merges_as,

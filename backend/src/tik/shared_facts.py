@@ -457,6 +457,8 @@ def take_back(
             split.ratio = Decimal(undo["ratio"])
     elif field in FUND_COLUMNS:
         row = session.get_one(FundMetadata, security.id)
+        if field is F.FEE and any(getattr(row, c) is not None for c in OF_THE_FEE):
+            undo = {FUND_COLUMNS[field]: undo[FUND_COLUMNS[field]]}  # described anew since
         for column, old in undo.items():
             if old is not None and column == "as_of":
                 old = date.fromisoformat(old)

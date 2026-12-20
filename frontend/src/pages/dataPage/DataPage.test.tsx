@@ -3989,6 +3989,7 @@ describe("the Data page", () => {
           merges_with: null,
           settles_kind: null,
           merges_as: null,
+          links: [],
         });
         expect(await screen.findByText(s.questions.noneOpen)).toBeInTheDocument();
         fireEvent.click(within(card).getByRole("button", { name: s.questions.changeAnswer }));

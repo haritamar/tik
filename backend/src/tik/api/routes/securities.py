@@ -670,7 +670,9 @@ def _suggestions_out(
         ],
         approved=[
             ApprovedFactOut(field=a.field, value=fact_out(a.fact), links=links_out(a.urls))
-            for a in suggestions.approved(session, security, user.id, user.is_admin)
+            for a in suggestions.approved(
+                session, security, portfolio.id, user.id, user.is_admin
+            )
         ],
     )  # fmt: skip
 

@@ -485,17 +485,22 @@ class Approved:
     urls: list[str]
 
 
-def approved(session: Session, security: Security, user_id: int, is_admin: bool) -> list[Approved]:
+def approved(
+    session: Session, security: Security, portfolio_id: int, user_id: int, is_admin: bool
+) -> list[Approved]:
     """The security's values that came from a suggestion and are still the ones entered. An admin
-    sees every link, a sender their own, and anyone else none."""
+    sees every link, a sender their own, and anyone else none, nor a price of a day before this
+    portfolio held the security: it would say that somebody else did."""
     out = []
+    first = first_needed_days(session, [security.id], portfolio_id).get(security.id)
     for s in session.scalars(
         select(Suggestion)
         .where(Suggestion.security_id == security.id,
                Suggestion.status == SuggestionStatus.ACCEPTED)
         .order_by(Suggestion.id)
     ).all():  # fmt: skip
-        if not can_undo(session, s):
+        fact = _fact(s)
+        if not shared_facts.entered(session, security, s.field, fact):
             continue
         urls = select(Link.url).where(Link.suggestion_id == s.id).order_by(Link.id)
         if not is_admin:
@@ -503,7 +508,11 @@ def approved(session: Session, security: Security, user_id: int, is_admin: bool)
                 Sender.suggestion_id == s.id, Sender.user_id == user_id
             )
             urls = urls.where(Link.id.in_(mine))
-        out.append(Approved(s.field, _fact(s), list(session.scalars(urls))))
+        found = list(session.scalars(urls))
+        early = fact.day is not None and (first is None or fact.day < first)
+        if s.field is SuggestionField.PRICE and early and not (is_admin or found):
+            continue
+        out.append(Approved(s.field, fact, found))
     return out
 
 
@@ -511,10 +520,15 @@ def domain(url: str) -> str:
     return urlsplit(url).hostname or ""
 
 
+def _declined(session: Session, mine: SecuritySuggestionSender) -> bool:
+    return session.get_one(Link, mine.link_id).declined_at is not None
+
+
 def merge(session: Session, old: int, new: int) -> None:
     """Two securities became one (`merge_security`): what was suggested for the duplicate is
     suggested for the survivor. Where both have the same suggestion, the survivor's answer stands,
-    with the links and the senders of both."""
+    with the links and the senders of both, and a source that wasn't there at a decline asks again.
+    What accepting one replaced was the duplicate's own, so that answer can't be changed back."""
     mine = {
         (s.field, s.value): s
         for s in session.scalars(select(Suggestion).where(Suggestion.security_id == new))
@@ -522,19 +536,28 @@ def merge(session: Session, old: int, new: int) -> None:
     for s in session.scalars(select(Suggestion).where(Suggestion.security_id == old)).all():
         same = mine.get((s.field, s.value))
         if same is None:
-            s.security_id = new
+            s.security_id, s.replaced = new, None
             continue
         kept = {k.url: k for k in session.scalars(select(Link).where(
             Link.suggestion_id == same.id))}  # fmt: skip
         people = {
-            (p.user_id, p.portfolio_id)
+            (p.user_id, p.portfolio_id): p
             for p in session.scalars(select(Sender).where(Sender.suggestion_id == same.id))
         }
         for link in session.scalars(select(Link).where(Link.suggestion_id == s.id)).all():
             senders = session.scalars(select(Sender).where(Sender.link_id == link.id)).all()
             own = kept.get(link.url)
+            asks = own is None and link.declined_at is None
+            if asks and same.status is SuggestionStatus.DECLINED:
+                _wait_again(same)
             for sender in senders:
-                if (sender.user_id, sender.portfolio_id) in people:
+                theirs = people.get((sender.user_id, sender.portfolio_id))
+                # One row for each person: the one whose source still asks.
+                if theirs is not None and asks and _declined(session, theirs):
+                    session.delete(theirs)
+                    session.flush()
+                    theirs = None
+                if theirs is not None:
                     session.delete(sender)
                 else:
                     sender.suggestion_id = same.id
