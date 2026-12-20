@@ -11,7 +11,7 @@ import {
   renderWithProviders,
   ret,
 } from "../../testing/fakeApi";
-import { missingOf } from "./PropertyCard";
+import { missingOf, missingStatements } from "./PropertyCard";
 import { amountOf, type Property, type PropertyFigures } from "./realEstateApi";
 import { RealEstatePage } from "./RealEstatePage";
 
@@ -25,7 +25,15 @@ function serve(
     role = "manage",
     change,
     leftOut = [],
-  }: { role?: "manage" | "view"; change?: string[]; leftOut?: number[] } = {},
+    owed = "0",
+    equity = "1120000",
+  }: {
+    role?: "manage" | "view";
+    change?: string[];
+    leftOut?: number[];
+    owed?: string;
+    equity?: string;
+  } = {},
 ) {
   sent.length = 0;
   const codes = [...(change ?? [])];
@@ -35,6 +43,8 @@ function serve(
     "/api/analytics/properties": {
       end: "2026-11-15",
       value: "1120000",
+      owed,
+      equity,
       left_out: leftOut,
       properties: figures,
     },
@@ -89,6 +99,35 @@ const LIVED_IN_FIGURES: PropertyFigures = {
   })),
 };
 
+type Estimate = NonNullable<Property["estimate"]>;
+const OWED = { owed: "500000", equity: "620000", mortgage_as_of: "2025-12-31" };
+const NOTHING_OWED = { owed: "0", equity: "1120000", mortgage_as_of: null };
+
+/** The flat with a mortgage, by its last statement. */
+function mortgaged(over: Partial<Estimate> = {}, owed: Partial<Estimate> = OWED): Property {
+  const estimate = FLAT.estimate && { ...FLAT.estimate, ...owed, ...over };
+  return { ...FLAT, has_mortgage: true, estimate };
+}
+
+const CASH = {
+  start: "2025-01-01",
+  end: "2025-12-31",
+  net_rent: "36000",
+  paid: "30000",
+  left: "6000",
+  own_money: "430000",
+  rate: 0.014,
+};
+const MORTGAGED_FIGURES: PropertyFigures = {
+  ...FLAT_FIGURES,
+  owed_ils: "500000",
+  equity_ils: "620000",
+  cash_on_cash: CASH,
+};
+
+const tiles = () =>
+  [...document.querySelectorAll('[data-fb="kpi"]')].map((tile) => tile.textContent);
+
 describe("the Real estate page", () => {
   it("shows a property's value, its XIRR and its return by year", async () => {
     serve([FLAT], [FLAT_FIGURES]);
@@ -134,20 +173,63 @@ describe("the Real estate page", () => {
     expect(card).not.toHaveTextContent("XIRR since");
   });
 
-  it("says what is owed once a mortgage statement is in", async () => {
-    const estimate = FLAT.estimate && {
-      ...FLAT.estimate,
+  it("shows what is owed, the equity and the cash left once a mortgage statement is in", async () => {
+    serve([mortgaged({ mortgage_known_from: "2024-01-01" })], [MORTGAGED_FIGURES], {
       owed: "500000",
       equity: "620000",
-      mortgage_as_of: "2025-12-31",
-      mortgage_known_from: "2024-01-01",
-    };
-    serve([{ ...FLAT, has_mortgage: true, estimate }], [FLAT_FIGURES]);
+    });
     renderWithProviders(<RealEstatePage />);
     const card = await screen.findByRole("region", { name: "The flat" });
-    expect(card).toHaveTextContent("Still owed on its mortgage: ₪500,000 on 31/12/2025");
+    expect(tiles()).toEqual([
+      "Estimated value of all properties₪1,120,0001 property, at its estimated value today.",
+      "Owed on mortgages₪500,000By the banks' latest yearly statements.",
+      expect.stringContaining("Your equity₪620,000The value less"),
+    ]);
+    expect(card).toHaveTextContent("Mortgage left₪500,000By the bank's statement of 31/12/2025.");
+    expect(card).toHaveTextContent("Your equity₪620,000");
+    expect(card).not.toHaveTextContent("Still owed on its mortgage");
     expect(card).toHaveTextContent("Its figures start on 01/01/2024");
     expect(card).not.toHaveTextContent("before the mortgage");
+    expect(card).toHaveTextContent("on your own money, after the mortgage");
+    expect(within(card).getByRole("heading", { name: "Cash on cash, 2025" })).toBeVisible();
+    expect(card).toHaveTextContent(
+      "Net rent of ₪36,000, less ₪30,000 of mortgage payments, left you ₪6,000. " +
+        "That is 1.4% of the ₪430,000 of your own money in it.",
+    );
+  });
+
+  it.each([
+    [{ left: "-6000", rate: -0.014 }, "left you ₪6,000 short. That is -1.4% of the"],
+    [{ own_money: null, rate: null }, "Its share of your own money isn't shown"],
+    [{ own_money: "0", rate: null }, "the whole purchase was borrowed"],
+  ])("says a year's cash that fell short, or has no share: %j", async (over, said) => {
+    const cash = { ...CASH, ...over, start: "2025-03-01" };
+    serve([mortgaged()], [{ ...MORTGAGED_FIGURES, cash_on_cash: cash }]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(card).toHaveTextContent(said);
+    expect(within(card).getByRole("heading", { name: /^Cash on cash, 2025 from/ })).toBeVisible();
+  });
+
+  it("names the properties whose mortgage isn't counted", async () => {
+    const waits = { ...mortgaged({ before_mortgage: true }, NOTHING_OWED), name: "Waits" };
+    const unknown = { ...mortgaged({ owed: null, equity: null }), account_id: 8, name: "New" };
+    serve([waits, unknown], [FLAT_FIGURES, { ...FLAT_FIGURES, account_id: 8, equity_ils: null }]);
+    renderWithProviders(<RealEstatePage />);
+    await screen.findByRole("region", { name: "Waits" });
+    const [, owed, equity] = tiles();
+    expect(owed).toContain("Owed on mortgages—");
+    expect(owed).toContain("Without the mortgage of Waits:");
+    expect(owed).toContain("Without New: what is owed on it isn't known yet");
+    expect(equity).toContain("₪1,120,000");
+  });
+
+  it("has no mortgage tiles without a mortgage, or once it is paid off", async () => {
+    serve([mortgaged({ owed: "0", equity: "1120000" })], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(tiles()).toHaveLength(1);
+    expect(card).not.toHaveTextContent("Mortgage left");
   });
 
   it("shows a property in dollars in both currencies, and says what it can't", async () => {
@@ -183,13 +265,14 @@ describe("the Real estate page", () => {
     const second = screen.getByRole("region", { name: "Other" });
     expect(second).toHaveTextContent("There is no figure in shekels");
     expect(second).toHaveTextContent("It can't be worked out");
-    expect(screen.getByText(/This is before mortgages/)).toHaveTextContent("1 property");
+    expect(tiles()[0]).toContain("1 property");
     expect(screen.getByText(/an exchange rate is missing/)).toHaveTextContent("Without Other");
   });
 
   it("on a phone: the latest years, and the other properties short until opened", async () => {
     media.phoneWidth = true;
-    serve([FLAT, LIVED_IN], [FLAT_FIGURES, LIVED_IN_FIGURES]);
+    const home = { ...mortgaged(), account_id: 6, name: "Home", occupancy: "lived_in" as const };
+    serve([FLAT, home], [FLAT_FIGURES, LIVED_IN_FIGURES]);
     renderWithProviders(<RealEstatePage />);
     const card = await screen.findByRole("region", { name: "The flat" });
     const years = within(card).getByRole("list");
@@ -198,7 +281,7 @@ describe("the Real estate page", () => {
     expect(within(years).getAllByRole("listitem")).toHaveLength(6);
 
     const second = screen.getByRole("region", { name: "Home" });
-    expect(second).toHaveTextContent("₪1,120,000");
+    expect(second).toHaveTextContent("₪1,120,000Mortgage left₪500,000Your equity₪620,000Show");
     expect(second).not.toHaveTextContent("Return by year");
     fireEvent.click(within(second).getByRole("button", { name: "Show the details of Home" }));
     expect(second).toHaveTextContent("Return by year");
@@ -239,6 +322,30 @@ describe("what is missing", () => {
       "costs",
       "area",
     ]);
+  });
+
+  it("names the mortgage statements that aren't in, up to the last year that ended", () => {
+    const before = mortgaged({ before_mortgage: true }, NOTHING_OWED);
+    expect(missingOf(before, FLAT_FIGURES, "2026-11-15")).toEqual(["statement"]);
+    const late = mortgaged({ mortgage_as_of: "2023-12-31", mortgage_missing_years: [2021] });
+    expect(missingStatements(late, "2026-11-15")).toEqual([2021, 2024, 2025]);
+    expect(missingOf(late, FLAT_FIGURES, "2026-11-15")).toEqual(["statements"]);
+    expect(missingOf({ ...late, has_mortgage: null }, FLAT_FIGURES, "2026-11-15")).toEqual([
+      "statements",
+    ]);
+    const paidOff = mortgaged({ mortgage_as_of: "2023-12-31", owed: "0" });
+    expect(missingOf(paidOff, FLAT_FIGURES, "2026-11-15")).toEqual([]);
+    expect(missingOf(mortgaged(), FLAT_FIGURES, "2026-11-15")).toEqual([]);
+    expect(missingOf(mortgaged(), FLAT_FIGURES, "2025-11-15")).toEqual([]);
+  });
+
+  it("leads to Data for a missing mortgage statement", async () => {
+    serve([mortgaged({ mortgage_as_of: "2019-12-31" })], [MORTGAGED_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(
+      within(card).getByRole("link", { name: /mortgage statements for 2020, 2021/ }),
+    ).toHaveAttribute("href", "#/data");
   });
 
   it("opens the form or the values, or leads to Data", async () => {

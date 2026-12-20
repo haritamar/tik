@@ -156,3 +156,8 @@ export function amountOf(text: string): string | null {
 export function isSome(amount: string): boolean {
   return /[1-9]/.test(amount);
 }
+
+/** Whether a bank's statement says that something is still owed on its mortgage. */
+export function owesOn({ estimate }: Property): boolean {
+  return estimate?.owed != null && estimate.mortgage_as_of !== null && isSome(estimate.owed);
+}

@@ -441,6 +441,74 @@ def test_the_propertys_own_return_is_before_its_mortgage(client: TestClient) -> 
     assert after["xirr"]["rate"] != before["xirr"]["rate"]
 
 
+def test_the_page_shows_what_is_owed_and_the_cash_left(client: TestClient) -> None:
+    """1,000,000 and 50,000 of costs, 600,000 of it borrowed: 450,000 of the owner's own. In 2023,
+    100,000 of rent less 10,000 of insurance and 66,000 of payments leaves 24,000: 5.33%."""
+    home = add(client, first_value=BOUGHT, purchase_costs="50000")["account_id"]
+    value(client, home, "2024-12-31", "1100000")
+    rows = ["01/03/2023,rent,owner,ILS,100000,,", "02/03/2023,insurance,owner,ILS,10000,,"]
+    save(client, *rows)
+    before = get(client, "properties")
+    [p] = before["properties"]
+    assert (D(before["owed"]), D(before["equity"])) == (0, D(before["value"]))
+    assert (D(p["owed_ils"]), p["equity_ils"], p["cash_on_cash"]) == (0, p["value_ils"], None)
+
+    statement(client, home, 2023, "550000", {"2023-07-15": "66000"},
+              principal="50000", interest="16000")  # fmt: skip
+    found = get(client, "properties")
+    [p] = found["properties"]
+    assert (D(found["owed"]), D(p["owed_ils"])) == (550000, 550000)
+    assert D(found["equity"]) == D(p["equity_ils"]) == D(found["value"]) - 550000
+    cash = p["cash_on_cash"]
+    assert (cash["start"], cash["end"]) == ("2023-01-01", "2023-12-31")
+    assert [D(cash[k]) for k in ("net_rent", "paid", "left", "own_money")] == [
+        90000, 66000, 24000, 450000]  # fmt: skip
+    assert cash["rate"] == pytest.approx(24000 / 450000)
+
+    # The latest statement's year counts. A renovation is the owner's money too; the principal
+    # repaid by then changes nothing.
+    save(client, *rows, "01/02/2024,improvement,owner,ILS,30000,,",
+         "01/03/2024,rent,owner,ILS,60000,,")  # fmt: skip
+    statement(client, home, 2024, "500000", {"2024-07-15": "66000"},
+              principal="50000", interest="16000")  # fmt: skip
+    [p] = get(client, "properties")["properties"]
+    cash = p["cash_on_cash"]
+    assert (cash["end"], D(cash["left"]), D(cash["own_money"])) == ("2024-12-31", -6000, 480000)
+    assert cash["rate"] == pytest.approx(-6000 / 480000)
+
+
+def test_cash_on_cash_needs_rent_and_what_was_borrowed(client: TestClient) -> None:
+    """No line without rent, and no rate where the loan already ran before the first statement:
+    what was borrowed at the purchase isn't known."""
+    home = add(client, first_value=BOUGHT | {"date": "2021-06-01"})["account_id"]
+    statement(client, home, 2023, "550000", {"2023-01-15": "66000"}, principal="50000",
+              interest="16000")  # fmt: skip
+    [p] = get(client, "properties")["properties"]
+    assert p["cash_on_cash"] is None
+    save(client, "01/03/2023,rent,owner,ILS,90000,,")
+    [p] = get(client, "properties")["properties"]
+    cash = p["cash_on_cash"]
+    assert (D(cash["left"]), cash["own_money"], cash["rate"]) == (24000, None, None)
+
+
+def test_cash_on_cash_of_a_part_year_and_of_no_own_money(client: TestClient) -> None:
+    """Bought in July wholly with a loan: only the year from then on, and no rate. A mortgage
+    that was paid off leaves no line."""
+    home = add(client, first_value=BOUGHT | {"date": "2023-07-01"})["account_id"]
+    save(client, "01/08/2023,rent,owner,ILS,20000,,")
+    payments = {"2023-08-15": "5000", "2023-09-15": "5000"}
+    statement(client, home, 2023, "994000", payments, principal="6000", interest="4000")
+    [p] = get(client, "properties")["properties"]
+    cash = p["cash_on_cash"]
+    assert cash["start"] == "2023-07-01"
+    assert [D(cash[k]) for k in ("net_rent", "paid", "left", "own_money")] == [
+        20000, 10000, 10000, 0]  # fmt: skip
+    assert cash["rate"] is None
+    statement(client, home, 2024, "0", {"2024-01-15": "994000"}, principal="994000")
+    [p] = get(client, "properties")["properties"]
+    assert (p["cash_on_cash"], D(p["owed_ils"])) == (None, 0)
+
+
 def test_what_was_owed_before_it_is_known_is_never_shown(client: TestClient) -> None:
     home = add(client, first_value=BOUGHT | {"date": "2021-01-01"})["account_id"]
     statement(client, home, 2023, "490000", {"2023-05-15": "10000"}, principal="10000")

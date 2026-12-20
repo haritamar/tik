@@ -338,11 +338,12 @@ def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
     home.notices_dismissed_to = date(today.year - 2, 12, 1)
     flat = add_property(
         session, portfolio, name=FLAT, country="IL", city="Be'er Sheva",
-        occupancy=Occupancy.RENTED, has_mortgage=False, area_sqm=Decimal(64), today=today,
+        occupancy=Occupancy.RENTED, has_mortgage=True, area_sqm=Decimal(64), today=today,
         index_series=index_of("IL", "Be'er Sheva"),
         first=Value(flat_since(today), Decimal(890_000), PropertyValueKind.PURCHASE),
     )  # fmt: skip
     set_purchase_costs(session, flat, Decimal(31_500))
+    flat.notices_dismissed_to = today.replace(day=1)  # it has only the yearly statements
     _place(flat, 31.2439, 34.7939)
     session.commit()
 

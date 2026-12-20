@@ -2549,7 +2549,14 @@
     "value": "Estimated value of all properties",
     "valueNote_one": "{{count}} property, at its estimated value today.",
     "valueNote_other": "{{count}} properties, at their estimated values today.",
-    "mortgageNotIn": "This is before mortgages. What is owed on one comes off your net worth once the bank's yearly statement is on Data.",
+    "mortgages": "Owed on mortgages",
+    "mortgagesNote": "By the banks' latest yearly statements.",
+    "equity": "Your equity",
+    "equityNote": "The value less what is owed on the mortgage, so it is an estimate too.",
+    "noStatement": "Without the mortgage of <names/>: the bank's yearly statement isn't on Data yet. Until it is, the whole value counts as yours.",
+    "owedUnknown": "Without <names/>: what is owed on it isn't known yet, so it isn't in your equity either.",
+    "mortgageLeft": "Mortgage left",
+    "mortgageLeftNote": "By the bank's statement of {{date}}.",
     "leftOut": "Without <names/>: an exchange rate is missing. It comes with the next update of market data.",
     "use": {
       "rented": "Rented out",
@@ -2575,6 +2582,7 @@
       "title": "Return by year",
       "asIf": "The property's own return, as if it was bought without a loan. It rests on estimated values.",
       "noRent": "No rent is recorded, so the income return counts none.",
+      "xirrMortgage": "The XIRR in the last row is on your own money, after the mortgage.",
       "year": "Year",
       "income": "Income return",
       "capital": "Capital return",
@@ -2609,7 +2617,10 @@
       "area": "The metropolitan area, so that a house-price index carries the value.",
       "value": "A newer value: the last one entered is over a year old.",
       "rent": "The rent and the costs, in a file you add on Data.",
-      "mortgage": "Whether it has a mortgage."
+      "mortgage": "Whether it has a mortgage.",
+      "statement": "The bank's yearly mortgage statement, to take what is owed off the value.",
+      "statements_one": "The bank's mortgage statement for {{years}}.",
+      "statements_other": "The bank's mortgage statements for {{years}}."
     },
     "rentTo": "The last rent recorded is from {{date}}.",
     "toData": "Add a file on Data",
@@ -2765,6 +2776,16 @@
       "monthsOf": "Monthly amounts of {{name}} in {{year}}",
       "nothingYear": "no statement or notices yet",
       "atLeast": "at least: another bank account's notice for this month is missing"
+    },
+    "cash": {
+      "title": "Cash on cash, {{year}}",
+      "help": "What cash on cash means",
+      "left": "Net rent of {{rent}}, less {{paid}} of mortgage payments, left you {{left}}.",
+      "short": "Net rent of {{rent}}, less {{paid}} of mortgage payments, left you {{left}} short.",
+      "share": "That is {{rate}} of the {{own}} of your own money in it.",
+      "unknown": "Its share of your own money isn't shown, as the price or what was borrowed at the purchase isn't known.",
+      "none": "It has no share of your own money, as the whole purchase was borrowed.",
+      "explain": "The cash a year left you after the mortgage, out of your own money in the property: all that was put in by then, less what was borrowed at the purchase. Principal you repaid since doesn't change it. It is for the latest year with a yearly statement, and a part of a year isn't turned into a yearly rate."
     }
   },
   "connector": {

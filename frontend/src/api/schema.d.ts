@@ -2013,7 +2013,7 @@ export interface paths {
     };
     /**
      * Property Returns
-     * @description What the properties are worth together, and each one's own return by year.
+     * @description What the properties are worth and owe together, and each one's own return by year.
      */
     get: operations["getPropertyFigures"];
     put?: never;
@@ -2966,6 +2966,48 @@ export interface components {
      * @enum {string}
      */
     CashModel: "inside" | "outside";
+    /**
+     * CashOnCashOut
+     * @description A year's cash after the mortgage, out of the owner's own money in the property. In the
+     *     property's currency.
+     */
+    CashOnCashOut: {
+      /**
+       * Start
+       * Format: date
+       */
+      start: string;
+      /**
+       * End
+       * Format: date
+       */
+      end: string;
+      /**
+       * Net Rent
+       * @description rent less running costs, without mortgage interest
+       */
+      net_rent: string;
+      /**
+       * Paid
+       * @description the mortgage's payments in it, principal and interest
+       */
+      paid: string;
+      /**
+       * Left
+       * @description net_rent - paid
+       */
+      left: string;
+      /**
+       * Own Money
+       * @description the money put in by its end, less what was borrowed at the purchase; null when either isn't known
+       */
+      own_money: string | null;
+      /**
+       * Rate
+       * @description left / own_money, not annualized; null without `own_money`, or when none of the money was the owner's
+       */
+      rate: number | null;
+    };
     /**
      * CashPairOut
      * @description Money out of one account and into another of the portfolio's, a few days apart: one move?
@@ -5476,6 +5518,16 @@ export interface components {
        */
       value: string;
       /**
+       * Owed
+       * @description on their mortgages, in shekels, but those whose `owed_ils` is null
+       */
+      owed: string;
+      /**
+       * Equity
+       * @description value less what is owed, in shekels, but those whose `equity_ils` is null
+       */
+      equity: string;
+      /**
        * Left Out
        * @description account ids with no exchange rate
        */
@@ -5583,6 +5635,18 @@ export interface components {
        * @description null without an exchange rate
        */
       value_ils: string | null;
+      /**
+       * Owed Ils
+       * @description owed on its mortgage, in shekels; 0 without a statement of one, null without an exchange rate or while what it owes isn't known
+       */
+      owed_ils: string | null;
+      /**
+       * Equity Ils
+       * @description value_ils - owed_ils
+       */
+      equity_ils: string | null;
+      /** @description of the latest year with a mortgage statement; null for a home its owner lives in, with nothing owed today, or with no rent recorded by that year's end */
+      cash_on_cash: components["schemas"]["CashOnCashOut"] | null;
       /**
        * Periods
        * @description by calendar year, the oldest first

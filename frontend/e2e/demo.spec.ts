@@ -131,10 +131,22 @@ test("a year of the demo's mortgage opens to its months, one of them worked out"
     window.localStorage.setItem("tik-portfolio", "demo");
   });
   await page.goto(`${BASE}/#/real-estate`);
-  const years = page.locator('[data-fb="mortgage-years"]');
+  const years = page.locator('[data-fb="mortgage-years"]').first();
   await years.getByRole("button").nth(1).click(slowly); // last year: its statement is in
   await expect(years.getByRole("table").getByRole("row")).toHaveCount(13);
   await expect(years.getByText(words().realEstate.mortgage.workedOut)).toHaveCount(1);
+});
+
+test("the demo's rented home says what its mortgage left in cash", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem("tik-portfolio", "demo");
+  });
+  await page.goto(`${BASE}/#/real-estate`);
+  const flat = page.locator('[data-fb="property-card"]').nth(1);
+  await expect(flat.locator('[data-fb="property-owed"]')).toBeVisible(slowly);
+  await expect(flat.locator('[data-fb="property-equity"]')).toBeVisible();
+  const cash = flat.locator('[data-fb="cash-on-cash"]');
+  await expect(cash).toContainText("%");
 });
 
 test("someone with no portfolio opens the demo by its link, and a security in it", async ({

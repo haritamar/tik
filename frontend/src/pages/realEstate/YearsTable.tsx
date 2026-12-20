@@ -4,12 +4,19 @@ import { type CSSProperties, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useLanguage } from "../../i18n/LanguageProvider";
-import { formatDate, formatMoney, formatPercent } from "../../lib/format";
+import { formatMoney, formatPercent } from "../../lib/format";
 import { Isolated } from "../../lib/Isolated";
 import { PHONE_QUERY } from "../../shell/nav";
 import { token } from "../../theme/theme";
 import { InfoButton } from "../InfoButton";
-import { isSome, type Property, type PropertyFigures, type PropertyPeriod } from "./realEstateApi";
+import { periodName } from "./periodName";
+import {
+  isSome,
+  owesOn,
+  type Property,
+  type PropertyFigures,
+  type PropertyPeriod,
+} from "./realEstateApi";
 
 /** How many years a phone shows before the rest are asked for. */
 const LATEST = 3;
@@ -67,14 +74,6 @@ export function YearsTable({
   const pct = (v: number | null) =>
     v === null ? "—" : formatPercent(v, language, { signed: true });
 
-  const yearName = (p: PropertyPeriod) => {
-    const year = p.start.slice(0, 4);
-    if (!p.start.endsWith("-01-01"))
-      return t("returns.fromDate", { year, date: formatDate(p.start, { short: true }) });
-    if (!p.end.endsWith("-12-31"))
-      return t("returns.toDate", { year, date: formatDate(p.end, { short: true }) });
-    return year;
-  };
   const cell = (p: PropertyPeriod, c: Column): ReactNode => {
     const rates = { income: p.income, capital: p.capital, total: p.total, totalIls: p.total_ils };
     if (c === "yield")
@@ -167,6 +166,7 @@ export function YearsTable({
           <Text fz={13} c={token("muted")}>
             {t("realEstate.years.asIf")}
             {rented && figures.last_rent === null && ` ${t("realEstate.years.noRent")}`}
+            {xirr !== null && owesOn(property) && ` ${t("realEstate.years.xirrMortgage")}`}
           </Text>
         </Stack>
       </Group>
@@ -182,7 +182,7 @@ export function YearsTable({
                 }}
               >
                 <Text fz={15} fw={600} mb={6}>
-                  {p === null ? sinceName : yearName(p)}
+                  {p === null ? sinceName : periodName(p, t)}
                 </Text>
                 <dl
                   style={{
@@ -244,7 +244,7 @@ export function YearsTable({
               {shown.map((p) => (
                 <tr key={p.start} style={{ borderTop: `1px solid ${token("soft")}` }}>
                   <th scope="row" style={{ ...padded, fontWeight: 500 }}>
-                    {yearName(p)}
+                    {periodName(p, t)}
                   </th>
                   {columns.map((c) => (
                     <td key={c} style={padded}>

@@ -10,18 +10,39 @@ import { Isolated } from "../../lib/Isolated";
 import { token } from "../../theme/theme";
 import { Card, CardTitle } from "../common";
 import { ActionButton } from "../dataPage/ui";
+import { CashOnCash } from "./CashOnCash";
 import { Location } from "./Location";
 import { MortgageYears } from "./MortgageYears";
-import { isSome, type Property, type PropertyFigures, startOf } from "./realEstateApi";
+import { isSome, owesOn, type Property, type PropertyFigures, startOf } from "./realEstateApi";
 import { YearsTable } from "./YearsTable";
 
-function Stat({ label, value, children }: { label: string; value: string; children: ReactNode }) {
+/** A figure with its lines. `width`: what it takes before the row wraps. `small`: on a phone's
+ * short card, where two fit in a row. */
+function Stat({
+  label,
+  value,
+  width,
+  small,
+  fb,
+  children,
+}: {
+  label: string;
+  value: string;
+  width: number;
+  small: boolean;
+  fb?: string;
+  children: ReactNode;
+}) {
   return (
-    <Stack gap={2} style={{ flex: "1 1 260px", minWidth: 0 }}>
+    <Stack
+      gap={2}
+      style={{ flex: `1 1 ${String(small ? 130 : width)}px`, minWidth: 0 }}
+      {...(fb ? { "data-fb": fb } : {})}
+    >
       <Text fz={14} c={token("muted")}>
         {label}
       </Text>
-      <Text fz={26} fw={700}>
+      <Text fz={small ? 20 : 26} fw={700}>
         <Isolated>{value}</Isolated>
       </Text>
       {children}
@@ -37,7 +58,29 @@ function Line({ children, fb }: { children: ReactNode; fb?: string }) {
   );
 }
 
-type MissingKey = "purchase" | "costs" | "city" | "area" | "value" | "rent" | "mortgage";
+type MissingKey =
+  | "purchase"
+  | "costs"
+  | "city"
+  | "area"
+  | "value"
+  | "rent"
+  | "mortgage"
+  | "statement"
+  | "statements";
+
+/** The years whose mortgage statement isn't in: between two that are, and since the last one
+ * while something is owed, up to the last year that has ended. */
+export function missingStatements({ estimate }: Property, today: string): number[] {
+  if (!estimate?.mortgage_as_of) return [];
+  const last = Number(estimate.mortgage_as_of.slice(0, 4));
+  const owes = estimate.owed === null || isSome(estimate.owed);
+  const since = owes ? Math.max(0, Number(today.slice(0, 4)) - 1 - last) : 0;
+  return [
+    ...estimate.mortgage_missing_years,
+    ...Array.from({ length: since }, (_, n) => last + 1 + n),
+  ];
+}
 
 /** What would make the property's figures better, the most telling first. None of it blocks. */
 export function missingOf(
@@ -56,12 +99,16 @@ export function missingOf(
       : []),
     ...(checked !== undefined && checked < yearsBefore(today, 1) ? (["value"] as const) : []),
     ...(rented && figures?.last_rent === null ? (["rent"] as const) : []),
-    ...(property.has_mortgage === null ? (["mortgage"] as const) : []),
+    ...(property.has_mortgage === null && !property.estimate?.mortgage_as_of
+      ? (["mortgage"] as const)
+      : []),
+    ...(property.estimate?.before_mortgage ? (["statement"] as const) : []),
+    ...(missingStatements(property, today).length > 0 ? (["statements"] as const) : []),
   ];
 }
 
-/** One property: its value and where it is from, its XIRR, and its return by year. `short`: only
- * the name and the two figures until its details are asked for (a phone's other properties). */
+/** One property: its value and where it is from, what is owed on it, its XIRR, and its return by
+ * year. `short`: only the name and the figures until its details are asked for (a phone's other properties). */
 export function PropertyCard({
   property,
   figures,
@@ -89,9 +136,12 @@ export function PropertyCard({
   const since = start ? (start.month_only ? formatMonth(start.date) : formatDate(start.date)) : "";
   const address = [property.street, property.city].filter(Boolean).join(", ");
   const livedIn = property.occupancy === "lived_in";
+  const owes = owesOn(property);
+  const width = owes ? 170 : 260; // four figures and the map still fit in a desktop's row
   const abroad = currency !== "ILS";
   const xirr = figures?.xirr?.rate ?? null;
   const missing = canManage ? missingOf(property, figures, todayIso()) : [];
+  const years = missingStatements(property, todayIso());
   const held = figures && isSome(figures.held) ? figures.held : null;
   return (
     <Card fb="property-card" aria-labelledby={titleId}>
@@ -122,7 +172,12 @@ export function PropertyCard({
       </Group>
       <Group gap={24} align="flex-start">
         {estimate && (
-          <Stat label={t("realEstate.estimated")} value={money(estimate.value)}>
+          <Stat
+            label={t("realEstate.estimated")}
+            value={money(estimate.value)}
+            width={width}
+            small={!open}
+          >
             {open && (
               <>
                 <Line>
@@ -139,7 +194,7 @@ export function PropertyCard({
                       : formatDate(estimate.checked_day),
                   })}
                 </Line>
-                {mortgageParts(estimate, true, money, t).map((said) => (
+                {mortgageParts(estimate, true, money, t, !owes).map((said) => (
                   <Line key={said} fb="property-mortgage">
                     {said}
                   </Line>
@@ -162,8 +217,36 @@ export function PropertyCard({
             )}
           </Stat>
         )}
+        {owes && estimate?.owed && estimate.equity && estimate.mortgage_as_of && (
+          <>
+            <Stat
+              label={t("realEstate.mortgageLeft")}
+              value={money(estimate.owed)}
+              width={width}
+              small={!open}
+              fb="property-owed"
+            >
+              {open && (
+                <Line>
+                  {t("realEstate.mortgageLeftNote", { date: formatDate(estimate.mortgage_as_of) })}
+                </Line>
+              )}
+            </Stat>
+            <Stat
+              label={t("realEstate.equity")}
+              value={money(estimate.equity)}
+              width={width}
+              small={!open}
+              fb="property-equity"
+            >
+              {open && <Line>{t("realEstate.equityNote")}</Line>}
+            </Stat>
+          </>
+        )}
         {figures && !livedIn && (
           <Stat
+            width={width}
+            small={!open}
             label={t(estimate?.before_mortgage ? "realEstate.xirrMortgage" : "realEstate.xirr", {
               date: since,
             })}
@@ -202,6 +285,9 @@ export function PropertyCard({
           xirr={xirr === null ? null : pct(xirr)}
         />
       )}
+      {open && figures?.cash_on_cash && (
+        <CashOnCash property={property} cash={figures.cash_on_cash} />
+      )}
       {open && property.mortgage && (
         <MortgageYears property={property} years={property.mortgage.years} />
       )}
@@ -226,9 +312,14 @@ export function PropertyCard({
           <ul style={{ margin: 0, paddingInlineStart: 18 }}>
             {missing.map((k) => (
               <li key={k} style={{ fontSize: 14 }}>
-                {k === "rent" ? (
+                {k === "rent" || k === "statement" || k === "statements" ? (
                   <Anchor href="#/data" c={token("link")} fz={14} style={LINK}>
-                    {t("realEstate.missing.rent")}
+                    {k === "statements"
+                      ? t("realEstate.missing.statements", {
+                          count: years.length,
+                          years: years.join(", "),
+                        })
+                      : t(`realEstate.missing.${k}`)}
                   </Anchor>
                 ) : (
                   <UnstyledButton

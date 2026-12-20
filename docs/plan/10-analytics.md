@@ -142,6 +142,12 @@ An account left out of the valuation (it never had a value; `AllocationOut.left_
 - Expected values: 1,050,000 put in on 1 January (50,000 of it costs), 52,500 of net rent and a value of 1,071,000 at the year's end are 5% + 2% = 7%. Then 100,000 of renovation with half of the year left, 56,050 of net rent and 1,227,050 at the end are 5% + 5% of D = 1,121,000.
 - A mortgage isn't in these figures (#30): they are before it, and a payment of it is neither money put into the property nor a cost of it. The XIRR is the account's, so it is the owner's money, after the mortgage.
 
+**Cash on cash (`property_returns.py`, #319; defined with the maintainer, 11/12/2026).** A year's cash view of the owner's money, for a rented property with something owed today: (net rent − the mortgage's payments) ÷ the owner's own money in it, which is all the money put into the property by the year's end less what was borrowed at the purchase. Principal repaid later doesn't change it, nor does money borrowed later.
+
+- It is of the latest year with a mortgage statement, as only a statement lists the payments. In the year of the property's first day both the rent and the payments count from that day, and it isn't annualized.
+- There is no line with no rent recorded by that year's end: the payments alone would say nothing. There are only amounts, and no share, without a purchase or where what was borrowed at it isn't known (the returns start after the first day), and where none of the money was the owner's.
+- Expected values: 1,000,000 bought with 600,000 borrowed and 50,000 of costs is 450,000 of own money. 90,000 of net rent less 66,000 of payments leaves 24,000, 5.33% of it. With 30,000 of renovation the next year, 60,000 of net rent and the same payments are −6,000 out of 480,000.
+
 **Risk (`risk.py`, #335).** Three figures beside the XIRR and TWR of a whole period, so that two accounts with the same return but a different way there don't look alike. They follow the period, scope, currency and view of the returns; volatility and the worst fall also follow nominal or real. Calendar years and tags have none.
 
 - **The series** is the TWR's growth at month ends (`periods.chained_growth`), so money put in or taken out never moves a figure, and a deposit can't hide a fall. A month counts when it is whole (the period covers it) and something was held at both its ends; a month whose first day is the first buy counts too.
