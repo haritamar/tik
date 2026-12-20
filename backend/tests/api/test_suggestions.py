@@ -20,6 +20,7 @@ from tik.db.enums import (
     AssetClass,
     CashModel,
     ClaimField,
+    ClaimStatus,
     CurrencySource,
     ImportStatus,
     Institution,
@@ -40,6 +41,7 @@ from tik.db.models import (
     Portfolio,
     Price,
     Security,
+    SecurityClaim,
     SecurityClassification,
     SecuritySplit,
     SecuritySuggestion,
@@ -728,6 +730,23 @@ def test_a_listed_split_stays(a: Assistant, fund: int) -> None:
     assert statuses(b, fund) == ["ended"]
 
 
+def test_a_waiting_split_ends_once_the_price_source_lists_one_that_day(
+    a: Assistant, fund: int
+) -> None:
+    """The same split or another: neither can be entered any more."""
+    b = a.browser
+    sent(b, fund, "split", "10", day="2025-02-03")
+    sent(b, fund, "split", "4", day="2025-02-04")
+    assert len(asked(b)) == 2
+    with db(b.client).sessions.begin() as s:
+        for day, ratio in ((3, 10), (4, 2)):
+            s.add(SecuritySplit(security_id=fund, date=date(2025, 2, day), ratio=D(ratio),
+                                source=SplitSource.YFINANCE))  # fmt: skip
+    assert asked(b) == []
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["ended", "ended"]
+
+
 def test_only_who_manages_a_portfolio_that_holds_it_may_send(a: Assistant, fund: int) -> None:
     b = a.browser
     family = pid(b)
@@ -883,6 +902,180 @@ def test_a_merge_asks_again_about_a_source_that_wasnt_declined(a: Assistant, fun
     assert [(m["status"], m["link"]) for m in details(b, fund)["mine"]] == [("waiting", OTHER_PAGE)]
     [q] = asked(b)
     assert q["status"] == "waiting" and [k["url"] for k in q["links"]] == [OTHER_PAGE]
+
+
+def own_fee(b: Browser, sid: int, pct: str) -> None:
+    with db(b.client).sessions.begin() as s:
+        s.add(FundMetadata(security_id=sid, is_manual=True, ter_pct=D(pct)))
+
+
+@pytest.mark.parametrize("survivors", ["declined", "waiting"])
+@pytest.mark.parametrize("answer", ["accept", "decline"])
+def test_who_had_it_accepted_for_a_duplicate_waits_when_a_merge_asks_again(
+    a: Assistant, fund: int, survivors: str, answer: str
+) -> None:
+    b = a.browser
+    own_fee(b, fund, "0.8")  # stays after the merge, so the value isn't in use
+    twin = security(b, "6666666")
+    sent(b, fund)
+    if survivors == "declined":
+        decided(b, "decline")
+    with db(b.client).sessions() as s:
+        [first] = s.scalars(select(SecuritySuggestion.id))
+    second(b, twin)
+    sent(b, twin, link=OTHER_PAGE)
+    [q] = [q for q in asked(b) if q["status"] == "waiting" and q["id"] != first]
+    assert decide(b, q, "accept").status_code == 204
+    b.enter(OTHER)
+    assert statuses(b, twin) == ["accepted"]
+    merged(b, twin, fund)
+    earlier(b, timedelta(hours=48))
+    assert statuses(b, fund) == ["waiting"]
+    b.enter(MANAGER)
+    assert statuses(b, fund) == [survivors]
+    q = decided(b, answer)
+    assert OTHER_PAGE in {k["url"] for k in q["links"]}
+    b.enter(OTHER)
+    assert statuses(b, fund) == ["accepted" if answer == "accept" else "declined"]
+
+
+def test_a_source_declined_for_the_survivor_leaves_its_sender_as_they_were(
+    a: Assistant, fund: int
+) -> None:
+    """Only a source that the open question shows waits for its answer."""
+    b = a.browser
+    own_fee(b, fund, "0.8")
+    twin = security(b, "6666666")
+    hold(b, pid(b), twin, date(2025, 2, 28))
+    sent(b, twin)
+    second(b, fund)
+    sent(b, fund)
+    decided_for(b, fund, "decline")
+    b.enter(ADMIN)
+    hold(b, b.portfolio("Third"), twin)
+    sent(b, twin, link=OTHER_PAGE)
+    decided_for(b, twin, "accept")
+    merged(b, twin, fund)
+    earlier(b, timedelta(hours=48))
+    [q] = [q for q in asked(b) if q["status"] == "waiting"]
+    assert [k["url"] for k in q["links"]] == [OTHER_PAGE]
+    for person, status in ((MANAGER, "accepted"), (OTHER, "declined"),
+                           (ADMIN, "waiting")):  # fmt: skip
+        b.enter(person)
+        assert statuses(b, fund) == [status]
+
+
+def decided_for(b: Browser, sid: int, answer: str) -> None:
+    [q] = [q for q in asked(b) if q["status"] == "waiting" and q["security_id"] == sid]
+    assert decide(b, q, answer).status_code == 204
+
+
+@pytest.mark.parametrize(
+    ("field", "body"),
+    [("fee", {}), ("region", {"value": "israel"}), ("ticker", {"value": "ABC.TA"}),
+     ("price", price()), ("split", {"value": "10", "day": "2025-02-03"})],
+)  # fmt: skip
+def test_a_value_accepted_for_a_duplicate_stays_so_where_the_merge_brings_it(
+    a: Assistant, fund: int, field: str, body: dict[str, Any]
+) -> None:
+    """The survivor had none: the value entered for the duplicate is the one in use."""
+    b = a.browser
+    twin = security(b, "6666666")
+    hold(b, pid(b), twin, date(2025, 1, 30))
+    sent(b, twin, field, **body, link=OTHER_PAGE)
+    decided_for(b, twin, "accept")
+    second(b, fund)
+    sent(b, fund, field, **body)
+    decided_for(b, fund, "decline")
+    merged(b, twin, fund)
+    assert [q for q in asked(b) if q["status"] == "waiting"] == []
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["accepted"]
+    [seen] = details(b, fund)["approved"]
+    assert [k["url"] for k in seen["links"]] == [OTHER_PAGE]
+    b.enter(OTHER)
+    assert statuses(b, fund) == ["accepted"]
+
+
+@pytest.mark.parametrize("answer", ["accept", "keep"])
+def test_a_claims_merge_takes_along_the_suggestion_it_settled(
+    a: Assistant, claimed: tuple[int, int], answer: str
+) -> None:
+    """The survivor has the same claim: changing its answer back takes the suggestion's back."""
+    b = a.browser
+    twin, claim = claimed
+    url = "/api/admin/security-questions"
+    b.enter(ADMIN)
+    body = {"answer": answer, "stored": "ILS", "merges_with": None, "links": [PAGE]}
+    assert b.client.post(f"{url}/{claim}", json=body).status_code == 204
+    stays = security(b, "6666666", currency="ILS", currency_source=CurrencySource.MANUAL)
+    with db(b.client).sessions.begin() as s:
+        if answer == "accept":  # the currency that the duplicate has now
+            s.get_one(Security, stays).currency = "USD"
+        source = s.scalars(select(Import.id)).first()
+        assert source is not None
+        s.add(SecurityClaim(security_id=stays, field=ClaimField.CURRENCY, value="USD",
+                            status=ClaimStatus.PENDING, created_at=datetime.now(UTC),
+                            final=False))  # fmt: skip
+        s.flush()
+        same = claims.find(s, stays, ClaimField.CURRENCY, "USD")
+        assert same is not None and same.id != claim
+        kept = same.id
+    merged(b, twin, stays)
+    with db(b.client).sessions() as s:
+        [moved] = s.scalars(select(SecuritySuggestion))
+        assert (moved.security_id, moved.settled_by) == (stays, kept)
+    assert b.client.delete(f"{url}/{kept}/answer").status_code == 204
+    with db(b.client).sessions() as s:
+        [moved] = s.scalars(select(SecuritySuggestion))
+        assert (moved.status, moved.settled_by) == (SuggestionStatus.WAITING, None)
+    b.enter(MANAGER)
+    assert statuses(b, stays) == ["waiting"]
+
+
+def test_a_claims_answer_in_use_after_a_merge_can_still_be_changed_back(
+    a: Assistant, claimed: tuple[int, int]
+) -> None:
+    """The survivor had no currency and its own suggestion was declined: the duplicate's answer
+    stands, and changing it back takes back what both senders see."""
+    b = a.browser
+    twin, claim = claimed
+    stays = security(b, "6666666", currency=None)
+    second(b, stays)
+    sent(b, stays, "currency", "USD", link=OTHER_PAGE)
+    decided_for(b, stays, "decline")
+    url = "/api/admin/security-questions"
+    body = {"answer": "accept", "stored": "ILS", "merges_with": None, "links": [PAGE]}
+    assert b.client.post(f"{url}/{claim}", json=body).status_code == 204
+    merged(b, twin, stays)
+    earlier(b, timedelta(hours=48))
+    for person in (MANAGER, OTHER):
+        b.enter(person)
+        assert statuses(b, stays) == ["accepted"]
+    b.enter(ADMIN)
+    assert b.client.delete(f"{url}/{claim}/answer").status_code == 204
+    for person, status in ((MANAGER, "waiting"), (OTHER, "declined")):
+        b.enter(person)
+        assert statuses(b, stays) == [status]
+
+
+def test_a_value_the_survivor_cant_take_ends_for_everyone(a: Assistant) -> None:
+    """Accepted for the duplicate, but a report states another currency for the survivor."""
+    b = a.browser
+    twin, stays = security(b, currency=None), security(b, "6666666", currency=None)
+    hold(b, pid(b), twin)
+    sent(b, twin, "currency", "USD")
+    decided_for(b, twin, "accept")
+    second(b, stays)
+    sent(b, stays, "currency", "USD", link=OTHER_PAGE)
+    with db(b.client).sessions.begin() as s:
+        row = s.get_one(Security, stays)
+        row.currency, row.currency_source = "ILS", CurrencySource.REPORT
+    merged(b, twin, stays)
+    assert asked(b) == []
+    for person in (MANAGER, OTHER):
+        b.enter(person)
+        assert statuses(b, stays) == ["ended"]
 
 
 def test_an_approved_price_from_before_they_held_it_isnt_shown(a: Assistant, fund: int) -> None:

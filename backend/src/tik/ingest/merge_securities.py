@@ -452,7 +452,6 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
     _merge_fees(session, old, new)
     _merge_yahoo_mix(session, old, new)
     _merge_claims(session, old, new)
-    suggestions.merge(session, old, new)
     # The user's own answers: a portfolio's tags on the duplicate move to the survivor (one it
     # already has is dropped), and the survivor's own classification wins over the duplicate's.
     have_tags = set(session.scalars(
@@ -495,5 +494,6 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
     ):  # the same currency, better known: stated by a report, or picked where it was assumed
         survivor.currency_source = duplicate.currency_source
     _merge_prices(session, duplicate, survivor, theirs, mine)
+    suggestions.merge(session, old, new)  # last: it reads what tik uses for the survivor now
     session.delete(duplicate)
     session.flush()
