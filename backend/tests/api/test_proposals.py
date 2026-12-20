@@ -4,7 +4,7 @@ each in the app, and nothing counts before that. Invented data."""
 # ruff: noqa: F811  (fixtures imported from test_connector and test_auth)
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from io import BytesIO
 from threading import Thread
@@ -14,12 +14,22 @@ import pytest
 from openpyxl import load_workbook
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from tik import proposals
 from tik.api.errors import ApiError
+from tik.api.routes import proposals as proposal_routes
 from tik.connector import proposing
 from tik.db.base import Base
-from tik.db.enums import ProposalStatus, Role, SecurityKind, TransactionType, TransferOutcome
+from tik.db.enums import (
+    CashModel,
+    Institution,
+    ProposalStatus,
+    Role,
+    SecurityKind,
+    TransactionType,
+    TransferOutcome,
+)
 from tik.db.models import (
     Account,
     ActionMapping,
@@ -37,9 +47,12 @@ from tik.db.models import (
 )
 from tik.ingest.errors import ImportError_
 from tik.ingest.merge_securities import MergeConflictError
+from tik.reconcile import transfers
 from tik.reconcile.closed import ClosedError
+from tik.reconcile.health import AccountHealth
 from tik.reconcile.kind_questions import KindClosedError
 
+from ..analytics.test_known import World
 from .connector import Assistant
 from .connector_portfolio import Made
 from .test_auth import db, fake, hosted  # noqa: F401 (fixtures)
@@ -699,6 +712,86 @@ def test_a_person_who_left_leaves_their_proposals(a: Assistant, found: Made) -> 
     [p] = shown(a)
     assert p["sender"] is None and p["mine"] is False
     assert approve(a, p)["not_approved"] == []
+
+
+def sent_units(a: Assistant, security: int, day: date) -> None:
+    """Another forty units of the security left the same account."""
+    with db(a.browser.client).sessions.begin() as s:
+        out = s.scalars(
+            select(Transaction).where(Transaction.security_id == security, Transaction.type == OUT)
+        ).first()
+        assert out is not None
+        fields = {
+            c.key: getattr(out, c.key) for c in Transaction.__table__.columns if c.key != "id"
+        }
+        at: dict[str, Any] = {"fingerprint": f"out {security} {day}", "value_date": day}
+        s.add(Transaction(**fields | at))
+
+
+def about(a: Assistant, security: int) -> list[dict[str, Any]]:
+    return [q for q in by_kind(a)["transfer"] if [x["id"] for x in q["securities"]] == [security]]
+
+
+def test_an_arrival_uses_the_units_up_for_the_next_transfer(a: Assistant, found: Made) -> None:
+    """The account holds the units of one of the two: once their arrival is recorded, the other
+    transfer is still asked about as it was shown."""
+    held = found.securities["held"]
+    sent_units(a, held, date(2025, 4, 20))
+    first, second = about(a, held)
+    propose(a, one(first, "arrival:"), one(second, "sold"))
+    assert approve(a, *shown(a))["not_approved"] == []
+    assert statuses(a) == ["approved", "approved"]
+
+
+def test_a_second_arrival_where_the_first_took_the_units_is_left(a: Assistant, found: Made) -> None:
+    """Two accounts each hold the units of one transfer, and both transfers are said to have
+    arrived in the same one: the first takes its units, so the second is asked about again."""
+    held = found.securities["held"]
+    sent_units(a, held, date(2025, 4, 20))
+    with db(a.browser.client).sessions.begin() as s:
+        w = World(s)
+        s.delete(w.portfolio)
+        w.portfolio, w.count = s.get_one(Portfolio, pid(a.browser)), 5000
+        other = w.account("Another taker", Institution.OTSAR, CashModel.OUTSIDE)
+        w.file(other, period=(date(2025, 1, 1), date(2025, 12, 31)))
+        w.holdings(other, date(2025, 12, 31), {s.get_one(Security, held): "40"})
+        other_id = other.id
+    to = f"arrival:{found.accounts['Got units']}"
+    propose(a, *(one(q, to) for q in about(a, held)))
+    first, second = shown(a)
+    got = approve(a, first, second)
+    assert got["approved"] == [first["id"]]
+    assert got["not_approved"] == [{"id": second["id"], "code": "proposal_gone"}]
+    asked = a.browser.client.get("/api/health/transfers").json()["arrivals"]
+    assert [(x["out_id"], x["account_id"]) for x in asked] == [
+        (second["arrivals"][0]["out_id"], other_id)
+    ]
+
+
+def test_many_transfers_read_the_accounts_once(
+    a: Assistant, found: Made, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Approving more of them doesn't read every account's health again for each (#382)."""
+    read: list[int] = []
+    real = transfers.healths_of
+
+    def counted(session: Session, portfolio_id: int) -> dict[int, AccountHealth]:
+        if session.info.get("uncached"):  # the approval's own, not the stored figures made after it
+            read.append(portfolio_id)
+        return real(session, portfolio_id)
+
+    for module in (transfers, proposal_routes):
+        monkeypatch.setattr(module, "healths_of", counted)
+    gone = found.securities["gone"]
+    days = [date(2025, 4, n) for n in (16, 17, 20)]
+    for day in days:
+        sent_units(a, gone, day)
+    propose(a, *(one(q, "sold") for q in about(a, gone)))
+    waits = shown(a)
+    assert len(waits) == 4
+    read.clear()
+    assert len(approve(a, *waits)["approved"]) == 4
+    assert len(read) == 2  # for what is asked at first, and for the transfers
 
 
 def test_two_movements_just_alike_cant_be_told_apart(a: Assistant, found: Made) -> None:

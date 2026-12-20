@@ -34,6 +34,8 @@ answer (a pair, an arrival, an outcome) can be undone, which returns the suggest
 from __future__ import annotations
 
 import hashlib
+from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -324,29 +326,39 @@ def _transfer_outs(session: Session, portfolio_id: int) -> list[Transaction]:
     )
 
 
-def _healths(session: Session, portfolio_id: int) -> dict[int, AccountHealth]:
+def healths_of(session: Session, portfolio_id: int) -> dict[int, AccountHealth]:
+    """The health of each account, by id. Whoever keeps it across answers about transfers reads
+    again the account that an arrival was added to (`confirm_arrival`): no other answer changes
+    what a health is made of, as none reads a pair or an outcome."""
     from tik.reconcile.health import account_health  # health doesn't import this module
 
     accounts = session.scalars(reported_accounts(portfolio_id))
     return {a.id: account_health(session, a) for a in accounts}
 
 
-def _reported_since(session: Session, account_id: int, since: datetime, day: date) -> bool:
-    """Whether the account's transactions first reached back to `day` after `since`: new
-    evidence about a transfer that day (a newly added account, or its coverage extended back).
-    The same period imported again (a later report, or an API source exporting from its first
-    day on every fetch) is the evidence the portfolio already answered with."""
-    first = min(
-        session.scalars(
-            select(Import.imported_at).where(
-                Import.account_id == account_id,
-                Import.status == ImportStatus.COMMITTED,
-                Import.report_kind == ReportKind.TRANSACTIONS,
-                Import.period_from <= day,
-            )
-        ),
-        default=None,
-    )
+def _report_starts(
+    session: Session, account_ids: Iterable[int]
+) -> dict[int, list[tuple[date, datetime]]]:
+    """Each account's imported transaction reports: the first day and when it was imported."""
+    found: dict[int, list[tuple[date, datetime]]] = defaultdict(list)
+    for account_id, start, at in session.execute(
+        select(Import.account_id, Import.period_from, Import.imported_at).where(
+            Import.account_id.in_(list(account_ids)),
+            Import.status == ImportStatus.COMMITTED,
+            Import.report_kind == ReportKind.TRANSACTIONS,
+        )
+    ):
+        if account_id is not None and start is not None:
+            found[account_id].append((start, at))
+    return found
+
+
+def _reported_since(starts: list[tuple[date, datetime]], since: datetime, day: date) -> bool:
+    """Whether the account's transactions (its `_report_starts`) first reached back to `day` after
+    `since`: new evidence about a transfer that day (a newly added account, or its coverage
+    extended back). The same period imported again (a later report, or an API source exporting from
+    its first day on every fetch) is the evidence the portfolio already answered with."""
+    first = min((at for start, at in starts if start <= day), default=None)
     return first is not None and first > since
 
 
@@ -364,11 +376,24 @@ def suggest_arrivals(
     outs = _transfer_outs(session, portfolio_id)
     if not outs:
         return []
-    health = healths if healths is not None else _healths(session, portfolio_id)
+    health = healths if healths is not None else healths_of(session, portfolio_id)
     accounts = [h.account for h in health.values()]
     paired = {
         p.out_id for p in (pairs if pairs is not None else suggest_pairs(session, portfolio_id))
     }
+    # Arrivals with no sender known, as (account, security).
+    unpaired = session.execute(
+        select(Transaction.account_id, Transaction.security_id)
+        .where(
+            Transaction.account_id.in_([a.id for a in accounts]),
+            Transaction.security_id.in_({o.security_id for o in outs}),
+            Transaction.type == TransactionType.SECURITY_TRANSFER_IN,
+            Transaction.transfer_ref.is_(None),
+        )
+        .distinct()
+    )
+    arrived = {(account_id, security_id) for account_id, security_id in unpaired}
+    reported = _report_starts(session, health)
     suggestions = []
     # Units already suggested, per account and security, when only that account fits: the same
     # units can't have arrived twice. Several fitting accounts claim nothing (the user picks).
@@ -389,20 +414,12 @@ def suggest_arrivals(
                 continue
             answered = out.transfer_outcome_at
             if answered is not None and not _reported_since(
-                session, account.id, answered, out.value_date
+                reported.get(account.id, []), answered, out.value_date
             ):
                 continue  # the portfolio already answered with this account's data in tik
             key = (account.id, out.security_id)
             held = h.opening.quantities.get(out.security_id, Decimal(0)) - claimed.get(key, 0)
-            arrived = session.scalar(
-                select(Transaction.id).where(
-                    Transaction.account_id == account.id,
-                    Transaction.security_id == out.security_id,
-                    Transaction.type == TransactionType.SECURITY_TRANSFER_IN,
-                    Transaction.transfer_ref.is_(None),
-                )
-            )
-            if held >= units and arrived is None:
+            if held >= units and key not in arrived:
                 fits.append(account.id)
         if len(fits) == 1:
             key = (fits[0], out.security_id)
@@ -441,7 +458,7 @@ def unmatched_outs(
     outs = [o for o in _transfer_outs(session, portfolio_id) if o.transfer_outcome is None]
     if not outs:
         return []
-    health = healths if healths is not None else _healths(session, portfolio_id)
+    health = healths if healths is not None else healths_of(session, portfolio_id)
     pairs = pairs if pairs is not None else suggest_pairs(session, portfolio_id)
     if arrivals is None:
         arrivals = suggest_arrivals(session, portfolio_id, pairs, health)
@@ -472,9 +489,12 @@ class Questions:
     cash_pairs: list[CashPairSuggestion]
 
 
-def transfer_questions(session: Session, portfolio_id: int) -> Questions:
-    """Every open transfer question, computing the suggestions and health once."""
-    healths = _healths(session, portfolio_id)
+def transfer_questions(
+    session: Session, portfolio_id: int, healths: dict[int, AccountHealth] | None = None
+) -> Questions:
+    """Every open transfer question, computing the suggestions and health once. `healths`, when
+    given, is the accounts' health now."""
+    healths = healths if healths is not None else healths_of(session, portfolio_id)
     pairs = suggest_pairs(session, portfolio_id)
     arrivals = suggest_arrivals(session, portfolio_id, pairs, healths)
     return Questions(
@@ -644,9 +664,16 @@ def undo(session: Session, portfolio_id: int, out_id: int) -> Literal["pair", "a
     raise ValueError("no answer to undo for this transfer")
 
 
-def confirm_arrival(session: Session, portfolio_id: int, out_id: int, account_id: int) -> str:
+def confirm_arrival(
+    session: Session,
+    portfolio_id: int,
+    out_id: int,
+    account_id: int,
+    health: AccountHealth | None = None,
+) -> str:
     """Add the arrival of a transfer that only its sender reported, paired with it; returns the
-    pair's transfer_ref. The receiving account must be another of the portfolio's accounts."""
+    pair's transfer_ref. The receiving account must be another of the portfolio's accounts;
+    `health`, when given, is its health now."""
     out = session.get(Transaction, out_id)
     account = session.get(Account, account_id)
     if out is None or account is None or account.portfolio_id != portfolio_id:
@@ -666,7 +693,7 @@ def confirm_arrival(session: Session, portfolio_id: int, out_id: int, account_id
         raise ValueError("the arrival must be in another account")
     from tik.reconcile.health import account_health
 
-    h = account_health(session, account)
+    h = health if health is not None else account_health(session, account)
     if not _within(out.value_date, h.coverage.start, h.anchor):
         raise ValueError(
             "the transfer isn't between the receiving account's start date and holdings date"

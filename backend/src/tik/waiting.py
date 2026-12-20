@@ -38,6 +38,7 @@ if TYPE_CHECKING:
         TrackLinkOut,
         UnmatchedOut,
     )
+    from tik.reconcile.health import AccountHealth
 
     type About = (
         QuietOut | SplitQuestionOut | TrackLinkOut | ClosedOut | SameFundOut | KindQuestionOut
@@ -103,12 +104,18 @@ def questions(session: Session, settings: Settings, portfolio_id: int) -> list[W
     return _questions(portfolio_id, found)
 
 
-def _transfers(session: Session, portfolio: Portfolio) -> list[tuple[str, int | None, About]]:
+def _transfers(
+    session: Session, portfolio: Portfolio, healths: dict[int, AccountHealth] | None = None
+) -> list[tuple[str, int | None, About]]:
     """One per transfer out that waits for an answer."""
     from tik.api.routes import datahealth as data  # as in `questions`
 
     found: list[tuple[str, int | None, About]] = []
-    moved = data.transfers_check(session, portfolio)
+    moved = (
+        data.transfers_check(session, portfolio)
+        if healths is None
+        else data.transfers_open(session, portfolio, healths)
+    )
     sent = data.waiting_outflows(moved)
     rows = select(Transaction).where(Transaction.id.in_(sent)).order_by(Transaction.id)
     for row in session.scalars(rows):
@@ -131,10 +138,12 @@ def _questions(portfolio_id: int, found: Iterable[tuple[str, int | None, About]]
     ]
 
 
-def transfers(session: Session, portfolio_id: int) -> list[Waiting]:
-    """The questions about transfers alone."""
+def transfers(
+    session: Session, portfolio_id: int, healths: dict[int, AccountHealth]
+) -> list[Waiting]:
+    """The questions about transfers alone, given the accounts' health now."""
     portfolio = session.get_one(Portfolio, portfolio_id)
-    return _questions(portfolio_id, _transfers(session, portfolio))
+    return _questions(portfolio_id, _transfers(session, portfolio, healths))
 
 
 def _fund_key(one: int, other: int) -> str:

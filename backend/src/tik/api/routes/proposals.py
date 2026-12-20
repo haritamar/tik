@@ -58,11 +58,11 @@ from tik.ingest.merge_securities import MergeConflictError
 from tik.proposals import Asked, Kind, State
 from tik.reconcile.closed import ClosedError, answer_closed
 from tik.reconcile.freshness import local_today
-from tik.reconcile.health import account_health
+from tik.reconcile.health import AccountHealth, account_health
 from tik.reconcile.kind_questions import KindClosedError, answer_kind
 from tik.reconcile.quiet import confirm_quiet
 from tik.reconcile.track_link import TrackLinkError, answer_track
-from tik.reconcile.transfers import DepositError, set_outcome
+from tik.reconcile.transfers import DepositError, healths_of, set_outcome
 from tik.waiting import TransferOut
 
 router = APIRouter(prefix="/proposals", tags=["proposals"])
@@ -217,9 +217,10 @@ ORDER = (Kind.QUIET, Kind.SPLIT, Kind.TRANSFER, Kind.TRACK, Kind.CLOSED, Kind.SE
 
 def _record(
     session: Session, settings: Settings, portfolio: Portfolio, user: User, p: Proposal,
-    q: Asked | None,
+    q: Asked | None, healths: dict[int, AccountHealth],
 ) -> None:  # fmt: skip
-    """The answer, as the approver's own. What an admin alone may answer is never among them."""
+    """The answer, as the approver's own. What an admin alone may answer is never among them.
+    `healths`: the accounts' health now, for an answer about a transfer."""
     answer = p.answer["answer"]
     if q is None:
         tags.add_tags(session, portfolio, proposals.tagged_security(p), p.answer["tags"])
@@ -228,7 +229,8 @@ def _record(
     if isinstance(about, TransferOut):
         out = about.row.id
         if answer == "arrival":
-            datahealth.add_arrival(session, portfolio.id, out, p.answer["account"])
+            account_id = p.answer["account"]
+            datahealth.add_arrival(session, portfolio.id, out, account_id, healths=healths)
             return
         arrived = proposals.row_of(session, p.answer["row"]) if "row" in p.answer else None
         if answer == "pair":
@@ -312,6 +314,8 @@ def approve_proposals(
     backed_up = False
     refused: dict[int, str] = {}
     typed: list[tuple[Proposal, Import]] = []  # files whose actions were just given types
+    # Every account's health, read once for all the transfers: it takes most of the time.
+    healths: dict[int, AccountHealth] = {}
     with uncached(session):  # what is checked is what the lock holds
         found = {p.id: p for p in proposals.waiting_for(session, portfolio.id)}
         chosen = {c.id: c.seen for c in body.proposals}
@@ -324,11 +328,13 @@ def approve_proposals(
         for id_ in order:
             p = found[id_]
             kind = proposals.kind_of(p.subject)
-            if kind is Kind.TRANSFER and approved:  # an answer just recorded may change it
-                fresh = proposals.transfers_now(session, portfolio.id)
-                asked = {
-                    s: q for s, q in asked.items() if proposals.kind_of(s) is not Kind.TRANSFER
-                } | proposals.by_subject(fresh)
+            if kind is Kind.TRANSFER:
+                # After the quiet days and splits (ORDER), which change it.
+                if not healths:
+                    healths.update(healths_of(session, portfolio.id))
+                if approved:  # an answer just recorded may change the question
+                    asked.pop(p.subject, None)
+                    asked |= proposals.transfer_now(session, portfolio.id, p.subject, healths)
             held = portfolio_security_ids(session, portfolio.id)
             state = proposals.state(session, p, asked, held, now)
             q = asked.get(p.subject)
@@ -349,7 +355,7 @@ def approve_proposals(
                 with session.begin_nested():
                     code = _refusal(
                         lambda p=p, q=q: _record(  # type: ignore[misc]
-                            session, settings, portfolio, user, p, q
+                            session, settings, portfolio, user, p, q, healths
                         )
                     )
                     if code is not None:
@@ -359,6 +365,9 @@ def approve_proposals(
             except _Refused:
                 continue  # nothing of it is kept
             approved.append(id_)
+            if kind is Kind.TRANSFER and p.answer["answer"] == "arrival":
+                receiver = session.get_one(Account, p.answer["account"])
+                healths[receiver.id] = account_health(session, receiver)
             if isinstance(about, Import):
                 typed.append((p, about))
     session.commit()
