@@ -138,8 +138,8 @@ def _covered(report: Import, others: list[Import]) -> bool:
 
 def live_reports(session: Session, account_id: int) -> list[Import]:
     """The account's committed reports that state balances and weren't replaced, oldest first. A
-    replaced report keeps its status but not its rows: files committed after it took over every
-    day of its period. One without rows that nothing took over had no movements: it counts."""
+    replaced report keeps its status but not its rows. One that had no movements never had any:
+    it counts unless files committed after it took over every day of its period."""
     files = [
         imp
         for imp in session.scalars(
@@ -163,7 +163,10 @@ def live_reports(session: Session, account_id: int) -> list[Import]:
         if (imp.summary_json or {}).get("statement")
         and (
             imp.id in holding
-            or not _covered(imp, [o for o in files if commit_order(o) > commit_order(imp)])
+            or (
+                not (imp.summary_json or {}).get("rows")  # it had some: another file took them
+                and not _covered(imp, [o for o in files if commit_order(o) > commit_order(imp)])
+            )
         )
     ]
     return sorted(found, key=lambda i: (i.period_from, i.period_to, i.id))

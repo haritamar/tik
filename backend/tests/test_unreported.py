@@ -845,6 +845,44 @@ def test_a_replaced_report_with_movements_does_not_count(
     assert [i.file_name for i in live_reports(session, account.id)] == ["again.pdf"]
 
 
+def test_a_replaced_report_is_known_without_commit_numbers(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """Committed before tik numbered commits, in another order than they were staged: the ids
+    say nothing, but a report that was read with rows and holds none was replaced."""
+    svc = service(session, settings, portfolio)
+    second = svc.stage(yearly(2023))
+    first = svc.stage(ReportFile("first.pdf", ms.clal_yearly_pdf(year=2023) + b"\n"))
+    account = svc.create_account(first.id, ms.CLAL_FUND)
+    svc.commit(first.id)
+    svc.update(second.id, account_id=account.id)
+    svc.commit(second.id)
+    for imp in (first, second):
+        kept = {k: v for k, v in (imp.summary_json or {}).items() if k != "committed_seq"}
+        imp.summary_json = kept
+    session.flush()
+    assert live_reports(session, account.id) == [second]
+
+
+def test_the_count_of_rows_is_the_one_committed(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """Staged right after a report that closes with money, a year with no movements gets a
+    restated row; by its commit one that closes at zero replaced that report, so it has none."""
+    svc = service(session, settings, portfolio)
+    moves = [ms.POLICY_MOVES[1], ms.POLICY_MOVES[2], ms.POLICY_MOVES[4]]
+    with_money = ReportFile("m.pdf", ms.policy_yearly_pdf(
+        year=2023, opening=ms.policy_yearly_closing(), deposits=[], moves=moves[:2]))  # fmt: skip
+    account = commit(svc, with_money)
+    still = svc.stage(still_year())
+    svc.update(still.id, account_id=account.id)
+    assert (still.summary_json or {})["rows"] == 1
+    commit(svc, emptied_then_adjusted()[0], account)
+    svc.commit(still.id)
+    assert (still.summary_json or {})["rows"] == 0
+    assert still in live_reports(session, account.id)
+
+
 # --- the owner's deposits and a report that later covers them ---------------------------------
 
 

@@ -2110,7 +2110,12 @@ class ImportService(Matching):
         self.session.execute(delete(StagedTransaction).where(StagedTransaction.import_id == imp.id))
         imp.status = ImportStatus.COMMITTED
         # The balances as committed: a restated opening depends on reports committed since staging.
-        imp.summary_json = {**self._summary(imp), "statement": _statement_json(result)}
+        # So does its count of rows, by which `live_reports` knows a replaced report.
+        imp.summary_json = {
+            **self._summary(imp),
+            "statement": _statement_json(result),
+            "rows": len(result.transactions),
+        }
         if not (nested or replay):  # a recommit or a rebuild keeps the order it first had
             imp.summary_json = {**imp.summary_json, COMMITTED_SEQ: self._next_seq()}
         self.session.flush()

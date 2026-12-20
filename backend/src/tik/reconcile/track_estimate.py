@@ -34,7 +34,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from tik.db.enums import ImportStatus, TransactionType
+from tik.db.enums import ImportStatus, ReportKind, TransactionType
 from tik.db.models import Account, Import, PensionTrack, PensionTrackMonth, Portfolio, Transaction
 from tik.importers.manual import CORRECTION_ACTION
 from tik.reconcile.transfers import DERIVED_PARSER
@@ -99,6 +99,23 @@ def _next_month(year: int, month: int) -> tuple[int, int]:
     return (year + 1, 1) if month == 12 else (year, month + 1)
 
 
+def _stated_end(session: Session, account_id: int) -> date | None:
+    """The latest end of the account's committed reports that state balances, with or without
+    rows (as health's `valued_to`)."""
+    ends = [
+        imp.period_to
+        for imp in session.scalars(
+            select(Import).where(
+                Import.account_id == account_id,
+                Import.report_kind == ReportKind.TRANSACTIONS,
+                Import.status == ImportStatus.COMMITTED,
+            )
+        )
+        if imp.period_from and imp.period_to and (imp.summary_json or {}).get("statement")
+    ]
+    return max(ends, default=None)
+
+
 def _plan(
     session: Session, account: Account, today: date
 ) -> tuple[dict[str, Any], list[_Row]] | None:
@@ -111,9 +128,10 @@ def _plan(
     latest = max(reports, key=lambda i: (i.period_to, i.period_from, i.id))
     assert latest.period_to
     held = list(session.scalars(select(Transaction).where(Transaction.import_id == latest.id)))
-    if not held:
-        # It states balances but holds no rows (all its figures round to 0): there are no averages
-        # to go by, and a stretch from the report before would overlap it.
+    if not held or _stated_end(session, account.id) != latest.period_to:
+        # The last report to state balances holds no rows: all its figures round to 0, or other
+        # files took them over. There are no averages to go by, and health values the account to
+        # that report, so a stretch from the one before would overlap it.
         return None
     statement = (latest.summary_json or {})["statement"]
     closing = Decimal(statement["closing"])
