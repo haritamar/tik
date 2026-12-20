@@ -1100,7 +1100,7 @@ FUND_AS_OF = "27/11/2026 11:42"
 
 def _csv_text(rows: list[list[str]]) -> str:
     out = io.StringIO()
-    csv.writer(out, lineterminator="\r\n").writerows(rows)
+    csv.writer(out, lineterminator="\n").writerows(rows)
     return out.getvalue()
 
 
@@ -1428,7 +1428,7 @@ def tracks_csv(
         header if header is not None else (PENSIA_HEADER if dataset == "pensia" else GEMEL_HEADER)
     )
     out = io.StringIO()
-    writer = csv.writer(out, lineterminator="\r\n")
+    writer = csv.writer(out, lineterminator="\n")
     writer.writerow([*base.split(","), last])
     for key, values in rows.items():
         writer.writerow(_track_cells(base, dataset, key, values, last))
@@ -1535,12 +1535,12 @@ def tax_deals_xls(
                   "ישוב": "חיפה", "רחוב": "הדוגמה"}  # fmt: skip
     above = "".join(f"<tr><td>{k}:</td><td>{v}</td></tr>" for k, v in search.items())
     head = "".join(f"<th>{c}</th>" for c in columns)
-    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>\r\n" for r in rows)
+    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>\n" for r in rows)
     return (
         "\ufeff<html><head><meta charset='utf-8'><style>td {mso-number-format: '@'}</style></head>"
         f"<body dir='rtl'><table>{above}</table>"
-        f"<div>מספר תוצאות: {len(rows) if count is None else count}</div>\r\n"
-        f"<table border='1'><tr>{head}</tr>\r\n{body}</table></body></html>\r\n"
+        f"<div>מספר תוצאות: {len(rows) if count is None else count}</div>\n"
+        f"<table border='1'><tr>{head}</tr>\r\n{body}</table></body></html>\n"
     ).encode()
 
 
