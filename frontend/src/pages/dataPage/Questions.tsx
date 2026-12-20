@@ -309,6 +309,13 @@ function securityName(lookups: Lookups, id: number): string {
 /** What an assistant suggests for the question of the card inside. */
 const Suggested = createContext<ReactNode>(null);
 
+/** What the report itself says of it, shown as it is there. */
+function rawOf(item: QuestionItem): string | undefined {
+  if (item.kind === "track") return item.link.report_name ?? undefined;
+  const only = item.kind === "action" && item.actions.length === 1 ? item.actions[0] : undefined;
+  return only && rawLabel(only);
+}
+
 /** What a card asks, also where an assistant's answer to it is listed (`Proposals`). */
 function QuestionText({ item, lookups }: { item: QuestionItem; lookups: Lookups }): ReactNode {
   const { t } = useTranslation();
@@ -1314,7 +1321,7 @@ function ActionCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"a
       id={item.id}
       kind={t("data.action.kind")}
       question={<QuestionText item={item} lookups={lookups} />}
-      raw={single && item.actions[0] ? rawLabel(item.actions[0]) : undefined}
+      raw={rawOf(item)}
       why={why}
       open={isOpen(answer)}
     >
@@ -1670,7 +1677,7 @@ function TrackCard({ item, answer, onAnswer, lookups, canManage }: CardProps<"tr
       id={item.id}
       kind={t("data.track.kind")}
       question={<QuestionText item={item} lookups={lookups} />}
-      raw={link.report_name ?? undefined}
+      raw={rawOf(item)}
       why={
         link.answered
           ? t("data.track.reask")
@@ -2577,7 +2584,20 @@ export function QuestionsSection() {
     approving: approve.isPending ? approve.variables.map((p) => p.id) : [],
     declining: decline.isPending ? decline.variables : null,
   };
-  const questionOf = (item: QuestionItem) => <QuestionText item={item} lookups={lookups} />;
+  const questionOf = (item: QuestionItem) => {
+    const raw = rawOf(item);
+    return (
+      <>
+        <QuestionText item={item} lookups={lookups} />
+        {raw !== undefined && (
+          <>
+            {" "}
+            <bdi style={{ color: token("muted") }}>{raw}</bdi>
+          </>
+        )}
+      </>
+    );
+  };
   /** Beside its card only where the card asks just what the assistant was asked. */
   const suggestedFor = (item: QuestionItem) =>
     waiting.find((w) => w.item?.id === item.id && sameQuestion(w.item, item));

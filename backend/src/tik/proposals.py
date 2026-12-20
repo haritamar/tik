@@ -78,6 +78,7 @@ class Asked:
     shown: object  # everything a person is shown of it
     about: About
     offers: tuple[Answer, ...] = ()  # the answers it takes, where they depend on the data
+    reading: bool = False  # a file whose preview is being made again: what it says may be old
 
 
 def _hash(value: object) -> str:
@@ -205,7 +206,6 @@ def _asked(session: Session, w: waiting.Waiting) -> Asked:
 
 
 def unknown_actions(imp: Import) -> list[dict[str, Any]]:
-    """Empty while the file's preview is being made again."""
     found = (imp.preview_json or {}).get("unknown_actions") or []
     return [{"raw_action": a["raw_action"], "description": a["description"]} for a in found]
 
@@ -215,6 +215,7 @@ def _actions(imp: Import) -> Asked:
     return Asked(
         waiting.action_key(imp.id), subject, _hash([subject, actions]),
         [actions, imp.account_id, imp.period_from, imp.period_to], imp,
+        reading=imp.preview_due is not None or not actions,
     )  # fmt: skip
 
 
@@ -278,11 +279,33 @@ def state(
     if q is None:
         return State.GONE
     if kind_of(p.subject) is Kind.ACTIONS:
-        assert isinstance(q.about, Import)
-        if not unknown_actions(q.about):
+        if q.reading:
             return State.READING
         return State.OPEN if q.digest == p.asked else State.GONE
     return State.OPEN if q.digest == p.asked and p.answer in q.offers else State.GONE
+
+
+def types_agree(p: Proposal, imp: Import, others: Iterable[tuple[Proposal, Import]]) -> bool:
+    """Whether the types it gives a file's actions agree with those just recorded for other files:
+    a type is for every file of the institution, so a second one would undo the first."""
+
+    def rules(p: Proposal) -> list[tuple[str, str | None, str]]:
+        return [
+            (
+                normalize_text(t["raw_action"]),
+                normalize_text(t["description"]) if t["description"] else None,
+                t["type"],
+            )
+            for t in p.answer["types"]
+        ]
+
+    return not any(
+        action == a and type_ != t and (description == d or None in (description, d))
+        for other, theirs in others
+        if theirs.institution == imp.institution
+        for a, d, t in rules(other)
+        for action, description, type_ in rules(p)
+    )
 
 
 def waiting_for(session: Session, portfolio_id: int) -> list[Proposal]:

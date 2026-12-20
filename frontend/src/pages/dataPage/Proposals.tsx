@@ -143,7 +143,15 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Who suggests what, why, where it was found, and what approving it does. */
-function What({ proposal: p, lookups }: { proposal: Proposal; lookups: Lookups }) {
+function What({
+  proposal: p,
+  lookups,
+  answerId,
+}: {
+  proposal: Proposal;
+  lookups: Lookups;
+  answerId?: string;
+}) {
   const { t } = useTranslation();
   const answerText = useAnswerText(lookups);
   const who = p.mine
@@ -153,7 +161,7 @@ function What({ proposal: p, lookups }: { proposal: Proposal; lookups: Lookups }
       : t("data.proposals.theirs", { name: isolate(p.sender) });
   return (
     <Stack gap={2}>
-      <Text fz={15} fw={600} lh={1.5} style={{ overflowWrap: "anywhere" }}>
+      <Text id={answerId} fz={15} fw={600} lh={1.5} style={{ overflowWrap: "anywhere" }}>
         {who} {answerText(p)}
       </Text>
       <Line label={t("data.proposals.reason")}>
@@ -309,7 +317,7 @@ export function SuggestedAnswers({
                 >
                   <Checkbox
                     size="md"
-                    aria-labelledby={labelId}
+                    aria-labelledby={`${labelId} ${labelId}-answer`}
                     checked={ticked.has(proposal.seen)}
                     disabled={decide.approving.length > 0}
                     onChange={(e) => {
@@ -328,7 +336,7 @@ export function SuggestedAnswers({
                         {asks(w)}
                       </Text>
                     </Box>
-                    <What proposal={proposal} lookups={lookups} />
+                    <What proposal={proposal} lookups={lookups} answerId={`${labelId}-answer`} />
                   </Stack>
                   <DeclineButton proposal={proposal} lookups={lookups} decide={decide} />
                 </li>

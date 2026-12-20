@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik import proposals
-from tik.access import role_in
+from tik.access import lock_portfolio, role_in
 from tik.analytics.early import answer_split, answered_splits, split_questions, undo_split
 from tik.analytics.fund_metadata import FundFacts
 from tik.analytics.missing import missing_data
@@ -142,6 +142,13 @@ def _own_out(session: Session, portfolio: Portfolio, out_id: int) -> str:
     """What is proposed for a transfer out of the portfolio's: read before the answer."""
     _own_transaction(session, portfolio, out_id)
     return proposals.transfer_subject(session.get_one(Transaction, out_id))
+
+
+def _hold(session: Session, portfolio: Portfolio) -> None:
+    """One answer at a time, the person's own or one an assistant proposed (`approve_proposals`):
+    what is checked below is what the one before it left."""
+    lock_portfolio(session, portfolio)
+    session.expire_all()
 
 
 def _today() -> date:
@@ -367,6 +374,7 @@ def answer_same_fund(
     other moves to it) or never ask about the pair again (no). The portfolio's own pair is for its
     managers; one others hold too is for an admin, whatever their role here. A pair that isn't
     asked any more answers `question_closed`: nothing is written."""
+    _hold(session, portfolio)
     can_manage = role_in(session, user, portfolio.id) is Role.MANAGE
 
     def backup() -> None:
@@ -439,6 +447,7 @@ def answer_kind_question(
     own is for its managers; one that several hold is for an admin, whatever their role here and
     whether or not this portfolio has it. One that isn't asked any more, or was answered otherwise
     meanwhile, answers `question_closed`: nothing is written."""
+    _hold(session, portfolio)
     can_manage = role_in(session, user, portfolio.id) is Role.MANAGE
     try:
         answer_kind(
@@ -519,6 +528,7 @@ def confirm_quiet_period(
     settings: SettingsDep,
 ) -> None:
     """Record a suggested gap as quiet: it then counts as covered."""
+    _hold(session, portfolio)
     _own_account(session, portfolio, body.account_id)
     try:
         confirm_quiet(session, settings, portfolio.id, body.account_id, body.start, body.end)
@@ -550,6 +560,7 @@ def undo_quiet_period(
     quiet_id: Id, session: WritableSessionDep, portfolio: WritablePortfolioDep
 ) -> None:
     """Undo a confirmed quiet period: its days are a gap again, and suggested again."""
+    _hold(session, portfolio)
     try:
         undo_quiet(session, portfolio.id, quiet_id)
     except ValueError:
@@ -599,6 +610,7 @@ def answer_split_question(
     body: SplitAnswerIn, session: WritableSessionDep, portfolio: WritablePortfolioDep
 ) -> None:
     """Say whether the change was a split or bonus (no money moved) or a trade."""
+    _hold(session, portfolio)
     _own_account(session, portfolio, body.account_id)
     try:
         answer_split(session, portfolio.id, body.account_id, body.security_id, body.start,
@@ -617,6 +629,7 @@ def undo_split_answer(
     change_id: Id, session: WritableSessionDep, portfolio: WritablePortfolioDep
 ) -> None:
     """Take an answer back: the change is asked about again."""
+    _hold(session, portfolio)
     try:
         undo_split(session, portfolio.id, change_id)
     except ValueError:
@@ -679,6 +692,7 @@ def confirm_transfer_pair(
 ) -> None:
     """Link a transfer's two sides (units, or cash moved between accounts), so its value
     cancels between the accounts."""
+    _hold(session, portfolio)
     subject = _own_out(session, portfolio, body.out_id)
     _own_transaction(session, portfolio, body.in_id)
     link_pair(
@@ -715,6 +729,7 @@ def confirm_transfer_arrival(
     settings: SettingsDep,
 ) -> None:
     """Add the arrival of a transfer only its sender reported, paired with it."""
+    _hold(session, portfolio)
     subject = _own_out(session, portfolio, body.out_id)
     _own_account(session, portfolio, body.account_id)
     add_arrival(
@@ -753,6 +768,7 @@ def set_transfer_outcome(
 ) -> None:
     """Record what happened to a transfer's units that no account received (or not the one
     suggested). It stays money out at market value; the answer only stops the question."""
+    _hold(session, portfolio)
     subject = _own_out(session, portfolio, body.out_id)
     if body.in_id is not None:
         _own_transaction(session, portfolio, body.in_id)
@@ -781,6 +797,7 @@ def undo_transfer_answer(
 ) -> None:
     """Undo the answer about a transfer out (its pair, its derived arrival or its outcome); the
     suggestion returns."""
+    _hold(session, portfolio)
     _own_transaction(session, portfolio, out_id)
     backup_database(session, settings, "answer")
     try:
@@ -832,6 +849,7 @@ def answer_track_link(
 ) -> None:
     """Link a pension account to one of its candidate tracks, or to none (`track_id` null). The
     months after its latest report are then estimated from the track's returns."""
+    _hold(session, portfolio)
     _own_account(session, portfolio, account_id)
     try:
         answer_track(session, settings, portfolio.id, account_id, body.track_id)
@@ -854,6 +872,7 @@ def undo_track_link(
     settings: SettingsDep,
 ) -> None:
     """Take back the answer: the estimate goes, and the question returns."""
+    _hold(session, portfolio)
     _own_account(session, portfolio, account_id)
     try:
         undo_track_answer(session, settings, portfolio.id, account_id)
@@ -895,6 +914,7 @@ def answer_closed_account(
     """Say whether an emptied account is closed (no report expected) or keeps expecting reports,
     for the data it has now (`data_as_of`): refused when it no longer ends empty
     or the data moved."""
+    _hold(session, portfolio)
     _own_account(session, portfolio, account_id)
     account = session.get_one(Account, account_id)
     backup_database(session, settings, "answer")
@@ -919,6 +939,7 @@ def undo_closed_account(
     settings: SettingsDep,
 ) -> None:
     """Take the answer back: the question returns while the account still ends empty and overdue."""
+    _hold(session, portfolio)
     _own_account(session, portfolio, account_id)
     backup_database(session, settings, "answer")
     try:

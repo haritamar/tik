@@ -5101,7 +5101,9 @@ describe("suggested answers", () => {
     expect(boxes).toHaveLength(3);
     for (const box of boxes) expect(box).not.toBeChecked();
     expect(found.getByRole("button", { name: p.approveChosen })).toBeDisabled();
-    expect(found.getByRole("checkbox", { name: /Tags for .*Alpha/ })).toBe(boxes[2]);
+    expect(found.getByRole("checkbox", { name: /Tags for .*Alpha.*suggests: .*Goal/ })).toBe(
+      boxes[2],
+    );
     expect(found.getByText(/Dana.*'s assistant suggests:/)).toHaveTextContent("Goal");
     fireEvent.click(boxes[0] as HTMLElement);
     fireEvent.click(boxes[1] as HTMLElement);
@@ -5320,5 +5322,26 @@ describe("suggested answers", () => {
       /Odd.*Odder · why/,
     );
     expect(screen.queryByRole("region", { name: p.title })).toBeNull();
+  });
+
+  it("names each file's action where several are approved at once", async () => {
+    const file = (id: number, raw_action: string) => {
+      const imp = staged({ id, account_id: 1 });
+      const unknown = [{ raw_action, description: null }];
+      const preview = { ...(imp.preview as object), unknown_actions: unknown };
+      return { ...imp, preview } as Import;
+    };
+    state.imports = [file(9, "Odd"), file(10, "Odder")];
+    state.proposals = [9, 10].map((id, i) => {
+      const action = { raw_action: i === 0 ? "Odd" : "Odder", description: null };
+      return proposal(id, {
+        actions: { import_id: id, actions: [action] },
+        answer: { answer: "types", tags: [], types: [{ ...action, type: "FEE_OTHER" }] },
+      });
+    });
+    renderPage();
+    const found = within(await panel());
+    expect(found.getByRole("checkbox", { name: /What is it\? Odd / })).toBeInTheDocument();
+    expect(found.getByRole("checkbox", { name: /What is it\? Odder / })).toBeInTheDocument();
   });
 });

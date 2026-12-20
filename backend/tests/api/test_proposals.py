@@ -6,9 +6,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
+from io import BytesIO
+from threading import Thread
 from typing import Any
 
 import pytest
+from openpyxl import load_workbook
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -19,6 +22,7 @@ from tik.db.base import Base
 from tik.db.enums import ProposalStatus, Role, SecurityKind, TransactionType, TransferOutcome
 from tik.db.models import (
     Account,
+    ActionMapping,
     Connection,
     Import,
     Portfolio,
@@ -41,8 +45,8 @@ from .connector_portfolio import Made
 from .test_auth import db, fake, hosted  # noqa: F401 (fixtures)
 from .test_connector import OTHER, a, b, documents, pid, rows, share  # noqa: F401 (fixtures)
 from .test_connector_reading import by_kind, made, result
+from .test_imports import SYNTHETIC, upload
 from .test_imports import staged as staged_file
-from .test_imports import upload
 from .test_people import ADMIN, MANAGER
 from .test_routes import error
 
@@ -555,13 +559,119 @@ def test_a_files_actions_wait_while_it_is_read_again(a: Assistant, found: Made) 
     propose(a, {"question_id": ask(a, "unknown_action")["id"], "types": ["FEE_OTHER"], **WHY})
     [p] = shown(a)
     with db(a.browser.client).sessions.begin() as s:
-        imp = s.get_one(Import, p["actions"]["import_id"])
-        was, imp.preview_json = imp.preview_json, {}
+        s.get_one(Import, p["actions"]["import_id"]).preview_due = datetime.now(UTC)
     assert shown(a) == []
     assert approve(a, p)["not_approved"] == [{"id": p["id"], "code": "proposal_changed"}]
     with db(a.browser.client).sessions.begin() as s:
-        s.get_one(Import, p["actions"]["import_id"]).preview_json = was
+        s.get_one(Import, p["actions"]["import_id"]).preview_due = None
     assert shown(a) == [p]
+
+
+@pytest.mark.parametrize("second", ["FEE_OTHER", "DIVIDEND"])
+def test_two_files_with_the_same_action_get_one_type(a: Assistant, second: str) -> None:
+    """The type is for every file of the institution: the second can't undo the first."""
+    client = a.browser.client
+    book = load_workbook(SYNTHETIC / "spark_transactions.xlsx")
+    book.properties.title = "Another file"
+    copy = BytesIO()
+    book.save(copy)
+    upload(client, "spark_transactions.xlsx", **{"second.xlsx": copy.getvalue()})
+    a.connect(pid(a.browser), "prepare")
+    files = by_kind(a)["unknown_action"]
+    assert len(files) == 2
+    for q, type_ in zip(files, ("FEE_OTHER", second), strict=True):
+        propose(a, {"question_id": q["id"], "types": [type_] * len(q["actions"]), **WHY})
+    one_, other = shown(a)
+    done = approve(a, one_, other)
+    if second == "FEE_OTHER":
+        assert done == {"approved": [one_["id"], other["id"]], "not_approved": []}
+    else:
+        assert done["approved"] == [one_["id"]]
+        assert done["not_approved"] == [{"id": other["id"], "code": "proposal_changed"}]
+    with db(client).sessions() as s:
+        own = ActionMapping.portfolio_id.is_not(None)
+        kept = set(s.scalars(select(ActionMapping.normalized_type).where(own)))
+    assert kept == {TransactionType.FEE_OTHER}
+
+
+@pytest.mark.postgres_only
+@pytest.mark.parametrize("answer", ["arrival:", "sold"])
+def test_the_persons_own_answer_waits_for_an_approval_in_flight(
+    a: Assistant, found: Made, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    """The question's own route takes the same lock: an arrival isn't added twice, and what happened
+    to the units, which a person may always say again, is what the person said last."""
+    from tik.api.routes import proposals as routes
+
+    client, security = (
+        a.browser.client,
+        found.securities["held" if answer == "arrival:" else "gone"],
+    )
+    propose(a, one(ask(a, "transfer", security), answer))
+    [p] = shown(a)
+    if answer == "arrival:":
+        url, out = "arrivals", p["arrivals"][0]["out_id"]
+        body = {"out_id": out, "account_id": p["answer"]["account_id"]}
+    else:
+        url, out = "outcomes", p["unmatched"]["out_id"]
+        body = {"out_id": out, "outcome": "given"}
+    record, own, waited = routes._record, [], []
+
+    def in_flight(*args: Any) -> None:
+        record(*args)
+        thread = Thread(
+            target=lambda: own.append(client.post(f"/api/health/transfers/{url}", json=body))
+        )
+        thread.start()
+        thread.join(1)
+        waited.append(thread)
+        assert thread.is_alive()  # it waits for the approval to commit
+
+    monkeypatch.setattr(routes, "_record", in_flight)
+    assert approve(a, p)["approved"] == [p["id"]]
+    waited[0].join(30)
+    assert own[0].status_code == (409 if answer == "arrival:" else 204), own[0].text
+    assert statuses(a) == ["approved"]
+    with db(client).sessions() as s:
+        row = s.get_one(Transaction, out)
+        arrived = s.scalars(
+            select(Transaction).where(
+                Transaction.security_id == security,
+                Transaction.type == TransactionType.SECURITY_TRANSFER_IN,
+            )
+        ).all()
+        if answer == "arrival:":
+            assert len(arrived) == 1
+        else:
+            assert row.transfer_outcome is TransferOutcome.GIVEN
+
+
+@pytest.mark.postgres_only
+def test_an_approval_waits_for_the_persons_own_answer_in_flight(
+    a: Assistant, found: Made, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tik.api.routes import datahealth
+
+    propose(a, one(ask(a, "transfer", found.securities["gone"]), "sold"))
+    [p] = shown(a)
+    out = p["unmatched"]["out_id"]
+    answered, done, threads = datahealth.set_outcome, [], []
+
+    def in_flight(*args: Any) -> None:
+        answered(*args)
+        thread = Thread(target=lambda: done.append(approve(a, p)))
+        thread.start()
+        thread.join(1)
+        threads.append(thread)
+        assert thread.is_alive()
+
+    monkeypatch.setattr(datahealth, "set_outcome", in_flight)
+    body = {"out_id": out, "outcome": "given"}
+    assert a.browser.client.post("/api/health/transfers/outcomes", json=body).status_code == 204
+    threads[0].join(30)
+    assert done == [{"approved": [], "not_approved": [{"id": p["id"], "code": "proposal_gone"}]}]
+    with db(a.browser.client).sessions() as s:
+        assert s.get_one(Transaction, out).transfer_outcome is TransferOutcome.GIVEN
 
 
 def test_nothing_is_sent_or_decided_during_a_rebuild(

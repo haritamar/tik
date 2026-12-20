@@ -311,6 +311,7 @@ def approve_proposals(
     approved: list[int] = []
     backed_up = False
     refused: dict[int, str] = {}
+    typed: list[tuple[Proposal, Import]] = []  # files whose actions were just given types
     with uncached(session):  # what is checked is what the lock holds
         found = {p.id: p for p in proposals.waiting_for(session, portfolio.id)}
         chosen = {c.id: c.seen for c in body.proposals}
@@ -337,6 +338,10 @@ def approve_proposals(
             if state is State.READING or proposals.token(p, q) != chosen[id_]:
                 refused[id_] = "proposal_changed"
                 continue
+            about = None if q is None else q.about
+            if isinstance(about, Import) and not proposals.types_agree(p, about, typed):
+                refused[id_] = "proposal_changed"
+                continue
             if not backed_up:
                 backup_database(session, settings, "answer")
                 backed_up = True
@@ -354,6 +359,8 @@ def approve_proposals(
             except _Refused:
                 continue  # nothing of it is kept
             approved.append(id_)
+            if isinstance(about, Import):
+                typed.append((p, about))
     session.commit()
     if approved:
         kick_if_work(tasks, db, settings)
