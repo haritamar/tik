@@ -1805,10 +1805,15 @@ def test_the_demos_mortgage_asks_for_one_notice(
     monkeypatch.setattr("tik.api.routes.properties.local_today", lambda: TODAY)
     with TestClient(create_app()) as client:
         headers = {"X-Tik-Portfolio": str(built.portfolio_id)}
-        home, _ = client.get("/api/properties", headers=headers).json()
+        home, flat = client.get("/api/properties", headers=headers).json()
+        _, figures = client.get("/api/analytics/properties", headers=headers).json()["properties"]
     mortgage = home["mortgage"]
     assert mortgage["missing_notices"] == [f"{TODAY.year}-02-01"]
     last = next(y for y in mortgage["years"] if y["year"] == TODAY.year - 1)
     assert [m["basis"] for m in last["months"]].count("worked_out") == 1
     assert float(last["difference"]) == 0
     assert home["estimate"]["mortgage_known_from"] is None  # from the purchase on
+    # The rented one has only its yearly statements, and a line of cash on cash.
+    assert flat["mortgage"]["missing_notices"] == []
+    assert figures["cash_on_cash"]["end"] == f"{TODAY.year - 1}-12-31"
+    assert figures["cash_on_cash"]["rate"] is not None

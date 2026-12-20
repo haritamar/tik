@@ -208,9 +208,37 @@ class PropertyPeriodOut(Out):
     )
 
 
+class CashOnCashOut(Out):
+    """A year's cash after the mortgage, out of the owner's own money in the property. In the
+    property's currency."""
+
+    start: date
+    end: date
+    net_rent: Money = Field(description="rent less running costs, without mortgage interest")
+    paid: Money = Field(description="the mortgage's payments in it, principal and interest")
+    left: Money = Field(description="net_rent - paid")
+    own_money: Money | None = Field(
+        description="the money put in by its end, less what was borrowed at the purchase; null "
+        "when either isn't known"
+    )
+    rate: float | None = Field(
+        description="left / own_money, not annualized; null without `own_money`, or when none of "
+        "the money was the owner's"
+    )
+
+
 class PropertyFiguresOut(Out):
     account_id: int
     value_ils: Money | None = Field(description="null without an exchange rate")
+    owed_ils: Money | None = Field(
+        description="owed on its mortgage, in shekels; 0 without a statement of one, null without "
+        "an exchange rate or while what it owes isn't known"
+    )
+    equity_ils: Money | None = Field(description="value_ils - owed_ils")
+    cash_on_cash: CashOnCashOut | None = Field(
+        description="of the latest year with a mortgage statement and some rent recorded in it; "
+        "null without one, for a home its owner lives in, or with nothing owed today"
+    )
     periods: list[PropertyPeriodOut] = Field(description="by calendar year, the oldest first")
     first_value: Money | None = Field(description="what it starts from, without a purchase")
     put_in: Money = Field(description="all the money put into it")
@@ -233,5 +261,11 @@ class PropertyFiguresOut(Out):
 class PropertiesFiguresOut(Out):
     end: date
     value: Money = Field(description="all the properties, in shekels, but those in `left_out`")
+    owed: Money = Field(
+        description="on their mortgages, in shekels, but those whose `owed_ils` is null"
+    )
+    equity: Money = Field(
+        description="value less what is owed, in shekels, but those whose `equity_ils` is null"
+    )
     left_out: list[int] = Field(description="account ids with no exchange rate")
     properties: list[PropertyFiguresOut]

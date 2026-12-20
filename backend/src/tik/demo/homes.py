@@ -16,8 +16,10 @@ from tik.importers.manual import MANAGER, OWNER, PROPERTY_COLUMNS, TITLE
 
 HOME, FLAT = "דירת מגורים", "דירה להשקעה"
 RENT, FEE = D(3600), D("0.08")
-BORROWED, RATE, MONTHLY = D(900000), D("0.0045"), D("5400.00")  # a month's interest, and payment
-LOAN_NUMBER, BANK_ACCOUNT = "12-3456789-01", "246810"
+RATE = D("0.0045")  # a month's interest on both mortgages
+BORROWED, MONTHLY, LOAN_NUMBER = D(900000), D("5400.00"), "12-3456789-01"  # the home's
+FLAT_BORROWED, FLAT_MONTHLY, FLAT_LOAN = D(450000), D("2700.00"), "12-3456789-02"
+BANK_ACCOUNT = "246810"
 Item = PropertyItem
 Row = tuple[date, PropertyItem, str, D, str]  # day, what it is, through whom, amount, source
 
@@ -44,26 +46,31 @@ def _file(name: str, home: str, start: date, today: date, rows: list[Row]) -> De
     return DemoFile(name, out.getvalue().encode("utf-8-sig"), home)
 
 
-def mortgage_files(start: date, today: date) -> list[DemoFile]:
-    """The home's mortgage, first paid a month after the purchase: a statement of each year that
-    has ended, and the notices since the start of the last of those. Two notices are missing: that
-    year's, so tik works it out, and (from April on) one of this year, which Data asks for."""
+def mortgage_files(
+    start: date, today: date, home: str, number: str, borrowed: D, monthly: D, *, notices: bool
+) -> list[DemoFile]:
+    """A home's mortgage, first paid a month after the purchase: a statement of each year that
+    has ended, and with `notices` those since the start of the last of those years. Two of them
+    are missing: that year's, so tik works it out, and (from April on) one of this year, which
+    Data asks for."""
     files: list[DemoFile] = []
-    owed, month = BORROWED, add_months(start.replace(day=1), 1)
+    prefix = "mortgage" if home == HOME else "flat-mortgage"
+    owed, month = borrowed, add_months(start.replace(day=1), 1)
     principal, months = D(0), [D(0)] * 12
     while add_months(month, 1) <= today.replace(day=1):  # a notice comes the month after
         interest = cents(owed * RATE)
-        owed -= MONTHLY - interest
-        principal += MONTHLY - interest
-        months[month.month - 1] = MONTHLY
-        if month.year >= today.year - 1 and month.month != (8 if month.year < today.year else 2):
+        owed -= monthly - interest
+        principal += monthly - interest
+        months[month.month - 1] = monthly
+        missing = 8 if month.year < today.year else 2
+        if notices and month.year >= today.year - 1 and month.month != missing:
             data = mortgage_notice_pdf(month.month, month.year, interest, account=BANK_ACCOUNT)
-            files.append(DemoFile(f"mortgage-{month:%Y-%m}.pdf", data, HOME))
+            files.append(DemoFile(f"mortgage-{month:%Y-%m}.pdf", data, home))
         if month.month == 12:
-            loan = Loan(LOAN_NUMBER, months, principal=principal,
+            loan = Loan(number, months, principal=principal,
                         interest=sum(months, D(0)) - principal, owed_principal=owed)  # fmt: skip
             data = mortgage_yearly_pdf([loan], month.year)
-            files.append(DemoFile(f"mortgage-{month.year}.pdf", data, HOME))
+            files.append(DemoFile(f"{prefix}-{month.year}.pdf", data, home))
             principal, months = D(0), [D(0)] * 12
         month = add_months(month, 1)
     return files
@@ -103,5 +110,8 @@ def homes(demo: Demo, clock: Clock) -> None:
     demo.home_files = [
         _file("home-costs.csv", HOME, home_since(today), today, lived),
         _file("flat-rent.csv", FLAT, start, today, flat),
-        *mortgage_files(home_since(today), today),
+        *mortgage_files(
+            home_since(today), today, HOME, LOAN_NUMBER, BORROWED, MONTHLY, notices=True
+        ),
+        *mortgage_files(start, today, FLAT, FLAT_LOAN, FLAT_BORROWED, FLAT_MONTHLY, notices=False),
     ]

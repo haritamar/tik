@@ -1,6 +1,6 @@
 import { Box, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { NameList } from "../../analytics/ValueNotice";
@@ -16,10 +16,54 @@ import { ActionButton } from "../dataPage/ui";
 import { PageTitle, PortfolioGate } from "../Page";
 import { PropertyCard } from "./PropertyCard";
 import { PropertyForm } from "./PropertyForm";
-import { useProperties, usePropertyFigures } from "./realEstateApi";
+import { owesOn, type Property, useProperties, usePropertyFigures } from "./realEstateApi";
 import { ValuesDialog } from "./ValuesDialog";
 
 type Dialog = { kind: "add" } | { kind: "edit" | "values"; id: number } | null;
+
+function Tile({ label, value, children }: { label: string; value: string; children: ReactNode }) {
+  return (
+    <Card fb="kpi" component="div" style={{ flex: "1 1 260px", maxWidth: 420, gap: 4 }}>
+      <Text fz={14} c={token("muted")}>
+        {label}
+      </Text>
+      <Text fz={28} fw={700}>
+        <Isolated>{value}</Isolated>
+      </Text>
+      {children}
+    </Card>
+  );
+}
+
+function TileNote({ children }: { children: ReactNode }) {
+  return (
+    <Text fz={13} c={token("muted")}>
+      {children}
+    </Text>
+  );
+}
+
+/** A sentence that names the properties a figure is without. */
+function Names({
+  i18nKey,
+  of,
+}: {
+  i18nKey: "realEstate.leftOut" | "realEstate.noStatement" | "realEstate.owedUnknown";
+  of: Property[];
+}) {
+  const { t } = useTranslation();
+  return (
+    <Text fz={13} c={token("warn")}>
+      <Trans
+        t={t}
+        i18nKey={i18nKey}
+        components={{
+          names: <NameList items={of.map((p) => ({ key: p.account_id, name: p.name }))} />,
+        }}
+      />
+    </Text>
+  );
+}
 
 function RealEstateContent() {
   const { t } = useTranslation();
@@ -53,6 +97,13 @@ function RealEstateContent() {
   const chosen =
     dialog && dialog.kind !== "add" ? all.find((p) => p.account_id === dialog.id) : undefined;
   const leftOut = all.filter((p) => figures.data.left_out.includes(p.account_id));
+  // Said to have a mortgage with no statement in, so it counts in full; and one whose balance isn't
+  // known yet, so it is in neither the mortgages nor the equity.
+  const noStatement = all.filter((p) => p.estimate?.before_mortgage);
+  const owedUnknown = all.filter((p) => p.estimate?.owed === null);
+  const mortgaged = all.some(owesOn) || noStatement.length > 0 || owedUnknown.length > 0;
+  const total = (amount: string, none: boolean) =>
+    none ? "—" : formatMoney(amount, "ILS", language);
   const add = canManage && (
     <Box>
       <ActionButton
@@ -75,37 +126,42 @@ function RealEstateContent() {
       ) : (
         <>
           <Group gap={16} align="flex-end" justify="space-between">
-            <Card fb="kpi" component="div" style={{ flex: "0 1 420px", gap: 4 }}>
-              <Text fz={14} c={token("muted")}>
-                {t("realEstate.value")}
-              </Text>
-              <Text fz={28} fw={700}>
-                <Isolated>
-                  {leftOut.length === all.length
-                    ? "—"
-                    : formatMoney(figures.data.value, "ILS", language)}
-                </Isolated>
-              </Text>
-              <Text fz={13} c={token("muted")}>
-                {t("realEstate.valueNote", { count: all.length - leftOut.length })}{" "}
-                {all.some((p) => p.has_mortgage) && t("realEstate.mortgageNotIn")}
-              </Text>
-              {leftOut.length > 0 && (
-                <Text fz={13} c={token("warn")}>
-                  <Trans
-                    t={t}
-                    i18nKey="realEstate.leftOut"
-                    components={{
-                      names: (
-                        <NameList
-                          items={leftOut.map((p) => ({ key: p.account_id, name: p.name }))}
-                        />
-                      ),
-                    }}
-                  />
-                </Text>
+            <Group gap={16} align="stretch" style={{ flex: "1 1 320px" }}>
+              <Tile
+                label={t("realEstate.value")}
+                value={total(figures.data.value, leftOut.length === all.length)}
+              >
+                <TileNote>
+                  {t("realEstate.valueNote", { count: all.length - leftOut.length })}
+                </TileNote>
+                {leftOut.length > 0 && <Names i18nKey="realEstate.leftOut" of={leftOut} />}
+              </Tile>
+              {mortgaged && (
+                <>
+                  <Tile
+                    label={t("realEstate.mortgages")}
+                    value={total(figures.data.owed, !all.some(owesOn))}
+                  >
+                    <TileNote>{t("realEstate.mortgagesNote")}</TileNote>
+                    {noStatement.length > 0 && (
+                      <Names i18nKey="realEstate.noStatement" of={noStatement} />
+                    )}
+                    {owedUnknown.length > 0 && (
+                      <Names i18nKey="realEstate.owedUnknown" of={owedUnknown} />
+                    )}
+                  </Tile>
+                  <Tile
+                    label={t("realEstate.equity")}
+                    value={total(
+                      figures.data.equity,
+                      !figures.data.properties.some((f) => f.equity_ils !== null),
+                    )}
+                  >
+                    <TileNote>{t("realEstate.equityNote")}</TileNote>
+                  </Tile>
+                </>
               )}
-            </Card>
+            </Group>
             {add}
           </Group>
           {all.map((p, i) => (

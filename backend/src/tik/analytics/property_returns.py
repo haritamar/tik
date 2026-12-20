@@ -24,7 +24,7 @@ from tik.analytics.flows import AccountData
 from tik.analytics.known import settle
 from tik.analytics.market import Market, MarketError
 from tik.analytics.periods import period_return
-from tik.analytics.property_value import INTO_PROPERTY, ZERO, Home, first_value
+from tik.analytics.property_value import INTO_PROPERTY, ZERO, Home, PropertyEstimate, first_value
 from tik.analytics.returns import Return
 from tik.db.enums import PropertyItem
 from tik.db.models import Account, Transaction
@@ -55,6 +55,19 @@ class Period:
 
 
 @dataclass(frozen=True)
+class CashOnCash:
+    """What a year left the owner in cash after the mortgage, out of their own money in it."""
+
+    start: date
+    end: date
+    net_rent: Decimal
+    paid: Decimal  # the mortgage's payments
+    left: Decimal  # net_rent - paid
+    own_money: Decimal | None  # None when what was put in or borrowed at the purchase isn't known
+    rate: float | None  # None too when none of the money was the owner's; never annualized
+
+
+@dataclass(frozen=True)
 class Figures:
     """What the Real estate page shows of one property."""
 
@@ -70,6 +83,8 @@ class Figures:
     xirr: Return | None  # since its start, as Returns shows its account; None when lived in
     xirr_ils: Return | None  # in shekels, for a property in another currency
     value_ils: Decimal | None  # None without an exchange rate
+    owed_ils: Decimal | None  # on its mortgage; None also while what it owes isn't known
+    cash_on_cash: CashOnCash | None  # None with no such year, or with nothing owed
 
 
 def _weight(day: date, start: date, end: date) -> Decimal:
@@ -148,6 +163,33 @@ def _periods(d: AccountData, home: Home, market: Market, end: date) -> list[Peri
     return out
 
 
+def _cash_on_cash(
+    d: AccountData, home: Home, periods: list[Period], end: date
+) -> CashOnCash | None:
+    """The latest year with both a mortgage statement, as only that lists the payments, and some
+    rent: the statement may be in before the year's rent is, and would show a false shortfall."""
+    mortgage, interest = home.mortgage, home.interest
+    if home.lived_in or mortgage is None or interest is None or not home.owed(end):
+        return None
+    rented = {t.value_date.year for t in d.transactions if t.property_item is PropertyItem.RENT}
+    year = next((p for p in reversed(periods)
+                 if p.end.year in interest.statements and p.end.year in rented), None)  # fmt: skip
+    if year is None or year.net_rent is None:
+        return None
+    paid = sum((t.amount_ccy for t in d.transactions
+                if t.property_item is PropertyItem.MORTGAGE_PAYMENT
+                and year.start <= t.value_date <= year.end), ZERO)  # fmt: skip
+    own: Decimal | None = None
+    if home.has_purchase and mortgage.known_from <= home.start:
+        put_in = sum((p.put_in for p in periods if p.end <= year.end), ZERO)
+        own = put_in - mortgage.owed_before_payments(home.start)
+    left = year.net_rent - paid
+    return CashOnCash(
+        start=year.start, end=year.end, net_rent=year.net_rent, paid=paid, left=left,
+        own_money=own, rate=None if own is None else _ratio(left, own),
+    )  # fmt: skip
+
+
 def _xirr(account: Account, home: Home, market: Market, end: date, currency: str) -> Return | None:
     """The account's return on Returns; None when it can't be computed from the property's start."""
     d = settle(market.session, account, market, end, currency, daily=True)
@@ -172,6 +214,11 @@ def property_figures(account: Account, market: Market, end: date) -> Figures | N
         value_ils: Decimal | None = market.convert(home.value(end), home.currency, end, SHEKEL)
     except MarketError:
         value_ils = None
+    estimate = PropertyEstimate.of(account.id, home, end)
+    owed = None if estimate is None else estimate.owed
+    owed_ils: Decimal | None = None
+    if value_ils is not None and owed is not None:
+        owed_ils = market.convert(owed, home.currency, end, SHEKEL)
     return Figures(
         periods=periods,
         first_value=None if home.has_purchase else first_value(home),
@@ -185,4 +232,6 @@ def property_figures(account: Account, market: Market, end: date) -> Figures | N
         xirr=_xirr(account, home, market, end, home.currency),
         xirr_ils=_xirr(account, home, market, end, SHEKEL) if abroad else None,
         value_ils=value_ils,
+        owed_ils=owed_ils,
+        cash_on_cash=_cash_on_cash(d, home, periods, end),
     )

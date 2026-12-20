@@ -6837,7 +6837,7 @@
           "properties"
         ],
         "summary": "Property Returns",
-        "description": "What the properties are worth together, and each one's own return by year.",
+        "description": "What the properties are worth and owe together, and each one's own return by year.",
         "operationId": "getPropertyFigures",
         "parameters": [
           {
@@ -9221,6 +9221,71 @@
           "outside"
         ],
         "title": "CashModel"
+      },
+      "CashOnCashOut": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "title": "End"
+          },
+          "net_rent": {
+            "type": "string",
+            "title": "Net Rent",
+            "description": "rent less running costs, without mortgage interest"
+          },
+          "paid": {
+            "type": "string",
+            "title": "Paid",
+            "description": "the mortgage's payments in it, principal and interest"
+          },
+          "left": {
+            "type": "string",
+            "title": "Left",
+            "description": "net_rent - paid"
+          },
+          "own_money": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Own Money",
+            "description": "the money put in by its end, less what was borrowed at the purchase; null when either isn't known"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate",
+            "description": "left / own_money, not annualized; null without `own_money`, or when none of the money was the owner's"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "net_rent",
+          "paid",
+          "left",
+          "own_money",
+          "rate"
+        ],
+        "title": "CashOnCashOut",
+        "description": "A year's cash after the mortgage, out of the owner's own money in the property. In the\nproperty's currency."
       },
       "CashPairOut": {
         "properties": {
@@ -14980,6 +15045,16 @@
             "title": "Value",
             "description": "all the properties, in shekels, but those in `left_out`"
           },
+          "owed": {
+            "type": "string",
+            "title": "Owed",
+            "description": "on their mortgages, in shekels, but those whose `owed_ils` is null"
+          },
+          "equity": {
+            "type": "string",
+            "title": "Equity",
+            "description": "value less what is owed, in shekels, but those whose `equity_ils` is null"
+          },
           "left_out": {
             "items": {
               "type": "integer"
@@ -15000,6 +15075,8 @@
         "required": [
           "end",
           "value",
+          "owed",
+          "equity",
           "left_out",
           "properties"
         ],
@@ -15194,6 +15271,41 @@
             "title": "Value Ils",
             "description": "null without an exchange rate"
           },
+          "owed_ils": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owed Ils",
+            "description": "owed on its mortgage, in shekels; 0 without a statement of one, null without an exchange rate or while what it owes isn't known"
+          },
+          "equity_ils": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Ils",
+            "description": "value_ils - owed_ils"
+          },
+          "cash_on_cash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashOnCashOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "of the latest year with a mortgage statement and some rent recorded in it; null without one, for a home its owner lives in, or with nothing owed today"
+          },
           "periods": {
             "items": {
               "$ref": "#/components/schemas/PropertyPeriodOut"
@@ -15289,6 +15401,9 @@
         "required": [
           "account_id",
           "value_ils",
+          "owed_ils",
+          "equity_ils",
+          "cash_on_cash",
           "periods",
           "first_value",
           "put_in",

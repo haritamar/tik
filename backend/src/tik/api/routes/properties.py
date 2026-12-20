@@ -35,6 +35,7 @@ from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
 from tik.api.property_schemas import (
     AddressAnswerIn,
+    CashOnCashOut,
     IndexAreaOut,
     MortgageMonthOut,
     MortgageOut,
@@ -204,7 +205,10 @@ def _return(r: Return | None) -> ReturnOut | None:
 
 def _figures_out(account_id: int, f: Figures) -> PropertyFiguresOut:
     return PropertyFiguresOut(
-        account_id=account_id, value_ils=f.value_ils,
+        account_id=account_id, value_ils=f.value_ils, owed_ils=f.owed_ils,
+        equity_ils=None if f.value_ils is None or f.owed_ils is None else f.value_ils - f.owed_ils,
+        cash_on_cash=None if f.cash_on_cash is None
+        else CashOnCashOut.model_validate(f.cash_on_cash),
         periods=[PropertyPeriodOut.model_validate(p) for p in f.periods],
         first_value=f.first_value, put_in=f.put_in, change=f.change, net_rent=f.net_rent,
         purchase_costs=f.purchase_costs, costs_in_rows=f.costs_in_rows, last_rent=f.last_rent,
@@ -214,7 +218,7 @@ def _figures_out(account_id: int, f: Figures) -> PropertyFiguresOut:
 
 @router.get("/analytics/properties", operation_id="getPropertyFigures")
 def property_returns(session: SessionDep, portfolio: PortfolioDep) -> PropertiesFiguresOut:
-    """What the properties are worth together, and each one's own return by year."""
+    """What the properties are worth and owe together, and each one's own return by year."""
     return cached(
         session, portfolio.id, "properties", {}, PropertiesFiguresOut,
         lambda: _compute_figures(session, portfolio),
@@ -234,6 +238,8 @@ def _compute_figures(session: Session, portfolio: Portfolio) -> PropertiesFigure
              if (f := property_figures(a, market, end)) is not None]  # fmt: skip
     return PropertiesFiguresOut(
         end=end, value=sum((f.value_ils for f in found if f.value_ils is not None), Decimal(0)),
+        owed=sum((f.owed_ils for f in found if f.owed_ils is not None), Decimal(0)),
+        equity=sum((f.equity_ils for f in found if f.equity_ils is not None), Decimal(0)),
         left_out=[f.account_id for f in found if f.value_ils is None], properties=found,
     )  # fmt: skip
 

@@ -12,17 +12,20 @@ export function mortgageParts(
   returns: boolean,
   money: (v: string) => string,
   t: TFunction,
+  /** False where what is owed and the equity are shown as figures of their own. */
+  figures = true,
 ): string[] {
   const out: string[] = [];
   if (p.before_mortgage) out.push(t("property.beforeMortgage"));
   if (p.mortgage_as_of !== null && p.owed !== null && p.equity !== null) {
-    out.push(
-      t("property.owed", {
-        owed: money(p.owed),
-        day: formatDate(p.mortgage_as_of),
-        equity: money(p.equity),
-      }),
-    );
+    if (figures)
+      out.push(
+        t("property.owed", {
+          owed: money(p.owed),
+          day: formatDate(p.mortgage_as_of),
+          equity: money(p.equity),
+        }),
+      );
     // A rate needs money of the owner's own in it: with none, or less than none, there is no
     // return to show. A home they live in has none anyway.
     if (returns && !p.lived_in && (p.equity.startsWith("-") || !NONZERO.test(p.equity)))

@@ -815,6 +815,9 @@ function flatYear(
 export const FLAT_FIGURES: S["PropertyFiguresOut"] = {
   account_id: 5,
   value_ils: "1120000",
+  owed_ils: "0",
+  equity_ils: "1120000",
+  cash_on_cash: null,
   periods: [
     flatYear("2022-03-01", "2022-12-31", {
       put_in: "930000",
@@ -878,6 +881,8 @@ export function portfolioRoutes(over: Record<string, Route> = {}): Record<string
     "/api/analytics/properties": {
       end: "2026-11-15",
       value: "1120000",
+      owed: "0",
+      equity: "1120000",
       left_out: [],
       properties: [FLAT_FIGURES],
     },
