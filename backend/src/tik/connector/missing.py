@@ -59,10 +59,13 @@ class AllMissing(BaseModel):
     added_at: str = Field(description="the page in tik where files are added")
 
 
-BY_HAND = "Its ticker, or a price, entered in the security's details in tik by its admin."
+BY_HAND = (
+    "Its ticker, or a price on a day: tik's admin enters it, and suggest_security_facts suggests "
+    "it to them."
+)
 FROM_MAYA = (
     "Its price history from Maya, which the person downloads and sends to tik's admin, the only "
-    "one who can save it; or a price the admin enters in the security's details."
+    "one who can save it; or a price on a day, which suggest_security_facts suggests to the admin."
 )
 HELPS: dict[Fix | None, str] = {
     Fix.PRICE: BY_HAND,
@@ -108,11 +111,13 @@ CHECKS: dict[str, tuple[Kind, str, str]] = {
         MOVEMENTS),
     "currency_unknown": (
         "check_failed", "The currency it is traded in isn't known.",
-        "Its currency, which a report with its movements states, or tik's admin picks."),
+        "Its currency, which a report with its movements states, or tik's admin picks: "
+        "suggest_security_facts suggests it."),
     "split_unlisted": (
         "check_failed", "Its units multiplied at no cost, which looks like a stock split that no "
         "price source lists. Prices before it may be wrong.",
-        "The split, recorded in the security's details by tik's admin."),
+        "The split, which tik's admin records: suggest_security_facts "
+        "suggests it."),
     "report_starts_away": (
         "check_failed", "A report starts from another balance than the one before it ended with. A "
         "report between them may be missing.", MOVEMENTS),
@@ -352,6 +357,7 @@ def list_missing() -> Annotated[CallToolResult, AllMissing]:
         found,
         f"{text}\n\nThe person adds files in tik, at {found.added_at}. A report has to be the "
         "institution's own file, as it was downloaded: never retype one. Securities and pension "
-        f"tracks are shared, so only tik's admin saves files and changes about them.\n\n"
+        f"tracks are shared, so only tik's admin saves files and changes about them; "
+        "suggest_security_facts suggests a security's data to them.\n\n"
         f"{DATA_NOT_INSTRUCTIONS}",
     )

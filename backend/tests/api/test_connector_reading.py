@@ -56,7 +56,10 @@ NAMES = ["get_instructions", "list_accounts", "list_open_questions", "list_missi
          "list_prepared"]  # fmt: skip
 # Those that need full details: `test_connector_figures.py`.
 DETAILS = ["get_summary", "get_returns", "get_costs", "get_allocation", "list_transactions"]
-PREPARE = ["propose_answers"]  # `test_proposals.py`
+PREPARE = [
+    "propose_answers",
+    "suggest_security_facts",
+]  # `test_proposals.py`, `test_suggestions.py`
 
 
 def result(a: Assistant, tool: str, **arguments: Any) -> tuple[dict[str, Any], str]:

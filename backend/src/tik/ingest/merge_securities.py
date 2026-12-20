@@ -8,7 +8,8 @@ metadata (the survivor's figures win; its empty ones are filled from what was en
 duplicate, a fee with its date and link), Funder exposure days (the survivor's own win), fee rows
 (per source: the survivor's own, else the duplicate's, with the log row saying which ticker a Yahoo
 fee came from), Maya price files, classification (the survivor's wins), tags (each portfolio's links
-move), what reports say that an admin decides (`SecurityClaim`) and refresh jobs' lines (the
+move), what reports say and people suggest that an admin decides (`SecurityClaim`,
+`tik.suggestions`) and refresh jobs' lines (the
 survivor's wins where both have the same kind). The survivor keeps its own fields and fills what it
 lacks (symbol, unless it is the ISIN that stood in for one, ticker, currency, and where the same
 currency came from). Securities are shared by portfolios, so the move covers every
@@ -39,6 +40,7 @@ from tik.db.models import (
     SecurityClaimSource,
     SecurityClassification,
     SecuritySplit,
+    SecuritySuggestion,
     SecurityTag,
     StagedTransaction,
     StatementChange,
@@ -250,6 +252,11 @@ def _merge_claims(session: Session, old: int, new: int) -> None:
             .where(SecurityClaim.settled_by == claim.id)
             .values(settled_by=same.id)
         )
+        session.execute(
+            update(SecuritySuggestion)
+            .where(SecuritySuggestion.settled_by == claim.id)
+            .values(settled_by=same.id)
+        )
         have = select(SecurityClaimSource.import_id).where(SecurityClaimSource.claim_id == same.id)
         session.execute(
             update(SecurityClaimSource)
@@ -413,6 +420,8 @@ def _merge_prices(
 def merge_security(session: Session, duplicate: Security, survivor: Security) -> None:
     """Move everything from `duplicate` to `survivor` and delete it (its ISIN goes with it, so
     the caller can then give the survivor that ISIN)."""
+    from tik import suggestions  # it reads claims, which merge securities
+
     old, new = duplicate.id, survivor.id
     session.flush()
 
@@ -443,6 +452,7 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
     _merge_fees(session, old, new)
     _merge_yahoo_mix(session, old, new)
     _merge_claims(session, old, new)
+    suggestions.merge(session, old, new)
     # The user's own answers: a portfolio's tags on the duplicate move to the survivor (one it
     # already has is dropped), and the survivor's own classification wins over the duplicate's.
     have_tags = set(session.scalars(

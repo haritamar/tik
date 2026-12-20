@@ -66,6 +66,8 @@ from tik.db.enums import (
     SecurityKind,
     SplitSource,
     Style,
+    SuggestionField,
+    SuggestionStatus,
     TrackDataset,
     TransactionType,
     TransferOutcome,
@@ -837,6 +839,91 @@ class SecurityClaimSource(Base):
     import_id: Mapped[int] = mapped_column(
         ForeignKey("imports.id", ondelete="CASCADE"), primary_key=True, index=True
     )
+
+
+class SecuritySuggestion(Base):
+    """A value that people who manage a portfolio suggest for a shared fact of a security it holds
+    (#308; docs/plan/21, "Suggestions for shared security data"): an admin decides, and nothing
+    changes until then. One row however many people send it. Who they are is only in
+    `SecuritySuggestionSender`, never shown to the admin."""
+
+    __tablename__ = "security_suggestions"
+    __table_args__ = (UniqueConstraint("security_id", "field", "value"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # CASCADE: the previous release (after a rollback) merges securities without knowing this.
+    security_id: Mapped[int] = mapped_column(ForeignKey("securities.id", ondelete="CASCADE"))
+    field: Mapped[SuggestionField] = mapped_column(str_enum(SuggestionField, "suggestion_field"))
+    value: Mapped[str] = mapped_column(String(200))  # as `shared_facts.Fact.text` writes it
+    status: Mapped[SuggestionStatus] = mapped_column(
+        str_enum(SuggestionStatus, "suggestion_status")
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    answered_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Accepted: what tik had ("was", for the admin) and what changing it back puts back ("undo").
+    replaced: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    # Answered by the answer to what a report says (a `SecurityClaim` of the same value), whose
+    # undoing takes this back too. An id to compare with, not a reference.
+    settled_by: Mapped[int | None] = mapped_column(Integer)
+
+
+class SecuritySuggestionLink(Base):
+    """Where a suggested value is stated. tik never opens it."""
+
+    __tablename__ = "security_suggestion_links"
+    __table_args__ = (UniqueConstraint("suggestion_id", "url"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    suggestion_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "security_suggestions.id",
+            ondelete="CASCADE",
+            name="fk_security_suggestion_links_suggestion",
+        )
+    )
+    url: Mapped[str] = mapped_column(String(500))
+    first_sent_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    # It was there when the value was declined: the value isn't asked about again with it.
+    declined_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class SecuritySuggestionSender(Base):
+    """Who sent a suggestion, from which portfolio, and what they are shown: only to them."""
+
+    __tablename__ = "security_suggestion_senders"
+    # (names of their own: the usual ones are longer than Postgres takes)
+    __table_args__ = (
+        UniqueConstraint(
+            "suggestion_id", "user_id", "portfolio_id", name="uq_security_suggestion_senders_sender"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    suggestion_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "security_suggestions.id",
+            ondelete="CASCADE",
+            name="fk_security_suggestion_senders_suggestion",
+        )
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    portfolio_id: Mapped[int] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="CASCADE"), index=True
+    )
+    link_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "security_suggestion_links.id",
+            ondelete="CASCADE",
+            name="fk_security_suggestion_senders_link",
+        ),
+        index=True,
+    )
+    reason: Mapped[str] = mapped_column(String(500))  # the sender's own words, or none
+    sent_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    # A decline shows from here on, at a random time, so that an immediate one tells nobody that
+    # someone else suggested it before.
+    decline_shows_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    accepted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class ImportSecurity(Base):

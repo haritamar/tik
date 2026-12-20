@@ -171,6 +171,7 @@ export function useAnswerSecurity(question: Schemas["SecurityQuestionOut"]) {
             merges_with: question.merge?.security_id ?? null,
             settles_kind: question.settles_kind,
             merges_as: question.merge?.merges_as ?? null,
+            links: question.links.map((k) => k.url),
           },
         }),
       );
@@ -187,6 +188,37 @@ export function useUndoSecurityAnswer() {
       unwrapEmpty(
         await api.DELETE("/api/admin/security-questions/{claim_id}/answer", {
           params: { path: { claim_id: claimId } },
+        }),
+      );
+    },
+    onSettled: refresh,
+  });
+}
+
+/** An administrator's answer to a suggested value, as it was shown. */
+export function useAnswerSuggestion(question: Schemas["SuggestionQuestionOut"]) {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (answer: "accept" | "decline") => {
+      unwrapEmpty(
+        await api.POST("/api/admin/suggestions/{suggestion_id}", {
+          params: { path: { suggestion_id: question.id } },
+          body: { answer, seen: question.seen },
+        }),
+      );
+    },
+    // Also after a refusal: the question may have closed or changed meanwhile.
+    onSettled: refresh,
+  });
+}
+
+export function useUndoSuggestionAnswer() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (suggestionId: number) => {
+      unwrapEmpty(
+        await api.DELETE("/api/admin/suggestions/{suggestion_id}/answer", {
+          params: { path: { suggestion_id: suggestionId } },
         }),
       );
     },

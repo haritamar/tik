@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tik import suggestions
 from tik.config import Settings
 from tik.db.enums import ImportStatus
 from tik.db.models import Import, Portfolio, Transaction
@@ -158,14 +159,16 @@ def _numbered(
 
 def admin_questions(session: Session) -> list[Waiting]:
     """What an admin is asked in any portfolio: what reports say about securities that others hold
-    too, the currency of one that has none, pairs others hold too that look like one fund, and what
-    a security of unknown kind is that several portfolios hold."""
+    too, what people suggest for a security, the currency of one that has none, pairs others hold
+    too that look like one fund, and what a security of unknown kind is that several portfolios
+    hold."""
     from tik.api.routes import admin
 
     return [
         Waiting(QUESTION, key)
         for key in (
             *(f"claim:{q.id}" for q in claims.open_claims(session)),
+            *(f"suggestion:{a.id}" for a in suggestions.open_suggestions(session)),
             *(f"currency:{s.id}" for s in admin.currency_questions(session)),
             *(
                 _fund_key(f.survivor_id, f.duplicate_id)

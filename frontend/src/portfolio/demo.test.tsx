@@ -41,6 +41,7 @@ function renderApp(path = "/", locale: "en" | "he" = "en") {
     "/api/imports/pending": { imports: [], counts: {} },
     "/api/admin/currency-questions": [QUESTION],
     "/api/admin/security-questions": [],
+    "/api/admin/suggestions": [],
   });
   renderWithProviders(<App />);
 }
@@ -150,6 +151,7 @@ describe("the demo portfolio", () => {
     expect(screen.queryByText(en.data.add.title)).not.toBeInTheDocument();
     expect(asked("/api/admin/currency-questions")).toHaveLength(0);
     expect(asked("/api/admin/security-questions")).toHaveLength(0);
+    expect(asked("/api/admin/suggestions")).toHaveLength(0);
   });
 
   it("has no members to show in Settings", async () => {

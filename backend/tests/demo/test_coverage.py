@@ -69,6 +69,8 @@ NO_DEMO_ROWS = {
     "notifications": "what a member was told",
     "security_claim_sources": "the demo's reports record no claims about shared securities",
     "security_pair_answers": "no two of the demo's securities look like one",
+    "security_suggestion_senders": "suggestions are about shared securities, and the demo can't "
+    "send one",
     "staged_transactions": "rows waiting for a user's approval: every file of the demo is imported",
     "statement_changes": "an answer about old monthly statements, which the demo has none of",
 }
@@ -126,6 +128,8 @@ NOT_COVERED: dict[type[enum.StrEnum], str] = {
     enums.Role: "the demo has no members",
     enums.SplitSource: "splits are shared, and come from the refresh job",
     enums.Style: "as Region",
+    enums.SuggestionField: "suggestions are about shared securities, and the demo can't send one",
+    enums.SuggestionStatus: "as SuggestionField",
     enums.TrackDataset: "tracks are shared, and come from files an admin loads",
     enums.TransferOutcome: "the demo leaves its one question about units that left open",
 }

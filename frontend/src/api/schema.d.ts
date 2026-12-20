@@ -120,7 +120,8 @@ export interface paths {
      * @description Accept what the report says, which changes the security (or merges the two) for everyone, or
      *     keep what tik has, and a report that says the same doesn't ask again. A question that closed
      *     meanwhile answers `question_closed`, one that isn't what was shown `question_changed`, and two
-     *     securities one account holds on the same day `merge_conflict`: nothing is written.
+     *     securities one account holds on the same day `merge_conflict`: nothing is written. The same
+     *     value that someone suggested gets the same answer.
      */
     post: operations["answerSecurityQuestion"];
     delete?: never;
@@ -145,6 +146,71 @@ export interface paths {
      *     report still says it. A merge, or a fact that changed again since, answers `cannot_undo`.
      */
     delete: operations["undoSecurityAnswer"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/admin/suggestions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Suggestion Questions
+     * @description What people suggest for securities that every portfolio shares: the open ones, then the
+     *     answers that can be changed back, the newest first. One that a report says too is asked there
+     *     (`listSecurityQuestions`).
+     */
+    get: operations["listSuggestionQuestions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/admin/suggestions/{suggestion_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Answer Suggestion
+     * @description Accept the value, which enters it by hand for everyone who holds the security, or decline
+     *     it, and it isn't asked again without another source. One that closed meanwhile answers
+     *     `question_closed`, and one that isn't what was shown `question_changed`: nothing is written.
+     */
+    post: operations["answerSuggestion"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/admin/suggestions/{suggestion_id}/answer": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Undo Suggestion Answer
+     * @description Change an answer back: the security gets what it had, and the question returns. A value that
+     *     was changed again since answers `cannot_undo`.
+     */
+    delete: operations["undoSuggestionAnswer"];
     options?: never;
     head?: never;
     patch?: never;
@@ -951,6 +1017,34 @@ export interface paths {
      */
     put: operations["setClassification"];
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/securities/{security_id}/suggestions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Suggestions
+     * @description What may be suggested for the security, what the signed-in person suggested from this
+     *     portfolio, and which values in use an admin approved.
+     */
+    get: operations["listSuggestions"];
+    put?: never;
+    /**
+     * Suggest
+     * @description Suggest a value for a fact that every portfolio shares. Nothing changes until an admin
+     *     accepts it. Errors: those of the admin's own forms, `bad_link`, `unknown_manager`,
+     *     `day_not_needed` (a price from before the portfolio held the security), `already_known`,
+     *     `declined` (the same value with the same source) and `too_many_open` (20 for each person).
+     */
+    post: operations["suggestSecurityFact"];
     delete?: never;
     options?: never;
     head?: never;
@@ -2937,6 +3031,17 @@ export interface components {
       /** Proposals */
       proposals: components["schemas"]["ApproveProposalIn"][];
     };
+    /**
+     * ApprovedFactOut
+     * @description A value in use that an admin approved. `links`: every one for an admin, for anyone else only
+     *     what they sent themselves.
+     */
+    ApprovedFactOut: {
+      field: components["schemas"]["SuggestionField"];
+      value: components["schemas"]["FactOut"];
+      /** Links */
+      links: components["schemas"]["SourceLinkOut"][];
+    };
     /** ApprovedOut */
     ApprovedOut: {
       /** Approved */
@@ -4130,6 +4235,24 @@ export interface components {
       basis: "first deposit" | "mid-period";
     };
     /**
+     * FactOut
+     * @description A shared fact's value: a code (a ticker, a currency, `stocks`, a manager's name) or a decimal
+     *     string, with the day of a price or a split.
+     */
+    FactOut: {
+      /** Value */
+      value: string;
+      /** Day */
+      day?: string | null;
+      /** @description a price's */
+      unit?: components["schemas"]["PriceUnit"] | null;
+      /**
+       * Currency
+       * @description a price's
+       */
+      currency?: string | null;
+    };
+    /**
      * FeedbackElementIn
      * @description The part of the screen the user picked. Label and text are masked again on the server;
      *     role, key and path are identifiers from the app's own code, so their characters are limited.
@@ -5129,6 +5252,19 @@ export interface components {
       invited_by_name: string | null;
       /** Invited By Email */
       invited_by_email: string | null;
+    };
+    /** NearPriceOut */
+    NearPriceOut: {
+      /**
+       * Date
+       * Format: date
+       */
+      date: string;
+      /** Close */
+      close: string;
+      unit: components["schemas"]["PriceUnit"];
+      /** Currency */
+      currency: string;
     };
     /** NewAccountIn */
     NewAccountIn: {
@@ -6801,6 +6937,12 @@ export interface components {
       settles_kind?: components["schemas"]["SecurityKind"] | null;
       /** @description to accept a merge: the `merges_as` of `merge` */
       merges_as?: components["schemas"]["SecurityKind"] | null;
+      /**
+       * Links
+       * @description the address of each of the question's `links`
+       * @default []
+       */
+      links: string[];
     };
     /**
      * SecurityKind
@@ -6944,6 +7086,11 @@ export interface components {
       previous: string | null;
       /** @description a currency: the kind that the same report says, set with it if accepted (open) or taken back with it if undone (accepted) */
       settles_kind: components["schemas"]["SecurityKind"] | null;
+      /**
+       * Links
+       * @description open: where the same value is stated, when someone suggested it too
+       */
+      links: components["schemas"]["SourceLinkOut"][];
     };
     /** SendBackOut */
     SendBackOut: {
@@ -7061,6 +7208,13 @@ export interface components {
      * @enum {string}
      */
     Source: "manual" | "look_through" | "catalog" | "kind" | "none";
+    /** SourceLinkOut */
+    SourceLinkOut: {
+      /** Url */
+      url: string;
+      /** Domain */
+      domain: string;
+    };
     /** SplitAnswerIn */
     SplitAnswerIn: {
       /** Account Id */
@@ -7225,6 +7379,158 @@ export interface components {
       | "leveraged"
       | "none"
       | "unclassified";
+    /** SuggestionAnswerIn */
+    SuggestionAnswerIn: {
+      /**
+       * Answer
+       * @enum {string}
+       */
+      answer: "accept" | "decline";
+      /**
+       * Seen
+       * @description `seen` of the question as shown
+       */
+      seen: string;
+    };
+    /**
+     * SuggestionField
+     * @description A shared fact of a security that a person may suggest (#308; `tik.shared_facts`).
+     * @enum {string}
+     */
+    SuggestionField:
+      | "ticker"
+      | "currency"
+      | "price"
+      | "split"
+      | "fee"
+      | "equity"
+      | "fx"
+      | "bonds"
+      | "asset_class"
+      | "region"
+      | "style"
+      | "manager";
+    /**
+     * SuggestionIn
+     * @description A value for one shared fact, with a link to where it is stated.
+     */
+    SuggestionIn: {
+      field: components["schemas"]["SuggestionField"];
+      /**
+       * Value
+       * @description a ticker, a currency's code, a decimal string (a price, a split's new units per old one, percent points) or a choice: one of `choices`, or of `managers`
+       */
+      value: string;
+      /**
+       * Day
+       * @description a price's, or the first day after a split
+       */
+      day?: string | null;
+      /** @description a price's; the security's own when left out */
+      unit?: components["schemas"]["PriceUnit"] | null;
+      /**
+       * Link
+       * @description https, on a public website
+       */
+      link: string;
+      /**
+       * Reason
+       * @description for the sender's own list only
+       * @default
+       */
+      reason: string;
+    };
+    /**
+     * SuggestionOut
+     * @description What the signed-in person suggested, and where it stands for them.
+     */
+    SuggestionOut: {
+      /** Id */
+      id: number;
+      field: components["schemas"]["SuggestionField"];
+      suggested: components["schemas"]["FactOut"];
+      /** Link */
+      link: string;
+      /** Reason */
+      reason: string;
+      /**
+       * Sent At
+       * Format: date-time
+       */
+      sent_at: string;
+      /**
+       * Status
+       * @description declined shows a day or two after it was sent. ended: tik has this value from elsewhere, or the portfolio doesn't hold the security any more
+       * @enum {string}
+       */
+      status: "waiting" | "accepted" | "declined" | "ended";
+    };
+    /**
+     * SuggestionQuestionOut
+     * @description A value someone suggests for a security that every portfolio shares, for an admin to decide:
+     *     what it is and where it is stated, never who sent it, how many did, whose it is or why.
+     */
+    SuggestionQuestionOut: {
+      /** Id */
+      id: number;
+      /**
+       * Seen
+       * @description names what is shown here: sent back with the answer
+       */
+      seen: string;
+      /** Security Id */
+      security_id: number;
+      /** Name */
+      name: string;
+      display_names: components["schemas"]["DisplayNamesOut"];
+      /** Tase Number */
+      tase_number: string | null;
+      /** Isin */
+      isin: string | null;
+      /** Symbol */
+      symbol: string | null;
+      field: components["schemas"]["SuggestionField"];
+      /** @description what tik has now; a class of `mixed` is a fund's, by what it holds */
+      stored: components["schemas"]["FactOut"] | null;
+      suggested: components["schemas"]["FactOut"];
+      /** Links */
+      links: components["schemas"]["SourceLinkOut"][];
+      /** @description a price: the nearest stored one, when it is over 20x off (a wrong unit?) */
+      far_from: components["schemas"]["NearPriceOut"] | null;
+      status: components["schemas"]["SuggestionStatus"];
+      /** @description accepted: what it replaced (null: nothing) */
+      previous: components["schemas"]["FactOut"] | null;
+    };
+    /**
+     * SuggestionStatus
+     * @description Where a suggestion stands for the admin. What its senders see is `suggestions.Seen`.
+     * @enum {string}
+     */
+    SuggestionStatus: "waiting" | "accepted" | "declined";
+    /** SuggestionsOut */
+    SuggestionsOut: {
+      /**
+       * Fields
+       * @description what may be suggested for this security
+       */
+      fields: components["schemas"]["SuggestionField"][];
+      /**
+       * Choices
+       * @description the fields chosen from a list
+       */
+      choices: {
+        [key: string]: string[];
+      };
+      /**
+       * Managers
+       * @description the fund managers to choose from
+       */
+      managers: string[];
+      /** Mine */
+      mine: components["schemas"]["SuggestionOut"][];
+      /** Approved */
+      approved: components["schemas"]["ApprovedFactOut"][];
+    };
     /** SummaryLineOut */
     SummaryLineOut: {
       /** Name */
@@ -8215,6 +8521,103 @@ export interface operations {
       };
       path: {
         claim_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  listSuggestionQuestions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SuggestionQuestionOut"][];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  answerSuggestion: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        suggestion_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SuggestionAnswerIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  undoSuggestionAnswer: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        suggestion_id: number;
       };
       cookie?: never;
     };
@@ -9795,6 +10198,78 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ClassificationDetailsOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  listSuggestions: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        security_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SuggestionsOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  suggestSecurityFact: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        security_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SuggestionIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SuggestionsOut"];
         };
       };
       /** @description Client Error */

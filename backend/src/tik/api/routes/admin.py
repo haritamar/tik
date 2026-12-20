@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Response
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from tik import suggestions
 from tik.access import securities_without_currency
 from tik.api.deps import (
     AdminOnly,
@@ -33,15 +34,25 @@ from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
 from tik.api.launch import launch
 from tik.api.routes.marketdata import _running, claim_job, job_out
-from tik.api.routes.securities import currency_code, names_out, portfolio_security_ids
+from tik.api.routes.securities import (
+    currency_code,
+    fact_out,
+    links_out,
+    names_out,
+    portfolio_security_ids,
+)
 from tik.api.schemas import (
     CurrencyAnswerIn,
     CurrencyQuestionOut,
+    FactOut,
     Id,
     JobOut,
     MergeOut,
+    NearPriceOut,
     SecurityAnswerIn,
     SecurityQuestionOut,
+    SuggestionAnswerIn,
+    SuggestionQuestionOut,
 )
 from tik.api.warming import warm
 from tik.config import Settings
@@ -54,6 +65,8 @@ from tik.db.enums import (
     JobKind,
     JobStatus,
     SecurityKind,
+    SuggestionField,
+    SuggestionStatus,
 )
 from tik.db.models import Job, Security, SecurityClaim
 from tik.db.session import Database
@@ -61,6 +74,8 @@ from tik.errorlog import record_error
 from tik.ingest import claims
 from tik.ingest.merge_securities import MergeConflictError
 from tik.ingest.rebuild import RebuildFailed, RebuildRefused, rebuild
+from tik.shared_facts import Fact, Today, read
+from tik.suggestions import Asked
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -158,8 +173,14 @@ def start_rebuild(
 
 def currency_questions(session: Session) -> list[Security]:
     """The securities an admin is asked the currency of."""
-    # One whose currency a report states is asked about as that (`listSecurityQuestions`).
+    # One whose currency a report states, or someone suggests, is asked about as that
+    # (`listSecurityQuestions`, `listSuggestionQuestions`).
     stated = {c.security_id for c in claims.open_claims(session) if c.field is ClaimField.CURRENCY}
+    stated |= {
+        a.security.id
+        for a in suggestions.open_suggestions(session)
+        if a.field is SuggestionField.CURRENCY
+    }
     return [s for s in securities_without_currency(session) if s.id not in stated]
 
 
@@ -210,7 +231,9 @@ def answer_currency_question(
     return Response(status_code=204)
 
 
-def _question(session: Session, claim: SecurityClaim) -> SecurityQuestionOut:
+def _question(
+    session: Session, claim: SecurityClaim, beside: Asked | None = None
+) -> SecurityQuestionOut:
     security = session.get_one(Security, claim.security_id)
     other = None
     if claim.status is ClaimStatus.PENDING:
@@ -235,6 +258,7 @@ def _question(session: Session, claim: SecurityClaim) -> SecurityQuestionOut:
         field=claim.field, stored=claims.stored_value(security, claim.field),
         reported=claim.value, merge=merge, status=claim.status, previous=claim.replaced_value,
         settles_kind=SecurityKind(also.value) if also else None,
+        links=[] if beside is None else links_out(k.url for k in beside.links),
     )  # fmt: skip
 
 
@@ -243,8 +267,10 @@ def list_security_questions(session: SessionDep) -> list[SecurityQuestionOut]:
     """What reports of any portfolio say about securities that isn't what tik has and that an admin
     decides (others hold them too, or nothing states the stored currency any more): the open
     questions, then the answers that can be changed back, the newest first."""
-    found = [*claims.open_claims(session), *claims.answered(session)]
-    return [_question(session, c) for c in found]
+    waiting = claims.open_claims(session)
+    beside = suggestions.beside_claims(session, waiting)
+    found = [*waiting, *claims.answered(session)]
+    return [_question(session, c, beside.get(c.id)) for c in found]
 
 
 @router.post(
@@ -259,10 +285,19 @@ def answer_security_question(
     """Accept what the report says, which changes the security (or merges the two) for everyone, or
     keep what tik has, and a report that says the same doesn't ask again. A question that closed
     meanwhile answers `question_closed`, one that isn't what was shown `question_changed`, and two
-    securities one account holds on the same day `merge_conflict`: nothing is written."""
+    securities one account holds on the same day `merge_conflict`: nothing is written. The same
+    value that someone suggested gets the same answer."""
+    if body.answer == "accept":
+        backup_database(session, settings, "answer")
+    claim = session.get(SecurityClaim, claim_id)
+    beside = None
+    if claim is not None and claim.field is ClaimField.CURRENCY:
+        claims.lock_securities(session, claim.security_id)
+        beside = suggestions.beside_claims(session, [claim]).get(claim_id)
+    if {k.url for k in beside.links} != set(body.links) if beside else body.links:
+        raise ApiError(409, "question_changed", "the question changed: look again")
     try:
         if body.answer == "accept":
-            backup_database(session, settings, "answer")
             claims.accept(
                 session, claim_id, body.stored, body.merges_with,
                 kind=body.settles_kind, merges_as=body.merges_as,
@@ -277,6 +312,11 @@ def answer_security_question(
         raise ApiError(
             409, "merge_conflict", "an account holds both securities on the same day"
         ) from None
+    if beside is not None:
+        suggestions.settle_with_claim(
+            session, beside.id, session.get_one(SecurityClaim, claim_id),
+            body.answer == "accept", datetime.now(UTC),
+        )  # fmt: skip
     session.commit()
     return Response(status_code=204)
 
@@ -298,6 +338,89 @@ def undo_security_answer(
     except claims.ClaimClosedError:
         raise ApiError(409, "question_closed", "this isn't asked any more") from None
     except claims.CannotUndoError:
+        raise ApiError(409, "cannot_undo", "this answer can't be changed back") from None
+    suggestions.unsettle_with_claim(session, session.get_one(SecurityClaim, claim_id))
+    session.commit()
+    return Response(status_code=204)
+
+
+def _suggestion(
+    security: Security, field: SuggestionField, suggested: Fact, **rest: Any
+) -> SuggestionQuestionOut:
+    return SuggestionQuestionOut(
+        security_id=security.id, name=security.name, display_names=names_out(security),
+        tase_number=security.tase_number, isin=security.isin, symbol=security.symbol,
+        field=field, suggested=fact_out(suggested), **rest,
+    )  # fmt: skip
+
+
+@router.get("/suggestions", dependencies=[AdminOnly], operation_id="listSuggestionQuestions")
+def list_suggestion_questions(session: SessionDep) -> list[SuggestionQuestionOut]:
+    """What people suggest for securities that every portfolio shares: the open ones, then the
+    answers that can be changed back, the newest first. One that a report says too is asked there
+    (`listSecurityQuestions`)."""
+    waiting = [
+        _suggestion(
+            a.security, a.field, a.fact, id=a.id, seen=a.token, stored=a.now and fact_out(a.now),
+            links=links_out(k.url for k in a.links),
+            far_from=a.far and NearPriceOut.model_validate(a.far),
+            status=SuggestionStatus.WAITING, previous=None,
+        )
+        for a in suggestions.open_suggestions(session)
+    ]  # fmt: skip
+    today, done = Today(session), []
+    for s in suggestions.answered(session):
+        security, fact = session.get_one(Security, s.security_id), read(s.field, s.value)
+        was = s.replaced and s.replaced["was"]
+        now = today.fact(security, s.field, fact.day)
+        done.append(_suggestion(
+            security, s.field, fact, id=s.id, seen="", links=[], far_from=None, status=s.status,
+            stored=now and fact_out(now),
+            previous=FactOut.model_validate(was) if was else None,
+        ))  # fmt: skip
+    return [*waiting, *done]
+
+
+@router.post(
+    "/suggestions/{suggestion_id}",
+    dependencies=[AdminOnly, NotInDemo, NoRebuild],
+    operation_id="answerSuggestion",
+    status_code=204,
+)
+def answer_suggestion(
+    suggestion_id: Id, body: SuggestionAnswerIn, session: WritableSessionDep, settings: SettingsDep
+) -> Response:
+    """Accept the value, which enters it by hand for everyone who holds the security, or decline
+    it, and it isn't asked again without another source. One that closed meanwhile answers
+    `question_closed`, and one that isn't what was shown `question_changed`: nothing is written."""
+    accept = body.answer == "accept"
+    if accept:
+        backup_database(session, settings, "answer")
+    try:
+        suggestions.answer(session, suggestion_id, body.seen, accept, datetime.now(UTC))
+    except suggestions.SuggestionClosedError:
+        raise ApiError(409, "question_closed", "this isn't asked any more") from None
+    except suggestions.SuggestionChangedError:
+        raise ApiError(409, "question_changed", "the question changed: look again") from None
+    session.commit()
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/suggestions/{suggestion_id}/answer",
+    dependencies=[AdminOnly, NotInDemo, NoRebuild],
+    operation_id="undoSuggestionAnswer",
+    status_code=204,
+)
+def undo_suggestion_answer(
+    suggestion_id: Id, session: WritableSessionDep, settings: SettingsDep
+) -> Response:
+    """Change an answer back: the security gets what it had, and the question returns. A value that
+    was changed again since answers `cannot_undo`."""
+    backup_database(session, settings, "answer")
+    try:
+        suggestions.undo(session, suggestion_id)
+    except suggestions.SuggestionClosedError:
         raise ApiError(409, "cannot_undo", "this answer can't be changed back") from None
     session.commit()
     return Response(status_code=204)

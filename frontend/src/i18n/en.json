@@ -1036,7 +1036,8 @@
       "kept": "{{security}} keeps its {{field}}. Reports that say {{reported}} won't ask again.",
       "refused": "{{reported}} isn't the {{field}} of {{security}}. Reports that say so won't ask again.",
       "merged": "{{security}} and {{other}} are now one security.",
-      "notMerged": "{{security}} and {{other}} stay two securities. Reports that say otherwise won't ask again."
+      "notMerged": "{{security}} and {{other}} stay two securities. Reports that say otherwise won't ask again.",
+      "alsoSuggested": "The same value was also suggested, and is stated here:"
     },
     "proposals": {
       "title": "Answers your assistant suggests",
@@ -1076,6 +1077,17 @@
         "types": "tik reads these actions this way, in this file and in future ones. The file still waits for you to save it.",
         "tags": "the tags are added to those the security has. They change no figure."
       }
+    },
+    "suggested": {
+      "kind": "Suggested change",
+      "question": "{{field}} of {{security}}: {{suggested}} is suggested, and tik has {{stored}}. Use the suggested value?",
+      "questionUnknown": "{{field}} of {{security}}: {{suggested}} is suggested, and tik has none. Save it?",
+      "why": "Someone who holds this security suggested it, and nothing changes until you answer. Open a link to check the value; tik didn't open it. Your answer applies to every portfolio that has the security.",
+      "far": "This is far from the nearest price tik has, {{nearest}}. The unit may be wrong.",
+      "accept": "Use the suggested value",
+      "decline": "Decline",
+      "accepted": "{{field}} of {{security}} is now {{suggested}}, in every portfolio.",
+      "declined": "Declined: {{field}} of {{security}}, {{suggested}}. It won't be asked again without another source."
     }
   },
   "analytics": {
@@ -2905,8 +2917,8 @@
         "managers": "The portfolio's managers can see that you allowed this."
       },
       "prepare": {
-        "label": "Prepare answers and tags for you to approve",
-        "line": "It puts its suggestions on Data in tik. They count nowhere until someone who manages the portfolio approves them there."
+        "label": "Prepare answers, tags and security data for approval",
+        "line": "It puts answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
       }
     },
     "consent": {
@@ -2942,6 +2954,58 @@
       "bad_request": "The assistant's request wasn't one tik can answer. Start again from the assistant.",
       "request_too_long": "The assistant's request was too long for tik. Start again from the assistant.",
       "other": "Something went wrong. Start again from the assistant."
+    }
+  },
+  "suggestions": {
+    "title": "Suggested changes",
+    "suggest": "Suggest a change",
+    "formNote": "Securities are shared by every portfolio in tik, so the administrator decides, and nothing changes before that. The administrator sees the value and the link, and not who sent them or why.",
+    "fieldLabel": "What to change",
+    "fields": {
+      "ticker": "Ticker",
+      "currency": "Currency",
+      "price": "Price on a day",
+      "split": "Stock split",
+      "fee": "Yearly fee",
+      "equity": "Equity exposure",
+      "fx": "Foreign-currency exposure",
+      "bonds": "Bond exposure",
+      "asset_class": "Asset class",
+      "region": "Region",
+      "style": "Style",
+      "manager": "Manager"
+    },
+    "choose": "Choose from the list",
+    "badValue": "Fill in the value: a number where one is asked for, like 0.85.",
+    "unit": "The price is in",
+    "tickerHint": "A Yahoo ticker (IS-FF201.TA, VT), a Google Finance one (TLV:IS.FF201), or FUNDER for an Israeli mutual fund.",
+    "linkLabel": "Link to where it is stated",
+    "linkHint": "The fund's or the exchange's own page, for example. Don't send a link with personal details in it.",
+    "reasonLabel": "Reason (optional)",
+    "reasonHint": "Only you see it.",
+    "send": "Send to the administrator",
+    "sent": "Sent. The answer will show here, which can take a day or two.",
+    "mine": "What you suggested",
+    "sentOn": "Sent on {{date}}",
+    "statuses": {
+      "waiting": "waiting for the administrator",
+      "accepted": "accepted",
+      "declined": "declined",
+      "ended": "no longer needed"
+    },
+    "approvedNote": "The administrator approved these values, which were suggested with a source:",
+    "links": "Where it is stated",
+    "guaranteedBonds": "Bonds, guaranteed (designated bonds)",
+    "mixed": "Mixed",
+    "errors": {
+      "bad_link": "The link must start with https:// and lead to a public website.",
+      "bad_reason": "The reason can have up to 500 characters.",
+      "unknown_manager": "Pick a manager from the list.",
+      "no_currency": "The security's currency isn't known yet, so it can't have a price.",
+      "day_not_needed": "This portfolio didn't hold the security on that day, so it needs no price for it.",
+      "already_known": "tik already has this value.",
+      "declined": "The administrator declined this value. You can send it again with another link.",
+      "too_many_open": "20 of your suggestions are waiting, the most there can be. Try again after some are answered."
     }
   }
 }

@@ -26,9 +26,15 @@ import {
   useFactValue,
   useSecurityQuestions,
 } from "../../portfolio/useSecurityQuestions";
+import {
+  type SuggestionQuestion,
+  useSuggestionQuestions,
+} from "../../portfolio/useSuggestionQuestions";
 import { PHONE_QUERY } from "../../shell/nav";
 import { token } from "../../theme/theme";
+import { useFactText } from "../returns/factText";
 import { usePercent } from "../returns/FundDetails";
+import { SourceLinks } from "../SourceLinks";
 import { CurrencyForm } from "./CurrencyForm";
 import {
   type Account,
@@ -56,6 +62,7 @@ import {
   useAnswerSameFund,
   useAnswerSecurity,
   useAnswerSplit,
+  useAnswerSuggestion,
   useAnswerTrackLink,
   useApproveProposals,
   useClosedQuestions,
@@ -77,6 +84,7 @@ import {
   useUndoQuiet,
   useUndoSecurityAnswer,
   useUndoSplit,
+  useUndoSuggestionAnswer,
   useUndoTrackLink,
   useUndoTransfer,
   useUpdateImport,
@@ -121,6 +129,7 @@ export type QuestionItem =
   | { id: string; kind: "action"; imp: Import; actions: UnknownAction[] }
   | { id: string; kind: "currency"; security: CurrencyQuestion }
   | { id: string; kind: "security"; question: SecurityQuestion }
+  | { id: string; kind: "suggestion"; question: SuggestionQuestion }
   | { id: string; kind: "track"; link: TrackLink }
   | { id: string; kind: "closed"; closed: ClosedQuestion }
   | { id: string; kind: "sameFund"; question: SameFundQuestion }
@@ -186,6 +195,11 @@ export function sameFundQuestionId(survivorId: number, duplicateId: number): str
   return `q-samefund-${String(survivorId)}-${String(duplicateId)}`;
 }
 
+/** The card of a value that someone suggests for a shared security. */
+export function suggestionQuestionId(suggestionId: number): string {
+  return `q-suggestion-${String(suggestionId)}`;
+}
+
 /** A "what is it?" card: one per security that no list has. */
 export function kindQuestionId(securityId: number): string {
   return `q-kind-${String(securityId)}`;
@@ -206,6 +220,7 @@ export function questionItems(
   splits: SplitQuestion[] = [],
   sameFunds: SameFundQuestion[] = [],
   kinds: KindQuestion[] = [],
+  suggested: SuggestionQuestion[] = [],
 ): QuestionItem[] {
   const byOut = new Map<number, Arrival[]>();
   for (const a of arrivals) byOut.set(a.out_id, [...(byOut.get(a.out_id) ?? []), a]);
@@ -256,6 +271,11 @@ export function questionItems(
     ...facts.map((question): QuestionItem => ({
       id: securityQuestionId(question.id),
       kind: "security",
+      question,
+    })),
+    ...suggested.map((question): QuestionItem => ({
+      id: suggestionQuestionId(question.id),
+      kind: "suggestion",
       question,
     })),
     ...sameFunds.map((question): QuestionItem => ({
@@ -1478,6 +1498,12 @@ function SecurityFactCard({ item, answer, onAnswer }: CardProps<"security">) {
             })}
           </Text>
         )}
+        {question.links.length > 0 && (
+          <Stack gap={4}>
+            <Text fz={14}>{t("data.sharedSecurity.alsoSuggested", values)}</Text>
+            <SourceLinks links={question.links} />
+          </Stack>
+        )}
         <Buttons>
           <ActionButton
             primary
@@ -1537,6 +1563,114 @@ function SecurityFactCard({ item, answer, onAnswer }: CardProps<"security">) {
       open={isOpen(answer)}
     >
       {body}
+    </QuestionCard>
+  );
+}
+
+/** A value someone suggests for a security that every portfolio shares: take it, or decline it. */
+function SuggestionCard({ item, answer, onAnswer }: CardProps<"suggestion">) {
+  const { t } = useTranslation();
+  const { question } = item;
+  const save = useAnswerSuggestion(question);
+  const undo = useUndoSuggestionAnswer();
+  const shown = useShownName();
+  const factText = useFactText();
+  const { field, stored, far_from: far } = question;
+  const decide = (choice: "accept" | "decline") => () => {
+    save.mutate(choice, {
+      onSuccess: () => {
+        onAnswer({ type: "confirmed", accepted: choice === "accept" });
+      },
+    });
+  };
+  const values = {
+    security: isolate(shown(question)),
+    field: t(`suggestions.fields.${field}`),
+    suggested: isolate(factText(field, question.suggested)),
+    stored: stored ? isolate(factText(field, stored)) : "",
+  };
+  const said = answer?.type === "confirmed" ? answer.accepted : undefined;
+  // (a security stored without a symbol has its ISIN in the symbol's place: said once)
+  const numbers = [...new Set([question.tase_number, question.isin, question.symbol])].filter(
+    (n) => n !== null,
+  );
+  return (
+    <QuestionCard
+      id={item.id}
+      kind={t("data.suggested.kind")}
+      question={t(stored ? "data.suggested.question" : "data.suggested.questionUnknown", values)}
+      why={
+        <>
+          {numbers.length > 0 && (
+            <>
+              <bdi>{numbers.join(" · ")}</bdi>
+              <br />
+            </>
+          )}
+          {t("data.suggested.why")}
+        </>
+      }
+      open={isOpen(answer)}
+    >
+      {said !== undefined ? (
+        <>
+          <Done
+            good={said}
+            onChange={() => {
+              undo.mutate(question.id, {
+                onSuccess: () => {
+                  onAnswer(undefined);
+                },
+              });
+            }}
+            pending={undo.isPending}
+          >
+            {t(said ? "data.suggested.accepted" : "data.suggested.declined", values)}
+          </Done>
+          <Failed error={undo.error} />
+        </>
+      ) : (
+        <>
+          <SourceLinks links={question.links} />
+          {far && (
+            <Text fz={14} fw={600} c={token("warn")}>
+              {t("data.suggested.far", {
+                nearest: isolate(
+                  factText("price", {
+                    value: far.close,
+                    day: far.date,
+                    unit: far.unit,
+                    currency: far.currency,
+                  }),
+                ),
+              })}
+            </Text>
+          )}
+          {field === "ticker" && stored && (
+            <Text fz={14} c={token("warn")}>
+              {t("security.pricesGoUnlessSame")}
+            </Text>
+          )}
+          <Buttons>
+            <ActionButton
+              primary
+              onClick={decide("accept")}
+              loading={save.isPending && save.variables === "accept"}
+              disabled={save.isPending}
+            >
+              {t("data.suggested.accept")}
+            </ActionButton>
+            <ActionButton
+              onClick={decide("decline")}
+              loading={save.isPending && save.variables === "decline"}
+              disabled={save.isPending}
+            >
+              {t("data.suggested.decline")}
+            </ActionButton>
+          </Buttons>
+          <Failed error={save.error} />
+        </>
+      )}
     </QuestionCard>
   );
 }
@@ -2077,6 +2211,8 @@ function Card(props: {
       return <CurrencyCard item={item} {...rest} />;
     case "security":
       return <SecurityFactCard item={item} {...rest} />;
+    case "suggestion":
+      return <SuggestionCard item={item} {...rest} />;
     case "track":
       return <TrackCard item={item} {...rest} />;
     case "closed":
@@ -2096,6 +2232,7 @@ function EarlierAnswers({
   tracks,
   closed,
   facts,
+  suggested,
   kinds,
   hidden,
   onUndone,
@@ -2109,6 +2246,7 @@ function EarlierAnswers({
   closed: ClosedQuestion[];
   /** About shared securities: an administrator's, whatever their role in this portfolio. */
   facts: SecurityQuestion[];
+  suggested: SuggestionQuestion[];
   kinds: KindQuestion[];
   /** Answers not to list: shown on a card above, or just taken back. */
   hidden: Set<string>;
@@ -2125,13 +2263,15 @@ function EarlierAnswers({
   const undoTrack = useUndoTrackLink();
   const undoClosed = useUndoClosed();
   const undoSecurity = useUndoSecurityAnswer();
+  const undoSuggestion = useUndoSuggestionAnswer();
+  const factText = useFactText();
   const factValue = useFactValue();
   const nameOf = useSecurityName();
   const shown = useShownName();
   // The row whose answer is being changed: its button waits, and only its error shows.
   const [active, setActive] = useState<{
     key: string;
-    kind: "quiet" | "split" | "transfer" | "track" | "closed" | "security";
+    kind: "quiet" | "split" | "transfer" | "track" | "closed" | "security" | "suggestion";
   } | null>(null);
   const transfers = answered.filter((a) => !hidden.has(transferKey(a.out_id)));
   const quiets = quiet.filter((q) => !hidden.has(quietKey(q)));
@@ -2143,6 +2283,7 @@ function EarlierAnswers({
     (c) => c.answer !== null && !hidden.has(closedKey(c.account_id)),
   );
   const securities = facts.filter((q) => !hidden.has(securityQuestionId(q.id)));
+  const suggestions = suggested.filter((q) => !hidden.has(suggestionQuestionId(q.id)));
   const kindAnswers = kinds.filter((q) => !hidden.has(kindQuestionId(q.security_id)));
   const count =
     kindAnswers.length +
@@ -2151,12 +2292,14 @@ function EarlierAnswers({
     splitAnswers.length +
     links.length +
     accountsClosed.length +
-    securities.length;
+    securities.length +
+    suggestions.length;
   if (count === 0) return null;
   const rows: {
     key: string;
     text: string;
-    kind: "quiet" | "split" | "transfer" | "track" | "closed" | "security" | "whatKind";
+    kind:
+      "quiet" | "split" | "transfer" | "track" | "closed" | "security" | "suggestion" | "whatKind";
     /** An administrator's, whatever their role in this portfolio. */
     shared?: boolean;
     /** A line under the sentence: not a question. */
@@ -2215,6 +2358,24 @@ function EarlierAnswers({
         undoSecurity.mutate(q.id, {
           onSuccess: () => {
             onUndone(securityQuestionId(q.id));
+          },
+        });
+      },
+    })),
+    ...suggestions.map((q) => ({
+      key: suggestionQuestionId(q.id),
+      kind: "suggestion" as const,
+      shared: true,
+      text: t(q.status === "accepted" ? "data.suggested.accepted" : "data.suggested.declined", {
+        security: isolate(shown(q)),
+        field: t(`suggestions.fields.${q.field}`),
+        suggested: isolate(factText(q.field, q.suggested)),
+      }),
+      undo: () => {
+        setActive({ key: suggestionQuestionId(q.id), kind: "suggestion" });
+        undoSuggestion.mutate(q.id, {
+          onSuccess: () => {
+            onUndone(suggestionQuestionId(q.id));
           },
         });
       },
@@ -2394,7 +2555,9 @@ function EarlierAnswers({
                             ? undoClosed.isPending
                             : row.kind === "security"
                               ? undoSecurity.isPending
-                              : undoTransfer.isPending)
+                              : row.kind === "suggestion"
+                                ? undoSuggestion.isPending
+                                : undoTransfer.isPending)
                   }
                   c={token("link")}
                   td="underline"
@@ -2419,7 +2582,9 @@ function EarlierAnswers({
                   ? undoClosed.error
                   : active.kind === "security"
                     ? undoSecurity.error
-                    : undoTransfer.error)
+                    : active.kind === "suggestion"
+                      ? undoSuggestion.error
+                      : undoTransfer.error)
         }
       />
     </Stack>
@@ -2472,6 +2637,8 @@ function answerKey(item: QuestionItem): string | null {
       return closedKey(item.closed.account_id);
     case "security":
       return securityQuestionId(item.question.id);
+    case "suggestion":
+      return suggestionQuestionId(item.question.id);
     case "whatKind":
       return kindQuestionId(item.question.security_id);
     case "action":
@@ -2499,6 +2666,7 @@ export function QuestionsSection() {
   const securities = useSecurities();
   const currencies = useCurrencyQuestions();
   const facts = useSecurityQuestions();
+  const suggested = useSuggestionQuestions();
   const health = useAccountsHealth();
   const tracks = useTrackLinks();
   const closedAccounts = useClosedQuestions();
@@ -2520,14 +2688,16 @@ export function QuestionsSection() {
     transfers.isLoading ||
     staged.isLoading ||
     currencies.isLoading ||
-    facts.isLoading;
+    facts.isLoading ||
+    suggested.isLoading;
   const failed =
     quiet.isError ||
     transfers.isError ||
     staged.isError ||
     splits.isError ||
     currencies.isError ||
-    facts.isError;
+    facts.isError ||
+    suggested.isError;
   const items = questionItems(
     quiet.data ?? [],
     transfers.data?.pairs ?? [],
@@ -2546,6 +2716,7 @@ export function QuestionsSection() {
       ...(kinds.questions ?? []),
       ...kinds.answered.filter((q) => undone.has(kindQuestionId(q.security_id))),
     ],
+    suggested.questions,
   );
   const listed = new Set(items.map((i) => i.id));
   const shown = [...items, ...kept.filter((i) => !listed.has(i.id))];
@@ -2715,6 +2886,7 @@ export function QuestionsSection() {
             tracks={tracks.data ?? []}
             closed={closedAccounts.data ?? []}
             facts={facts.answered}
+            suggested={suggested.answered}
             kinds={kinds.answered}
             hidden={hidden}
             onUndone={undo}

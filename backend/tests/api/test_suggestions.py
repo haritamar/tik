@@ -1,0 +1,1034 @@
+"""Suggested changes to a security's shared data (#308; docs/plan/21, "Suggestions for shared
+security data"): anyone who manages a portfolio that holds it sends a value, an admin decides, and
+neither hears of the other. Invented data."""
+
+# ruff: noqa: F811  (fixtures imported from test_connector and test_auth)
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal as D
+from itertools import count
+from threading import Thread
+from typing import Any
+
+import pytest
+from sqlalchemy import delete, select, update
+
+from tik import shared_facts, suggestions
+from tik.db.enums import (
+    AccountKind,
+    AssetClass,
+    CashModel,
+    ClaimField,
+    CurrencySource,
+    ImportStatus,
+    Institution,
+    PriceSource,
+    PriceUnit,
+    Role,
+    SecurityKind,
+    SplitSource,
+    SuggestionField,
+    SuggestionStatus,
+)
+from tik.db.models import (
+    Account,
+    FundMetadata,
+    HoldingsSnapshot,
+    Import,
+    Membership,
+    Portfolio,
+    Price,
+    Security,
+    SecurityClassification,
+    SecuritySplit,
+    SecuritySuggestion,
+    SecuritySuggestionLink,
+    SecuritySuggestionSender,
+    User,
+)
+from tik.ingest import claims
+from tik.ingest.merge_securities import merge_security
+from tik.marketdata.fund_catalog import managers
+from tik.suggestions import MOST_OPEN
+
+from .connector import Assistant
+from .test_auth import db, fake, hosted  # noqa: F401 (fixtures)
+from .test_connector import OTHER, a, b, documents, pid  # noqa: F401 (fixtures)
+from .test_connector_reading import result
+from .test_people import ADMIN, MANAGER, Browser
+from .test_routes import error
+
+pytestmark = pytest.mark.postgres  # access control, locks
+
+PAGE = "https://fund.example.com/fees"
+OTHER_PAGE = "https://exchange.example.com/fund/5"
+WHY = "The bank told me so in Haifa"
+URL = "/api/admin/suggestions"
+_hashes = count(1)
+
+
+def hold(b: Browser, portfolio_id: int, security_id: int, day: date = date(2025, 1, 31)) -> None:
+    with db(b.client).sessions.begin() as s:
+        account = s.scalar(select(Account).where(Account.portfolio_id == portfolio_id))
+        if account is None:
+            account = Account(portfolio_id=portfolio_id, institution=Institution.OTSAR,
+                              display_name="Secret", cash_model=CashModel.OUTSIDE,
+                              account_kind=AccountKind.BANK_SECURITIES,
+                              base_currency="ILS")  # fmt: skip
+            s.add(account)
+            s.flush()
+        report = Import(portfolio_id=portfolio_id, account_id=account.id, file_name="secret.xlsx",
+                        file_sha256=f"{next(_hashes):064}", raw_path="x",
+                        imported_at=datetime.now(UTC), status=ImportStatus.COMMITTED)  # fmt: skip
+        s.add(report)
+        s.flush()
+        s.add(HoldingsSnapshot(account_id=account.id, security_id=security_id, as_of=day,
+                               import_id=report.id, quantity=D(4321)))  # fmt: skip
+
+
+def security(b: Browser, number: str = "5555555", **more: Any) -> int:
+    values: dict[str, Any] = {
+        "name": "A fund", "kind": SecurityKind.ETF, "currency": "ILS",
+        "price_unit": PriceUnit.AGOROT, **more,
+    }  # fmt: skip
+    with db(b.client).sessions.begin() as s:
+        sec = Security(tase_number=number, **values)
+        s.add(sec)
+        s.flush()
+        return sec.id
+
+
+@pytest.fixture
+def fund(a: Assistant) -> int:
+    """A fund that the signed-in manager's portfolio holds."""
+    sid = security(a.browser)
+    hold(a.browser, pid(a.browser), sid)
+    return sid
+
+
+def second(b: Browser, *held: int) -> int:
+    """Another person, signed in, with their own portfolio."""
+    b.enter(OTHER)
+    theirs = b.portfolio("Theirs")
+    for sid in held:
+        hold(b, theirs, sid)
+    return theirs
+
+
+def send(b: Browser, sid: int, field: str = "fee", value: str = "0.5", **more: Any) -> Any:
+    portfolio = more.pop("portfolio", None)
+    headers = {} if portfolio is None else {"X-Tik-Portfolio": str(portfolio)}
+    body = {"field": field, "value": value, "link": PAGE, "reason": WHY, **more}
+    return b.client.post(f"/api/securities/{sid}/suggestions", json=body, headers=headers)
+
+
+def sent(b: Browser, sid: int, *args: Any, **more: Any) -> dict[str, Any]:
+    resp = send(b, sid, *args, **more)
+    assert resp.status_code == 201, resp.text
+    found: dict[str, Any] = resp.json()
+    return found
+
+
+def details(b: Browser, sid: int) -> dict[str, Any]:
+    resp = b.client.get(f"/api/securities/{sid}/suggestions")
+    assert resp.status_code == 200, resp.text
+    found: dict[str, Any] = resp.json()
+    return found
+
+
+def statuses(b: Browser, sid: int) -> list[str]:
+    return [m["status"] for m in details(b, sid)["mine"]]
+
+
+def asked(b: Browser) -> list[dict[str, Any]]:
+    """What the admin is shown, signing them in."""
+    b.enter(ADMIN)
+    resp = b.client.get(URL)
+    assert resp.status_code == 200, resp.text
+    found: list[dict[str, Any]] = resp.json()
+    return found
+
+
+def decide(b: Browser, question: dict[str, Any], answer: str) -> Any:
+    body = {"answer": answer, "seen": question["seen"]}
+    return b.client.post(f"{URL}/{question['id']}", json=body)
+
+
+def decided(b: Browser, answer: str) -> dict[str, Any]:
+    [q] = [q for q in asked(b) if q["status"] == "waiting"]
+    assert decide(b, q, answer).status_code == 204
+    return q
+
+
+def earlier(b: Browser, by: timedelta) -> None:
+    """Everything sent, that much earlier."""
+    with db(b.client).sessions.begin() as s:
+        for row in s.scalars(select(SecuritySuggestionSender)):
+            row.sent_at -= by
+            row.decline_shows_at -= by
+
+
+def code(resp: Any, expected: str) -> None:
+    error(resp, 422, expected)
+
+
+# --- the admin's side ---------------------------------------------------------------------------
+
+
+def test_the_admin_sees_the_value_and_links_and_nothing_of_who_sent_it(
+    a: Assistant, fund: int
+) -> None:
+    """The route's whole answer: no person, portfolio, account, amount, reason or count."""
+    b = a.browser
+    sent(b, fund, link=f"{PAGE}#part")
+    theirs = second(b, fund)
+    sent(b, fund, link=OTHER_PAGE, reason="Another private reason")
+    b.enter(ADMIN)
+    answer = b.client.get(URL)
+    [q] = answer.json()
+    seen = q.pop("seen")
+    number = q.pop("id")
+    assert q == {
+        "security_id": fund, "name": "A fund", "display_names": q["display_names"],
+        "tase_number": "5555555", "isin": None, "symbol": None,
+        "field": "fee", "stored": None,
+        "suggested": {"value": "0.5", "day": None, "unit": None, "currency": None},
+        "links": [{"url": f"{PAGE}#part", "domain": "fund.example.com"},
+                  {"url": OTHER_PAGE, "domain": "exchange.example.com"}],
+        "far_from": None, "status": "waiting", "previous": None,
+    }  # fmt: skip
+    for secret in (MANAGER, OTHER, "Family", "Theirs", "Secret", "secret", "4321", WHY, "private"):
+        assert secret not in answer.text
+    # Nor after it was answered.
+    assert decide(b, {"id": number, "seen": seen}, "accept").status_code == 204
+    after = b.client.get(URL)
+    [done] = after.json()
+    assert (done["status"], done["links"], done["seen"]) == ("accepted", [], "")
+    for secret in (MANAGER, OTHER, "Family", "Theirs", "Secret", "secret", "4321", WHY, "private"):
+        assert secret not in after.text
+    assert theirs
+
+
+def test_only_an_admin_sees_or_answers(a: Assistant, fund: int) -> None:
+    b = a.browser
+    sent(b, fund)
+    error(b.client.get(URL), 403, "admin_only")
+    with db(b.client).sessions() as s:
+        [number] = s.scalars(select(SecuritySuggestion.id))
+    body = {"answer": "accept", "seen": "x"}
+    error(b.client.post(f"{URL}/{number}", json=body), 403, "admin_only")
+    error(b.client.delete(f"{URL}/{number}/answer"), 403, "admin_only")
+
+
+def price(**more: Any) -> dict[str, Any]:
+    return {"value": "12.50", "day": "2025-02-03", "unit": "agorot", **more}
+
+
+CHANGES: list[tuple[str, dict[str, Any]]] = [
+    ("ticker", {"value": "abc.ta"}),
+    ("price", price()),
+    ("split", {"value": "10.0", "day": "2025-02-03"}),
+    ("fee", {"value": "0.50"}),
+    ("equity", {"value": "60"}),
+    ("fx", {"value": "-5"}),
+    ("bonds", {"value": "0"}),
+    ("asset_class", {"value": "guaranteed_bonds"}),
+    ("region", {"value": "israel"}),
+    ("style", {"value": "size"}),
+    ("manager", {"value": managers()[0]}),
+]
+
+
+def stored(b: Browser, sid: int) -> list[Any]:
+    """Everything tik keeps about the security that an admin can enter."""
+    found: list[Any] = []
+    with db(b.client).sessions() as s:
+        for model in (Security, Price, SecuritySplit, FundMetadata, SecurityClassification):
+            key = model.id if model is Security else model.security_id  # type: ignore[attr-defined]
+            for row in s.scalars(select(model).where(key == sid)):
+                found.append({c.key: getattr(row, c.key) for c in model.__table__.columns
+                              if c.key != "updated_at"})  # fmt: skip
+    return found
+
+
+@pytest.mark.parametrize(("field", "body"), CHANGES, ids=[f for f, _ in CHANGES])
+def test_each_fact_changes_when_accepted_not_before_and_back(
+    a: Assistant, fund: int, field: str, body: dict[str, Any]
+) -> None:
+    b = a.browser
+    before = stored(b, fund)
+    [mine] = sent(b, fund, field, **body)["mine"]
+    assert mine["status"] == "waiting" and stored(b, fund) == before
+    q = decided(b, "accept")
+    after = stored(b, fund)
+    assert after != before
+    with db(b.client).sessions() as s:
+        sec = s.get_one(Security, fund)
+        fact = shared_facts.Fact(
+            q["suggested"]["value"],
+            q["suggested"]["day"] and date.fromisoformat(q["suggested"]["day"]),
+            q["suggested"]["unit"] and PriceUnit(q["suggested"]["unit"]),
+            q["suggested"]["currency"],
+        )
+        assert shared_facts.entered(s, sec, SuggestionField(field), fact)
+    [done] = b.client.get(URL).json()
+    assert done["status"] == "accepted" and done["stored"] == done["suggested"] == q["suggested"]
+    assert done["previous"] == q["stored"]
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["accepted"]
+    code(send(b, fund, field, **body), "already_known")
+    b.enter(ADMIN)
+    assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
+    assert stored(b, fund) == before
+    [again] = b.client.get(URL).json()
+    assert again["status"] == "waiting"
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["waiting"]
+
+
+def test_a_currency_is_the_admins_and_replaces_the_question_about_it(a: Assistant) -> None:
+    b = a.browser
+    sid = security(b, currency=None)
+    hold(b, pid(b), sid)
+    assert "price" not in details(b, sid)["fields"]
+    code(send(b, sid, "price", **price()), "no_currency")
+    b.enter(ADMIN)
+    assert [q["security_id"] for q in b.client.get("/api/admin/currency-questions").json()] == [sid]
+    b.enter(MANAGER)
+    code(send(b, sid, "currency", "XYZ"), "bad_currency")
+    sent(b, sid, "currency", " usd ")
+    q = decided(b, "decline")  # one question, asked as the suggestion
+    assert q["suggested"]["value"] == "USD"
+    assert len(b.client.get("/api/admin/currency-questions").json()) == 1  # asked again
+    assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
+    assert b.client.get("/api/admin/currency-questions").json() == []
+    decided(b, "accept")
+    with db(b.client).sessions() as s:
+        sec = s.get_one(Security, sid)
+        assert (sec.currency, sec.currency_source) == ("USD", CurrencySource.MANUAL)
+    # A report states it meanwhile: it can't be changed back, and isn't suggested any more.
+    with db(b.client).sessions.begin() as s:
+        s.get_one(Security, sid).currency_source = CurrencySource.REPORT
+    error(b.client.delete(f"{URL}/{q['id']}/answer"), 409, "cannot_undo")
+    b.enter(MANAGER)
+    code(send(b, sid, "currency", "ILS"), "currency_known")
+
+
+def test_figures_beside_the_suggested_one_stay(a: Assistant, fund: int) -> None:
+    b = a.browser
+    with db(b.client).sessions.begin() as s:
+        s.add(FundMetadata(security_id=fund, is_manual=True, mgmt_fee_pct=D("0.3"),
+                           ter_pct=D("0.4"), equity_exposure_pct=D(70), as_of=date(2025, 1, 1),
+                           source="Leaflet", source_url="https://old.example.com/"))  # fmt: skip
+        s.add(SecurityClassification(security_id=fund, asset_class=AssetClass.STOCKS,
+                                     manager="Somebody", guaranteed=False,
+                                     updated_at=datetime.now(UTC)))  # fmt: skip
+    before = stored(b, fund)
+    sent(b, fund, "fee", "0.5")
+    sent(b, fund, "asset_class", "guaranteed_bonds")
+    fee, kind = asked(b)
+    assert (fee["stored"]["value"], kind["stored"]["value"]) == ("0.4", "stocks")
+    for q in (fee, kind):
+        assert decide(b, q, "accept").status_code == 204
+    with db(b.client).sessions() as s:
+        row = s.get_one(FundMetadata, fund)
+        assert (row.ter_pct, row.mgmt_fee_pct, row.equity_exposure_pct) == (D("0.5"), None, D(70))
+        # The link isn't kept where everyone who holds the security reads.
+        assert (row.source, row.source_url, row.as_of) == (None, None, None)
+        tag = s.get_one(SecurityClassification, fund)
+        assert (tag.asset_class, tag.guaranteed, tag.manager) == (
+            AssetClass.BONDS, True, "Somebody")  # fmt: skip
+    for q in (fee, kind):
+        assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
+    assert stored(b, fund) == before
+
+
+def test_what_was_entered_by_hand_before_comes_back(a: Assistant) -> None:
+    b = a.browser
+    day = date(2025, 2, 3)
+    sid = security(b, ticker="OLD.TA")
+    hold(b, pid(b), sid)
+    with db(b.client).sessions.begin() as s:
+        s.add(Price(security_id=sid, date=day, source=PriceSource.MANUAL, close=D(13),
+                    currency="ILS", unit=PriceUnit.MAJOR))  # fmt: skip
+        s.add(SecuritySplit(security_id=sid, date=day, ratio=D(2), source=SplitSource.MANUAL))
+    before = stored(b, sid)
+    sent(b, sid, "ticker", "NEW.TA")
+    sent(b, sid, "price", **price(value="1250"))
+    sent(b, sid, "split", "10", day="2025-02-03")
+    waiting = asked(b)
+    assert [q["stored"]["value"] for q in waiting] == ["OLD.TA", "13", "2"]
+    for q in waiting:
+        assert decide(b, q, "accept").status_code == 204
+    for q in waiting[::-1]:
+        assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
+    after = stored(b, sid)
+    assert after[0] == before[0] and after[-1] == before[-1]
+    assert {str(r) for r in before} <= {str(r) for r in after}
+
+
+def test_a_fund_of_several_classes_says_mixed(a: Assistant, fund: int) -> None:
+    b = a.browser
+    with db(b.client).sessions.begin() as s:
+        s.add(FundMetadata(security_id=fund, is_manual=True, equity_exposure_pct=D(60),
+                           bond_exposure_pct=D(40)))  # fmt: skip
+    sent(b, fund, "asset_class", "stocks")
+    [q] = asked(b)
+    assert q["stored"]["value"] == "mixed"
+
+
+def test_funder_prices_need_a_number_of_the_exchange(a: Assistant, fund: int) -> None:
+    b = a.browser
+    with db(b.client).sessions.begin() as s:
+        s.get_one(Security, fund).ticker = "ABC"
+    sent(b, fund, "ticker", "funder")
+    bare = security(b, "", isin="IE00000000X1")
+    with db(b.client).sessions.begin() as s:
+        s.get_one(Security, bare).tase_number = None
+    hold(b, pid(b), bare)
+    code(send(b, bare, "ticker", "funder"), "bad_ticker")
+
+
+def test_a_source_given_to_the_fee_since_stays(a: Assistant, fund: int) -> None:
+    b = a.browser
+    with db(b.client).sessions.begin() as s:
+        s.add(FundMetadata(security_id=fund, is_manual=True, mgmt_fee_pct=D("0.4"), source="Old"))
+    sent(b, fund)
+    q = decided(b, "accept")
+    with db(b.client).sessions.begin() as s:
+        s.get_one(FundMetadata, fund).source = "New"
+    assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
+    with db(b.client).sessions() as s:
+        row = s.get_one(FundMetadata, fund)
+        assert (row.mgmt_fee_pct, row.ter_pct, row.source) == (D("0.4"), None, "New")
+
+
+def test_a_suggestion_ends_when_it_can_no_longer_be_entered(a: Assistant, fund: int) -> None:
+    b = a.browser
+    with db(b.client).sessions.begin() as s:
+        s.get_one(Security, fund).ticker = "ABC"
+    sent(b, fund, "ticker", "funder")
+    sent(b, fund, "price", **price())
+    with db(b.client).sessions.begin() as s:
+        sec = s.get_one(Security, fund)
+        sec.tase_number, sec.isin, sec.currency = None, "IE00000000X1", "USD"
+    assert statuses(b, fund) == ["ended", "ended"]
+    assert asked(b) == []
+
+
+def test_a_link_declined_before_isnt_asked_about_again(a: Assistant, fund: int) -> None:
+    """Somebody's new source asks again; going back to the declined one leaves nothing to ask."""
+    b = a.browser
+    sent(b, fund)
+    decided(b, "decline")
+    second(b, fund)
+    sent(b, fund, link=OTHER_PAGE)
+    sent(b, fund)
+    assert statuses(b, fund) == ["waiting"]
+    assert asked(b) == []
+
+
+def test_a_value_changed_again_since_isnt_taken_back(a: Assistant, fund: int) -> None:
+    b = a.browser
+    sent(b, fund)
+    q = decided(b, "accept")
+    with db(b.client).sessions.begin() as s:
+        s.get_one(FundMetadata, fund).ter_pct = D("0.7")
+    assert b.client.get(URL).json() == []
+    error(b.client.delete(f"{URL}/{q['id']}/answer"), 409, "cannot_undo")
+    error(b.client.delete(f"{URL}/999/answer"), 409, "cannot_undo")
+    error(decide(b, {"id": 999, "seen": ""}, "accept"), 409, "question_closed")
+    # Whoever sent it may suggest it again, as it isn't what tik has.
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["accepted"]
+    sent(b, fund)
+    assert statuses(b, fund) == ["waiting"]
+    [again] = asked(b)
+    assert (again["id"], again["stored"]["value"]) == (q["id"], "0.7")
+
+
+def test_an_answer_is_to_what_was_shown(a: Assistant, fund: int) -> None:
+    b = a.browser
+    sent(b, fund)
+    [q] = asked(b)
+    second(b, fund)
+    sent(b, fund, link=OTHER_PAGE)  # another source meanwhile
+    b.enter(ADMIN)
+    error(decide(b, q, "decline"), 409, "question_changed")
+    [q] = asked(b)
+    with db(b.client).sessions.begin() as s:
+        s.add(FundMetadata(security_id=fund, is_manual=True, ter_pct=D("0.9")))
+    error(decide(b, q, "accept"), 409, "question_changed")  # tik has another value now
+    with db(b.client).sessions.begin() as s:
+        s.get_one(FundMetadata, fund).ter_pct = D("0.5")
+    error(decide(b, q, "accept"), 409, "question_closed")  # tik learned the same
+    assert asked(b) == []
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["ended"]
+
+
+def test_a_price_far_from_the_others_is_said_to_the_admin_alone(a: Assistant, fund: int) -> None:
+    b = a.browser
+    with db(b.client).sessions.begin() as s:
+        s.add(Price(security_id=fund, date=date(2025, 2, 2), source=PriceSource.YFINANCE,
+                    close=D(1250), currency="ILS", unit=PriceUnit.AGOROT))  # fmt: skip
+    found = sent(b, fund, "price", **price())
+    assert "1250" not in str(found)
+    q = decided(b, "accept")
+    assert q["far_from"] == {"date": "2025-02-02", "close": "1250", "unit": "agorot",
+                             "currency": "ILS"}  # fmt: skip
+    # A near one says nothing.
+    assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
+    b.enter(MANAGER)
+    sent(b, fund, "price", **price(value="12.5", unit="major", day="2025-02-04"))
+    assert [q["far_from"] is None for q in asked(b)] == [False, True]
+
+
+def test_a_suggestion_ends_when_no_portfolio_it_came_from_holds_it(a: Assistant, fund: int) -> None:
+    b = a.browser
+    sent(b, fund)
+    second(b, fund)  # somebody else's holding keeps nothing open
+    assert len(asked(b)) == 1
+    with db(b.client).sessions.begin() as s:
+        family = s.scalars(select(Account.id).where(Account.portfolio_id != pid_of(s, "Theirs")))
+        s.execute(delete(HoldingsSnapshot).where(HoldingsSnapshot.account_id.in_(family.all())))
+    assert asked(b) == []
+
+
+def pid_of(s: Any, name: str) -> int:
+    return int(s.scalars(select(Portfolio.id).where(Portfolio.name == name)).one())
+
+
+def test_data_counts_the_admins_open_ones(a: Assistant, fund: int) -> None:
+    from tik.waiting import admin_questions
+
+    b = a.browser
+    sent(b, fund)
+    with db(b.client).sessions() as s:
+        [number] = s.scalars(select(SecuritySuggestion.id))
+        assert f"suggestion:{number}" in [w.key for w in admin_questions(s)]
+    decided(b, "decline")
+    with db(b.client).sessions() as s:
+        assert not any(w.key.startswith("suggestion") for w in admin_questions(s))
+
+
+# --- the sender's side --------------------------------------------------------------------------
+
+
+def test_a_decline_shows_a_day_or_two_after_it_was_sent(
+    a: Assistant, fund: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = a.browser
+    monkeypatch.setattr("tik.suggestions.secrets.randbelow", lambda n: n // 2)
+    sent(b, fund)
+    decided(b, "decline")
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["waiting"]
+    sent(b, fund)  # sent again: it looks like one that waits, and isn't asked again
+    assert statuses(b, fund) == ["waiting"]
+    assert [q["status"] for q in asked(b)] == ["declined"]
+    earlier(b, timedelta(hours=35))
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["waiting"]
+    earlier(b, timedelta(hours=2))
+    assert statuses(b, fund) == ["declined"]
+    code(send(b, fund), "declined")
+    # Another source asks again.
+    sent(b, fund, link=OTHER_PAGE)
+    assert statuses(b, fund) == ["waiting"]
+    [q] = asked(b)
+    assert [k["url"] for k in q["links"]] == [OTHER_PAGE]
+
+
+def test_the_time_of_a_decline_is_between_one_and_two_days() -> None:
+    now = datetime.now(UTC)
+    waits = [suggestions._shows_at(now) - now for _ in range(200)]
+    assert min(waits) >= timedelta(hours=24) and max(waits) <= timedelta(hours=48)
+    assert len(set(waits)) > 100
+
+
+def test_one_declined_before_tells_the_next_sender_nothing(a: Assistant, fund: int) -> None:
+    """The answers of a value that nobody sent and of one already declined are the same."""
+    b = a.browser
+    sent(b, fund)
+    decided(b, "decline")
+    second(b, fund)
+    again = sent(b, fund)
+    fresh = sent(b, fund, value="0.6")
+    [new, old] = fresh["mine"]
+    assert old == again["mine"][0] and old["status"] == new["status"] == "waiting"
+    assert old.keys() == new.keys() and new["id"] == old["id"] + 1  # their own rows' ids
+    assert [q["suggested"]["value"] for q in asked(b) if q["status"] == "waiting"] == ["0.6"]
+    earlier(b, timedelta(hours=48))
+    b.enter(OTHER)
+    assert statuses(b, fund) == ["waiting", "declined"]
+
+
+def test_someone_elses_new_source_doesnt_change_what_a_sender_sees(a: Assistant, fund: int) -> None:
+    b = a.browser
+    sent(b, fund)
+    decided(b, "decline")
+    earlier(b, timedelta(hours=48))
+    second(b, fund)
+    sent(b, fund, link=OTHER_PAGE)  # asked again
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["declined"]
+    q = decided(b, "accept")
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["accepted"]
+    # Their own link alone is theirs to see beside the value.
+    assert [k["url"] for k in details(b, fund)["approved"][0]["links"]] == [PAGE]
+    b.enter(ADMIN)
+    assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["declined"]
+
+
+def test_who_sees_the_source_of_an_approved_value(a: Assistant, fund: int) -> None:
+    b = a.browser
+    family = pid(b)
+    sent(b, fund)
+    decided(b, "accept")
+    second(b, fund)
+    [seen] = details(b, fund)["approved"]
+    assert (seen["field"], seen["value"]["value"], seen["links"]) == ("fee", "0.5", [])
+    with db(b.client).sessions.begin() as s:
+        s.add(Membership(user_id=user(s, ADMIN), portfolio_id=family, role=Role.VIEW))
+    b.enter(ADMIN)
+    [seen] = details(b, fund)["approved"]
+    assert seen["links"] == [{"url": PAGE, "domain": "fund.example.com"}]
+    assert details(b, fund)["mine"] == []
+    with db(b.client).sessions.begin() as s:  # replaced since: not its source any more
+        s.get_one(FundMetadata, fund).ter_pct = D("0.8")
+    assert details(b, fund)["approved"] == []
+
+
+def user(s: Any, email: str) -> int:
+    return int(s.scalars(select(User.id).where(User.email == email)).one())
+
+
+def test_at_most_twenty_wait_for_each_person(
+    a: Assistant, fund: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = a.browser
+    for n in range(1, MOST_OPEN + 1):
+        sent(b, fund, value=f"0.{n:02}1")
+    code(send(b, fund, value="3"), "too_many_open")
+    sent(b, fund, value="0.011", reason="Better words")  # one of them, again
+    second(b, fund)
+    sent(b, fund, value="3")  # each person has their own
+    # One declined counts until it shows: the count would tell.
+    for q in asked(b):
+        assert decide(b, q, "decline").status_code == 204
+    b.enter(MANAGER)
+    code(send(b, fund, value="4"), "too_many_open")
+    earlier(b, timedelta(hours=48))
+    sent(b, fund, value="4")
+
+
+def test_another_link_replaces_the_persons_own(a: Assistant, fund: int) -> None:
+    """Nobody can fill the admin's card with links."""
+    b = a.browser
+    for n in range(5):
+        found = sent(b, fund, link=f"{PAGE}/{n}")
+    assert [m["link"] for m in found["mine"]] == [f"{PAGE}/4"]
+    [q] = asked(b)
+    assert [k["url"] for k in q["links"]] == [f"{PAGE}/4"]
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "http://fund.example.com/", "https://fund", "https://10.0.0.1/x", "https://[::1]/x",
+        "https://localhost/x", "https://router.local/x", "https://db.internal/x",
+        "https://me:pw@fund.example.com/", "https://me@fund.example.com/",
+        "https://fund.example.com:8443/", "javascript:alert(1)", "//fund.example.com/x",
+        "https://fund.example.com/a b", "https://fund.example.com/\u202e", "fund.example.com",
+        "https://fund.example.com\\@evil.example.com/", "https://2130706433/", "",
+    ],
+)  # fmt: skip
+def test_a_link_is_https_on_a_public_host(a: Assistant, fund: int, link: str) -> None:
+    code(send(a.browser, fund, link=link), "bad_link")
+
+
+def test_tik_never_opens_a_link(a: Assistant, fund: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_: Any, **__: Any) -> None:
+        raise AssertionError("no name is looked up")
+
+    monkeypatch.setattr("socket.getaddrinfo", refuse)
+    monkeypatch.setattr("socket.create_connection", refuse)
+    sent(a.browser, fund)
+    decided(a.browser, "accept")
+
+
+REFUSED: list[tuple[str, dict[str, Any], str]] = [
+    ("ticker", {"value": "two words"}, "bad_ticker"),
+    ("price", price(value="-1"), "bad_price"),
+    ("price", price(value="lots"), "bad_price"),
+    ("price", price(value="1e30"), "bad_price"),
+    ("price", price(value="0.0000000000001"), "bad_price"),
+    ("price", price(day=None), "bad_date"),
+    ("price", price(day="2999-01-01"), "future_date"),
+    ("price", price(day="1800-01-01"), "bad_date"),
+    ("price", price(day="2024-06-01"), "day_not_needed"),  # before this portfolio held it
+    ("split", {"value": "1", "day": "2025-02-03"}, "bad_split"),
+    ("split", {"value": "10"}, "bad_date"),
+    ("fee", {"value": "11"}, "bad_fee"),
+    ("fee", {"value": " "}, "empty_entry"),
+    ("equity", {"value": "301"}, "bad_exposure"),
+    ("asset_class", {"value": "unclassified"}, "bad_class"),
+    ("region", {"value": "moon"}, "bad_region"),
+    ("style", {"value": "Dana's"}, "bad_style"),
+    ("manager", {"value": "Dana Levi, call 555"}, "unknown_manager"),
+]
+
+
+@pytest.mark.parametrize(("field", "body", "expected"), REFUSED)
+def test_a_value_is_checked_as_the_admins_is(
+    a: Assistant, fund: int, field: str, body: dict[str, Any], expected: str
+) -> None:
+    code(send(a.browser, fund, field, **body), expected)
+    with db(a.browser.client).sessions() as s:
+        assert s.scalars(select(SecuritySuggestion)).first() is None
+
+
+def test_what_can_be_suggested_depends_on_the_security(a: Assistant, fund: int) -> None:
+    b = a.browser
+    everything = [f.value for f in SuggestionField]
+    found = details(b, fund)
+    assert found["fields"] == everything and found["managers"] == list(managers())
+    assert "guaranteed_bonds" in found["choices"]["asset_class"]
+    share = security(b, "6666666", kind=SecurityKind.STOCK, currency_source=CurrencySource.REPORT)
+    coin = security(b, "7777777", kind=SecurityKind.CRYPTO, price_unit=PriceUnit.CRYPTO,
+                    currency="USD")  # fmt: skip
+    cash = security(b, "8888888", kind=SecurityKind.CASH)
+    for sid in (share, coin, cash):
+        hold(b, pid(b), sid)
+    assert "fee" not in details(b, share)["fields"]
+    code(send(b, share, "fee", "1"), "not_a_fund")
+    assert {"split", "currency"} & set(details(b, coin)["fields"]) == set()
+    code(send(b, coin, "split", "10", day="2025-02-03"), "split_not_supported")
+    sent(b, coin, "price", "0.00000012", day="2025-02-03", unit="major")
+    [q] = asked(b)
+    assert q["suggested"]["unit"] == "crypto" and q["suggested"]["value"] == "0.00000012"
+    b.enter(MANAGER)
+    code(send(b, cash, "ticker", "ABC"), "not_found")
+
+
+def test_a_listed_split_stays(a: Assistant, fund: int) -> None:
+    b = a.browser
+    sent(b, fund, "split", "10", day="2025-02-03")
+    with db(b.client).sessions.begin() as s:
+        s.add(SecuritySplit(security_id=fund, date=date(2025, 2, 3), ratio=D(5),
+                            source=SplitSource.YFINANCE))  # fmt: skip
+    code(send(b, fund, "split", "2", day="2025-02-03"), "split_listed")
+    assert asked(b) == []
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["ended"]
+
+
+def test_only_who_manages_a_portfolio_that_holds_it_may_send(a: Assistant, fund: int) -> None:
+    b = a.browser
+    family = pid(b)
+    theirs = second(b)  # holds nothing
+    error(send(b, fund, portfolio=theirs), 404, "security_not_found")
+    error(b.client.get(f"/api/securities/{fund}/suggestions"), 404, "security_not_found")
+    assert send(b, fund, portfolio=family).status_code in (403, 404)
+    with db(b.client).sessions.begin() as s:
+        s.add(Membership(user_id=user(s, OTHER), portfolio_id=family, role=Role.VIEW))
+    assert send(b, fund, portfolio=family).status_code == 403
+    with db(b.client).sessions() as s:
+        assert s.scalars(select(SecuritySuggestion)).first() is None
+
+
+def test_a_person_sees_only_their_own(a: Assistant, fund: int) -> None:
+    b = a.browser
+    family = pid(b)
+    sent(b, fund)
+    b.enter(OTHER)
+    with db(b.client).sessions.begin() as s:
+        s.add(Membership(user_id=user(s, OTHER), portfolio_id=family, role=Role.MANAGE))
+    assert details(b, fund)["mine"] == []  # in the same portfolio too
+
+
+def test_nothing_is_sent_or_answered_during_a_rebuild(
+    a: Assistant, fund: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = a.browser
+    sent(b, fund)
+    [q] = asked(b)
+    monkeypatch.setattr("tik.api.guard.rebuild_active", lambda _: True)
+    error(decide(b, q, "accept"), 409, "rebuild_running")
+    error(b.client.delete(f"{URL}/{q['id']}/answer"), 409, "rebuild_running")
+    b.enter(MANAGER)
+    error(send(b, fund, value="3"), 409, "rebuild_running")
+
+
+# --- the same as a report says ------------------------------------------------------------------
+
+
+@pytest.fixture
+def claimed(a: Assistant) -> tuple[int, int]:
+    """A security whose currency was entered by hand, and a report that states another, which this
+    person suggests too."""
+    b = a.browser
+    sid = security(b, currency="ILS", currency_source=CurrencySource.MANUAL)
+    hold(b, pid(b), sid)
+    sent(b, sid, "currency", "USD")
+    with db(b.client).sessions.begin() as s:
+        source = s.scalars(select(Import.id)).first()
+        assert source is not None
+        claims.record(s, sid, ClaimField.CURRENCY, "USD", source)
+        found = claims.find(s, sid, ClaimField.CURRENCY, "USD")
+        assert found is not None
+        return sid, found.id
+
+
+@pytest.mark.parametrize("answer", ["accept", "keep"])
+def test_what_a_report_says_too_is_one_question(
+    a: Assistant, claimed: tuple[int, int], answer: str
+) -> None:
+    b = a.browser
+    sid, claim = claimed
+    assert asked(b) == []
+    url = "/api/admin/security-questions"
+    [q] = b.client.get(url).json()
+    assert (q["id"], q["links"]) == (claim, [{"url": PAGE, "domain": "fund.example.com"}])
+    body = {"answer": answer, "stored": "ILS", "merges_with": None}
+    error(b.client.post(f"{url}/{claim}", json=body), 409, "question_changed")  # no links shown
+    body["links"] = [PAGE]
+    resp = b.client.post(f"{url}/{claim}", json=body)
+    assert resp.status_code == 204, resp.text
+    assert b.client.get(URL).json() == []  # changed back there too
+    b.enter(MANAGER)
+    assert statuses(b, sid) == ["accepted" if answer == "accept" else "waiting"]
+    earlier(b, timedelta(hours=48))
+    assert statuses(b, sid) == ["accepted" if answer == "accept" else "declined"]
+    b.enter(ADMIN)
+    assert b.client.delete(f"{url}/{claim}/answer").status_code == 204
+    b.enter(MANAGER)
+    assert statuses(b, sid) == ["waiting"]
+    [q] = [q for q in admin_claims(b) if q["status"] == "pending"]
+    assert q["links"]
+
+
+def admin_claims(b: Browser) -> list[dict[str, Any]]:
+    b.enter(ADMIN)
+    found: list[dict[str, Any]] = b.client.get("/api/admin/security-questions").json()
+    return found
+
+
+# --- merging and deleting -----------------------------------------------------------------------
+
+
+def test_two_securities_that_become_one_keep_what_was_suggested(a: Assistant, fund: int) -> None:
+    b = a.browser
+    twin = security(b, "6666666")
+    hold(b, pid(b), twin, date(2025, 2, 28))
+    sent(b, fund)
+    sent(b, twin, link=OTHER_PAGE)  # the same value and person
+    sent(b, twin, "region", "israel")
+    second(b, twin)
+    sent(b, twin, link=PAGE, reason="")
+    with db(b.client).sessions.begin() as s:
+        merge_security(s, s.get_one(Security, twin), s.get_one(Security, fund))
+    with db(b.client).sessions() as s:
+        assert len(s.scalars(select(SecuritySuggestion)).all()) == 2
+        assert len(s.scalars(select(SecuritySuggestionSender)).all()) == 3
+    fee, region = asked(b)
+    assert (fee["security_id"], region["security_id"]) == (fund, fund)
+    assert {k["url"] for k in fee["links"]} == {PAGE, OTHER_PAGE}
+    b.enter(MANAGER)
+    assert sorted(statuses(b, fund)) == ["waiting", "waiting"]
+
+
+def merged(b: Browser, twin: int, fund: int) -> None:
+    with db(b.client).sessions.begin() as s:
+        merge_security(s, s.get_one(Security, twin), s.get_one(Security, fund))
+
+
+def test_an_answer_about_a_duplicate_cant_be_taken_back_from_the_survivor(
+    a: Assistant, fund: int
+) -> None:
+    """What accepting replaced was the duplicate's: the survivor's own entry stays."""
+    b = a.browser
+    twin = security(b, "6666666")
+    hold(b, pid(b), twin, date(2025, 2, 28))
+    with db(b.client).sessions.begin() as s:
+        s.add(FundMetadata(security_id=fund, is_manual=True, ter_pct=D("0.5"), source="Leaflet"))
+        s.add(FundMetadata(security_id=twin, is_manual=True, ter_pct=D("0.9")))
+    sent(b, twin)
+    q = decided(b, "accept")
+    merged(b, twin, fund)
+    assert b.client.get(URL).json() == []
+    error(b.client.delete(f"{URL}/{q['id']}/answer"), 409, "cannot_undo")
+    with db(b.client).sessions() as s:
+        row = s.get_one(FundMetadata, fund)
+        assert (row.ter_pct, row.source) == (D("0.5"), "Leaflet")
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["accepted"] and len(details(b, fund)["approved"]) == 1
+
+
+def test_a_merge_asks_again_about_a_source_that_wasnt_declined(a: Assistant, fund: int) -> None:
+    b = a.browser
+    twin = security(b, "6666666")
+    hold(b, pid(b), twin, date(2025, 2, 28))
+    sent(b, fund)
+    decided(b, "decline")
+    b.enter(MANAGER)
+    sent(b, twin, link=OTHER_PAGE)
+    merged(b, twin, fund)
+    earlier(b, timedelta(hours=48))
+    assert [(m["status"], m["link"]) for m in details(b, fund)["mine"]] == [("waiting", OTHER_PAGE)]
+    [q] = asked(b)
+    assert q["status"] == "waiting" and [k["url"] for k in q["links"]] == [OTHER_PAGE]
+
+
+def test_an_approved_price_from_before_they_held_it_isnt_shown(a: Assistant, fund: int) -> None:
+    """It would say that another portfolio held the security then."""
+    b = a.browser
+    b.enter(OTHER)
+    hold(b, b.portfolio("Theirs"), fund, date(2016, 1, 31))
+    sent(b, fund, "price", **price(day="2016-03-01"))
+    decided(b, "accept")
+    b.enter(OTHER)
+    assert len(details(b, fund)["approved"]) == 1
+    b.enter(MANAGER)
+    assert details(b, fund)["approved"] == []
+    # One from since then shows, without its source.
+    b.enter(OTHER)
+    sent(b, fund, "price", **price())
+    decided(b, "accept")
+    b.enter(MANAGER)
+    [seen] = details(b, fund)["approved"]
+    assert (seen["value"]["day"], seen["links"]) == ("2025-02-03", [])
+
+
+def test_what_a_person_or_a_portfolio_sent_goes_with_them(a: Assistant, fund: int) -> None:
+    b = a.browser
+    sent(b, fund)
+    with db(b.client).sessions.begin() as s:
+        s.execute(delete(Membership).where(Membership.user_id == user(s, MANAGER)))
+        s.execute(delete(User).where(User.email == MANAGER))
+    assert asked(b) == []
+    with db(b.client).sessions.begin() as s:
+        assert s.scalars(select(SecuritySuggestionSender)).all() == []
+        s.execute(delete(HoldingsSnapshot))
+        s.execute(delete(Security).where(Security.id == fund))  # as a rebuild deletes them
+        assert s.scalars(select(SecuritySuggestionLink)).all() == []
+
+
+# --- through an assistant -----------------------------------------------------------------------
+
+
+def suggest(a: Assistant, *facts: dict[str, Any]) -> list[dict[str, Any]]:
+    full = [{"link": PAGE, "reason": WHY, **f} for f in facts]
+    data, text = result(a, "suggest_security_facts", facts=full)
+    assert all(r["says"] in text for r in data["results"])
+    found: list[dict[str, Any]] = data["results"]
+    return found
+
+
+def test_an_assistant_suggests_and_the_admin_decides(a: Assistant, fund: int) -> None:
+    b = a.browser
+    a.connect(pid(b), "prepare")
+    before = stored(b, fund)
+    found = suggest(
+        a,
+        {"security_id": fund, "fact": "fee", "value": "0.5"},
+        {"security_id": fund, "fact": "price", "value": "1250", "day": "2025-02-03",
+         "unit": "hundredths"},
+        {"security_id": fund, "fact": "price", "value": "12.5", "day": "2025-02-04",
+         "unit": "whole"},
+        {"security_id": fund, "fact": "price", "value": "12.5", "day": "2025-02-05"},
+        {"security_id": fund, "fact": "fee", "value": "0.6", "link": "https://localhost/"},
+        {"security_id": fund + 100, "fact": "fee", "value": "0.5"},
+        {"security_id": fund, "fact": "price", "value": "1", "day": "2020-02-05", "unit": "whole"},
+    )  # fmt: skip
+    assert [r["status"] for r in found] == ["waiting"] * 3 + ["refused"] * 4
+    assert [r["says"] for r in found[:3]] == [
+        "fee: 0.5%", "price on 03/02/2025: 1250 hundredths of ILS",
+        "price on 04/02/2025: 12.5 ILS",
+    ]  # fmt: skip
+    assert "unit" in found[3]["says"] and "https" in found[4]["says"]
+    assert found[5]["about"] == f"security {fund + 100}"
+    assert "didn't hold" in found[6]["says"]
+    assert stored(b, fund) == before
+    data, text = result(a, "list_prepared")
+    assert [p["id"] for p in data["prepared"]] == [found[n]["id"] for n in (0, 1, 2)][::-1] or {
+        p["id"] for p in data["prepared"]} == {r["id"] for r in found[:3]}  # fmt: skip
+    assert WHY not in text
+    for q in asked(b):
+        assert decide(b, q, "accept").status_code == 204
+    data, _ = result(a, "list_prepared")
+    assert {p["status"] for p in data["prepared"]} == {"accepted"}
+
+
+def test_a_coins_price_is_in_whole_units(a: Assistant) -> None:
+    b = a.browser
+    coin = security(b, "7777777", kind=SecurityKind.CRYPTO, price_unit=PriceUnit.CRYPTO,
+                    currency="USD")  # fmt: skip
+    hold(b, pid(b), coin)
+    a.connect(pid(b), "prepare")
+    one = {"security_id": coin, "fact": "price", "value": "5", "day": "2025-02-03"}
+    cents, whole = suggest(a, one | {"unit": "hundredths"}, one | {"unit": "whole"})
+    assert cents["status"] == "refused" and "whole units" in cents["says"]
+    assert (whole["status"], whole["says"]) == ("waiting", "price on 03/02/2025: 5 USD")
+
+
+def test_an_assistant_needs_the_permission_and_the_role(a: Assistant, fund: int) -> None:
+    b = a.browser
+    one = {"security_id": fund, "fact": "fee", "value": "0.5", "link": PAGE, "reason": WHY}
+    a.connect(pid(b))
+    assert (
+        "result" not in a.call("suggest_security_facts", facts=[one]).json()
+        or (a.call("suggest_security_facts", facts=[one]).json()["result"]["isError"])
+    )
+    a.connect(pid(b), "prepare")
+    with db(b.client).sessions.begin() as s:
+        s.execute(update(Membership).values(role=Role.VIEW))
+    answer = a.call("suggest_security_facts", facts=[one]).json()
+    assert answer.get("error") or answer["result"]["isError"]
+    with db(b.client).sessions() as s:
+        assert s.scalars(select(SecuritySuggestion)).first() is None
+
+
+def test_an_assistant_waits_for_a_rebuild(
+    a: Assistant, fund: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a.connect(pid(a.browser), "prepare")
+    monkeypatch.setattr("tik.api.guard.rebuild_active", lambda _: True)
+    one = {"security_id": fund, "fact": "fee", "value": "0.5", "link": PAGE, "reason": WHY}
+    said = a.call("suggest_security_facts", facts=[one]).json()["result"]
+    assert said["isError"] is True and "rebuilding" in said["content"][0]["text"]
+
+
+# --- two at once --------------------------------------------------------------------------------
+
+
+@pytest.mark.postgres_only
+def test_two_answers_at_once_write_one(
+    a: Assistant, fund: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = a.browser
+    sent(b, fund)
+    [q] = asked(b)
+    enter, codes, threads = shared_facts.enter, [], []
+
+    def in_flight(*args: Any) -> Any:
+        found = enter(*args)
+        thread = Thread(target=lambda: codes.append(decide(b, q, "decline").status_code))
+        thread.start()
+        thread.join(1)
+        threads.append(thread)
+        assert thread.is_alive()  # it waits for this one to commit
+        return found
+
+    monkeypatch.setattr(shared_facts, "enter", in_flight)
+    assert decide(b, q, "accept").status_code == 204
+    threads[0].join(30)
+    assert codes == [409]
+    with db(b.client).sessions() as s:
+        assert s.get_one(FundMetadata, fund).ter_pct == D("0.5")
+        assert s.scalars(select(SecuritySuggestion.status)).all() == [SuggestionStatus.ACCEPTED]

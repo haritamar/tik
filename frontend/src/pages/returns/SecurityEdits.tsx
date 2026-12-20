@@ -8,7 +8,7 @@ import { forPortfolio, portfolioKey } from "../../api/keys";
 import type { components } from "../../api/schema";
 import { useNotAdmin } from "../../auth/useMe";
 import { useLanguage } from "../../i18n/LanguageProvider";
-import { formatDate, formatMoney, formatNumber } from "../../lib/format";
+import { formatDate, formatMoney } from "../../lib/format";
 import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { useFactValue } from "../../portfolio/useSecurityQuestions";
 import { token } from "../../theme/theme";
@@ -18,8 +18,10 @@ import { type Security, usePortfolioScope, useSecurities } from "../dataPage/dat
 import { ActionButton, AdminOnlyEdits, errorCode, Note } from "../dataPage/ui";
 import { todayIso } from "../transactions/filters";
 import { ClassificationSection } from "./ClassificationSection";
+import { usePriceText } from "./factText";
 import { FUND_KINDS, FundDetails } from "./FundDetails";
 import { SecuritySplits } from "./SecuritySplits";
+import { SuggestChange } from "./SuggestChange";
 import { TagsSection } from "./TagsSection";
 
 // The drawer's prices: where they come from (the ticker) and the latest one stored, with the
@@ -54,19 +56,6 @@ function looksSame(one: string, other: string): boolean {
       .replace(/\s+/g, " ")
       .trim();
   return seen(one) === seen(other);
-}
-
-/** How a price reads in its unit: "10,125 agorot", "₪101.25", "$12.50". */
-function usePriceText() {
-  const { t } = useTranslation();
-  const { language } = useLanguage();
-  return (close: string, unit: PriceUnit, currency: string) => {
-    if (unit !== "agorot") return formatMoney(close, currency, language, { amount: "single" });
-    const price = formatNumber(close, language, Math.min(close.split(".")[1]?.length ?? 0, 4));
-    return currency === "ILS"
-      ? t("security.priceAgorot", { price })
-      : t("security.priceHundredths", { price, currency });
-  };
 }
 
 function useSecurityEdits(securityId: number) {
@@ -660,6 +649,7 @@ export function SecurityEdits({
         <FundDetails securityId={security.id} kind={security.kind} reveal={section === "fund"} />
       )}
       {security && <ClassificationSection securityId={security.id} />}
+      {security && <SuggestChange key={security.id} security={security} />}
       {security && <TagsSection securityId={security.id} />}
     </Stack>
   );

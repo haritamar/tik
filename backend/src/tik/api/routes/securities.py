@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter
@@ -14,20 +14,23 @@ from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from tik import access
+from tik import access, shared_facts, suggestions
 from tik.analytics.classification import Classifier, Resolved, Source
 from tik.analytics.fund_metadata import FUND_KINDS, FundFacts
 from tik.api.deps import (
     AdminOnly,
     PortfolioDep,
     SessionDep,
+    UserDep,
     WritablePortfolioDep,
     WritableSessionDep,
+    WritableUserDep,
 )
 from tik.api.errors import ApiError, not_found
 from tik.api.guard import NoRebuild
 from tik.api.schemas import (
     AbroadPricesOut,
+    ApprovedFactOut,
     CheckedFactOut,
     ClassificationDetailsOut,
     ClassificationManualIn,
@@ -35,6 +38,7 @@ from tik.api.schemas import (
     ClassificationOut,
     ClassPartOut,
     DisplayNamesOut,
+    FactOut,
     FundDetailsOut,
     FundManualIn,
     FundManualOut,
@@ -45,10 +49,15 @@ from tik.api.schemas import (
     PriceOut,
     SecurityOut,
     SecurityPatch,
+    SourceLinkOut,
     SplitIn,
     SplitOut,
+    SuggestionIn,
+    SuggestionOut,
+    SuggestionsOut,
     figure_out,
 )
+from tik.connections import lock_user
 from tik.db.enums import AssetClass, CurrencySource, PriceSource, Region, SecurityKind, Style
 from tik.db.models import (
     FundMetadata,
@@ -57,9 +66,9 @@ from tik.db.models import (
     Security,
     SecurityClassification,
     SecuritySplit,
+    User,
 )
-from tik.importers.manual import CURRENCIES
-from tik.ingest.claims import open_claims, overruled_currencies
+from tik.ingest.claims import lock_securities, open_claims, overruled_currencies
 from tik.marketdata.edit import (
     PriceDateError,
     SplitRefused,
@@ -71,12 +80,14 @@ from tik.marketdata.edit import (
     set_ticker,
     ticker_origins,
 )
+from tik.marketdata.fund_catalog import managers
 from tik.marketdata.names import display_names
 from tik.marketdata.other_listings import other_listings
 from tik.marketdata.prices import PRIORITY, PriceError
 from tik.marketdata.refresh import first_needed_days
 from tik.reconcile.early_reports import Cut, early_cuts
 from tik.reconcile.freshness import local_today
+from tik.shared_facts import EXPOSURE_LIMIT, FEE_MAX, Fact, FactError, percent
 
 router = APIRouter(tags=["securities"])
 
@@ -88,10 +99,10 @@ def portfolio_security_ids(session: Session, portfolio: Portfolio) -> set[int]:
 
 def currency_code(text: str) -> str:
     """A currency as typed, as the code tik stores."""
-    code = text.strip().upper()
-    if code not in CURRENCIES:
-        raise ApiError(422, "bad_currency", f"not a currency tik handles: {text!r}")
-    return code
+    try:
+        return shared_facts.currency_code(text)
+    except FactError as e:
+        raise ApiError(422, e.code, str(e)) from None
 
 
 def _security(session: Session, portfolio: Portfolio, security_id: int) -> Security:
@@ -382,10 +393,6 @@ def remove_split(
 # Fund details: the resolver's figures for today, and the manual entry that outranks every other
 # source. Securities are shared across portfolios, so a manual entry applies to all of them.
 
-FEE_MAX = Decimal(10)
-EXPOSURE_LIMIT = Decimal(300)
-MAX_PLACES = 6
-
 
 def _fund(session: Session, portfolio: Portfolio, security_id: int) -> Security:
     security = _security(session, portfolio, security_id)
@@ -395,18 +402,10 @@ def _fund(session: Session, portfolio: Portfolio, security_id: int) -> Security:
 
 
 def _percent(text: str | None, code: str, low: Decimal, high: Decimal) -> Decimal | None:
-    """A typed percent as an exact Decimal in [low, high]; None for a blank (no figure)."""
-    if text is None or not text.strip():
-        return None
     try:
-        value = Decimal(text.strip())
-    except InvalidOperation:
-        raise ApiError(422, code, f"not a number: {text!r}") from None
-    if not value.is_finite() or value.as_tuple().exponent < -MAX_PLACES:  # type: ignore[operator]
-        raise ApiError(422, code, f"not a plain number with at most {MAX_PLACES} decimals")
-    if not low <= value <= high:
-        raise ApiError(422, code, f"out of range ({low} to {high})")
-    return value
+        return percent(text, code, low, high)
+    except FactError as e:
+        raise ApiError(422, e.code, str(e)) from None
 
 
 def fund_details(session: Session, portfolio: Portfolio, security: Security) -> FundDetailsOut:
@@ -638,3 +637,85 @@ def set_classification(
             if attempt == 2:
                 raise
     return classification_details(session, portfolio, security)
+
+
+# What people suggest for a shared security (#308): an admin decides (`api/routes/admin.py`).
+
+
+def fact_out(fact: Fact) -> FactOut:
+    return FactOut(value=fact.value, day=fact.day, unit=fact.unit, currency=fact.currency)
+
+
+def links_out(urls: Iterable[str]) -> list[SourceLinkOut]:
+    return [SourceLinkOut(url=u, domain=suggestions.domain(u)) for u in urls]
+
+
+def _suggestions_out(
+    session: Session, portfolio: Portfolio, user: User, security: Security
+) -> SuggestionsOut:
+    choices = {f: list(codes) for f, codes in shared_facts.CHOICES.items()}
+    return SuggestionsOut(
+        fields=shared_facts.fields_of(security),
+        choices=choices,
+        managers=list(managers()),
+        mine=[
+            SuggestionOut(
+                id=s.id, field=s.field, suggested=fact_out(s.fact), link=s.url, reason=s.reason,
+                sent_at=s.sent_at, status=s.seen.value,
+            )
+            for s in suggestions.sent_by(
+                session, user.id, datetime.now(UTC), portfolio_id=portfolio.id,
+                security_id=security.id,
+            )
+        ],
+        approved=[
+            ApprovedFactOut(field=a.field, value=fact_out(a.fact), links=links_out(a.urls))
+            for a in suggestions.approved(
+                session, security, portfolio.id, user.id, user.is_admin
+            )
+        ],
+    )  # fmt: skip
+
+
+@router.get("/securities/{security_id}/suggestions", operation_id="listSuggestions")
+def list_suggestions(
+    security_id: Id, session: SessionDep, portfolio: PortfolioDep, user: UserDep
+) -> SuggestionsOut:
+    """What may be suggested for the security, what the signed-in person suggested from this
+    portfolio, and which values in use an admin approved."""
+    return _suggestions_out(session, portfolio, user, _security(session, portfolio, security_id))
+
+
+@router.post(
+    "/securities/{security_id}/suggestions",
+    dependencies=[NoRebuild],
+    operation_id="suggestSecurityFact",
+    status_code=201,
+)
+def suggest(
+    security_id: Id,
+    body: SuggestionIn,
+    session: WritableSessionDep,
+    portfolio: WritablePortfolioDep,
+    user: WritableUserDep,
+) -> SuggestionsOut:
+    """Suggest a value for a fact that every portfolio shares. Nothing changes until an admin
+    accepts it. Errors: those of the admin's own forms, `bad_link`, `unknown_manager`,
+    `day_not_needed` (a price from before the portfolio held the security), `already_known`,
+    `declined` (the same value with the same source) and `too_many_open` (20 for each person)."""
+    _security(session, portfolio, security_id)
+    lock_user(session, user.id)
+    lock_securities(session, security_id)
+    session.expire_all()
+    security = _security(session, portfolio, security_id)
+    if not access.still_manages(session, user, portfolio):
+        raise ApiError(403, "forbidden", "you can view this portfolio but not change it")
+    try:
+        suggestions.send(
+            session, user.id, portfolio.id, security, body.field, body.value, body.link,
+            body.reason, datetime.now(UTC), day=body.day, unit=body.unit,
+        )  # fmt: skip
+    except FactError as e:
+        raise ApiError(422, e.code, str(e)) from None
+    session.commit()
+    return _suggestions_out(session, portfolio, user, security)

@@ -7,6 +7,7 @@ import type { components } from "../api/schema";
 import { usePortfolio } from "./PortfolioProvider";
 import { useCurrencyQuestions } from "./useCurrencyQuestions";
 import { useSecurityQuestions } from "./useSecurityQuestions";
+import { useSuggestionQuestions } from "./useSuggestionQuestions";
 
 type Schemas = components["schemas"];
 
@@ -16,8 +17,8 @@ export interface OpenCounts {
    * Suggested quiet periods, one per transfer out waiting for an answer, one per pension
    * account whose investment track is asked about, one per emptied account asked about as closed,
    * one per change in units asked about as a split or a trade, and (an administrator only) one per
-   * security whose currency is unknown, in any portfolio, and one per thing a report says about a
-   * security that others hold too; one per pair of entries that look like one fund bought
+   * security whose currency is unknown, in any portfolio, one per thing a report says about a
+   * security that others hold too, and one per value people suggest for a security; one per pair of entries that look like one fund bought
    * abroad; and one per security that no list has ("what is it?").
    */
   questions: number;
@@ -54,6 +55,7 @@ export function useOpenCounts(): OpenCounts | null {
   const portfolioId = current?.id ?? null;
   const { questions: currencies } = useCurrencyQuestions();
   const { questions: facts } = useSecurityQuestions();
+  const { questions: suggested } = useSuggestionQuestions();
   const client = useQueryClient();
   // One request for every check the badge counts (the same-fund pairs among them).
   const query = useQuery({
@@ -65,7 +67,7 @@ export function useOpenCounts(): OpenCounts | null {
   // A staged file without an account isn't in any account's held_imports: its stored preview comes
   // in the Data page's one list (the same query, so it is read once and follows the polling).
   const pending = useQuery(pendingImportsOptions(portfolioId, client));
-  if (!query.data || !currencies || !facts) return null;
+  if (!query.data || !currencies || !facts || !suggested) return null;
   const heldWithoutAccount = (pending.data?.imports ?? []).filter(
     (imp) =>
       imp.status === "staged" &&
@@ -75,7 +77,7 @@ export function useOpenCounts(): OpenCounts | null {
   return {
     ...query.data,
     heldFiles: query.data.heldFiles + heldWithoutAccount,
-    questions: query.data.questions + currencies.length + facts.length,
+    questions: query.data.questions + currencies.length + facts.length + suggested.length,
   };
 }
 

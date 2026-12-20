@@ -174,7 +174,7 @@ def _ready_tags(session: Session, who: Caller, held: set[int], sent: ProposedTag
     )  # fmt: skip
 
 
-def _still_allowed(session: Session, who: Caller) -> None:
+def still_allowed(session: Session, who: Caller) -> None:
     """Again, now that nothing can end the connection or the person's role before the commit."""
     connection = session.get(Connection, who.connection_id)
     role = role_in(session, session.get_one(User, who.user_id), who.portfolio_id)
@@ -260,7 +260,7 @@ def propose_answers(
         lock_portfolio(session, session.get_one(Portfolio, who.portfolio_id))
         lock_user(session, who.user_id)
         session.expire_all()
-        _still_allowed(session, who)
+        still_allowed(session, who)
         waiting = {}
         for p in proposals.waiting_for(session, who.portfolio_id):
             # One sent since `asked` was read may be about something newer.

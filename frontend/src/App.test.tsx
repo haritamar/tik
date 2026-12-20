@@ -19,6 +19,7 @@ interface Api {
   /** How many securities of unknown currency wait for the administrator, and whether this is one. */
   currencies?: number;
   facts?: number;
+  suggested?: number;
   admin?: boolean;
 }
 
@@ -81,6 +82,17 @@ function serve(apiState: Api) {
           json([
             ...Array.from({ length: apiState.facts ?? 0 }, (_, id) => ({ id, status: "pending" })),
             { id: 99, status: "kept" }, // answered: not counted
+          ]),
+        );
+      }
+      if (path === "/api/admin/suggestions") {
+        return Promise.resolve(
+          json([
+            ...Array.from({ length: apiState.suggested ?? 0 }, (_, id) => ({
+              id,
+              status: "waiting",
+            })),
+            { id: 99, status: "declined" }, // answered: not counted
           ]),
         );
       }
