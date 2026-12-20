@@ -72,7 +72,7 @@ class Row(BaseModel):
     flow_ils: Money | None = Field(description="what an external row moved, in shekels")
     paired: bool = Field(
         description="one side of a transfer between the portfolio's own accounts: the two cancel "
-        "out in the totals"
+        "out in the totals when both match"
     )
     crosses_groups: GroupCrossingOut | None
     manual: bool = Field(description="typed by hand, and in no official report")

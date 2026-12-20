@@ -5,6 +5,7 @@ it is invented."""
 # ruff: noqa: F811  (fixtures imported from test_connector and test_auth)
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from typing import Any
@@ -13,18 +14,34 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.analytics.flows import View
-from tik.api.analytics_schemas import PropertyEstimateOut
+from tik.analytics.flows import View, incomplete
+from tik.api.analytics_schemas import (
+    ChangeOut,
+    ClassSliceOut,
+    HoldingOut,
+    OutdatedOut,
+    PropertyEstimateOut,
+)
 from tik.api.routes import analytics
+from tik.api.schemas import TransactionTotals
 from tik.config import get_settings
-from tik.connector import costs, server, tools, transactions
-from tik.connector.figures import APPROXIMATE, _property, money, percent
+from tik.connector import allocation, costs, server, summary, tools, transactions
+from tik.connector.figures import (
+    APPROXIMATE,
+    _outdated,
+    _property,
+    gain_text,
+    money,
+    percent,
+    plain,
+)
 from tik.connector.permissions import Permission
-from tik.db.enums import FxSource, PortfolioGroup, PriceUnit, Role, TransactionType
-from tik.db.models import FxRate, Membership, Portfolio, PortfolioTag, SecurityTag, User
+from tik.db.enums import FxSource, PortfolioGroup, PriceUnit, Role, SecurityKind, TransactionType
+from tik.db.models import Account, FxRate, Membership, Portfolio, PortfolioTag, SecurityTag, User
 from tik.demo.build import build_demo
 
 from ..analytics.helpers import flat_cpi
+from ..analytics.test_known import World
 from .connector import Assistant, challenge
 from .connector_portfolio import brokerage
 from .test_auth import db, fake, hosted  # noqa: F401 (fixtures)
@@ -147,7 +164,7 @@ def every_note(data: dict[str, Any], text: str, *pages: dict[str, Any]) -> None:
     for page in pages:
         for field in ("problems", "year_end_transfers", "estimated_prices"):
             for n in page.get(field, []):
-                assert {"code": n["code"], "text": n["text"]} in notes
+                assert {"code": n["code"], "text": plain(n["text"])} in notes
         for i in page.get("left_out", []):
             assert about("left_out", i)
         for field, code in (("outdated", "outdated"), ("estimates", "estimated_months"),
@@ -155,15 +172,15 @@ def every_note(data: dict[str, Any], text: str, *pages: dict[str, Any]) -> None:
                             ("properties", "estimated_property")):  # fmt: skip
             for x in page.get(field, []):
                 assert about(code, x["account_id"]), (field, x)
-        values = page.get("approximate_values") or page.get("approximate", [])
-        for x in values:
-            [found] = [n for n in notes if n["code"] == "approximate"
-                       and f" of {x['name']}: " in n["text"]
-                       and n["text"].split(": ", 1)[1].startswith(APPROXIMATE[x["kind"]])
-                       and f"{date.fromisoformat(x['last']):%d/%m/%Y}" in n["text"]
-                       and ("rests on it" in n["text"]) == x["in_value"]
-                       and f"Used on {x['days']} day" in n["text"]]  # fmt: skip
-            assert found
+        for x in page.get("approximate_values") or page.get("approximate", []):
+            assert any(
+                n["code"] == "approximate" and APPROXIMATE[x["kind"]] in n["text"]
+                and re.search(rf"(For:|;) {re.escape(x['name'])}[,;.]", n["text"])
+                and ("rests on it" in n["text"] or not x["in_value"]) for n in notes
+            ), x  # fmt: skip
+    # Each security is named once for each way, and no command of the command line is repeated.
+    assert len({n["text"].split(": ")[1] for n in notes if n["code"] == "approximate"}) <= 8
+    assert "`tik" not in text
 
 
 def says(text: str, *values: str) -> None:
@@ -210,11 +227,12 @@ def check_summary(a: Assistant, demo: int, **asked: Any) -> None:
             says(text, f"real {percent(line['real']['rate'])}")
         if line["this_year"]:
             says(text, f"gained {money(D(line['this_year']['gain']), currency)}")
+            assert ("less the tax added back" in text) is (page["view"] == "pre_tax")
         for n in line["notes"]:
-            assert any(x["code"] == n["code"] and x["text"].endswith(n["text"])
+            assert any(x["code"] == n["code"] and x["text"].endswith(plain(n["text"]))
                        for x in data["notes"])  # fmt: skip
         for w in line["warnings"]:
-            assert any(x["text"].endswith(w) for x in data["notes"])
+            assert any(x["text"].endswith(plain(w)) for x in data["notes"])
     for mine, h in zip(data["holdings"], held["holdings"], strict=True):
         same(mine, h, "account_id", "currency", "value", "quantity", "price", "weight")
         assert (mine["security"] or {}).get("id") == h["security_id"]
@@ -602,6 +620,102 @@ def test_a_propertys_note_says_what_its_value_rests_on() -> None:
     says(_property(unknown, "Flat"), "isn't known on this day")
     says(_property(home(before_mortgage=True, lived_in=True), "Flat"), "as if without it",
          "in no return")  # fmt: skip
+
+
+def test_a_years_gain_in_words() -> None:
+    changed = ChangeOut(start=date(2026, 1, 1), end=date(2026, 6, 30), opening=D(100),
+                        deposits=D(50), gain=D(10), change=D(60), closing=D(160))  # fmt: skip
+    end = date(2026, 6, 30)
+    endings = {View.NET: "50.00 ILS is net money put in",
+               View.PRE_TAX: "net money put in, less the tax added back",
+               View.GROSS_OF_FEES: "net money put in, less the fees added back"}  # fmt: skip
+    for view, ending in endings.items():
+        text = gain_text(changed, None, end, "ILS", view)
+        assert "it gained 10.00 ILS" in text and text.endswith(ending)
+    assert gain_text(None, date(2025, 12, 31), end, "ILS", View.NET) == (
+        "no gain or loss in 2026, as it is valued only to 31/12/2025")  # fmt: skip
+    assert "can't be computed" in gain_text(None, None, end, "ILS", View.NET)
+
+
+def test_no_command_is_passed_on() -> None:
+    split = "Yahoo doesn't list this split: record it with `tik split 1 02/03/2025 2`, or set"
+    assert plain(split) == "Yahoo doesn't list this split: tik's admin can record it there, or set"
+    assert plain(str(incomplete(Account(display_name="Broker")))) == (
+        "Broker: its data isn't complete (tik's Data page says what is missing)")  # fmt: skip
+    assert plain("see `tik anything --new`") == "see tik's Data page"
+
+
+def test_the_less_usual_lines() -> None:
+    reason = {"code": "x", "params": {}, "text": "Why."}
+    late = OutdatedOut.model_validate({"account_id": 1, "as_of": "2025-01-02", "value": "5",
+                                       "reason": reason, "without_report": True})  # fmt: skip
+    says(_outdated(late, "Broker", "ILS"), "5.00 ILS, without a holdings report", "Why.")
+    both = TransactionTotals(into=D(1), out_of=D(2), costs=D(0), unvalued=3, approximate=4)
+    assert [n.code for n in transactions._notes(both)] == ["unvalued", "approximate"]
+    held = {"account_id": 1, "security_id": None, "is_property": False, "is_mortgage": True}
+    assert summary._what(HoldingOut.model_construct(**held)) == "mortgage"
+    assert costs._ids([4]) == "security 4" and costs._ids([4, 5]) == "securities 4, 5"
+    bonds = ClassSliceOut(key="bonds", value=D(9), share=0.5, estimated=False,
+                          guaranteed_value=D(3), guaranteed_share=0.25)  # fmt: skip
+    assert allocation._guaranteed(bonds, "ILS") == (
+        ", of which designated (guaranteed) bonds 3.00 ILS, 25.00%")  # fmt: skip
+
+
+def test_a_large_portfolios_answers_stay_below_what_an_assistant_takes(a: Assistant) -> None:
+    """150 funds with long names, a fee known of none, in two accounts, over four years."""
+    portfolio_id, today, count = pid(a.browser), date.today(), 150
+    with db(a.browser.client).sessions.begin() as s:
+        w = World(s)
+        s.delete(w.portfolio)
+        w.portfolio = s.get_one(Portfolio, portfolio_id)
+        w.count = 5000
+        begun = date(today.year - 3, 1, 5)
+        held = [w.security(str(7400000 + i), {begun: "100", today - timedelta(days=9): "120"})
+                for i in range(count)]  # fmt: skip
+        tag = PortfolioTag(portfolio_id=portfolio_id, name="All", name_key="all",
+                           created_at=datetime.now(UTC))  # fmt: skip
+        s.add(tag)
+        s.flush()
+        for x in held:
+            x.kind, x.name = (
+                SecurityKind.MUTUAL_FUND,
+                f"An invented fund of bonds and stocks {x.id}",
+            )
+            s.add(SecurityTag(portfolio_tag_id=tag.id, security_id=x.id))
+        for name in ("One", "Two"):
+            account = brokerage(s, w.portfolio, name)
+            file = w.file(account, period=(begun, today))
+            w.row(file, begun, TransactionType.CASH_DEPOSIT, "150000")
+            for x in held:
+                w.row(file, begun, TransactionType.BUY, "-1000", x, "10")
+            w.holdings(account, today, dict.fromkeys(held, "10"), cash="0")
+    a.connect(portfolio_id, "details")
+    asks: list[tuple[str, dict[str, Any]]] = [
+        *((name, {}) for name in NAMES),
+        ("get_returns", {"by": "security", "yearly": True}),
+    ]
+    for tool, asked in asks:
+        resp = a.call(tool, **asked)
+        assert resp.json()["result"]["isError"] is False
+        assert 5_000 < len(resp.text) < 120_000, (tool, asked, len(resp.text))
+    data, text = result(a, "get_summary", page=2)
+    assert data["page"] == {"page": 2, "page_size": 50, "matching": 2 * count, "more": True}
+    assert len(data["holdings"]) == 50 and "ask for page 3" in text
+    data, text = result(a, "get_costs")
+    fund = data["this_year"]["funds_without_fee"][0]
+    assert len(data["this_year"]["funds_without_fee"]) == count
+    assert text.count(f"stocks {fund} (security {fund}, number") == 1
+
+
+def test_by_security_an_account_left_out_is_left_out_of_every_return(a: Assistant) -> None:
+    made(a)
+    a.connect(pid(a.browser), "details")
+    for by, missing in (("year", "the total return"), ("security", "every return here")):
+        data, _ = result(a, "get_returns", by=by)
+        left = [n["text"] for n in data["notes"] if n["code"] == "left_out"]
+        assert left
+        assert any(f"left out of {missing}" in x for x in left)
+        assert by == "year" or not any("total return" in x for x in left)
 
 
 def test_the_instructions_say_to_repeat_tiks_figures() -> None:

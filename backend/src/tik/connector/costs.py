@@ -21,6 +21,7 @@ from tik.connector.figures import (
     Said,
     Stated,
     answer_text,
+    approximate_notes,
     money,
     page_notes,
     page_text,
@@ -33,7 +34,7 @@ from tik.connector.figures import (
 )
 from tik.connector.names import AccountRef, SecurityRef, called, day, named
 
-ROWS = 40
+ROWS = 20
 
 
 class AllCosts(BaseModel):
@@ -63,10 +64,14 @@ KINDS = (
 )
 
 
+def _ids(securities: list[int]) -> str:
+    """By id only: the same funds are in most of the rows, and are named once below them."""
+    return f"securit{'y' if len(securities) == 1 else 'ies'} {', '.join(map(str, securities))}"
+
+
 def _text(
-    c: CostSumOut | YearCostsOut, title: str, currency: str, accounts: dict[int, AccountRef],
-    refs: dict[int, SecurityRef],
-) -> str:  # fmt: skip
+    c: CostSumOut | YearCostsOut, title: str, currency: str, accounts: dict[int, AccountRef]
+) -> str:
     least = "at least " if c.total_is_minimum else ""
     said = [f"{title}, {day(c.start)} to {day(c.end)}: {least}{money(c.total, currency)}"]
     if c.share is not None:
@@ -100,9 +105,9 @@ def _text(
         left = ", ".join(called(accounts[i]) for i in c.accounts_left_out)
         said.append(f"not known, or not for all of these days, for {left}")
     if c.funds_without_fee:
-        said.append("no fee is known for " + ", ".join(named(refs[i]) for i in c.funds_without_fee))
+        said.append(f"no fee is known for {_ids(c.funds_without_fee)}")
     if c.funds_unvalued:
-        said.append("couldn't be valued: " + ", ".join(named(refs[i]) for i in c.funds_unvalued))
+        said.append(f"couldn't be valued on some days: {_ids(c.funds_unvalued)}")
     return "; ".join(said)
 
 
@@ -141,12 +146,13 @@ def get_costs(
             this_year=found.to_date, same_days_last_year=found.same_period_last_year,
             all_time=found.all_time, years=found.totals, by_account=rows, page=part,
             accounts=list(accounts.values()), securities=list(refs.values()),
-            notes=page_notes(names, found, currency, "every figure here"),
+            notes=[*page_notes(names, found, currency, "every figure here"),
+                   *approximate_notes(found.approximate)],
         )  # fmt: skip
     c = data.stated.currency
 
     def text(x: CostSumOut | YearCostsOut, title: str) -> str:
-        return _text(x, title, c, accounts, refs)
+        return _text(x, title, c, accounts)
 
     return answer(data, answer_text(
         "What the portfolio costs. Taxes aren't among the costs: get_returns with the view "
@@ -158,6 +164,8 @@ def get_costs(
              text(x, f"{called(accounts[x.account_id])} {x.year}")
              for x in data.by_account if x.account_id is not None
          ]),
-         page_text(data.page, "rows by account")],
+         page_text(data.page, "rows by account"),
+         section("The securities named by id above", [named(s) for s in data.securities])
+         if data.securities else ""],
         data.notes,
     ))  # fmt: skip

@@ -32,6 +32,7 @@ from tik.connector.figures import (
     Said,
     Stated,
     answer_text,
+    approximate_notes,
     money,
     once,
     page_notes,
@@ -48,7 +49,8 @@ from tik.db.models import PortfolioTag
 class TagValue(BaseModel):
     kind: Literal["tag", "untagged", "property", "cash"] = Field(
         description="tag: one of the portfolio's own. untagged: securities in no tag. property: "
-        "the properties. cash: cash and fees"
+        "the properties. cash: what the securities leave of the value: cash, managed funds' "
+        "balances and fees"
     )
     name: str = Field(description="the tag's; empty for the other rows")
     value: Money
@@ -95,7 +97,16 @@ def _tag(t: TagReturnOut) -> TagValue:
 
 
 OTHER_TAGS = {"untagged": "Securities in no tag", "property": "Properties",
-              "cash": "Cash and fees"}  # fmt: skip
+              "cash": "What the securities leave: cash, managed funds' balances, fees"}  # fmt: skip
+
+
+def _guaranteed(s: ClassSliceOut, currency: str) -> str:
+    if not s.guaranteed_value:
+        return ""
+    return (
+        f", of which designated (guaranteed) bonds {money(s.guaranteed_value, currency)}"
+        f"{_of(s.guaranteed_share)}"
+    )
 
 
 def _parts(
@@ -115,14 +126,6 @@ def _parts(
 
     def estimated(yes: bool) -> str:
         return ", estimated" if yes else ""
-
-    def guaranteed(s: ClassSliceOut) -> str:
-        if not s.guaranteed_value:
-            return ""
-        return (
-            f", of which designated (guaranteed) bonds {money(s.guaranteed_value, c)}"
-            f"{_of(s.guaranteed_share)}"
-        )
 
     def account(s: SliceOut) -> str:
         part = f", {percent(s.stock_share)} in stocks" if s.stock_share is not None else ""
@@ -173,7 +176,7 @@ def _parts(
         section("In all", held),
         section("By class", [
             f"{words(s.key)}: {money(s.value, c)}{_of(s.share)}{estimated(s.estimated)}"
-            f"{guaranteed(s)}" for s in found.by_class
+            f"{_guaranteed(s, c)}" for s in found.by_class
         ]),
         section("By the currency it is quoted in",
                 [f"{s.key}: {money(s.value, c)}{_of(s.share)}" for s in found.by_currency]),
@@ -197,6 +200,7 @@ def get_allocation(
         found = allocation_figures(session, portfolio, day, currency, group, account_id)
         notes = page_notes(names, found, currency, "every figure here")
         tags, overlap = [], False
+        approximate = [found.approximate]
         tagged = select(PortfolioTag.id).where(PortfolioTag.portfolio_id == portfolio.id).limit(1)
         if session.scalar(tagged) is not None:
             of_tags = returns_figures(
@@ -205,6 +209,7 @@ def get_allocation(
             )  # fmt: skip
             tags, overlap = [_tag(t) for t in of_tags.tags], of_tags.overlap
             notes += page_notes(names, of_tags, currency, "the tags", values_only=True)
+            approximate.append([a for a in of_tags.approximate if a.in_value])
         slices = [*found.by_region, *found.by_style, *found.by_manager]
         refs = securities(session, names, [
             *(s.security_id for s in slices),
@@ -226,7 +231,7 @@ def get_allocation(
             by_region=found.by_region, by_style=found.by_style, by_manager=found.by_manager,
             by_account=found.by_account, by_tag=tags, tags_overlap=overlap,
             concentration=found.concentration, accounts=list(accounts.values()),
-            securities=list(refs.values()), notes=once(notes),
+            securities=list(refs.values()), notes=[*once(notes), *approximate_notes(*approximate)],
         )  # fmt: skip
     parts = _parts(found, tags, overlap, accounts, refs)
     title = "What the portfolio's value is made of on a day."

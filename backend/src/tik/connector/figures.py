@@ -5,6 +5,7 @@ real) and says the notes the page shows beside it
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date
@@ -61,7 +62,8 @@ Viewed = Annotated[
     Field(
         description="net: after costs and tax. pre_tax: the tax withheld is added back. "
         "gross_of_fees: commissions and account fees are added back. It changes returns and gains, "
-        "never a value"
+        "never a value. For how much money was put in or taken out, use net: in the others the tax "
+        "or the fees added back are taken off it"
     ),
 ]
 Group = Annotated[
@@ -168,13 +170,36 @@ def rate(r: ReturnOut | None, why_none: str = "not available") -> str:
     return f"{percent(r.rate)} a year{whole} over {r.days} days"
 
 
-def change_text(c: ChangeOut, currency: str) -> str:
+# What `ChangeOut.deposits` is in each view.
+PUT_IN = {
+    View.NET: "net money put in",
+    View.PRE_TAX: "net money put in, less the tax added back",
+    View.GROSS_OF_FEES: "net money put in, less the fees added back",
+}
+DEPOSITS = (
+    " `deposits` is the net money put in only in the view net: in the others, the tax or the fees "
+    "added back are taken off it"
+)
+
+
+def gain_text(
+    c: ChangeOut | None, valued_to: date | None, end: date, currency: str, view: View
+) -> str:
+    """The gain of the end's year. An account known only to a day before that year has none."""
+    if c is not None:
+        return change_text(c, currency, view)
+    if valued_to is not None and valued_to < date(end.year, 1, 1):
+        return f"no gain or loss in {end.year}, as it is valued only to {day(valued_to)}"
+    return f"its gain in {end.year} can't be computed"
+
+
+def change_text(c: ChangeOut, currency: str, view: View) -> str:
     exact = f", estimated before {day(c.exact_from)}" if c.exact_from else ""
     return (
         f"from {day(c.start)} to {day(c.end)} it gained {money(c.gain, currency)}: from "
         f"{money(c.opening, currency)} to {money(c.closing, currency)}, a change of "
-        f"{money(c.change, currency)}, of which {money(c.deposits, currency)} is net money put "
-        f"in{exact}"
+        f"{money(c.change, currency)}, of which {money(c.deposits, currency)} is "
+        f"{PUT_IN[view]}{exact}"
     )
 
 
@@ -282,26 +307,50 @@ def _property(p: PropertyEstimateOut, name: str) -> str:
     return " ".join(said)
 
 
-def _approximate(a: ApproximateOut) -> str:
-    days = day(a.first) if a.first == a.last else f"{day(a.first)} to {day(a.last)}"
-    as_of = f", from {day(a.as_of)}" if a.as_of else ""
-    value = " The value at the end rests on it." if a.in_value else ""
-    return (
-        f"Approximate {'price' if a.what == 'price' else 'exchange rate'} of {a.name}: "
-        f"{APPROXIMATE[a.kind]}{as_of}. Used on {a.days} day{'s' if a.days != 1 else ''}, "
-        f"{days}.{value}"
-    )
+def approximate_notes(*lists: Iterable[ApproximateOut]) -> list[Said]:
+    """The prices and rates the figures of one answer took as approximate: a note for each way one
+    was found, naming each security or currency once, whatever number of figures used it."""
+    merged: dict[tuple[str, str, str], ApproximateOut] = {}
+    for a in (a for found in lists for a in found):
+        before = merged.get((a.what, a.kind, a.name))
+        if before is not None:
+            latest = max(before, a, key=lambda x: x.last)
+            a = latest.model_copy(update={"first": min(before.first, a.first),
+                                          "in_value": before.in_value or a.in_value})  # fmt: skip
+        merged[a.what, a.kind, a.name] = a
+    grouped: dict[tuple[bool, str, str], list[ApproximateOut]] = {}
+    for a in merged.values():
+        grouped.setdefault((not a.in_value, a.what, a.kind), []).append(a)
+    notes = []
+    for (only_before, what, kind), some in sorted(grouped.items()):
+        first, last = min(a.first for a in some), max(a.last for a in some)
+        days = f"on {day(first)}" if first == last else f"on days from {day(first)} to {day(last)}"
+        rests = "" if only_before else ", and the value at the end rests on it"
+        of = "; ".join(f"{a.name}{f', of {day(a.as_of)}' if a.as_of else ''}" for a in some)
+        notes.append(Said(
+            code="approximate",
+            text=f"Approximate {'prices' if what == 'price' else 'exchange rates'} ({days}"
+            f"{rests}): {APPROXIMATE[kind]}. For: {of}.",
+        ))  # fmt: skip
+    return notes
+
+
+def plain(text: str) -> str:
+    """A note's English without the command line's commands, which the person has no use for."""
+    text = text.replace("(see `tik health`)", "(tik's Data page says what is missing)")
+    text = re.sub(r"record it with `tik split [^`]*`", "tik's admin can record it there", text)
+    return re.sub(r"`tik [^`]*`", "tik's Data page", text)
 
 
 def _outdated(o: OutdatedOut, name: str, currency: str) -> str:
     if o.without_report:
         return (
             f"{name}: counted at {money(o.value, currency)}, without a holdings report that "
-            f"doesn't match its other data. {o.reason.text}"
+            f"doesn't match its other data. {plain(o.reason.text)}"
         )
     return (
         f"{name}: outdated. It could last be valued on {day(o.as_of)} and counts at "
-        f"{money(o.value, currency)}. {o.reason.text}"
+        f"{money(o.value, currency)}. {plain(o.reason.text)}"
     )
 
 
@@ -315,7 +364,8 @@ def page_notes(
 ) -> list[Said]:
     """Every note a route's answer carries beside its figures, in words. `left_out`: what the
     accounts in its `left_out` are missing from. `values_only`: the answer takes only values at the
-    end from it, so what is said of its returns, and of prices of days before, is left out."""
+    end from it, so why it has no real return is left out. Approximate prices and rates have notes
+    of their own (`approximate_notes`)."""
 
     def part(name: str) -> list[Any]:
         return getattr(figures, name, None) or []
@@ -328,7 +378,7 @@ def page_notes(
         *part("problems"), *part("year_end_transfers"), *part("estimated_prices")
     ]  # fmt: skip
     found += [
-        Said(code=n.code, text=n.text)
+        Said(code=n.code, text=plain(n.text))
         for n in problems
         if not (values_only and n.code in NO_REAL_RETURN)
     ]
@@ -369,12 +419,6 @@ def page_notes(
     found += [
         Said(code="estimated_property", text=_property(p, account(p.account_id)))
         for p in properties
-    ]
-    values: list[Any] = part("approximate_values") or part("approximate")
-    found += [
-        Said(code="approximate", text=_approximate(a))
-        for a in values
-        if isinstance(a, ApproximateOut) and (a.in_value or not values_only)
     ]
     return once(found)
 

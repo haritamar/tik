@@ -17,18 +17,25 @@ from tik.api.routes.analytics import allocation_figures, summary_figures
 from tik.api.schemas import Money
 from tik.connector.calling import answer
 from tik.connector.figures import (
+    DEPOSITS,
     Currency,
     End,
     Group,
+    Paged,
+    PageNumber,
     Said,
     Stated,
     Viewed,
     answer_text,
-    change_text,
+    approximate_notes,
+    gain_text,
     money,
     once,
     page_notes,
+    page_text,
+    paged,
     percent,
+    plain,
     rate,
     reading,
     section,
@@ -37,6 +44,8 @@ from tik.connector.figures import (
 )
 from tik.connector.names import AccountRef, Names, SecurityRef, called, day, named
 from tik.db.enums import PortfolioGroup
+
+ROWS = 50
 
 What = Literal["security", "cash", "fund_balance", "property", "mortgage"]
 
@@ -51,7 +60,8 @@ class Line(BaseModel):
     value: Money
     share: float | None = Field(description="of the total's value, as a fraction")
     cash: Money = Field(
-        description="part of `value`: its cash in every currency, below zero for a margin loan. A "
+        description="part of `value`: its cash in every currency, below zero for money owed, "
+        "such as a margin loan or to a property's manager. A "
         "managed fund's balance isn't cash"
     )
     since: date = Field(description="the first day its returns count from")
@@ -65,15 +75,16 @@ class Line(BaseModel):
     )
     real: ReturnOut | None = Field(description="the same after Israel's inflation")
     this_year: ChangeOut | None = Field(
-        description="what it gained from 1 January of the end's year; null when it can't be "
-        "computed"
+        description="what it gained from 1 January of the end's year; null when it is valued "
+        "only to a day before, or can't be computed." + DEPOSITS
     )
 
 
 class Held(BaseModel):
     account_id: int
     what: What = Field(
-        description="cash: below zero for a margin loan. fund_balance: a managed fund's balance, "
+        description="cash: below zero for money owed, such as a margin loan or to a property's "
+        "manager. fund_balance: a managed fund's balance, "
         "such as a pension's. mortgage: what is owed on a property, below zero"
     )
     security: SecurityRef | None
@@ -90,6 +101,7 @@ class Summary(BaseModel):
     groups: list[Line] = Field(description="empty when every account is in one group")
     accounts: list[Line]
     holdings: list[Held]
+    page: Paged = Field(description="of `holdings`")
     notes: list[Said]
 
 
@@ -118,7 +130,8 @@ def called_line(account: AccountRef | None, group: PortfolioGroup | None) -> str
     return f"Group {words(group)}" if group else "Total"
 
 
-def _line_text(line: Line, currency: str) -> str:
+def _line_text(line: Line, stated: Stated, end: date) -> str:
+    currency, view = stated.currency, stated.view or View.NET
     said = [f"{called_line(line.account, line.group)}: {money(line.value, currency)}"]
     if line.account is not None and line.group is not None:
         said.append(f"group {words(line.group)}")
@@ -131,11 +144,7 @@ def _line_text(line: Line, currency: str) -> str:
         said.append(f"estimated before {day(line.exact_from)}")
     said.append(f"money-weighted return since {day(line.since)}: nominal {rate(line.nominal)}; "
                 f"real {rate(line.real)}")  # fmt: skip
-    said.append(
-        change_text(line.this_year, currency)
-        if line.this_year
-        else "its gain this year can't be computed"
-    )
+    said.append(gain_text(line.this_year, line.valued_to, end, currency, view))
     return "; ".join(said)
 
 
@@ -155,7 +164,7 @@ def _held_text(h: Held, accounts: dict[int, AccountRef], currency: str) -> str:
 def line_notes(lines: list[SummaryLineOut], names: Names) -> list[Said]:
     """What the page says of each account's line, and the checks its values were assumed by."""
     return [
-        Said(code=code, text=f"{called_line(account, line.group)}: {text}")
+        Said(code=code, text=f"{called_line(account, line.group)}: {plain(text)}")
         for line in lines
         for account in [names.account(line.account_id) if line.account_id is not None else None]
         for code, text in [
@@ -166,12 +175,17 @@ def line_notes(lines: list[SummaryLineOut], names: Names) -> list[Said]:
 
 
 def get_summary(
-    end: End = None, currency: Currency = "ILS", view: Viewed = View.NET, group: Group = None
+    end: End = None,
+    currency: Currency = "ILS",
+    view: Viewed = View.NET,
+    group: Group = None,
+    page: PageNumber = 1,
 ) -> Annotated[CallToolResult, Summary]:
     with reading() as (session, portfolio, names):
         found = summary_figures(session, portfolio, end, currency, view, group)
-        held = allocation_figures(session, portfolio, found.end, currency, group, None)
-        refs = securities(session, names, (h.security_id for h in held.holdings))
+        held = allocation_figures(session, portfolio, end, currency, group, None)
+        holdings, part = paged(held.holdings, page, ROWS)
+        refs = securities(session, names, (h.security_id for h in holdings))
         cash: dict[int, Decimal] = defaultdict(Decimal)
         for h in held.holdings:
             if _what(h) == "cash":
@@ -202,22 +216,28 @@ def get_summary(
                      security=refs[h.security_id] if h.security_id is not None else None,
                      quantity=h.quantity, price=h.price, currency=h.currency, value=h.value,
                      weight=h.weight)
-                for h in held.holdings
+                for h in holdings
             ],
-            notes=once([
+            page=part,
+            notes=[*once([
                 *page_notes(names, found, currency, "the total"),
                 *line_notes(every, names),
                 *page_notes(names, held, currency, "the holdings"),
-            ]),
+            ]), *approximate_notes(found.approximate_values, held.approximate)],
         )  # fmt: skip
-        accounts = {h.account_id: names.account(h.account_id) for h in held.holdings}
+        accounts = {h.account_id: names.account(h.account_id) for h in holdings}
     c = data.stated.currency
+
+    def lines(some: list[Line]) -> list[str]:
+        return [_line_text(x, data.stated, found.end) for x in some]
+
     totals = [x for x in (data.total, *data.groups) if x is not None]
     text = answer_text(
         "The portfolio's value, cash and holdings.", data.stated,
-        [section("In total", [_line_text(x, c) for x in totals], "no account has a value yet"),
-         section("Accounts", [_line_text(x, c) for x in data.accounts]),
-         section("Holdings", [_held_text(h, accounts, c) for h in data.holdings])],
+        [section("In total", lines(totals), "no account has a value yet"),
+         section("Accounts", lines(data.accounts)),
+         section("Holdings", [_held_text(h, accounts, c) for h in data.holdings]),
+         page_text(data.page, "holdings")],
         data.notes,
     )  # fmt: skip
     return answer(data, text)

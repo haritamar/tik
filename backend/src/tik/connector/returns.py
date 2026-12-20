@@ -14,6 +14,7 @@ from tik.api.analytics_schemas import ChangeOut, PeriodOut, ReturnOut, SummaryOu
 from tik.api.routes.analytics import returns_figures, summary_figures
 from tik.connector.calling import answer
 from tik.connector.figures import (
+    DEPOSITS,
     Currency,
     End,
     Group,
@@ -24,7 +25,8 @@ from tik.connector.figures import (
     Stated,
     Viewed,
     answer_text,
-    change_text,
+    approximate_notes,
+    gain_text,
     once,
     page_notes,
     page_text,
@@ -49,7 +51,12 @@ class Gain(BaseModel):
     group: PortfolioGroup | None = Field(
         description="the account's, or the one a total is of; null for the total of every group"
     )
-    change: ChangeOut | None = Field(description="null when it can't be computed")
+    valued_to: date | None = Field(
+        description="valued only up to this day. Before 1 January of the end's year: no gain"
+    )
+    change: ChangeOut | None = Field(
+        description="null when there is none or it can't be computed." + DEPOSITS
+    )
 
 
 class Period(BaseModel):
@@ -97,7 +104,7 @@ def _gains(found: SummaryOut, names: Names, account_id: int | None) -> list[Gain
     return [
         Gain(
             account=names.account(x.account_id) if x.account_id is not None else None,
-            group=x.group, change=x.this_year,
+            group=x.group, valued_to=x.valued_to, change=x.this_year,
         )
         for x in lines
         if account_id is None or x.account_id == account_id
@@ -165,14 +172,20 @@ def get_returns(
             whole, years = years, []
         rows, part = paged(_ordered(whole, years), page, ROWS)
         refs = securities(session, names, (r.security_id for _, r in rows))
-        left_out = "the total return, as it can't be computed with the others"
+        left_out = (
+            "the total return, as it can't be computed with the others"
+            if by == "year"
+            else "every return here: what it holds isn't in its securities' returns"
+        )
         notes = page_notes(names, found, currency, left_out)
         gains: list[Gain] = []
+        approximate = [found.approximate]
         if by == "year":
-            summary = summary_figures(session, portfolio, found.end, currency, view, group)
+            summary = summary_figures(session, portfolio, end, currency, view, group)
             gains = _gains(summary, names, account_id)
             if account_id is None:  # one account's own notes are the route's already
                 notes += page_notes(names, summary, currency, "the gains")
+                approximate.append(summary.approximate_values)
             lines = [x for x in summary.lines if account_id in (None, x.account_id)]
             notes += line_notes(lines, names)
         data = Returns(
@@ -194,11 +207,11 @@ def get_returns(
                 )
                 for is_whole, r in rows
             ],
-            page=part, notes=once(notes),
+            page=part, notes=[*once(notes), *approximate_notes(*approximate)],
         )  # fmt: skip
     gained = [
         f"{called_line(g.account, g.group)}: "
-        + (change_text(g.change, currency) if g.change else "its gain can't be computed")
+        + gain_text(g.change, g.valued_to, found.end, currency, view)
         for g in data.gains
     ]
     before = " Returns by security are before the accounts' own fees." if by == "security" else ""
