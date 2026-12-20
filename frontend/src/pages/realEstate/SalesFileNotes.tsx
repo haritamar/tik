@@ -8,7 +8,7 @@ import { formatDate } from "../../lib/format";
 import { token } from "../../theme/theme";
 import { ActionButton, errorCode, Note } from "../dataPage/ui";
 import { ChangeError } from "./PropertyForm";
-import { type SalesFile, useReadSalesFile } from "./realEstateApi";
+import type { SalesFile } from "./realEstateApi";
 
 // The Tax Authority's deals export, downloaded by hand: reading it into the form of sales, and what
 // there is to say and to ask about the file itself. What is asked of each sale is the form's.
@@ -46,15 +46,18 @@ function FileError({ error }: { error: unknown }) {
 }
 
 export function SalesFileButton({
-  propertyId,
-  onRead,
+  reading,
+  error,
+  disabled,
+  onChoose,
 }: {
-  propertyId: number;
-  onRead: (file: SalesFile) => void;
+  reading: boolean;
+  error: unknown;
+  disabled: boolean;
+  onChoose: (file: File) => void;
 }) {
   const { t } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
-  const read = useReadSalesFile(propertyId);
   return (
     <Stack gap={8} align="flex-start">
       <Text fz={14} c={token("muted")}>
@@ -69,13 +72,13 @@ export function SalesFileButton({
         onChange={(e) => {
           const file = e.currentTarget.files?.[0];
           e.currentTarget.value = "";
-          if (file) read.mutate(file, { onSuccess: onRead });
+          if (file) onChoose(file);
         }}
       />
-      <ActionButton loading={read.isPending} onClick={() => input.current?.click()}>
+      <ActionButton loading={reading} disabled={disabled} onClick={() => input.current?.click()}>
         {t("realEstate.sales.file.read")}
       </ActionButton>
-      <FileError error={read.error} />
+      <FileError error={error} />
     </Stack>
   );
 }

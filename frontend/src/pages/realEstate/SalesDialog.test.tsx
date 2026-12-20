@@ -419,6 +419,65 @@ describe("similar homes sold", () => {
     expect(screen.queryByText(/takes up to 200 sales/)).not.toBeInTheDocument();
   });
 
+  it("keeps the estimate and its answers when a file is refused", async () => {
+    const checks: Comparison["checks"] = [
+      { key: "area:0", code: "area", sale: 0, other: null, asks: true, ...NONE },
+    ];
+    const sales = Array.from({ length: 200 }, () => READ.sales[1] as SalesFile["sales"][number]);
+    serve(FLAT, [{ ...FOUND, checks }], undefined, { ...READ, sales });
+    await open();
+    enter(1, "2026-05-01", "60", "1000000");
+    calculate();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /sale 1 is 60 m²/i }));
+    choose();
+    expect(await screen.findByText(/takes up to 200 sales/)).toBeInTheDocument();
+    expect(screen.getByText("₪1,088,000")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /sale 1 is 60 m²/i })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Save this estimate" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(sent[1]?.body).toMatchObject({ agreed: ["area:0"] });
+  });
+
+  it("saves nothing while a file is being read, and reads none while saving", async () => {
+    serve(FLAT, [FOUND]);
+    const answer = globalThis.fetch;
+    const held: Record<string, () => void> = {};
+    vi.stubGlobal("fetch", async (request: Request) => {
+      const end = new URL(request.url).pathname.split("/").pop() ?? "";
+      if (request.method === "POST" && end !== "preview")
+        await new Promise<void>((resolve) => {
+          held[end] = resolve;
+        });
+      return answer(request);
+    });
+    const save = () => screen.getByRole("button", { name: "Save this estimate" });
+    await open();
+    enter(1, "2026-05-01", "60", "1000000");
+    calculate();
+    await screen.findByText("₪1,088,000");
+    choose();
+    await waitFor(() => {
+      expect(held.file).toBeDefined();
+    });
+    expect(save()).toBeDisabled();
+    held.file?.();
+    await screen.findByText(/2 sales in the file/);
+    expect(screen.queryByRole("button", { name: "Save this estimate" })).not.toBeInTheDocument();
+    calculate();
+    await screen.findByText("₪1,088,000");
+    fireEvent.click(save());
+    await waitFor(() => {
+      expect(held.sales).toBeDefined();
+    });
+    expect(screen.getByRole("button", { name: READ_BUTTON })).toBeDisabled();
+    held.sales?.();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+  });
+
   it("reads no file for a property abroad", async () => {
     serve({ ...FLAT, country: "US", currency: "USD" }, [FOUND]);
     await open();
