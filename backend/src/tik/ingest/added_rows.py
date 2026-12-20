@@ -17,6 +17,7 @@ from tik.db.enums import AccountKind, ImportStatus, ReportKind
 from tik.db.models import Account, Import, Transaction
 from tik.importers.added import ID_PREFIX
 from tik.importers.added import VERSION as ADDED_VERSION
+from tik.importers.base import is_mortgage
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION, MANUAL_PREFIX
 from tik.importers.manual import VERSION as HISTORY_VERSION
 
@@ -86,7 +87,8 @@ def reports_of(session: Session, account: Account, covers: tuple[date, date] | N
             continue
         if version in COVERING_VERSIONS:
             manual.append((start, end))
-        elif not (version or "").startswith(MANUAL_PREFIX):
+        # A mortgage's file reports only the loan: a property's other rows are beside it.
+        elif not ((version or "").startswith(MANUAL_PREFIX) or is_mortgage(version)):
             official.append((start, end))
     return Reports(
         tuple(official),

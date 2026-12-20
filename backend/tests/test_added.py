@@ -6,23 +6,23 @@ from __future__ import annotations
 import json
 import random
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal as D
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from tik.analytics.report import manual_history_note
 from tik.api.previews import previewed
 from tik.config import Settings, get_settings
-from tik.db.enums import ImportStatus, Institution, PropertyItem, TransactionType
+from tik.db.enums import ImportStatus, Institution, PropertyItem, ReportKind, TransactionType
 from tik.db.migrate import migrate
 from tik.db.models import Account, Import, Portfolio, Transaction
 from tik.db.session import open_database
 from tik.importers.added import VERSION, AddedRows
-from tik.importers.base import ParseError, ReportFile, StatedTotal
+from tik.importers.base import MORTGAGE_PREFIX, ParseError, ReportFile, StatedTotal
 from tik.importers.detect import UnrecognizedFormatError, detect, parse_file
 from tik.ingest.added_rows import ADDED, Kind, Refusal, Reports
 from tik.ingest.rebuild import rebuild
@@ -590,6 +590,19 @@ def test_a_propertys_added_rows_count_beside_its_files(
     assert [w.code for w in preview.warnings] == ["property_cash_negative"]
     svc.commit(imp.id)
     assert list(added(session).values()) == ["manual: withdrawal"]
+    # A mortgage's statement of the year holds only the loan's payments, so a bill still fits.
+    session.add(
+        Import(
+            portfolio_id=svc.portfolio_id, account_id=home.id, institution=Institution.OTSAR,
+            report_kind=ReportKind.TRANSACTIONS, file_name="loan.pdf", file_sha256="1" * 64,
+            raw_path="", parser_version=f"{MORTGAGE_PREFIX}1", status=ImportStatus.COMMITTED,
+            period_from=date(2026, 1, 1), period_to=date(2026, 12, 31),
+            imported_at=datetime.now(UTC),
+        )
+    )  # fmt: skip
+    bill = row("2026-03-01", action="insurance", through="owner", currency="ILS", amount="900")
+    assert codes(svc, batch(home.id, bill, institution="manual")) == {}
+    session.execute(delete(Import).where(Import.file_name == "loan.pdf"))
     dollars = row("2026-02-01", action="rent", through="owner", currency="USD", amount="1")
     assert codes(svc, batch(home.id, dollars, institution="manual")) == {"property_currency": "1"}
     before = stored(session)
