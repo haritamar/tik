@@ -5,20 +5,21 @@ ended (a yearly report is missing, say), the balance jumped by what that stretch
 gains made. Rather than dropping the account (or all its history before the gap), tik books the
 gap itself, labelled as an estimate, when the gap is at most 12 months:
 
-- **Estimated deposits** (when the account has no manual corrections dated inside the gap): the
+- **Estimated deposits** (when the account has no rows typed by hand inside the gap): the
   previous report's deposits total over the number of distinct months its deposits fall in, times
   the number of calendar months in the gap: one CASH_DEPOSIT row per gap month, at that month's
   end (the last at the gap's end), equal shares to the agora, the remainder on the last. None when
   the previous report has no deposits.
 - **The rest of the jump** (this report's opening minus the previous report's closing, less the
   deposits) is one FUND_RETURN row at the gap's last day; it may be negative.
-- **Corrections instead** (the gap's deposits typed by hand, from payslips say, as a manual
-  corrections file): their rows dated inside the gap are the gap's movements, no deposits are
-  estimated, and only the residual (the jump less their sum) is the estimated FUND_RETURN row.
+- **Typed rows instead** (the gap's deposits typed by hand, from payslips say, as a manual
+  corrections file, or manual history that an older report imported later left between two
+  reports): their rows dated inside the gap are the gap's movements, no deposits are estimated,
+  and only the residual (the jump less their sum) is the estimated FUND_RETURN row.
 - **A restated opening** (this report prints an opening, an adjustment and the updated opening):
   the jump ends at the printed opening, and the adjustment is a row of its own at the gap's last
   day, money in or out like any restated opening (ingest/staging.py, `_restate`), never return.
-  It is the report's own figure, so it isn't labelled as an estimate. One cash correction
+  It is the report's own figure, so it isn't labelled as an estimate. One typed cash row
   of exactly its amount, typed inside the gap, already books it, so it isn't booked again; when
   it is the only row typed, the gap's deposits are still estimated. Health says when a typed row
   was taken for the adjustment, and when the adjustment is booked beside typed rows.
@@ -39,12 +40,12 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import ColumnElement, delete, or_, select
 from sqlalchemy.orm import Session
 
 from tik.db.enums import ImportStatus, ReportKind, TransactionType
 from tik.db.models import Account, Import, Transaction
-from tik.importers.manual import CORRECTION_ACTION, CORRECTION_VERSION
+from tik.importers.manual import CORRECTION_ACTION, CORRECTION_VERSION, HISTORY_ACTION
 from tik.importers.phoenix import CURRENT_DEPOSITS, RESTATED, YEARLY_DEPOSITS
 
 UNREPORTED_PARSER = "derived-unreported-1"
@@ -186,12 +187,21 @@ def _deposits_per_month(session: Session, report: Import) -> Decimal:
     return sum((t.amount_ccy for t in rows), Decimal(0)) / len(months)
 
 
-def _corrections(session: Session, account_id: int, start: date, end: date) -> list[Transaction]:
+def typed_by_hand() -> ColumnElement[bool]:
+    """The rows the user typed: corrections, and manual history (in between or after the reports
+    when an older report arrived after it)."""
+    return or_(
+        Transaction.raw_action.startswith(CORRECTION_ACTION),
+        Transaction.raw_action.startswith(HISTORY_ACTION),
+    )
+
+
+def _own_rows(session: Session, account_id: int, start: date, end: date) -> list[Transaction]:
     return list(
         session.scalars(
             select(Transaction).where(
                 Transaction.account_id == account_id,
-                Transaction.raw_action.startswith(CORRECTION_ACTION),
+                typed_by_hand(),
                 Transaction.value_date.between(start, end),
             )
         )
@@ -221,7 +231,7 @@ def find_gaps(session: Session, account: Account) -> list[Gap]:
             after = (report.summary_json or {})["statement"]
             closing, updated = Decimal(before["closing"]), Decimal(after["opening"])
             slack = Decimal(1) if before.get("rounded") or after.get("rounded") else CENT
-            own = _corrections(session, account.id, start, end) if start <= end else []
+            own = _own_rows(session, account.id, start, end) if start <= end else []
             opening = Decimal(after.get("printed_opening") or updated)
             adjustment = updated - opening
             typed = _typed(adjustment, own)
@@ -232,7 +242,9 @@ def find_gaps(session: Session, account: Account) -> list[Gap]:
                 # around them, unless the only one is the adjustment itself.
                 empty = only_typed and max(abs(closing), abs(opening)) <= slack
             else:
-                empty = untouched
+                # Typed rows that don't cancel out need the return that takes the fund back to zero.
+                moved = sum((t.amount_ccy for t in own), Decimal(0))
+                empty = untouched and abs(moved) <= slack
             by_hand = (typed.value_date, adjustment) if typed else None
             if typed or (empty and abs(updated) <= slack):
                 # The user's row already books the adjustment, or it only takes the fund back to
@@ -351,7 +363,7 @@ def derive_unreported(session: Session, portfolio_id: int) -> int:
             continue
         for gap in find_gaps(session, account):
             owner_sum = sum(
-                (t.amount_ccy for t in _corrections(session, account.id, gap.start, gap.end)),
+                (t.amount_ccy for t in _own_rows(session, account.id, gap.start, gap.end)),
                 Decimal(0),
             )
             summary = {**gap.summary(), "owner_sum": format(owner_sum, "f")}

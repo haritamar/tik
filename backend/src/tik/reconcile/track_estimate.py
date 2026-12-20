@@ -13,8 +13,8 @@ labelled as estimates and replaced when the next report arrives:
 - **Each month**, from the balance (R's closing at first): the return
   (`balance x r / 100`, Pensia-net's return is before management fees, as `FUND_RETURN` at the
   month's end), a deposit, a management fee and insurance, each R's monthly average (its total
-  over the distinct months its rows fall in; a fee refund isn't a fee). The owner's correction
-  rows dated after E (manual corrections) replace the estimated deposit of the month they fall
+  over the distinct months its rows fall in; a fee refund isn't a fee). The rows the owner
+  typed after E (corrections, manual history) replace the estimated deposit of the month they fall
   in, and count in the balance.
 - **Storage**: one derived import per account (no file, no period: no coverage window of its
   own; `report_kind` is None) holding the rows, whose `raw_json` says `estimate: "track months"`.
@@ -36,7 +36,6 @@ from sqlalchemy.orm import Session
 
 from tik.db.enums import ImportStatus, ReportKind, TransactionType
 from tik.db.models import Account, Import, PensionTrack, PensionTrackMonth, Portfolio, Transaction
-from tik.importers.manual import CORRECTION_ACTION
 from tik.reconcile.transfers import DERIVED_PARSER
 from tik.reconcile.unreported import (
     DEPOSITS,
@@ -45,6 +44,7 @@ from tik.reconcile.unreported import (
     UNREPORTED_PARSER,
     _month_end,
     live_reports,
+    typed_by_hand,
 )
 
 TRACK_PARSER = "derived-track-1"
@@ -161,7 +161,7 @@ def _plan(
             for t in session.scalars(
                 select(Transaction).where(
                     Transaction.account_id == account.id,
-                    Transaction.raw_action.startswith(CORRECTION_ACTION),
+                    typed_by_hand(),
                     Transaction.value_date > end,
                 )
             )
