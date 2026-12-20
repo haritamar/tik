@@ -330,7 +330,7 @@ def approve_proposals(
             kind = proposals.kind_of(p.subject)
             if kind is Kind.TRANSFER:
                 # After the quiet days and splits (ORDER), which change it.
-                if not healths:
+                if not healths and (approved or p.answer["answer"] == "arrival"):
                     healths.update(healths_of(session, portfolio.id))
                 if approved:  # an answer just recorded may change the question
                     asked.pop(p.subject, None)

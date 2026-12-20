@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from tik import proposals
 from tik.api.errors import ApiError
+from tik.api.routes import datahealth
 from tik.api.routes import proposals as proposal_routes
 from tik.connector import proposing
 from tik.db.base import Base
@@ -743,9 +744,9 @@ def test_an_arrival_uses_the_units_up_for_the_next_transfer(a: Assistant, found:
     assert statuses(a) == ["approved", "approved"]
 
 
-def test_a_second_arrival_where_the_first_took_the_units_is_left(a: Assistant, found: Made) -> None:
+def two_to_one(a: Assistant, found: Made) -> tuple[list[dict[str, Any]], int]:
     """Two accounts each hold the units of one transfer, and both transfers are said to have
-    arrived in the same one: the first takes its units, so the second is asked about again."""
+    arrived in the same one; the other account."""
     held = found.securities["held"]
     sent_units(a, held, date(2025, 4, 20))
     with db(a.browser.client).sessions.begin() as s:
@@ -758,7 +759,12 @@ def test_a_second_arrival_where_the_first_took_the_units_is_left(a: Assistant, f
         other_id = other.id
     to = f"arrival:{found.accounts['Got units']}"
     propose(a, *(one(q, to) for q in about(a, held)))
-    first, second = shown(a)
+    return shown(a), other_id
+
+
+def test_a_second_arrival_where_the_first_took_the_units_is_left(a: Assistant, found: Made) -> None:
+    """The first takes the account's units, so the second is asked about again."""
+    (first, second), other_id = two_to_one(a, found)
     got = approve(a, first, second)
     assert got["approved"] == [first["id"]]
     assert got["not_approved"] == [{"id": second["id"], "code": "proposal_gone"}]
@@ -766,6 +772,25 @@ def test_a_second_arrival_where_the_first_took_the_units_is_left(a: Assistant, f
     assert [(x["out_id"], x["account_id"]) for x in asked] == [
         (second["arrivals"][0]["out_id"], other_id)
     ]
+
+
+def test_an_arrival_that_failed_takes_no_units(
+    a: Assistant, found: Made, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One that fails after its rows were written leaves nothing: the next has the units."""
+    (first, second), _ = two_to_one(a, found)
+    out_id = first["arrivals"][0]["out_id"]
+
+    def fails(session: Session, portfolio: int, out: int, *more: Any) -> str:
+        ref = transfers.confirm_arrival(session, portfolio, out, *more)
+        if out == out_id:
+            raise ValueError
+        return ref
+
+    monkeypatch.setattr(datahealth, "confirm_arrival", fails)
+    got = approve(a, first, second)
+    assert got["approved"] == [second["id"]]
+    assert got["not_approved"] == [{"id": first["id"], "code": "not_suggested"}]
 
 
 def test_many_transfers_read_the_accounts_once(
