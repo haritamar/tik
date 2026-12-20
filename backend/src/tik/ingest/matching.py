@@ -643,7 +643,9 @@ class Matching(ABC):
         if stored == value or self._asked(security, field, value):
             return False
         if field is ClaimField.CURRENCY:
-            return security.price_unit is not PriceUnit.CRYPTO
+            # A pick by hand may be newer than the file, which agreed with an earlier one (#384).
+            picked = security.currency_source is CurrencySource.MANUAL
+            return not picked and security.price_unit is not PriceUnit.CRYPTO
         if field is ClaimField.KIND:
             return security.kind in DERIVED_KINDS
         # (a missing symbol says nothing: taking an answer back leaves none and asks no one else)

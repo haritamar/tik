@@ -3,14 +3,18 @@ that went wrong while that was worked out from rows and files."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from sqlalchemy import delete, select
 
-from tik.db.enums import ClaimField, TransactionType
-from tik.db.models import Import, ImportSecurity, Portfolio, Security, Transaction
+from tik import suggestions
+from tik.api.routes.admin import answer_currency_question
+from tik.api.schemas import CurrencyAnswerIn
+from tik.db.enums import ClaimField, CurrencySource, SuggestionField, TransactionType
+from tik.db.models import Import, ImportSecurity, Portfolio, Security, Transaction, User
 from tik.importers.base import ParseResult, ReportFile, SecurityRef
 from tik.ingest import claims
 from tik.ingest.merge_securities import real_symbol
@@ -411,3 +415,59 @@ def test_a_dividend_file_then_both_currencies_in_a_random_sequence(desk: Desk) -
     ]
     done = run(desk, steps)
     assert done.broken == {} and not done.unrecorded, str(done)
+
+
+def picked_euros(desk: Desk, security: Security, suggested: bool) -> Callable[[], None]:
+    """An admin changes a security's currency, entered by hand, to euros. Returns what changes it
+    back."""
+    security.currency, security.currency_source = "USD", CurrencySource.MANUAL
+    desk.session.commit()
+    if not suggested:
+
+        def pick(currency: str, replaces: str) -> None:
+            body = CurrencyAnswerIn(currency=currency, replaces=replaces)
+            answer_currency_question(security.id, body, desk.session)
+
+        pick("EUR", "USD")
+        return lambda: pick("USD", "EUR")
+    user = User(email="one@example.com", name="One")
+    desk.session.add(user)
+    desk.session.flush()
+    now = datetime.now(UTC)
+    suggestions.send(desk.session, user.id, desk.first.id, security, SuggestionField.CURRENCY,
+                     "EUR", "https://fund.example.com", "", now)  # fmt: skip
+    [asked] = suggestions.open_suggestions(desk.session)
+    suggestions.answer(desk.session, asked.id, asked.token, True, now)
+    desk.session.commit()
+    return lambda: suggestions.undo(desk.session, asked.id)
+
+
+@pytest.mark.parametrize("suggested", [False, True])
+@pytest.mark.parametrize("matched", [False, True])
+def test_a_report_stays_when_the_picked_currency_that_found_it_is_changed_back(
+    desk: Desk, suggested: bool, matched: bool
+) -> None:
+    """#384. The security's currency goes back to what it was before another portfolio's report
+    found it by its ISIN: that portfolio's next reports, also of another account or under another
+    symbol, don't make a second one. `matched` False: the import is from before the stored
+    matches."""
+    euros = replace(ABROAD, currency="EUR")
+    desk.load(desk.first, replace(BY_ISIN, **NO_CURRENCY))
+    security = desk.session.scalars(select(Security)).one()
+    change_back = picked_euros(desk, security, suggested)
+    desk.load(desk.second, euros, trades=True)
+    assert securities_of(desk, desk.second) == {security.id}
+    change_back()
+    desk.session.commit()
+    desk.session.refresh(security)
+    assert (security.currency, security.currency_source) == ("USD", CurrencySource.MANUAL)
+    if not matched:
+        desk.session.execute(delete(ImportSecurity))
+        desk.session.commit()
+    desk.load(desk.second, euros, day=JULY)
+    desk.load(desk.second, replace(euros, symbol="NEW"), day=AUGUST, account="88")
+    assert desk.session.scalars(select(Security)).one() is security
+    # The report's currency is the admin's question now, and tik keeps theirs meanwhile.
+    assert (ClaimField.CURRENCY, "EUR") in desk.open()
+    assert security.currency == "USD"
+    rebuild_changes_nothing(desk)
