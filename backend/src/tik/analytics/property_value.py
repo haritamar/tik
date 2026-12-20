@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.analytics.loan_interest import LoanInterest, NoticeOfMonth, interest_of
+from tik.analytics.loan_interest import LoanInterest, interest_of, notices_by_month
 from tik.analytics.loans import Mortgage, load_statements, mortgage_of
 from tik.db.enums import Occupancy, PropertyItem, PropertyValueKind, TransactionType
 from tik.db.models import Account, HouseIndexPoint, LoanNotice, Property, PropertyValue, Transaction
@@ -329,10 +329,10 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
             renovations[t.value_date] += abs(t.amount_ccy)  # paid from a manager's cash: negative
     bought = any(e.kind is PropertyValueKind.PURCHASE for e in entered)
     start, loans = first_day(entered), load_statements(session, account.id)
-    notices: dict[date, NoticeOfMonth] = {}
-    for n in session.scalars(select(LoanNotice).where(LoanNotice.account_id == account.id)):
-        other = notices.get(n.month, NoticeOfMonth(ZERO, ZERO))  # of another bank account
-        notices[n.month] = NoticeOfMonth(other.interest + n.interest, other.fees + n.fees)
+    notices = notices_by_month(
+        (n.bank_account, n.month, n.interest, n.fees)
+        for n in session.scalars(select(LoanNotice).where(LoanNotice.account_id == account.id))
+    )
     return Home(account.base_currency, details.country, details.occupancy is Occupancy.LIVED_IN,
                 entered, tuple(index_figures(details.index_series, stored)),
                 dict(renovations), details.index_series is not None, costs,

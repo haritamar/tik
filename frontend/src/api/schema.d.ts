@@ -4767,7 +4767,7 @@ export interface components {
       paid: string | null;
       /**
        * Interest
-       * @description without indexation; None when not known
+       * @description without indexation; None when not known. With the basis unknown it is at least this: another bank account's notice of the month is missing
        */
       interest: string | null;
       /** @description notice (the bank's), worked_out (the year's statement less the other months') or unknown */

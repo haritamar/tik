@@ -11,7 +11,7 @@ which no notice gives. A year with no statement has the interest of the notices 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -33,15 +33,36 @@ class InterestBasis(StrEnum):
 
 @dataclass(frozen=True)
 class NoticeOfMonth:
+    """A month's notices, of every bank account the mortgage is paid from."""
+
     interest: Decimal
     fees: Decimal
+    whole: bool = True  # False: an account that has notices before and after has none of it
+
+
+def notices_by_month(
+    stored: Iterable[tuple[str, date, Decimal, Decimal]],
+) -> dict[date, NoticeOfMonth]:
+    """The notices (bank account, month, interest, fees) added up by month."""
+    by_account: dict[str, dict[date, tuple[Decimal, Decimal]]] = defaultdict(dict)
+    for bank_account, month, interest, fees in stored:
+        by_account[bank_account][month] = (interest, fees)
+    out = {}
+    for month in sorted({m for of in by_account.values() for m in of}):
+        found = [of[month] for of in by_account.values() if month in of]
+        out[month] = NoticeOfMonth(
+            sum((i for i, _ in found), ZERO), sum((f for _, f in found), ZERO),
+            # One that ends or starts here may be the mortgage moving to another account.
+            all(month in of or not min(of) < month < max(of) for of in by_account.values()),
+        )  # fmt: skip
+    return out
 
 
 @dataclass(frozen=True)
 class LoanMonth:
     month: date  # its first day
     paid: Decimal | None  # None: no statement of its year
-    interest: Decimal | None
+    interest: Decimal | None  # with the basis UNKNOWN: at least this much
     basis: InterestBasis
 
 
@@ -107,14 +128,17 @@ class LoanInterest:
     def year(self, year: int, through: date) -> LoanYearCost:
         got = {m: n for m, n in self.notices.items() if m.year == year}
         expected = self._expected(year, through)
+        loans = self.statements.get(year)
+        if loans is not None:  # a month with a part of its notices is a missing one: what is left
+            expected = sorted({*expected, *(m for m, n in got.items() if not n.whole)})
+            got = {m: n for m, n in got.items() if n.whole}
         in_months = sum((n.interest for n in got.values()), ZERO)
         missing = [m for m in expected if m not in got]
-        loans = self.statements.get(year)
         if loans is None:
             return LoanYearCost(
                 year, False,
                 tuple(LoanMonth(m, None, n.interest if (n := got.get(m)) else None,
-                                InterestBasis.NOTICE if m in got else InterestBasis.UNKNOWN)
+                                InterestBasis.NOTICE if n and n.whole else InterestBasis.UNKNOWN)
                       for m in sorted({*expected, *got})),
                 None, None, in_months, None, sum((n.fees for n in got.values()), ZERO), ZERO,
             )  # fmt: skip
@@ -188,7 +212,7 @@ class LoanInterest:
             y = self.year(year, last)
             inside = [m for m in y.months if first <= m.month.replace(day=PAID_ON) <= last]
             if not y.statement:
-                if any(m.interest is None for m in inside):
+                if any(m.basis is InterestBasis.UNKNOWN for m in inside):
                     return True
             elif inside and last < year_end(year):
                 late = self.costs(year)[-1:]

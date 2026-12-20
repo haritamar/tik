@@ -59,7 +59,9 @@ function MortgageYear({ property, year: y }: { property: Property; year: Year })
           {y.year}
         </Text>{" "}
         {y.paid === null
-          ? t("realEstate.mortgage.noticesYear", { interest: money(y.interest) })
+          ? y.months.some((m) => m.interest !== null)
+            ? t("realEstate.mortgage.noticesYear", { interest: money(y.interest) })
+            : t("realEstate.mortgage.nothingYear")
           : t("realEstate.mortgage.paidYear", {
               paid: money(y.paid),
               interest: money(y.interest),
@@ -110,6 +112,11 @@ function MortgageYear({ property, year: y }: { property: Property; year: Year })
                         </Text>
                       ) : (
                         <Isolated>{money(m.interest)}</Isolated>
+                      )}
+                      {m.interest !== null && m.basis === "unknown" && (
+                        <Text component="div" fz={12} c={token("muted")}>
+                          {t("realEstate.mortgage.atLeast")}
+                        </Text>
                       )}
                       {m.basis === "worked_out" && (
                         <Text component="div" fz={12} c={token("muted")}>

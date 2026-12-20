@@ -864,6 +864,7 @@ class ImportService(Matching):
                 Import.portfolio_id == self.portfolio_id,
                 Import.id != imp.id,
                 or_(Import.account_id.is_(None), Import.account_id == before),
+                Import.commit_run_id.is_(None),  # one being saved is only read
                 Import.parser_version.startswith(MORTGAGE_PREFIX),
                 Import.status == ImportStatus.STAGED,
             )
@@ -2374,7 +2375,7 @@ class ImportService(Matching):
             ):
                 if old.bank_account != notice.bank_account:
                     code, said = "mortgage_notice_added", "another bank account's notice has"
-                elif old.interest != notice.interest:
+                elif (old.interest, old.fees) != (notice.interest, notice.fees):
                     code, said = "mortgage_notice_replaced", "this replaces the saved notice's"
                 else:
                     continue

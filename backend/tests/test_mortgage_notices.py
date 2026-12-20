@@ -19,6 +19,7 @@ from tik.analytics.loan_interest import (
     NoticeOfMonth,
     interest_of,
     last_due,
+    notices_by_month,
 )
 from tik.api.main import create_app
 from tik.cli import main
@@ -442,3 +443,37 @@ def test_a_lost_copy_of_one_file_does_not_stop_the_answer(
 
     monkeypatch.setattr(ImportService, "_parse", lost)
     assert assign(client, imps["n1.pdf"], home)["account_id"] == home
+
+
+def paid_from_two(first: range, second: range, gap: int | None = None) -> dict[date, NoticeOfMonth]:
+    """Two bank accounts' notices of 2023, by month: 70 and 30 of interest."""
+    return notices_by_month(
+        [("x", date(2023, n, 1), D(70), ZERO) for n in first]
+        + [("y", date(2023, n, 1), D(30), D(1)) for n in second if n != gap])  # fmt: skip
+
+
+def test_a_month_with_one_of_two_accounts_notices_is_missing() -> None:
+    year = date(2023, 1, 1), date(2023, 12, 31)
+    given = paid_from_two(range(1, 13), range(1, 13), gap=5)
+    found = interest_of([], given, date(2023, 1, 5), True)
+    assert found is not None
+    may = found.year(2023, year[1]).months[4]
+    assert (may.interest, may.basis) == (70, UNKNOWN)  # at least
+    assert found.partial(*year) and found.missing(date(2024, 2, 29)) == [date(2023, 5, 1)]
+    assert sum(c.interest for c in found.costs(2023)) == 1170
+
+    # The statement says what it was, and the year's total.
+    whole = cost(loan(2023, "88000", "12000", interest="1200"), given=given)
+    y = whole.year(2023, year[1])
+    assert (y.months[4].interest, y.months[4].basis, y.difference) == (100, WORKED_OUT, 0)
+    assert sum(days(whole).values()) == 1200
+    given = {m: n for m, n in given.items() if m.month != 8}  # and one with no notice at all
+    y = cost(loan(2023, "88000", "12000", interest="1200"), given=given).year(2023, year[1])
+    assert y.rest == 200 and [m.month.month for m in y.months if m.interest is None] == [5, 8]
+
+
+def test_a_mortgage_that_moved_to_another_account_misses_nothing() -> None:
+    found = interest_of([], paid_from_two(range(1, 7), range(7, 13)), date(2023, 1, 5), True)
+    assert found is not None
+    assert not found.partial(date(2023, 1, 1), date(2023, 12, 31))
+    assert found.missing(date(2024, 2, 29)) == []

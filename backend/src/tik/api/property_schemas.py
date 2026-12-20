@@ -101,7 +101,10 @@ class AddressAnswerIn(In):
 class MortgageMonthOut(Out):
     month: date = Field(description="its first day")
     paid: Money | None = Field(description="all its loans' payments; None without a statement")
-    interest: Money | None = Field(description="without indexation; None when not known")
+    interest: Money | None = Field(
+        description="without indexation; None when not known. With the basis unknown it is at "
+        "least this: another bank account's notice of the month is missing"
+    )
     basis: InterestBasis = Field(
         description="notice (the bank's), worked_out (the year's statement less the other months') "
         "or unknown"

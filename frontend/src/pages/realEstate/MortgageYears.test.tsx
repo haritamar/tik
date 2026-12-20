@@ -77,4 +77,19 @@ describe("what a mortgage cost by year", () => {
     expect(screen.getByText(/statement for this year isn't in yet/)).toBeVisible();
     expect(screen.getByRole("button")).toHaveTextContent("₪500 of interest in the notices");
   });
+
+  it("says when one bank account's notice of a month is missing, or a year has nothing", () => {
+    const none = { statement: false, paid: null, principal: null, indexation: null, rest: "0" };
+    const rows = show({ ...YEAR, ...none, months: [month(1, "500", "unknown", null)] });
+    expect(rows[1]).toContain("₪500at least: another bank account's notice");
+    renderWithProviders(
+      <MortgageYears
+        property={FLAT}
+        years={[{ ...YEAR, ...none, year: 2024, months: [month(1, null, "unknown", null)] }]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /^2024/ })).toHaveTextContent(
+      "2024 no statement or notices yet",
+    );
+  });
 });

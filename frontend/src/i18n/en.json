@@ -2715,7 +2715,9 @@
       "unknown": "not known",
       "rest_one": "Interest of the month without a notice: {{amount}}",
       "rest_other": "Interest of the {{count}} months without a notice, together: {{amount}}",
-      "monthsOf": "Monthly amounts of {{name}} in {{year}}"
+      "monthsOf": "Monthly amounts of {{name}} in {{year}}",
+      "nothingYear": "no statement or notices yet",
+      "atLeast": "at least: another bank account's notice for this month is missing"
     }
   },
   "connector": {
