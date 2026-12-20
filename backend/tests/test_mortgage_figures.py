@@ -559,8 +559,9 @@ def test_the_migration_keeps_every_row_and_goes_back() -> None:
 
     command.upgrade(cfg, "e2a6c8d4f015")
     with engine.begin() as conn:
-        conn.execute(text("INSERT INTO loan_notices (account_id, import_id, month, interest, fees)"
-                          " SELECT account_id, id, '2023-05-01', 1, 1 FROM imports"))  # fmt: skip
+        conn.execute(text("INSERT INTO loan_notices (account_id, import_id, bank_account, month,"
+                          " interest, fees) SELECT account_id, id, '123456', '2023-05-01',"
+                          " 1, 1 FROM imports"))  # fmt: skip
         conn.execute(text("UPDATE properties SET notices_dismissed_to = '2023-05-01'"))
 
     command.downgrade(cfg, "c4d9a7e2b618")

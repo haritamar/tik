@@ -288,7 +288,8 @@
       "keepFile_one": "לשמור את הקובץ הזה עד יום אחד כדי שאפשר יהיה לתקן את הבעיה",
       "keepFile_other": "לשמור את הקובץ הזה עד {{count}} ימים כדי שאפשר יהיה לתקן את הבעיה",
       "keepFileDeclined": "הקובץ נמחק ולא יישמר.",
-      "keepFileFailed": "לא הצלחנו למחוק את הקובץ. נסו שוב."
+      "keepFileFailed": "לא הצלחנו למחוק את הקובץ. נסו שוב.",
+      "notice_without_mortgage": "אין בהודעה הזאת ריבית או עמלות על משכנתה, ולכן אין מה להוסיף. אולי היא של חשבון בנק שלא משלם את המשכנתה."
     },
     "add": {
       "title": "הוספת דוחות",
@@ -2287,7 +2288,9 @@
     "merge_changes_for_all": "המיזוג של {{other_name}} עם <security>{{security_name}}</security> יקבע את הנתון „{{field}}” כ־{{value}} בכל התיקים שמחזיקים באחד מהם.",
     "two_currencies": "הדוח מציג את <security>{{security_name}}</security> בשני מטבעות: {{first}} ו־{{second}}. tik שומר מטבע אחד לכל נייר: אחרי שמירת הקובץ, שאלה בדף הנתונים תברר מה נכון.",
     "two_currencies_notAdmin": "הדוח מציג את <security>{{security_name}}</security> בשני מטבעות: {{first}} ו־{{second}}. tik שומר מטבע אחד לכל נייר: אחרי שמירת הקובץ, מנהל המערכת יישאל מה נכון.",
-    "currency_kept": "לפי הדוח, <security>{{security_name}}</security> נסחר ב־{{reported}}. tik משאיר {{stored}}, כפי שהחליט מנהל המערכת."
+    "currency_kept": "לפי הדוח, <security>{{security_name}}</security> נסחר ב־{{reported}}. tik משאיר {{stored}}, כפי שהחליט מנהל המערכת.",
+    "mortgage_notice_added": "כבר שמורה הודעה של חשבון בנק אחר, עם {{amount}} לחודש {{month}}. שתי ההודעות מצטברות.",
+    "mortgage_notice_replaced": "ההודעה הזאת מחליפה את ההודעה השמורה לחודש {{month}}, שבה הייתה ריבית של {{amount}}."
   },
   "feedback": {
     "button": "משוב",
@@ -2795,6 +2798,23 @@
       "save": "שמירה",
       "cancel": "ביטול",
       "close": "סגירה"
+    },
+    "mortgage": {
+      "title": "כמה עלתה המשכנתה",
+      "explain": "הריבית של השנה היא מהדוח השנתי של הבנק, והריבית של כל חודש מההודעות החודשיות שלו.",
+      "paidYear": "שולמו {{paid}}, מתוכם {{interest}} ריבית",
+      "noticesYear": "ריבית של {{interest}} בהודעות שיש",
+      "noStatement": "הדוח של הבנק לשנה הזאת עוד לא נוסף, ולכן נספרים רק החודשים שיש להם הודעה.",
+      "parts": "קרן: {{principal}}. ריבית: {{interest}}. הצמדת הריבית: {{indexation}}. עמלות: {{fees}}.",
+      "month": "חודש",
+      "paid": "שולם",
+      "interest": "ריבית",
+      "workedOut": "חושב מהדוח השנתי",
+      "unknown": "לא ידוע",
+      "rest_one": "הריבית של החודש שאין לו הודעה: {{amount}}",
+      "rest_two": "הריבית של החודשיים שאין להם הודעה, יחד: {{amount}}",
+      "rest_other": "הריבית של {{count}} החודשים שאין להם הודעה, יחד: {{amount}}",
+      "monthsOf": "הסכומים החודשיים של {{name}} ב־{{year}}"
     }
   },
   "connector": {

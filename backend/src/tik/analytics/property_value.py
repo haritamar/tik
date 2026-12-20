@@ -329,10 +329,10 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
             renovations[t.value_date] += abs(t.amount_ccy)  # paid from a manager's cash: negative
     bought = any(e.kind is PropertyValueKind.PURCHASE for e in entered)
     start, loans = first_day(entered), load_statements(session, account.id)
-    notices = {
-        n.month: NoticeOfMonth(n.interest, n.fees)
-        for n in session.scalars(select(LoanNotice).where(LoanNotice.account_id == account.id))
-    }
+    notices: dict[date, NoticeOfMonth] = {}
+    for n in session.scalars(select(LoanNotice).where(LoanNotice.account_id == account.id)):
+        other = notices.get(n.month, NoticeOfMonth(ZERO, ZERO))  # of another bank account
+        notices[n.month] = NoticeOfMonth(other.interest + n.interest, other.fees + n.fees)
     return Home(account.base_currency, details.country, details.occupancy is Occupancy.LIVED_IN,
                 entered, tuple(index_figures(details.index_series, stored)),
                 dict(renovations), details.index_series is not None, costs,

@@ -514,14 +514,16 @@ class LoanYear(Base):
 
 
 class LoanNotice(Base):
-    """What a month's notice says a property's mortgage cost, for all its loans together."""
+    """What a month's notice says a property's mortgage cost, for all the loans paid from one bank
+    account. A mortgage can be paid from several: their notices add up."""
 
     __tablename__ = "loan_notices"
-    __table_args__ = (UniqueConstraint("account_id", "month"),)
+    __table_args__ = (UniqueConstraint("account_id", "bank_account", "month"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     account_id: Mapped[int] = mapped_column(ForeignKey("properties.account_id", ondelete="CASCADE"))
     import_id: Mapped[int] = mapped_column(ForeignKey("imports.id", ondelete="CASCADE"))
+    bank_account: Mapped[str] = mapped_column(String(12))
     month: Mapped[date] = mapped_column(Date)  # its first day
     interest: Mapped[Decimal] = mapped_column(Money)  # without its indexation
     fees: Mapped[Decimal] = mapped_column(Money)

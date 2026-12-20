@@ -91,7 +91,7 @@ class LoanInterest:
     statements: Mapping[int, Sequence[LoanOfYear]]
     notices: Mapping[date, NoticeOfMonth]
     running: tuple[date, date | None]  # the months the mortgage runs in; None: it still does
-    # It already ran from this month of the property on, before the first statement.
+    # It ran, or may have, from this month of the property on, before the first statement or notice.
     ran_from: date | None = None
     start: date = date.min  # the property's first day: what was paid before it counts in nothing
 
@@ -210,7 +210,11 @@ def interest_of(
     if not by_year:
         if not notices:
             return None
-        return LoanInterest({}, notices, (max(first_day, min(notices)), None))
+        # With no statement nothing says when it began. A purchase's loan is first paid the month
+        # after; a first notice later than that leaves months that may have cost something.
+        known = max(first_day, min(notices))
+        ran_before = _index(known) - _index(first_day) > int(bought)
+        return LoanInterest({}, notices, (known, None), first_day if ran_before else None, start)
     earliest, latest = min(by_year), max(by_year)
     since = date(earliest, 1, 1)
     ran = first_day < since and runs_before(by_year[earliest], start, bought)

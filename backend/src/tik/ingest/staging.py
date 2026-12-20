@@ -855,20 +855,26 @@ class ImportService(Matching):
 
     def _answer_alike(self, imp: Import, account_id: int) -> None:
         """The user said which property a mortgage's file is of: so are the other waiting files of
-        the same loans, or of the same bank account."""
+        the same loans, or of the same bank account, with those an earlier answer put on the same
+        property as this one."""
+        before = imp.account_id
         keys = set(self._summary(imp).get(MORTGAGE_KEYS) or [])
         for other in self.session.scalars(
             select(Import).where(
                 Import.portfolio_id == self.portfolio_id,
                 Import.id != imp.id,
-                Import.account_id.is_(None),
+                or_(Import.account_id.is_(None), Import.account_id == before),
                 Import.parser_version.startswith(MORTGAGE_PREFIX),
                 Import.status == ImportStatus.STAGED,
             )
         ).all():
             if keys & set(self._summary(other).get(MORTGAGE_KEYS) or []):
+                try:
+                    result = self._parse(other)
+                except (ParseError, OSError):  # its own trouble, said when it is looked at
+                    continue
                 other.account_id = account_id
-                self._restage(other, self._parse(other))
+                self._restage(other, result)
                 mark_previews_due(self.session, self.portfolio_id, accounts=[account_id])
 
     def _property_named(self, name: str) -> int | None:
@@ -2330,13 +2336,16 @@ class ImportService(Matching):
         if (notice := result.notice) is not None:
             self.session.execute(
                 delete(LoanNotice).where(
-                    LoanNotice.account_id == imp.account_id, LoanNotice.month == notice.month
+                    LoanNotice.account_id == imp.account_id,
+                    LoanNotice.bank_account == notice.bank_account,
+                    LoanNotice.month == notice.month,
                 )
             )
             self.session.add(
                 LoanNotice(
                     account_id=imp.account_id,
                     import_id=imp.id,
+                    bank_account=notice.bank_account,
                     month=notice.month,
                     interest=notice.interest,
                     fees=notice.fees,
@@ -2348,7 +2357,7 @@ class ImportService(Matching):
         don't say it (a statement's balance), and where it doesn't fit what is stored."""
         ccy = account.base_currency
         if (notice := result.notice) is not None:
-            return [
+            notes = [
                 Note(
                     "mortgage_notice",
                     f"interest of {notice.interest:,.2f} {ccy} on the mortgage in "
@@ -2358,6 +2367,27 @@ class ImportService(Matching):
                     currency=ccy,
                 )
             ]
+            for old in self.session.scalars(
+                select(LoanNotice).where(
+                    LoanNotice.account_id == account.id, LoanNotice.month == notice.month
+                )
+            ):
+                if old.bank_account != notice.bank_account:
+                    code, said = "mortgage_notice_added", "another bank account's notice has"
+                elif old.interest != notice.interest:
+                    code, said = "mortgage_notice_replaced", "this replaces the saved notice's"
+                else:
+                    continue
+                notes.append(
+                    Note(
+                        code,
+                        f"{said} {old.interest:,.2f} {ccy} for that month",
+                        month=notice.month,
+                        amount=old.interest,
+                        currency=ccy,
+                    )
+                )
+            return notes
         year = result.loans[0].year
         owed = sum(
             (

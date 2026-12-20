@@ -279,7 +279,8 @@
       "keepFile_one": "Keep this file for up to {{count}} day so the problem can be fixed",
       "keepFile_other": "Keep this file for up to {{count}} days so the problem can be fixed",
       "keepFileDeclined": "The file was deleted and won't be kept.",
-      "keepFileFailed": "Couldn't delete the file. Try again."
+      "keepFileFailed": "Couldn't delete the file. Try again.",
+      "notice_without_mortgage": "This notice has no interest or fees on a mortgage, so there is nothing to add. It may be of a bank account that doesn't pay the mortgage."
     },
     "add": {
       "title": "Add reports",
@@ -2194,7 +2195,9 @@
     "merge_changes_for_all": "Merging {{other_name}} with <security>{{security_name}}</security> sets the {{field}} to {{value}} in every portfolio that holds either of them.",
     "two_currencies": "Your report gives <security>{{security_name}}</security> in two currencies: {{first}} and {{second}}. tik keeps one currency for each security: after you save the file, a question on the Data page asks which is right.",
     "two_currencies_notAdmin": "Your report gives <security>{{security_name}}</security> in two currencies: {{first}} and {{second}}. tik keeps one currency for each security: after you save the file, the administrator is asked which is right.",
-    "currency_kept": "The report says <security>{{security_name}}</security> is traded in {{reported}}. tik keeps {{stored}}, as the administrator decided."
+    "currency_kept": "The report says <security>{{security_name}}</security> is traded in {{reported}}. tik keeps {{stored}}, as the administrator decided.",
+    "mortgage_notice_added": "A notice of another bank account, with {{amount}} for {{month}}, is already saved. The two add up.",
+    "mortgage_notice_replaced": "This replaces the notice saved for {{month}}, which had {{amount}} of interest."
   },
   "feedback": {
     "button": "Feedback",
@@ -2697,6 +2700,22 @@
       "save": "Save",
       "cancel": "Cancel",
       "close": "Close"
+    },
+    "mortgage": {
+      "title": "What the mortgage cost",
+      "explain": "The year's interest is from the bank's yearly statement, and each month's from its monthly notices.",
+      "paidYear": "{{paid}} paid, of it {{interest}} interest",
+      "noticesYear": "{{interest}} of interest in the notices there are",
+      "noStatement": "The bank's statement for this year isn't in yet, so this counts only the months with a notice.",
+      "parts": "Principal: {{principal}}. Interest: {{interest}}. Indexation of the interest: {{indexation}}. Fees: {{fees}}.",
+      "month": "Month",
+      "paid": "Paid",
+      "interest": "Interest",
+      "workedOut": "worked out from the yearly statement",
+      "unknown": "not known",
+      "rest_one": "Interest of the month without a notice: {{amount}}",
+      "rest_other": "Interest of the {{count}} months without a notice, together: {{amount}}",
+      "monthsOf": "Monthly amounts of {{name}} in {{year}}"
     }
   },
   "connector": {

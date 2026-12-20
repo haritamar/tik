@@ -18,12 +18,14 @@ from typing import ClassVar
 
 from tik.db.enums import Institution, ReportKind
 from tik.diagnostics import vocabulary
+from tik.file_codes import FileCode
 from tik.importers.base import (
     LoanNotice,
     ParseError,
     ParseResult,
     PdfPiece,
     ReportFile,
+    UnreadReportError,
     located,
     number,
     pdf_rows,
@@ -110,6 +112,12 @@ class OtsarMortgageNotice:
         for total in (r for r in rows if r.says(INTEREST_TOTAL)):
             if amount(total) != interest:
                 raise ParseError("the housing loans' interest differs from its own table's total")
+        if not interest and not fees:
+            # Kept, it would say that the month's mortgage cost nothing.
+            raise UnreadReportError(
+                FileCode.NOTICE_WITHOUT_MORTGAGE,
+                "this notice has no interest or fees on a mortgage, so there is nothing to keep",
+            )
         result = ParseResult(self.institution, self.report_kind, VERSION)
         result.preclassified = True
         result.notice = LoanNotice(first, numbers[0], interest, fees)

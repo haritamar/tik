@@ -47,7 +47,7 @@ def _file(name: str, home: str, start: date, today: date, rows: list[Row]) -> De
 def mortgage_files(start: date, today: date) -> list[DemoFile]:
     """The home's mortgage, first paid a month after the purchase: a statement of each year that
     has ended, and the notices since the start of the last of those. Two notices are missing: that
-    year's, so tik works it out, and (from March on) one of this year, which Data asks for."""
+    year's, so tik works it out, and (from April on) one of this year, which Data asks for."""
     files: list[DemoFile] = []
     owed, month = BORROWED, add_months(start.replace(day=1), 1)
     principal, months = D(0), [D(0)] * 12

@@ -151,6 +151,7 @@ def source(tmp_path: Path) -> Source:
             LoanNotice(
                 account_id=home.id,
                 import_id=session.scalars(select(Import.id)).first(),
+                bank_account="123456",
                 month=date(2025, 5, 1),
                 interest=PRICE,
                 fees=PRICE,

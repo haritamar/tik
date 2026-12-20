@@ -32,4 +32,5 @@ class FileCode(StrEnum):
     MAYA_INVALID = "maya_invalid"
     TRACK_INVALID = "track_invalid"
     POLICY_QUARTERLY_NOT_READ = "policy_quarterly_not_read"
+    NOTICE_WITHOUT_MORTGAGE = "notice_without_mortgage"  # of a bank account that pays no mortgage
     PROPERTY_NOT_ADDED = "property_not_added"  # a property's file, with no property to take it

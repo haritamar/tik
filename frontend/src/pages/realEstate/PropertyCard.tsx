@@ -11,6 +11,7 @@ import { token } from "../../theme/theme";
 import { Card, CardTitle } from "../common";
 import { ActionButton } from "../dataPage/ui";
 import { Location } from "./Location";
+import { MortgageYears } from "./MortgageYears";
 import { isSome, type Property, type PropertyFigures, startOf } from "./realEstateApi";
 import { YearsTable } from "./YearsTable";
 
@@ -200,6 +201,9 @@ export function PropertyCard({
           since={since}
           xirr={xirr === null ? null : pct(xirr)}
         />
+      )}
+      {open && property.mortgage && (
+        <MortgageYears property={property} years={property.mortgage.years} />
       )}
       {open && figures?.last_rent && !livedIn && (
         <Line>

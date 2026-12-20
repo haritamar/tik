@@ -28,6 +28,7 @@ from tik.demo.writers.pdf import placed_pdf
 from tik.importers.base import ParseError, ReportFile
 from tik.importers.detect import detect
 from tik.importers.otsar_mortgage_notice import OtsarMortgageNotice
+from tik.ingest.staging import ImportService
 
 from .api.test_imports import commit, staged, upload
 from .api.test_properties import add, get
@@ -375,3 +376,69 @@ def test_another_portfolio_neither_matches_nor_dismisses(client: TestClient) -> 
     assert imp["account_id"] is None
     candidates = imp["preview"]["account_question"]["candidates"]
     assert home not in [c["account_id"] for c in candidates] and len(candidates) == 1
+
+
+def test_notices_of_two_bank_accounts_add_up(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    imported(client, home, a=notice(1))
+    other = staged(
+        upload(client, **{"b.pdf": notice(1, interest="300", account="777777")})["b.pdf"]
+    )
+    said = assign(client, other, home)["preview"]["warnings"]
+    assert [w["code"] for w in said] == ["mortgage_notice", "mortgage_notice_added"]
+    assert D(said[1]["params"]["amount"]) == 500
+    assert commit(client, other["id"]).status_code == 200
+    year = home_now(client)["mortgage"]["years"][-1]
+    assert D(year["interest"]) == 800
+
+    fixed = staged(upload(client, **{"c.pdf": notice(1, interest="510")})["c.pdf"])
+    codes = {w["code"] for w in fixed["preview"]["warnings"]}
+    assert codes == {"mortgage_notice", "mortgage_notice_replaced", "mortgage_notice_added"}
+    assert commit(client, fixed["id"]).status_code == 200
+    year = home_now(client)["mortgage"]["years"][-1]
+    assert D(year["interest"]) == 810
+
+
+def test_a_notice_with_no_mortgage_is_refused(client: TestClient) -> None:
+    add(client, first_value=BOUGHT)
+    out = upload(client, **{"n.pdf": notice(1, interest="0")})["n.pdf"]
+    assert out["error"]["code"] == "notice_without_mortgage"
+
+
+def test_a_first_notice_long_after_the_purchase_is_partial() -> None:
+    def known(first: date, bought: bool) -> LoanInterest:
+        found = interest_of([], notices(2023, None, None, 90), first, bought)
+        assert found is not None
+        return found
+
+    year = date(2023, 1, 1), date(2023, 12, 31)
+    march = date(2023, 1, 1), date(2023, 3, 31)
+    assert known(date(2023, 1, 5), True).partial(*march)
+    assert not known(date(2023, 2, 5), True).partial(*march)  # first paid the month after
+    assert known(date(2023, 2, 5), False).partial(*march)
+    assert known(date(2022, 1, 5), True).partial(*year)
+
+
+def test_a_changed_answer_moves_the_files_it_settled(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    right = add(client, name="Other", first_value=BOUGHT)["account_id"]
+    imps = staged_all(client, {f"n{m}.pdf": notice(m) for m in (1, 2, 3)})
+    assign(client, imps["n1.pdf"], home)
+    assign(client, imps["n1.pdf"], right)
+    assert {i["account_id"] for i in client.get("/api/imports").json()} == {right}
+
+
+def test_a_lost_copy_of_one_file_does_not_stop_the_answer(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    imps = staged_all(client, {f"n{m}.pdf": notice(m) for m in (1, 2)})
+    parse = ImportService._parse
+
+    def lost(self: ImportService, imp: Import, *, dated: bool = True) -> Any:
+        if imp.file_name == "n2.pdf":
+            raise FileNotFoundError(imp.file_name)
+        return parse(self, imp, dated=dated)
+
+    monkeypatch.setattr(ImportService, "_parse", lost)
+    assert assign(client, imps["n1.pdf"], home)["account_id"] == home

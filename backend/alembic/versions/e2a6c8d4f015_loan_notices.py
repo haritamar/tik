@@ -30,6 +30,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("account_id", sa.Integer(), nullable=False),
         sa.Column("import_id", sa.Integer(), nullable=False),
+        sa.Column("bank_account", sa.String(length=12), nullable=False),
         sa.Column("month", sa.Date(), nullable=False),
         sa.Column("interest", tik.db.types.Money(), nullable=False),
         sa.Column("fees", tik.db.types.Money(), nullable=False),
@@ -46,7 +47,12 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_loan_notices")),
-        sa.UniqueConstraint("account_id", "month", name=op.f("uq_loan_notices_account_id_month")),
+        sa.UniqueConstraint(
+            "account_id",
+            "bank_account",
+            "month",
+            name=op.f("uq_loan_notices_account_id_bank_account_month"),
+        ),
     )
     add_data_version_triggers("loan_notices")
     op.add_column("properties", sa.Column("notices_dismissed_to", sa.Date(), nullable=True))
