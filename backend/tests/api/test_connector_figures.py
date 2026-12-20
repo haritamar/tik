@@ -20,7 +20,6 @@ from tik.api.analytics_schemas import (
     ApproximateOut,
     ChangeOut,
     ClassSliceOut,
-    CostSumOut,
     HoldingOut,
     MovesOut,
     OutdatedOut,
@@ -469,14 +468,31 @@ def test_the_costs_are_the_costs_pages(
         check_costs(a, small, **asked)
 
 
+def counted(figure: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The page's figure as the tool gives it: how many funds aren't counted, not which."""
+    return figure and {**figure, **{k: len(figure[k]) for k in ("funds_without_fee",
+                                                                "funds_unvalued")}}  # fmt: skip
+
+
 def check_costs(a: Assistant, demo: int, **asked: Any) -> None:
     page = get(a, demo, "analytics/costs", **asked)
     data, text = result(a, "get_costs", **asked)
     same(data["stated"], page, "currency", "end")
     assert data["stated"]["view"] is None and "view: none" in text
-    assert data["this_year"] == page["to_date"] and data["all_time"] == page["all_time"]
-    assert data["same_days_last_year"] == page["same_period_last_year"]
-    assert data["years"] == page["totals"]
+    assert data["this_year"] == counted(page["to_date"])
+    assert data["all_time"] == counted(page["all_time"])
+    assert data["same_days_last_year"] == counted(page["same_period_last_year"])
+    assert data["years"] == [counted(y) for y in page["totals"]]
+    # Each fund once, with the years whose figures it isn't counted in, and in the text too.
+    for field, years in (("funds_without_fee", "no_fee_in"), ("funds_unvalued", "unvalued_in")):
+        assert {f["id"]: g[years] for g in data["funds_not_counted"] if g[years]
+                for f in g["funds"]} == {
+            i: costs._years(y["year"] for y in page["totals"] if i in y[field])
+            for c in [*page["totals"], *page["rows"], page["to_date"], page["all_time"],
+                      page["same_period_last_year"]] if c for i in c[field]
+        }  # fmt: skip
+    for f in (f for g in data["funds_not_counted"] for f in g["funds"]):
+        assert len(re.findall(rf"\(security {f['id']}[,)]", text)) == 1
     rows, part, n = data["by_account"], data["page"], 1
     while part["more"]:
         n += 1
@@ -484,7 +500,7 @@ def check_costs(a: Assistant, demo: int, **asked: Any) -> None:
         rows, part = rows + more["by_account"], more["page"]
     assert len(rows) == part["matching"] and [r["year"] for r in rows] == sorted(
         (r["year"] for r in rows), reverse=True)  # fmt: skip
-    assert sorted(rows, key=repr) == sorted(page["rows"], key=repr)
+    assert sorted(rows, key=repr) == sorted(map(counted, page["rows"]), key=repr)
     currency = page["currency"]
     for c in [data["this_year"], data["all_time"], *data["years"], *data["by_account"]]:
         least = "at least " if c["total_is_minimum"] else ""
@@ -834,18 +850,26 @@ def test_the_less_usual_lines() -> None:
     assert [n.code for n in transactions._notes(both)] == ["unvalued", "approximate"]
     held = {"account_id": 1, "security_id": None, "is_property": False, "is_mortgage": True}
     assert summary._what(HoldingOut.model_construct(**held)) == "mortgage"
-    assert costs._ids([4]) == "security 4" and costs._ids([4, 5]) == "securities 4, 5"
-    partly = CostSumOut(
+    assert costs._years([2021, 2019, 2022, 2023, 2026]) == "2019, 2021-2023, 2026"
+    assert costs._years([]) is None
+    some = [costs.FundRef(id=4, name="A fund", number="77"),
+            costs.FundRef(id=5, name="Other", number=None)]  # fmt: skip
+    group = costs.FundsNotCounted(no_fee_in="2025", unvalued_in="2024-2026", funds=some)
+    assert costs._group_text(group) == (
+        "no fee known in 2025 and not valued on some days of 2024-2026: "
+        "A fund (security 4, number 77); Other (security 5)"
+    )
+    partly = costs.PeriodCosts(
         start=date(2026, 1, 1), end=date(2026, 6, 30), trading=D(0), account_fees=D(0),
         crypto=D(0), property_costs=D(0), property_costs_by_item=[], mortgage_interest=D(7),
         mortgage_fees=D(0), mortgage_partial=True, fund_fees=D(0), fund_fees_state="minimum",
         fund_fees_share=None, total=D(7), total_is_minimum=True, share=None, pace=None,
-        pace_share=None, average_value=None, funds_without_fee=[], funds_unvalued=[5],
+        pace_share=None, funds_without_fee=2, funds_unvalued=1,
         accounts_left_out=[],
     )  # fmt: skip
     text = costs._text(partly, "This year", "ILS", {})
     says(text, "at least 7.00 ILS", "mortgage interest 7.00 ILS", "so it is at least this much",
-         "couldn't be valued on some days: security 5")  # fmt: skip
+         "no fee is known for 2 funds; 1 fund couldn't be valued on some days")  # fmt: skip
     unknown = partly.model_copy(update={"mortgage_interest": D(0)})
     says(costs._text(unknown, "This year", "ILS", {}), "interest of these days isn't known yet")
     bonds = ClassSliceOut(key="bonds", value=D(9), share=0.5, estimated=False,
@@ -854,15 +878,16 @@ def test_the_less_usual_lines() -> None:
         ", of which designated (guaranteed) bonds 3.00 ILS, 25.00%")  # fmt: skip
 
 
-def test_a_large_portfolios_answers_stay_below_what_an_assistant_takes(a: Assistant) -> None:
-    """150 funds with long names, a fee known of none, in two accounts, over four years."""
-    portfolio_id, today, count = pid(a.browser), date.today(), 150
+def many_funds(a: Assistant, count: int, years: int) -> int:
+    """Funds with long names, a fee known of none, all in each of two accounts, bought in the
+    January that many calendar years back."""
+    portfolio_id, today = pid(a.browser), date.today()
     with db(a.browser.client).sessions.begin() as s:
         w = World(s)
         s.delete(w.portfolio)
         w.portfolio = s.get_one(Portfolio, portfolio_id)
         w.count = 5000
-        begun = date(today.year - 3, 1, 5)
+        begun = date(today.year - years + 1, 1, 5)
         held = [w.security(str(7400000 + i), {begun: "100", today - timedelta(days=9): "120"})
                 for i in range(count)]  # fmt: skip
         tag = PortfolioTag(portfolio_id=portfolio_id, name="All", name_key="all",
@@ -878,10 +903,17 @@ def test_a_large_portfolios_answers_stay_below_what_an_assistant_takes(a: Assist
         for name in ("One", "Two"):
             account = brokerage(s, w.portfolio, name)
             file = w.file(account, period=(begun, today))
-            w.row(file, begun, TransactionType.CASH_DEPOSIT, "150000")
+            w.row(file, begun, TransactionType.CASH_DEPOSIT, str(count * 1000))
             for x in held:
                 w.row(file, begun, TransactionType.BUY, "-1000", x, "10")
             w.holdings(account, today, dict.fromkeys(held, "10"), cash="0")
+    return portfolio_id
+
+
+def test_a_large_portfolios_answers_stay_below_what_an_assistant_takes(a: Assistant) -> None:
+    """150 funds with long names, a fee known of none, in two accounts, over four years."""
+    count = 150
+    portfolio_id = many_funds(a, count, years=4)
     a.connect(portfolio_id, "details")
     asks: list[tuple[str, dict[str, Any]]] = [
         *((name, {}) for name in NAMES),
@@ -895,9 +927,23 @@ def test_a_large_portfolios_answers_stay_below_what_an_assistant_takes(a: Assist
     assert data["page"] == {"page": 2, "page_size": 50, "matching": 2 * count, "more": True}
     assert len(data["holdings"]) == 50 and "ask for page 3" in text
     data, text = result(a, "get_costs")
-    fund = data["this_year"]["funds_without_fee"][0]
-    assert len(data["this_year"]["funds_without_fee"]) == count
-    assert text.count(f"stocks {fund} (security {fund}, number") == 1
+    (group,) = data["funds_not_counted"]
+    assert data["this_year"]["funds_without_fee"] == len(group["funds"]) == count
+    fund = group["funds"][0]["id"]
+    assert text.count(f"stocks {fund} (security {fund}, number 7400000)") == 1
+
+
+def test_the_costs_of_hundreds_of_funds_stay_below_what_an_assistant_takes(a: Assistant) -> None:
+    """300 funds, a fee known of none, in two accounts, over ten years."""
+    portfolio_id = many_funds(a, 300, years=10)
+    a.connect(portfolio_id, "details")
+    resp = a.call("get_costs")
+    data = resp.json()["result"]["structuredContent"]
+    assert len(data["years"]) == 10 and data["page"]["matching"] == 20
+    assert len(resp.text) < 120_000, len(resp.text)
+    (group,) = data["funds_not_counted"]
+    last = date.today().year
+    assert len(group["funds"]) == 300 and group["no_fee_in"] == f"{last - 9}-{last}"
 
 
 def test_by_security_an_account_left_out_is_left_out_of_every_return(a: Assistant) -> None:
