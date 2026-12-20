@@ -43,8 +43,8 @@ from tik.reconcile.unreported import (
     ONE_DAY,
     TRACK_ESTIMATE,
     UNREPORTED_PARSER,
-    _live_reports,
     _month_end,
+    live_reports,
 )
 
 TRACK_PARSER = "derived-track-1"
@@ -122,14 +122,16 @@ def _plan(
     """The stretch's summary and rows, or None when the account has none: not linked, no report,
     its fund empty, or no usable first month."""
     track_id = account.pension_track_id
-    reports = _live_reports(session, account.id)
+    reports = live_reports(session, account.id)
     if track_id is None or not reports:
         return None
     latest = max(reports, key=lambda i: (i.period_to, i.period_from, i.id))
     assert latest.period_to
-    if _stated_end(session, account.id) != latest.period_to:
-        # A later report states balances but holds no rows (all its figures round to 0): health
-        # values the account to that report, so a stretch from the one before would overlap it.
+    held = list(session.scalars(select(Transaction).where(Transaction.import_id == latest.id)))
+    if not held or _stated_end(session, account.id) != latest.period_to:
+        # The last report to state balances holds no rows: all its figures round to 0, or other
+        # files took them over. There are no averages to go by, and health values the account to
+        # that report, so a stretch from the one before would overlap it.
         return None
     statement = (latest.summary_json or {})["statement"]
     closing = Decimal(statement["closing"])
@@ -146,7 +148,6 @@ def _plan(
         if m.monthly_return_pct is not None
     }
     end = latest.period_to
-    held = list(session.scalars(select(Transaction).where(Transaction.import_id == latest.id)))
     deposit_rows = [
         t for t in held if t.type is TransactionType.CASH_DEPOSIT and t.raw_action in DEPOSITS
     ]

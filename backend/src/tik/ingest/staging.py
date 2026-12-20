@@ -89,7 +89,12 @@ from tik.reconcile.chains import Step
 from tik.reconcile.quiet import MAX_DAYS
 from tik.reconcile.track_estimate import TRACK_ACTIONS, derive_track_estimates
 from tik.reconcile.transfers import DERIVED_ARRIVAL, clear_outcome, remove_derived
-from tik.reconcile.unreported import UNREPORTED_PARSER, _live_reports, derive_unreported
+from tik.reconcile.unreported import (
+    COMMITTED_SEQ,
+    UNREPORTED_PARSER,
+    derive_unreported,
+    live_reports,
+)
 from tik.text import normalize_text, plain_name
 
 USER_PRIORITY = 10  # a user's mapping wins over seed rows (priority 0)
@@ -154,7 +159,6 @@ FETCHED = "fetched"  # in summary_json: "kraken" / "ibkr" for a report tik fetch
 FETCHED_BY = "fetched_by"  # hosted: the id of the user whose keys fetched it
 RAW_RESTORED = "raw_restored"  # an upload put back a missing raw copy of an imported file
 CREATED_ACCOUNT = "created_account_id"  # in summary_json: the account made for this file
-COMMITTED_SEQ = "committed_seq"  # in summary_json: the order imports were committed in
 
 
 # Defaults when an account is created from a file.
@@ -498,27 +502,17 @@ class ImportService(Matching):
         return result
 
     def _live_statements(self, account_id: int, **period: date) -> list[Import]:
-        """The account's committed reports that state balances and still hold its rows (a report
-        another replaced keeps its status but no rows), with the given period_from/period_to."""
-        conditions = [getattr(Import, name) == day for name, day in period.items()]
-        holding = select(Transaction.id).where(Transaction.import_id == Import.id).exists()
+        """The account's committed reports that state balances and weren't replaced, with the
+        given period_from/period_to."""
         return [
-            other
-            for other in self.session.scalars(
-                select(Import).where(
-                    Import.account_id == account_id,
-                    Import.report_kind == ReportKind.TRANSACTIONS,
-                    Import.status == ImportStatus.COMMITTED,
-                    holding,
-                    *conditions,
-                )
-            )
-            if (other.summary_json or {}).get("statement")
+            report
+            for report in live_reports(self.session, account_id)
+            if all(getattr(report, name) == day for name, day in period.items())
         ]
 
     def _previous_closing(self, imp: Import, day: date) -> tuple[Decimal, bool] | None:
-        """The closing balance the account's report ending on `day` states (the one holding its
-        rows; an exact one first), and whether it is rounded."""
+        """The closing balance the account's report ending on `day` states (one that
+        wasn't replaced; an exact one first), and whether it is rounded."""
         assert imp.account_id is not None
         found = [
             (Decimal(stated["closing"]), bool(stated["rounded"]))
@@ -1340,7 +1334,7 @@ class ImportService(Matching):
                         preview.warnings.append(replaced)
                 if imp.parser_version == CORRECTION_VERSION:
                     blocked = len(preview.conflicts)
-                    for report in _live_reports(self.session, imp.account_id):
+                    for report in live_reports(self.session, imp.account_id):
                         assert report.period_from and report.period_to
                         inside = [
                             r.file_row_index
@@ -2116,7 +2110,12 @@ class ImportService(Matching):
         self.session.execute(delete(StagedTransaction).where(StagedTransaction.import_id == imp.id))
         imp.status = ImportStatus.COMMITTED
         # The balances as committed: a restated opening depends on reports committed since staging.
-        imp.summary_json = {**self._summary(imp), "statement": _statement_json(result)}
+        # So does its count of rows, by which `live_reports` knows a replaced report.
+        imp.summary_json = {
+            **self._summary(imp),
+            "statement": _statement_json(result),
+            "rows": len(result.transactions),
+        }
         if not (nested or replay):  # a recommit or a rebuild keeps the order it first had
             imp.summary_json = {**imp.summary_json, COMMITTED_SEQ: self._next_seq()}
         self.session.flush()
@@ -2267,7 +2266,7 @@ class ImportService(Matching):
         return any(replaces(other) for other in self.session.scalars(later))
 
     def _next_report(self, imp: Import) -> Import | None:
-        """The account's report starting the day after this one ends, holding its rows."""
+        """The account's report starting the day after this one ends, unless replaced."""
         if imp.account_id is None or imp.period_to is None:
             return None
         later = self._live_statements(imp.account_id, period_from=imp.period_to + timedelta(days=1))

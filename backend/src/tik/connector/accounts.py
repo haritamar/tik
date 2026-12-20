@@ -29,7 +29,7 @@ from tik.db.models import Account, Import, Portfolio, Property, PropertyValue
 from tik.importers.manual import MANUAL_PREFIX
 from tik.reconcile.coverage import ONE_DAY, Window, segments
 from tik.reconcile.freshness import local_today
-from tik.reconcile.unreported import _live_reports
+from tik.reconcile.unreported import live_reports
 
 NUMBERS_LEFT_OUT = (
     "Account numbers, balances, returns and transactions are left out, because the person hasn't "
@@ -121,7 +121,7 @@ def row_days(session: Session, account: Account, today: date) -> list[RowDays]:
     if not reports:
         return [RowDays(start=None, end=today, counts_as="history")]
     found = [RowDays(start=None, end=reports[0].start - ONE_DAY, counts_as="history")]
-    if _live_reports(session, account.id):
+    if live_reports(session, account.id):
         after = [w.start - ONE_DAY for w in reports[1:]] + [today]
         inside = [Window(w.end + ONE_DAY, end) for w, end in zip(reports, after, strict=True)]
     else:

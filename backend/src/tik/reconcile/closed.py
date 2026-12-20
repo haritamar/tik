@@ -35,7 +35,7 @@ from tik.reconcile.freshness import data_as_of, freshness
 from tik.reconcile.health import ROUNDING, AccountHealth, portfolio_health
 from tik.reconcile.rollback import Movement, net_cash, roll_forward
 from tik.reconcile.track_link import closes_empty
-from tik.reconcile.unreported import _live_reports, is_estimate
+from tik.reconcile.unreported import is_estimate, live_reports
 
 # Notes that say the opening isn't known: it was assumed to be zero, so "empty" is unknown.
 UNKNOWN_OPENING = frozenset(
@@ -83,9 +83,7 @@ def empty_on(session: Session, health: AccountHealth) -> date | None:
         return None
     if account.institution.is_pension:
         # A balance is the cash and there are no units: the latest report closes at zero.
-        return (
-            end if _live_reports(session, account.id) and closes_empty(session, account) else None
-        )
+        return end if live_reports(session, account.id) and closes_empty(session, account) else None
     opening = health.opening
     moves = [
         Movement(t.value_date, t.security_id, t.quantity, t.currency, t.amount_ccy)

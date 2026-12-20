@@ -38,7 +38,7 @@ from tik.db.enums import TrackDataset
 from tik.db.models import Account, Import, PensionTrack, PensionTrackMonth
 from tik.importers.phoenix import TRACK_REPORTS
 from tik.reconcile.track_estimate import TrackEstimate, derive_track_estimates, track_estimate
-from tik.reconcile.unreported import _live_reports
+from tik.reconcile.unreported import live_reports
 from tik.text import normalize_text, track_label
 
 FundType = Literal["comprehensive", "supplementary"]
@@ -118,7 +118,7 @@ def _basis(name: str | None, company: str | None) -> str:
 def fund_type(session: Session, account: Account) -> FundType | None:
     """The account's fund type, from the fund name its latest report states."""
     for imp in sorted(
-        _live_reports(session, account.id), key=lambda i: (i.period_to, i.id), reverse=True
+        live_reports(session, account.id), key=lambda i: (i.period_to, i.id), reverse=True
     ):
         name = (imp.summary_json or {}).get("account_name") or ""
         for word, kind in REPORT_TYPES.items():
@@ -156,17 +156,17 @@ def candidates(session: Session, account: Account, kind: FundType | None = None)
 
 
 def latest_yearly(session: Session, account: Account) -> Import | None:
-    """The committed yearly report with the latest period that still holds rows."""
+    """The committed yearly report with the latest period that wasn't replaced."""
     yearly = [
         i
-        for i in _live_reports(session, account.id)
+        for i in live_reports(session, account.id)
         if (i.parser_version or "").startswith(TRACK_REPORTS)
     ]
     return max(yearly, key=lambda i: (i.period_to, i.id), default=None)
 
 
 def closes_empty(session: Session, account: Account) -> bool:
-    reports = _live_reports(session, account.id)
+    reports = live_reports(session, account.id)
     if not reports:
         return True
     latest = max(reports, key=lambda i: (i.period_to, i.period_from, i.id))
