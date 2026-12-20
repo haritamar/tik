@@ -24,6 +24,7 @@ from tik.api.analytics_schemas import (
     MovesOut,
     OutdatedOut,
     PropertyEstimateOut,
+    YearCostsOut,
 )
 from tik.api.routes import analytics
 from tik.api.schemas import TransactionTotals
@@ -40,7 +41,8 @@ from tik.connector.figures import (
     percent,
     plain,
 )
-from tik.connector.names import AccountRef
+from tik.connector.names import AccountRef, Names
+from tik.connector.oauth import Caller
 from tik.connector.permissions import Permission
 from tik.db.enums import FxSource, PortfolioGroup, PriceUnit, Role, SecurityKind, TransactionType
 from tik.db.models import (
@@ -50,6 +52,7 @@ from tik.db.models import (
     Portfolio,
     PortfolioTag,
     RiskFreeRate,
+    Security,
     SecurityTag,
     User,
 )
@@ -852,11 +855,11 @@ def test_the_less_usual_lines() -> None:
     assert summary._what(HoldingOut.model_construct(**held)) == "mortgage"
     assert costs._years([2021, 2019, 2022, 2023, 2026]) == "2019, 2021-2023, 2026"
     assert costs._years([]) is None
-    some = [costs.FundRef(id=4, name="A fund", number="77"),
-            costs.FundRef(id=5, name="Other", number=None)]  # fmt: skip
+    some = [costs.FundRef(id=4, name="A fund", known_by="number 77"),
+            costs.FundRef(id=5, name="Other", known_by=None)]  # fmt: skip
     group = costs.FundsNotCounted(no_fee_in="2025", unvalued_in="2024-2026", funds=some)
     assert costs._group_text(group) == (
-        "no fee known in 2025 and not valued on some days of 2024-2026: "
+        "no fee known on some days of 2025 and not valued on some days of 2024-2026: "
         "A fund (security 4, number 77); Other (security 5)"
     )
     partly = costs.PeriodCosts(
@@ -876,6 +879,35 @@ def test_the_less_usual_lines() -> None:
                           guaranteed_value=D(3), guaranteed_share=0.25)  # fmt: skip
     assert allocation._guaranteed(bonds, "ILS") == (
         ", of which designated (guaranteed) bonds 3.00 ILS, 25.00%")  # fmt: skip
+
+
+def test_the_funds_not_counted_are_grouped_by_their_years(a: Assistant) -> None:
+    def year(n: int, no_fee: list[int], unvalued: list[int]) -> YearCostsOut:
+        return YearCostsOut.model_construct(year=n, funds_without_fee=no_fee,
+                                            funds_unvalued=unvalued)  # fmt: skip
+
+    with db(a.browser.client).sessions() as s:
+        found = [Security(name=f"Fund {n}", currency="ILS", price_unit=PriceUnit.AGOROT,
+                          kind=SecurityKind.ETF, **known)
+                 for n, known in enumerate([{"tase_number": "7500001", "isin": "IE00INVENTED"},
+                                            {"tase_number": "7500002"}, {"ticker": "INV"}, {}])
+                 ]  # fmt: skip
+        s.add_all(found)
+        s.flush()
+        one, two, both, late = (x.id for x in found)
+        who = Caller(connection_id=0, user_id=0, portfolio_id=pid(a.browser), role=Role.MANAGE,
+                     allowed=frozenset({Permission.DETAILS}), client="")  # fmt: skip
+        groups = costs._not_counted(s, Names(s, who), [
+            year(2023, [one], []), year(2024, [one, both], [two, both]),
+            year(2026, [one], [two, late]),
+        ])  # fmt: skip
+    assert [(g.no_fee_in, g.unvalued_in, [(f.id, f.known_by) for f in g.funds])
+            for g in groups] == [
+        ("2023-2024, 2026", None, [(one, "ISIN IE00INVENTED")]),
+        (None, "2024, 2026", [(two, "number 7500002")]),
+        ("2024", "2024", [(both, "ticker INV")]),
+        (None, "2026", [(late, None)]),
+    ]  # fmt: skip
 
 
 def many_funds(a: Assistant, count: int, years: int) -> int:

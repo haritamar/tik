@@ -39,7 +39,7 @@ from tik.connector.figures import (
     securities,
     words,
 )
-from tik.connector.names import AccountRef, Names, called, day
+from tik.connector.names import AccountRef, Names, SecurityRef, called, day
 
 ROWS = 20
 
@@ -70,7 +70,9 @@ class FundRef(BaseModel):
 
     id: int
     name: str
-    number: str | None = Field(description="its number at the bank, else its ISIN, else its ticker")
+    known_by: str | None = Field(
+        description="what finds it elsewhere: its ISIN, else its bank number, else its ticker"
+    )
 
 
 class FundsNotCounted(BaseModel):
@@ -91,7 +93,8 @@ class AllCosts(BaseModel):
     stated: Stated
     this_year: PeriodCosts | None = Field(description="from 1 January to the end")
     same_days_last_year: PeriodCosts | None = Field(
-        description="the accounts of `this_year`, over the same days a year earlier"
+        description="the accounts of `this_year`, over the same days a year earlier. Which "
+        "funds it counts as without a fee: ask with that day as `end`"
     )
     all_time: PeriodCosts | None
     years: list[YearCosts] = Field(description="each calendar year, every account together")
@@ -141,6 +144,15 @@ def _years(years: Iterable[int]) -> str | None:
     return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs) or None
 
 
+def _known_by(s: SecurityRef) -> str | None:
+    """The ISIN first: the number may be a broker's own, which finds nothing elsewhere."""
+    if s.isin:
+        return f"ISIN {s.isin}"
+    if s.tase_number:
+        return f"number {s.tase_number}"
+    return f"ticker {s.ticker}" if s.ticker else None
+
+
 def _not_counted(
     session: Session, names: Names, totals: list[YearCostsOut]
 ) -> list[FundsNotCounted]:
@@ -152,19 +164,17 @@ def _not_counted(
         s = refs[i]
         when = (_years(y.year for y in totals if i in y.funds_without_fee),
                 _years(y.year for y in totals if i in y.funds_unvalued))  # fmt: skip
-        groups.setdefault(when, []).append(
-            FundRef(id=i, name=s.name, number=s.tase_number or s.isin or s.ticker)
-        )
+        groups.setdefault(when, []).append(FundRef(id=i, name=s.name, known_by=_known_by(s)))
     return [FundsNotCounted(no_fee_in=no_fee, unvalued_in=unvalued, funds=funds)
             for (no_fee, unvalued), funds in groups.items()]  # fmt: skip
 
 
 def _group_text(g: FundsNotCounted) -> str:
-    said = [f"no fee known in {g.no_fee_in}"] if g.no_fee_in else []
+    said = [f"no fee known on some days of {g.no_fee_in}"] if g.no_fee_in else []
     if g.unvalued_in:
         said.append(f"not valued on some days of {g.unvalued_in}")
     funds = (
-        f"{f.name} (security {f.id}{f', number {f.number}' if f.number else ''})" for f in g.funds
+        f"{f.name} (security {f.id}{f', {f.known_by}' if f.known_by else ''})" for f in g.funds
     )
     return f"{' and '.join(said)}: {'; '.join(funds)}"
 
