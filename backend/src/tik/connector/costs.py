@@ -86,6 +86,12 @@ def _text(
     for field, name in KINDS:
         if amount := getattr(c, field):
             said.append(f"{name} {money(amount, currency)}")
+    if c.mortgage_partial:
+        said.append(
+            "some of the mortgage interest of these days isn't known, so it is at least this much"
+            if c.mortgage_interest
+            else "the mortgage interest of these days isn't known yet"
+        )
     if c.property_costs_by_item:
         items = (f"{words(x.item)} {money(x.amount, currency)}" for x in c.property_costs_by_item)
         said.append("of a property's: " + ", ".join(items))

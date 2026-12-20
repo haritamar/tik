@@ -19,6 +19,7 @@ from tik.api.analytics_schemas import (
     ApproximateOut,
     ChangeOut,
     ClassSliceOut,
+    CostSumOut,
     HoldingOut,
     OutdatedOut,
     PropertyEstimateOut,
@@ -681,6 +682,19 @@ def test_the_less_usual_lines() -> None:
     held = {"account_id": 1, "security_id": None, "is_property": False, "is_mortgage": True}
     assert summary._what(HoldingOut.model_construct(**held)) == "mortgage"
     assert costs._ids([4]) == "security 4" and costs._ids([4, 5]) == "securities 4, 5"
+    partly = CostSumOut(
+        start=date(2026, 1, 1), end=date(2026, 6, 30), trading=D(0), account_fees=D(0),
+        crypto=D(0), property_costs=D(0), property_costs_by_item=[], mortgage_interest=D(7),
+        mortgage_fees=D(0), mortgage_partial=True, fund_fees=D(0), fund_fees_state="minimum",
+        fund_fees_share=None, total=D(7), total_is_minimum=True, share=None, pace=None,
+        pace_share=None, average_value=None, funds_without_fee=[], funds_unvalued=[5],
+        accounts_left_out=[],
+    )  # fmt: skip
+    text = costs._text(partly, "This year", "ILS", {})
+    says(text, "at least 7.00 ILS", "mortgage interest 7.00 ILS", "so it is at least this much",
+         "couldn't be valued on some days: security 5")  # fmt: skip
+    unknown = partly.model_copy(update={"mortgage_interest": D(0)})
+    says(costs._text(unknown, "This year", "ILS", {}), "interest of these days isn't known yet")
     bonds = ClassSliceOut(key="bonds", value=D(9), share=0.5, estimated=False,
                           guaranteed_value=D(3), guaranteed_share=0.25)  # fmt: skip
     assert allocation._guaranteed(bonds, "ILS") == (

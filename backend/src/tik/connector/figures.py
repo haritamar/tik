@@ -298,8 +298,8 @@ def _property(p: PropertyEstimateOut, name: str) -> str:
         )
     if p.mortgage_known_from is not None:
         said.append(
-            f"Its returns count from {day(p.mortgage_known_from)}, as what was owed before isn't "
-            "known."
+            f"Its value and returns start on {day(p.mortgage_known_from)}, as what was owed "
+            "before isn't known."
         )
     if p.mortgage_missing_years:
         years = ", ".join(str(y) for y in p.mortgage_missing_years)
