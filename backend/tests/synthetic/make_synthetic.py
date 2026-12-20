@@ -1100,7 +1100,7 @@ FUND_AS_OF = "27/11/2026 11:42"
 
 def _csv_text(rows: list[list[str]]) -> str:
     out = io.StringIO()
-    csv.writer(out, lineterminator="\n").writerows(rows)
+    csv.writer(out, lineterminator="\r\n").writerows(rows)
     return out.getvalue()
 
 
@@ -1428,7 +1428,7 @@ def tracks_csv(
         header if header is not None else (PENSIA_HEADER if dataset == "pensia" else GEMEL_HEADER)
     )
     out = io.StringIO()
-    writer = csv.writer(out, lineterminator="\n")
+    writer = csv.writer(out, lineterminator="\r\n")
     writer.writerow([*base.split(","), last])
     for key, values in rows.items():
         writer.writerow(_track_cells(base, dataset, key, values, last))
@@ -1540,7 +1540,7 @@ def tax_deals_xls(
         "\ufeff<html><head><meta charset='utf-8'><style>td {mso-number-format: '@'}</style></head>"
         f"<body dir='rtl'><table>{above}</table>"
         f"<div>מספר תוצאות: {len(rows) if count is None else count}</div>\n"
-        f"<table border='1'><tr>{head}</tr>\r\n{body}</table></body></html>\n"
+        f"<table border='1'><tr>{head}</tr>\n{body}</table></body></html>\n"
     ).encode()
 
 
