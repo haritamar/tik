@@ -204,7 +204,10 @@ def test_a_mortgage_known_only_from_notices() -> None:
 
 
 @pytest.fixture
-def client() -> Iterator[TestClient]:
+def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    # A change of a property starts a worker no one waits for: it could still run when `work` starts
+    # its own.
+    monkeypatch.setattr("tik.api.routes.properties.kick_if_work", lambda *_args: None)
     with TestClient(create_app()) as c:
         c.post("/api/portfolios", json={"name": "Dana"})
         yield c
