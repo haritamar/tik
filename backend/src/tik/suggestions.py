@@ -531,8 +531,9 @@ def merge(session: Session, old: int, new: int) -> None:
     What accepting one replaced was the duplicate's own, so that answer can't be changed back.
 
     A value accepted for the duplicate alone, where the survivor's still waits or asks again: it
-    stays accepted if tik uses it for the survivor, else its senders wait for the new answer too.
-    So everything else has moved before this is called."""
+    stays accepted if tik uses it for the survivor, else its senders wait for the new answer too
+    (or see that it ended, where it can't be entered any more). So everything else has moved
+    before this is called."""
     mine = {
         (s.field, s.value): s
         for s in session.scalars(select(Suggestion).where(Suggestion.security_id == new))

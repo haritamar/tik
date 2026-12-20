@@ -1033,6 +1033,51 @@ def test_a_claims_merge_takes_along_the_suggestion_it_settled(
     assert statuses(b, stays) == ["waiting"]
 
 
+def test_a_claims_answer_in_use_after_a_merge_can_still_be_changed_back(
+    a: Assistant, claimed: tuple[int, int]
+) -> None:
+    """The survivor had no currency and its own suggestion was declined: the duplicate's answer
+    stands, and changing it back takes back what both senders see."""
+    b = a.browser
+    twin, claim = claimed
+    stays = security(b, "6666666", currency=None)
+    second(b, stays)
+    sent(b, stays, "currency", "USD", link=OTHER_PAGE)
+    decided_for(b, stays, "decline")
+    url = "/api/admin/security-questions"
+    body = {"answer": "accept", "stored": "ILS", "merges_with": None, "links": [PAGE]}
+    assert b.client.post(f"{url}/{claim}", json=body).status_code == 204
+    merged(b, twin, stays)
+    earlier(b, timedelta(hours=48))
+    for person in (MANAGER, OTHER):
+        b.enter(person)
+        assert statuses(b, stays) == ["accepted"]
+    b.enter(ADMIN)
+    assert b.client.delete(f"{url}/{claim}/answer").status_code == 204
+    for person, status in ((MANAGER, "waiting"), (OTHER, "declined")):
+        b.enter(person)
+        assert statuses(b, stays) == [status]
+
+
+def test_a_value_the_survivor_cant_take_ends_for_everyone(a: Assistant) -> None:
+    """Accepted for the duplicate, but a report states another currency for the survivor."""
+    b = a.browser
+    twin, stays = security(b, currency=None), security(b, "6666666", currency=None)
+    hold(b, pid(b), twin)
+    sent(b, twin, "currency", "USD")
+    decided_for(b, twin, "accept")
+    second(b, stays)
+    sent(b, stays, "currency", "USD", link=OTHER_PAGE)
+    with db(b.client).sessions.begin() as s:
+        row = s.get_one(Security, stays)
+        row.currency, row.currency_source = "ILS", CurrencySource.REPORT
+    merged(b, twin, stays)
+    assert asked(b) == []
+    for person in (MANAGER, OTHER):
+        b.enter(person)
+        assert statuses(b, stays) == ["ended"]
+
+
 def test_an_approved_price_from_before_they_held_it_isnt_shown(a: Assistant, fund: int) -> None:
     """It would say that another portfolio held the security then."""
     b = a.browser
