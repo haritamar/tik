@@ -15,21 +15,24 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.flows import View, incomplete
+from tik.analytics.series import month_end
 from tik.api.analytics_schemas import (
     ApproximateOut,
     ChangeOut,
     ClassSliceOut,
     CostSumOut,
     HoldingOut,
+    MovesOut,
     OutdatedOut,
     PropertyEstimateOut,
 )
 from tik.api.routes import analytics
 from tik.api.schemas import TransactionTotals
 from tik.config import get_settings
-from tik.connector import allocation, costs, server, summary, tools, transactions
+from tik.connector import allocation, costs, returns, server, summary, tools, transactions
 from tik.connector.figures import (
     APPROXIMATE,
+    Said,
     _outdated,
     _property,
     approximate_notes,
@@ -38,9 +41,19 @@ from tik.connector.figures import (
     percent,
     plain,
 )
+from tik.connector.names import AccountRef
 from tik.connector.permissions import Permission
 from tik.db.enums import FxSource, PortfolioGroup, PriceUnit, Role, SecurityKind, TransactionType
-from tik.db.models import Account, FxRate, Membership, Portfolio, PortfolioTag, SecurityTag, User
+from tik.db.models import (
+    Account,
+    FxRate,
+    Membership,
+    Portfolio,
+    PortfolioTag,
+    RiskFreeRate,
+    SecurityTag,
+    User,
+)
 from tik.demo.build import build_demo
 
 from ..analytics.helpers import flat_cpi
@@ -88,6 +101,10 @@ def once(monkeypatch: pytest.MonkeyPatch) -> None:
 def index_and_rates(s: Session) -> None:
     """So that there are real returns and dollars."""
     flat_cpi(s)
+    dollars(s)
+
+
+def dollars(s: Session) -> None:
     s.add_all(
         FxRate(currency="USD", date=date.today() - timedelta(days=i), source=FxSource.BOI,
                rate_to_ils=D("3.7"))
@@ -290,6 +307,7 @@ def check_returns(a: Assistant, demo: int, **asked: Any) -> None:
                               (r["security"] or {}).get("id"))]  # fmt: skip
         same(r, theirs, "start", "end", "partial", "mwr", "twr", "real_mwr", "real_twr",
              "inflation", "valued_to", "exact_from", "held_at_end")  # fmt: skip
+        check_risk(r, theirs["risk"], said)
         for rate in (r["mwr"], r["twr"], r["real_mwr"], r["real_twr"]):
             if rate and rate["rate"] is not None:
                 says(said, percent(rate["rate"]))
@@ -311,6 +329,124 @@ def check_returns(a: Assistant, demo: int, **asked: Any) -> None:
         x["account_id"] for x in lines
     ]
     assert f"Gained in {page['end'][:4]}" in text
+
+
+def check_risk(r: dict[str, Any], page: dict[str, Any] | None, text: str) -> None:
+    """The period's risk figures are the route's, and its line says each, or why there is none."""
+    mine = r["risk"]
+    if page is None:
+        assert mine is None
+        return
+    assert r["of"] == "whole_period"
+    same(mine, page, "start", "months", "nominal", "real", "sharpe")
+
+    def reason(n: dict[str, Any] | None) -> dict[str, Any] | None:
+        return n and {"code": n["code"], "text": plain(n["text"])}
+
+    reasons = ("why", "no_real", "no_sharpe")
+    assert {k: mine[k] for k in reasons} == {k: reason(page[k]) for k in reasons}
+    assert [(x["account"]["id"], x["why"]) for x in mine["left_out"]] == [
+        (x["account_id"], reason(x["why"])) for x in page["left_out"]
+    ]
+    of = r["security"] or r["account"]
+    start = f"- {of['name']} (" if of else "- Total, "
+    (line,) = [x for x in text.split("\n") if x.startswith(start) and "whole period: " in x
+               and (not of or f" {of['id']}" in x.split("whole period: ")[0])]  # fmt: skip
+    says(line, *(mine[k]["text"] for k in reasons if mine[k]))
+    says(line, *(x["why"]["text"] for x in mine["left_out"]))
+    for moves in (mine["nominal"], mine["real"]):
+        if moves:
+            says(line, f"volatility {percent(moves['volatility'])}", percent(moves["fall"]))
+    if mine["sharpe"] is not None:
+        says(line, f"Sharpe ratio {mine['sharpe']:.2f}")
+    assert ("; no risk figures" in line) is (mine["nominal"] is None)
+
+
+def test_the_risk_figures_are_the_returns_pages(a: Assistant) -> None:
+    """Two whole years of an account (+3% and -1% in turn), beside one whose reports give a whole
+    period's gain in one sum and one with a few days."""
+    portfolio_id = pid(a.browser)
+    with db(a.browser.client).sessions.begin() as s:
+        flat_cpi(s)
+        w = World(s)
+        s.delete(w.portfolio)
+        w.portfolio = s.get_one(Portfolio, portfolio_id)
+        level, prices = D(100), {date(2024, 1, 1): "100"}
+        for i in range(24):
+            level *= D("0.99") if i % 2 else D("1.03")
+            day = month_end(date(2024 + i // 12, i % 12 + 1, 1))
+            prices[day] = str(level.quantize(D("1e-12")))
+            s.add(RiskFreeRate(currency="ILS", month=f"{day:%Y-%m}", rate=D("2.4")))
+        x = w.security("7400001", prices)
+        ids = {}
+        for name, start, type_ in (("Bumpy", date(2024, 1, 1), None),
+                                   ("Yearly", date(2024, 1, 1), TransactionType.FUND_RETURN),
+                                   ("New", date(2025, 12, 1), None)):  # fmt: skip
+            account = brokerage(s, w.portfolio, name)
+            ids[name] = account.id
+            file = w.file(account, period=(start, date(2025, 12, 31)))
+            price = D(prices[max(d for d in prices if d <= start)])
+            w.row(file, start, TransactionType.CASH_DEPOSIT, str(price * 10))
+            w.row(file, start, TransactionType.BUY, str(-price * 10), x, "10")
+            if type_:
+                w.row(file, date(2025, 6, 30), type_, "1")
+    a.connect(portfolio_id, "details")
+    asked = {"end": "2025-12-31"}
+    check_returns(a, portfolio_id, by="year", **asked)
+    data, text = result(a, "get_returns", **asked)
+    risks = {(r["account"] or {}).get("id"): r["risk"] for r in data["returns"]
+             if r["of"] == "whole_period"}  # fmt: skip
+    bumpy = risks[ids["Bumpy"]]
+    assert bumpy["months"] == 24 and bumpy["left_out"] == []
+    assert bumpy["nominal"]["volatility"] == pytest.approx(0.0707713, abs=1e-6)
+    assert bumpy["sharpe"] == pytest.approx(1.356466, abs=1e-5)
+    says(text, "risk, from 24 whole months since 01/01/2024: nominal volatility 7.08% a year, "
+         "worst fall -1.00% from 31/01/2024 to 29/02/2024; real volatility 7.08% a year",
+         "Sharpe ratio 1.36",
+         "no risk figures: needs at least 24 whole months of returns, and there are")  # fmt: skip
+    assert risks[ids["Yearly"]]["why"]["code"] == "risk_gain_in_one_sum"
+    assert [x["account"]["name"] for x in risks[None]["left_out"]] == ["Yearly"]
+    assert f"; without Yearly (account {ids['Yearly']}) (its reports give" in text
+    check_returns(a, portfolio_id, by="security", **asked)
+    check_returns(a, portfolio_id, by="security", yearly=True, **asked)
+    data, text = result(a, "get_returns", by="security", yearly=True, **asked)
+    assert all(r["risk"] is None for r in data["returns"])
+    assert "For their risk figures, ask without `yearly`." in text
+    # Dollars have no rates here: the Sharpe ratio alone is missing, and says why.
+    with db(a.browser.client).sessions.begin() as s:
+        dollars(s)
+    check_returns(a, portfolio_id, by="year", currency="USD", **asked)
+    data, text = result(a, "get_returns", currency="USD", **asked)
+    risk = next(r["risk"] for r in data["returns"]
+                if (r["account"] or {}).get("id") == ids["Bumpy"] and r["risk"])  # fmt: skip
+    assert risk["nominal"] and risk["real"] is None
+    assert risk["no_sharpe"]["code"] == "risk_no_rate"
+    assert "Sharpe ratio not available (the USD risk-free rate for 01/2024 isn't stored)" in text
+
+
+def test_the_words_of_risk_figures_that_are_missing() -> None:
+    first, second = (AccountRef(id=i, name=n) for i, n in ((1, "Flat"), (2, "Pension")))
+    one, two = (Said(code=c, text=c) for c in ("one", "two"))
+    left = [returns.LeftOut(account=first, why=one), returns.LeftOut(account=second, why=two)]
+    none = returns.Risk(start=None, months=0, nominal=None, real=None, sharpe=None, why=one,
+                        no_real=None, no_sharpe=None, left_out=left[:1])  # fmt: skip
+    assert returns._risk_text(none, first) == "no risk figures: one"
+    # A total of nothing but accounts left out: each with its own reason, the first's not twice.
+    assert returns._risk_text(none.model_copy(update={"left_out": left}), None) == (
+        "no risk figures; they can't count Flat (account 1) (one), Pension (account 2) (two)"
+    )
+    short = none.model_copy(update={"why": Said(code="short", text="too short")})
+    assert returns._risk_text(short, None) == (
+        "no risk figures: too short; they can't count Flat (account 1) (one)"
+    )
+    moves = MovesOut(volatility=0.1, fall=0.0, peak=None, trough=None)
+    found = none.model_copy(update={"start": date(2024, 1, 1), "months": 24, "nominal": moves,
+                                    "why": None, "left_out": [], "no_real": one,
+                                    "sharpe": -0.001})  # fmt: skip
+    assert returns._risk_text(found, None) == (
+        "risk, from 24 whole months since 01/01/2024: nominal volatility 10.00% a year, worst "
+        "fall 0.00%; real not available (one); Sharpe ratio 0.00"
+    )
 
 
 def test_the_costs_are_the_costs_pages(

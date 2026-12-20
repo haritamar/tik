@@ -1,5 +1,5 @@
-"""`get_returns`: returns by calendar year or by security, and what was gained in money. The figures
-are those of the returns page's and the home page's routes."""
+"""`get_returns`: returns by calendar year or by security, how bumpy the way was, and what was
+gained in money. The figures are those of the returns page's and the home page's routes."""
 
 from __future__ import annotations
 
@@ -10,8 +10,16 @@ from mcp_types import CallToolResult
 from pydantic import BaseModel, Field
 
 from tik.analytics.flows import View
-from tik.api.analytics_schemas import ChangeOut, PeriodOut, ReturnOut, SummaryOut
+from tik.api.analytics_schemas import (
+    ChangeOut,
+    MovesOut,
+    PeriodOut,
+    ReturnOut,
+    RiskOut,
+    SummaryOut,
+)
 from tik.api.routes.analytics import returns_figures, summary_figures
+from tik.api.schemas import NoteOut
 from tik.connector.calling import answer
 from tik.connector.figures import (
     DEPOSITS,
@@ -32,6 +40,7 @@ from tik.connector.figures import (
     page_text,
     paged,
     percent,
+    plain,
     rate,
     reading,
     section,
@@ -59,6 +68,35 @@ class Gain(BaseModel):
     )
 
 
+class LeftOut(BaseModel):
+    account: AccountRef
+    why: Said
+
+
+class Risk(BaseModel):
+    """How bumpy the way was, from whole months of time-weighted returns, so money put in or taken
+    out doesn't count. A figure that can't be computed is null, with the reason beside it."""
+
+    start: date | None = Field(description="the first day with money in the period")
+    months: int = Field(description="how many whole months the figures are from")
+    nominal: MovesOut | None = Field(
+        description="volatility and the worst fall, as fractions: 0.05 is 5%"
+    )
+    real: MovesOut | None = Field(description="the same after Israel's inflation")
+    sharpe: float | None = Field(
+        description="the Sharpe ratio, a year: how much the returns were above what money earns "
+        "without risk (the Bank of Israel's rate in shekels, US treasury bills in dollars), for "
+        "each unit of ups and downs. A ratio, not a percentage; the same nominal and real"
+    )
+    why: Said | None = Field(description="why there are no figures at all")
+    no_real: Said | None
+    no_sharpe: Said | None
+    left_out: list[LeftOut] = Field(
+        description="the accounts these figures leave out, though the returns count them: how "
+        "they moved from month to month isn't known. Name them with the figures"
+    )
+
+
 class Period(BaseModel):
     """The return of the total, an account or a security, over a calendar year or in all."""
 
@@ -83,6 +121,10 @@ class Period(BaseModel):
     real_mwr: ReturnOut | None = Field(description="after Israel's inflation")
     real_twr: ReturnOut | None = Field(description="after Israel's inflation")
     inflation: float | None = Field(description="over the same days, as a fraction")
+    risk: Risk | None = Field(
+        description="volatility, the worst fall and the Sharpe ratio of a whole period. null for "
+        "a calendar year, and by security when `yearly` is asked for"
+    )
 
 
 class Returns(BaseModel):
@@ -125,6 +167,46 @@ def _ordered(whole: list[PeriodOut], years: list[PeriodOut]) -> list[tuple[bool,
     )  # fmt: skip
 
 
+def _risk(r: RiskOut, names: Names) -> Risk:
+    def said(note: NoteOut) -> Said:
+        return Said(code=note.code, text=plain(note.text))
+
+    return Risk(
+        start=r.start, months=r.months, nominal=r.nominal, real=r.real, sharpe=r.sharpe,
+        why=r.why and said(r.why), no_real=r.no_real and said(r.no_real),
+        no_sharpe=r.no_sharpe and said(r.no_sharpe),
+        left_out=[LeftOut(account=names.account(x.account_id), why=said(x.why))
+                  for x in r.left_out],
+    )  # fmt: skip
+
+
+def _moves_text(m: MovesOut) -> str:
+    days = f" from {day(m.peak)} to {day(m.trough)}" if m.peak and m.trough else ""
+    return f"volatility {percent(m.volatility)} a year, worst fall {percent(m.fall)}{days}"
+
+
+def _risk_text(r: Risk, account: AccountRef | None) -> str:
+    """The figures, or why there are none. An account left out of its own has only the reason."""
+    others = [x for x in r.left_out if x.account != account]
+    without = ", ".join(f"{called(x.account)} ({x.why.text})" for x in others)
+    if r.nominal is None:
+        # With every account left out, the route's reason is the first one's.
+        why = r.why if r.why and r.why not in [x.why for x in others] else None
+        said = "no risk figures" + (f": {why.text}" if why else "")
+        return said + (f"; they can't count {without}" if without else "")
+    real = _moves_text(r.real) if r.real else "not available"
+    if r.no_real is not None:
+        real += f" ({r.no_real.text})"
+    sharpe = f"{r.sharpe:z.2f}" if r.sharpe is not None else "not available"
+    if r.no_sharpe is not None:
+        sharpe += f" ({r.no_sharpe.text})"
+    since = f" since {day(r.start)}" if r.start else ""
+    return (
+        f"risk, from {r.months} whole months{since}: nominal {_moves_text(r.nominal)}; "
+        f"real {real}; Sharpe ratio {sharpe}" + (f"; without {without}" if without else "")
+    )
+
+
 def _period_text(p: Period) -> str:
     who = [named(p.security)] if p.security else []
     who += [called(p.account)] if p.account else ([] if p.security else ["Total"])
@@ -141,6 +223,8 @@ def _period_text(p: Period) -> str:
     said.append(f"time-weighted: nominal {rate(p.twr)}; real {rate(p.real_twr)}")
     if p.inflation is not None:
         said.append(f"inflation {percent(p.inflation)}")
+    if p.risk is not None:
+        said.append(_risk_text(p.risk, p.account))
     return "; ".join(said)
 
 
@@ -203,7 +287,7 @@ def get_returns(
                     start=r.start, end=r.end, partial=r.partial,
                     valued_to=r.valued_to, exact_from=r.exact_from, held_at_end=r.held_at_end,
                     mwr=r.mwr, twr=r.twr, real_mwr=r.real_mwr, real_twr=r.real_twr,
-                    inflation=r.inflation,
+                    inflation=r.inflation, risk=r.risk and _risk(r.risk, names),
                 )
                 for is_whole, r in rows
             ],
@@ -215,6 +299,8 @@ def get_returns(
         for g in data.gains
     ]
     before = " Returns by security are before the accounts' own fees." if by == "security" else ""
+    if by == "security" and yearly:
+        before += " For their risk figures, ask without `yearly`."
     text = answer_text(
         f"The portfolio's returns by {by}.{before}", data.stated,
         [section(f"Gained in {found.end.year}", gained) if by == "year" else "",
