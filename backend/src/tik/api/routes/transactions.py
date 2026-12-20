@@ -38,7 +38,7 @@ from tik.api.schemas import (
     TransactionTotals,
 )
 from tik.db.enums import CashModel, PropertyItem, TransactionType
-from tik.db.models import Account, Import, Security, Transaction, portfolio_accounts
+from tik.db.models import Account, Import, Portfolio, Security, Transaction, portfolio_accounts
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION
 from tik.marketdata.names import shown_as
 from tik.reconcile.track_estimate import DERIVED_PARSERS
@@ -310,9 +310,32 @@ def list_transactions(
     page: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 1,
     page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 100,
 ) -> TransactionPage:
+    return transactions_page(
+        session, settings.db_url, portfolio, account_id, security_id, types, property_items,
+        date_from, date_to, q, external, order, page, page_size,
+    )  # fmt: skip
+
+
+def transactions_page(
+    session: Session,
+    db_url: str,
+    portfolio: Portfolio,
+    account_id: int | None,
+    security_id: int | None,
+    types: list[TransactionType] | None,
+    property_items: list[PropertyItem] | None,
+    date_from: date | None,
+    date_to: date | None,
+    q: str | None,
+    external: bool | None,
+    order: Literal["desc", "asc"],
+    page: int,
+    page_size: int,
+) -> TransactionPage:
+    """What the route answers, for the connector's `list_transactions` too."""
     # Read first, before anything the totals are built from (the accounts too), so a write
     # during the request can only make a cached entry look older than it is.
-    version = version_of(settings.db_url, session)
+    version = version_of(db_url, session)
     accounts = {a.id: a for a in session.scalars(portfolio_accounts(portfolio.id))}
     if account_id is not None:
         chosen = session.get(Account, account_id)
@@ -344,7 +367,7 @@ def list_transactions(
     # accounts, prices, rates), from any process: SQLite's file change counter counts each
     # commit. A backend without such a token ("static") is never cached.
     key = (
-        settings.db_url, portfolio.id, version, account_id, security_id,
+        db_url, portfolio.id, version, account_id, security_id,
         tuple(sorted(t.value for t in types)) if types else None,
         tuple(sorted(i.value for i in property_items)) if property_items else None,
         date_from, date_to,

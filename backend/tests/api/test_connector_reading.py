@@ -51,6 +51,8 @@ pytestmark = [pytest.mark.postgres, pytest.mark.stored_figures]
 
 NAMES = ["get_instructions", "list_accounts", "list_open_questions", "list_missing",
          "list_prepared"]  # fmt: skip
+# Those that need full details: `test_connector_figures.py`.
+DETAILS = ["get_summary", "get_returns", "get_costs", "get_allocation", "list_transactions"]
 
 
 def result(a: Assistant, tool: str, **arguments: Any) -> tuple[dict[str, Any], str]:
@@ -78,7 +80,7 @@ def made(a: Assistant, portfolio_id: int | None = None) -> Made:
 def test_the_tools_are_listed_with_what_they_answer(a: Assistant) -> None:
     a.connect(pid(a.browser))
     found = {t["name"]: t for t in a.rpc("tools/list").json()["result"]["tools"]}
-    assert list(found) == NAMES
+    assert list(found) == NAMES + DETAILS
     for tool in found.values():
         assert tool["title"] and tool["description"]
         assert tool["annotations"]["readOnlyHint"] is True
@@ -228,7 +230,7 @@ def test_a_token_answers_only_about_its_portfolio(a: Assistant, email: str) -> N
 
 def test_reading_changes_nothing(a: Assistant) -> None:
     made(a)
-    a.connect(pid(a.browser))
+    a.connect(pid(a.browser), "details")
 
     def stored() -> dict[str, list[Any]]:
         skip = {"analytics_cache", "connections", "connector_tokens", "users"}  # last used, when
@@ -241,6 +243,8 @@ def test_reading_changes_nothing(a: Assistant) -> None:
 
     before = stored()
     everything(a)
+    for name in DETAILS:
+        result(a, name)
     assert stored() == before
 
 
@@ -691,6 +695,7 @@ def test_the_instructions(a: Assistant) -> None:
     assert wrong["isError"] is True
 
 
-def test_every_tool_reads_and_needs_only_reading() -> None:
-    assert [t.name for t in tools.TOOLS] == NAMES
-    assert {t.needs for t in tools.TOOLS} == {Permission.READ}
+def test_what_each_tool_needs() -> None:
+    assert [t.name for t in tools.TOOLS if t.needs is Permission.READ] == NAMES
+    assert [t.name for t in tools.TOOLS if t.needs is Permission.DETAILS] == DETAILS
+    assert len(tools.TOOLS) == len(NAMES + DETAILS)
