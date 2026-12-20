@@ -21,6 +21,7 @@ class SpreadsheetTooLargeError(UnrecognizedFormatError):
 
 
 def all_parsers() -> list[Parser]:
+    from tik.importers.added import AddedRows
     from tik.importers.clal import ClalQuarterly, ClalYearly
     from tik.importers.clal_policy import ClalPolicyQuarterly, ClalPolicyYearly
     from tik.importers.excellence import (
@@ -49,6 +50,7 @@ def all_parsers() -> list[Parser]:
         SparkHoldings(),
         KrakenLedgers(),
         ManualHistory(),
+        AddedRows(),
         PhoenixYearly(),
         PhoenixCurrent(),
         PhoenixQuarterly(),

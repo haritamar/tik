@@ -61,6 +61,8 @@ from tik.db.models import (
     Transaction,
 )
 from tik.file_codes import FileCode
+from tik.importers.added import VERSION as ADDED_VERSION
+from tik.importers.added import is_added
 from tik.importers.base import (
     MORTGAGE_PREFIX,
     ParsedTransaction,
@@ -74,12 +76,18 @@ from tik.importers.base import (
 )
 from tik.importers.detect import UnrecognizedFormatError, parse_file
 from tik.importers.kraken import LOCAL_TZ
-from tik.importers.manual import CORRECTION_ACTION, CORRECTION_VERSION, MANUAL_PREFIX
+from tik.importers.manual import (
+    CORRECTION_ACTION,
+    CORRECTION_VERSION,
+    HISTORY_ACTION,
+    MANUAL_PREFIX,
+    unpaired_conversions,
+)
 from tik.importers.manual import VERSION as HISTORY_VERSION
 from tik.importers.mapping import MappingRule, classify_row, matches, unknown_actions
 from tik.importers.phoenix import RESTATED, TRACK_REPORTS
 from tik.importers.workbook import WorkbookError
-from tik.ingest import account_match, claims, stored_matches
+from tik.ingest import account_match, added_rows, claims, stored_matches
 from tik.ingest.errors import ImportError_ as ImportError_
 from tik.ingest.estimates import MATCHED, dated_rows, match_estimated_dates
 from tik.ingest.fingerprint import CASH_KEY, RowIdentity, fingerprints
@@ -234,13 +242,14 @@ class Preview:
     estimated: list[Estimated] = field(default_factory=list)
     account_name: str | None = None  # the file's own name for a new account
     redated: int = 0  # after commit: rows whose date matching moved (ingest/estimates.py)
+    added: bool = False  # a batch of added rows: with no `covers` it has no period to set
 
     @property
     def blockers(self) -> list[str]:
         out: list[str] = [*self.conflicts]
         if self.account_id is None:
             out.append("assign an account")
-        if self.report_kind is ReportKind.TRANSACTIONS and self.period is None:
+        if self.report_kind is ReportKind.TRANSACTIONS and self.period is None and not self.added:
             out.append("set the period")
         if self.report_kind is ReportKind.HOLDINGS and self.as_of is None:
             out.append("set the holdings date (as_of)")
@@ -272,7 +281,11 @@ class Preview:
         )
         content = [
             [self.account_id, self.period, self.as_of, self.holdings_new],
-            sorted([k.fingerprint, k.identity.type] for k in rows),
+            # An added row's fingerprint doesn't say whether it is history or a correction.
+            sorted(
+                [k.fingerprint, k.identity.type, *([k.identity.raw_action] if self.added else [])]
+                for k in rows
+            ),
         ]
         return ".".join([_digest(content), *sorted({_digest([w.code, w]) for w in self.warnings})])
 
@@ -504,7 +517,38 @@ class ImportService(Matching):
         if moved:
             result.transactions.sort(key=lambda t: (t.value_date, t.file_row_index))
         self._restate(imp, result)
+        self._as_answered(imp, result)
         return result
+
+    def _as_answered(self, imp: Import, result: ParseResult) -> None:
+        """A batch's rows as answered: without those left out, each as history or a correction.
+        A saved batch recorded which; until then each row's day says it (a row that can't be added
+        there stays history: the preview refuses it)."""
+        if result.added is None:
+            return
+        given = added_rows.answers(imp)
+        left_out = set(given.get(added_rows.LEFT_OUT) or ())
+        result.transactions = [t for t in result.transactions if t.file_row_index not in left_out]
+        result.added.unclear = [u for u in result.added.unclear if u.file_row_index not in left_out]
+        saved: dict[str, str] = given.get(added_rows.KINDS) or {}
+        reports = None if added_rows.KINDS in given else self._reports(imp, result)
+        for row in result.transactions:
+            if reports is None:
+                kind = added_rows.Kind(saved[str(row.file_row_index)])
+            else:
+                decided = reports.decide(row.value_date)
+                kind = decided if isinstance(decided, added_rows.Kind) else added_rows.Kind.HISTORY
+            action = row.raw_action.removeprefix(HISTORY_ACTION)
+            row.raw_action = f"{added_rows.PREFIXES[kind]}{action}"
+
+    def _reports(self, imp: Import, result: ParseResult) -> added_rows.Reports:
+        assert imp.account_id is not None  # a batch names its account
+        covers = (
+            (result.period_from, result.period_to)
+            if result.period_from and result.period_to
+            else None
+        )
+        return added_rows.reports_of(self.session, self._account(imp.account_id), covers)
 
     def _live_statements(self, account_id: int, **period: date) -> list[Import]:
         """The account's committed reports that state balances and weren't replaced, with the
@@ -617,9 +661,12 @@ class ImportService(Matching):
 
     def _reread(self, done: Import) -> Diff[Transaction, ParsedTransaction] | None:
         """A committed transactions file read again and diffed against its period; None when it
-        isn't one, or can't be read now or its rows fall outside its stored period."""
+        isn't one, or can't be read now or its rows fall outside its stored period. Also for a
+        batch of added rows: its rows left out, or that a report replaced, would look like ones
+        it reads differently."""
         if (
             done.report_kind is not ReportKind.TRANSACTIONS
+            or done.parser_version == ADDED_VERSION
             or done.account_id is None
             or done.period_from is None
             or done.period_to is None
@@ -680,12 +727,16 @@ class ImportService(Matching):
         fetched_by: int | None = None,
         *,
         into: Import | None = None,
+        added: bool = False,
     ) -> Import:
         """Stage a file. `fetched` ("kraken"/"ibkr") marks a report tik fetched through the
         broker's API: the flag `ingest.fetch.fetchable` reads. `fetched_by` (hosted) is the user
         whose keys fetched it: only they may fetch that account again. `into`: the row an upload
         queued (its raw file is kept already, its upload time and uploader stay): it is filled
-        in and becomes staged, instead of a new row."""
+        in and becomes staged, instead of a new row. `added`: a batch of added rows, which tik
+        writes itself and an upload can't be."""
+        if is_added(file) is not added:
+            raise UnrecognizedFormatError(f"unrecognized format: {file.name}")
         sha = sha256_hex(file.data)
         result: ParseResult | None = None
         waiting = self.session.scalar(
@@ -757,6 +808,11 @@ class ImportService(Matching):
                 )
         if result is None:
             result = parse_file(file, mapping_rules(self.session, self.portfolio_id))
+        if (
+            result.added is not None
+            and self._account(result.added.account_id).institution is not result.institution
+        ):
+            raise ImportError_("that account belongs to a different institution")
         fields: dict[str, Any] = {
             "institution": result.institution,
             "report_kind": result.report_kind,
@@ -796,7 +852,9 @@ class ImportService(Matching):
                     Account.external_account_no == result.external_account_no,
                 )
             )
-        if result.institution is Institution.MANUAL:
+        if result.added is not None:
+            imp.account_id = result.added.account_id
+        elif result.institution is Institution.MANUAL:
             imp.account_id = self._property_named(result.account_name or "")
         elif is_mortgage(result.parser_version):
             imp.account_id = self._property_of_mortgage(mortgage_keys(result))
@@ -814,6 +872,7 @@ class ImportService(Matching):
             imp.summary_json = {**(imp.summary_json or {}), **given, "refreshes": done.id}
         self.session.add(imp)
         self.session.flush()
+        self._as_answered(imp, result)
         self._restage(imp, result)
         self._suggest_period(imp)
         return imp
@@ -995,6 +1054,7 @@ class ImportService(Matching):
         summary = self._summary(imp)
         if (
             imp.report_kind is not ReportKind.TRANSACTIONS
+            or imp.parser_version == ADDED_VERSION  # it covers only what it says it does
             or summary.get("refreshes") is not None  # keeps the period it was first given
             or (imp.period_from is not None and summary.get("period_source") != "suggested")
         ):
@@ -1014,7 +1074,8 @@ class ImportService(Matching):
 
     def _covered_to(self, account_id: int) -> date | None:
         """The last day of the account's latest committed transactions period (corrections only
-        add rows: they cover nothing)."""
+        add rows: they cover nothing, and a batch of added rows has a period only for its
+        `covers`)."""
         return self.session.scalar(
             select(func.max(Import.period_to)).where(
                 Import.account_id == account_id,
@@ -1084,6 +1145,8 @@ class ImportService(Matching):
         """Change the account, period, holdings date, the day of rows the report dates only by
         period, or add action mappings, then re-parse."""
         imp = self._import(imp_id)
+        if imp.parser_version == ADDED_VERSION:
+            raise ImportError_("a batch of added rows names its own account and days")
         if account_id is not None:
             account = self._account(account_id)
             if is_mortgage(imp.parser_version):
@@ -1290,12 +1353,13 @@ class ImportService(Matching):
         self.session.flush()
 
     def _manual_end(self, account_id: int) -> date | None:
-        """Where the account's committed manual history ends, if it has any."""
+        """Where the account's committed manual history ends, if it has any: its files, and the
+        batches of added rows that say which days they cover."""
         return self.session.scalar(
             select(func.max(Import.period_to)).where(
                 Import.account_id == account_id,
                 Import.status == ImportStatus.COMMITTED,
-                Import.parser_version == HISTORY_VERSION,
+                Import.parser_version.in_(added_rows.COVERING_VERSIONS),
             )
         )
 
@@ -1342,6 +1406,7 @@ class ImportService(Matching):
                 if r.date_range is not None and r.raw.get("date_basis")  # an unmapped row has none
             ],
             account_name=result.account_name,
+            added=result.added is not None,
         )
         if imp.account_id is None:
             if result.statement is not None and preview.period is not None:
@@ -1384,7 +1449,10 @@ class ImportService(Matching):
                     kept=account.opened_at,
                 )
             )
-        if result.report_kind is ReportKind.TRANSACTIONS and preview.period:
+        if result.added is not None:
+            assert account is not None
+            self._preview_added(preview, imp, account, result)
+        elif result.report_kind is ReportKind.TRANSACTIONS and preview.period:
             if is_mortgage(imp.parser_version):
                 assert account is not None
                 preview.conflicts += self._property_conflicts(account, result)
@@ -1392,23 +1460,8 @@ class ImportService(Matching):
                     preview.warnings += self._mortgage_notes(account, result)
             elif (imp.parser_version or "").startswith(MANUAL_PREFIX):
                 account = self.session.get(Account, imp.account_id)
-                cash_rows = [
-                    r.file_row_index
-                    for r in result.transactions
-                    if r.type in (TransactionType.CASH_DEPOSIT, TransactionType.CASH_WITHDRAWAL)
-                ]
-                if account is not None and account.cash_model is CashModel.OUTSIDE and cash_rows:
-                    preview.conflicts.append(
-                        Note(
-                            "cash_outside_account",
-                            "this account's cash is outside it, so its buys and sells are the "
-                            "money going in and out: remove the deposit/withdrawal row(s) "
-                            + ", ".join(map(str, cash_rows)),
-                            rows=", ".join(map(str, cash_rows)),
-                        )
-                    )
-                if account is not None and account.account_kind is AccountKind.PROPERTY:
-                    preview.conflicts += self._property_conflicts(account, result)
+                if account is not None:
+                    preview.conflicts += self._row_conflicts(account, result)
                     if (replaced := self._costs_replaced(account, result)) is not None:
                         preview.warnings.append(replaced)
                 if imp.parser_version == CORRECTION_VERSION:
@@ -1545,6 +1598,130 @@ class ImportService(Matching):
             self._snapshot_preview(preview, imp, result)
         preview.warnings += self._move_notes(preview.diff)
         return preview
+
+    def _row_conflicts(self, account: Account, result: ParseResult) -> list[Note]:
+        """The manual rows that this kind of account can't have."""
+        out = []
+        cash_rows = [
+            r.file_row_index
+            for r in result.transactions
+            if r.type in (TransactionType.CASH_DEPOSIT, TransactionType.CASH_WITHDRAWAL)
+        ]
+        if account.cash_model is CashModel.OUTSIDE and cash_rows:
+            out.append(
+                Note(
+                    "cash_outside_account",
+                    "this account's cash is outside it, so its buys and sells are the "
+                    "money going in and out: remove the deposit/withdrawal row(s) "
+                    + ", ".join(map(str, cash_rows)),
+                    rows=", ".join(map(str, cash_rows)),
+                )
+            )
+        if account.account_kind is AccountKind.PROPERTY:
+            out += self._property_conflicts(account, result)
+        return out
+
+    def _preview_added(
+        self, preview: Preview, imp: Import, account: Account, result: ParseResult
+    ) -> None:
+        """A batch of added rows only inserts: whatever is stored, nothing is removed, changed or
+        refreshed. Where its rows may go is checked until it is saved; a rebuild repeats what was
+        decided then and asks nothing."""
+        preview.diff = self._only_new(account.id, result)
+        if added_rows.KINDS in added_rows.answers(imp):
+            return
+        preview.conflicts += self._added_conflicts(imp, account, result)
+        if account.account_kind is AccountKind.PROPERTY:
+            for note in (
+                self._costs_replaced(account, result),
+                self._manager_owed(account, result, preview.diff),
+            ):
+                if note is not None:
+                    preview.warnings.append(note)
+
+    def _only_new(
+        self, account_id: int, result: ParseResult
+    ) -> Diff[Transaction, ParsedTransaction]:
+        identities = [RowIdentity.of(r) for r in result.transactions]
+        fps = fingerprints(account_id, identities)
+        stored = select(Transaction.id).where(
+            Transaction.account_id == account_id, Transaction.external_id.in_(fps)
+        )
+        if self.session.scalar(stored.limit(1)) is not None:  # a second copy staged at once
+            raise ImportError_("these rows were already added")
+        return Diff(
+            added=[
+                Keyed(fp, identity, row)
+                for fp, identity, row in zip(fps, identities, result.transactions, strict=True)
+            ]
+        )
+
+    def _added_conflicts(self, imp: Import, account: Account, result: ParseResult) -> list[Note]:
+        assert result.added is not None
+        out = []
+        if unclear := [u.file_row_index for u in result.added.unclear]:
+            rows = ", ".join(map(str, unclear))
+            out.append(
+                Note(
+                    "added_rows_unclear",
+                    f"row(s) {rows} have a figure that couldn't be read with confidence: leave "
+                    "them out, or ask for the batch to be sent again",
+                    rows=rows,
+                )
+            )
+        out += self._row_conflicts(account, result)
+        reports = self._reports(imp, result)
+        start = reports.official_start
+        if result.period_to is not None and start is not None and result.period_to >= start:
+            out.append(
+                Note(
+                    "added_covers_overlaps",
+                    "the days this batch says it covers must end before the account's official "
+                    f"reports begin ({start:%d/%m/%Y})",
+                    official_from=start,
+                )
+            )
+            return out
+        refused: defaultdict[added_rows.Refusal, list[int]] = defaultdict(list)
+        for row in result.transactions:
+            decided = reports.decide(row.value_date)
+            if isinstance(decided, added_rows.Refusal):
+                refused[decided].append(row.file_row_index)
+        for why, indexes in refused.items():
+            rows = ", ".join(map(str, indexes))
+            if why is added_rows.Refusal.IN_REPORT:
+                note = Note(
+                    "added_rows_in_report",
+                    f"row(s) {rows} fall inside an imported report that already holds the "
+                    "account's movements for those days: leave them out",
+                    rows=rows,
+                )
+            elif why is added_rows.Refusal.NEEDS_REPORT:
+                note = Note(
+                    "added_rows_need_report",
+                    f"row(s) {rows} fall between the account's reports or after the latest one: "
+                    "leave them out, and import the report of those days",
+                    rows=rows,
+                )
+            else:
+                note = Note(
+                    "added_rows_need_covers",
+                    f"row(s) {rows} are on days that no report or manual history covers: leave "
+                    "them out, or ask for the batch to be sent again with the days that the "
+                    "document is the full record of",
+                    rows=rows,
+                )
+            out.append(note)
+        for day in unpaired_conversions(result.transactions):
+            out.append(
+                Note(
+                    "added_conversion_unpaired",
+                    f"{day:%d/%m/%Y}: a conversion needs both its rows, the currency paid and the "
+                    "currency received: keep both or leave both out",
+                    day=day,
+                )
+            )
+        return out
 
     def _snapshot_preview(self, preview: Preview, imp: Import, result: ParseResult) -> None:
         """What committing the report's holdings and cash on its date replaces. Holdings or cash
@@ -2020,6 +2197,8 @@ class ImportService(Matching):
                 own = and_(own, ~Transaction.raw_action.startswith(CORRECTION_ACTION))
             # else: a report that states the fund's balances and deposits replaces any
             # correction typed inside its window: the rows would break its chain.
+        if result.parser_version.startswith(MANUAL_PREFIX):
+            own = and_(own, added_rows.not_added())  # only a report replaces an added row
         existing = self.session.scalars(
             select(Transaction).where(Transaction.account_id == account_id, or_(*conditions), own)
         ).all()
@@ -2203,6 +2382,17 @@ class ImportService(Matching):
             "statement": _statement_json(result),
             "rows": len(result.transactions),
         }
+        if result.added is not None:
+            # What each row was saved as: the account's reports may differ when a rebuild reads it.
+            assert preview.diff is not None
+            kinds = {
+                str(k.item.file_row_index): added_rows.Kind.CORRECTION.value
+                if k.item.raw_action.startswith(CORRECTION_ACTION)
+                else added_rows.Kind.HISTORY.value
+                for k in preview.diff.added
+            }
+            given = {**added_rows.answers(imp), added_rows.KINDS: kinds}
+            imp.summary_json = {**imp.summary_json, added_rows.ADDED: given}
         if not (nested or replay):  # a recommit or a rebuild keeps the order it first had
             imp.summary_json = {**imp.summary_json, COMMITTED_SEQ: self._next_seq()}
         self.session.flush()

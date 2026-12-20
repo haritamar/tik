@@ -259,7 +259,7 @@ class ManualHistory:
         for index, cells in _cells(rows, header_at, header, at):
             with located(at(index - 1)):
                 prefix = CORRECTION_ACTION if correction else HISTORY_ACTION
-                result.transactions.append(_transaction(index, cells, prefix))
+                result.transactions.append(transaction_row(index, cells, prefix))
         if not result.transactions:
             raise ParseError("no movements")
         _check_conversions(result.transactions, lambda t_index: at(t_index - 1))
@@ -292,7 +292,7 @@ class ManualHistory:
         result.account_name = name
         for index, cells in _cells(rows, header_at, header, at):
             with located(at(index - 1)):
-                result.transactions.append(_property_row(index, cells))
+                result.transactions.append(property_row(index, cells))
         if not result.transactions:
             raise ParseError("no movements")
         with located(at(meta_at.get("covers"))):
@@ -333,26 +333,32 @@ def _covers(result: ParseResult, meta: dict[str, list[str]], correction: bool) -
         raise ParseError("a movement falls outside the 'covers' dates")
 
 
+def unpaired_conversions(rows: Sequence[ParsedTransaction]) -> list[date]:
+    """The days whose conversions aren't one currency out and another in: a lone leg would move
+    cash without being a flow, as if gained or lost."""
+    days: dict[date, tuple[set[str], set[str]]] = {}
+    for t in rows:
+        if t.type is TransactionType.FX_CONVERSION:
+            out, into = days.setdefault(t.value_date, (set(), set()))
+            (out if t.amount_ccy < 0 else into).add(t.currency)
+    return [day for day, (out, into) in days.items() if not out or not into or out & into]
+
+
 def _check_conversions(rows: list[ParsedTransaction], where: Callable[[int], Where]) -> None:
-    """A conversion is one currency out and another in on the same day, with no security: a lone
-    leg would move cash without being a flow, as if gained or lost. `where` gives the location
-    of a row by its `file_row_index`."""
-    days: dict[object, tuple[set[str], set[str]]] = {}
-    first: dict[object, int] = {}  # the day's first conversion row
+    """A conversion is one currency out and another in on the same day, with no security. `where`
+    gives the location of a row by its `file_row_index`."""
+    first: dict[date, int] = {}  # the day's first conversion row
     for t in rows:
         if t.type is not TransactionType.FX_CONVERSION:
             continue
         if t.security is not None:
             with located(where(t.file_row_index)):
                 raise ParseError(f"row {t.file_row_index}: a conversion has no security")
-        out, into = days.setdefault(t.value_date, (set(), set()))
         first.setdefault(t.value_date, t.file_row_index)
-        (out if t.amount_ccy < 0 else into).add(t.currency)
-    for day, (out, into) in days.items():
-        if not out or not into or out & into:
-            with located(where(first[day])):
-                raise ParseError(f"{day}: a conversion needs a conversion_out and a conversion_in "
-                                 "in two different currencies on the same day")  # fmt: skip
+    for day in unpaired_conversions(rows):
+        with located(where(first[day])):
+            raise ParseError(f"{day}: a conversion needs a conversion_out and a conversion_in "
+                             "in two different currencies on the same day")  # fmt: skip
 
 
 def _amount(cells: dict[str, str], name: str, index: int) -> Decimal:
@@ -373,7 +379,7 @@ def _day_and_currency(index: int, cells: dict[str, str]) -> tuple[date, str]:
     return day, currency
 
 
-def _property_row(index: int, cells: dict[str, str]) -> ParsedTransaction:
+def property_row(index: int, cells: dict[str, str]) -> ParsedTransaction:
     """A property's row. Its amount is what it moves in the cash a manager holds for the owner or,
     paid or received directly (`outside_cash`), what the owner paid or got; money put in is
     positive, as any deposit."""
@@ -418,7 +424,7 @@ def _property_row(index: int, cells: dict[str, str]) -> ParsedTransaction:
     )
 
 
-def _transaction(index: int, cells: dict[str, str], prefix: str) -> ParsedTransaction:
+def transaction_row(index: int, cells: dict[str, str], prefix: str) -> ParsedTransaction:
     day, currency = _day_and_currency(index, cells)
     action = (cells.get("action") or "").lower()
     if action not in ACTIONS:

@@ -182,7 +182,9 @@ def _windows(session: Session, account_id: int) -> list[Window]:
         for i in imports
         if i.period_from
         and i.period_to
-        and i.parser_version != CORRECTION_VERSION  # adds rows only
+        # It adds rows only. So does a batch of added rows, which has a period only for the days
+        # it says it is the whole record of.
+        and i.parser_version != CORRECTION_VERSION
     ]
     # An estimated unreported period joins the reports around it into one covered stretch.
     gaps = [Window(g.start, g.end) for g in derived_gaps(session, account_id)]

@@ -667,5 +667,5 @@ def test_every_parser_module_declares_a_vocabulary() -> None:
     assert set(PARSER_VOCABULARIES) == {
         "clal", "clal_policy", "excellence", "ibkr", "kraken", "manual", "otsar", "phoenix",
         "phoenix_policy", "spark", "catalog", "fund_catalog", "maya", "pension_tracks",
-        "otsar_mortgage", "otsar_mortgage_notice",
+        "otsar_mortgage", "otsar_mortgage_notice", "added",
     }  # fmt: skip

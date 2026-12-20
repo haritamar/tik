@@ -35,6 +35,7 @@ from tik.db.enums import ErrorKind, ImportStatus, ReportKind
 from tik.db.models import ErrorLog, Import, ImportRun
 from tik.errorlog import classify_import_failure, record_error, release_file
 from tik.file_codes import FileCode
+from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.base import ParseError, ReportFile, UnreadReportError
 from tik.importers.detect import SpreadsheetTooLargeError, UnrecognizedFormatError
 from tik.importers.kraken import LOCAL_TZ
@@ -168,6 +169,7 @@ def previewed(service: ImportService, imp: Import) -> Preview:
             conflicts=[
                 e.note if isinstance(e, RowsDontFitError) else Note("rows_dont_fit", str(e))
             ],
+            added=imp.parser_version == ADDED_VERSION,
         )
 
 
