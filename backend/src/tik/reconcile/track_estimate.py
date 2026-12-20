@@ -160,8 +160,7 @@ def _plan(
             t
             for t in session.scalars(
                 select(Transaction).where(
-                    Transaction.account_id == account.id,
-                    typed_by_hand(),
+                    typed_by_hand(account),
                     Transaction.value_date > end,
                 )
             )

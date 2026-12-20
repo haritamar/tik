@@ -40,7 +40,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
 
-from sqlalchemy import ColumnElement, delete, or_, select
+from sqlalchemy import ColumnElement, and_, delete, or_, select
 from sqlalchemy.orm import Session
 
 from tik.db.enums import ImportStatus, ReportKind, TransactionType
@@ -187,21 +187,25 @@ def _deposits_per_month(session: Session, report: Import) -> Decimal:
     return sum((t.amount_ccy for t in rows), Decimal(0)) / len(months)
 
 
-def typed_by_hand() -> ColumnElement[bool]:
-    """The rows the user typed: corrections, and manual history (in between or after the reports
-    when an older report arrived after it)."""
-    return or_(
-        Transaction.raw_action.startswith(CORRECTION_ACTION),
-        Transaction.raw_action.startswith(HISTORY_ACTION),
+def typed_by_hand(account: Account) -> ColumnElement[bool]:
+    """The account's rows that the user typed: corrections, and manual history (in between or after
+    the reports when an older report arrived after it). Only in the fund's own currency, as the
+    balances are: one in another can't be added to them, and health fails on it in a gap."""
+    return and_(
+        Transaction.account_id == account.id,
+        Transaction.currency == account.base_currency,
+        or_(
+            Transaction.raw_action.startswith(CORRECTION_ACTION),
+            Transaction.raw_action.startswith(HISTORY_ACTION),
+        ),
     )
 
 
-def _own_rows(session: Session, account_id: int, start: date, end: date) -> list[Transaction]:
+def _own_rows(session: Session, account: Account, start: date, end: date) -> list[Transaction]:
     return list(
         session.scalars(
             select(Transaction).where(
-                Transaction.account_id == account_id,
-                typed_by_hand(),
+                typed_by_hand(account),
                 Transaction.value_date.between(start, end),
             )
         )
@@ -231,7 +235,7 @@ def find_gaps(session: Session, account: Account) -> list[Gap]:
             after = (report.summary_json or {})["statement"]
             closing, updated = Decimal(before["closing"]), Decimal(after["opening"])
             slack = Decimal(1) if before.get("rounded") or after.get("rounded") else CENT
-            own = _own_rows(session, account.id, start, end) if start <= end else []
+            own = _own_rows(session, account, start, end) if start <= end else []
             opening = Decimal(after.get("printed_opening") or updated)
             adjustment = updated - opening
             typed = _typed(adjustment, own)
@@ -243,8 +247,9 @@ def find_gaps(session: Session, account: Account) -> list[Gap]:
                 empty = only_typed and max(abs(closing), abs(opening)) <= slack
             else:
                 # Typed rows that don't cancel out need the return that takes the fund back to zero.
+                # Too long a gap gets none: it stays bridged, and health says what is missing.
                 moved = sum((t.amount_ccy for t in own), Decimal(0))
-                empty = untouched and abs(moved) <= slack
+                empty = untouched and (abs(moved) <= slack or len(months) > MAX_MONTHS)
             by_hand = (typed.value_date, adjustment) if typed else None
             if typed or (empty and abs(updated) <= slack):
                 # The user's row already books the adjustment, or it only takes the fund back to
@@ -363,7 +368,7 @@ def derive_unreported(session: Session, portfolio_id: int) -> int:
             continue
         for gap in find_gaps(session, account):
             owner_sum = sum(
-                (t.amount_ccy for t in _own_rows(session, account.id, gap.start, gap.end)),
+                (t.amount_ccy for t in _own_rows(session, account, gap.start, gap.end)),
                 Decimal(0),
             )
             summary = {**gap.summary(), "owner_sum": format(owner_sum, "f")}

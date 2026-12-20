@@ -385,6 +385,25 @@ def test_manual_history_left_in_a_gap_is_the_owners_deposits(
     check()
 
 
+@pytest.mark.parametrize("kind", ["history", "correction"])
+def test_a_typed_row_in_another_currency_fails_health(
+    session: Session, settings: Settings, portfolio: Portfolio, kind: str
+) -> None:
+    """Dollars can't be taken off a jump in shekels: said, rather than valued wrong."""
+    row = "15/03/2024,deposit,,,,,USD,1000,,,"
+    later = yearly(2025, raised(D("40000")))
+    files = (
+        [history("01/01/2023,31/12/2024", row), yearly(2023), later]
+        if kind == "history"
+        else [yearly(2023), later, correction(row)]
+    )
+    account = commit_all(service(session, settings, portfolio), files)
+    assert sum(t.amount_ccy for t in estimated(session)) == D(40000)  # as with nothing typed
+    health = account_health(session, account)
+    assert health.status == "fail"
+    assert "report_starts_away" in [m.code for m in health.messages]
+
+
 @pytest.mark.parametrize("prefix", [HISTORY_ACTION, CORRECTION_ACTION])
 def test_typed_rows_count_by_their_action_whatever_file_holds_them(
     session: Session, settings: Settings, portfolio: Portfolio, prefix: str
@@ -483,6 +502,20 @@ def test_rows_typed_between_two_zero_balances_end_at_zero(
     )
     assert [t.amount_ccy for t in estimated(session)] == [D(x) for x in gain]
     assert [m.code for m in account_health(session, account).messages] == [code]
+
+
+def test_a_row_typed_in_a_long_gap_between_zero_balances_fails_health(
+    session: Session, settings: Settings, portfolio: Portfolio
+) -> None:
+    """Too long to estimate: the history before it isn't dropped, and health says what is off."""
+    files = [yearly(2020, close_out=True), yearly(2023)]
+    typed = correction("01/03/2021,deposit,,,,,ILS,100,,,")
+    account = commit_all(service(session, settings, portfolio), [*files, typed])
+    assert estimated(session) == []
+    health = account_health(session, account)
+    assert health.status == "fail" and health.coverage.start == date(2020, 1, 1)
+    (off,) = [m for m in health.messages if m.code == "report_starts_away"]
+    assert off.params["amount"] == "100.00"
 
 
 def test_a_phoenix_fund_emptied_and_refilled_is_bridged_too(
