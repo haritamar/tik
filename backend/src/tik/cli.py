@@ -1068,7 +1068,17 @@ def cmd_copy_db(args: argparse.Namespace) -> int:
 
 # Job failures shown to the user on their page, not tik's own errors (`internal_error`).
 USER_LEVEL_CODES = frozenset(
-    {"keys_missing", "keys_unreadable", "fetch_failed", "stage_failed", "rebuild_refused"}
+    {
+        "keys_missing",
+        "keys_unreadable",
+        "fetch_failed",
+        "fetch_refused",
+        "token_expired",
+        "token_invalid",
+        "token_ip",
+        "stage_failed",
+        "rebuild_refused",
+    }
 )
 
 

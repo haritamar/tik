@@ -403,6 +403,19 @@ def test_a_fetch_that_cannot_run_says_why(
     assert (job["error_code"], job["error"]) == ("fetch_failed", "Kraken: the key was refused")
     assert job["import_id"] is None
 
+    # What the UI words itself. The token's variable is named locally, where it is replaced.
+    token = ["IBKR_FLEX_TOKEN"]
+    for codes, reason, names in (
+        (("ibkr:1012",), "token_expired", token),
+        (("ibkr:1013",), "token_ip", token),
+        (("http:403", "ibkr:1015"), "token_invalid", token),  # IBKR's reason, not the status
+        (("http:403", "cloudflare:1010"), "fetch_refused", []),
+        (("http:503",), "fetch_failed", []),
+    ):
+        fake_fetch(monkeypatch, FetchError("no", codes))
+        job = run(client, "ibkr")
+        assert (job["error_code"], job["error_names"]) == (reason, names)
+
     fake_fetch(monkeypatch, ("junk.csv", b"a,b\n1,2\n"))
     job = run(client, "ibkr")
     assert (job["status"], job["error_code"]) == ("failed", "stage_failed")

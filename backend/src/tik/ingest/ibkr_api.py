@@ -11,6 +11,9 @@ imported like any file. Errors never include the token: requests are rebuilt, ne
 
 from __future__ import annotations
 
+import http.client
+import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -29,6 +32,12 @@ VERSION = "3"
 NOT_READY = {"1019"}  # "statement generation in progress": ask again
 THROTTLED = {"1018"}  # "too many requests": wait longer
 TRIES, WAIT = 10, 5.0  # GetStatement attempts and seconds between them
+REFUSED = "http:403"  # often a network block in front of IBKR, which may pass: ask once more
+# IBKR's guide asks for the technology and version used, like "Python/3.4.1".
+USER_AGENT = f"Python/{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+ERROR_BODY = 20_000  # bytes of a refusal's page read to find its code
+_FLEX_CODE = re.compile(rb"<ErrorCode>\s*(\d{1,6})\s*</ErrorCode>")
+_CLOUDFLARE_CODE = re.compile(rb"error code:?\s*(\d{3,4})\b", re.IGNORECASE)
 KEYS = ("IBKR_FLEX_TOKEN", "IBKR_FLEX_QUERY_ID")
 
 Get = Callable[[str, dict[str, str]], bytes]
@@ -55,16 +64,52 @@ def read_keys(env_file: Path) -> tuple[str, str]:
 
 def http_get(endpoint: str, params: dict[str, str]) -> bytes:
     url = SERVICE + endpoint + "?" + urllib.parse.urlencode(params)
-    request = urllib.request.Request(url, headers={"User-Agent": "tik"})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             body: bytes = response.read()
             return body
     except urllib.error.HTTPError as e:  # its message never includes the URL
+        codes = (f"http:{e.code}", *_refusal_codes(e))
         e.close()
-        raise IbkrApiError(f"IBKR answered HTTP {e.code}", (f"http:{e.code}",)) from None
+        message = f"IBKR answered HTTP {e.code}"
+        if codes[0] == REFUSED and not any(c.startswith("ibkr:") for c in codes):
+            message += " (it refused the connection; the token hasn't necessarily expired)"
+        raise IbkrApiError(message, codes) from None
     except urllib.error.URLError as e:
         raise IbkrApiError(f"can't reach IBKR ({type(e.reason).__name__})") from None
+
+
+def _refusal_codes(e: urllib.error.HTTPError) -> tuple[str, ...]:
+    """What an HTTP error's page says about who refused, as codes only: IBKR's own error code,
+    else Cloudflare's, else which network answered. Its text is never kept."""
+    try:
+        body = e.read(ERROR_BODY)
+    except (OSError, http.client.HTTPException):
+        body = b""
+    if found := _FLEX_CODE.search(body):
+        return (f"ibkr:{found[1].decode()}",)
+    server = (e.headers.get("Server") or "").lower()
+    if "cloudflare" in server or e.headers.get("CF-RAY"):
+        found = _CLOUDFLARE_CODE.search(body)
+        return (f"cloudflare:{found[1].decode()}" if found else "server:cloudflare",)
+    return ("server:akamai",) if "akamai" in server else ()
+
+
+def _patient(get: Get, wait: float) -> Get:
+    """`get`, asking once more after a pause when the connection was refused without a reason
+    from IBKR itself (a rejected token won't change in a few seconds)."""
+
+    def ask(endpoint: str, params: dict[str, str]) -> bytes:
+        try:
+            return get(endpoint, params)
+        except IbkrApiError as e:
+            if REFUSED not in e.codes or any(c.startswith("ibkr:") for c in e.codes):
+                raise
+        time.sleep(wait)
+        return get(endpoint, params)
+
+    return ask
 
 
 def _answer(body: bytes) -> ET.Element:
@@ -78,6 +123,7 @@ def fetch_statement(
     token: str, query_id: str, get: Get = http_get, wait: float = WAIT, tries: int = TRIES
 ) -> bytes:
     """Run the saved query and return its report (the XML bytes)."""
+    get = _patient(get, wait)
     sent = _answer(get("SendRequest", {"t": token, "q": query_id, "v": VERSION}))
     if sent.findtext("Status") != "Success":
         raise IbkrApiError(_failure(sent), _codes(sent))

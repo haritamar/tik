@@ -129,6 +129,16 @@ def may_fetch_hosted(session: Session, user: User, portfolio_id: int, source: st
     )
 
 
+# Failures the UI words itself, by the broker's code; the first that matches wins, so IBKR's own
+# reason comes before the bare HTTP status. The first three are about the saved token.
+TOKEN_REASONS = {
+    "ibkr:1012": "token_expired",
+    "ibkr:1013": "token_ip",
+    "ibkr:1015": "token_invalid",
+}
+REASONS = {**TOKEN_REASONS, "http:403": "fetch_refused"}
+
+
 class FetchError(RuntimeError):
     """The fetch failed; the message is safe to show. `codes` are the broker's own error codes
     (or the type of what failed), all the error log keeps of it."""
@@ -136,6 +146,11 @@ class FetchError(RuntimeError):
     def __init__(self, message: str, codes: tuple[str, ...] = ()) -> None:
         super().__init__(message)
         self.codes = codes
+
+    @property
+    def reason(self) -> str:
+        """The job's error code: why it failed where tik knows, else `fetch_failed`."""
+        return next((r for code, r in REASONS.items() if code in self.codes), "fetch_failed")
 
 
 def _failed(e: Exception) -> FetchError:

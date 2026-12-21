@@ -171,7 +171,8 @@ export function fetchedKey(job: { import_id: number | null; saved: boolean }) {
 
 /**
  * Why a fetch failed, in words: keys that are missing (locally the variables to set, hosted a
- * pointer to Settings), keys that can't be read, or the broker's own message (English).
+ * pointer to Settings), keys that can't be read, a token the broker rejected, a refused
+ * connection, or the broker's own message (English).
  */
 export function FetchFailure({
   code,
@@ -194,6 +195,19 @@ export function FetchFailure({
       </>
     );
   }
+  if (code === "token_expired" || code === "token_invalid" || code === "token_ip") {
+    return (
+      <>
+        {t(`data.fetch.${code}`)}{" "}
+        {names.length > 0 ? (
+          t("data.fetch.replaceToken", { names: names.join(", ") })
+        ) : (
+          <Anchor href="#/settings">{t("data.fetch.toSettings")}</Anchor>
+        )}
+      </>
+    );
+  }
+  if (code === "fetch_refused") return <>{t("data.fetch.fetch_refused")}</>;
   return (
     <>
       {t("data.fetch.failed")}{" "}

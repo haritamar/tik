@@ -3,11 +3,14 @@
 
 from __future__ import annotations
 
+import http.client
 import io
+import re
 import urllib.error
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from decimal import Decimal as D
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +48,7 @@ from tik.db.models import (
 )
 from tik.db.seed import SEED_MAPPINGS
 from tik.db.session import open_database
+from tik.errorlog import clean_codes
 from tik.importers.base import ParseError, ParseResult, ReportFile, SecurityRef
 from tik.importers.detect import detect, parse_file
 from tik.importers.ibkr import IbkrFlex
@@ -848,6 +852,82 @@ def test_http_get_never_echoes_the_url(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("urllib.request.urlopen", unreachable)
     with pytest.raises(IbkrApiError, match=r"can't reach IBKR \(OSError\)"):
         http_get("SendRequest", {"t": "SECRET"})
+
+
+@pytest.mark.parametrize(
+    ("headers", "body", "codes"),
+    [
+        ({"Server": "cloudflare"}, b"error code: 1010", ("http:403", "cloudflare:1010")),
+        ({"CF-RAY": "x"}, b"<html>private words</html>", ("http:403", "server:cloudflare")),
+        ({"Server": "AkamaiGHost"}, b"Access Denied", ("http:403", "server:akamai")),
+        ({}, b"error code: 1010", ("http:403",)),  # not known to be Cloudflare's
+        ({"Server": "cloudflare"}, failure("1012", "Expired"), ("http:403", "ibkr:1012")),
+    ],
+)
+def test_a_refusal_keeps_only_its_codes(
+    monkeypatch: pytest.MonkeyPatch, headers: dict[str, str], body: bytes, codes: tuple[str, ...]
+) -> None:
+    sent: list[Any] = []
+
+    def refuse(request: Any, timeout: float) -> None:
+        sent.append(request)
+        message = Message()
+        for name, value in headers.items():
+            message[name] = value
+        raise urllib.error.HTTPError(request.full_url, 403, "no", message, io.BytesIO(body))
+
+    monkeypatch.setattr("urllib.request.urlopen", refuse)
+    with pytest.raises(IbkrApiError, match="HTTP 403") as e:
+        http_get("SendRequest", {"t": "SECRET"})
+    assert e.value.codes == codes
+    assert clean_codes(codes) == list(codes)  # the error log accepts them
+    assert "SECRET" not in str(e.value) and "private" not in str(e.value)
+    assert ("necessarily" in str(e.value)) is ("ibkr:1012" not in codes)
+    assert re.fullmatch(r"Python/\d+\.\d+\.\d+", sent[0].get_header("User-agent"))
+
+
+def test_a_refusal_whose_page_cant_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Cut(io.BytesIO):
+        def read(self, *_: Any) -> bytes:
+            raise http.client.IncompleteRead(b"")
+
+    def refuse(request: Any, timeout: float) -> None:
+        raise urllib.error.HTTPError(request.full_url, 403, "no", Message(), Cut())
+
+    monkeypatch.setattr("urllib.request.urlopen", refuse)
+    with pytest.raises(IbkrApiError) as e:
+        http_get("SendRequest", {"t": "SECRET"})
+    assert e.value.codes == ("http:403",)
+
+
+def refusing(times: int, codes: tuple[str, ...], calls: list[str]) -> ibkr_api.Get:
+    answers = [SENT, ms.ibkr_flex_xml()]
+
+    def get(endpoint: str, params: dict[str, str]) -> bytes:
+        calls.append(endpoint)
+        if len(calls) <= times:
+            raise IbkrApiError("refused", codes)
+        return answers.pop(0)
+
+    return get
+
+
+def test_a_refused_connection_is_tried_once_more() -> None:
+    calls: list[str] = []
+    report = fetch_statement("T", "4", refusing(1, ("http:403",), calls), wait=0)
+    assert report == ms.ibkr_flex_xml()
+    assert calls == ["SendRequest", "SendRequest", "GetStatement"]
+
+
+@pytest.mark.parametrize(
+    ("codes", "asked"),
+    [(("http:403",), 2), (("http:403", "ibkr:1012"), 1), (("http:503",), 1)],
+)
+def test_a_refusal_that_stays_fails(codes: tuple[str, ...], asked: int) -> None:
+    calls: list[str] = []
+    with pytest.raises(IbkrApiError, match="refused"):
+        fetch_statement("T", "4", refusing(9, codes, calls), wait=0)
+    assert calls == ["SendRequest"] * asked
 
 
 def test_read_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

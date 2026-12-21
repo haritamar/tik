@@ -21,6 +21,7 @@ from tik.api.main import create_app
 from tik.config import AuthConfig, Settings, get_settings
 from tik.db.enums import Role
 from tik.db.models import Membership, User, UserSecret
+from tik.ingest.fetch import FetchError
 
 from ..synthetic import make_synthetic as ms
 from .test_access import as_user
@@ -204,6 +205,20 @@ def test_a_fetch_uses_the_signed_in_users_keys(
     assert job["status"] == "succeeded" and job["import_id"] is not None
     assert seen == [KRAKEN]
     no_secret_in(started.text + str(job))
+
+
+def test_a_rejected_token_names_no_environment_variable(
+    client: TestClient, me: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hosted, the token is replaced in Settings."""
+
+    def expired(*_: Any, **__: Any) -> tuple[str, bytes]:
+        raise FetchError("IBKR: Token has expired. (code 1012)", ("ibkr:1012",))
+
+    monkeypatch.setattr("tik.api.routes.fetches.fetch_report", expired)
+    client.put("/api/me/keys/ibkr", json={"flex_token": "123456", "query_id": "42"})
+    job = job_of(client, client.post("/api/imports/fetch/ibkr"))
+    assert (job["error_code"], job["error_names"]) == ("token_expired", [])
 
 
 def test_missing_keys_name_no_environment_variables(
