@@ -73,11 +73,16 @@ def http_get(endpoint: str, params: dict[str, str]) -> bytes:
         codes = (f"http:{e.code}", *_refusal_codes(e))
         e.close()
         message = f"IBKR answered HTTP {e.code}"
-        if codes[0] == REFUSED and not any(c.startswith("ibkr:") for c in codes):
+        own = next((c for c in codes if c.startswith("ibkr:")), None)
+        if own:
+            message += f" (code {own.removeprefix('ibkr:')})"
+        elif codes[0] == REFUSED:
             message += " (it refused the connection; the token hasn't necessarily expired)"
         raise IbkrApiError(message, codes) from None
     except urllib.error.URLError as e:
         raise IbkrApiError(f"can't reach IBKR ({type(e.reason).__name__})") from None
+    except http.client.HTTPException as e:  # cut off midway; its text may hold the answer
+        raise IbkrApiError(f"IBKR's answer was cut off ({type(e).__name__})") from None
 
 
 def _refusal_codes(e: urllib.error.HTTPError) -> tuple[str, ...]:

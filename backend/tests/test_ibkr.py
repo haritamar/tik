@@ -882,7 +882,9 @@ def test_a_refusal_keeps_only_its_codes(
     assert e.value.codes == codes
     assert clean_codes(codes) == list(codes)  # the error log accepts them
     assert "SECRET" not in str(e.value) and "private" not in str(e.value)
-    assert ("necessarily" in str(e.value)) is ("ibkr:1012" not in codes)
+    known = "ibkr:1012" in codes
+    assert ("necessarily" in str(e.value)) is not known
+    assert ("(code 1012)" in str(e.value)) is known
     assert re.fullmatch(r"Python/\d+\.\d+\.\d+", sent[0].get_header("User-agent"))
 
 
@@ -898,6 +900,31 @@ def test_a_refusal_whose_page_cant_be_read(monkeypatch: pytest.MonkeyPatch) -> N
     with pytest.raises(IbkrApiError) as e:
         http_get("SendRequest", {"t": "SECRET"})
     assert e.value.codes == ("http:403",)
+
+
+def test_an_answer_cut_off_midway_is_a_failed_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Cut(io.BytesIO):
+        def read(self, *_: Any) -> bytes:
+            raise http.client.IncompleteRead(b"private")
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: Cut())
+    with pytest.raises(IbkrApiError, match=r"cut off \(IncompleteRead\)") as e:
+        http_get("SendRequest", {"t": "SECRET"})
+    assert "private" not in str(e.value)
+
+
+def test_a_refused_report_is_tried_once_more() -> None:
+    calls: list[str] = []
+    report = ms.ibkr_flex_xml()
+
+    def get(endpoint: str, params: dict[str, str]) -> bytes:
+        calls.append(endpoint)
+        if calls == ["SendRequest", "GetStatement"]:
+            raise IbkrApiError("refused", ("http:403",))
+        return SENT if endpoint == "SendRequest" else report
+
+    assert fetch_statement("T", "4", get, wait=0) == report
+    assert calls == ["SendRequest", "GetStatement", "GetStatement"]
 
 
 def refusing(times: int, codes: tuple[str, ...], calls: list[str]) -> ibkr_api.Get:

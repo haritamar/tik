@@ -410,6 +410,7 @@ def test_a_fetch_that_cannot_run_says_why(
         (("ibkr:1013",), "token_ip", token),
         (("http:403", "ibkr:1015"), "token_invalid", token),  # IBKR's reason, not the status
         (("http:403", "cloudflare:1010"), "fetch_refused", []),
+        (("http:403", "ibkr:1014"), "fetch_failed", []),  # IBKR said why: its message shows
         (("http:503",), "fetch_failed", []),
     ):
         fake_fetch(monkeypatch, FetchError("no", codes))
