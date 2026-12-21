@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatNumber } from "../../lib/format";
 import { token } from "../../theme/theme";
+import { AddedPreview } from "./AddedBatch";
 import {
   type Account,
   type AccountKind,
@@ -21,6 +22,7 @@ import {
   useAccounts,
   useCommitImport,
   useDiscardImport,
+  useImport,
   useUpdateImport,
 } from "./dataApi";
 import {
@@ -33,7 +35,7 @@ import {
 } from "./importFlow";
 import { type NoteData, NoteText } from "./Notice";
 import { actionQuestionId } from "./Questions";
-import { ActionButton, errorCode, importCardId, Note } from "./ui";
+import { ActionButton, errorCode, ErrorNote, importCardId, Note } from "./ui";
 
 // One staged file, step by step (Import pipeline): its source, account, period or holdings
 // date, unknown actions, the preview, removals, then Confirm or Cancel. Everything shown is
@@ -46,16 +48,6 @@ export const SPARK_KINDS: readonly AccountKind[] = [
   "hishtalmut",
   "brokerage",
 ];
-
-function ErrorNote({ error }: { error: unknown }) {
-  const { t } = useTranslation();
-  if (!error) return null;
-  return (
-    <Note tone="loss" role="alert">
-      {t(`data.errors.${errorCode(error)}`, { defaultValue: t("data.errors.unknown") })}
-    </Note>
-  );
-}
 
 function Buttons({ children }: { children: ReactNode }) {
   return <Box style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>{children}</Box>;
@@ -341,7 +333,16 @@ function Chip({ n, label, tone }: { n: number; label: string; tone: "accent" | "
   );
 }
 
-function PreviewStep({ imp, conflicts }: { imp: Import; conflicts: NoteData[] }) {
+function PreviewStep({
+  imp,
+  conflicts,
+  batch,
+}: {
+  imp: Import;
+  conflicts: NoteData[];
+  /** Rows an assistant prepared: their own preview (the rows, what is asked, the totals). */
+  batch?: ReactNode;
+}) {
   const { t } = useTranslation();
   const preview = imp.preview;
   if (!preview) return null;
@@ -368,12 +369,16 @@ function PreviewStep({ imp, conflicts }: { imp: Import; conflicts: NoteData[] })
               {d.refreshed > 0 && (
                 <Chip n={d.refreshed} label={t("data.import.refreshed")} tone="warn" />
               )}
-              <Chip n={d.unchanged} label={t("data.import.unchanged")} tone="soft" />
-              <Chip
-                n={d.removed}
-                label={t("data.import.removed")}
-                tone={d.removed ? "warn" : "soft"}
-              />
+              {(preview.added == null || d.unchanged > 0) && (
+                <Chip n={d.unchanged} label={t("data.import.unchanged")} tone="soft" />
+              )}
+              {preview.added == null && (
+                <Chip
+                  n={d.removed}
+                  label={t("data.import.removed")}
+                  tone={d.removed ? "warn" : "soft"}
+                />
+              )}
             </>
           )
         )}
@@ -389,6 +394,7 @@ function PreviewStep({ imp, conflicts }: { imp: Import; conflicts: NoteData[] })
           <NoteText note={w} />
         </Note>
       ))}
+      {batch}
     </Stack>
   );
 }
@@ -460,6 +466,32 @@ function Pill({ tone, children }: { tone: "gain" | "warn" | "loss"; children: Re
 }
 
 /** One file's line in a long list: what it is and how it stands; pressing it opens its steps. */
+/** What a card is called: a file's name, or the document the assistant read for rows it prepared. */
+function CardTitle({ imp }: { imp: Import }) {
+  const { t } = useTranslation();
+  const added = imp.preview?.added;
+  if (!added)
+    return (
+      <bdi dir="ltr" style={{ fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" }}>
+        {imp.file_name}
+      </bdi>
+    );
+  return (
+    <span style={{ minWidth: 0, display: "inline-flex", flexDirection: "column" }}>
+      <bdi dir="auto" style={{ fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" }}>
+        {added.source}
+      </bdi>
+      <span style={{ fontSize: 13, color: token("muted"), overflowWrap: "anywhere" }}>
+        {added.assistant === null ? (
+          t("data.added.preparedByAnon")
+        ) : (
+          <bdi dir="auto">{t("data.added.preparedBy", { assistant: added.assistant })}</bdi>
+        )}
+      </span>
+    </span>
+  );
+}
+
 function CardLine({
   imp,
   about,
@@ -490,9 +522,7 @@ function CardLine({
       style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 12px" }}
     >
       <span aria-hidden="true">{open ? "▴" : "▾"}</span>
-      <bdi dir="ltr" style={{ fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" }}>
-        {imp.file_name}
-      </bdi>
+      <CardTitle imp={imp} />
       <Text component="span" fz={14} c={token("muted")}>
         {about}
         {dates && (
@@ -514,8 +544,18 @@ function CardLine({
   );
 }
 
+/**
+ * What a batch of prepared rows shows of the steps: its source and actions are the rows' own, and
+ * it has days only when it says it is the whole record of some (it is never asked for any).
+ */
+function shownForBatch(step: Step, imp: Import): boolean {
+  if (step.id === "source" || step.id === "actions") return false;
+  if (step.id === "dates") return imp.period_from !== null && imp.period_to !== null;
+  return true;
+}
+
 export function ImportCard({
-  imp,
+  imp: listed,
   canManage,
   compact = false,
   busy = false,
@@ -528,18 +568,25 @@ export function ImportCard({
   compact?: boolean;
   /** Files are being saved together: this one waits. */
   busy?: boolean;
-  onCommitted: (imp: Import) => void;
+  /** `source`: the document of rows an assistant prepared (they have no file to name). */
+  onCommitted: (imp: Import, source: string | null) => void;
 }) {
   const { t } = useTranslation();
-  const importId = imp.id;
+  const importId = listed.id;
+  const isBatch = listed.preview?.added != null;
+  const [opened, setOpened] = useState(false);
+  const open = !compact || opened;
+  // Rows an assistant prepared come with their rows from the import's own request only, made
+  // with the rights of whoever opens it (the list leaves them out).
+  const single = useImport(importId, isBatch && open && listed.status === "staged");
+  const imp = isBatch && single.data?.preview?.added != null ? single.data : listed;
+  const added = imp.preview?.added ?? null;
   const accounts = useAccounts();
   const commit = useCommitImport(importId);
   const discard = useDiscardImport(importId);
   // The counts the portfolio agreed to remove: a new preview with other counts asks again.
   const [removalsFor, setRemovalsFor] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
-  const [opened, setOpened] = useState(false);
-  const open = !compact || opened;
 
   if (imp.status !== "staged") return null;
   const d = imp.preview?.diff;
@@ -557,11 +604,13 @@ export function ImportCard({
   const firstUnknown = unknown[0];
   const outside = outsidePeriod(imp);
   const dates =
-    imp.report_kind === "holdings"
-      ? imp.as_of && formatDate(imp.as_of)
-      : imp.period_from &&
-        imp.period_to &&
-        `${formatDate(imp.period_from)}–${formatDate(imp.period_to)}`;
+    added !== null
+      ? null
+      : imp.report_kind === "holdings"
+        ? imp.as_of && formatDate(imp.as_of)
+        : imp.period_from &&
+          imp.period_to &&
+          `${formatDate(imp.period_from)}–${formatDate(imp.period_to)}`;
 
   const content: Record<Step["id"], ReactNode> = {
     source: (
@@ -580,7 +629,11 @@ export function ImportCard({
     dates:
       step("dates")?.state === "done" ? (
         <Text fz={14} c={token("muted")}>
-          <bdi>{dates}</bdi>
+          {added !== null && imp.period_from !== null && imp.period_to !== null ? (
+            <bdi>{`${formatDate(imp.period_from)}–${formatDate(imp.period_to)}`}</bdi>
+          ) : (
+            <bdi>{dates}</bdi>
+          )}
         </Text>
       ) : (
         <>
@@ -625,7 +678,21 @@ export function ImportCard({
       ),
     preview:
       step("preview")?.state === "done" ? (
-        <PreviewStep imp={imp} conflicts={flow.conflicts} />
+        <PreviewStep
+          imp={imp}
+          conflicts={flow.conflicts}
+          batch={
+            added !== null && (
+              <AddedPreview
+                imp={imp}
+                added={added}
+                canManage={canManage}
+                loading={single.isPending}
+                failed={single.isError}
+              />
+            )
+          }
+        />
       ) : (
         <Text fz={14} c={token("muted")}>
           {t("data.import.previewWaits")}
@@ -653,7 +720,7 @@ export function ImportCard({
       data-fb="import-card"
       id={importCardId(importId)}
       tabIndex={-1}
-      aria-label={imp.file_name}
+      aria-label={imp.preview?.added?.source ?? imp.file_name}
       onFocus={(e) => {
         if (e.target === e.currentTarget) setOpened(true);
       }}
@@ -677,9 +744,7 @@ export function ImportCard({
           />
         ) : (
           <Box style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 12px" }}>
-            <bdi dir="ltr" style={{ fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" }}>
-              {imp.file_name}
-            </bdi>
+            <CardTitle imp={imp} />
             {imp.in_run ? (
               <Pill tone="gain">{t("data.import.line.saving")}</Pill>
             ) : (
@@ -711,26 +776,30 @@ export function ImportCard({
                 gap: 12,
               }}
             >
-              {flow.steps.map((s) => (
-                <StepRow
-                  key={s.id}
-                  step={s}
-                  title={t(
-                    s.id === "dates"
-                      ? imp.report_kind === "holdings"
-                        ? "data.import.step.asOf"
-                        : "data.import.step.period"
-                      : `data.import.step.${s.id}`,
-                  )}
-                >
-                  {content[s.id]}
-                </StepRow>
-              ))}
+              {flow.steps
+                .filter((s) => added === null || shownForBatch(s, imp))
+                .map((s) => (
+                  <StepRow
+                    key={s.id}
+                    step={s}
+                    title={t(
+                      s.id === "dates"
+                        ? imp.report_kind === "holdings"
+                          ? "data.import.step.asOf"
+                          : "data.import.step.period"
+                        : `data.import.step.${s.id}`,
+                    )}
+                  >
+                    {content[s.id]}
+                  </StepRow>
+                ))}
             </ol>
             {canManage &&
               (discarding ? (
                 <Stack gap={8}>
-                  <Note tone="warn">{t("data.import.discardNote")}</Note>
+                  <Note tone="warn">
+                    {t(added === null ? "data.import.discardNote" : "data.added.discardNote")}
+                  </Note>
                   <Buttons>
                     <ActionButton
                       color="red"
@@ -740,7 +809,7 @@ export function ImportCard({
                         discard.mutate();
                       }}
                     >
-                      {t("data.import.discard")}
+                      {t(added === null ? "data.import.discard" : "data.added.discard")}
                     </ActionButton>
                     <ActionButton
                       onClick={() => {
@@ -765,7 +834,11 @@ export function ImportCard({
                             confirmRemovals: flow.needsRemovals && removalsOk,
                             seen: imp.preview?.token ?? null,
                           },
-                          { onSuccess: onCommitted },
+                          {
+                            onSuccess: (done) => {
+                              onCommitted(done, added?.source ?? null);
+                            },
+                          },
                         );
                       }}
                     >

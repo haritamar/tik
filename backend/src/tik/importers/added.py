@@ -1,5 +1,5 @@
 """Rows added through the connector (#45): a batch an assistant prepared, kept as a file that tik
-writes itself, so that a rebuild reads it again like any report. Nothing writes one yet (#302).
+writes itself (`write`), so that a rebuild reads it again like any report.
 
 A UTF-8 JSON object, for one account. Figures are strings, dates are ISO, and a field not named
 here is refused, so that no part of a batch is ever left out silently:
@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 from typing import Any, ClassVar
@@ -41,6 +41,7 @@ from tik.importers.base import (
     ParseError,
     ParseResult,
     ReportFile,
+    SentRow,
     StatedTotal,
     UnclearRow,
     number,
@@ -75,6 +76,40 @@ VOCABULARY: frozenset[str] = vocabulary(
     [FORMAT, *KEYS, *ROW_KEYS, *TOTAL_KEYS, *TOTALS, *COLUMNS, *PROPERTY_COLUMNS, *ACTIONS,
      *PROPERTY_ACTIONS, *CURRENCIES, *(i.value for i in Institution)]
 )  # fmt: skip
+
+
+def write(
+    *,
+    account: int,
+    institution: Institution,
+    source: str,
+    rows: Sequence[Mapping[str, object]],
+    covers: tuple[date, date] | None = None,
+    period: tuple[date, date] | None = None,
+    rows_seen: int | None = None,
+    totals: Sequence[Mapping[str, str]] = (),
+) -> bytes:
+    """The file of a batch. The same batch always gives the same bytes, so that one sent twice is
+    recognised by its hash: fields in one order, and none that is empty."""
+
+    def days(of: tuple[date, date] | None) -> list[str] | None:
+        return None if of is None else [day.isoformat() for day in of]
+
+    keys = (*dict.fromkeys((*COLUMNS, *PROPERTY_COLUMNS)), *ROW_KEYS)
+    data = {
+        "format": FORMAT,
+        "version": FORMAT_VERSION,
+        "account": account,
+        "institution": institution.value,
+        "source": source,
+        "covers": days(covers),
+        "period": days(period),
+        "rows_seen": rows_seen,
+        "totals": [{key: total[key] for key in TOTAL_KEYS} for total in totals] or None,
+        "rows": [{key: row[key] for key in keys if row.get(key)} for row in rows],
+    }
+    kept = {key: value for key, value in data.items() if value is not None}
+    return json.dumps(kept, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 def _read(file: ReportFile) -> dict[str, Any] | None:
@@ -132,6 +167,7 @@ class AddedRows:
         digest = hashlib.sha256(file.data).hexdigest()[:40]
         for index, row in enumerate(rows, start=1):
             read = _row(index, row, source, is_property)
+            batch.sent.append(_sent(index, row))
             if isinstance(read, UnclearRow):
                 batch.unclear.append(read)
             else:
@@ -219,6 +255,13 @@ def _totals(value: object, is_property: bool) -> list[StatedTotal]:
             raise ParseError(f"{where}: needs a known total, a currency and an amount")
         out.append(StatedTotal(what, currency, amount))
     return out
+
+
+def _sent(index: int, row: Mapping[str, Any]) -> SentRow:
+    """The row's own words (`_row` has checked them)."""
+    cells = {c: row[c].strip() for c in (*COLUMNS, *PROPERTY_COLUMNS) if row.get(c)}
+    source_text = (row.get("source_text") or "").strip() or None
+    return SentRow(index, cells, tuple(row.get("unclear") or ()), source_text)
 
 
 def _row(index: int, row: object, source: str, is_property: bool) -> ParsedTransaction | UnclearRow:

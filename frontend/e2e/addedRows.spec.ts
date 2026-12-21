@@ -1,0 +1,104 @@
+import type { Page } from "@playwright/test";
+
+import { origin, PORTS } from "../ports";
+import en from "../src/i18n/en.json" with { type: "json" };
+import he from "../src/i18n/he.json" with { type: "json" };
+import { expect, test } from "./base";
+import { ownUser } from "./user";
+
+// Rows an assistant prepared, through the real backend and on a phone: e2e/seed.py gives each
+// language a portfolio with an account, a buy saved by hand, a batch that is saved already, and a
+// batch that waits (a row like the saved buy, a row that couldn't be read, a plain row, and a
+// total that doesn't agree). The person answers the questions, saves, then removes what was saved.
+// It changes the seeded server's data, in a portfolio of its own per language.
+test.use({ baseURL: origin(PORTS.seeded), viewport: { width: 390, height: 844 } });
+
+const SOURCE = "Insurance bill, email of 03/05 with a rather long description of its own";
+const PORTFOLIOS = { he: "Assistant rows he", en: "Assistant rows en" } as const;
+
+async function noSidewaysScroll(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+}
+
+test("answer the questions about rows an assistant prepared, save them, then remove them", async ({
+  page,
+}, info) => {
+  test.skip(!info.project.name.endsWith("-light"), "changes the seeded data once per language");
+  const language = info.project.name.startsWith("en") ? "en" : "he";
+  const s = (language === "en" ? en : he).data;
+  const a = s.added;
+
+  const found = await page.request.get("/api/portfolios");
+  const portfolios = (await found.json()) as { id: number; name: string }[];
+  const id = portfolios.find((p) => p.name === PORTFOLIOS[language])?.id;
+  if (id === undefined) throw new Error("the seed has no such portfolio");
+  await ownUser(page, language);
+  await page.addInitScript(
+    ([portfolio, lang]) => {
+      localStorage.setItem("tik-portfolio", portfolio);
+      localStorage.setItem("tik-language", lang);
+    },
+    [String(id), language] as const,
+  );
+  await page.goto("/#/data");
+
+  // The saved batch is listed already, with what it is.
+  const saved = page.getByRole("region", { name: a.saved.title });
+  await expect(saved.getByText("Water bill, scanned")).toBeVisible();
+
+  const card = page.getByRole("article", { name: SOURCE });
+  await expect(card.getByText(SOURCE)).toBeVisible();
+  const rows = card.getByRole("list", { name: a.rowsTitle });
+  await expect(rows.getByRole("listitem")).toHaveCount(3);
+  const row = (n: number) =>
+    rows.getByRole("listitem", { name: a.row.replace("{{number}}", String(n)) });
+  // What the assistant said, the words each row came from, and what couldn't be read.
+  await expect(
+    card.getByText(a.saw_other.replace("{{count}}", "3").replace("{{sent}}", "3")),
+  ).toBeVisible();
+  await expect(row(1).getByText("Bought 10 at 15.00 on 12/02")).toBeVisible();
+  await expect(row(2).getByText(a.notReadMark)).toBeVisible();
+  await expect(card.getByRole("cell", { name: a.totalsDiffer })).toBeVisible();
+  await expect(card.getByText(a.correctLine)).toBeVisible();
+  // Nothing asks for a period or an account, and saving waits for the answers.
+  await expect(card.getByLabel(s.import.from)).toHaveCount(0);
+  const save = card.getByRole("button", { name: s.import.confirm });
+  await expect(save).toBeDisabled();
+  await noSidewaysScroll(page);
+
+  // The row like the saved buy: the same one, so it is left out.
+  await row(1).getByRole("button", { name: a.yesSame }).click();
+  await expect(row(1).getByText(a.rowLeftOut, { exact: true })).toBeVisible();
+  // The row that couldn't be read is left out.
+  await row(2)
+    .getByRole("button", { name: a.leaveOutLabel.replace("{{number}}", "2") })
+    .click();
+  await expect(row(2).getByText(a.rowLeftOut, { exact: true })).toBeVisible();
+  await expect(save).toBeDisabled();
+  // The total doesn't agree with the rows: confirm it.
+  await card.getByRole("button", { name: a.confirmTotals }).click();
+  await expect(card.getByText(a.totalsConfirmed)).toBeVisible();
+  await noSidewaysScroll(page);
+
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(card).toBeHidden();
+  await expect(page.getByText(s.add.savedRows.replace("{{account}}", "Savings"))).toBeVisible();
+
+  // It is in the saved list now: remove its rows, after seeing what that does.
+  const item = saved.getByRole("listitem").filter({ hasText: SOURCE });
+  await expect(item).toBeVisible();
+  await noSidewaysScroll(page);
+  await item.getByRole("button", { name: a.saved.remove }).click();
+  await expect(
+    saved.getByText(
+      a.saved.confirm_one.replace("{{first}}", "05/03/2025").replace("{{last}}", "05/03/2025"),
+    ),
+  ).toBeVisible();
+  await noSidewaysScroll(page);
+  await saved.getByRole("button", { name: a.saved.yes_one }).click();
+  await expect(saved.getByText(a.saved.removed)).toBeVisible();
+  await expect(saved.getByRole("listitem").filter({ hasText: SOURCE })).toHaveCount(0);
+  await expect(saved.getByText("Water bill, scanned")).toBeVisible();
+  await noSidewaysScroll(page);
+});

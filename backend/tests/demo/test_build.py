@@ -842,6 +842,7 @@ def test_deleting_the_demo_while_a_build_fails_leaves_no_raw_file(
     with db.sessions() as session:
         [price_file] = [raw_key(sha) for sha in session.scalars(select(PriceFile.sha256))]
     made = store.list()
+    [bills] = [name for name in made if name.endswith(".json")]  # it names the demo's own account
     kept = []
     if wanted:
         data = next(f.data for f in bank_only(TODAY, Standins()).files if f.name.endswith(".xls"))
@@ -893,8 +894,8 @@ def test_deleting_the_demo_while_a_build_fails_leaves_no_raw_file(
         event.remove(db.engine, "before_cursor_execute", pausing)
     [both_looked] = seen
     assert len(deleted) == 1
-    # The fund's price file isn't made yet when the build fails, so only the demo named that one.
-    assert set(made) - set(both_looked) == {price_file}
+    # These aren't made yet when the build fails, so only the demo named them.
+    assert set(made) - set(both_looked) == {price_file, bills}
     assert store.list() == kept
     with db.sessions() as session:
         assert session.scalar(select(func.count()).select_from(Portfolio)) == len(kept)

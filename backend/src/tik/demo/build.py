@@ -51,7 +51,7 @@ from tik.demo import standins
 from tik.demo.catalog import FUND, HOLDINGS, INVENTED, Holding
 from tik.demo.delete import delete_portfolio, note_raw_file
 from tik.demo.generate import generate
-from tik.demo.homes import BORROWED, FLAT, HOME, flat_since, home_since
+from tik.demo.homes import BORROWED, FLAT, HOME, bills, flat_since, home_since
 from tik.demo.ledger import Demo, DemoFile, add_months, first_month
 from tik.importers.base import ReportFile
 from tik.ingest.claims import others_hold
@@ -259,6 +259,30 @@ def _import_home_files(
                 select(Account.id).where(Account.portfolio_id == service.portfolio_id,
                                          Account.display_name == file.account)).one())  # fmt: skip
         _commit(session, service, imp, note)
+
+
+def _import_bills(
+    session: Session,
+    service: ImportService,
+    today: date,
+    stored: list[str],
+    check_lock: Callable[[], None],
+) -> None:
+    """Rows as an assistant sends them, which name their account by its id. `stored` gets the raw
+    file's name, for a build that stops."""
+    check_lock()
+    account = session.scalars(
+        select(Account.id).where(
+            Account.portfolio_id == service.portfolio_id, Account.display_name == HOME
+        )
+    ).one()
+    file = bills(account, today)
+    stored.append(_file_key(file))
+    note = note_raw_file(service.portfolio_id, _file_key(file))
+    session.add(note)
+    session.commit()
+    imp = service.stage(ReportFile(file.name, file.data), added=True)
+    _commit(session, service, imp, note)
 
 
 def _import_fund_prices(
@@ -572,6 +596,7 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
         session.add(portfolio)
         session.commit()
         portfolio_id = portfolio.id
+        added: list[str] = []
         try:
             with _only_into(session, portfolio_id, since) as check_ours:
                 service = ImportService(session, settings, portfolio_id, today)
@@ -581,6 +606,7 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
                 _tag(session, demo, portfolio)
                 _add_homes(session, portfolio, today)
                 _import_home_files(session, service, demo, check_lock)
+                _import_bills(session, service, today, added, check_lock)
                 _import_fund_prices(session, settings, demo, portfolio_id)
                 _propose(session, settings, portfolio_id)
                 check_lock()
@@ -599,6 +625,7 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
             stored = [
                 *map(_file_key, [*demo.files, *demo.home_files]),
                 raw_key(sha256_hex(demo.fund_prices)),
+                *added,
             ]
             delete_portfolio(session, settings, portfolio_id, stored, only_hidden=True)
             if gone and isinstance(error, Exception):
@@ -610,5 +637,5 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
         for replaced in old:
             delete_portfolio(session, settings, replaced, only_hidden=True)
     return Built(
-        portfolio_id, len(demo.files) + len(demo.home_files) + 1, len(book.invented - set(INVENTED))
+        portfolio_id, len(demo.files) + len(demo.home_files) + 2, len(book.invented - set(INVENTED))
     )

@@ -123,6 +123,17 @@ export function errorCode(error: unknown): string {
   return error instanceof ApiFailure ? error.code : "unknown";
 }
 
+/** What a failed request says, in words: nothing while there is no error. */
+export function ErrorNote({ error }: { error: unknown }) {
+  const { t } = useTranslation();
+  if (!error) return null;
+  return (
+    <Note tone="loss" role="alert">
+      {t(`data.errors.${errorCode(error)}`, { defaultValue: t("data.errors.unknown") })}
+    </Note>
+  );
+}
+
 /** The id of a staged import's card, so a fetch can take the portfolio to it. */
 export function importCardId(importId: number): string {
   return `import-${String(importId)}`;

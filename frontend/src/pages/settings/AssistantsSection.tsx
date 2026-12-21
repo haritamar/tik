@@ -10,6 +10,7 @@ import {
 } from "../../connector/connectorApi";
 import { PermissionLine, usePermissionLabel } from "../../connector/Permissions";
 import { formatDate } from "../../lib/format";
+import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { token } from "../../theme/theme";
 import { Card, CardSkeleton, CardTitle, ErrorState } from "../common";
 import { ActionButton, errorCode, Note } from "../dataPage/ui";
@@ -17,7 +18,7 @@ import { AssistantChanges } from "./AssistantChanges";
 
 // AI assistants (User interface: Settings): the address to give an assistant, and the person's
 // own connections with what each may do. Works for viewers too: they are the person's own.
-// Turning full details on goes through the consent page again.
+// Turning full details, or preparing data, on goes through the consent page again.
 
 const TURN_OFF = {
   details: "settings.assistants.turnOffLabel",
@@ -74,8 +75,13 @@ function ConnectionRow({ connection }: { connection: Connection }) {
   const { turnOff, disconnect } = useConnectionChanges();
   const [confirming, setConfirming] = useState(false);
   const isDemo = connection.portfolio_id === null;
-  // Nothing in the demo can be prepared or changed, so only reading is listed for it.
-  const choices = isDemo ? (["details"] as const) : (["details", "prepare", "settings"] as const);
+  // Preparing and changing settings are offered to managers only: a viewer's connection never
+  // shows them as missing, only one it has from before. Nothing in the demo can be either.
+  const { portfolios } = usePortfolio();
+  const manager = portfolios.find((p) => p.id === connection.portfolio_id)?.role === "manage";
+  const choices = (["details", "prepare", "settings"] as const).filter(
+    (p) => p === "details" || (!isDemo && (manager || connection.allowed.includes(p))),
+  );
   const busy = turnOff.isPending || disconnect.isPending;
   const error = turnOff.error ?? disconnect.error;
   return (
@@ -117,6 +123,7 @@ function ConnectionRow({ connection }: { connection: Connection }) {
           <Text fw={500}>{label(permission, isDemo)}</Text>
           <PermissionLine
             permission={permission}
+            manager={manager && connection.allowed.includes("prepare")}
             others={connection.has_other_members}
             demo={isDemo}
           />

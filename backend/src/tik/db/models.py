@@ -802,6 +802,11 @@ class Import(Base):
     commit_run_id: Mapped[int | None] = mapped_column(Integer, index=True)
     commit_seen: Mapped[str | None] = mapped_column(Text)
     commit_order: Mapped[int | None] = mapped_column(Integer)
+    # The assistant's connection that sent a batch of added rows. Ending it clears this: the batch
+    # stays (`uploaded_by` is the person it was sent for).
+    connection_id: Mapped[int | None] = mapped_column(
+        ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
 
 
 class ImportRun(Base):

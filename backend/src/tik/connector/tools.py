@@ -29,6 +29,7 @@ from tik.connector.prepared import list_prepared
 from tik.connector.proposing import propose_answers
 from tik.connector.questions import list_open_questions
 from tik.connector.returns import get_returns
+from tik.connector.rows import stage_rows
 from tik.connector.settings import update_account
 from tik.connector.suggesting import suggest_security_facts
 from tik.connector.summary import get_summary
@@ -141,6 +142,20 @@ TOOLS: list[ConnectorTool] = [
         f"and the totals of all of them. {HOW_TO_ALLOW}",
         Permission.DETAILS,
         list_transactions,
+    ),
+    ConnectorTool(
+        "stage_rows",
+        "Send rows for approval",
+        "Send movements that you read from a document (an email, a letter, a photo, a statement "
+        "tik can't read) for one account, up to 200 at once. Nothing is saved: the rows wait in "
+        "tik until the person checks and approves them there. Call get_instructions about rows "
+        "first, and list_accounts for the account's id and the days a row may be added on. Never "
+        "send rows of an official report (the person adds its file in tik), a figure you computed, "
+        "or a guess: leave an unclear field empty and name it in `unclear`. tik checks the rows "
+        "against what it has and answers with what the person will be asked; tell them, with the "
+        "link. To correct rows that still wait, send them all again with `replaces`.",
+        Permission.PREPARE,
+        stage_rows,
     ),
     ConnectorTool(
         "propose_answers",

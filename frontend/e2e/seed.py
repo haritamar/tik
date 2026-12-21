@@ -37,6 +37,16 @@ STATEMENTS = [  # day, units, price (agorot)
 ]
 OLD_PRICE = Decimal(1100)  # of the first exact day; a little more each week
 
+# Rows an assistant prepared (addedRows.spec.ts): one portfolio per language, each with a manual
+# account whose history covers the first quarter of 2025, a buy saved by hand, a batch an
+# assistant sent that is saved already (to be removed), and one that waits.
+ADDED_PORTFOLIOS = {"he": "Assistant rows he", "en": "Assistant rows en"}
+ADDED_NUMBERS = {"he": "91001", "en": "91002"}
+# Each holds a security of its own, so that none is held by several portfolios (the admin is
+# asked about those, which the other specs of this server don't expect).
+ADDED_SECURITIES = {"he": "3333331", "en": "3333332"}
+ADDED_SOURCE = "Insurance bill, email of 03/05 with a rather long description of its own"
+
 
 def old_files(folder: Path) -> list[Path]:
     """The second portfolio's reports: two statements, a transactions export, a holdings report."""
@@ -73,6 +83,100 @@ def old_files(folder: Path) -> list[Path]:
     for file_name, content in out.items():
         (folder / file_name).write_bytes(content)
     return [folder / file_name for file_name in out]
+
+
+def assistant_rows(session: object, settings: object, language: str) -> None:
+    """A portfolio with an account, a saved row, a saved batch and a batch that waits: the staged
+    one has a row like the saved one, a row that couldn't be read, a plain row, and a total that
+    doesn't agree with its rows."""
+    from sqlalchemy.orm import Session
+
+    from tik.api.previews import build_preview, previewed, store_preview_on
+    from tik.config import Settings
+    from tik.db.enums import Institution
+    from tik.db.models import Portfolio
+    from tik.importers.added import write
+    from tik.importers.base import ReportFile
+    from tik.ingest.added_rows import ASSISTANT
+    from tik.ingest.staging import ImportService
+
+    assert isinstance(session, Session) and isinstance(settings, Settings)
+    portfolio = Portfolio(name=ADDED_PORTFOLIOS[language])
+    session.add(portfolio)
+    session.flush()
+    service = ImportService(session, settings, portfolio.id, today=date.today())
+    csv = "\n".join(
+        [
+            "tik manual history,1",
+            "institution,otsar",
+            f"account number,{ADDED_NUMBERS[language]}",
+            "covers,01/01/2025,31/03/2025",
+            "",
+            "date,action,security,name,quantity,price,currency,amount,fee,tax,note",
+            f"10/02/2025,buy,{ADDED_SECURITIES[language]},Invented ETF,10,15,ILS,,,,",
+        ]
+    )
+    history = service.stage(ReportFile("history.csv", csv.encode("utf-8-sig")))
+    account = service.create_account(history.id, "Savings")
+    service.commit(history.id)
+
+    def batch(source: str, rows: list[dict[str, object]], **more: object) -> bytes:
+        return write(
+            account=account.id,
+            institution=Institution.OTSAR,
+            source=source,
+            rows=rows,
+            **more,  # type: ignore[arg-type]
+        )
+
+    def buy(day: str, quantity: str, price: str | None, **more: object) -> dict[str, object]:
+        return {
+            "date": day,
+            "action": "buy",
+            "security": ADDED_SECURITIES[language],
+            "name": "Invented ETF",
+            "quantity": quantity,
+            "price": price,
+            "currency": "ILS",
+            **more,
+        }
+
+    saved = service.stage(
+        ReportFile(
+            "Water bill, scanned.json", batch("Water bill, scanned", [buy("2025-02-20", "2", "17")])
+        ),
+        added=True,
+    )
+    saved.summary_json = {**(saved.summary_json or {}), ASSISTANT: "Helper"}
+    service.commit(saved.id)
+    waiting = service.stage(
+        ReportFile(
+            f"{ADDED_SOURCE}.json",
+            batch(
+                ADDED_SOURCE,
+                [
+                    buy("2025-02-12", "10", "15", source_text="Bought 10 at 15.00 on 12/02"),
+                    buy(
+                        "2025-02-25",
+                        "4",
+                        None,
+                        source_text="Bought 4 at (smudged)",
+                        unclear=["price"],
+                    ),
+                    buy("2025-03-05", "5", "20", source_text="Bought 5 at 20.00 on 05/03"),
+                ],
+                rows_seen=3,
+                totals=[{"what": "buy", "currency": "ILS", "amount": "999"}],
+            ),
+        ),
+        added=True,
+    )
+    waiting.connection_id = None
+    waiting.ready_at = waiting.imported_at
+    waiting.summary_json = {**(waiting.summary_json or {}), ASSISTANT: "Helper"}
+    session.flush()
+    store_preview_on(waiting, build_preview(service, waiting, previewed(service, waiting)), by=None)
+    session.commit()
 
 
 def tik(*args: str) -> None:
@@ -121,6 +225,8 @@ def main(data_dir: str) -> None:
         assert source is not None and fund.symbol is None
         claims.record(session, fund.id, ClaimField.SYMBOL, "ZZFUND", source)
         session.commit()
+        for language in ADDED_PORTFOLIOS:
+            assistant_rows(session, get_settings(), language)
     db.close()
 
 

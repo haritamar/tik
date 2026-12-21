@@ -9,9 +9,11 @@ import io
 from datetime import date, timedelta
 from decimal import Decimal as D
 
-from tik.db.enums import PropertyItem
+from tik.db.enums import Institution, PropertyItem
 from tik.demo.ledger import Clock, Demo, DemoFile, add_months, cents, first_month
 from tik.demo.writers.mortgages import Loan, mortgage_notice_pdf, mortgage_yearly_pdf
+from tik.importers.added import SUFFIX
+from tik.importers.added import write as write_added
 from tik.importers.manual import MANAGER, OWNER, PROPERTY_COLUMNS, TITLE
 
 HOME, FLAT = "דירת מגורים", "דירה להשקעה"
@@ -74,6 +76,23 @@ def mortgage_files(
             principal, months = D(0), [D(0)] * 12
         month = add_months(month, 1)
     return files
+
+
+def bills(account: int, today: date) -> DemoFile:
+    """Two bills of the home that an assistant read and a person saved."""
+    source = "חשבונות שהגיעו במייל"
+    rows: list[dict[str, object]] = [
+        {
+            "date": (today - timedelta(days=back)).isoformat(), "action": item.value,
+            "through": OWNER, "currency": "ILS", "amount": amount, "source_text": text,
+        }
+        for back, item, amount, text in (
+            (64, Item.REPAIR, "460", "תיקון נזילה במטבח, סה״כ לתשלום 460 ש״ח"),
+            (31, Item.OTHER_COST, "320", "ועד הבית, לתשלום 320 ש״ח"),
+        )
+    ]  # fmt: skip
+    data = write_added(account=account, institution=Institution.MANUAL, source=source, rows=rows)
+    return DemoFile(f"{source}{SUFFIX}", data, HOME)
 
 
 def homes(demo: Demo, clock: Clock) -> None:

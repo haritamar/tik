@@ -34,6 +34,45 @@ describe("NoteText", () => {
     ).toBeInTheDocument();
   });
 
+  it("writes the notes about rows an assistant prepared, with its words as plain text", () => {
+    const { container } = renderWithProviders(
+      <>
+        <p>
+          <NoteText
+            note={{
+              code: "added_rows_same_waiting",
+              params: { rows: "1, 2", source: "<b>Mail</b> <img src=x>" },
+              text: "x",
+            }}
+          />
+        </p>
+        <p>
+          <NoteText note={{ code: "added_totals_differ", params: { count: 1 }, text: "x" }} />
+        </p>
+        <p>
+          <NoteText note={{ code: "added_totals_differ", params: { count: 3 }, text: "x" }} />
+        </p>
+        <p>
+          <NoteText
+            note={{
+              code: "added_history_runs_past",
+              params: { added_end: "2026-01-31", start: "2026-01-01" },
+              text: "x",
+            }}
+          />
+        </p>
+      </>,
+    );
+    // The text itself, not markup, and not text with its characters escaped a second time.
+    expect(document.body.textContent).toContain("rows of “<b>Mail</b> <img src=x>”");
+    expect(container.querySelector("b, img")).toBeNull();
+    expect(screen.getByText(/^A total that the document states doesn't agree/)).toBeInTheDocument();
+    expect(screen.getByText(/^3 totals that the document states don't agree/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/up to 31\/01\/2026, which is past this file's start \(01\/01\/2026\)/),
+    ).toBeInTheDocument();
+  });
+
   it("writes both amounts of replaced costs of buying in the property's currency", () => {
     renderWithProviders(
       <NoteText

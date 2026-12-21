@@ -38,7 +38,7 @@ from tik.api.deps import (
 )
 from tik.api.errors import ApiError, ErrorOut, not_found
 from tik.api.guard import NoRebuild
-from tik.api.import_queue import kick, kick_if_work
+from tik.api.import_queue import kick, kick_if_work, preview_admin
 from tik.api.previews import (
     build_preview,
     create_account,
@@ -50,6 +50,7 @@ from tik.api.previews import (
 )
 from tik.api.property_schemas import SalesFileOut
 from tik.api.schemas import (
+    AddedPatch,
     ApproveIn,
     CommitIn,
     FromStagingIn,
@@ -57,10 +58,15 @@ from tik.api.schemas import (
     ImportOut,
     ImportPatch,
     ImportRunOut,
+    LeftElsewhereOut,
+    NeedsPeriodOut,
     PendingImportsOut,
     PriceFileOut,
     PriceMismatchOut,
     QueueCountsOut,
+    RemovalOut,
+    RemoveRowsIn,
+    SavedBatchOut,
     TrackFileOut,
     UploadUrlIn,
     UploadUrlOut,
@@ -79,8 +85,10 @@ from tik.db.models import (
 from tik.errorlog import mark_logged, record_error
 from tik.file_codes import FileCode
 from tik.importers import tax_sales
+from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.base import ParseError, ReportFile
-from tik.ingest import runs
+from tik.ingest import added_answers, runs
+from tik.ingest.added_rows import ASSISTANT
 from tik.ingest.assign import drop_created_account
 from tik.ingest.raw_store import raw_store, sha256_hex
 from tik.ingest.runs import not_ready
@@ -629,6 +637,28 @@ def list_imports(
     return [import_out(imp, with_preview=False) for imp in imports]
 
 
+@router.get("/imports/added", operation_id="listAddedBatches")
+def list_added_batches(
+    session: SessionDep, portfolio: PortfolioDep, _user: UserDep
+) -> list[SavedBatchOut]:
+    """The saved batches of rows that assistants prepared, newest first, while any of their rows is
+    still there (an official report may have replaced them)."""
+    return [
+        SavedBatchOut(
+            id=b.imp.id,
+            account_id=b.account.id,
+            account_name=b.account.display_name,
+            source=b.source,
+            assistant=(b.imp.summary_json or {}).get(ASSISTANT),
+            sent_at=b.imp.imported_at,
+            rows=b.rows,
+            first=b.first,
+            last=b.last,
+        )
+        for b in added_answers.saved_batches(session, portfolio.id)
+    ]
+
+
 @router.get("/imports/pending", operation_id="listPendingImports")
 def list_pending_imports(
     session: SessionDep, portfolio: PortfolioDep, user: UserDep
@@ -724,14 +754,159 @@ def approve_imports(
 
 @router.get("/imports/{import_id}", operation_id="getImport")
 def get_import(
-    import_id: Id, session: SessionDep, portfolio: PortfolioDep, user: UserDep
+    import_id: Id,
+    session: SessionDep,
+    portfolio: PortfolioDep,
+    settings: SettingsDep,
+    user: UserDep,
 ) -> ImportOut:
     """One file: for a staged one, the stored preview (`preview_outdated` while it is being
-    recomputed)."""
+    recomputed). A batch that an assistant sent is previewed with the rights of whoever opens it:
+    the one stored was made without an admin's, or with another person's."""
     imp = session.get(Import, import_id)
     if imp is None or imp.portfolio_id != portfolio.id:
         raise not_found("import", import_id)
+    if (
+        imp.status is ImportStatus.STAGED
+        and imp.parser_version == ADDED_VERSION
+        and preview_admin(session, settings, imp, portfolio) is not user.is_admin
+    ):
+        try:
+            service = _service(session, settings, portfolio, user)
+            return import_out(imp, preview=build_preview(service, imp))
+        except Exception as e:  # the stored one stands
+            log.error("couldn't preview a batch for who opened it (%s)", type(e).__name__)
+        finally:
+            session.rollback()
     return import_out(imp)
+
+
+def _batch(session: Session, portfolio: Portfolio, import_id: int) -> Import:
+    """A saved batch of rows that an assistant prepared."""
+    imp = session.get(Import, import_id)
+    if imp is None or imp.portfolio_id != portfolio.id:
+        raise not_found("import", import_id)
+    if imp.status is not ImportStatus.COMMITTED or imp.parser_version != ADDED_VERSION:
+        raise ApiError(409, "no_rows_to_remove", f"import {import_id} isn't a saved batch")
+    return imp
+
+
+@router.patch(
+    "/imports/{import_id}/added",
+    dependencies=[NoRebuild],
+    operation_id="answerAddedRows",
+    responses=_IN_RUN,
+)
+def answer_added_rows(
+    import_id: Id,
+    body: AddedPatch,
+    session: WritableSessionDep,
+    portfolio: WritablePortfolioDep,
+    settings: SettingsDep,
+    user: WritableUserDep,
+    db: DatabaseDep,
+    tasks: BackgroundTasks,
+) -> ImportOut:
+    """Settle what a batch of rows that an assistant prepared asks: rows to leave out, whether one
+    is a movement tik has, totals that don't agree. Returns the new preview. 409 `preview_changed`
+    when what the answer is about isn't there any more."""
+    lock_portfolio(session, portfolio)
+    session.expire_all()
+    imp = _staged(session, portfolio, import_id)
+    service = _service(session, settings, portfolio, user)
+    try:
+        for said in body.answers:
+            added_answers.answer(
+                service, imp, said.rows, added_answers.Answer(said.answer), said.other
+            )
+        if body.confirm_totals is not None:
+            added_answers.confirm_totals(service, imp, body.confirm_totals)
+    except PreviewChangedError as e:
+        session.rollback()
+        _refuse(session, service, user.id, imp, None, "preview_changed", str(e))
+    except ImportError_ as e:
+        session.rollback()
+        raise ApiError(422, FileCode.IMPORT_ERROR, str(e)) from None
+    preview = build_preview(service, imp)
+    store_preview_on(imp, preview, by=user.id)
+    session.commit()
+    kick_if_work(tasks, db, settings)  # the account's later batches
+    return import_out(imp, preview=preview)
+
+
+@router.get("/imports/{import_id}/removal", operation_id="previewRowRemoval")
+def preview_row_removal(
+    import_id: Id,
+    session: SessionDep,
+    portfolio: PortfolioDep,
+    settings: SettingsDep,
+    user: UserDep,
+) -> RemovalOut:
+    """What removing the rows of a saved batch does, to be shown before it is done."""
+    imp = _batch(session, portfolio, import_id)
+    service = _service(session, settings, portfolio, user)
+    try:
+        found = added_answers.removal(service, imp)
+    except ImportError_ as e:
+        raise ApiError(409, "no_rows_to_remove", str(e)) from None
+    period = found.period or (None, None)
+    return RemovalOut(
+        rows=found.rows,
+        first=found.first,
+        last=found.last,
+        period_from=period[0],
+        period_to=period[1],
+        needed_by=[
+            NeedsPeriodOut(import_id=n.import_id, source=n.source, rows=n.rows)
+            for n in found.needed_by
+        ],
+        left_elsewhere=[
+            LeftElsewhereOut(
+                import_id=r.import_id, source=r.source, number=r.number, day=r.day,
+                action=r.action, currency=r.currency, amount=r.amount, same_as=r.same_as,
+                may_add=r.may_add,
+            )
+            for r in found.left_elsewhere
+        ],
+        token=found.token,
+    )  # fmt: skip
+
+
+@router.post(
+    "/imports/{import_id}/remove-rows",
+    dependencies=[NoRebuild],
+    operation_id="removeAddedRows",
+    status_code=204,
+)
+def remove_added_rows(
+    import_id: Id,
+    body: RemoveRowsIn,
+    session: WritableSessionDep,
+    portfolio: WritablePortfolioDep,
+    settings: SettingsDep,
+    user: WritableUserDep,
+    db: DatabaseDep,
+    tasks: BackgroundTasks,
+) -> Response:
+    """Delete the rows of a saved batch, after a backup of the database. 409 `preview_changed` when
+    what that does isn't what was shown."""
+    lock_portfolio(session, portfolio)
+    session.expire_all()
+    imp = _batch(session, portfolio, import_id)
+    service = _service(session, settings, portfolio, user)
+    try:
+        added_answers.remove(
+            service, imp, body.seen, {(row.import_id, row.number) for row in body.add_back}
+        )
+    except PreviewChangedError as e:
+        session.rollback()
+        raise ApiError(409, "preview_changed", str(e)) from None
+    except ImportError_ as e:
+        session.rollback()
+        raise ApiError(409, "no_rows_to_remove", str(e)) from None
+    session.commit()
+    kick_if_work(tasks, db, settings)
+    return Response(status_code=204)
 
 
 @router.patch(
@@ -903,11 +1078,14 @@ def commit_import(
     batch = body.batch if body else None
     if batch is not None and (left := not_ready(imp, preview)) is not None:
         _refuse(session, service, user.id, imp, preview, *left)
-    if batch is not None and not preview.still_as_seen((body and body.seen) or ""):
+    seen = (body and body.seen) or ""
+    # Rows of an assistant's are left out and kept on the page, maybe in another tab meanwhile.
+    shown = batch is not None or (preview.added and seen)
+    if shown and not preview.still_as_seen(seen):
         _refuse(session, service, user.id, imp, preview, "preview_changed",
                 "it no longer does what its preview said")  # fmt: skip
     try:
-        service.commit(imp.id, backup=batch != "next", seen=(body and body.seen) or "")
+        service.commit(imp.id, backup=batch != "next", seen=seen)
     except PreviewChangedError as e:
         session.rollback()
         _refuse(session, service, user.id, imp, None, "preview_changed", str(e))

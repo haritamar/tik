@@ -50,6 +50,14 @@ export type FundFeeQuestion = Schemas["FundFeeQuestionOut"];
 export type TrackFileSuggestion = Schemas["TrackFileSuggestionOut"];
 export type RebuildNote = Schemas["RebuildNoteOut"];
 export type ImportPatch = Schemas["ImportPatch"];
+export type AddedBatch = Schemas["AddedBatchOut"];
+export type AddedRow = Schemas["AddedRowOut"];
+export type Alike = Schemas["AlikeOut"];
+export type StatedTotal = Schemas["StatedTotalOut"];
+export type AddedPatch = Schemas["AddedPatch"];
+export type SavedBatch = Schemas["SavedBatchOut"];
+export type Removal = Schemas["RemovalOut"];
+export type RemoveRowsIn = Schemas["RemoveRowsIn"];
 export type TransactionType = Schemas["TransactionType"];
 export type AccountKind = Schemas["AccountKind"];
 export type Institution = Schemas["Institution"];
@@ -560,6 +568,100 @@ export function useUpdateImport(importId: number) {
   });
 }
 
+/**
+ * One import with its preview made with the rights of whoever reads it. The list the page reads
+ * leaves out the rows of a batch an assistant prepared, so the card of a batch opens this one.
+ */
+export function useImport(importId: number, enabled: boolean) {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: importKey(portfolioId, importId),
+    enabled: enabled && portfolioId !== null,
+    queryFn: async () =>
+      unwrap(await api.GET("/api/imports/{import_id}", owned(portfolioId, importId))),
+  });
+}
+
+/**
+ * Answers about the rows of a batch that waits: rows left out, the same movement or not, the
+ * totals seen. Sent one at a time, in order, like the answers about a file. The new preview
+ * goes into the caches; one that no longer fits (409) is read again.
+ */
+export function useAnswerAdded(importId: number) {
+  const { portfolioId } = usePortfolioScope();
+  const client = useQueryClient();
+  const refresh = useRefresh();
+  return useMutation({
+    scope: { id: `import-${String(importId)}` },
+    mutationFn: async (body: AddedPatch) =>
+      unwrap(
+        await api.PATCH("/api/imports/{import_id}/added", {
+          ...owned(portfolioId, importId),
+          body,
+        }),
+      ),
+    onError: async (e) => {
+      if (e instanceof ApiFailure && e.code === "preview_changed") {
+        await client.invalidateQueries({ queryKey: importKey(portfolioId, importId) });
+        await client.invalidateQueries({ queryKey: pendingKey(portfolioId) });
+      }
+    },
+    onSuccess: (imp) => {
+      putImport(client, portfolioId, imp);
+      refresh();
+    },
+  });
+}
+
+/** The saved batches of rows that assistants prepared (the list is read again after any change). */
+export function useSavedBatches() {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: portfolioKey(portfolioId, "data", "added-batches"),
+    enabled: portfolioId !== null,
+    queryFn: async () => unwrap(await api.GET("/api/imports/added", forPortfolio(portfolioId))),
+  });
+}
+
+/** What removing a saved batch's rows does, read when the person asks to remove them. */
+export function useRemovalPreview(importId: number, enabled: boolean) {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: portfolioKey(portfolioId, "data", "removal", importId),
+    enabled: enabled && portfolioId !== null,
+    // What was shown is what the token stands for: no reading it again in the background.
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+    queryFn: async () =>
+      unwrap(await api.GET("/api/imports/{import_id}/removal", owned(portfolioId, importId))),
+  });
+}
+
+/** Removes the rows of a saved batch, as seen (`seen`), with the rows to add back. */
+export function useRemoveRows(importId: number) {
+  const { portfolioId } = usePortfolioScope();
+  const client = useQueryClient();
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (body: RemoveRowsIn) => {
+      unwrapEmpty(
+        await api.POST("/api/imports/{import_id}/remove-rows", {
+          ...owned(portfolioId, importId),
+          body,
+        }),
+      );
+    },
+    onError: async (e) => {
+      if (e instanceof ApiFailure && e.code === "preview_changed")
+        await client.invalidateQueries({
+          queryKey: portfolioKey(portfolioId, "data", "removal", importId),
+        });
+    },
+    onSuccess: refresh,
+  });
+}
+
 export function useCommitImport(importId: number) {
   const { portfolioId } = usePortfolioScope();
   const client = useQueryClient();
@@ -581,8 +683,10 @@ export function useCommitImport(importId: number) {
       ),
     onError: async (e) => {
       // What it does changed: show the preview as it is now.
-      if (e instanceof ApiFailure && e.code === "preview_changed")
+      if (e instanceof ApiFailure && e.code === "preview_changed") {
+        await client.invalidateQueries({ queryKey: importKey(portfolioId, importId) });
         await client.invalidateQueries({ queryKey: pendingKey(portfolioId) });
+      }
     },
     onSuccess: (imp) => {
       putImport(client, portfolioId, imp);
