@@ -94,7 +94,7 @@ TOOLS: list[ConnectorTool] = [
         "list_prepared",
         "List what assistants sent",
         "What this person's assistants sent to tik for this portfolio, and where it stands: "
-        "waiting for a person, saved, accepted, declined or ended.",
+        "waiting for a person, saved, accepted, declined, replaced, removed or ended.",
         Permission.READ,
         list_prepared,
     ),

@@ -10,7 +10,7 @@ from decimal import Decimal as D
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from tik.api.previews import PREVIEW_BY
 from tik.connector import rows as connector_rows
@@ -23,7 +23,16 @@ from tik.db.enums import (
     Role,
     TransactionType,
 )
-from tik.db.models import Account, Connection, Import, Job, Portfolio, Security, Transaction
+from tik.db.models import (
+    Account,
+    Connection,
+    Import,
+    Job,
+    Membership,
+    Portfolio,
+    Security,
+    Transaction,
+)
 from tik.importers.added import VERSION
 from tik.reconcile.freshness import local_today
 
@@ -110,6 +119,25 @@ def prepared(a: Assistant) -> list[dict[str, Any]]:
 def ready(a: Assistant) -> Assistant:
     a.connect(pid(a.browser), "prepare")
     return a
+
+
+@pytest.mark.parametrize("change", ["permission", "role"])
+def test_what_ends_while_it_waits_for_the_lock_stops_it(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    a, to = ready, account(ready)
+    real = connector_rows.lock_portfolio
+
+    def meanwhile(session: Any, portfolio: Any) -> None:
+        real(session, portfolio)
+        if change == "permission":
+            session.execute(update(Connection).values(allowed="read"))
+        else:
+            session.execute(update(Membership).values(role=Role.VIEW))
+
+    monkeypatch.setattr(connector_rows, "lock_portfolio", meanwhile)
+    refusal(a, to)
+    assert imports(a) == []
 
 
 def test_rows_wait_for_a_person_and_count_in_nothing(ready: Assistant) -> None:

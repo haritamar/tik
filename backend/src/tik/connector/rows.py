@@ -17,10 +17,12 @@ from tik.api.guard import rebuild_active
 from tik.api.import_queue import kick_if_work
 from tik.api.previews import build_preview, previewed, store_preview_on
 from tik.api.schemas import Money
+from tik.connections import lock_user
 from tik.connector import calling
 from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, day, listed
 from tik.connector.oauth import Caller
+from tik.connector.proposing import still_allowed
 from tik.db.enums import AccountKind, ImportStatus, TransactionType
 from tik.db.models import Account, Connection, ConnectorClient, Import, Portfolio
 from tik.importers.added import SUFFIX, write
@@ -401,6 +403,14 @@ def _assistant(session: Session, who: Caller) -> str | None:
     )
 
 
+def _lock(session: Session, who: Caller) -> None:
+    """One batch of a portfolio at a time, by someone who may still send it."""
+    lock_portfolio(session, session.get_one(Portfolio, who.portfolio_id))
+    lock_user(session, who.user_id)
+    session.expire_all()
+    still_allowed(session, who)
+
+
 def stage_rows(
     account_id: Annotated[int, Field(description="from list_accounts; not a property")],
     source: Annotated[
@@ -455,16 +465,14 @@ def stage_rows(
                 "Nothing was sent: tik is reading all its files again. Try again in a few minutes."
             )
         # One batch at a time: the same one isn't kept twice, nor more than may wait.
-        lock_portfolio(session, session.get_one(Portfolio, who.portfolio_id))
-        session.expire_all()
+        _lock(session, who)
         # Never with an admin's rights, whoever it is for: a token isn't an admin's.
         service = ImportService(session, settings(), who.portfolio_id)
         if ended := service.discard_stale(datetime.now(UTC)):  # as at an upload
             for stale in ended:
                 drop_created_account(session, session.get_one(Import, stale))
             session.commit()  # they ended, also when this batch is refused
-            lock_portfolio(session, session.get_one(Portfolio, who.portfolio_id))
-            session.expire_all()
+            _lock(session, who)
         account = _account(session, who, account_id)
         file = ReportFile(
             clean_file_name(f"{said}{SUFFIX}"),
