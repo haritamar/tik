@@ -793,6 +793,11 @@
       "keysUnreadable": "אי אפשר לקרוא את המפתחות ששמרתם. הוסיפו אותם שוב.",
       "toSettings": "פתיחת ההגדרות",
       "failed": "המשיכה נכשלה:",
+      "fetch_refused": "הברוקר סירב לחיבור. זה לא בהכרח אומר שתוקף המפתחות פג. נסו שוב מאוחר יותר, או הורידו את הדוח מאתר הברוקר והוסיפו אותו כאן.",
+      "token_expired": "תוקף האסימון של Interactive Brokers פג. צרו אסימון חדש באתר שלהם, תחת Flex Queries ואז Flex Web Service Configuration, והחליפו את האסימון השמור.",
+      "token_invalid": "Interactive Brokers לא מזהים את האסימון השמור. העתיקו אותו שוב מהאתר שלהם, תחת Flex Queries ואז Flex Web Service Configuration, או צרו אסימון חדש, והחליפו את האסימון השמור.",
+      "token_ip": "האסימון של Interactive Brokers מוגבל לכתובות IP מסוימות, והכתובת של tik לא ביניהן. צרו אסימון ללא ההגבלה באתר שלהם, תחת Flex Queries ואז Flex Web Service Configuration, והחליפו את האסימון השמור.",
+      "replaceToken": "האסימון מוגדר ב־{{names}} בקובץ ‎.env של tik או בסביבה.",
       "busy": "המקור הזה כבר נמשך עבור תיק אחר.",
       "label": "משיכה עכשיו: {{account}}"
     },

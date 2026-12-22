@@ -762,6 +762,11 @@
       "keysUnreadable": "Your saved keys can't be read. Add them again.",
       "toSettings": "Open Settings",
       "failed": "The fetch failed:",
+      "fetch_refused": "The broker refused the connection. This doesn't necessarily mean that your keys expired. Try again later, or download the report from the broker's site and add it here.",
+      "token_expired": "Your Interactive Brokers token has expired. Create a new one on their site, under Flex Queries → Flex Web Service Configuration, and replace the saved one.",
+      "token_invalid": "Interactive Brokers doesn't recognise the saved token. Copy it again from their site, under Flex Queries → Flex Web Service Configuration, or create a new one, and replace the saved one.",
+      "token_ip": "Your Interactive Brokers token is limited to certain IP addresses, and tik's isn't one of them. Create a token without that limit on their site, under Flex Queries → Flex Web Service Configuration, and replace the saved one.",
+      "replaceToken": "The token is {{names}} in tik's .env file or the environment.",
       "busy": "This source is already being fetched for another portfolio.",
       "label": "Fetch {{account}} now"
     },

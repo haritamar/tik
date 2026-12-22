@@ -44,7 +44,9 @@ from tik.importers.detect import UnrecognizedFormatError
 from tik.importers.workbook import WorkbookError
 from tik.ingest.assign import drop_created_account
 from tik.ingest.fetch import (
+    KEY_NAMES,
     SOURCES,
+    TOKEN_REASONS,
     FetchError,
     MissingKeysError,
     configured,
@@ -188,7 +190,9 @@ def run_fetch(db: Database, settings: Settings, job_id: int, source: str) -> Non
             except MissingKeysError as e:
                 error, result["code"], result["names"] = str(e), "keys_missing", list(e.names)
             except FetchError as e:
-                error, result["code"] = str(e), "fetch_failed"
+                error, result["code"] = str(e), e.reason
+                if e.reason in TOKEN_REASONS.values() and not result.get("stored_keys"):
+                    result["names"] = [KEY_NAMES[source][0]]  # local: the variable to replace
                 record_error(
                     db, kind=ErrorKind.FETCH_FAILED, stage="fetch", exc=e, codes=e.codes,
                     portfolio_id=portfolio_id, user_id=user_id, institution=source,

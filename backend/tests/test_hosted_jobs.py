@@ -526,6 +526,13 @@ def test_a_partial_refresh_stored_by_an_earlier_release_still_exits_zero(db: Dat
     assert _job_outcome(db, other) == 1
 
 
+def test_a_fetch_the_broker_refused_raises_no_alert() -> None:
+    from tik.cli import USER_LEVEL_CODES
+    from tik.ingest.fetch import REASONS
+
+    assert {*REASONS.values(), "fetch_failed"} <= USER_LEVEL_CODES
+
+
 def test_job_run_refuses_unknown_and_not_pending(db: Database) -> None:
     assert main(["job", "run", "424242"]) == 1
     for status in (JobStatus.RUNNING, JobStatus.SUCCEEDED, JobStatus.FAILED):

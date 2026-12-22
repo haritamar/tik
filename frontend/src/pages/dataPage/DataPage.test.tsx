@@ -3576,6 +3576,40 @@ describe("the Data page", () => {
       expect(await screen.findByText(s.errors.fetch_busy)).toBeInTheDocument();
     });
 
+    it("words a refused connection and a rejected token, with where to replace it", async () => {
+      fetchState("ibkr");
+      const failing = (error_code: string, error_names: string[] = []) => {
+        state.writes["POST /api/imports/fetch/ibkr"] = () => [
+          200,
+          job({
+            id: 4,
+            kind: "fetch_ibkr",
+            status: "failed",
+            error: "IBKR's own words",
+            error_code,
+            error_names,
+          }),
+        ];
+        fireEvent.click(screen.getByRole("button", { name: "Fetch Coins now" }));
+      };
+      renderPage();
+      await screen.findByRole("button", { name: "Fetch Coins now" });
+      failing("fetch_refused");
+      expect(await screen.findByText(s.fetch.fetch_refused)).toBeInTheDocument();
+      for (const code of ["token_expired", "token_invalid", "token_ip"] as const) {
+        failing(code);
+        expect(await screen.findByText(s.fetch[code], { exact: false })).toBeInTheDocument();
+        expect(screen.getByRole("link", { name: s.fetch.toSettings })).toHaveAttribute(
+          "href",
+          "#/settings",
+        );
+      }
+      failing("token_expired", ["IBKR_FLEX_TOKEN"]);
+      expect(await screen.findByText(/IBKR_FLEX_TOKEN/)).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: s.fetch.toSettings })).toBeNull();
+      expect(screen.queryByText("IBKR's own words")).toBeNull();
+    });
+
     it("offers no fetch for a file account, nor to a viewer", async () => {
       fetchState("otsar");
       renderPage();
