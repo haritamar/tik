@@ -80,6 +80,7 @@ from tik.properties import (
     compare_sales,
     delete_property,
     delete_value,
+    hold,
     index_of,
     nadlan_page,
     nadlan_url,
@@ -337,6 +338,7 @@ def update_property(
     account = session.get_one(Account, details.account_id)
     try:
         costs = None if body.costs is None else _costs(body.costs)
+        hold(session, details)  # before anything is read that the typed rows rest on
         if costs is not None:  # the old ones' days don't hold back a purchase day moved with them
             replace_costs(session, details.account_id, [])
         if body.first_value is not None:

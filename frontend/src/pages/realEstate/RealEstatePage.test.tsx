@@ -524,9 +524,8 @@ describe("the form", () => {
         area_sqm: "64",
         has_mortgage: false,
         nadlan_link: null,
-        costs: [{ amount: "30000", date: null, kind: null }],
       },
-    });
+    }); // the costs didn't change, so they aren't sent again
   });
 
   it("asks for the purchase afresh when the property started from a known value", async () => {

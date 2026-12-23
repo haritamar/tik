@@ -194,7 +194,7 @@ def test_they_go_with_the_property(client: TestClient) -> None:
     url = f"/api/properties/{home['account_id']}"
     [listed] = client.get("/api/properties").json()
     asked = listed["rows"]
-    assert asked == 3
+    assert asked == 0  # no file's: the question doesn't count them, and no backup is taken
     gone = client.delete(f"{url}?rows={asked}")
     assert gone.status_code == 204, gone.text
     with database(client).sessions() as session:
@@ -244,3 +244,32 @@ def test_a_sum_typed_before_the_rows_becomes_one(client: TestClient) -> None:
 def test_the_form_keeps_a_kind_it_was_given(client: TestClient) -> None:
     home = add(client, costs=[{"amount": "1", "kind": "index_linkage"}])
     assert home["costs"][0]["kind"] == CostKind.INDEX_LINKAGE.value
+
+
+def test_typed_days_hold_back_nothing_while_a_file_states_the_costs(client: TestClient) -> None:
+    """They count in nothing then, and the form doesn't show them."""
+    home = add(client, costs=[{"amount": "5", "date": "2023-02-01"}])["account_id"]
+    save(client, "01/05/2023,purchase_costs,owner,ILS,8000,lawyer,")
+    moved = client.patch(f"/api/properties/{home}", json={"first_value": first("2023-03-01")})
+    assert moved.status_code == 200, moved.text
+
+
+def test_typed_rows_change_under_the_portfolios_lock(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Their transactions are deleted and made again: two writers at once would double them."""
+    import tik.properties
+
+    held: list[int] = []
+    real = tik.properties.lock_portfolio
+    monkeypatch.setattr(
+        tik.properties, "lock_portfolio", lambda s, p: (held.append(p.id), real(s, p))
+    )
+    home = add(client, costs=THREE)["account_id"]
+    assert held
+    held.clear()
+    client.patch(f"/api/properties/{home}", json={"costs": []})
+    assert held
+    held.clear()
+    value(client, home, "2024-01-01", "1100000")
+    assert held

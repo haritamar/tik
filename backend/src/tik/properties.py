@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
+from tik.access import lock_portfolio
 from tik.analytics.comparable_sales import ROUNDING, Comparison, Sale, compare
 from tik.analytics.property_value import first_day, load_home
 from tik.config import Settings
@@ -46,7 +47,14 @@ from tik.db.models import (
 from tik.ingest.queue import mark_previews_due, release_raw
 from tik.ingest.raw_store import raw_store
 from tik.marketdata.house_places import is_published, series_of_town
-from tik.reconcile.typed_rows import TYPED_ACTION, Cost, costs_of, replace_costs, sync_property
+from tik.reconcile.typed_rows import (
+    TYPED_ACTION,
+    Cost,
+    costs_of,
+    replace_costs,
+    stated_by_file,
+    sync_property,
+)
 
 log = logging.getLogger(__name__)
 
@@ -140,12 +148,20 @@ def check_costs(costs: Decimal) -> Decimal:
     return costs
 
 
+def hold(session: Session, details: Property) -> None:
+    """Take the portfolio's lock before the typed rows or the values change: their transactions
+    are deleted and made again, which two requests at once (or an import's commit) would double."""
+    account = session.get_one(Account, details.account_id)
+    lock_portfolio(session, session.get_one(Portfolio, account.portfolio_id))
+
+
 def set_costs(session: Session, details: Property, costs: Sequence[Cost], today: date) -> None:
     """The costs of buying it, each a payment of its own; they replace those typed before. Only a
     property with a purchase has them, and none is dated before it (it would count in no figure)
     or after today. One with no day counts on the purchase day, wherever that is moved to."""
     if len(costs) > MOST_COSTS:
         raise PropertyError("too_many_costs", f"at most {MOST_COSTS} costs of buying")
+    hold(session, details)
     start = start_of(session, details)
     if costs and start.kind is not PropertyValueKind.PURCHASE:
         raise PropertyError("costs_without_purchase", "purchase costs need a purchase")
@@ -232,6 +248,7 @@ def start_of(session: Session, details: Property) -> PropertyValue:
 def set_start(session: Session, details: Property, value: Value, today: date) -> PropertyValue:
     """Correct the value the property starts from. A purchase given to a property that had only
     values is one more fact about it: the values known after it stay."""
+    hold(session, details)
     old = start_of(session, details)
     value = _checked(details.country, value, today)
     adds = (
@@ -276,7 +293,10 @@ def _keeps_rows(session: Session, account_id: int, values: list[PropertyValue]) 
             Transaction.raw_action != TYPED_ACTION,
         )
     )
-    if any(v.kind is PropertyValueKind.PURCHASE for v in values):  # else they go with it
+    # Without a purchase they go with it; while a file states the costs they count in nothing.
+    if any(v.kind is PropertyValueKind.PURCHASE for v in values) and not stated_by_file(
+        session, account_id
+    ):
         typed = session.scalar(
             select(func.min(PropertyRow.date)).where(PropertyRow.account_id == account_id)
         )
@@ -292,6 +312,7 @@ def set_value(
     session: Session, details: Property, value: Value, today: date, old: PropertyValue | None = None
 ) -> PropertyValue:
     """Add a dated value, or correct `old`."""
+    hold(session, details)
     value = _checked(details.country, value, today)
     new = PropertyValue(account_id=details.account_id, date=value.day, amount=value.amount,
                         kind=value.kind, month_only=value.month_only, low=value.low,
@@ -392,6 +413,7 @@ def save_sales(
 
 
 def delete_value(session: Session, details: Property, value: PropertyValue) -> None:
+    hold(session, details)
     left = [v for v in values_of(session, details.account_id) if v is not value]
     if not left:
         raise PropertyError("last_value", "a property needs at least one value")
@@ -404,10 +426,16 @@ def delete_value(session: Session, details: Property, value: PropertyValue) -> N
 def rows_of(session: Session, account_id: int) -> int:
     """How many rows of files are recorded on the property. What a mortgage's statement says
     of a loan's year counts as one beside its payments, and so does a monthly notice: a file of
-    either can have no transaction."""
-    return sum(
+    either can have no transaction. The costs typed in its form are no file's: their transactions
+    don't count."""
+    files = session.scalar(
+        select(func.count()).where(
+            Transaction.account_id == account_id, Transaction.raw_action != TYPED_ACTION
+        )
+    )
+    return (files or 0) + sum(
         session.scalar(select(func.count()).where(of == account_id)) or 0
-        for of in (Transaction.account_id, LoanYear.account_id, LoanNotice.account_id)
+        for of in (LoanYear.account_id, LoanNotice.account_id)
     )
 
 

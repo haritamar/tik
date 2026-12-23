@@ -205,6 +205,14 @@ export function PropertyForm({
         : national && places.data
           ? { index_series: places.data.national }
           : {};
+    const typed = costs
+      .filter((c) => !isBlankCost(c))
+      .map((c) => ({
+        amount: amountOf(c.amount) ?? "",
+        date: c.date === "" ? null : c.date,
+        kind: c.kind === "" ? null : c.kind,
+      }));
+    const stored = property?.costs.map((c) => ({ amount: c.amount, date: c.date, kind: c.kind }));
     const details = {
       name: name.trim(),
       occupancy: use,
@@ -213,17 +221,8 @@ export function PropertyForm({
       area_sqm: amountOf(sqm),
       ...(country === "IL" ? { nadlan_link: nadlan.trim() || null } : {}),
       has_mortgage: mortgage === "unknown" ? null : mortgage === "yes",
-      ...(asksCosts
-        ? {
-            costs: costs
-              .filter((c) => !isBlankCost(c))
-              .map((c) => ({
-                amount: amountOf(c.amount) ?? "",
-                date: c.date === "" ? null : c.date,
-                kind: c.kind === "" ? null : c.kind,
-              })),
-          }
-        : {}),
+      // Only when they changed: saving them again would make their rows anew.
+      ...(asksCosts && JSON.stringify(typed) !== JSON.stringify(stored) ? { costs: typed } : {}),
       ...series,
     };
     const onSuccess = onClose;
