@@ -1813,6 +1813,14 @@ def test_the_demos_mortgage_asks_for_one_notice(
     assert [m["basis"] for m in last["months"]].count("worked_out") == 1
     assert float(last["difference"]) == 0
     assert home["estimate"]["mortgage_known_from"] is None  # from the purchase on
+    # Its price was paid in three payments, one of them the mortgage's loan, and what is left of
+    # the price is still owed to the seller.
+    assert [(p["amount"], p["paid_by"]) for p in home["payments"]] == [
+        ("370000", "owner"), ("900000", "mortgage"), ("280000", "owner"),
+    ]  # fmt: skip
+    assert float(home["to_pay"]) == 300_000
+    assert float(home["estimate"]["owed_to_seller"]) == 300_000
+    assert home["estimate"]["loan_gap"] is None
     # The rented one has only its yearly statements, and a line of cash on cash.
     assert flat["mortgage"]["missing_notices"] == []
     assert figures["cash_on_cash"]["end"] == f"{TODAY.year - 1}-12-31"
