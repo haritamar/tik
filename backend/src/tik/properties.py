@@ -49,6 +49,7 @@ from tik.ingest.raw_store import raw_store
 from tik.marketdata.house_places import is_published, series_of_town
 from tik.reconcile.typed_rows import (
     TYPED_ACTION,
+    TYPED_PARSER,
     Cost,
     costs_of,
     replace_costs,
@@ -293,7 +294,8 @@ def _keeps_rows(session: Session, account_id: int, values: list[PropertyValue]) 
             Transaction.raw_action != TYPED_ACTION,
         )
     )
-    # Without a purchase they go with it; while a file states the costs they count in nothing.
+    # Without a purchase they go with it. While a file states the costs they count in nothing, and
+    # one the purchase moves past becomes undated (`sync_property`).
     if any(v.kind is PropertyValueKind.PURCHASE for v in values) and not stated_by_file(
         session, account_id
     ):
@@ -469,7 +471,10 @@ def delete_property(
     if recorded != rows:
         raise PropertyError("has_rows", f"{recorded} recorded rows would go with the property")
     files = session.scalars(select(Import).where(Import.account_id == account.id)).all()
-    if recorded or any(imp.status is ImportStatus.COMMITTED for imp in files):
+    # The import of the typed costs is made from the form's rows: no file was saved for it.
+    if recorded or any(
+        i.status is ImportStatus.COMMITTED and i.parser_version != TYPED_PARSER for i in files
+    ):
         backup_database(session, settings, "delete")
     done = [i for i in files if i.status in (ImportStatus.COMMITTED, ImportStatus.DISCARDED)]
     gone = {imp.id for imp in done}
