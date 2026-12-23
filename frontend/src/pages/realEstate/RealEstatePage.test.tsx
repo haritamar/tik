@@ -931,6 +931,55 @@ describe("a price paid in several payments", () => {
     expect(sent[0]?.body).not.toHaveProperty("payments");
   });
 
+  describe("typed payments a file replaced that refuse a lower price", () => {
+    async function refused() {
+      serve([{ ...withPayments, payments_in_rows: true }], [FLAT_FIGURES], {
+        change: ["typed_payments_above_price"],
+      });
+      renderWithProviders(<RealEstatePage />);
+      fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
+      const box = await screen.findByRole("dialog");
+      type(box, /^Purchase price/, "450000");
+      expect(within(box).queryByLabelText("Amount of payment 1")).toBeNull();
+      fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+      expect(await within(box).findByLabelText("Amount of payment 1")).toHaveValue("300000");
+      expect(sent[0]?.body).not.toHaveProperty("payments");
+      expect(box).toHaveTextContent("The payments you typed before adding the file come to more");
+      expect(box).toHaveTextContent("They count again if the file is removed");
+      expect(box).toHaveTextContent("The payments come to ₪500,000, more than the price");
+      return box;
+    }
+
+    it("are shown, and corrected with the price", async () => {
+      const box = await refused();
+      fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+      expect(sent).toHaveLength(1); // still above it
+      type(box, /^Amount of payment 1/, "250000");
+      expect(within(box).queryByRole("status")).toBeNull(); // the file says what is to pay
+      fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+      await waitFor(() => {
+        expect(sent).toHaveLength(2);
+      });
+      expect(sent[1]?.body).toMatchObject({
+        first_value: { amount: "450000" },
+        payments: [
+          { date: "2022-03-01", amount: "250000", paid_by: "owner" },
+          { date: "2022-06-01", amount: "200000", paid_by: "mortgage" },
+        ],
+      });
+    });
+
+    it("are shown, and removed with the box", async () => {
+      const box = await refused();
+      fireEvent.click(within(box).getByRole("checkbox", { name: /Paid in several payments/ }));
+      fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+      await waitFor(() => {
+        expect(sent).toHaveLength(2);
+      });
+      expect(sent[1]?.body).toMatchObject({ first_value: { amount: "450000" }, payments: [] });
+    });
+  });
+
   it("sends [] when the payments are taken away", async () => {
     const box = await openForm(withPayments);
     fireEvent.click(within(box).getByRole("checkbox", { name: /Paid in several payments/ }));

@@ -217,7 +217,7 @@ def test_typed_payments_fit_the_purchase_when_a_file_stops_stating_them(client: 
     save(client, "01/05/2023,purchase_payment,owner,ILS,400000,,")
     later = {**BOUGHT, "date": "2023-03-01"}
     error(client.patch(url, json={"first_value": {**later, "amount": "900000"}}), 422,
-          "payments_above_price")  # fmt: skip
+          "typed_payments_above_price")  # fmt: skip
     moved = client.patch(url, json={"first_value": later})
     assert moved.status_code == 200, moved.text
     without = rows_file("02/05/2023,rent,owner,ILS,100,,")  # its period again, with no payment
@@ -231,6 +231,62 @@ def test_typed_payments_fit_the_purchase_when_a_file_stops_stating_them(client: 
     # Moved back, the purchase leaves the first its own day again.
     assert client.patch(url, json={"first_value": BOUGHT}).status_code == 200
     assert equity(client, "2023-01-01") == 200000
+
+
+@pytest.mark.parametrize("fixed", [[paid("2023-01-01", "900000")], []])
+def test_a_price_is_corrected_with_the_typed_payments_a_file_replaced(
+    client: TestClient, fixed: list[dict[str, str]]
+) -> None:
+    """The price and one typed payment had 100,000 of index linkage in them; the file's payments
+    don't. The price is refused until the typed one is corrected or removed in the same save."""
+    home = add(client, first_value=BOUGHT, payments=[paid("2023-01-01", "1000000")])["account_id"]
+    save(client, "01/01/2023,purchase_payment,owner,ILS,400000,,",
+         "01/06/2023,purchase_payment,owner,ILS,500000,,")  # fmt: skip
+    url = f"/api/properties/{home}"
+    lower = {"first_value": {**BOUGHT, "amount": "900000"}}
+    error(client.patch(url, json=lower), 422, "typed_payments_above_price")
+    still = client.patch(url, json={**lower, "payments": [paid("2023-01-01", "900001")]})
+    error(still, 422, "payments_above_price")
+    assert listed(client)["values"][0]["amount"] == "1000000"  # all or nothing
+    done = client.patch(url, json={**lower, "payments": fixed})
+    assert done.status_code == 200, done.text
+    assert [p["amount"] for p in done.json()["payments"]] == [p["amount"] for p in fixed]
+    # The file's still count, and only they.
+    assert [equity(client, d) for d in ("2023-01-01", "2023-06-01")] == [400000, 900000]
+    # Below what the file states, the typed ones aren't what refuses it.
+    under = {"first_value": {**BOUGHT, "amount": "800000"}, "payments": []}
+    error(client.patch(url, json=under), 422, "payments_above_price")
+
+
+@pytest.mark.postgres
+def test_a_rebuild_keeps_typed_payments_the_purchase_moved_past(client: TestClient) -> None:
+    """The purchase day moved past the owner's payment and the mortgage's while a file stated the
+    payments. Once it doesn't, both count on the purchase day, before and after a rebuild, and the
+    loan its statements show was paid out then; moved back, each has its own day again."""
+    payments = [paid("2023-01-01", "400000"), paid("2023-02-01", "600000", "mortgage")]
+    home = add(client, first_value=BOUGHT, payments=payments, has_mortgage=True)["account_id"]
+    url = f"/api/properties/{home}"
+    save(client, "01/05/2023,purchase_payment,owner,ILS,400000,,")
+    moved = client.patch(url, json={"first_value": {**BOUGHT, "date": "2023-03-01"}})
+    assert moved.status_code == 200, moved.text
+    without = rows_file("02/05/2023,rent,owner,ILS,100,,")
+    imp = staged(upload(client, **{"h.csv": without})["h.csv"])
+    assert commit(client, imp["id"], confirm_removals=True).status_code == 200
+
+    def found() -> Any:
+        rows = get_rows(client, property_item="purchase_payment", order="asc")
+        return [(r["value_date"], r["amount_ccy"], r["paid_by"], r["external"]) for r in rows]
+
+    on_day = [("2023-03-01", "400000", "owner", True), ("2023-03-01", "600000", "mortgage", False)]
+    assert found() == on_day
+    assert main(["rebuild", "--yes"]) == 0
+    assert found() == on_day
+    two_statements(client, home)
+    days = ("2023-03-01", "2023-07-15", "2024-12-31")
+    assert [equity(client, d) for d in days] == [400000, 410000, 420000]
+    assert listed(client)["estimate"]["loan_gap"] is None
+    assert client.patch(url, json={"first_value": BOUGHT}).status_code == 200
+    assert [r[0] for r in found()] == ["2023-01-01", "2023-02-01"]
 
 
 def test_a_file_that_pays_more_than_the_price_is_refused(client: TestClient) -> None:

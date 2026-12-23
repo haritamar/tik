@@ -216,16 +216,25 @@ def set_payments(
 
 def _holds_payments(session: Session, account_id: int, price: Decimal) -> None:
     """A lower price must still hold its payments: a file's, and those typed, which count again
-    once no file states any."""
+    once no file states any. The form doesn't show the typed ones while a file's count, so their
+    refusal then has a code of its own, on which it does."""
     in_files = session.scalars(
         select(Transaction.amount_ccy).where(
             Transaction.account_id == account_id,
             Transaction.property_item == PropertyItem.PURCHASE_PAYMENT,
             Transaction.raw_action.not_in(TYPED_ACTIONS),
         )
-    )
-    _within_price(price, list(in_files))
-    _within_price(price, [p.amount for p in payments_of(session, account_id)])
+    ).all()
+    _within_price(price, in_files)
+    typed = [p.amount for p in payments_of(session, account_id)]
+    if in_files and sum(typed, Decimal(0)) > price:
+        raise PropertyError(
+            "typed_payments_above_price",
+            f"the payments typed before a file stated them come to {sum(typed, Decimal(0)):,.2f}, "
+            f"more than the price of {price:,.2f}: they count again once no file states any, so "
+            "correct or remove them too",
+        )
+    _within_price(price, typed)
 
 
 def _within_price(price: Decimal, payments: Sequence[Decimal]) -> None:

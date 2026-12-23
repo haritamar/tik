@@ -198,9 +198,11 @@ export function PropertyForm({
   const costsInFile = figures?.costs_in_rows === true;
   const asksCosts = from === "bought" && !costsInFile;
   const isDay = (day: string) => day !== "" && day <= today;
-  // A file's payments count instead of those typed: the form then only says so.
+  // A file's payments count instead of those typed: the form then only says so, until the typed
+  // ones are what refuses the price. They count again without the file, so they must fit it too.
   const paymentsInFile = property?.payments_in_rows === true;
-  const asksPayments = from === "bought" && !paymentsInFile;
+  const [showTyped, setShowTyped] = useState(false);
+  const asksPayments = from === "bought" && (!paymentsInFile || showTyped);
   const listed = asksPayments && several ? payments.filter((p) => !isBlankPayment(p)) : [];
   const paid = sumDecimals(listed.map((p) => amountOf(p.amount) ?? "0"));
   const priceOk = amountOf(price);
@@ -273,8 +275,7 @@ export function PropertyForm({
     const changedPayments = JSON.stringify(typedPayments) !== JSON.stringify(storedPayments ?? []);
     const details = {
       ...(changedPayments &&
-      !(paymentsInFile && from === "bought") &&
-      (asksPayments || (property?.payments.length ?? 0) > 0)
+      (asksPayments || (from !== "bought" && (property?.payments.length ?? 0) > 0))
         ? { payments: typedPayments }
         : {}),
       name: name.trim(),
@@ -321,7 +322,12 @@ export function PropertyForm({
       start.kind !== first.kind;
     save.mutate(
       { id: property.account_id, body: { ...details, ...(moved ? { first_value: first } : {}) } },
-      { onSuccess },
+      {
+        onSuccess,
+        onError: (error) => {
+          if (errorCode(error) === "typed_payments_above_price") setShowTyped(true);
+        },
+      },
     );
   }
 
@@ -458,6 +464,7 @@ export function PropertyForm({
           {from === "bought" && paymentsInFile && (
             <Text fz={14} c={token("muted")}>
               {t("realEstate.form.paymentsInFile")}
+              {showTyped && ` ${t("realEstate.form.paymentsTyped")}`}
             </Text>
           )}
           {asksPayments && (
@@ -550,11 +557,14 @@ export function PropertyForm({
                         })}
                       </Note>
                     ) : (
-                      <Text fz={14} role="status">
-                        {t("realEstate.form.toPay", {
-                          amount: formatMoney(toPay, currency, language),
-                        })}
-                      </Text>
+                      // With a file's payments counting, what is still to pay isn't up to these.
+                      !paymentsInFile && (
+                        <Text fz={14} role="status">
+                          {t("realEstate.form.toPay", {
+                            amount: formatMoney(toPay, currency, language),
+                          })}
+                        </Text>
+                      )
                     ))}
                 </>
               )}
