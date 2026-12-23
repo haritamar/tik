@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 
 from mcp_types import CallToolResult
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from tik.analytics.classification import Classifier
@@ -31,15 +32,15 @@ from tik.connector.names import (
     listed,
     named,
 )
-from tik.db.enums import AssetClass
-from tik.db.models import Portfolio
+from tik.db.enums import AssetClass, Occupancy, PropertyItem
+from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
 from tik.reconcile.freshness import local_today
 from tik.reconcile.fund_questions import held_security_ids
 
 Kind = Literal[
     "report_overdue", "days_not_covered", "period_estimated", "no_price", "price_estimated",
     "no_exchange_rate", "no_statement", "history_cut", "no_ticker", "no_fee", "no_class",
-    "pension_track_data", "no_holdings", "check_failed", "mortgage_notices",
+    "pension_track_data", "no_holdings", "check_failed", "mortgage_notices", "no_rent",
 ]  # fmt: skip
 
 
@@ -334,6 +335,49 @@ def _mortgages(session: Session, portfolio: Portfolio, names: Names) -> Iterator
                 )  # fmt: skip
 
 
+def _whole_months(start: date, today: date) -> list[date]:
+    """The first day of each whole month from `start` to the one before today's."""
+    months = []
+    month = start if start.day == 1 else month_end(start) + timedelta(days=1)
+    while month_end(month) < today.replace(day=1):
+        months.append(month)
+        month = month_end(month) + timedelta(days=1)
+    return months
+
+
+def _rents(session: Session, portfolio: Portfolio, names: Names) -> Iterator[Missing]:
+    """The months since a rented property is known in which no rent was collected. Rent is a row of
+    the day it was collected, and nothing says when a home stood empty, so this only asks."""
+    known = session.execute(
+        select(Property.account_id, func.min(PropertyValue.date))
+        .join(Account, Account.id == Property.account_id)
+        .join(PropertyValue, PropertyValue.account_id == Property.account_id)
+        .where(Account.portfolio_id == portfolio.id, Property.occupancy == Occupancy.RENTED)
+        .group_by(Property.account_id)
+        .order_by(Property.account_id)
+    )
+    for account_id, start in known.all():
+        days = session.scalars(
+            select(Transaction.value_date).where(
+                Transaction.account_id == account_id,
+                Transaction.property_item == PropertyItem.RENT,
+            )
+        )
+        paid = {day.replace(day=1) for day in days}
+        account = names.account(account_id)
+        months = [m for m in _whole_months(start, local_today()) if m not in paid]
+        for first, last in _month_runs(months):
+            yield _item(
+                "no_rent",
+                f"No rent of {called(account)} is in for {day(first)} to {day(last)}.",
+                "Only a suggestion, nothing waits on it: the rent collected in those months, and a "
+                "manager's fee and payout, which stage_rows sends from a statement, a bank's line "
+                "or an email. Nothing is missing if it stood empty or was lived in, or if the rent "
+                "of several months was paid at once. list_prepared says what already waits.",
+                account, start=first, end=last,
+            )  # fmt: skip
+
+
 def list_missing() -> Annotated[CallToolResult, AllMissing]:
     who = caller()
     with sessions()() as session:
@@ -345,6 +389,7 @@ def list_missing() -> Annotated[CallToolResult, AllMissing]:
                 *_figures(session, portfolio, names),
                 *_facts(session, portfolio, names),
                 *_mortgages(session, portfolio, names),
+                *_rents(session, portfolio, names),
             ],
             added_at=data_page(),
         )

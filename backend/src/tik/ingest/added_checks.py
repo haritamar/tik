@@ -18,17 +18,26 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.property_value import cash_moved
-from tik.db.enums import ImportStatus, PropertyItem, TransactionType
+from tik.db.enums import AccountKind, ImportStatus, PropertyItem, TransactionType
 from tik.db.models import Account, Import, Security, StagedTransaction, Transaction
 from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.base import ZERO, ParsedTransaction, ParseResult
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION
 from tik.ingest import added_rows
 from tik.reconcile.track_estimate import TRACK_PARSER
+from tik.reconcile.typed_rows import TYPED_PARSER
 from tik.reconcile.unreported import UNREPORTED_PARSER
 
 ALIKE_DAYS = 10  # a document and a report can date one movement this far apart
+ONE_OFF_DAYS = 45  # a bill and the manager's statement that lists it can be a month apart
 CENT = Decimal("0.01")
+# What a property's money went to that doesn't come again every month
+# (docs/plan/05-parsers/07-manual-history.md, "A property's rent and costs").
+ONE_OFF = {
+    PropertyItem.REPAIR, PropertyItem.INSURANCE, PropertyItem.PROPERTY_TAX,
+    PropertyItem.ACCOUNTING, PropertyItem.OTHER_COST, PropertyItem.IMPROVEMENT,
+    PropertyItem.PURCHASE_COSTS, PropertyItem.PURCHASE_PAYMENT, PropertyItem.DEPOSIT,
+}  # fmt: skip
 
 Row = Transaction | StagedTransaction | ParsedTransaction
 
@@ -137,7 +146,8 @@ def check(session: Session, imp: Import, account: Account, result: ParseResult) 
         others = [
             a
             for a, other in (*saved, *waiting, *earlier)
-            if _alike(row, other) and not _told_there(session, a, row.external_id)
+            if _alike(row, other, one_document=a.where is Where.SAME_BATCH)
+            and not _told_there(session, a, row.external_id)
         ]
         answered = set(different.get(number) or ())
         check_ = RowCheck(
@@ -173,12 +183,15 @@ def _key(row: Row) -> str | None:
     return row.security_key if isinstance(row, StagedTransaction) else None
 
 
-def _alike(row: ParsedTransaction, other: Row) -> bool:
+def _alike(row: ParsedTransaction, other: Row, *, one_document: bool = False) -> bool:
     """The same direction, currency and amount, at most `ALIKE_DAYS` apart. Units that moved with
     no money: as many of them, by the same kind of movement."""
-    if row.currency != other.currency or abs(row.value_date - other.value_date) > timedelta(
-        days=ALIKE_DAYS
-    ):
+    if row.currency != other.currency:
+        return False
+    apart = abs(row.value_date - other.value_date).days
+    if row.property_item is not None and other.property_item is not None:
+        return _alike_of_home(row, other, apart, one_document)
+    if apart > ALIKE_DAYS:
         return False
     if row.amount_ccy or other.amount_ccy:
         return bool((_sizes(row) & _sizes(other)) - {ZERO})
@@ -186,6 +199,28 @@ def _alike(row: ParsedTransaction, other: Row) -> bool:
         return False
     keys = _key(row), _key(other)
     return abs(row.quantity) == abs(other.quantity) and (None in keys or keys[0] == keys[1])
+
+
+def _comes_in(row: Row) -> bool:
+    """Whether a property's row is money that came in, whoever's hands it went through: the sign of
+    its amount says how it counts, so an improvement is above zero when the owner paid it and below
+    when the manager did."""
+    return row.property_item in (PropertyItem.RENT, PropertyItem.DEPOSIT)
+
+
+def _alike_of_home(row: Row, other: Row, apart: int, one_document: bool) -> bool:
+    """A property's rows: two one-off ones may be further apart, as two documents can state one; a
+    document that lists the same amount twice, a month apart, has two. A monthly fee comes again and
+    again, so it never looks like another."""
+    items = {row.property_item, other.property_item}
+    if PropertyItem.MANAGEMENT_FEE in items:
+        return False
+    far = items <= ONE_OFF and not one_document
+    return (
+        apart <= (ONE_OFF_DAYS if far else ALIKE_DAYS)
+        and _comes_in(row) is _comes_in(other)
+        and abs(row.amount_ccy) == abs(other.amount_ccy)
+    )
 
 
 def _told_there(session: Session, of: Alike, key: str) -> bool:
@@ -231,11 +266,14 @@ def _saved(
     session: Session, account: Account, rows: Sequence[ParsedTransaction]
 ) -> list[tuple[Alike, Row]]:
     """The account's saved rows around the batch's days, from any source; not what tik worked out
-    itself for a report that gives no movements, which no document states."""
+    itself for a report that gives no movements, which no document states. Nor what was typed in a
+    property's form: a file's costs of buying or payments of the price count instead of all of those
+    (`ImportService._typed_replaced` says so), so one left out as the same would count nowhere."""
     if not rows:
         return []
     days = [t.value_date for t in rows]
-    near = timedelta(days=ALIKE_DAYS)
+    is_home = account.account_kind is AccountKind.PROPERTY
+    near = timedelta(days=ONE_OFF_DAYS if is_home else ALIKE_DAYS)
     found = session.execute(
         select(Transaction, Import, Security.name)
         .join(Import, Import.id == Transaction.import_id)
@@ -245,6 +283,7 @@ def _saved(
             Transaction.value_date.between(_shift(min(days), -near), _shift(max(days), near)),
             Import.parser_version.is_distinct_from(UNREPORTED_PARSER),
             Import.parser_version.is_distinct_from(TRACK_PARSER),
+            Import.parser_version.is_distinct_from(TYPED_PARSER),
         )
         .order_by(Transaction.value_date, Transaction.id)
     )

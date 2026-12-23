@@ -1151,7 +1151,8 @@
       },
       "through": {
         "owner": "the owner",
-        "manager": "the manager"
+        "manager": "the manager",
+        "mortgage": "the mortgage"
       },
       "showAll": "Show all {{count}} rows",
       "showFewer": "Show fewer rows",
@@ -2304,8 +2305,10 @@
     "property_currency": "This property's amounts are all in {{currency}}. Convert the amounts in rows {{rows}}.",
     "property_rows_early": "The property is known from {{start}}, and rows {{rows}} are from before that day. Remove them, or correct the day the property is known from.",
     "property_costs_replaced": "The costs of buying in this file come to {{amount}}. They will count instead of the {{typed_amount}} you entered with the property. If the file doesn't list all the costs, add the missing ones to it.",
+    "property_payments_replaced": "The payments of the price in this file come to {{amount}}. They will count instead of the {{typed_amount}} you entered with the property. If the file doesn't list all the payments, add the missing ones to it.",
     "property_payments_without_purchase": "Rows {{rows}} are payments of the price, but the property has no purchase. Add the purchase to the file, or remove them.",
     "property_payments_above_price": "The payments of the price in this file come to {{amount}}, more than the price of {{price}}. Index linkage paid on top of the contract price is a cost of buying, not part of the price.",
+    "property_payments_with_saved_above_price": "These payments of the price come to {{amount}}, and to {{total_amount}} with those saved before, more than the price of {{price}}. One of them may be saved already. Index linkage paid on top of the contract price is a cost of buying, not part of the price.",
     "property_cash_negative": "By {{day}}, {{amount}} more had left the cash the property's manager holds than had come in. Check that no rent or deposit is missing. If the manager paid in advance for you, all is well.",
     "corrections_replaced_by_report_one": "A row entered by hand on {{first}} falls inside this report. The report's own figures replace it.",
     "corrections_replaced_by_report_other": "{{count}} rows entered by hand between {{first}} and {{last}} fall inside this report. The report's own figures replace them.",
@@ -2479,7 +2482,9 @@
     "added_rows_same_twice": "Rows {{rows}} were all left out as the same movement. If the document has more than one, keep the others.",
     "added_same_removed": "Rows {{rows}} of “{{source}}” were left out as the same as rows that this file removes. Make sure this file still has those movements.",
     "added_nothing_left": "Every row is left out. Discard these rows, or keep one.",
-    "added_history_runs_past": "These rows say they are the whole record up to {{added_end}}, which is past this file's start ({{start}}). This file's rows replace them for the days of its period, and there is nothing else to do."
+    "added_history_runs_past": "These rows say they are the whole record up to {{added_end}}, which is past this file's start ({{start}}). This file's rows replace them for the days of its period, and there is nothing else to do.",
+    "added_costs_replaced": "The costs of buying in these rows come to {{amount}}. They will count instead of the {{typed_amount}} you entered with the property. If these aren't all the costs, ask the assistant to send the missing ones too.",
+    "added_payments_replaced": "The payments of the price in these rows come to {{amount}}. They will count instead of the {{typed_amount}} you entered with the property. If these aren't all the payments, ask the assistant to send the missing ones too."
   },
   "feedback": {
     "button": "Feedback",

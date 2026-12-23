@@ -44,6 +44,7 @@ from tik.db.models import (
     StagedTransaction,
     Transaction,
 )
+from tik.importers.added import VERSION as ADDED_VERSION
 from tik.ingest.queue import mark_previews_due, release_raw
 from tik.ingest.raw_store import raw_store
 from tik.marketdata.house_places import is_published, series_of_town
@@ -554,12 +555,20 @@ def delete_property(
         i.status is ImportStatus.COMMITTED and i.parser_version != TYPED_PARSER for i in files
     ):
         backup_database(session, settings, "delete")
-    done = [i for i in files if i.status in (ImportStatus.COMMITTED, ImportStatus.DISCARDED)]
+    # A waiting batch of an assistant's is only of this property (its file names the account), so it
+    # goes too, with its rows.
+    done = [
+        i
+        for i in files
+        if i.status in (ImportStatus.COMMITTED, ImportStatus.DISCARDED)
+        or i.parser_version == ADDED_VERSION
+    ]
     gone = {imp.id for imp in done}
     raw_files = sorted({imp.raw_path for imp in done if imp.raw_path})
     for imp in files:  # a waiting one asks again which property it is for
         if imp.id not in gone:
             imp.account_id = None
+    session.execute(delete(StagedTransaction).where(StagedTransaction.import_id.in_(gone)))
     moved = _forget_refreshed(session, account.portfolio_id, gone)
     session.execute(
         update(StagedTransaction)

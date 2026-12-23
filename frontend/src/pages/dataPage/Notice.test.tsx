@@ -111,11 +111,23 @@ describe("NoteText", () => {
             }}
           />
         </p>
+        <p>
+          <NoteText
+            note={{
+              code: "property_payments_with_saved_above_price",
+              params: { amount: "6000", total_amount: "12000", price: "9000", currency: "ILS" },
+              text: "x",
+            }}
+          />
+        </p>
       </>,
     );
     expect(screen.getByText(/Rows 3, 4 are payments of the price/)).toBeInTheDocument();
     expect(
       screen.getByText(/come to ₪1,100,000\.00, more than the price of ₪1,000,000\.00/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/come to ₪6,000\.00, and to ₪12,000\.00 with those saved before/),
     ).toBeInTheDocument();
   });
 
