@@ -64,7 +64,7 @@ export function startingPeriod(imp: Import): { from: string; to: string } {
 function datesStep(imp: Import): Step {
   // Rows an assistant prepared have no period of their own to ask for (the days they cover, if
   // they give any, are stated and not edited here), and no holdings date.
-  if (imp.preview?.added != null || imp.preview?.values != null)
+  if (imp.preview?.added != null || imp.preview?.values != null || imp.preview?.sales != null)
     return { id: "dates", state: "done" };
   if (imp.report_kind === "holdings") {
     if (imp.as_of === null) return { id: "dates", state: "ask", reason: "set" };
@@ -94,6 +94,7 @@ export function importFlow(imp: Import, removalsConfirmed = false): ImportFlow {
     (imp.report_kind === "holdings" ||
       preview?.diff != null ||
       preview?.values != null ||
+      preview?.sales != null ||
       conflicts.length > 0);
   const needsRemovals = preview?.diff?.warning ?? false;
 

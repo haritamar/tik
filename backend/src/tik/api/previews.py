@@ -19,12 +19,15 @@ from tik.api.schemas import (
     AccountQuestionOut,
     AddedBatchOut,
     AddedRowOut,
+    AddedSaleOut,
+    AddedSalesOut,
     AddedValueOut,
     AddedValuesOut,
     AlikeOut,
     AlreadyThereOut,
     CandidateOut,
     ChangedRowOut,
+    ComparisonOut,
     DiffOut,
     EstimatedRowOut,
     ImportNotSavedOut,
@@ -273,6 +276,32 @@ def _values(imp: Import, preview: Preview) -> AddedValuesOut | None:
     )
 
 
+def _sales(imp: Import, preview: Preview) -> AddedSalesOut | None:
+    """What a batch of similar homes' sales says, and the estimate that tik makes of it."""
+    found = preview.sales
+    if found is None:
+        return None
+    return AddedSalesOut(
+        assistant=(imp.summary_json or {}).get(added_rows.ASSISTANT),
+        source=found.batch.source,
+        currency=found.batch.currency,
+        area_sqm=found.area_sqm,
+        sales=[
+            AddedSaleOut(
+                number=s.number, day=s.day, area_sqm=s.area_sqm, price=s.price, share=s.share,
+                rooms=s.rooms, floor=s.floor, built=s.built, kind=s.kind,
+                source_text=s.source_text, unclear=list(s.unclear),
+                left_out=s.number in found.left_out,
+            )
+            for s in found.batch.sales
+        ],
+        counted=list(found.counted),
+        comparison=None if found.comparison is None else ComparisonOut.of(found.comparison),
+        asked_of=found.asked_of,
+        agreed=sorted(found.agreed),
+    )  # fmt: skip
+
+
 def build_preview(
     service: ImportService, imp: Import, preview: Preview | None = None
 ) -> PreviewOut:
@@ -318,6 +347,7 @@ def build_preview(
         token=preview.token,
         added=_added(imp, preview),
         values=_values(imp, preview),
+        sales=_sales(imp, preview),
     )
 
 

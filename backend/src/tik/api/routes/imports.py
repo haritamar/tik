@@ -86,6 +86,7 @@ from tik.errorlog import mark_logged, record_error
 from tik.file_codes import FileCode
 from tik.importers import tax_sales
 from tik.importers.added import VERSION as ADDED_VERSION
+from tik.importers.added_sales import VERSION as SALES_VERSION
 from tik.importers.base import ParseError, ReportFile
 from tik.ingest import added_answers, runs
 from tik.ingest.added_rows import ASSISTANT
@@ -762,14 +763,17 @@ def get_import(
 ) -> ImportOut:
     """One file: for a staged one, the stored preview (`preview_outdated` while it is being
     recomputed). A batch that an assistant sent is previewed with the rights of whoever opens it:
-    the one stored was made without an admin's, or with another person's."""
+    the one stored was made without an admin's, or with another person's. Similar sales are
+    compared again, as their estimate is of today."""
     imp = session.get(Import, import_id)
     if imp is None or imp.portfolio_id != portfolio.id:
         raise not_found("import", import_id)
-    if (
-        imp.status is ImportStatus.STAGED
-        and imp.parser_version == ADDED_VERSION
-        and preview_admin(session, settings, imp, portfolio) is not user.is_admin
+    if imp.status is ImportStatus.STAGED and (
+        imp.parser_version == SALES_VERSION
+        or (
+            imp.parser_version == ADDED_VERSION
+            and preview_admin(session, settings, imp, portfolio) is not user.is_admin
+        )
     ):
         try:
             service = _service(session, settings, portfolio, user)
@@ -807,8 +811,9 @@ def answer_added_rows(
     db: DatabaseDep,
     tasks: BackgroundTasks,
 ) -> ImportOut:
-    """Settle what a batch that an assistant prepared asks: rows or a property's values to leave
-    out, whether a row is a movement tik has, totals that don't agree. Returns the new preview.
+    """Settle what a batch that an assistant prepared asks: rows, a property's values or
+    similar sales to leave out, whether a row is a movement tik has, totals that don't agree, what
+    is asked about the sales. Returns the new preview.
     409 `preview_changed` when what the answer is about isn't there any more."""
     lock_portfolio(session, portfolio)
     session.expire_all()
@@ -821,6 +826,8 @@ def answer_added_rows(
             )
         if body.confirm_totals is not None:
             added_answers.confirm_totals(service, imp, body.confirm_totals)
+        if body.agree is not None:
+            added_answers.agree(service, imp, body.agree.of, body.agree.keys)
     except PreviewChangedError as e:
         session.rollback()
         _refuse(session, service, user.id, imp, None, "preview_changed", str(e))

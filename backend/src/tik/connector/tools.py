@@ -30,6 +30,7 @@ from tik.connector.proposing import propose_answers
 from tik.connector.questions import list_open_questions
 from tik.connector.returns import get_returns
 from tik.connector.rows import stage_rows
+from tik.connector.sales import stage_comparable_sales
 from tik.connector.settings import update_account
 from tik.connector.suggesting import suggest_security_facts
 from tik.connector.summary import get_summary
@@ -166,12 +167,27 @@ TOOLS: list[ConnectorTool] = [
         "or the price it was bought for. Nothing is saved: the values wait in tik until the "
         "person checks and approves them there. First call get_instructions about "
         "property_values, and list_accounts for the property's id. Never send an estimate of "
-        "your own, what similar homes sold for, or a guess: leave an unclear field empty and name "
-        "it in `unclear`. A value never replaces one that tik has. tik answers with what the "
-        "person will be asked; tell them, with the link. To correct values that still wait, send "
-        "them all again with `replaces`.",
+        "your own or a guess: leave an unclear field empty and name it in `unclear`. What similar "
+        "homes sold for goes with stage_comparable_sales. A value never replaces one that tik has. "
+        "tik answers with what the person will be asked; tell them, with the link. To correct "
+        "values that still wait, send them all again with `replaces`.",
         Permission.PREPARE,
         stage_property_values,
+    ),
+    ConnectorTool(
+        "stage_comparable_sales",
+        "Send similar homes' sales for approval",
+        "Send what similar homes near a property sold for, which the person looked up and gave "
+        "you, for tik to estimate the property from. Nothing is saved: the sales wait in tik, with "
+        "the estimate, until the person checks and approves it there. First call get_instructions "
+        "about comparable_sales, and list_accounts for the property's id. Each sale needs its "
+        "date, its price and its size in square metres, exactly as the source states them: never "
+        "a guess, an asking price or an average, and never an estimate of your own, as tik "
+        "computes it. Never collect sales from a website whose terms forbid it, such as "
+        "nadlan.gov.il: the person opens it. Send at least 3, better 5 to 10. To correct sales "
+        "that still wait, send them all again with `replaces`.",
+        Permission.PREPARE,
+        stage_comparable_sales,
     ),
     ConnectorTool(
         "propose_answers",

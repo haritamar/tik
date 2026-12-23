@@ -28,6 +28,7 @@ from tik.db.enums import AccountKind, ImportStatus, Institution, PropertyItem, T
 from tik.db.models import Account, Connection, ConnectorClient, Import, Portfolio
 from tik.importers.added import SUFFIX, write
 from tik.importers.added import VERSION as ADDED_VERSION
+from tik.importers.added_sales import VERSION as SALES_VERSION
 from tik.importers.added_values import BATCH_VERSIONS
 from tik.importers.added_values import VERSION as VALUES_VERSION
 from tik.importers.base import ParseError, ReportFile
@@ -45,7 +46,7 @@ MAX_ROWS = 200
 MAX_ASKED = 50  # pairs of alike rows in an answer: equal rows of one day make thousands
 MAX_WAITING = 20  # batches of a portfolio
 # What a batch's id starts with, by its parser version.
-IDS = {ADDED_VERSION: "rows-", VALUES_VERSION: "values-"}
+IDS = {ADDED_VERSION: "rows-", VALUES_VERSION: "values-", SALES_VERSION: "sales-"}
 READ = (
     "Read get_instructions about rows (about property_rows for a property), then send the batch "
     "again."

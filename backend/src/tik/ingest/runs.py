@@ -46,6 +46,8 @@ def not_ready(imp: Import, preview: Preview) -> tuple[str, str] | None:
         return "needs_answer", "the dates are to be confirmed first"
     if preview.check is not None and preview.check.differences:
         return "needs_answer", "a total that its document states doesn't agree with its rows"
+    if preview.sales is not None and preview.sales.asks:
+        return "needs_answer", "some of its sales were asked about, so it is saved by itself"
     if preview.replaces_rows:
         return "would_replace_rows", "saving it would remove or rewrite something already saved"
     return None

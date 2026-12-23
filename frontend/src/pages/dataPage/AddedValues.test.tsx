@@ -86,7 +86,7 @@ describe("the card of a property's values an assistant prepared", () => {
       expect(onCommitted).toHaveBeenCalledWith(
         expect.objectContaining({ id: 22 }),
         "Appraisal for the bank",
-        true,
+        "values",
       );
     });
   });

@@ -93,23 +93,29 @@ function saleOf(row: Row): SalesIn["sales"][number] {
 }
 
 /** What the sales come to: the estimate, what is said of them, and what is asked. `numbers`: each
- * sale's number in the form. */
-function Result({
+ * sale's number in the form. Data shows it too, of sales an assistant prepared: there `ask` says
+ * what to do about one that isn't right, and someone who can't answer has no `onAgree`. */
+export function SalesResult({
   found,
   property: { currency, area_sqm: own },
   sales,
   numbers,
   agreed,
+  ask: askWords,
+  disabled = false,
   onAgree,
 }: {
   found: Comparison;
-  property: Property;
-  sales: SalesIn["sales"];
+  property: Pick<Property, "currency" | "area_sqm">;
+  sales: { area_sqm: string; sale_value?: string | null }[];
   numbers: number[];
   agreed: ReadonlySet<string>;
-  onAgree: (key: string, yes: boolean) => void;
+  ask?: string;
+  disabled?: boolean;
+  onAgree: ((key: string, yes: boolean) => void) | null;
 }) {
   const { t } = useTranslation();
+  const ask = askWords ?? t("realEstate.sales.ask");
   const { language } = useLanguage();
   const money = (v: string | undefined) => formatMoney(v ?? "0", currency, language);
   const worded = (c: Comparison["checks"][number]) =>
@@ -169,17 +175,18 @@ function Result({
           </Note>
         ))}
       {asked.length > 0 && (
-        <Stack gap={8} role="group" aria-label={t("realEstate.sales.ask")}>
+        <Stack gap={8} role="group" aria-label={ask}>
           <Text fz={14} fw={600}>
-            {t("realEstate.sales.ask")}
+            {ask}
           </Text>
           {asked.map((c) => (
             <Checkbox
               key={c.key}
               label={worded(c)}
               checked={agreed.has(c.key)}
+              disabled={disabled || onAgree === null}
               onChange={(e) => {
-                onAgree(c.key, e.currentTarget.checked);
+                onAgree?.(c.key, e.currentTarget.checked);
               }}
             />
           ))}
@@ -449,7 +456,7 @@ export function SalesDialog({
         )}
         <ChangeError error={preview.error} />
         {found && (
-          <Result
+          <SalesResult
             found={found}
             property={property}
             sales={body.sales}

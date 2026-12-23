@@ -64,7 +64,9 @@ from tik.db.models import (
 from tik.file_codes import FileCode
 from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.added import is_added
-from tik.importers.added_values import BATCH_VERSIONS
+from tik.importers.added_sales import VERSION as SALES_VERSION
+from tik.importers.added_sales import read as read_sales
+from tik.importers.added_values import BATCH_VERSIONS, PROPERTY_VERSIONS
 from tik.importers.added_values import SUFFIX as VALUES_SUFFIX
 from tik.importers.added_values import VERSION as VALUES_VERSION
 from tik.importers.added_values import read as read_values
@@ -98,6 +100,7 @@ from tik.ingest import (
     account_match,
     added_checks,
     added_rows,
+    added_sales,
     added_values,
     claims,
     stored_matches,
@@ -273,6 +276,7 @@ class Preview:
     batch: AddedBatch | None = None  # what the batch says beside its rows ...
     check: added_checks.BatchCheck | None = None  # ... and what is checked while it waits
     values: added_values.ValueCheck | None = None  # of a batch of a property's values instead
+    sales: added_sales.SalesCheck | None = None  # or of similar homes' sales
 
     @property
     def blockers(self) -> list[str]:
@@ -320,6 +324,10 @@ class Preview:
         if self.values is not None:
             content.append(
                 [[n, v.day, v.amount, v.kind, v.month_only] for n, v in self.values.kept]
+            )
+        if self.sales is not None and (made := self.sales.comparison) is not None:
+            content.append(
+                [self.sales.counted, made.amount, made.low, made.high, [c.key for c in made.checks]]
             )
         return ".".join([_digest(content), *sorted({_digest([w.code, w]) for w in self.warnings})])
 
@@ -1558,8 +1566,8 @@ class ImportService(Matching):
         self._held.clear()
         self._backed.clear()
         imp = self._import(imp_id)
-        if imp.parser_version == VALUES_VERSION:
-            return self._preview_values(imp)
+        if imp.parser_version in PROPERTY_VERSIONS:
+            return self._preview_property(imp)
         result = self._parse(imp)
         self._decide(imp, result)
         self._settles = self._own_currencies(result)
@@ -1790,8 +1798,14 @@ class ImportService(Matching):
     def stage_values(self, file: ReportFile) -> Import:
         """Keep a batch of a property's values (`importers/added_values.py`), which tik writes
         itself, until a person saves it."""
-        batch = read_values(file.data)
-        account = self._account(batch.account_id)
+        return self._stage_property(file, read_values(file.data).account_id, VALUES_VERSION)
+
+    def stage_sales(self, file: ReportFile) -> Import:
+        """The same of similar homes' sales (`importers/added_sales.py`)."""
+        return self._stage_property(file, read_sales(file.data).account_id, SALES_VERSION)
+
+    def _stage_property(self, file: ReportFile, account_id: int, version: str) -> Import:
+        account = self._account(account_id)
         if account.account_kind is not AccountKind.PROPERTY:
             raise ImportError_("only a property has values")
         imp = Import(
@@ -1803,18 +1817,17 @@ class ImportService(Matching):
             file_sha256=sha256_hex(file.data),
             raw_path=self.raw.put(file.data, VALUES_SUFFIX),
             imported_at=datetime.now(UTC),
-            parser_version=VALUES_VERSION,
+            parser_version=version,
             status=ImportStatus.STAGED,
         )
         self.session.add(imp)
         self.session.flush()
         return imp
 
-    def _preview_values(self, imp: Import) -> Preview:
+    def _preview_property(self, imp: Import) -> Preview:
         assert imp.institution is not None and imp.report_kind is not None
-        batch = read_values(self.raw.get(imp.raw_path))
-        found = added_values.check(self.session, imp, batch, self.today or local_today())
-        return Preview(
+        content, today = self.raw.get(imp.raw_path), self.today or local_today()
+        preview = Preview(
             import_id=imp.id,
             institution=imp.institution,
             report_kind=imp.report_kind,
@@ -1822,20 +1835,30 @@ class ImportService(Matching):
             period=None,
             as_of=None,
             unknown_actions=[],
-            warnings=list(found.warnings),
-            conflicts=list(found.conflicts),
+            warnings=[],
             added=True,
-            values=found,
         )
+        if imp.parser_version == SALES_VERSION:
+            preview.sales = added_sales.check(self.session, imp, read_sales(content), today)
+            preview.conflicts = list(preview.sales.conflicts)
+        else:
+            preview.values = added_values.check(self.session, imp, read_values(content), today)
+            preview.warnings = list(preview.values.warnings)
+            preview.conflicts = list(preview.values.conflicts)
+        return preview
 
-    def _commit_values(self, imp: Import, *, backup: bool) -> Preview:
-        preview = self._preview_values(imp)
+    def _commit_property(self, imp: Import, *, backup: bool) -> Preview:
+        preview = self._preview_property(imp)
         if preview.blockers:
             raise ImportError_("can't commit yet: " + "; ".join(preview.blockers))
-        assert preview.values is not None
         if backup:
             self.backup()
-        added_values.save(self.session, imp, preview.values, self.today or local_today())
+        today = self.today or local_today()
+        if preview.sales is not None:
+            added_sales.save(self.session, imp, preview.sales, today)
+        else:
+            assert preview.values is not None
+            added_values.save(self.session, imp, preview.values, today)
         return preview
 
     def _row_conflicts(self, account: Account, result: ParseResult) -> list[Note]:
@@ -2603,8 +2626,8 @@ class ImportService(Matching):
         self.session.expire_all()  # what was read before the lock may have changed since
         imp = self._import(imp_id)
         account_id = imp.account_id
-        if imp.parser_version == VALUES_VERSION:
-            done = self._commit_values(imp, backup=backup)
+        if imp.parser_version in PROPERTY_VERSIONS:
+            done = self._commit_property(imp, backup=backup)
         else:
             done = self._commit(imp_id, nested=False, backup=backup, seen=seen)
         # The account's other files with a period tik suggested may now continue this one.

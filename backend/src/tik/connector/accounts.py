@@ -27,6 +27,7 @@ from tik.db.enums import (
 )
 from tik.db.models import Account, Import, Portfolio, Property, PropertyValue
 from tik.importers.manual import MANUAL_PREFIX
+from tik.properties import nadlan_url
 from tik.reconcile.coverage import ONE_DAY, Window, segments
 from tik.reconcile.freshness import local_today
 from tik.reconcile.unreported import live_reports
@@ -55,6 +56,10 @@ class PropertyAbout(BaseModel):
     street: str | None = Field(description="with the house number")
     area_sqm: Money | None
     occupancy: Occupancy
+    sales_link: str | None = Field(
+        description="the page of sales at its address on nadlan.gov.il, for the person to open and "
+        "look at themselves: never open or read it for them"
+    )
 
 
 class AccountAbout(BaseModel):
@@ -152,6 +157,7 @@ def _about(
         property=None if details is None else PropertyAbout(
             country=details.country, city=details.city, street=details.street,
             area_sqm=details.area_sqm, occupancy=details.occupancy,
+            sales_link=nadlan_url(details.nadlan_page),
         ),
     )  # fmt: skip
 
@@ -177,6 +183,11 @@ def _text(a: AccountAbout, number_left_out: bool) -> str:
         said.append(
             f"known from {day(a.covered[0].start)} on" if a.covered else "it has no value yet"
         )
+        if p.sales_link is not None:
+            said.append(
+                f"sales at its address, for the person to open themselves and never you: "
+                f"{p.sales_link}"
+            )
     else:
         said.append("data covers " + (", ".join(_days(w.start, w.end) for w in a.covered)
                                       if a.covered else "no days yet"))  # fmt: skip

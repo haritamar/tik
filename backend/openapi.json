@@ -2107,7 +2107,7 @@
           "imports"
         ],
         "summary": "Get Import",
-        "description": "One file: for a staged one, the stored preview (`preview_outdated` while it is being\nrecomputed). A batch that an assistant sent is previewed with the rights of whoever opens it:\nthe one stored was made without an admin's, or with another person's.",
+        "description": "One file: for a staged one, the stored preview (`preview_outdated` while it is being\nrecomputed). A batch that an assistant sent is previewed with the rights of whoever opens it:\nthe one stored was made without an admin's, or with another person's. Similar sales are\ncompared again, as their estimate is of today.",
         "operationId": "getImport",
         "parameters": [
           {
@@ -2307,7 +2307,7 @@
           "imports"
         ],
         "summary": "Answer Added Rows",
-        "description": "Settle what a batch that an assistant prepared asks: rows or a property's values to leave\nout, whether a row is a movement tik has, totals that don't agree. Returns the new preview.\n409 `preview_changed` when what the answer is about isn't there any more.",
+        "description": "Settle what a batch that an assistant prepared asks: rows, a property's values or\nsimilar sales to leave out, whether a row is a movement tik has, totals that don't agree, what\nis asked about the sales. Returns the new preview.\n409 `preview_changed` when what the answer is about isn't there any more.",
         "operationId": "answerAddedRows",
         "parameters": [
           {
@@ -9664,6 +9664,33 @@
         ],
         "title": "AddBackIn"
       },
+      "AddedAgreeIn": {
+        "properties": {
+          "of": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Of",
+            "description": "the `asked_of` of what was shown"
+          },
+          "keys": {
+            "items": {
+              "type": "string",
+              "maxLength": 40
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Keys",
+            "description": "the `key` of every check answered, instead of those before"
+          }
+        },
+        "type": "object",
+        "required": [
+          "of",
+          "keys"
+        ],
+        "title": "AddedAgreeIn",
+        "description": "What a person said is right of what is asked about similar sales."
+      },
       "AddedAnswerIn": {
         "properties": {
           "rows": {
@@ -9684,7 +9711,7 @@
               "different"
             ],
             "title": "Answer",
-            "description": "leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`. Of a property's values only the first two"
+            "description": "leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`. Of a property's values and of similar sales only the first two"
           },
           "other": {
             "anyOf": [
@@ -9844,6 +9871,16 @@
             ],
             "title": "Confirm Totals",
             "description": "the `totals_key` of the differences shown"
+          },
+          "agree": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AddedAgreeIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -10092,6 +10129,239 @@
         ],
         "title": "AddedRowOut",
         "description": "A row of a batch, with the figures as the assistant sent them."
+      },
+      "AddedSaleOut": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "from 1: what the notes and the answers name it by"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day"
+          },
+          "area_sqm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Sqm"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price",
+            "description": "of the share sold"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share",
+            "description": "of the ownership; null: nothing was said of it"
+          },
+          "rooms": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rooms"
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor"
+          },
+          "built": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Built",
+            "description": "the year"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind",
+            "description": "the type of home, in the source's words"
+          },
+          "source_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Text",
+            "description": "the words of the document it was read from"
+          },
+          "unclear": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unclear",
+            "description": "the fields that couldn't be read with confidence"
+          },
+          "left_out": {
+            "type": "boolean",
+            "title": "Left Out"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "day",
+          "area_sqm",
+          "price",
+          "share",
+          "rooms",
+          "floor",
+          "built",
+          "kind",
+          "source_text",
+          "unclear",
+          "left_out"
+        ],
+        "title": "AddedSaleOut",
+        "description": "A similar home that was sold, as the assistant read it."
+      },
+      "AddedSalesOut": {
+        "properties": {
+          "assistant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant",
+            "description": "the name the assistant gave itself"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "what the document is"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "area_sqm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Sqm",
+            "description": "the property's own size"
+          },
+          "sales": {
+            "items": {
+              "$ref": "#/components/schemas/AddedSaleOut"
+            },
+            "type": "array",
+            "title": "Sales"
+          },
+          "counted": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Counted",
+            "description": "the numbers of the sales compared, in the order of `comparison`"
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when they can't be compared"
+          },
+          "asked_of": {
+            "type": "string",
+            "title": "Asked Of",
+            "description": "which sales the checks are about: sent back with an answer"
+          },
+          "agreed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Agreed",
+            "description": "the `key` of each check that was answered"
+          }
+        },
+        "type": "object",
+        "required": [
+          "assistant",
+          "source",
+          "currency",
+          "area_sqm",
+          "sales",
+          "counted",
+          "comparison",
+          "asked_of",
+          "agreed"
+        ],
+        "title": "AddedSalesOut",
+        "description": "Sales of similar homes that an assistant prepared, and the estimate tik makes of them."
       },
       "AddedValueOut": {
         "properties": {
@@ -17151,6 +17421,17 @@
               }
             ],
             "description": "a batch of a property's values that an assistant prepared"
+          },
+          "sales": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AddedSalesOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "similar homes' sales that an assistant prepared"
           }
         },
         "type": "object",

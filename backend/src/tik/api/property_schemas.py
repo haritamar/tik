@@ -7,9 +7,8 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
-from tik.analytics.comparable_sales import Sale, SaleCheck
+from tik.analytics.comparable_sales import Sale
 from tik.analytics.loan_interest import InterestBasis
-from tik.analytics.property_value import ValueBasis
 from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
 from tik.api.schemas import Id, In, Money, MoneyText, Name, Out
 from tik.db.enums import AddressCheck, CostKind, Occupancy, PaidBy, PropertyValueKind
@@ -90,44 +89,6 @@ class SaleOut(Out):
             rooms=sale.rooms, floor=sale.floor, note=sale.note,
             parts=[SalePartOut.model_validate(p) for p in sale.parts], sale_value=sale.sale_value,
         )  # fmt: skip
-
-
-class SaleCheckOut(Out):
-    key: str
-    code: SaleCheck = Field(
-        description="far_above, far_below: its price per m² against the middle one; per_sqm: the "
-        "price looks like a price per m²; part: only a share was sold, so the price was brought "
-        "to the whole home; uneven: its parts were sold at very different prices; area: its size "
-        "is far from the property's; value: the Tax Authority put it at another amount"
-    )
-    sale: int = Field(description="its place in the list, from 0")
-    other: int | None = Field(description="the earlier sale it looks the same as, or a part of")
-    asks: bool = Field(description="it waits for an answer; false: only said")
-    low: Money | None = Field(
-        description="uneven: the whole home's price by its cheapest part; `high`: by its dearest"
-    )
-    high: Money | None
-
-
-class BroughtOut(Out):
-    whole: Money = Field(description="the whole home's price on the day of the sale")
-    price: Money = Field(description="that, brought to the estimate's day by the index")
-    per_sqm: Money
-
-
-class ComparisonOut(Out):
-    day: date = Field(description="the estimate's")
-    basis: ValueBasis = Field(
-        description="the index that brought the prices to the day; awaiting_index or flat: none, "
-        "so they are as they were"
-    )
-    index_day: date | None
-    sales: list[BroughtOut] = Field(description="in the order given")
-    checks: list[SaleCheckOut]
-    amount: Money | None = Field(description="the estimate; null with fewer than `enough` sales")
-    low: Money | None
-    high: Money | None
-    enough: int
 
 
 class SalesFileKindOut(Out):
