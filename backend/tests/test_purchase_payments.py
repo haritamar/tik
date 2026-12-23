@@ -283,3 +283,21 @@ def test_statements_that_dont_reach_the_purchase_ask_nothing(client: TestClient)
     statement(client, home, 2023, "500000", {f"2023-{m:02}-15": "1500" for m in range(1, 13)},
               principal="12000", interest="6000")  # fmt: skip
     assert listed(client)["estimate"]["loan_gap"] is None
+
+
+def test_a_payment_the_later_statements_dont_show_is_asked_about(client: TestClient) -> None:
+    """Statements from 2023 show a loan already running; the mortgage's payment in 2024 is not
+    in them: asked about, and meanwhile the owner's money, so no gain appears on its day."""
+    old = {"date": "2020-01-01", "amount": "1000000", "kind": "purchase"}
+    payments = [paid("2020-01-01", "400000"), paid("2024-03-01", "600000", "mortgage")]
+    home = add(client, first_value=old, payments=payments, has_mortgage=True)["account_id"]
+    for year, balance in ((2023, "600000"), (2024, "590000")):
+        statement(client, home, year, balance, {f"{year}-{m:02}-15": "1500" for m in range(1, 13)},
+                  principal="10000", interest="8000")  # fmt: skip
+    assert D(listed(client)["estimate"]["loan_gap"]) == -600000
+    # The equity rises on its day by the money taken as the owner's, not by a gain.
+    rise = equity(client, "2024-03-01") - equity(client, "2024-02-29")
+    year = get(client, "summary", end="2024-12-31")["total"]["this_year"]
+    assert rise == 600000
+    # Money in: the payment and the loan's 18,000 of payments; the year's loss is its interest.
+    assert (D(year["deposits"]), D(year["gain"])) == (618000, -8000)

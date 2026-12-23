@@ -290,8 +290,6 @@ class Home:
         mortgage = self.mortgage
         if not self.payments or mortgage is None or not self.has_purchase:
             return None
-        if mortgage.known_from > self.start:  # its statements don't reach back to the purchase
-            return None
         if mortgage.gap:
             return mortgage.gap
         marked = any(p.by_mortgage for p in self.payments)
