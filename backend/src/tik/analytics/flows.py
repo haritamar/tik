@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from tik.analytics.market import Market
 from tik.analytics.property_value import Home, bought_in, cash_moved, load_home, loan_moves
-from tik.db.enums import CashModel, TransactionType
+from tik.db.enums import CashModel, PropertyItem, TransactionType
 from tik.db.models import Account, Portfolio, Transaction, portfolio_accounts
 from tik.notes import Note
 from tik.reconcile.health import AccountHealth, account_health
@@ -182,7 +182,10 @@ class AccountData:
         )
         home = load_home(session, account, transactions)
         if home is not None:
-            later = [t for t in transactions if t.value_date >= home.start]
+            # A payment of the price (#397) counts from the next release on; here the whole price
+            # counts on the purchase day, so a payment that release wrote counts in nothing.
+            later = [t for t in transactions if t.value_date >= home.start
+                     and t.property_item is not PropertyItem.PURCHASE_PAYMENT]  # fmt: skip
             later = sorted([*later, *loan_moves(account.id, home)], key=lambda t: t.value_date)
             transactions = [*bought_in(account.id, home), *later]
         return cls(account, health, transactions, home=home)

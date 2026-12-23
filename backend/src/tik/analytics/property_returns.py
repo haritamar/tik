@@ -33,8 +33,9 @@ from tik.reconcile.typed_rows import is_typed
 SHEKEL = "ILS"
 # What the net rent is made of: the rent, less the running costs.
 NET_RENT = frozenset(PropertyItem) - INTO_PROPERTY - {PropertyItem.DEPOSIT, PropertyItem.WITHDRAWAL}
-# A mortgage's payments repay the loan: these figures are as if there was none.
-PUT_IN = INTO_PROPERTY - {PropertyItem.MORTGAGE_PAYMENT}
+# A mortgage's payments repay the loan: these figures are as if there was none. The price counts
+# whole on the purchase day, so its payments aren't money put in besides it.
+PUT_IN = INTO_PROPERTY - {PropertyItem.MORTGAGE_PAYMENT, PropertyItem.PURCHASE_PAYMENT}
 
 
 @dataclass(frozen=True)
