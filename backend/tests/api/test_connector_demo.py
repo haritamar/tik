@@ -46,6 +46,9 @@ WRITING: dict[str, dict[str, Any]] = {
         "link": "https://fund.example/fees",
     }]},
     "update_account": {"account_id": 1, "name": "Mine now"},
+    "stage_property_values": {"account_id": 1, "source": "an appraisal", "values": [{
+        "date": "2025-03-10", "kind": "appraisal", "currency": "ILS", "amount": "100",
+    }]},
     "stage_rows": {"account_id": 1, "source": "a letter", "rows": [{
         "date": "2025-03-10", "action": "deposit", "currency": "ILS", "amount": "100",
     }]},

@@ -28,7 +28,7 @@ export const FOLDED_ROWS = 50;
 const NUMBER = /^-?\d+(\.\d+)?$/;
 
 /** Plain text of the assistant's, isolated from the text around it, breaking long words. */
-function Said({ children, block = false }: { children: ReactNode; block?: boolean }) {
+export function Said({ children, block = false }: { children: ReactNode; block?: boolean }) {
   return (
     <bdi
       dir="auto"
@@ -74,7 +74,7 @@ const PILL = {
   soft: ["card", "muted"],
 } as const;
 
-function Pill({ tone, children }: { tone: keyof typeof PILL; children: ReactNode }) {
+export function Pill({ tone, children }: { tone: keyof typeof PILL; children: ReactNode }) {
   const [bg, fg] = PILL[tone];
   return (
     <Text
@@ -93,8 +93,38 @@ function Pill({ tone, children }: { tone: keyof typeof PILL; children: ReactNode
   );
 }
 
+/** The words of the document that a row was read from. */
+export function FromDocument({ text }: { text: string }) {
+  const { t } = useTranslation();
+  return (
+    <Box
+      component="blockquote"
+      m={0}
+      style={{
+        borderInlineStart: `3px solid ${token("line")}`,
+        paddingInlineStart: 10,
+        fontSize: 14,
+        color: token("muted"),
+      }}
+    >
+      <Text component="span" fz={12} c={token("muted")} display="block">
+        {t("data.added.fromDocument")}
+      </Text>
+      <Said block>{text}</Said>
+    </Box>
+  );
+}
+
 /** One labelled figure of a row: a field that couldn't be read is marked in words and an icon. */
-function Figure({ label, value, unclear }: { label: string; value: ReactNode; unclear: boolean }) {
+export function Figure({
+  label,
+  value,
+  unclear,
+}: {
+  label: string;
+  value: ReactNode;
+  unclear: boolean;
+}) {
   const { t } = useTranslation();
   const empty = value === null || value === "";
   return (
@@ -435,23 +465,7 @@ function RowView({
       <Box style={{ opacity: out ? 0.6 : 1 }}>
         <RowFigures row={row} ofProperty={ofProperty} />
       </Box>
-      {row.source_text !== null && (
-        <Box
-          component="blockquote"
-          m={0}
-          style={{
-            borderInlineStart: `3px solid ${token("line")}`,
-            paddingInlineStart: 10,
-            fontSize: 14,
-            color: token("muted"),
-          }}
-        >
-          <Text component="span" fz={12} c={token("muted")} display="block">
-            {t("data.added.fromDocument")}
-          </Text>
-          <Said block>{row.source_text}</Said>
-        </Box>
-      )}
+      {row.source_text !== null && <FromDocument text={row.source_text} />}
       {row.same_as !== null && (
         <Stack gap={4}>
           <Text fz={14}>{t("data.added.sameAs", { source: isolate(row.same_as.source) })}</Text>

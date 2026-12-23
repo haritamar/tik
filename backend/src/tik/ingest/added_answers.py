@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from tik.db.enums import ImportStatus, TransactionType
 from tik.db.models import Account, Import, ImportSecurity, Transaction
 from tik.importers.added import VERSION as ADDED_VERSION
+from tik.importers.added_values import VERSION as VALUES_VERSION
 from tik.importers.base import ParsedTransaction, ParseResult
 from tik.importers.manual import unpaired_conversions
 from tik.ingest import added_rows, claims
@@ -72,6 +73,12 @@ def _check(service: ImportService, imp: Import) -> tuple[BatchCheck, set[int]]:
     return preview.check, {row.number for row in preview.batch.sent}
 
 
+def _numbers_of_values(service: ImportService, imp: Import) -> set[int]:
+    found = service.preview(imp.id).values
+    assert found is not None
+    return {v.number for v in found.batch.values}
+
+
 def answer(
     service: ImportService,
     imp: Import,
@@ -80,9 +87,13 @@ def answer(
     other: str | None = None,
 ) -> None:
     """Record what a person said of rows of a batch that waits. `other`: the movement's fingerprint,
-    for SAME and DIFFERENT, which are said of one row."""
-    _of_batch(imp)
-    check, numbers = _check(service, imp)
+    for SAME and DIFFERENT, which are said of one row; a property's values are only left out or
+    kept."""
+    if imp.parser_version == VALUES_VERSION:
+        check, numbers = BatchCheck(), _numbers_of_values(service, imp)
+    else:
+        _of_batch(imp)
+        check, numbers = _check(service, imp)
     if unknown := set(rows) - numbers:
         raise ImportError_(f"the batch has no row {min(unknown)}")
     given = added_rows.answers(imp)

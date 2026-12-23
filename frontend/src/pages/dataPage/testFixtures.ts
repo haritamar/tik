@@ -1,4 +1,4 @@
-import type { Account, AccountHealth, Import } from "./dataApi";
+import type { Account, AccountHealth, AddedValue, Import } from "./dataApi";
 
 // Builders for the Data page's tests: invented values only.
 
@@ -173,9 +173,41 @@ export function addedBatch(over: Partial<Batch> = {}): Batch {
   };
 }
 
+/** A property's values that an assistant prepared, waiting on Data. */
+export function stagedValues(
+  values: Partial<AddedValue>[],
+  preview: Partial<NonNullable<Import["preview"]>> = {},
+): Import {
+  return stagedBatch(
+    null,
+    { id: 22, institution: "manual", file_name: "values.json" },
+    {
+      diff: null,
+      values: {
+        assistant: "Helper",
+        source: "Appraisal for the bank",
+        values: values.map((v, i) => ({
+          number: i + 1,
+          day: "2026-02-03",
+          month_only: false,
+          kind: "appraisal",
+          currency: "ILS",
+          amount: "1500000",
+          source_text: null,
+          unclear: [],
+          left_out: false,
+          there: null,
+          ...v,
+        })),
+      },
+      ...preview,
+    },
+  );
+}
+
 /** A batch waiting on Data: its account is known, and it has no period unless it gives `covers`. */
 export function stagedBatch(
-  added: Batch,
+  added: Batch | null,
   over: Partial<Import> = {},
   preview: Partial<NonNullable<Import["preview"]>> = {},
 ): Import {

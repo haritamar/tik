@@ -28,6 +28,8 @@ from tik.db.enums import AccountKind, ImportStatus, Institution, PropertyItem, T
 from tik.db.models import Account, Connection, ConnectorClient, Import, Portfolio
 from tik.importers.added import SUFFIX, write
 from tik.importers.added import VERSION as ADDED_VERSION
+from tik.importers.added_values import BATCH_VERSIONS
+from tik.importers.added_values import VERSION as VALUES_VERSION
 from tik.importers.base import ParseError, ReportFile
 from tik.importers.detect import parse_file
 from tik.ingest import added_rows
@@ -42,7 +44,8 @@ from tik.text import clean_file_name
 MAX_ROWS = 200
 MAX_ASKED = 50  # pairs of alike rows in an answer: equal rows of one day make thousands
 MAX_WAITING = 20  # batches of a portfolio
-ID = "rows-"  # what a batch's id starts with, as later kinds of prepared data have their own
+# What a batch's id starts with, by its parser version.
+IDS = {ADDED_VERSION: "rows-", VALUES_VERSION: "values-"}
 READ = (
     "Read get_instructions about rows (about property_rows for a property), then send the batch "
     "again."
@@ -189,7 +192,7 @@ class Staged(ToolAnswer):
     approve_at: str = Field(description="where the person checks and approves them")
 
 
-def _clean(text: str, where: str) -> str:
+def clean(text: str, where: str) -> str:
     """Text that tik can keep: no character that a database or a file can't."""
     if "\0" in text or any("\ud800" <= c <= "\udfff" for c in text):
         raise ToolError(
@@ -202,7 +205,7 @@ def _refused(why: str) -> ToolError:
     return ToolError(f"Nothing was sent: {why}. {READ}")
 
 
-def _account(session: Session, who: Caller, account_id: int, today: date) -> Account:
+def the_account(session: Session, who: Caller, account_id: int, today: date) -> Account:
     account = session.get(Account, account_id) if 0 < account_id < 2**31 else None
     if account is None or account.portfolio_id != who.portfolio_id:
         raise ToolError(
@@ -222,7 +225,7 @@ def _row(row: SentRow, number: int, today: date) -> dict[str, object]:
     said = row.model_dump()
     for key, value in said.items():
         if isinstance(value, str):
-            said[key] = _clean(value, f"`{key}` of row {number}")
+            said[key] = clean(value, f"`{key}` of row {number}")
     if row.date and row.date > today.isoformat():
         raise _refused(f"row {number} is on a day that hasn't come")
     return said
@@ -239,7 +242,8 @@ def _days(given: Days | None, name: str, today: date) -> tuple[date, date] | Non
 
 
 def batch_id(imp: Import) -> str:
-    return f"{ID}{imp.id}"
+    assert imp.parser_version is not None
+    return f"{IDS[imp.parser_version]}{imp.id}"
 
 
 def _sent_before(session: Session, who: Caller, sha: str) -> Import | None:
@@ -263,16 +267,17 @@ def _sent_before(session: Session, who: Caller, sha: str) -> Import | None:
     )
 
 
-def _replaced(session: Session, who: Caller, replaces: str) -> Import:
-    """The batch to send again: one this connection sent, that nobody has answered about."""
-    number = replaces.removeprefix(ID)
+def to_replace(session: Session, who: Caller, replaces: str, version: str) -> Import:
+    """The batch to send again: one this connection sent, that nobody has answered about.
+    `version`: the parser version that says which kind of batch."""
+    number = replaces.removeprefix(IDS[version])
     known = number.isascii() and number.isdigit() and int(number) < 2**31
     found = session.get(Import, int(number)) if known else None
     if (
         found is None
         or found.portfolio_id != who.portfolio_id
         or found.connection_id != who.connection_id
-        or found.parser_version != ADDED_VERSION
+        or found.parser_version != version
     ):
         raise ToolError(
             f"Nothing was sent: this assistant sent no batch {replaces!r} to this portfolio. "
@@ -286,18 +291,18 @@ def _replaced(session: Session, who: Caller, replaces: str) -> Import:
     if added_rows.answers(found):
         raise ToolError(
             f"Nothing was sent: the person has begun to check {replaces}, so it can't be replaced. "
-            "Ask them to finish it, or to discard it in tik and then send the rows again."
+            "Ask them to finish it, or to discard it in tik and then send it again."
         )
     return found
 
 
-def _check_room(session: Session, who: Caller) -> None:
+def check_room(session: Session, who: Caller) -> None:
     waiting = session.scalar(
         select(func.count())
         .select_from(Import)
         .where(
             Import.portfolio_id == who.portfolio_id,
-            Import.parser_version == ADDED_VERSION,
+            Import.parser_version.in_(BATCH_VERSIONS),
             Import.status == ImportStatus.STAGED,
         )
     )
@@ -341,9 +346,9 @@ SEEN_IN_TIK = (
 
 def _notes(names: Names, notes: list[Note]) -> list[str]:
     if names.details:
-        return [_note(names, n) for n in notes]
+        return [note_text(names, n) for n in notes]
     return [
-        WITHOUT_FIGURES.get(n.code) or _note(names, n)
+        WITHOUT_FIGURES.get(n.code) or note_text(names, n)
         for n in notes
         if n.code in WITHOUT_FIGURES or not FIGURES & n.params.keys()
     ]
@@ -361,7 +366,7 @@ def _compared(preview: Preview | None) -> bool:
     )
 
 
-def _note(names: Names, note: Note) -> str:
+def note_text(names: Names, note: Note) -> str:
     rows = note.params.get("rows")
     return names.note(str(note), rows if isinstance(rows, str) else None)
 
@@ -455,7 +460,7 @@ def _text(s: Staged) -> str:
     return "\n\n".join(parts)
 
 
-def _assistant(session: Session, who: Caller) -> str | None:
+def assistant_name(session: Session, who: Caller) -> str | None:
     return session.scalar(
         select(ConnectorClient.name)
         .join(Connection, Connection.client_id == ConnectorClient.id)
@@ -469,6 +474,43 @@ def _lock(session: Session, who: Caller) -> None:
     lock_user(session, who.user_id)
     session.expire_all()
     still_allowed(session, who)
+
+
+def open_service(session: Session, who: Caller) -> ImportService:
+    """What keeps a batch, with the portfolio held until the caller commits, and those that waited
+    too long ended."""
+    if rebuild_active(session):
+        raise ToolError(
+            "Nothing was sent: tik is reading all its files again. Try again in a few minutes."
+        )
+    # One batch at a time: the same one isn't kept twice, nor more than may wait.
+    _lock(session, who)
+    # Never with an admin's rights, whoever it is for: a token isn't an admin's.
+    service = ImportService(session, settings(), who.portfolio_id)
+    if ended := service.discard_stale(datetime.now(UTC)):  # as at an upload
+        for stale in ended:
+            drop_created_account(session, session.get_one(Import, stale))
+        session.commit()  # they ended, also when this batch is refused
+        _lock(session, who)
+    return service
+
+
+def keep(
+    session: Session, who: Caller, service: ImportService, imp: Import, old: Import | None
+) -> Preview:
+    """Say who sent the batch just staged, end the one it replaces, and store its preview."""
+    if old is not None:
+        old.summary_json = {**(old.summary_json or {}), added_rows.ENDED: "replaced"}
+    imp.connection_id, imp.uploaded_by = who.connection_id, who.user_id
+    imp.ready_at = imp.imported_at
+    imp.summary_json = {
+        **(imp.summary_json or {}),
+        added_rows.ASSISTANT: assistant_name(session, who),
+    }
+    session.flush()
+    preview = previewed(service, imp)
+    store_preview_on(imp, build_preview(service, imp, preview), by=None)
+    return preview
 
 
 def stage_rows(
@@ -517,24 +559,12 @@ def stage_rows(
     ] = None,
 ) -> Annotated[CallToolResult, Staged]:
     who, today = caller(), local_today()
-    said = _clean(source, "`source`")
+    said = clean(source, "`source`")
     if not said:
         raise _refused("`source` must say what the document is")
     with sessions()() as session:
-        if rebuild_active(session):
-            raise ToolError(
-                "Nothing was sent: tik is reading all its files again. Try again in a few minutes."
-            )
-        # One batch at a time: the same one isn't kept twice, nor more than may wait.
-        _lock(session, who)
-        # Never with an admin's rights, whoever it is for: a token isn't an admin's.
-        service = ImportService(session, settings(), who.portfolio_id)
-        if ended := service.discard_stale(datetime.now(UTC)):  # as at an upload
-            for stale in ended:
-                drop_created_account(session, session.get_one(Import, stale))
-            session.commit()  # they ended, also when this batch is refused
-            _lock(session, who)
-        account = _account(session, who, account_id, today)
+        service = open_service(session, who)
+        account = the_account(session, who, account_id, today)
         is_home = account.account_kind is AccountKind.PROPERTY
         if is_home and covers is not None:
             raise _refused("a property's rows need no `covers`, so leave it out")
@@ -558,7 +588,7 @@ def stage_rows(
         except ParseError as e:
             raise _refused(str(e)) from None
         names = Names(session, who)
-        old = None if replaces is None else _replaced(session, who, replaces)
+        old = None if replaces is None else to_replace(session, who, replaces, ADDED_VERSION)
         before = _sent_before(session, who, sha256_hex(file.data))
         if before is not None:
             waits = before.status is ImportStatus.STAGED
@@ -567,23 +597,14 @@ def stage_rows(
             )
             return answer(found, _text(found))
         if old is None:
-            _check_room(session, who)
+            check_room(session, who)
         else:
             service.discard(old.id)
-            old.summary_json = {**(old.summary_json or {}), added_rows.ENDED: "replaced"}
         try:
             imp = service.stage(file, added=True)
         except ImportError_ as e:
             raise _refused(str(e)) from None
-        imp.connection_id, imp.uploaded_by = who.connection_id, who.user_id
-        imp.ready_at = imp.imported_at
-        imp.summary_json = {
-            **(imp.summary_json or {}),
-            added_rows.ASSISTANT: _assistant(session, who),
-        }
-        session.flush()
-        preview = previewed(service, imp)
-        store_preview_on(imp, build_preview(service, imp, preview), by=None)
+        preview = keep(session, who, service, imp, old)
         found = _staged(names, imp, "waiting", len(rows), preview)
         session.commit()
     if old is not None:  # a batch sent after it may have named its rows

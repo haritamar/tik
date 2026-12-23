@@ -15,6 +15,7 @@ import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatNumber } from "../../lib/format";
 import { token } from "../../theme/theme";
 import { AddedPreview } from "./AddedBatch";
+import { ValuesPreview } from "./AddedValues";
 import {
   type Account,
   type AccountKind,
@@ -340,7 +341,7 @@ function PreviewStep({
 }: {
   imp: Import;
   conflicts: NoteData[];
-  /** Rows an assistant prepared: their own preview (the rows, what is asked, the totals). */
+  /** What an assistant prepared: its own preview (the rows, what is asked, the totals). */
   batch?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -466,10 +467,10 @@ function Pill({ tone, children }: { tone: "gain" | "warn" | "loss"; children: Re
 }
 
 /** One file's line in a long list: what it is and how it stands; pressing it opens its steps. */
-/** What a card is called: a file's name, or the document the assistant read for rows it prepared. */
+/** What a card is called: a file's name, or the document the assistant read for what it prepared. */
 function CardTitle({ imp }: { imp: Import }) {
   const { t } = useTranslation();
-  const added = imp.preview?.added;
+  const added = imp.preview?.added ?? imp.preview?.values;
   if (!added)
     return (
       <bdi dir="ltr" style={{ fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" }}>
@@ -568,8 +569,8 @@ export function ImportCard({
   compact?: boolean;
   /** Files are being saved together: this one waits. */
   busy?: boolean;
-  /** `source`: the document of rows an assistant prepared (they have no file to name). */
-  onCommitted: (imp: Import, source: string | null) => void;
+  /** `source`: the document of what an assistant prepared (it has no file to name). */
+  onCommitted: (imp: Import, source: string | null, values: boolean) => void;
 }) {
   const { t } = useTranslation();
   const importId = listed.id;
@@ -581,6 +582,10 @@ export function ImportCard({
   const single = useImport(importId, isBatch && open && listed.status === "staged");
   const imp = isBatch && single.data?.preview?.added != null ? single.data : listed;
   const added = imp.preview?.added ?? null;
+  // Or a property's values it prepared, which come whole with the list.
+  const values = imp.preview?.values ?? null;
+  const prepared = added ?? values;
+  const own = added !== null ? "added" : values !== null ? "addedValues" : "import"; // its words
   const accounts = useAccounts();
   const commit = useCommitImport(importId);
   const discard = useDiscardImport(importId);
@@ -604,7 +609,7 @@ export function ImportCard({
   const firstUnknown = unknown[0];
   const outside = outsidePeriod(imp);
   const dates =
-    added !== null
+    prepared !== null
       ? null
       : imp.report_kind === "holdings"
         ? imp.as_of && formatDate(imp.as_of)
@@ -682,7 +687,7 @@ export function ImportCard({
           imp={imp}
           conflicts={flow.conflicts}
           batch={
-            added !== null && (
+            added !== null ? (
               <AddedPreview
                 imp={imp}
                 added={added}
@@ -690,6 +695,15 @@ export function ImportCard({
                 loading={single.isPending}
                 failed={single.isError}
               />
+            ) : (
+              values !== null && (
+                <ValuesPreview
+                  importId={imp.id}
+                  batch={values}
+                  currency={account?.base_currency ?? "ILS"}
+                  canManage={canManage}
+                />
+              )
             )
           }
         />
@@ -720,7 +734,7 @@ export function ImportCard({
       data-fb="import-card"
       id={importCardId(importId)}
       tabIndex={-1}
-      aria-label={imp.preview?.added?.source ?? imp.file_name}
+      aria-label={prepared?.source ?? imp.file_name}
       onFocus={(e) => {
         if (e.target === e.currentTarget) setOpened(true);
       }}
@@ -734,7 +748,9 @@ export function ImportCard({
         {compact ? (
           <CardLine
             imp={imp}
-            about={[account?.display_name ?? institution, kind].filter(Boolean).join(" · ")}
+            about={[account?.display_name ?? institution, values === null && kind]
+              .filter(Boolean)
+              .join(" · ")}
             dates={dates}
             state={standing(imp)}
             open={open}
@@ -777,7 +793,7 @@ export function ImportCard({
               }}
             >
               {flow.steps
-                .filter((s) => added === null || shownForBatch(s, imp))
+                .filter((s) => prepared === null || shownForBatch(s, imp))
                 .map((s) => (
                   <StepRow
                     key={s.id}
@@ -797,9 +813,7 @@ export function ImportCard({
             {canManage &&
               (discarding ? (
                 <Stack gap={8}>
-                  <Note tone="warn">
-                    {t(added === null ? "data.import.discardNote" : "data.added.discardNote")}
-                  </Note>
+                  <Note tone="warn">{t(`data.${own}.discardNote`)}</Note>
                   <Buttons>
                     <ActionButton
                       color="red"
@@ -809,7 +823,7 @@ export function ImportCard({
                         discard.mutate();
                       }}
                     >
-                      {t(added === null ? "data.import.discard" : "data.added.discard")}
+                      {t(`data.${own}.discard`)}
                     </ActionButton>
                     <ActionButton
                       onClick={() => {
@@ -836,7 +850,7 @@ export function ImportCard({
                           },
                           {
                             onSuccess: (done) => {
-                              onCommitted(done, added?.source ?? null);
+                              onCommitted(done, prepared?.source ?? null, values !== null);
                             },
                           },
                         );

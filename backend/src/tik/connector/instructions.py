@@ -11,10 +11,10 @@ from mcp_types import CallToolResult
 from pydantic import Field
 
 from tik.connector.calling import ToolAnswer, answer
-from tik.db.enums import PropertyItem
+from tik.db.enums import PropertyItem, PropertyValueKind
 from tik.importers.manual import CURRENCIES
 
-About = Literal["reports", "rows", "property_rows", "answers", "security_facts"]
+About = Literal["reports", "rows", "property_rows", "property_values", "answers", "security_facts"]
 
 # A row's action, and what it is. A test holds it equal to what tik reads.
 ROW_ACTIONS = {
@@ -47,6 +47,13 @@ PROPERTY_ROW_ACTIONS = {
     PropertyItem.PURCHASE_PAYMENT: "a payment of its price",
     PropertyItem.WITHDRAWAL: "what a manager paid out to the owner",
     PropertyItem.DEPOSIT: "what the owner sent a manager",
+}
+# A property's dated values, by kind.
+PROPERTY_VALUE_KINDS = {
+    PropertyValueKind.APPRAISAL: "an appraiser's valuation",
+    PropertyValueKind.TAX_ASSESSMENT: "what a tax authority valued it at",
+    PropertyValueKind.PURCHASE: "the price it was bought for, without the costs of buying",
+    PropertyValueKind.KNOWN_VALUE: "another value that a document states",
 }
 
 
@@ -170,8 +177,41 @@ TEXTS: dict[About, Instructions] = {
             "price don't come to more than the price.",
         ],
         how="Send them with stage_rows. They wait on Data in tik until the person checks and "
-        "saves them, and nothing saved before is replaced. A property's values and what similar "
-        "homes sold for can't be sent: the person enters them in tik.",
+        "saves them, and nothing saved before is replaced. For what it was worth on a "
+        "day, read property_values. What similar homes sold for can't be sent: the person enters "
+        "it in tik.",
+    ),
+    "property_values": Instructions(
+        about="property_values",
+        send=[
+            "What a property was worth on a day, as a document states it, with the property's id "
+            "from list_accounts as `account_id`.",
+            "For each: its date, its kind, the property's own currency and its amount, for the "
+            "whole property.",
+            "Kinds: " + "; ".join(f"{k}: {v}" for k, v in PROPERTY_VALUE_KINDS.items()) + ".",
+            "The date is the day the value is of (an appraisal states it, often some days before "
+            "it was signed). When only the month is stated, give its first day with `month_only`.",
+            "An appraisal can state several figures, such as the value of the land, or a value "
+            "for a quick sale: send only the market value as it is.",
+            "Where it was read, in `source_text`, and what the document is, in `source`.",
+        ],
+        ask=[
+            "Which property it is, when the document doesn't say.",
+            "Which day the value is of, when the document gives only the day it was written.",
+            "Any figure that is unclear, before you send it. If it stays unclear, leave it empty "
+            "and name the field in `unclear`: it then can't be saved.",
+        ],
+        checks=[
+            "That the amount is in the property's own currency. Never convert one yourself.",
+            "That no value is on a day that hasn't come, or before the purchase.",
+            "That the property has one purchase: a second one is refused.",
+            "Whether the property has a value of the same kind and day. It is never replaced: the "
+            "person leaves yours out, or corrects theirs in tik.",
+        ],
+        how="Send them with stage_property_values. They wait on Data in tik until the person "
+        "checks and saves them; after that the person changes or removes them in the property's "
+        "own form. What similar homes sold for can't be sent, and an average of it isn't an "
+        "appraisal.",
     ),
     "answers": Instructions(
         about="answers",
@@ -234,9 +274,9 @@ def get_instructions(
         About,
         Field(
             description="reports: an institution's own files. rows: movements read from another "
-            "document. property_rows: a property's rent, costs and managers' statements. answers: "
-            "tik's open questions. security_facts: a security's ticker, price, "
-            "fee or class"
+            "document. property_rows: a property's rent, costs and managers' statements. "
+            "property_values: what a property was worth on a day. answers: tik's open "
+            "questions. security_facts: a security's ticker, price, fee or class"
         ),
     ],
 ) -> Annotated[CallToolResult, Instructions]:

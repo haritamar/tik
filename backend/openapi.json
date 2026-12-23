@@ -2307,7 +2307,7 @@
           "imports"
         ],
         "summary": "Answer Added Rows",
-        "description": "Settle what a batch of rows that an assistant prepared asks: rows to leave out, whether one\nis a movement tik has, totals that don't agree. Returns the new preview. 409 `preview_changed`\nwhen what the answer is about isn't there any more.",
+        "description": "Settle what a batch that an assistant prepared asks: rows or a property's values to leave\nout, whether a row is a movement tik has, totals that don't agree. Returns the new preview.\n409 `preview_changed` when what the answer is about isn't there any more.",
         "operationId": "answerAddedRows",
         "parameters": [
           {
@@ -9684,7 +9684,7 @@
               "different"
             ],
             "title": "Answer",
-            "description": "leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`"
+            "description": "leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`. Of a property's values only the first two"
           },
           "other": {
             "anyOf": [
@@ -10093,6 +10093,149 @@
         "title": "AddedRowOut",
         "description": "A row of a batch, with the figures as the assistant sent them."
       },
+      "AddedValueOut": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "from 1: what the notes and the answers name it by"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day"
+          },
+          "month_only": {
+            "type": "boolean",
+            "title": "Month Only",
+            "description": "the document states only the month"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PropertyValueKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "source_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Text",
+            "description": "the words of the document it was read from"
+          },
+          "unclear": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unclear",
+            "description": "the fields that couldn't be read with confidence"
+          },
+          "left_out": {
+            "type": "boolean",
+            "title": "Left Out"
+          },
+          "there": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AlreadyThereOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "day",
+          "month_only",
+          "kind",
+          "currency",
+          "amount",
+          "source_text",
+          "unclear",
+          "left_out",
+          "there"
+        ],
+        "title": "AddedValueOut",
+        "description": "A dated value of a property, as the assistant read it."
+      },
+      "AddedValuesOut": {
+        "properties": {
+          "assistant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant",
+            "description": "the name the assistant gave itself"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "what the document is"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/AddedValueOut"
+            },
+            "type": "array",
+            "title": "Values"
+          }
+        },
+        "type": "object",
+        "required": [
+          "assistant",
+          "source",
+          "values"
+        ],
+        "title": "AddedValuesOut",
+        "description": "What a batch of a property's values that an assistant prepared says."
+      },
       "AddressAnswerIn": {
         "properties": {
           "matched": {
@@ -10421,6 +10564,38 @@
         ],
         "title": "AllowedBy",
         "description": "What lets a person sign in. Only `APP` can be removed in the app."
+      },
+      "AlreadyThereOut": {
+        "properties": {
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "month_only": {
+            "type": "boolean",
+            "title": "Month Only"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "an earlier one of the batch; null: the property's own"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "month_only",
+          "number"
+        ],
+        "title": "AlreadyThereOut",
+        "description": "The value of the same kind and day that is there already, and stays."
       },
       "AnswerOut": {
         "properties": {
@@ -16965,6 +17140,17 @@
               }
             ],
             "description": "a batch of rows that an assistant prepared; null for a file"
+          },
+          "values": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AddedValuesOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a batch of a property's values that an assistant prepared"
           }
         },
         "type": "object",

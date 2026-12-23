@@ -61,9 +61,11 @@ NAMES = ["get_instructions", "list_accounts", "list_open_questions", "list_missi
 DETAILS = ["get_summary", "get_returns", "get_costs", "get_allocation", "list_transactions"]
 PREPARE = [
     "stage_rows",
+    "stage_property_values",
     "propose_answers",
     "suggest_security_facts",
-]  # `test_connector_rows.py`, `test_proposals.py`, `test_suggestions.py`
+]  # `test_connector_rows.py`, `test_connector_values.py`, `test_proposals.py` and
+# `test_suggestions.py`
 SETTINGS = ["update_account"]  # `test_account_changes.py`
 
 
