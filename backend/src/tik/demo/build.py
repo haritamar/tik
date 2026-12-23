@@ -362,8 +362,8 @@ def _place(home: Property, latitude: float, longitude: float) -> None:
 
 def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
     """Two invented homes, added with the app's own code: one its owner lives in, whose purchase
-    is known by its month, was paid for in several payments with a part still to pay the seller,
-    and was appraised since, and one rented out, with the costs of buying it."""
+    is known by its month, was paid for in several payments, and was appraised since, and one
+    rented out, with the costs of buying it."""
     bought, seen = home_since(today), add_months(today, -14)
     home = add_property(
         session, portfolio, name=HOME, country="IL", city="Haifa",
@@ -371,12 +371,13 @@ def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
         index_series=index_of("IL", "Haifa"),
         first=Value(bought, Decimal(1_850_000), PropertyValueKind.PURCHASE, month_only=True),
     )  # fmt: skip
-    # The owner paid 20% at the signing and 15% two months later; the mortgage's loan was paid
-    # out on the first day. The rest of the price is still owed to the seller.
+    # The owner paid 20% at the signing, 15% two months later and the rest with the keys; the
+    # mortgage's loan was paid out on the first day. Until the keys, the rest was owed the seller.
     set_payments(session, home, [
         Payment(bought, Decimal(370_000)),
         Payment(bought, BORROWED, PaidBy.MORTGAGE),
         Payment(bought + timedelta(days=60), Decimal(280_000)),
+        Payment(bought + timedelta(days=120), Decimal(1_850_000) - BORROWED - 650_000),
     ], today)  # fmt: skip
     appraisal = Value(seen, Decimal(2_100_000), PropertyValueKind.APPRAISAL)
     set_value(session, home, appraisal, today)
