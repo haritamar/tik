@@ -429,7 +429,7 @@ def test_a_payment_of_the_first_day_counts_once(client: TestClient, day: str, pu
 
 def test_the_propertys_own_return_is_before_its_mortgage(client: TestClient) -> None:
     """The yearly figures are the same with a mortgage; the XIRR is the owner's, so it isn't."""
-    home = add(client, first_value=BOUGHT, purchase_costs="50000")["account_id"]
+    home = add(client, first_value=BOUGHT, costs=[{"amount": "50000"}])["account_id"]
     save(client, "01/03/2023,rent,owner,ILS,50000,,")
     value(client, home, "2023-12-31", "1100000")
     [before] = get(client, "properties")["properties"]
@@ -444,7 +444,7 @@ def test_the_propertys_own_return_is_before_its_mortgage(client: TestClient) -> 
 def test_the_page_shows_what_is_owed_and_the_cash_left(client: TestClient) -> None:
     """1,000,000 and 50,000 of costs, 600,000 of it borrowed: 450,000 of the owner's own. In 2023,
     100,000 of rent less 10,000 of insurance and 66,000 of payments leaves 24,000: 5.33%."""
-    home = add(client, first_value=BOUGHT, purchase_costs="50000")["account_id"]
+    home = add(client, first_value=BOUGHT, costs=[{"amount": "50000"}])["account_id"]
     value(client, home, "2024-12-31", "1100000")
     rows = ["01/03/2023,rent,owner,ILS,100000,,", "02/03/2023,insurance,owner,ILS,10000,,"]
     save(client, *rows)

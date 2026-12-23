@@ -299,6 +299,28 @@ describe("the Transactions page", () => {
     expect(within(screen.getByLabelText(s.type)).queryByText(items.rent)).toBeNull();
   });
 
+  it("shows the kind of a cost of buying beside its type, and marks a typed row", async () => {
+    state.accounts.push(account(3, { display_name: "Flat", account_kind: "property" }));
+    state.page = () =>
+      txPage([
+        tx(1, {
+          account_id: 3,
+          type: "CASH_DEPOSIT",
+          property_item: "purchase_costs",
+          cost_kind: "lawyer",
+          typed: true,
+          manual: true,
+          direction: "in",
+          external: true,
+          flow_ils: "1",
+        }),
+      ]);
+    renderPage();
+    const table = await screen.findByRole("table");
+    expect(await within(table).findByText(/Costs of buying · Lawyer/)).toBeInTheDocument();
+    expect(within(table).getByRole("button", { name: "Typed" })).toBeInTheDocument();
+  });
+
   it("names a property's rows by what they are, and filters by it", async () => {
     state.accounts.push(account(3, { display_name: "Flat", account_kind: "property" }));
     const row = (id: number, over: Parameters<typeof tx>[1]) =>

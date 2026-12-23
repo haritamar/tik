@@ -31,6 +31,18 @@ import {
 } from "./realEstateApi";
 
 type Country = "IL" | "US";
+type CostKind = NonNullable<Property["costs"][number]["kind"]>;
+const COST_KINDS: CostKind[] = ["purchase_tax", "lawyer", "agent", "index_linkage", "other"];
+/** One line of the costs of buying, as typed. */
+interface CostLine {
+  key: number;
+  amount: string;
+  date: string;
+  kind: CostKind | "";
+}
+let nextCostKey = 0;
+const blankCost = (): CostLine => ({ key: nextCostKey++, amount: "", date: "", kind: "" });
+const isBlankCost = (c: CostLine) => c.amount.trim() === "" && c.date === "" && c.kind === "";
 type Mortgage = "unknown" | "yes" | "no";
 const CURRENCY: Record<Country, string> = { IL: "ILS", US: "USD" };
 
@@ -129,7 +141,19 @@ export function PropertyForm({
   const [street, setStreet] = useState(property?.street ?? "");
   const [nadlan, setNadlan] = useState(property?.nadlan_url ?? "");
   const [sqm, setSqm] = useState(property?.area_sqm ?? "");
-  const [costs, setCosts] = useState(property?.purchase_costs ?? "");
+  const [costs, setCosts] = useState<CostLine[]>(() =>
+    property && property.costs.length > 0
+      ? property.costs.map((c) => ({
+          key: nextCostKey++,
+          amount: c.amount,
+          date: c.date ?? "",
+          kind: c.kind ?? "",
+        }))
+      : [blankCost()],
+  );
+  const changeCost = (key: number, change: Partial<CostLine>) => {
+    setCosts((all) => all.map((c) => (c.key === key ? { ...c, ...change } : c)));
+  };
   const [current, setCurrent] = useState("");
   const [currentDate, setCurrentDate] = useState(today);
   const [mortgage, setMortgage] = useState<Mortgage>(
@@ -149,7 +173,9 @@ export function PropertyForm({
     date: from !== null && !isDay(date),
     price: from !== null && amountOf(price) === null,
     sqm: sqm.trim() !== "" && amountOf(sqm) === null,
-    costs: asksCosts && costs.trim() !== "" && amountOf(costs) === null,
+    costs: asksCosts && costs.some((c) => !isBlankCost(c) && amountOf(c.amount) === null),
+    costDates: asksCosts && costs.some((c) => c.date !== "" && !isDay(c.date)),
+    costsEarly: asksCosts && costs.some((c) => c.date !== "" && date !== "" && c.date < date),
     current: current.trim() !== "" && amountOf(current) === null,
     currentDate: current.trim() !== "" && !isDay(currentDate),
   };
@@ -179,6 +205,14 @@ export function PropertyForm({
         : national && places.data
           ? { index_series: places.data.national }
           : {};
+    const typed = costs
+      .filter((c) => !isBlankCost(c))
+      .map((c) => ({
+        amount: amountOf(c.amount) ?? "",
+        date: c.date === "" ? null : c.date,
+        kind: c.kind === "" ? null : c.kind,
+      }));
+    const stored = property?.costs.map((c) => ({ amount: c.amount, date: c.date, kind: c.kind }));
     const details = {
       name: name.trim(),
       occupancy: use,
@@ -187,7 +221,8 @@ export function PropertyForm({
       area_sqm: amountOf(sqm),
       ...(country === "IL" ? { nadlan_link: nadlan.trim() || null } : {}),
       has_mortgage: mortgage === "unknown" ? null : mortgage === "yes",
-      ...(asksCosts ? { purchase_costs: amountOf(costs) } : {}),
+      // Only when they changed: saving them again would make their rows anew.
+      ...(asksCosts && JSON.stringify(typed) !== JSON.stringify(stored) ? { costs: typed } : {}),
       ...series,
     };
     const onSuccess = onClose;
@@ -368,17 +403,88 @@ export function PropertyForm({
                 })}
               </Text>
             ) : (
-              <TextInput
-                label={t("realEstate.form.costs", { currency: symbol })}
-                description={t("realEstate.form.costsHint")}
-                value={costs}
-                inputMode="decimal"
-                dir="ltr"
-                onChange={(e) => {
-                  setCosts(e.currentTarget.value);
-                }}
-                error={wrong("costs", amountText)}
-              />
+              <Stack gap={8} role="group" aria-label={t("realEstate.form.costsLabel")}>
+                <Box>
+                  <Text fz={14} fw={500}>
+                    {t("realEstate.form.costs", { currency: symbol })}
+                  </Text>
+                  <Text fz={12} c={token("muted")}>
+                    {t("realEstate.form.costsHint")}
+                  </Text>
+                </Box>
+                {costs.map((c, i) => (
+                  <Group key={c.key} gap={8} align="flex-start" role="group">
+                    <TextInput
+                      aria-label={t("realEstate.form.costAmount", { n: i + 1 })}
+                      placeholder={t("realEstate.form.costAmountPlaceholder")}
+                      value={c.amount}
+                      inputMode="decimal"
+                      dir="ltr"
+                      onChange={(e) => {
+                        changeCost(c.key, { amount: e.currentTarget.value });
+                      }}
+                      error={
+                        tried && !isBlankCost(c) && amountOf(c.amount) === null
+                          ? amountText
+                          : undefined
+                      }
+                      style={{ flex: "1 1 120px" }}
+                    />
+                    <TextInput
+                      type="date"
+                      aria-label={t("realEstate.form.costDate", { n: i + 1 })}
+                      value={c.date}
+                      max={today}
+                      onChange={(e) => {
+                        changeCost(c.key, { date: e.currentTarget.value });
+                      }}
+                      error={
+                        tried && c.date !== "" && !isDay(c.date)
+                          ? dateText
+                          : tried && c.date !== "" && date !== "" && c.date < date
+                            ? t("realEstate.form.costBeforePurchase")
+                            : undefined
+                      }
+                      style={{ flex: "1 1 150px" }}
+                    />
+                    <NativeSelect
+                      aria-label={t("realEstate.form.costKind", { n: i + 1 })}
+                      value={c.kind}
+                      data={[
+                        { value: "", label: t("realEstate.form.costKinds.none") },
+                        ...COST_KINDS.map((k) => ({
+                          value: k,
+                          label: t(`realEstate.form.costKinds.${k}`),
+                        })),
+                      ]}
+                      onChange={(e) => {
+                        const v = e.currentTarget.value;
+                        changeCost(c.key, { kind: COST_KINDS.find((k) => k === v) ?? "" });
+                      }}
+                      style={{ flex: "1 1 150px" }}
+                    />
+                    {costs.length > 1 && (
+                      <ActionButton
+                        aria-label={t("realEstate.form.costRemove", { n: i + 1 })}
+                        onClick={() => {
+                          setCosts((all) => all.filter((x) => x.key !== c.key));
+                        }}
+                      >
+                        {t("realEstate.form.remove")}
+                      </ActionButton>
+                    )}
+                  </Group>
+                ))}
+                <Box>
+                  <ActionButton
+                    onClick={() => {
+                      setCosts((all) => [...all, blankCost()]);
+                    }}
+                  >
+                    {t("realEstate.form.costAdd")}
+                  </ActionButton>
+                </Box>
+              </Stack>
             ))}
           {country === "IL" ? (
             <Autocomplete

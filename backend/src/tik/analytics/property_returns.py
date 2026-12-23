@@ -28,6 +28,7 @@ from tik.analytics.property_value import INTO_PROPERTY, ZERO, Home, PropertyEsti
 from tik.analytics.returns import Return
 from tik.db.enums import PropertyItem
 from tik.db.models import Account, Transaction
+from tik.reconcile.typed_rows import is_typed
 
 SHEKEL = "ILS"
 # What the net rent is made of: the rent, less the running costs.
@@ -76,7 +77,7 @@ class Figures:
     put_in: Decimal  # all the money put into it
     change: Decimal  # in value since its start, less the money put in
     net_rent: Decimal | None
-    purchase_costs: Decimal  # those counted: a file's, or else those typed with the purchase
+    purchase_costs: Decimal  # those counted: a file's, or else those typed in the form
     costs_in_rows: bool  # a file states them
     last_rent: date | None
     held: Decimal  # the cash a manager holds for the owner, beside the value
@@ -226,7 +227,7 @@ def property_figures(account: Account, market: Market, end: date) -> Figures | N
         change=sum((p.change for p in periods), ZERO),
         net_rent=None if home.lived_in else sum((p.net_rent or ZERO for p in periods), ZERO),
         purchase_costs=sum((t.amount_ccy for t in stated), ZERO),
-        costs_in_rows=bool(stated) and not home.purchase_costs,
+        costs_in_rows=any(not is_typed(t) for t in stated),
         last_rent=max(rents, default=None),
         held=d.held_by_manager(end),
         xirr=_xirr(account, home, market, end, home.currency),

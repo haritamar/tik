@@ -399,7 +399,7 @@ describe("the form", () => {
     type(box, /^Purchase date/, "2020-05-10");
     fireEvent.click(within(box).getByRole("checkbox", { name: /only know the month/ }));
     type(box, /^Purchase price/, "1,250,000");
-    type(box, /^Costs of buying/, "40000.50");
+    type(box, /^Amount of cost 1/, "40000.50");
     type(box, /^Street/, "Example 2");
     type(box, /^What it is worth now/, "1400000");
     type(box, /^As of/, "2024-02-03");
@@ -421,7 +421,7 @@ describe("the form", () => {
           area_sqm: null,
           has_mortgage: true,
           nadlan_link: null,
-          purchase_costs: "40000.50",
+          costs: [{ amount: "40000.50", date: null, kind: null }],
           first_value: {
             date: "2020-05-10",
             month_only: true,
@@ -467,7 +467,7 @@ describe("the form", () => {
       index_series: PLACES.national,
       first_value: { kind: "known_value" },
     });
-    expect(sent[1]?.body).not.toHaveProperty("purchase_costs");
+    expect(sent[1]?.body).not.toHaveProperty("costs");
   });
 
   it("chooses an area in the United States", async () => {
@@ -524,9 +524,8 @@ describe("the form", () => {
         area_sqm: "64",
         has_mortgage: false,
         nadlan_link: null,
-        purchase_costs: "30000",
       },
-    });
+    }); // the costs didn't change, so they aren't sent again
   });
 
   it("asks for the purchase afresh when the property started from a known value", async () => {
@@ -574,7 +573,102 @@ describe("the form", () => {
     await waitFor(() => {
       expect(sent).toHaveLength(1);
     });
-    expect(sent[0]?.body).not.toHaveProperty("purchase_costs");
+    expect(sent[0]?.body).not.toHaveProperty("costs");
+  });
+
+  it("saves three costs with dates and kinds in the order typed, and drops a removed or blank one", async () => {
+    serve([FLAT], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
+    const box = await screen.findByRole("dialog");
+    // The stored cost shows as one line, its missing date empty.
+    expect(within(box).getByLabelText("Amount of cost 1")).toHaveValue("30000");
+    expect(within(box).getByLabelText("Date of cost 1")).toHaveValue("");
+    expect(within(box).queryByRole("button", { name: /^Remove cost/ })).not.toBeInTheDocument();
+    type(box, /^Kind of cost 1/, "purchase_tax");
+    fireEvent.click(within(box).getByRole("button", { name: "Add another cost" }));
+    type(box, /^Amount of cost 2/, "5000");
+    type(box, /^Date of cost 2/, "2022-04-01");
+    type(box, /^Kind of cost 2/, "lawyer");
+    fireEvent.click(within(box).getByRole("button", { name: "Add another cost" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Add another cost" }));
+    type(box, /^Amount of cost 3/, "999");
+    fireEvent.click(within(box).getByRole("button", { name: "Remove cost 3" }));
+    // The blank line (now 3) is dropped; the fourth added line gets filled and kept.
+    type(box, /^Amount of cost 3/, "700");
+    type(box, /^Kind of cost 3/, "index_linkage");
+    fireEvent.click(within(box).getByRole("button", { name: "Add another cost" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).toMatchObject({
+      costs: [
+        { amount: "30000", date: null, kind: "purchase_tax" },
+        { amount: "5000", date: "2022-04-01", kind: "lawyer" },
+        { amount: "700", date: null, kind: "index_linkage" },
+      ],
+    });
+  });
+
+  it("shows the stored costs one line each, and sends none when all are removed", async () => {
+    const many: Property = {
+      ...FLAT,
+      costs: [
+        { id: 1, amount: "100", date: "2022-03-05", kind: "agent" },
+        { id: 2, amount: "200", date: null, kind: null },
+      ],
+    };
+    serve([many], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
+    const box = await screen.findByRole("dialog");
+    expect(within(box).getByLabelText("Amount of cost 1")).toHaveValue("100");
+    expect(within(box).getByLabelText("Date of cost 1")).toHaveValue("2022-03-05");
+    expect(within(box).getByLabelText("Kind of cost 1")).toHaveValue("agent");
+    expect(within(box).getByLabelText("Amount of cost 2")).toHaveValue("200");
+    fireEvent.click(within(box).getByRole("button", { name: "Remove cost 2" }));
+    type(box, /^Amount of cost 1/, "");
+    type(box, /^Date of cost 1/, "");
+    type(box, /^Kind of cost 1/, "");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).toMatchObject({ costs: [] });
+  });
+
+  it("refuses a cost with no amount, a bad one, a future one or one before the purchase", async () => {
+    serve([FLAT], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
+    const box = await screen.findByRole("dialog");
+    type(box, /^Amount of cost 1/, "");
+    type(box, /^Kind of cost 1/, "lawyer");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(within(box).getByText(/Enter a positive amount/)).toBeInTheDocument();
+    type(box, /^Amount of cost 1/, "-5");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(within(box).getByText(/Enter a positive amount/)).toBeInTheDocument();
+    type(box, /^Amount of cost 1/, "50");
+    type(box, /^Date of cost 1/, "2020-01-01");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(within(box).getByText(/can't be dated before the purchase/)).toBeInTheDocument();
+    type(box, /^Date of cost 1/, "2999-01-01");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(within(box).getByText(/Enter a date/)).toBeInTheDocument();
+    expect(sent).toEqual([]);
+  });
+
+  it("words the server's costs errors", async () => {
+    serve([FLAT], [FLAT_FIGURES], { change: ["cost_before_purchase"] });
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
+    const box = await screen.findByRole("dialog");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(await within(box).findByRole("alert")).toHaveTextContent(
+      "A cost of buying can't be dated before the purchase.",
+    );
   });
 
   it("says how many recorded rows go with a property, and deletes just those", async () => {

@@ -150,6 +150,17 @@ class PropertyItem(StrEnum):
     MORTGAGE_PAYMENT = "mortgage_payment"
 
 
+class CostKind(StrEnum):
+    """What a cost of buying a property typed in its form was (`PropertyRow.kind`). A label only:
+    every kind counts as `PropertyItem.PURCHASE_COSTS` does."""
+
+    PURCHASE_TAX = "purchase_tax"
+    LAWYER = "lawyer"
+    AGENT = "agent"
+    INDEX_LINKAGE = "index_linkage"  # on the contract price, paid on top of it
+    OTHER = "other"
+
+
 # Account kinds whose cash is a managed fund's balance, unless the account holds or held a
 # security (then it is self-directed: `analytics.classification.fund_balance_accounts`). A
 # balance is unknown (unclassified) unless a linked track looks through it, never 0% stocks.

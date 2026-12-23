@@ -31,6 +31,7 @@ from tik.db.enums import (
     CashModel,
     ClaimField,
     ClaimStatus,
+    CostKind,
     CurrencySource,
     ErrorKind,
     FeedbackStatus,
@@ -899,6 +900,12 @@ class TransactionOut(Out):
     )
     file_name: str | None = Field(
         description="the file the row was imported from; null for a row tik derived itself"
+    )
+    typed: bool = Field(
+        False, description="a property's row typed in its form (a cost of buying), from no file"
+    )
+    cost_kind: CostKind | None = Field(
+        None, description="of a typed cost of buying: what it was for (a label only)"
     )
     estimate: Literal["unreported", "track"] | None = Field(
         description="a row tik estimated: for a period no report covers, or for the months after "

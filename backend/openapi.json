@@ -11570,6 +11570,18 @@
         ],
         "title": "ConsentPortfolioOut"
       },
+      "CostKind": {
+        "type": "string",
+        "enum": [
+          "purchase_tax",
+          "lawyer",
+          "agent",
+          "index_linkage",
+          "other"
+        ],
+        "title": "CostKind",
+        "description": "What a cost of buying a property typed in its form was (`PropertyRow.kind`). A label only:\nevery kind counts as `PropertyItem.PURCHASE_COSTS` does."
+      },
       "CostSumOut": {
         "properties": {
           "start": {
@@ -16880,19 +16892,14 @@
             "title": "Nadlan Link",
             "description": "a link to the address's page on nadlan.gov.il, of which only the number is kept; only in Israel"
           },
-          "purchase_costs": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 32,
-                "pattern": "^-?\\d+(\\.\\d+)?$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Purchase Costs",
-            "description": "purchase tax, lawyer, broker: only with a purchase"
+          "costs": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseCostIn"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Costs",
+            "description": "the costs of buying it (purchase tax, lawyer, agent...), each a payment: only with a purchase"
           },
           "current_value": {
             "anyOf": [
@@ -17069,17 +17076,13 @@
             ],
             "title": "Index Series"
           },
-          "purchase_costs": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Purchase Costs",
-            "description": "as typed with the purchase; a file's rows of them count instead"
+          "costs": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseCostOut"
+            },
+            "type": "array",
+            "title": "Costs",
+            "description": "the costs of buying as typed in the form, in the order typed; a file's rows of them count instead"
           },
           "nadlan_url": {
             "anyOf": [
@@ -17144,7 +17147,7 @@
           "occupancy",
           "has_mortgage",
           "index_series",
-          "purchase_costs",
+          "costs",
           "nadlan_url",
           "location",
           "values",
@@ -17180,18 +17183,21 @@
             ],
             "description": "corrects the value it starts from: the purchase, or the first one"
           },
-          "purchase_costs": {
+          "costs": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 32,
-                "pattern": "^-?\\d+(\\.\\d+)?$"
+                "items": {
+                  "$ref": "#/components/schemas/PurchaseCostIn"
+                },
+                "type": "array",
+                "maxItems": 50
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Purchase Costs"
+            "title": "Costs",
+            "description": "replace the costs of buying with these; [] removes them"
           },
           "occupancy": {
             "anyOf": [
@@ -17748,6 +17754,89 @@
           "answer"
         ],
         "title": "ProposedAnswerOut"
+      },
+      "PurchaseCostIn": {
+        "properties": {
+          "amount": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Amount",
+            "description": "in the property's currency, as a decimal string"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "when it was paid; null: on the purchase day, wherever that moves"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what it was for: a label only"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount"
+        ],
+        "title": "PurchaseCostIn"
+      },
+      "PurchaseCostOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "null: counted on the purchase day"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "amount",
+          "date",
+          "kind"
+        ],
+        "title": "PurchaseCostOut"
       },
       "QueueCountsOut": {
         "properties": {
@@ -21648,6 +21737,23 @@
             ],
             "title": "File Name",
             "description": "the file the row was imported from; null for a row tik derived itself"
+          },
+          "typed": {
+            "type": "boolean",
+            "title": "Typed",
+            "description": "a property's row typed in its form (a cost of buying), from no file",
+            "default": false
+          },
+          "cost_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "of a typed cost of buying: what it was for (a label only)"
           },
           "estimate": {
             "anyOf": [

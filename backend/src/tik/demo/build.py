@@ -12,7 +12,7 @@ import fcntl
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -26,7 +26,14 @@ from tik.api.figures_cache import uncached
 from tik.api.routes.tags import create_tag, set_security_tags
 from tik.api.schemas import TagIn, TagsIn
 from tik.config import Settings
-from tik.db.enums import AddressCheck, Occupancy, PriceSource, PropertyValueKind, SecurityKind
+from tik.db.enums import (
+    AddressCheck,
+    CostKind,
+    Occupancy,
+    PriceSource,
+    PropertyValueKind,
+    SecurityKind,
+)
 from tik.db.models import (
     Account,
     FundFee,
@@ -63,7 +70,7 @@ from tik.properties import (
     compare_sales,
     index_of,
     save_sales,
-    set_purchase_costs,
+    set_costs,
     set_value,
 )
 from tik.reconcile.closed import answer_closed
@@ -76,6 +83,7 @@ from tik.reconcile.transfers import (
     suggest_arrivals,
     suggest_cash_pairs,
 )
+from tik.reconcile.typed_rows import Cost
 
 NAME = "Demo"
 LOCK_KEY = 0x74696B64  # "tikd": the Postgres advisory lock of the one build at work
@@ -372,7 +380,14 @@ def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
         index_series=index_of("IL", "Be'er Sheva"),
         first=Value(flat_since(today), Decimal(890_000), PropertyValueKind.PURCHASE),
     )  # fmt: skip
-    set_purchase_costs(session, flat, Decimal(31_500))
+    # The costs of buying it, paid on three days: the lawyer with the contract, the agent a week
+    # later, and the purchase tax when it was due.
+    signed = flat_since(today)
+    set_costs(session, flat, [
+        Cost(Decimal(5_300), kind=CostKind.LAWYER),
+        Cost(Decimal(2_500), signed + timedelta(days=7), CostKind.AGENT),
+        Cost(Decimal(23_700), signed + timedelta(days=50), CostKind.PURCHASE_TAX),
+    ], today)  # fmt: skip
     checked = add_months(today, -2)
     sales = [
         Sale(add_months(checked, -months), Decimal(area), Decimal(price), rooms=Decimal(rooms))

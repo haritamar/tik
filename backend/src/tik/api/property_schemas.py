@@ -12,12 +12,14 @@ from tik.analytics.loan_interest import InterestBasis
 from tik.analytics.property_value import ValueBasis
 from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
 from tik.api.schemas import Id, In, Money, MoneyText, Name, Out
-from tik.db.enums import AddressCheck, Occupancy, PropertyValueKind
+from tik.db.enums import AddressCheck, CostKind, Occupancy, PropertyValueKind
 from tik.ingest.sales_file import Match, SalesRead
 
 City = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Street = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 
+
+Day = date  # where a field named `date` hides the type
 
 # In: an amount written as a string; `tik.properties` checks it.
 Amount = Annotated[MoneyText, Field(max_length=32)]
@@ -197,6 +199,21 @@ class PropertyValueIn(In):
     )
 
 
+class PurchaseCostIn(In):
+    amount: Amount = Field(description="in the property's currency, as a decimal string")
+    date: Day | None = Field(
+        None, description="when it was paid; null: on the purchase day, wherever that moves"
+    )
+    kind: CostKind | None = Field(None, description="what it was for: a label only")
+
+
+class PurchaseCostOut(Out):
+    id: int
+    amount: Money
+    date: Day | None = Field(description="null: counted on the purchase day")
+    kind: CostKind | None
+
+
 class PropertyValueOut(Out):
     id: int
     date: date
@@ -239,8 +256,11 @@ class PropertyIn(In):
         description="a link to the address's page on nadlan.gov.il, of which only the number is "
         "kept; only in Israel",
     )
-    purchase_costs: Amount | None = Field(
-        None, description="purchase tax, lawyer, broker: only with a purchase"
+    costs: list[PurchaseCostIn] = Field(
+        default_factory=list,
+        max_length=50,
+        description="the costs of buying it (purchase tax, lawyer, agent...), each a payment: only "
+        "with a purchase",
     )
     current_value: PropertyValueIn | None = Field(
         None, description="what it was worth on a later day, if that is known too"
@@ -252,7 +272,9 @@ class PropertyPatch(In):
     first_value: PropertyValueIn | None = Field(
         None, description="corrects the value it starts from: the purchase, or the first one"
     )
-    purchase_costs: Amount | None = None
+    costs: list[PurchaseCostIn] | None = Field(
+        None, max_length=50, description="replace the costs of buying with these; [] removes them"
+    )
     occupancy: Occupancy | None = None
     city: City | None = None
     street: Street | None = None
@@ -334,8 +356,9 @@ class PropertyOut(Out):
     occupancy: Occupancy
     has_mortgage: bool | None
     index_series: str | None
-    purchase_costs: Money | None = Field(
-        description="as typed with the purchase; a file's rows of them count instead"
+    costs: list[PurchaseCostOut] = Field(
+        description="the costs of buying as typed in the form, in the order typed; a file's rows "
+        "of them count instead"
     )
     nadlan_url: str | None = Field(description="its address's page of deals on nadlan.gov.il")
     location: PropertyLocationOut

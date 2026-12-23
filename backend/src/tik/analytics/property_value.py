@@ -157,8 +157,6 @@ class Home:
     figures: tuple[Figure, ...] = ()
     renovations: Mapping[date, Decimal] = field(default_factory=dict)
     has_series: bool = False  # an index was chosen, whether or not its figures are stored
-    # The costs of buying it as typed with its purchase; 0 where a file's rows state them.
-    purchase_costs: Decimal = ZERO
     mortgage: Mortgage | None = None  # from the bank's statements
     has_mortgage: bool = False  # the user says there is one
     interest: LoanInterest | None = None  # what its mortgage cost, from the statements and notices
@@ -342,12 +340,7 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
         for p in session.scalars(select(HouseIndexPoint).where(HouseIndexPoint.series.in_(wanted))):
             stored[p.series][p.date] = p.value
     renovations: dict[date, Decimal] = defaultdict(Decimal)
-    costs = details.purchase_costs or ZERO
-    if all(e.kind is not PropertyValueKind.PURCHASE for e in entered):
-        costs = ZERO
     for t in rows:
-        if t.property_item is PropertyItem.PURCHASE_COSTS:
-            costs = ZERO  # the rows say them, one by one
         if t.property_item is PropertyItem.IMPROVEMENT:
             renovations[t.value_date] += abs(t.amount_ccy)  # paid from a manager's cash: negative
     bought = any(e.kind is PropertyValueKind.PURCHASE for e in entered)
@@ -358,7 +351,7 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
     )
     return Home(account.base_currency, details.country, details.occupancy is Occupancy.LIVED_IN,
                 entered, tuple(index_figures(details.index_series, stored)),
-                dict(renovations), details.index_series is not None, costs,
+                dict(renovations), details.index_series is not None,
                 mortgage_of(loans, start, bought), bool(details.has_mortgage),
                 interest_of(loans, notices, start, bought))  # fmt: skip
 
@@ -383,16 +376,12 @@ def first_value(home: Home) -> Decimal:
 
 def bought_in(account_id: int, home: Home) -> list[Transaction]:
     """The property's first value as money put in on its first day, so that its return starts
-    there, then the costs of buying typed with it, if any. What was owed then isn't in it: the
-    loan paid that part, not the owner. A payment of that day is a row of its own, so it comes
-    after."""
+    there. What was owed then isn't in it: the loan paid that part, not the owner. A payment of
+    that day, and a cost of buying (typed ones too: `tik.reconcile.typed_rows`), is a row of its
+    own, so it comes after."""
     day = home.start
     owed = ZERO if home.mortgage is None else home.mortgage.owed_before_payments(day)
-    out = [_derived(account_id, home, day, "first value", first_value(home) - owed)]
-    if home.purchase_costs:
-        out.append(_derived(account_id, home, day, "purchase costs", home.purchase_costs,
-                            PropertyItem.PURCHASE_COSTS))  # fmt: skip
-    return out
+    return [_derived(account_id, home, day, "first value", first_value(home) - owed)]
 
 
 def loan_moves(account_id: int, home: Home) -> list[Transaction]:

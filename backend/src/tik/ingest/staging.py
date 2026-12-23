@@ -102,6 +102,7 @@ from tik.reconcile.chains import Step
 from tik.reconcile.quiet import MAX_DAYS
 from tik.reconcile.track_estimate import TRACK_ACTIONS, derive_track_estimates
 from tik.reconcile.transfers import DERIVED_ARRIVAL, clear_outcome, remove_derived
+from tik.reconcile.typed_rows import TYPED_ACTION, costs_of, derive_typed_rows, stated_by_file
 from tik.reconcile.unreported import (
     COMMITTED_SEQ,
     UNREPORTED_PARSER,
@@ -1026,8 +1027,9 @@ class ImportService(Matching):
         return out
 
     def _costs_replaced(self, account: Account, result: ParseResult) -> Note | None:
-        """That the file's costs of buying will count instead of those typed with the property,
-        unless a saved row already does. (A row in another currency is a conflict of its own.)"""
+        """That the file's costs of buying will count instead of those typed in the property's
+        form, unless a saved row of a file already does. (A row in another currency is a conflict
+        of its own.)"""
         costs = [
             r.amount_ccy
             for r in result.transactions
@@ -1036,20 +1038,23 @@ class ImportService(Matching):
         ]
         if not costs:
             return None
-        saved = self.session.scalars(
-            select(Transaction).where(Transaction.account_id == account.id)
-        ).all()
-        home = load_home(self.session, account, saved)
-        if home is None or not home.purchase_costs:
+        home = load_home(self.session, account)
+        typed = sum((r.amount for r in costs_of(self.session, account.id)), Decimal(0))
+        if (
+            home is None
+            or not home.has_purchase  # typed costs count only with a purchase
+            or not typed
+            or stated_by_file(self.session, account.id)
+        ):
             return None
         amount = sum(costs, Decimal(0))
         return Note(
             "property_costs_replaced",
             f"this file's costs of buying, {amount:,.2f} {account.base_currency}, will count "
-            f"instead of the {home.purchase_costs:,.2f} {account.base_currency} entered with the "
+            f"instead of the {typed:,.2f} {account.base_currency} entered with the "
             "property. If the file doesn't list them all, add the missing ones to it",
             amount=amount,
-            typed_amount=home.purchase_costs,
+            typed_amount=typed,
             currency=account.base_currency,
         )
 
@@ -2212,12 +2217,15 @@ class ImportService(Matching):
         if txids:
             conditions.append(Transaction.external_id.in_(txids))
         # A file replaces its own kind of rows: corrections only corrections, everything else
-        # everything but corrections and derived arrivals (which no report contains).
+        # everything but corrections and derived arrivals (which no report contains). No file
+        # replaces a property's typed rows: a file's costs of buying count instead of them, by
+        # `derive_typed_rows` after the commit.
         if result.parser_version == CORRECTION_VERSION:
             own = Transaction.raw_action.startswith(CORRECTION_ACTION)
         else:
             own = and_(
                 Transaction.raw_action != DERIVED_ARRIVAL,
+                Transaction.raw_action != TYPED_ACTION,
                 # By import, not by action: one of its rows can be a restated opening.
                 Transaction.import_id.not_in(
                     select(Import.id).where(
@@ -2442,6 +2450,7 @@ class ImportService(Matching):
             return preview
         derive_unreported(self.session, self.portfolio_id)
         derive_track_estimates(self.session, self.portfolio_id)
+        derive_typed_rows(self.session, self.portfolio_id)
         match_estimated_dates(self.session, self.portfolio_id)
         dated_after = dated_rows(self.session, self.portfolio_id)
         # Rows whose date moved: an estimate matched (this file's or an earlier one's), or put

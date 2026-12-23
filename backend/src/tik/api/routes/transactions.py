@@ -42,6 +42,7 @@ from tik.db.models import Account, Import, Portfolio, Security, Transaction, por
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION
 from tik.marketdata.names import shown_as
 from tik.reconcile.track_estimate import DERIVED_PARSERS
+from tik.reconcile.typed_rows import is_typed
 from tik.reconcile.unreported import ESTIMATE, TRACK_ESTIMATE
 from tik.text import DOUBLE_QUOTE_MARKS, SINGLE_QUOTE_MARKS, SPACE_MARKS, normalize_text, plain_name
 
@@ -52,7 +53,8 @@ MAX_PAGE = 1_000_000
 MAX_SEARCH = 200
 ILS = "ILS"
 _COMPUTED = ("external", "manual", "corrected", "direction", "flow_ils", "amount_in_ils",
-             "paired", "crosses_groups", "file_name", "estimate")  # fmt: skip
+             "paired", "crosses_groups", "file_name", "estimate", "typed",
+             "cost_kind")  # fmt: skip
 ESTIMATE_KINDS = {ESTIMATE: "unreported", TRACK_ESTIMATE: "track"}
 
 
@@ -114,6 +116,8 @@ def transaction_out(
             "crosses_groups": crosses,
             "file_name": file_name,
             "estimate": ESTIMATE_KINDS.get((t.raw_json or {}).get("estimate", "")),
+            "typed": is_typed(t),
+            "cost_kind": (t.raw_json or {}).get("kind") if is_typed(t) else None,
         }
     )
 

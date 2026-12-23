@@ -401,7 +401,7 @@ def test_costs_that_replace_the_typed_ones_are_said(client: TestClient) -> None:
         assert client.delete(f"/api/imports/{imp['id']}").status_code == 204
         return [n for n in imp["preview"]["warnings"] if n["code"] == "property_costs_replaced"]
 
-    add(client, first_value=BOUGHT, purchase_costs="50000")
+    add(client, first_value=BOUGHT, costs=[{"amount": "50000"}])
     add(client, name="Untyped", first_value=BOUGHT)
     lawyer = "01/01/2023,purchase_costs,owner,ILS,8000,lawyer,"
     agent = "02/01/2023,purchase_costs,owner,ILS,1500.50,agent,"
@@ -438,7 +438,9 @@ def test_a_waiting_file_follows_the_typed_costs(
 
     assert typed() == []
     for costs, said in (("50000", [D(50000)]), ("60000", [D(60000)]), (None, [])):
-        changed = client.patch(f"/api/properties/{home}", json={"purchase_costs": costs})
+        changed = client.patch(
+            f"/api/properties/{home}", json={"costs": [] if costs is None else [{"amount": costs}]}
+        )
         assert changed.status_code == 200, changed.text
         assert typed() == said
 

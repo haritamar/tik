@@ -53,6 +53,8 @@ from tik.api.property_schemas import (
     PropertyPeriodOut,
     PropertyValueIn,
     PropertyValueOut,
+    PurchaseCostIn,
+    PurchaseCostOut,
     SaleCheckOut,
     SalesFileOut,
     SalesIn,
@@ -78,18 +80,20 @@ from tik.properties import (
     compare_sales,
     delete_property,
     delete_value,
+    hold,
     index_of,
     nadlan_page,
     nadlan_url,
     release_files,
     rows_of,
     save_sales,
-    set_purchase_costs,
+    set_costs,
     set_start,
     set_value,
     values_of,
 )
 from tik.reconcile.freshness import local_today
+from tik.reconcile.typed_rows import Cost, costs_of, replace_costs
 
 router = APIRouter(tags=["properties"])
 
@@ -163,7 +167,8 @@ def _out(session: Session, details: Property) -> PropertyOut:
         currency=account.base_currency, city=details.city, street=details.street,
         area_sqm=details.area_sqm, occupancy=details.occupancy,
         has_mortgage=details.has_mortgage, index_series=details.index_series,
-        purchase_costs=details.purchase_costs, nadlan_url=nadlan_url(details.nadlan_page),
+        costs=[PurchaseCostOut.model_validate(c) for c in costs_of(session, account.id)],
+        nadlan_url=nadlan_url(details.nadlan_page),
         location=_location(details),
         values=[PropertyValueOut.model_validate(v) for v in values_of(session, account.id)],
         estimate=None if found is None else PropertyEstimateOut.of(found),
@@ -198,8 +203,8 @@ def _given(body: PropertyValueIn) -> Value:
     return Value(body.date, Decimal(body.amount), body.kind, body.month_only)
 
 
-def _costs(text: str | None) -> Decimal | None:
-    return None if text is None else Decimal(text)
+def _costs(given: list[PurchaseCostIn]) -> list[Cost]:
+    return [Cost(Decimal(c.amount), c.date, c.kind) for c in given]
 
 
 def _area(text: str | None) -> Decimal | None:
@@ -303,7 +308,7 @@ def create_property(
             index_series=body.index_series if "index_series" in body.model_fields_set
             else index_of(body.country, body.city),
         )  # fmt: skip
-        set_purchase_costs(session, details, _costs(body.purchase_costs))
+        set_costs(session, details, _costs(body.costs), local_today())
         details.nadlan_page = _page(details.country, body.nadlan_link)
         if body.current_value is not None:
             set_value(session, details, _given(body.current_value), local_today())
@@ -332,11 +337,16 @@ def update_property(
     given = body.model_fields_set
     account = session.get_one(Account, details.account_id)
     try:
+        costs = None if body.costs is None else _costs(body.costs)
+        if costs is not None or body.first_value is not None:
+            hold(session, details)  # before anything is read that the typed rows rest on
+        if costs is not None:  # the old ones' days don't hold back a purchase day moved with them
+            replace_costs(session, details.account_id, [])
         if body.first_value is not None:
             set_start(session, details, _given(body.first_value), local_today())
             mark_previews_due(session, account.portfolio_id, accounts=[account.id])
-        if "purchase_costs" in given:
-            set_purchase_costs(session, details, _costs(body.purchase_costs))
+        if costs is not None:
+            set_costs(session, details, costs, local_today())
             # A waiting file's preview says which typed costs its own will replace.
             mark_previews_due(session, account.portfolio_id, accounts=[account.id])
         if "index_series" in given:
