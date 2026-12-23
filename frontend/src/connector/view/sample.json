@@ -1,0 +1,70 @@
+{
+  "structuredContent": {
+    "id": "rows-12",
+    "status": "waiting",
+    "account": { "id": 3, "name": "Orchard Street 5" },
+    "rows": 5,
+    "asked_about": [
+      {
+        "row": 2,
+        "where": "saved",
+        "day": "2025-03-04",
+        "action": "CASH_DEPOSIT",
+        "property_item": "repair",
+        "security": null,
+        "units": null,
+        "amount": "450.00",
+        "currency": "ILS"
+      }
+    ],
+    "asked_about_more": 0,
+    "totals_differ": [
+      { "what": "money_in", "currency": "ILS", "stated": "5200.00", "rows_come_to": "5000.00" }
+    ],
+    "to_settle": ["row 3 can't be read"],
+    "notes": ["tik's own words"],
+    "approve_at": "https://tik.example/#/data?portfolio=7&file=12"
+  },
+  "_meta": {
+    "tik/rows": {
+      "language": "en",
+      "source": "Manager's statement of March",
+      "of_property": true,
+      "rows": [
+        {
+          "number": 1,
+          "day": "2025-03-01",
+          "action": "rent",
+          "amount": "5000",
+          "currency": "ILS",
+          "through": "manager",
+          "source_text": "01/03 Rent for March 5,000.00"
+        },
+        {
+          "number": 2,
+          "day": "2025-03-05",
+          "action": "repair",
+          "amount": "450",
+          "currency": "ILS",
+          "through": "manager",
+          "note": "kitchen tap",
+          "source_text": "<b>05/03</b> תיקון ברז במטבח 450.00"
+        },
+        {
+          "number": 3,
+          "day": "2025-03-12",
+          "action": "other_cost",
+          "currency": "ILS",
+          "through": "manager",
+          "source_text": "12/03 Clean?ng 1?0.00",
+          "unclear": ["amount"]
+        }
+      ],
+      "more_rows": 2,
+      "to_settle": [
+        { "code": "added_rows_unclear", "params": { "rows": "3" }, "text": "row 3 can't be read" }
+      ],
+      "notes": [{ "code": "compared_in_tik", "params": {}, "text": "tik's own words" }]
+    }
+  }
+}

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatMonth } from "../../lib/format";
 import { token } from "../../theme/theme";
-import { Figure, FromDocument, Pill } from "./AddedBatch";
+import { Figure, FromDocument, Pill } from "./addedParts";
 import { type AddedValue, type AddedValues, useAnswerAdded } from "./dataApi";
 import { ActionButton, ErrorNote, Note } from "./ui";
 

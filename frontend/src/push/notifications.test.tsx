@@ -463,6 +463,20 @@ describe("the portfolio a tapped notification is about", () => {
     await isOpen("Third");
   });
 
+  it("comes with the file on Data that an assistant's link names", async () => {
+    window.location.hash = "#/settings?portfolio=9&file=12";
+    followNotifications();
+    expect(window.location.hash).toBe("#/settings");
+    expect(window.sessionStorage.getItem("tik-tapped-file")).toBe("12");
+    // A link without one names none.
+    window.location.hash = "#/settings?portfolio=9";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(window.sessionStorage.getItem("tik-tapped-file")).toBeNull();
+    openTik();
+    await isOpen("Third");
+    await dropped();
+  });
+
   it("is opened when tik was, with its page", async () => {
     followNotifications();
     openTik();

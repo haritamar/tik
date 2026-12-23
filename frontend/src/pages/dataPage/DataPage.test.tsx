@@ -10,6 +10,7 @@ import { createQueryClient, Providers } from "../../app/Providers";
 import en from "../../i18n/en.json";
 import he from "../../i18n/he.json";
 import { useOpenQuestions } from "../../portfolio/useOpenQuestions";
+import { setTapped, setTappedFile } from "../../push/tapped";
 import { media } from "../../setupTests";
 import { PortfolioSwitcher } from "../../shell/controls";
 import type {
@@ -514,6 +515,62 @@ describe("the Data page", () => {
       await screen.findByText("Saved report.xlsx. Broker is covered to 31/03/2026."),
     ).toBeInTheDocument();
     expect(writes("POST")[0]?.body).toMatchObject({ confirm_removals: false, seen: "seen" });
+  });
+
+  describe("a file that an assistant's link names", () => {
+    const names = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        staged({ id: 5 + i, file_name: `f${String(5 + i)}.xls` }),
+      );
+    const kept = () => window.sessionStorage.getItem("tik-tapped-file");
+
+    afterEach(() => {
+      setTapped(null);
+      setTappedFile(null);
+    });
+
+    it("is gone to and opened in a long list, in its portfolio", async () => {
+      const scrolled = vi.fn();
+      Element.prototype.scrollIntoView = scrolled;
+      state.portfolios = [...MANAGER, { id: 2, name: "Other", locale: "en", role: "manage" }];
+      state.imports = names(5);
+      setTapped(2);
+      setTappedFile(7);
+      renderPage();
+      const card = await screen.findByRole("article", { name: "f7.xls" });
+      await waitFor(() => {
+        expect(card).toHaveFocus();
+      });
+      expect(scrolled).toHaveBeenCalled();
+      expect(within(card).getByRole("button", { name: s.import.confirm })).toBeInTheDocument();
+      expect(kept()).toBeNull();
+      expect(window.localStorage.getItem("tik-portfolio")).toBe("2");
+    });
+
+    it("is found when it is newer than the list on the page", async () => {
+      Element.prototype.scrollIntoView = vi.fn();
+      state.imports = names(1);
+      renderPage();
+      await screen.findByRole("article", { name: "f5.xls" });
+      state.imports = names(2);
+      act(() => {
+        setTappedFile(6);
+      });
+      const card = await screen.findByRole("article", { name: "f6.xls" });
+      await waitFor(() => {
+        expect(card).toHaveFocus();
+      });
+    });
+
+    it("is dropped when it doesn't wait any more", async () => {
+      state.imports = names(1);
+      setTappedFile(99);
+      renderPage();
+      await waitFor(() => {
+        expect(kept()).toBeNull();
+      });
+      expect(await screen.findByRole("article", { name: "f5.xls" })).not.toHaveFocus();
+    });
   });
 
   describe("approving the ready files together", () => {

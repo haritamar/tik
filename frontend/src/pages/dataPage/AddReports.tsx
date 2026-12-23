@@ -1,11 +1,12 @@
 import { Box, Checkbox, Progress, Skeleton, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { type DragEvent, useRef, useState } from "react";
+import { type DragEvent, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useSecurityName } from "../../analytics/securityNames";
 import { isBusy } from "../../api/pendingImports";
 import { formatDate } from "../../lib/format";
+import { setTappedFile, useTapped, useTappedFile } from "../../push/tapped";
 import { PHONE_QUERY } from "../../shell/nav";
 import { token } from "../../theme/theme";
 import { ApproveReady, ApproveResult } from "./ApproveReady";
@@ -29,7 +30,7 @@ import { ImportCard, type Prepared } from "./ImportCard";
 import { failureDetail, PriceFileCard, priceFilesOf } from "./PriceFile";
 import { SalesFileCard, salesFilesOf, type SalesUpload } from "./SalesFile";
 import { TrackFileCard, trackFilesOf } from "./TrackFile";
-import { ActionButton, errorCode, Note, Panel, SectionTitle, STAGED_ID } from "./ui";
+import { ActionButton, errorCode, Note, Panel, revealImport, SectionTitle, STAGED_ID } from "./ui";
 
 // Add reports: a dropzone and a file button, then each staged file's steps. Staged files are
 // listed from the API, so a file left half-way (or held for an answer) is picked up again here.
@@ -166,6 +167,24 @@ function UploadIcon() {
   );
 }
 
+/** Goes to the file that a link from an assistant named, once its portfolio is the one shown and the
+ * list was read since. One that doesn't wait any more is dropped: the page says what does. */
+function useLinkedFile() {
+  const portfolio = useTapped();
+  const file = useTappedFile();
+  const { data, dataUpdatedAt, refetch } = usePendingImports();
+  const ready = file !== null && portfolio === null;
+  useEffect(() => {
+    if (ready) void refetch();
+  }, [ready, refetch]);
+  useEffect(() => {
+    if (!ready || data === undefined || dataUpdatedAt < file.at) return;
+    setTappedFile(null);
+    if (data.imports.some((imp) => imp.id === file.id && imp.status === "staged"))
+      revealImport(file.id);
+  }, [ready, file, data, dataUpdatedAt]);
+}
+
 const SAVED = {
   rows: "data.add.savedRows",
   values: "data.add.savedValues",
@@ -183,6 +202,7 @@ export function AddReports() {
   const previews = useStagedPreviews();
   const approval = useApproveReady();
   const accounts = useAccounts();
+  useLinkedFile();
   const [failures, setFailures] = useState<Failure[]>([]);
   // What was saved here: `source` is the document of what an assistant prepared (no file), rows,
   // a property's values or similar sales (`what`).

@@ -295,7 +295,7 @@ def create_app(static_dir: Path | None = None, settings: Settings | None = None)
     app.state.hosting_note = get_hosting_note(auth)
     app.state.warmer = app.state.warm_thread = app.state.warm_lock = None
     app.state.stopping = False
-    app.state.connector = Endpoint(auth) if connector_enabled(auth) else None
+    app.state.connector = Endpoint(auth, static_dir) if connector_enabled(auth) else None
     errors.install(app)
     app.include_router(router)
     app.include_router(connector.documents)
