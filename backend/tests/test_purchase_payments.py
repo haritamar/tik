@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tik.api.main import create_app
+from tik.cli import main
 
 from .api.test_imports import staged, upload
 from .api.test_properties import add, get
@@ -223,3 +224,17 @@ def test_a_file_row_paid_by_someone_else_is_refused(client: TestClient) -> None:
         "01/01/2023,purchase_payment,manager,ILS,1000,,")})["home.csv"]  # fmt: skip
     assert found["error"]["code"] == "parse_error"
     assert "paid by the owner ('owner') or the mortgage" in found["error"]["message"]
+
+
+def test_the_command_line_says_what_is_owed_to_the_seller(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = add(client, first_value=BOUGHT, payments=MORTGAGED[:2], has_mortgage=True)["account_id"]
+    assert main(["property", "--portfolio", "Dana", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "before mortgage" in out and "600,000 ILS of the price still to pay the seller" in out
+    two_statements(client, home)
+    assert main(["property", "--portfolio", "Dana", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "580,000 ILS owed on its mortgage" in out
+    assert "lent 600,000 ILS more for the purchase" in out
