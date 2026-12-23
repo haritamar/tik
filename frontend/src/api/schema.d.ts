@@ -3915,6 +3915,13 @@ export interface components {
       has_other_members: boolean;
     };
     /**
+     * CostKind
+     * @description What a cost of buying a property typed in its form was (`PropertyRow.kind`). A label only:
+     *     every kind counts as `PropertyItem.PURCHASE_COSTS` does.
+     * @enum {string}
+     */
+    CostKind: "purchase_tax" | "lawyer" | "agent" | "index_linkage" | "other";
+    /**
      * CostSumOut
      * @description Costs over a period of the whole scope.
      */
@@ -6221,10 +6228,10 @@ export interface components {
        */
       nadlan_link?: string | null;
       /**
-       * Purchase Costs
-       * @description purchase tax, lawyer, broker: only with a purchase
+       * Costs
+       * @description the costs of buying it (purchase tax, lawyer, agent...), each a payment: only with a purchase
        */
-      purchase_costs?: string | null;
+      costs?: components["schemas"]["PurchaseCostIn"][];
       /** @description what it was worth on a later day, if that is known too */
       current_value?: components["schemas"]["PropertyValueIn"] | null;
     };
@@ -6289,10 +6296,10 @@ export interface components {
       /** Index Series */
       index_series: string | null;
       /**
-       * Purchase Costs
-       * @description as typed with the purchase; a file's rows of them count instead
+       * Costs
+       * @description the costs of buying as typed in the form, in the order typed; a file's rows of them count instead
        */
-      purchase_costs: string | null;
+      costs: components["schemas"]["PurchaseCostOut"][];
       /**
        * Nadlan Url
        * @description its address's page of deals on nadlan.gov.il
@@ -6320,8 +6327,11 @@ export interface components {
       name?: string | null;
       /** @description corrects the value it starts from: the purchase, or the first one */
       first_value?: components["schemas"]["PropertyValueIn"] | null;
-      /** Purchase Costs */
-      purchase_costs?: string | null;
+      /**
+       * Costs
+       * @description replace the costs of buying with these; [] removes them
+       */
+      costs?: components["schemas"]["PurchaseCostIn"][] | null;
       occupancy?: components["schemas"]["Occupancy"] | null;
       /** City */
       city?: string | null;
@@ -6526,6 +6536,34 @@ export interface components {
        * @default []
        */
       tags: string[];
+    };
+    /** PurchaseCostIn */
+    PurchaseCostIn: {
+      /**
+       * Amount
+       * @description in the property's currency, as a decimal string
+       */
+      amount: string;
+      /**
+       * Date
+       * @description when it was paid; null: on the purchase day, wherever that moves
+       */
+      date?: string | null;
+      /** @description what it was for: a label only */
+      kind?: components["schemas"]["CostKind"] | null;
+    };
+    /** PurchaseCostOut */
+    PurchaseCostOut: {
+      /** Id */
+      id: number;
+      /** Amount */
+      amount: string;
+      /**
+       * Date
+       * @description null: counted on the purchase day
+       */
+      date: string | null;
+      kind: components["schemas"]["CostKind"] | null;
     };
     /**
      * QueueCountsOut
@@ -8266,6 +8304,14 @@ export interface components {
        * @description the file the row was imported from; null for a row tik derived itself
        */
       file_name: string | null;
+      /**
+       * Typed
+       * @description a property's row typed in its form (a cost of buying), from no file
+       * @default false
+       */
+      typed: boolean;
+      /** @description of a typed cost of buying: what it was for (a label only) */
+      cost_kind?: components["schemas"]["CostKind"] | null;
       /**
        * Estimate
        * @description a row tik estimated: for a period no report covers, or for the months after a pension's latest report from its linked track; null for a reported row

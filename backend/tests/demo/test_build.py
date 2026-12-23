@@ -401,7 +401,7 @@ def test_a_rebuild_leaves_nothing_of_the_old_demo(
         assert visible(session) == [(new, True)]
         assert rows(session, old) == {}
         assert {"accounts", "imports", "transactions", "price_files"} <= rows(session, new).keys()
-        imports = set(session.scalars(select(Import.raw_path)))
+        imports = set(session.scalars(select(Import.raw_path).where(Import.raw_path != "")))
         files = {f"{sha}.csv" for sha in session.scalars(select(PriceFile.sha256))}
         assert set(store.list()) == imports | files  # the old one's are gone, the new one's kept
         assert before - (imports | files)
@@ -581,7 +581,7 @@ def test_a_build_stopped_during_an_import_leaves_no_raw_file(
         assert set(store.list()) == stored
         build_demo(db.sessions, settings, TODAY)
         with db.sessions() as session:
-            imports = set(session.scalars(select(Import.raw_path)))
+            imports = set(session.scalars(select(Import.raw_path).where(Import.raw_path != "")))
             assert None not in imports
             assert not set(session.scalars(select(Import.status))) - {ImportStatus.COMMITTED}
             files = {f"{sha}.csv" for sha in session.scalars(select(PriceFile.sha256))}
@@ -963,7 +963,7 @@ def test_a_deletion_that_stops_is_finished_by_the_next_build(
     build_demo(db.sessions, settings, TODAY)
     with db.sessions() as session:
         assert session.scalar(select(func.count()).select_from(Portfolio)) == 1
-        imports = set(session.scalars(select(Import.raw_path)))
+        imports = set(session.scalars(select(Import.raw_path).where(Import.raw_path != "")))
         files = {f"{sha}.csv" for sha in session.scalars(select(PriceFile.sha256))}
         assert set(raw_store(settings).list()) == imports | files
 

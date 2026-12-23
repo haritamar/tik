@@ -108,6 +108,7 @@ NOT_COVERED: dict[type[enum.StrEnum], str] = {
     enums.CashSource: "where a balance came from: no page shows it",
     enums.ClaimField: "an admin's question about a shared security, which the demo never raises",
     enums.ClaimStatus: "as ClaimField",
+    enums.CostKind: "a label each, worded alike: the demo's flat has three of its costs of buying",
     enums.CurrencySource: "manual is a person's edit of a shared security: the demo edits none",
     enums.ErrorKind: "errors are the users' own",
     enums.FeeSource: "a foreign fund's fee comes from the refresh job",

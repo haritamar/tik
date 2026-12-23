@@ -38,6 +38,7 @@ from tik.db.models import (
     LoanYear,
     Portfolio,
     Property,
+    PropertyRow,
     PropertyValue,
     StagedTransaction,
     Transaction,
@@ -45,6 +46,7 @@ from tik.db.models import (
 from tik.ingest.queue import mark_previews_due, release_raw
 from tik.ingest.raw_store import raw_store
 from tik.marketdata.house_places import is_published, series_of_town
+from tik.reconcile.typed_rows import TYPED_ACTION, Cost, costs_of, replace_costs, sync_property
 
 log = logging.getLogger(__name__)
 
@@ -129,18 +131,34 @@ def check_area(area: Decimal) -> Decimal:
     return area
 
 
+MOST_COSTS = 50  # lines of the costs of buying, more than any purchase has
+
+
 def check_costs(costs: Decimal) -> Decimal:
     if not 0 < costs <= MOST or costs != round(costs, 2):
         raise PropertyError("bad_costs", "the purchase costs are a positive amount, to the cent")
     return costs
 
 
-def set_purchase_costs(session: Session, details: Property, costs: Decimal | None) -> None:
-    """The costs of buying it, which only a property with a purchase has."""
-    if costs is not None and start_of(session, details).kind is not PropertyValueKind.PURCHASE:
+def set_costs(session: Session, details: Property, costs: Sequence[Cost], today: date) -> None:
+    """The costs of buying it, each a payment of its own; they replace those typed before. Only a
+    property with a purchase has them, and none is dated before it (it would count in no figure)
+    or after today. One with no day counts on the purchase day, wherever that is moved to."""
+    if len(costs) > MOST_COSTS:
+        raise PropertyError("too_many_costs", f"at most {MOST_COSTS} costs of buying")
+    start = start_of(session, details)
+    if costs and start.kind is not PropertyValueKind.PURCHASE:
         raise PropertyError("costs_without_purchase", "purchase costs need a purchase")
-    details.purchase_costs = None if costs is None else check_costs(costs)
-    session.flush()
+    for cost in costs:
+        check_costs(cost.amount)
+        if cost.day is not None and cost.day > today:
+            raise PropertyError("future_date", "a cost can't be dated after today")
+        if cost.day is not None and cost.day < start.date:
+            raise PropertyError(
+                "cost_before_purchase", "a cost of buying can't be dated before the purchase"
+            )
+    replace_costs(session, details.account_id, list(costs))
+    sync_property(session, session.get_one(Account, details.account_id))
 
 
 def _checked(country: str, value: Value, today: date) -> Value:
@@ -224,11 +242,15 @@ def set_start(session: Session, details: Property, value: Value, today: date) ->
     return set_value(session, details, value, today, None if adds else old)
 
 
-def _drop_costs(session: Session, details: Property) -> None:
-    """Without a purchase there are no costs of buying: kept, they would return with another."""
+def _after_values(session: Session, details: Property) -> None:
+    """Without a purchase there are no costs of buying: kept, they would return with another. An
+    undated one moves with the purchase day."""
     if start_of(session, details).kind is not PropertyValueKind.PURCHASE:
         details.purchase_costs = None
-        session.flush()
+        if costs_of(session, details.account_id):
+            replace_costs(session, details.account_id, [])
+    session.flush()
+    sync_property(session, session.get_one(Account, details.account_id))
 
 
 def _fits(values: list[PropertyValue]) -> None:
@@ -250,8 +272,16 @@ def _keeps_rows(session: Session, account_id: int, values: list[PropertyValue]) 
             Transaction.account_id == account_id,
             # A loan's payments before that day are the bank's facts: they only don't count.
             Transaction.property_item.is_distinct_from(PropertyItem.MORTGAGE_PAYMENT),
+            # The typed costs' own days are below; an undated one moves with the purchase.
+            Transaction.raw_action != TYPED_ACTION,
         )
     )
+    if any(v.kind is PropertyValueKind.PURCHASE for v in values):  # else they go with it
+        typed = session.scalar(
+            select(func.min(PropertyRow.date)).where(PropertyRow.account_id == account_id)
+        )
+        if typed is not None:
+            first = typed if first is None else min(first, typed)
     if first is not None and first_day(values) > first:
         raise PropertyError(
             "rows_before", f"the property has rows from {first}: it can't start after them"
@@ -276,7 +306,7 @@ def set_value(
         old.low, old.high, old.sales = new.low, new.high, new.sales  # none, for a typed amount
         old.month_only, new = new.month_only, old
     session.flush()
-    _drop_costs(session, details)
+    _after_values(session, details)
     return new
 
 
@@ -368,7 +398,7 @@ def delete_value(session: Session, details: Property, value: PropertyValue) -> N
     _keeps_rows(session, details.account_id, left)
     session.delete(value)
     session.flush()
-    _drop_costs(session, details)
+    _after_values(session, details)
 
 
 def rows_of(session: Session, account_id: int) -> int:
@@ -434,6 +464,7 @@ def delete_property(
     session.execute(delete(Import).where(Import.id.in_(gone)))
     for value in values_of(session, account.id):
         session.delete(value)
+    session.execute(delete(PropertyRow).where(PropertyRow.account_id == account.id))
     session.flush()
     session.delete(details)
     session.flush()

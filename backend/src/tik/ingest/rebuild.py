@@ -85,6 +85,7 @@ from tik.reconcile.transfers import (
     confirm_pair,
     set_outcome,
 )
+from tik.reconcile.typed_rows import derive_typed_rows
 from tik.reconcile.unreported import COMMITTED_SEQ, commit_order, derive_unreported, live_reports
 
 Key = tuple[int, str]  # an account and a row's fingerprint: what stays when ids change
@@ -605,6 +606,9 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
         derive_unreported(session, portfolio_id)
         derive_track_estimates(session, portfolio_id)
         match_estimated_dates(session, portfolio_id)
+    # Every portfolio's: a property with no file has typed rows all the same.
+    for portfolio_id in session.scalars(select(Portfolio.id).order_by(Portfolio.id)).all():
+        derive_typed_rows(session, portfolio_id)
     _remove_empty(session, set(session.scalars(select(Security.id))) - stored)
     # Every staged file's stored preview was computed from what the rebuild has just rewritten.
     mark_all_previews_due(session)

@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 from tik.db.enums import ImportStatus, ReportKind, TransactionType
 from tik.db.models import Account, Import, PensionTrack, PensionTrackMonth, Portfolio, Transaction
 from tik.reconcile.transfers import DERIVED_PARSER
+from tik.reconcile.typed_rows import TYPED_PARSER
 from tik.reconcile.unreported import (
     DEPOSITS,
     ONE_DAY,
@@ -53,8 +54,9 @@ TRACK_DEPOSIT = "tik: estimated deposits after the latest report"
 TRACK_FEE = "tik: estimated management fees after the latest report"
 TRACK_INSURANCE = "tik: estimated insurance after the latest report"
 TRACK_ACTIONS = (TRACK_RETURN, TRACK_DEPOSIT, TRACK_FEE, TRACK_INSURANCE)
-# The imports tik derives itself: they have no raw file, and a rebuild makes them afresh.
-DERIVED_PARSERS = (DERIVED_PARSER, UNREPORTED_PARSER, TRACK_PARSER)
+# The imports tik derives itself: they have no raw file, and a rebuild makes them afresh (a
+# property's typed rows from what was typed, which it never touches).
+DERIVED_PARSERS = (DERIVED_PARSER, UNREPORTED_PARSER, TRACK_PARSER, TYPED_PARSER)
 CENT = Decimal("0.01")
 HUNDRED = Decimal(100)
 

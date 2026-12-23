@@ -40,6 +40,7 @@ from tik.db.enums import (
     CashSource,
     ClaimField,
     ClaimStatus,
+    CostKind,
     CurrencySource,
     ErrorKind,
     FeedbackStatus,
@@ -526,8 +527,9 @@ class Property(Base):
     index_series: Mapped[str | None] = mapped_column(String(32))
     # The last month whose missing mortgage notice the user doesn't want to be asked for.
     notices_dismissed_to: Mapped[date | None] = mapped_column(Date)
-    # The costs of buying it, as typed with its purchase. They count only while no row of a file
-    # states them (`analytics.property_value.load_home`); None: not said.
+    # The costs of buying it as one sum, as typed before they were rows of their own
+    # (`PropertyRow`). No longer read: `tik migrate` moves a value here into a row and clears it
+    # (`tik.reconcile.typed_rows.adopt_old_costs`). Dropped in a later release.
     purchase_costs: Mapped[Decimal | None] = mapped_column(Money)
     # Where it is, as the lookup of its street and city found it (`tik.marketdata.geocode`). The
     # address as typed stays; the point counts only once confirmed.
@@ -572,6 +574,26 @@ class PropertyValue(Base):
     low: Mapped[Decimal | None] = mapped_column(Money)
     high: Mapped[Decimal | None] = mapped_column(Money)
     sales: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON(none_as_null=True))
+
+
+class PropertyRow(Base):
+    """A row of a property typed in its form, rather than read from a file: for now the costs of
+    buying it, one per payment (docs/plan/03-data-model.md, "Properties"). The analytics count it
+    through a transaction tik derives from it (`tik.reconcile.typed_rows`), which a rebuild makes
+    afresh, so a rebuild never touches what was typed."""
+
+    __tablename__ = "property_rows"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("properties.account_id", ondelete="CASCADE"), index=True
+    )
+    item: Mapped[PropertyItem] = mapped_column(str_enum(PropertyItem, "property_item"))
+    # None: a cost of buying with no day of its own, counted on the purchase day, wherever that
+    # is moved to.
+    date: Mapped[date | None] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Money)  # positive, in the property's currency
+    kind: Mapped[CostKind | None] = mapped_column(str_enum(CostKind, "cost_kind"))
 
 
 class LoanYear(Base):

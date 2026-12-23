@@ -51,7 +51,7 @@ def rate(client: TestClient, **days: str) -> None:
 
 @pytest.mark.postgres
 def test_a_year_splits_into_rent_and_the_change_in_value(client: TestClient) -> None:
-    home = add(client, purchase_costs="50000")["account_id"]
+    home = add(client, costs=[{"amount": "50000"}])["account_id"]
     save(
         client,
         "10/03/2023,rent,owner,ILS,60000,,",
@@ -97,8 +97,8 @@ def test_a_year_splits_into_rent_and_the_change_in_value(client: TestClient) -> 
 
 def test_the_costs_of_buying_count_once(client: TestClient) -> None:
     """Typed ones lower every return as a file's do, and give way to them."""
-    typed = add(client, name="Typed", purchase_costs="50000")["account_id"]
-    filed = add(client, name="Filed", purchase_costs="1")["account_id"]
+    typed = add(client, name="Typed", costs=[{"amount": "50000"}])["account_id"]
+    filed = add(client, name="Filed", costs=[{"amount": "1"}])["account_id"]
     save(client, "01/01/2023,purchase_costs,,ILS,20000,tax,",
          "01/01/2023,purchase_costs,,ILS,30000,lawyer,", home="Filed")  # fmt: skip
     one, other = figures(client, typed), figures(client, filed)
@@ -186,9 +186,9 @@ def test_a_property_starting_after_the_figures_end_has_none(
 
 
 def test_the_form_adds_the_costs_and_a_current_value(client: TestClient) -> None:
-    home = add(client, purchase_costs="12000.50", current_value=first("2024-05-01", "1200000",
+    home = add(client, costs=[{"amount": "12000.50"}], current_value=first("2024-05-01", "1200000",
                                                                       "appraisal"))  # fmt: skip
-    assert home["purchase_costs"] == "12000.50"
+    assert [c["amount"] for c in home["costs"]] == ["12000.5"]
     assert [v["kind"] for v in home["values"]] == ["purchase", "appraisal"]
     url = "/api/properties"
     known = first(kind="known_value")
@@ -197,24 +197,25 @@ def test_the_form_adds_the_costs_and_a_current_value(client: TestClient) -> None
         body = {"name": "X", "country": "IL", "occupancy": "rented", "first_value": first()}
         return client.post(url, json=body | changes)
 
-    error(made(purchase_costs="5", first_value=known), 422, "costs_without_purchase")
-    error(made(purchase_costs="0"), 422, "bad_costs")
-    error(made(purchase_costs="5.001"), 422, "bad_costs")
+    error(made(costs=[{"amount": "5"}], first_value=known), 422, "costs_without_purchase")
+    error(made(costs=[{"amount": "0"}]), 422, "bad_costs")
+    error(made(costs=[{"amount": "5.001"}]), 422, "bad_costs")
     error(made(current_value=first("2022-01-01", kind="appraisal")), 422, "before_purchase")
     assert len(client.get(url).json()) == 1  # nothing half-added
 
 
 def test_the_form_corrects_everything_at_once(client: TestClient) -> None:
-    home = add(client, purchase_costs="12000")
+    home = add(client, costs=[{"amount": "12000"}])
     url = f"/api/properties/{home['account_id']}"
     value(client, home["account_id"], "2024-05-01", "1200000")
     changed = client.patch(url, json={
         "name": "Flat", "first_value": first("2022-06-01", "900000") | {"month_only": True},
-        "purchase_costs": "15000", "street": "B 2",
+        "costs": [{"amount": "15000"}], "street": "B 2",
     })  # fmt: skip
     assert changed.status_code == 200, changed.text
     now = changed.json()
-    assert (now["name"], now["street"], now["purchase_costs"]) == ("Flat", "B 2", "15000")
+    assert (now["name"], now["street"]) == ("Flat", "B 2")
+    assert [(c["amount"], c["date"]) for c in now["costs"]] == [("15000", None)]
     assert [(v["date"], v["kind"], v["month_only"]) for v in now["values"]] == [
         ("2022-06-01", "purchase", True), ("2024-05-01", "appraisal", False)]  # fmt: skip
 
@@ -224,8 +225,8 @@ def test_the_form_corrects_everything_at_once(client: TestClient) -> None:
 
     # A start that is no purchase has no costs of buying.
     known = client.patch(url, json={"first_value": first("2022-06-01", "900000", "known_value")})
-    assert known.json()["purchase_costs"] is None
-    error(client.patch(url, json={"purchase_costs": "5"}), 422, "costs_without_purchase")
+    assert known.json()["costs"] == []
+    error(client.patch(url, json={"costs": [{"amount": "5"}]}), 422, "costs_without_purchase")
 
 
 @pytest.mark.postgres
@@ -234,7 +235,7 @@ def test_a_purchase_given_later_keeps_the_known_value(client: TestClient) -> Non
     known = first("2020-01-01", "1200000", "known_value")
     home = add(client, first_value=known)
     url = f"/api/properties/{home['account_id']}"
-    bought = {"first_value": first("2015-01-01", "900000"), "purchase_costs": "9000"}
+    bought = {"first_value": first("2015-01-01", "900000"), "costs": [{"amount": "9000"}]}
     now = client.patch(url, json=bought).json()
     assert [(v["date"], v["kind"], v["amount"]) for v in now["values"]] == [
         ("2015-01-01", "purchase", "900000"), ("2020-01-01", "known_value", "1200000"),
@@ -256,13 +257,13 @@ def test_a_purchase_on_or_after_the_known_value_replaces_it(client: TestClient, 
 def test_the_costs_of_buying_go_with_the_purchase(client: TestClient) -> None:
     """Also when it is changed or deleted as one of the values."""
     for name, change in (("One", "put"), ("Two", "delete")):
-        home = add(client, name=name, purchase_costs="50000")
+        home = add(client, name=name, costs=[{"amount": "50000"}])
         url = f"/api/properties/{home['account_id']}/values"
         value(client, home["account_id"], "2024-05-01", "1200000")
         bought = f"{url}/{home['values'][0]['id']}"
         done = (client.put(bought, json=first(kind="known_value")) if change == "put"
                 else client.delete(bought))  # fmt: skip
-        assert done.status_code == 200 and done.json()["purchase_costs"] is None
+        assert done.status_code == 200 and done.json()["costs"] == []
 
 
 def test_a_start_saved_twice_at_once_is_told_apart(
