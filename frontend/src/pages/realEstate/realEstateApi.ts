@@ -65,6 +65,16 @@ function usePropertyChange<V>(change: (header: ReturnType<typeof forPortfolio>, 
   });
 }
 
+/** Reads a property as last fetched: after a change settles, as it is now. */
+export function useLatestProperty() {
+  const { portfolioId } = usePortfolioScope();
+  const client = useQueryClient();
+  return (id: number) =>
+    client
+      .getQueryData<Property[]>(portfolioKey(portfolioId, "properties"))
+      ?.find((p) => p.account_id === id);
+}
+
 export function useSaveProperty() {
   return usePropertyChange(
     async (

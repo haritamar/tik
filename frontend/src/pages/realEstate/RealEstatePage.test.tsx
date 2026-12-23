@@ -932,14 +932,15 @@ describe("a price paid in several payments", () => {
   });
 
   describe("typed payments a file replaced that refuse a lower price", () => {
-    async function refused() {
-      serve([{ ...withPayments, payments_in_rows: true }], [FLAT_FIGURES], {
-        change: ["typed_payments_above_price"],
-      });
+    /** `opened`: the payments the form opens with, when others were typed elsewhere since. */
+    async function refused(opened = PAID) {
+      const served = [{ ...withPayments, payments: opened, payments_in_rows: true }];
+      serve(served, [FLAT_FIGURES], { change: ["typed_payments_above_price"] });
       renderWithProviders(<RealEstatePage />);
       fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
       const box = await screen.findByRole("dialog");
       type(box, /^Purchase price/, "450000");
+      served[0] = { ...withPayments, payments_in_rows: true };
       expect(within(box).queryByLabelText("Amount of payment 1")).toBeNull();
       fireEvent.click(within(box).getByRole("button", { name: "Save" }));
       expect(await within(box).findByLabelText("Amount of payment 1")).toHaveValue("300000");
@@ -967,6 +968,31 @@ describe("a price paid in several payments", () => {
           { date: "2022-06-01", amount: "200000", paid_by: "mortgage" },
         ],
       });
+    });
+
+    it.each([[[]], [PAID.map((p) => ({ ...p, amount: "1" }))]])(
+      "are shown as they are now, not as when the form opened",
+      async (opened) => {
+        const box = await refused(opened);
+        expect(
+          within(box).getByRole("checkbox", { name: /Paid in several payments/ }),
+        ).toBeChecked();
+        expect(within(box).getByLabelText("Amount of payment 2")).toHaveValue("200000");
+        fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+        expect(sent).toHaveLength(1); // nothing is replaced by the older list
+      },
+    );
+
+    it("don't hold the purchase day back while they stay as they are", async () => {
+      const box = await refused();
+      type(box, /^Purchase price/, "900000");
+      type(box, /^Purchase date/, "2022-04-01");
+      fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+      await waitFor(() => {
+        expect(sent).toHaveLength(2);
+      });
+      expect(sent[1]?.body).toMatchObject({ first_value: { date: "2022-04-01" } });
+      expect(sent[1]?.body).not.toHaveProperty("payments");
     });
 
     it("are shown, and removed with the box", async () => {
