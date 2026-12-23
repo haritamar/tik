@@ -133,7 +133,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.postgres == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # A passing run takes 9 to 15 minutes, depending on the runner (#403).
+    timeout-minutes: 25
     defaults: { run: { working-directory: backend } }
     env:
       PG_SERVER_URL: postgresql+psycopg://postgres:pg@127.0.0.1:5432/postgres
