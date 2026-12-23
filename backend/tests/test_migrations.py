@@ -1432,9 +1432,10 @@ def test_purchase_payment_migration_keeps_the_previous_release_working() -> None
         conn.execute(row, {"item": "purchase_payment"})
         conn.execute(typed, {"item": "purchase_costs"})  # as the previous release writes one
         conn.execute(typed, {"item": "purchase_payment"})
-        conn.execute(text("UPDATE property_rows SET paid_by = 'mortgage' WHERE id = 3"))
+        conn.execute(text("UPDATE property_rows SET paid_by = 'mortgage'"
+                          " WHERE item = 'purchase_payment'"))  # fmt: skip
     with pytest.raises(IntegrityError), engine.begin() as conn:
-        conn.execute(text("UPDATE property_rows SET paid_by = 'bank' WHERE id = 3"))
+        conn.execute(text("UPDATE property_rows SET paid_by = 'bank'"))
     with engine.connect() as conn:
         paid = conn.execute(text("SELECT item, paid_by FROM property_rows ORDER BY id")).all()
     assert [tuple(r) for r in paid] == [
