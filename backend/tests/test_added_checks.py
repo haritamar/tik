@@ -532,6 +532,13 @@ def test_a_propertys_payout_is_a_total_of_its_own(svc: ImportService, session: S
     assert check(svc, imp).differences == []
 
 
+def test_a_total_of_improvements_counts_both_who_paid(svc: ImportService, session: Session) -> None:
+    rows = [home_row("improvement", "600", "2025-03-01", "owner"),
+            home_row("improvement", "400", "2025-03-01", "manager")]  # fmt: skip
+    imp = of_home(svc, flat(svc, session), *rows, totals=[total("improvement", "1000")])
+    assert check(svc, imp).differences == []
+
+
 @pytest.mark.parametrize("item", ["purchase_costs", "purchase_payment"])
 def test_rows_that_count_instead_of_those_typed_say_so(
     item: str, svc: ImportService, session: Session

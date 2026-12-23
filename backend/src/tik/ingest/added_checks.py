@@ -382,6 +382,8 @@ def _of_action(action: str, stated: Decimal, rows: list[ParsedTransaction]) -> D
     """What the action's rows come to: as paid, or before their fees and taxes when the document
     states that."""
     of = [t for t in rows if action_of(t.raw_action) == action]
+    if any(t.property_item for t in of):  # an improvement's sign is by who paid it
+        return sum((abs(t.amount_ccy) for t in of), ZERO)
     paid = abs(sum((t.amount_ccy for t in of), ZERO))
     costs = sum((t.commission + t.custody_fee + t.tax_il + t.tax_foreign for t in of), ZERO)
     before = abs(sum((t.amount_ccy for t in of), ZERO) + costs)

@@ -709,11 +709,37 @@ def test_what_a_propertys_rows_cant_be(ready: Assistant) -> None:
     assert "row(s) 1 have a figure" in data["to_settle"][0]
 
 
-def test_without_details_no_figure_of_the_property_is_said(ready: Assistant) -> None:
-    pay = of_home("purchase_payment", "950000", "2025-01-06", through="mortgage")
-    data, text = stage(ready, flat(ready), pay, covers=None)
-    assert "more than the price of" in data["to_settle"][0]
-    assert "900" not in text + json.dumps(data)
+def test_without_details_what_a_property_holds_and_cost_cant_be_guessed(a: Assistant) -> None:
+    """Rows that fit and rows that don't get the same answer, however small the difference; with
+    full details it is said. The person sees it on Data."""
+    home, b = flat(a), a.browser
+    rent = rows_file("01/02/2025,rent,manager,ILS,4321,,", home="Flat", covers=TYPED_YEAR)
+    imp = staged(upload(b.client, **{"rent.csv": rent})["rent.csv"])
+    assert commit(b.client, imp["id"]).status_code == 200
+
+    def said(action: str, amount: str) -> tuple[list[str], list[str], list[str]]:
+        row = of_home(action, amount, "2025-03-02")
+        data, _ = stage(a, home, row, covers=None, source=f"{action} {amount}")
+        shown = get(a, f"/api/imports/{number(data)}")["preview"]
+        codes = [n["code"] for n in shown["warnings"] + shown["conflicts"]]
+        return data["to_settle"], data["notes"], codes
+
+    guesses: list[tuple[str, str, list[str]]] = [
+        ("withdrawal", "4321", []),
+        ("withdrawal", "4326", ["property_cash_negative"]),
+        ("purchase_payment", "900000", []),
+        ("purchase_payment", "900001", ["property_payments_above_price"]),
+    ]
+    a.connect(pid(b), "prepare")
+    for action, amount, codes in guesses:
+        assert said(action, amount) == ([], [connector_rows.SEEN_IN_TIK], codes)
+    costs = {"costs": [{"amount": "7"}]}
+    assert b.client.patch(f"/api/properties/{home}", json=costs).status_code == 200
+    replaced = connector_rows.WITHOUT_FIGURES["added_costs_replaced"]
+    assert said("purchase_costs", "8") == ([], [replaced], ["added_costs_replaced"])
+    a.connect(pid(b), "prepare", "details")
+    assert "5.00 ILS" in said("withdrawal", "4326.00")[1][0]
+    assert "900,000.00" in said("purchase_payment", "900001.00")[0][0]
 
 
 def test_a_waiting_batch_goes_with_its_property(ready: Assistant) -> None:

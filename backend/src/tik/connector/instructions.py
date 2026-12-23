@@ -33,7 +33,7 @@ ROW_ACTIONS = {
 }
 # The same of a property's.
 PROPERTY_ROW_ACTIONS = {
-    PropertyItem.RENT: "rent before any deduction, on the day it was collected",
+    PropertyItem.RENT: "rent a tenant paid, before any deduction, on the day it was collected",
     PropertyItem.MANAGEMENT_FEE: "a property manager's fee",
     PropertyItem.REPAIR: "a repair or upkeep, which keeps the property as it was: a running cost",
     PropertyItem.INSURANCE: "its insurance",
@@ -134,6 +134,8 @@ TEXTS: dict[About, Instructions] = {
             "the period, the totals it states (all money in, all money out, the payout, the cash "
             "at the start and at the end) and how many rows you see. A bill the owner paid isn't "
             "in it.",
+            "Money a manager sent the owner, seen in a bank's line or an email, is a withdrawal "
+            "and never rent: the rent itself is in the manager's statement, and would count twice.",
             "Insurance: the premium that was paid, on the day it was paid, not the sum insured. "
             "One paid in instalments is a row for each payment.",
             "Accounting: the bill for this property's books or tax return.",

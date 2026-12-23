@@ -24,7 +24,7 @@ from tik.connector.calling import ToolAnswer, answer, caller, data_page, session
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, day, listed
 from tik.connector.oauth import Caller
 from tik.connector.proposing import still_allowed
-from tik.db.enums import AccountKind, ImportStatus, PropertyItem, TransactionType
+from tik.db.enums import AccountKind, ImportStatus, Institution, PropertyItem, TransactionType
 from tik.db.models import Account, Connection, ConnectorClient, Import, Portfolio
 from tik.importers.added import SUFFIX, write
 from tik.importers.added import VERSION as ADDED_VERSION
@@ -322,6 +322,45 @@ def _asked(number: int, of: Alike) -> AskedAlike:
     )  # fmt: skip
 
 
+# What a check says of the person's own figures. Without full details none is said, and nor is
+# whether a check of a balance or a price failed: sending guesses would find the figure out.
+FIGURES = {"amount", "typed_amount", "total_amount", "price"}
+REPLACED = (
+    "The {what} in these rows will count instead of those the person typed with the property. If "
+    "these aren't all of them, the missing ones have to be sent too"
+)
+WITHOUT_FIGURES = {
+    "added_costs_replaced": REPLACED.format(what="costs of buying"),
+    "added_payments_replaced": REPLACED.format(what="payments of the price"),
+}
+SEEN_IN_TIK = (
+    "tik compares these rows with the cash the property's manager holds, or with its price. The "
+    "person sees the result in tik: it isn't said here, as they didn't allow full details"
+)
+
+
+def _notes(names: Names, notes: list[Note]) -> list[str]:
+    if names.details:
+        return [_note(names, n) for n in notes]
+    return [
+        WITHOUT_FIGURES.get(n.code) or _note(names, n)
+        for n in notes
+        if n.code in WITHOUT_FIGURES or not FIGURES & n.params.keys()
+    ]
+
+
+def _compared(preview: Preview | None) -> bool:
+    """Whether the batch has rows of a property that are compared with a figure of it: told by what
+    was sent, never by what the comparison found."""
+    if preview is None or preview.batch is None or preview.institution is not Institution.MANUAL:
+        return False
+    return any(
+        row.cells.get("through") == "manager"
+        or row.cells.get("action") in ("withdrawal", "deposit", "purchase_payment")
+        for row in preview.batch.sent
+    )
+
+
 def _note(names: Names, note: Note) -> str:
     rows = note.params.get("rows")
     return names.note(str(note), rows if isinstance(rows, str) else None)
@@ -346,12 +385,12 @@ def _staged(
             for t in check.differences
             if t.found is not None
         ],
-        to_settle=[
-            _note(names, note)
-            for note in (preview.conflicts if preview else [])
-            if note.code not in ASKED_APART
-        ],
-        notes=[_note(names, note) for note in (preview.warnings if preview else [])],
+        to_settle=_notes(
+            names,
+            [n for n in (preview.conflicts if preview else []) if n.code not in ASKED_APART],
+        ),
+        notes=_notes(names, preview.warnings if preview else [])
+        + ([SEEN_IN_TIK] if not names.details and _compared(preview) else []),
         approve_at=data_page(),
     )
 

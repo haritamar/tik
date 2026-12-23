@@ -371,9 +371,9 @@ def _rents(session: Session, portfolio: Portfolio, names: Names) -> Iterator[Mis
                 "no_rent",
                 f"No rent of {called(account)} is in for {day(first)} to {day(last)}.",
                 "Only a suggestion, nothing waits on it: the rent collected in those months, and a "
-                "manager's fee and payout, which stage_rows sends from a statement, a bank's line "
-                "or an email. Nothing is missing if it stood empty or was lived in, or if the rent "
-                "of several months was paid at once. list_prepared says what already waits.",
+                "manager's fee and payout, which stage_rows sends from a manager's statement or "
+                "another document. Nothing is missing if it stood empty or was lived in, or if the "
+                "rent of several months was paid at once. list_prepared says what already waits.",
                 account, start=first, end=last,
             )  # fmt: skip
 
