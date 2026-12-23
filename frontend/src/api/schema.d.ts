@@ -6125,6 +6125,11 @@ export interface components {
        */
       loan_gap?: string | null;
       /**
+       * Loan Lent
+       * @description with `loan_gap`: what the statement says its loans for the purchase lent; the payments marked as paid by the mortgage come to `loan_lent - loan_gap`
+       */
+      loan_lent?: string | null;
+      /**
        * Equity
        * @description value - owed: what it adds to net worth; null when `owed` is
        */
@@ -6342,6 +6347,12 @@ export interface components {
        * @description the payments of the price as typed in the form, by day; a file's rows of them count instead
        */
       payments: components["schemas"]["PurchasePaymentOut"][];
+      /**
+       * Payments In Rows
+       * @description a file's rows state the payments of the price: they count instead of those typed, which `to_pay` then doesn't follow
+       * @default false
+       */
+      payments_in_rows: boolean;
       /**
        * To Pay
        * @description what of the price the payments counted don't cover yet, owed to the seller; null when none are listed (all of it counts on the purchase day)

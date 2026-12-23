@@ -920,6 +920,17 @@ describe("a price paid in several payments", () => {
     expect(sent[0]?.body).not.toHaveProperty("payments");
   });
 
+  it("leaves payments that a file lists to the file", async () => {
+    const box = await openForm({ ...withPayments, payments_in_rows: true });
+    expect(box).toHaveTextContent("A file you added lists the payments of the price");
+    expect(within(box).queryByRole("checkbox", { name: /Paid in several payments/ })).toBeNull();
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).not.toHaveProperty("payments");
+  });
+
   it("sends [] when the payments are taken away", async () => {
     const box = await openForm(withPayments);
     fireEvent.click(within(box).getByRole("checkbox", { name: /Paid in several payments/ }));
@@ -977,7 +988,12 @@ describe("a price paid in several payments", () => {
 
   it("asks to check the payments marked as the mortgage's against its statement", async () => {
     const off: Property = {
-      ...mortgaged({ owed: "300000", owed_to_seller: "0", loan_gap: "-50000" }),
+      ...mortgaged({
+        owed: "300000",
+        owed_to_seller: "0",
+        loan_gap: "-50000",
+        loan_lent: "150000",
+      }),
       payments: PAID,
     };
     serve([off], [MORTGAGED_FIGURES]);

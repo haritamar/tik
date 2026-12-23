@@ -2829,6 +2829,7 @@
         "other": "Other"
       },
       "costsInFile": "A file you added lists these costs ({{amount}}), and they count.",
+      "paymentsInFile": "A file you added lists the payments of the price, and they count.",
       "current": "What it is worth now ({{currency}})",
       "currentHint": "From an appraisal or similar sales, if you have one: it makes today's value more accurate.",
       "currentDate": "As of",

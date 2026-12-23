@@ -390,6 +390,10 @@ class PropertyOut(Out):
         description="the payments of the price as typed in the form, by day; a file's rows of them "
         "count instead"
     )
+    payments_in_rows: bool = Field(
+        False, description="a file's rows state the payments of the price: they count instead of "
+        "those typed, which `to_pay` then doesn't follow"
+    )  # fmt: skip
     to_pay: Money | None = Field(
         description="what of the price the payments counted don't cover yet, owed to the seller; "
         "null when none are listed (all of it counts on the purchase day)"

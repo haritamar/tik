@@ -16581,6 +16581,18 @@
             "title": "Loan Gap",
             "description": "what the mortgage's statement says it lent for the purchase less what the payments marked as paid by it come to, when the two disagree: to ask about; counted as money to the owner (or from them, below 0) on the first of those payments' days"
           },
+          "loan_lent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loan Lent",
+            "description": "with `loan_gap`: what the statement says its loans for the purchase lent; the payments marked as paid by the mortgage come to `loan_lent - loan_gap`"
+          },
           "equity": {
             "anyOf": [
               {
@@ -17147,6 +17159,12 @@
             "type": "array",
             "title": "Payments",
             "description": "the payments of the price as typed in the form, by day; a file's rows of them count instead"
+          },
+          "payments_in_rows": {
+            "type": "boolean",
+            "title": "Payments In Rows",
+            "description": "a file's rows state the payments of the price: they count instead of those typed, which `to_pay` then doesn't follow",
+            "default": false
           },
           "to_pay": {
             "anyOf": [

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { todayIso, yearsBefore } from "../../analytics/dates";
 import { mortgageParts } from "../../analytics/mortgageParts";
 import { useLanguage } from "../../i18n/LanguageProvider";
-import { sumDecimals } from "../../lib/decimal";
+import { subtractDecimals } from "../../lib/decimal";
 import { formatDate, formatMoney, formatMonth, formatPercent } from "../../lib/format";
 import { Isolated } from "../../lib/Isolated";
 import { token } from "../../theme/theme";
@@ -305,17 +305,8 @@ export function PropertyCard({
       {open && loanGap !== null && (
         <Note tone="warn" role="status">
           {t(loanGap.startsWith("-") ? "realEstate.loanGapLess" : "realEstate.loanGapMore", {
-            statement: money(
-              sumDecimals([
-                loanGap,
-                ...property.payments.filter((p) => p.paid_by === "mortgage").map((p) => p.amount),
-              ]),
-            ),
-            paid: money(
-              sumDecimals(
-                property.payments.filter((p) => p.paid_by === "mortgage").map((p) => p.amount),
-              ),
-            ),
+            statement: money(estimate?.loan_lent ?? "0"),
+            paid: money(subtractDecimals(estimate?.loan_lent ?? "0", loanGap) ?? "0"),
             gap: money(loanGap.replace(/^-/, "")),
           })}
         </Note>

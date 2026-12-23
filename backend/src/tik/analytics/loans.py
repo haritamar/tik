@@ -283,7 +283,9 @@ def mortgage_of(
         previous = {loan.number: loan for loan in loans}
 
     gap = ZERO
-    if paid_out and bought:
+    # Statements that don't reach back to the purchase say nothing of its loan: nothing to pay out
+    # on those payments' days, and nothing to compare them with.
+    if paid_out and bought and (lent or known_from <= start):
         for day, amount in paid_out:
             changes[day] += amount
         gap = lent - sum((amount for _, amount in paid_out), ZERO)
@@ -295,7 +297,7 @@ def mortgage_of(
     elif lent:
         changes[start] += lent
     later = {day: amount for day, amount in moves.items() if day > start}
-    if gap:  # on a payment's day, which may be the first day
+    if gap and days[0] > start:  # on the first day it is in what is owed then (`bought_in`)
         later[days[0]] = later.get(days[0], ZERO) + gap
 
     steps, owed = [], opening

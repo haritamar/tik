@@ -214,6 +214,19 @@ def set_payments(
     sync_property(session, session.get_one(Account, details.account_id))
 
 
+def counted_payments(session: Session, account_id: int) -> list[Decimal]:
+    """The payments of the price that count: a file's while one states some, else those typed."""
+    if stated_by_file(session, account_id, PropertyItem.PURCHASE_PAYMENT):
+        return list(session.scalars(
+            select(Transaction.amount_ccy).where(
+                Transaction.account_id == account_id,
+                Transaction.property_item == PropertyItem.PURCHASE_PAYMENT,
+                Transaction.raw_action.not_in(TYPED_ACTIONS),
+            )
+        ))  # fmt: skip
+    return [p.amount for p in payments_of(session, account_id)]
+
+
 def _within_price(price: Decimal, payments: Sequence[Decimal]) -> None:
     paid = sum(payments, Decimal(0))
     if paid > price:
@@ -376,7 +389,7 @@ def set_value(
     _fits(values)
     _keeps_rows(session, details.account_id, values)
     if new.kind is PropertyValueKind.PURCHASE:  # a lower price must still hold its payments
-        _within_price(new.amount, [p.amount for p in payments_of(session, details.account_id)])
+        _within_price(new.amount, counted_payments(session, details.account_id))
     if old is None:
         session.add(new)
     else:

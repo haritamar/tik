@@ -127,6 +127,10 @@ class PropertyEstimateOut(BaseModel):
         "the payments marked as paid by it come to, when the two disagree: to ask about; counted "
         "as money to the owner (or from them, below 0) on the first of those payments' days"
     )  # fmt: skip
+    loan_lent: Money | None = Field(
+        None, description="with `loan_gap`: what the statement says its loans for the purchase "
+        "lent; the payments marked as paid by the mortgage come to `loan_lent - loan_gap`"
+    )  # fmt: skip
     equity: Money | None = Field(
         description="value - owed: what it adds to net worth; null when `owed` is"
     )
@@ -157,7 +161,7 @@ class PropertyEstimateOut(BaseModel):
                    mortgage_known_from=p.mortgage_from,
                    mortgage_missing_years=list(p.mortgage.missing) if p.mortgage else [],
                    before_mortgage=p.before_mortgage, owed_to_seller=p.to_seller,
-                   loan_gap=p.loan_gap)  # fmt: skip
+                   loan_gap=p.loan_gap, loan_lent=p.loan_lent)  # fmt: skip
 
 
 class ReturnOut(BaseModel):

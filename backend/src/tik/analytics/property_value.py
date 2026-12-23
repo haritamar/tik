@@ -287,13 +287,16 @@ class Home:
         """What the mortgage's statement says it lent for the purchase, less what the payments
         marked as paid by it come to, when the two disagree (beyond the bank's rounding); None when
         they agree, or with no payment or no statement to compare."""
-        if not self.payments or self.mortgage is None or not self.has_purchase:
+        mortgage = self.mortgage
+        if not self.payments or mortgage is None or not self.has_purchase:
             return None
-        if self.mortgage.gap:
-            return self.mortgage.gap
+        if mortgage.known_from > self.start:  # its statements don't reach back to the purchase
+            return None
+        if mortgage.gap:
+            return mortgage.gap
         marked = any(p.by_mortgage for p in self.payments)
         # None marked: the loans for the purchase were paid out on its day, and no payment says so.
-        return self.mortgage.for_purchase if not marked and self.mortgage.for_purchase else None
+        return mortgage.for_purchase if not marked and mortgage.for_purchase else None
 
     def estimate(self, day: date) -> Estimate | None:
         """Its value on a day, with its range and what it rests on; None before its first day."""
@@ -333,8 +336,10 @@ class PropertyEstimate:
     before_mortgage: bool = False
     # Of `owed`: what of the price is still to pay to the seller (#397).
     to_seller: Decimal = ZERO
-    # The mortgage lent for the purchase other than the payments marked as paid by it say.
+    # The mortgage lent for the purchase other than the payments marked as paid by it say, and
+    # what its statement says it lent for it (with a gap only).
     loan_gap: Decimal | None = None
+    loan_lent: Decimal | None = None
 
     @classmethod
     def of(cls, account_id: int, home: Home, day: date) -> PropertyEstimate | None:
@@ -346,7 +351,9 @@ class PropertyEstimate:
                    None if day < known else home.owed(day), home.mortgage,
                    known if known > home.start else None,
                    home.has_mortgage and home.mortgage is None,
-                   home.to_seller(day), home.loan_gap)  # fmt: skip
+                   home.to_seller(day), home.loan_gap,
+                   None if home.loan_gap is None or home.mortgage is None
+                   else home.mortgage.for_purchase)  # fmt: skip
 
 
 def property_estimates(loaded: Iterable[AccountData], day: date) -> list[PropertyEstimate]:

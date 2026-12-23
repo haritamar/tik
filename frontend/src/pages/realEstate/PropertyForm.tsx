@@ -198,7 +198,9 @@ export function PropertyForm({
   const costsInFile = figures?.costs_in_rows === true;
   const asksCosts = from === "bought" && !costsInFile;
   const isDay = (day: string) => day !== "" && day <= today;
-  const asksPayments = from === "bought";
+  // A file's payments count instead of those typed: the form then only says so.
+  const paymentsInFile = property?.payments_in_rows === true;
+  const asksPayments = from === "bought" && !paymentsInFile;
   const listed = asksPayments && several ? payments.filter((p) => !isBlankPayment(p)) : [];
   const paid = sumDecimals(listed.map((p) => amountOf(p.amount) ?? "0"));
   const priceOk = amountOf(price);
@@ -270,7 +272,9 @@ export function PropertyForm({
     // no longer a purchase has none.
     const changedPayments = JSON.stringify(typedPayments) !== JSON.stringify(storedPayments ?? []);
     const details = {
-      ...(changedPayments && (asksPayments || (property?.payments.length ?? 0) > 0)
+      ...(changedPayments &&
+      !(paymentsInFile && from === "bought") &&
+      (asksPayments || (property?.payments.length ?? 0) > 0)
         ? { payments: typedPayments }
         : {}),
       name: name.trim(),
@@ -450,6 +454,11 @@ export function PropertyForm({
                 }}
               />
             </>
+          )}
+          {from === "bought" && paymentsInFile && (
+            <Text fz={14} c={token("muted")}>
+              {t("realEstate.form.paymentsInFile")}
+            </Text>
           )}
           {asksPayments && (
             <Stack gap={8} role="group" aria-label={t("realEstate.form.paymentsLabel")}>

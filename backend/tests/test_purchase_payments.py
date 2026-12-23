@@ -238,3 +238,48 @@ def test_the_command_line_says_what_is_owed_to_the_seller(
     out = capsys.readouterr().out
     assert "580,000 ILS owed on its mortgage" in out
     assert "lent 600,000 ILS more for the purchase" in out
+
+
+def test_a_gap_on_the_purchase_day_counts_once(client: TestClient) -> None:
+    """The mortgage's 600,000 paid on the signing day, and its statement lent 650,000: the owner
+    put in 400,000 and got 50,000 back that day, so the first day's money in is 350,000."""
+    on_day = [paid("2023-01-01", "400000"), paid("2023-01-01", "600000", "mortgage")]
+    home = add(client, first_value=BOUGHT, payments=on_day, has_mortgage=True)["account_id"]
+    two_statements(client, home, lent=650000)
+    assert D(listed(client)["estimate"]["loan_gap"]) == 50000
+    assert D(listed(client)["estimate"]["loan_lent"]) == 650000
+    assert equity(client, "2023-01-01") == 350000
+    r = rate(client)
+    flows = [(date(2023, 1, 1), -350000), (date(2023, 7, 15), -15000),
+             (date(2024, 7, 15), -15000), (date(2024, 12, 31), 370000)]  # fmt: skip
+    assert by_definition(flows, r) == pytest.approx(0, abs=1)
+
+
+def test_a_files_payments_count_in_nothing_without_a_purchase(client: TestClient) -> None:
+    home = add(client, first_value=BOUGHT)["account_id"]
+    value(client, home, "2024-12-31", "1100000")
+    save(client, "01/01/2023,purchase_payment,owner,ILS,400000,,",
+         "01/06/2023,purchase_payment,owner,ILS,600000,,")  # fmt: skip
+    assert listed(client)["payments_in_rows"] is True
+    # A file's payments hold the price too.
+    lower = client.patch(
+        f"/api/properties/{home}", json={"first_value": {**BOUGHT, "amount": "900000"}}
+    )
+    error(lower, 422, "payments_above_price")
+    known = {"date": "2023-01-01", "amount": "1000000", "kind": "known_value"}
+    moved = client.patch(f"/api/properties/{home}", json={"first_value": known})
+    assert moved.status_code == 200, moved.text
+    whole = add(client, name="Known", first_value=known)["account_id"]
+    value(client, whole, "2024-12-31", "1100000")
+    rows = get(client, "returns", end="2024-12-31")["all_time"]
+    found = {r["account_id"]: r["mwr"]["rate"] for r in rows if r.get("account_id")}
+    assert found[home] == pytest.approx(found[whole])
+
+
+def test_statements_that_dont_reach_the_purchase_ask_nothing(client: TestClient) -> None:
+    old = {"date": "2015-01-01", "amount": "1000000", "kind": "purchase"}
+    payments = [paid("2015-01-01", "400000"), paid("2015-01-01", "600000", "mortgage")]
+    home = add(client, first_value=old, payments=payments, has_mortgage=True)["account_id"]
+    statement(client, home, 2023, "500000", {f"2023-{m:02}-15": "1500" for m in range(1, 13)},
+              principal="12000", interest="6000")  # fmt: skip
+    assert listed(client)["estimate"]["loan_gap"] is None

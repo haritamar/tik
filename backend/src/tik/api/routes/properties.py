@@ -64,7 +64,7 @@ from tik.api.property_schemas import (
     TownOut,
 )
 from tik.api.schemas import MAX_ID, Id
-from tik.db.enums import AddressCheck
+from tik.db.enums import AddressCheck, PropertyItem
 from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
 from tik.file_codes import FileCode
 from tik.importers.tax_sales import MAX_BYTES, SalesFileError
@@ -105,6 +105,7 @@ from tik.reconcile.typed_rows import (
     purchase_day,
     replace_costs,
     replace_payments,
+    stated_by_file,
 )
 
 router = APIRouter(tags=["properties"])
@@ -183,6 +184,7 @@ def _out(session: Session, details: Property) -> PropertyOut:
         costs=[PurchaseCostOut(id=c.id, amount=c.amount, date=day_of(c, bought), kind=c.kind)
                for c in costs_of(session, account.id)],
         payments=[PurchasePaymentOut.model_validate(p) for p in payments_of(session, account.id)],
+        payments_in_rows=stated_by_file(session, account.id, PropertyItem.PURCHASE_PAYMENT),
         to_pay=None if home is None or not home.payments else home.to_seller(local_today()),
         nadlan_url=nadlan_url(details.nadlan_page),
         location=_location(details),

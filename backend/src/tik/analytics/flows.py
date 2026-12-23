@@ -132,6 +132,14 @@ class Position:
         return market.value(security_id, quantity, day, currency)
 
 
+def _loans_payment(t: Transaction, home: Home) -> bool:
+    """A payment of a property's price that is no money of the owner's: the mortgage's, once a
+    statement of it is in, or any without a purchase, which has no price to pay."""
+    if t.property_item is not PropertyItem.PURCHASE_PAYMENT:
+        return False
+    return not home.has_purchase or (paid_by_mortgage(t) and home.mortgage is not None)
+
+
 @dataclass
 class AccountData:
     """An account with its health and transactions, loaded once. The fields after them are set
@@ -191,9 +199,9 @@ class AccountData:
         if home is not None:
             # A payment of the price the mortgage paid is the loan's money, not the owner's
             # (`Home.counts`): the loan's balance and what is owed to the seller say it.
-            later = [t for t in transactions if t.value_date >= home.start
-                     and not (t.property_item is PropertyItem.PURCHASE_PAYMENT
-                              and paid_by_mortgage(t) and home.mortgage is not None)]  # fmt: skip
+            # Without a purchase there is no price to pay, so a file's payments count in nothing.
+            later = [t for t in transactions
+                     if t.value_date >= home.start and not _loans_payment(t, home)]  # fmt: skip
             later = sorted([*later, *loan_moves(account.id, home)], key=lambda t: t.value_date)
             transactions = [*bought_in(account.id, home), *later]
         return cls(account, health, transactions, home=home)
