@@ -451,7 +451,11 @@ def test_owner_to_portfolio_rename_keeps_every_row() -> None:
         names = conn.execute(
             text("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
         ).all()
-        leftovers = [name for name, sql in names if "owner" in name or "owner" in (sql or "")]
+        # 'owner' as a value (who paid a property's price, #397) names no owner of a portfolio.
+        leftovers = [
+            name for name, sql in names
+            if "owner" in name or "owner" in (sql or "").replace("'owner'", "")
+        ]  # fmt: skip
         assert leftovers == []
         index_names = {n for n, _ in names}
         assert {
