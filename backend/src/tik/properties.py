@@ -397,7 +397,7 @@ def new_value(
     value = checked_value(details.country, value, today)
     new = PropertyValue(account_id=details.account_id, date=value.day, amount=value.amount,
                         kind=value.kind, month_only=value.month_only, low=value.low,
-                        high=value.high, sales=_stored(value.sales))  # fmt: skip
+                        high=value.high, sales=stored_sales(value.sales))  # fmt: skip
     values = [*beside, new]
     _fits(values)
     _keeps_rows(session, details.account_id, values)
@@ -424,7 +424,7 @@ def set_value(
     return new
 
 
-def _stored(sales: Sequence[Sale] | None) -> list[dict[str, Any]] | None:
+def stored_sales(sales: Sequence[Sale] | None) -> list[dict[str, Any]] | None:
     """The sales as JSON, with exact decimals as text."""
     if sales is None:
         return None
@@ -480,6 +480,16 @@ def compare_sales(
     return compare(home, details.area_sqm, sales, day, today)
 
 
+def estimate_of(found: Comparison, sales: Sequence[Sale]) -> Value:
+    """The value that a comparison gives, refused when it gives none."""
+    if found.amount is None:
+        raise PropertyError("too_few_sales", "an estimate needs at least three sales")
+    if found.high is not None and found.high > MOST:  # an index can still bring it there
+        raise PropertyError("bad_amount", "no home is worth that much")
+    return Value(found.day, found.amount, PropertyValueKind.COMPARABLE_SALES, low=found.low,
+                 high=found.high, sales=tuple(sales))  # fmt: skip
+
+
 def save_sales(
     session: Session, details: Property, sales: Sequence[Sale], today: date, *,
     amount: Decimal, agreed: Collection[str] = (), day: date | None = None,
@@ -492,16 +502,11 @@ def save_sales(
         raise PropertyError("not_from_sales", "that value isn't an estimate from sales")
     day = old.date if old is not None else day or today
     found = compare_sales(session, details, sales, day, today)
-    if found.amount is None:
-        raise PropertyError("too_few_sales", "an estimate needs at least three sales")
-    if found.high is not None and found.high > MOST:  # an index can still bring it there
-        raise PropertyError("bad_amount", "no home is worth that much")
+    value = estimate_of(found, sales)
     if any(c.asks and c.key not in agreed for c in found.checks):
         raise PropertyError("sales_unanswered", "some of the sales are still asked about")
-    if found.amount != amount:
+    if value.amount != amount:
         raise PropertyError("estimate_changed", "the estimate isn't the one that was shown")
-    value = Value(day, found.amount, PropertyValueKind.COMPARABLE_SALES, low=found.low,
-                  high=found.high, sales=tuple(sales))  # fmt: skip
     return set_value(session, details, value, today, old)
 
 

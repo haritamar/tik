@@ -93,27 +93,44 @@ function saleOf(row: Row): SalesIn["sales"][number] {
 }
 
 /** What the sales come to: the estimate, what is said of them, and what is asked. `numbers`: each
- * sale's number in the form. */
-function Result({
+ * sale's number in the form. Data shows it too, of sales an assistant prepared: there
+ * (`prepared`) a sale can only be left out or sent again, so what it says differs, and someone who
+ * can't answer has no `onAgree`. */
+export function SalesResult({
   found,
   property: { currency, area_sqm: own },
   sales,
   numbers,
   agreed,
+  prepared = false,
+  disabled = false,
   onAgree,
 }: {
   found: Comparison;
-  property: Property;
-  sales: SalesIn["sales"];
+  property: Pick<Property, "currency" | "area_sqm">;
+  sales: { area_sqm: string; sale_value?: string | null }[];
   numbers: number[];
   agreed: ReadonlySet<string>;
-  onAgree: (key: string, yes: boolean) => void;
+  prepared?: boolean;
+  disabled?: boolean;
+  onAgree: ((key: string, yes: boolean) => void) | null;
 }) {
   const { t } = useTranslation();
+  const ask = t(
+    !prepared
+      ? "realEstate.sales.ask"
+      : onAgree === null
+        ? "data.addedSales.askViewer"
+        : "data.addedSales.ask",
+  );
+  const wordsOf = (code: Comparison["checks"][number]["code"]) =>
+    prepared && (code === "part" || code === "same_home")
+      ? (`data.addedSales.checks.${code}` as const)
+      : (`realEstate.sales.checks.${code}` as const);
   const { language } = useLanguage();
   const money = (v: string | undefined) => formatMoney(v ?? "0", currency, language);
   const worded = (c: Comparison["checks"][number]) =>
-    t(`realEstate.sales.checks.${c.code}`, {
+    t(wordsOf(c.code), {
       n: numbers[c.sale],
       other: c.other === null ? "" : numbers[c.other],
       perSqm: money(found.sales[c.sale]?.per_sqm),
@@ -150,7 +167,9 @@ function Result({
             })
           : t(
               found.basis === "awaiting_index"
-                ? "realEstate.sales.awaiting"
+                ? prepared
+                  ? "data.addedSales.awaiting"
+                  : "realEstate.sales.awaiting"
                 : "realEstate.sales.notBrought",
             )}
       </Text>
@@ -169,17 +188,18 @@ function Result({
           </Note>
         ))}
       {asked.length > 0 && (
-        <Stack gap={8} role="group" aria-label={t("realEstate.sales.ask")}>
+        <Stack gap={8} role="group" aria-label={ask}>
           <Text fz={14} fw={600}>
-            {t("realEstate.sales.ask")}
+            {ask}
           </Text>
           {asked.map((c) => (
             <Checkbox
               key={c.key}
               label={worded(c)}
               checked={agreed.has(c.key)}
+              disabled={disabled || onAgree === null}
               onChange={(e) => {
-                onAgree(c.key, e.currentTarget.checked);
+                onAgree?.(c.key, e.currentTarget.checked);
               }}
             />
           ))}
@@ -449,7 +469,7 @@ export function SalesDialog({
         )}
         <ChangeError error={preview.error} />
         {found && (
-          <Result
+          <SalesResult
             found={found}
             property={property}
             sales={body.sales}

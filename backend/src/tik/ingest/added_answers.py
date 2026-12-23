@@ -19,10 +19,10 @@ from sqlalchemy.orm import Session
 from tik.db.enums import ImportStatus, TransactionType
 from tik.db.models import Account, Import, ImportSecurity, Transaction
 from tik.importers.added import VERSION as ADDED_VERSION
-from tik.importers.added_values import VERSION as VALUES_VERSION
+from tik.importers.added_values import PROPERTY_VERSIONS
 from tik.importers.base import ParsedTransaction, ParseResult
 from tik.importers.manual import unpaired_conversions
-from tik.ingest import added_rows, claims
+from tik.ingest import added_rows, added_sales, claims
 from tik.ingest.added_checks import BatchCheck, action_of, source_of
 from tik.ingest.added_rows import (
     ADDED,
@@ -73,10 +73,12 @@ def _check(service: ImportService, imp: Import) -> tuple[BatchCheck, set[int]]:
     return preview.check, {row.number for row in preview.batch.sent}
 
 
-def _numbers_of_values(service: ImportService, imp: Import) -> set[int]:
-    found = service.preview(imp.id).values
-    assert found is not None
-    return {v.number for v in found.batch.values}
+def _numbers_of_property(service: ImportService, imp: Import) -> set[int]:
+    preview = service.preview(imp.id)
+    if preview.sales is not None:
+        return {s.number for s in preview.sales.batch.sales}
+    assert preview.values is not None
+    return {v.number for v in preview.values.batch.values}
 
 
 def answer(
@@ -87,10 +89,10 @@ def answer(
     other: str | None = None,
 ) -> None:
     """Record what a person said of rows of a batch that waits. `other`: the movement's fingerprint,
-    for SAME and DIFFERENT, which are said of one row; a property's values are only left out or
-    kept."""
-    if imp.parser_version == VALUES_VERSION:
-        check, numbers = BatchCheck(), _numbers_of_values(service, imp)
+    for SAME and DIFFERENT, which are said of one row; a property's values and similar sales are
+    only left out or kept."""
+    if imp.parser_version in PROPERTY_VERSIONS:
+        check, numbers = BatchCheck(), _numbers_of_property(service, imp)
     else:
         _of_batch(imp)
         check, numbers = _check(service, imp)
@@ -136,6 +138,19 @@ def confirm_totals(service: ImportService, imp: Import, digest: str) -> None:
     if not check.differences or check.digest != digest:
         raise PreviewChangedError("the totals changed since they were shown")
     _store(service, imp, {**added_rows.answers(imp), TOTALS_CONFIRMED: digest})
+
+
+def agree(service: ImportService, imp: Import, of: str, keys: Collection[str]) -> None:
+    """What a person said is right of what tik asks about similar sales: all the checks answered,
+    instead of those before. `of`: which sales they were shown for (`SalesCheck.asked_of`)."""
+    found = service.preview(imp.id).sales
+    if found is None:
+        raise ImportError_("only similar sales have checks to answer")
+    if of != found.asked_of or not set(keys) <= {c.key for c in found.asks}:
+        raise PreviewChangedError("what is asked about the sales changed since it was shown")
+    # Nothing answered is no answer: the assistant may still replace the batch.
+    said = {"of": of, "keys": sorted(set(keys))} if keys else {}
+    _store(service, imp, {**added_rows.answers(imp), added_sales.AGREED: said})
 
 
 # --- batches that were saved -----------------------------------------------------------------

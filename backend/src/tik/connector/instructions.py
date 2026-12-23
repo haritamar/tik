@@ -10,11 +10,20 @@ from typing import Annotated, Literal
 from mcp_types import CallToolResult
 from pydantic import Field
 
+from tik.analytics.comparable_sales import ENOUGH
 from tik.connector.calling import ToolAnswer, answer
 from tik.db.enums import PropertyItem, PropertyValueKind
 from tik.importers.manual import CURRENCIES
 
-About = Literal["reports", "rows", "property_rows", "property_values", "answers", "security_facts"]
+About = Literal[
+    "reports",
+    "rows",
+    "property_rows",
+    "property_values",
+    "comparable_sales",
+    "answers",
+    "security_facts",
+]
 
 # A row's action, and what it is. A test holds it equal to what tik reads.
 ROW_ACTIONS = {
@@ -178,8 +187,7 @@ TEXTS: dict[About, Instructions] = {
         ],
         how="Send them with stage_rows. They wait on Data in tik until the person checks and "
         "saves them, and nothing saved before is replaced. For what it was worth on a "
-        "day, read property_values. What similar homes sold for can't be sent: the person enters "
-        "it in tik.",
+        "day, read property_values, and for what similar homes sold for, comparable_sales.",
     ),
     "property_values": Instructions(
         about="property_values",
@@ -210,8 +218,56 @@ TEXTS: dict[About, Instructions] = {
         ],
         how="Send them with stage_property_values. They wait on Data in tik until the person "
         "checks and saves them; after that the person changes or removes them in the property's "
-        "own form. What similar homes sold for can't be sent, and an average of it isn't an "
-        "appraisal.",
+        "own form. What similar homes sold for is sent as comparable_sales: an average of it isn't "
+        "an appraisal.",
+    ),
+    "comparable_sales": Instructions(
+        about="comparable_sales",
+        send=[
+            "Sales of homes similar to one property, near it, with the property's id from "
+            "list_accounts as `account_id`. tik computes the estimate from them: send only what "
+            "the source says, never an estimate or an average of your own.",
+            "For each: its date, its price and its size in square metres.",
+            "Where the source states them, also the rooms, the floor, the building year, the type "
+            "of home and the share that was sold.",
+            f"At least {ENOUGH} sales, better 5 to 10.",
+            "Prefer sales in the same building or street, then nearby; of a similar size, number "
+            "of rooms and type; and recent ones. Don't choose them by their price.",
+            "The price is the full price that was paid, in the property's own currency, and never "
+            "an asking price or a price per square metre.",
+            "A share: when only a part of the ownership was sold, send the price of that part, its "
+            "`share` (0.5 for a half), and the size of the whole home. A home that several owners "
+            "sold on one day can be listed as several sales: send it as one, with the prices and "
+            "the shares added up.",
+            "The line each was read from, in `source_text`, and where the person got them, in "
+            "`source`.",
+        ],
+        ask=[
+            "For the sales themselves: the person looks them up and gives them to you, such as a "
+            "copy or a picture of the list.",
+            "For a property in Israel, such sales are published on nadlan.gov.il. Give the person "
+            "the property's link from list_accounts (`sales_link`), for them to open and look at "
+            "themselves; without one they can search for the address there. Never open, read or "
+            "search that website yourself, in a browser neither: its terms of use forbid "
+            "automated access.",
+            "The same goes for any other website whose terms forbid collecting data from it: the "
+            "person opens it.",
+            "For the property's own size, when list_accounts has none: they enter it in the "
+            "property's details in tik.",
+            "Any date, size, price or share that is unclear, before you send it. If it stays "
+            "unclear, leave it empty and name it in `unclear`: that sale then can't count.",
+        ],
+        checks=[
+            "That there are enough sales, in the property's own currency. Never convert one.",
+            "What a person is asked about: a price that looks like a price per square metre, a "
+            "price per square metre far from the others', a size far from the property's, the same "
+            "sale twice, and two parts of one home sent apart.",
+            "That the property has no estimate from sales of the same day.",
+        ],
+        how="Send them with stage_comparable_sales. They wait on Data in tik with tik's estimate, "
+        "where the person answers what tik asks, can leave sales out, and saves the estimate as "
+        "the property's value of that day. The Tax Authority's own file of deals is different: tik "
+        "reads it itself, so the person adds the file on Data and you never retype it.",
     ),
     "answers": Instructions(
         about="answers",
@@ -275,8 +331,9 @@ def get_instructions(
         Field(
             description="reports: an institution's own files. rows: movements read from another "
             "document. property_rows: a property's rent, costs and managers' statements. "
-            "property_values: what a property was worth on a day. answers: tik's open "
-            "questions. security_facts: a security's ticker, price, fee or class"
+            "property_values: what a property was worth on a day. comparable_sales: what "
+            "similar homes near it sold for. answers: tik's open questions. "
+            "security_facts: a security's ticker, price, fee or class"
         ),
     ],
 ) -> Annotated[CallToolResult, Instructions]:

@@ -25,7 +25,7 @@ import {
   useUpload,
 } from "./dataApi";
 import { type FailureDetails, FileFailure } from "./FileFailure";
-import { ImportCard } from "./ImportCard";
+import { ImportCard, type Prepared } from "./ImportCard";
 import { failureDetail, PriceFileCard, priceFilesOf } from "./PriceFile";
 import { SalesFileCard, salesFilesOf, type SalesUpload } from "./SalesFile";
 import { TrackFileCard, trackFilesOf } from "./TrackFile";
@@ -166,6 +166,12 @@ function UploadIcon() {
   );
 }
 
+const SAVED = {
+  rows: "data.add.savedRows",
+  values: "data.add.savedValues",
+  sales: "data.add.savedSales",
+} as const;
+
 export function AddReports() {
   const { t } = useTranslation();
   const nameOf = useSecurityName();
@@ -178,9 +184,9 @@ export function AddReports() {
   const approval = useApproveReady();
   const accounts = useAccounts();
   const [failures, setFailures] = useState<Failure[]>([]);
-  // What was saved here: `source` is the document of what an assistant prepared (no file), rows
-  // or a property's `values`.
-  const [saved, setSaved] = useState<{ imp: Import; source: string | null; values: boolean }[]>([]);
+  // What was saved here: `source` is the document of what an assistant prepared (no file), rows,
+  // a property's values or similar sales (`what`).
+  const [saved, setSaved] = useState<{ imp: Import; source: string | null; what: Prepared }[]>([]);
   // A fund's price history from Maya takes the same drop: its preview is a card of its own.
   const [priceFiles, setPriceFiles] = useState<PriceFile[]>([]);
   // So do the public pension and gemel track files (Pensia-net, Gemel-net).
@@ -350,12 +356,12 @@ export function AddReports() {
           }}
         />
       ))}
-      {saved.map(({ imp, source, values }) => (
+      {saved.map(({ imp, source, what }) => (
         <Note key={imp.id} tone="gain" role="status">
           <span aria-hidden="true">✓ </span>
           {source !== null ? (
             <>
-              {t(values ? "data.add.savedValues" : "data.add.savedRows", {
+              {t(SAVED[what], {
                 account: accountName(imp.account_id),
               })}{" "}
               <bdi dir="auto" style={{ overflowWrap: "anywhere" }}>
@@ -444,8 +450,8 @@ export function AddReports() {
                     canManage
                     compact={compact}
                     busy={approval.running}
-                    onCommitted={(done, source, values) => {
-                      setSaved((prev) => [{ imp: done, source, values }, ...prev]);
+                    onCommitted={(done, source, what) => {
+                      setSaved((prev) => [{ imp: done, source, what }, ...prev]);
                     }}
                   />
                 ))}

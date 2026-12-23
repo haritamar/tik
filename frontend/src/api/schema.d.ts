@@ -817,7 +817,8 @@ export interface paths {
      * Get Import
      * @description One file: for a staged one, the stored preview (`preview_outdated` while it is being
      *     recomputed). A batch that an assistant sent is previewed with the rights of whoever opens it:
-     *     the one stored was made without an admin's, or with another person's.
+     *     the one stored was made without an admin's, or with another person's. Similar sales are
+     *     compared again, as their estimate is of today.
      */
     get: operations["getImport"];
     put?: never;
@@ -854,8 +855,9 @@ export interface paths {
     head?: never;
     /**
      * Answer Added Rows
-     * @description Settle what a batch that an assistant prepared asks: rows or a property's values to leave
-     *     out, whether a row is a movement tik has, totals that don't agree. Returns the new preview.
+     * @description Settle what a batch that an assistant prepared asks: rows, a property's values or
+     *     similar sales to leave out, whether a row is a movement tik has, totals that don't agree, what
+     *     is asked about the sales. Returns the new preview.
      *     409 `preview_changed` when what the answer is about isn't there any more.
      */
     patch: operations["answerAddedRows"];
@@ -2995,6 +2997,22 @@ export interface components {
       number: number;
     };
     /**
+     * AddedAgreeIn
+     * @description What a person said is right of what is asked about similar sales.
+     */
+    AddedAgreeIn: {
+      /**
+       * Of
+       * @description the `asked_of` of what was shown
+       */
+      of: string;
+      /**
+       * Keys
+       * @description the `key` of every check answered, instead of those before
+       */
+      keys: string[];
+    };
+    /**
      * AddedAnswerIn
      * @description What a person says of rows of a batch that waits.
      */
@@ -3003,7 +3021,7 @@ export interface components {
       rows: number[];
       /**
        * Answer
-       * @description leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`. Of a property's values only the first two
+       * @description leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`. Of a property's values and of similar sales only the first two
        * @enum {string}
        */
       answer: "leave_out" | "reset" | "same" | "different";
@@ -3071,6 +3089,7 @@ export interface components {
        * @description the `totals_key` of the differences shown
        */
       confirm_totals?: string | null;
+      agree?: components["schemas"]["AddedAgreeIn"] | null;
     };
     /**
      * AddedRowOut
@@ -3152,6 +3171,99 @@ export interface components {
        * @description it was left out as the same as a movement that isn't there any more: to be kept or left out
        */
       same_gone: boolean;
+    };
+    /**
+     * AddedSaleOut
+     * @description A similar home that was sold, as the assistant read it.
+     */
+    AddedSaleOut: {
+      /**
+       * Number
+       * @description from 1: what the notes and the answers name it by
+       */
+      number: number;
+      /** Day */
+      day: string | null;
+      /** Area Sqm */
+      area_sqm: string | null;
+      /**
+       * Price
+       * @description of the share sold
+       */
+      price: string | null;
+      /**
+       * Share
+       * @description of the ownership; null: nothing was said of it
+       */
+      share: string | null;
+      /** Rooms */
+      rooms: string | null;
+      /** Floor */
+      floor: number | null;
+      /**
+       * Built
+       * @description the year
+       */
+      built: number | null;
+      /**
+       * Kind
+       * @description the type of home, in the source's words
+       */
+      kind: string | null;
+      /**
+       * Source Text
+       * @description the words of the document it was read from
+       */
+      source_text: string | null;
+      /**
+       * Unclear
+       * @description the fields that couldn't be read with confidence
+       */
+      unclear: string[];
+      /** Left Out */
+      left_out: boolean;
+    };
+    /**
+     * AddedSalesOut
+     * @description Sales of similar homes that an assistant prepared, and the estimate tik makes of them.
+     */
+    AddedSalesOut: {
+      /**
+       * Assistant
+       * @description the name the assistant gave itself
+       */
+      assistant: string | null;
+      /**
+       * Source
+       * @description what the document is
+       */
+      source: string;
+      /** Currency */
+      currency: string;
+      /**
+       * Area Sqm
+       * @description the property's own size
+       */
+      area_sqm: string | null;
+      /** Sales */
+      sales: components["schemas"]["AddedSaleOut"][];
+      /**
+       * Counted
+       * @description the numbers of the sales compared, in the order of `comparison`
+       */
+      counted: number[];
+      /** @description null when they can't be compared */
+      comparison: components["schemas"]["ComparisonOut"] | null;
+      /**
+       * Asked Of
+       * @description which sales the checks are about: sent back with an answer
+       */
+      asked_of: string;
+      /**
+       * Agreed
+       * @description the `key` of each check that was answered
+       */
+      agreed: string[];
     };
     /**
      * AddedValueOut
@@ -6230,6 +6342,8 @@ export interface components {
       added?: components["schemas"]["AddedBatchOut"] | null;
       /** @description a batch of a property's values that an assistant prepared */
       values?: components["schemas"]["AddedValuesOut"] | null;
+      /** @description similar homes' sales that an assistant prepared */
+      sales?: components["schemas"]["AddedSalesOut"] | null;
     };
     /**
      * PriceFileOut

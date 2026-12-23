@@ -37,13 +37,12 @@ BUILT: dict[str, str] = {
     "setFundDetails": "suggest_security_facts",
     "setClassification": "suggest_security_facts",
     "addPropertyValue": "stage_property_values",
+    "saveComparableSales": "stage_comparable_sales",
     "updateAccount": "update_account",  # its name and expected report only
 }
 
 # operationId -> the tool that will, and the issue that builds it.
-PLANNED: dict[str, tuple[str, int]] = {
-    "saveComparableSales": ("stage_comparable_sales", 306),
-}
+PLANNED: dict[str, tuple[str, int]] = {}
 
 UNDO = "takes back what a person decided: only they do, in tik"
 DELETE = "deletes: never through the connector"

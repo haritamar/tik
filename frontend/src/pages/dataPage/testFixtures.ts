@@ -1,4 +1,4 @@
-import type { Account, AccountHealth, AddedValue, Import } from "./dataApi";
+import type { Account, AccountHealth, AddedSale, AddedValue, Import } from "./dataApi";
 
 // Builders for the Data page's tests: invented values only.
 
@@ -199,6 +199,66 @@ export function stagedValues(
           there: null,
           ...v,
         })),
+      },
+      ...preview,
+    },
+  );
+}
+
+type Sales = NonNullable<NonNullable<Import["preview"]>["sales"]>;
+
+/** Sales of similar homes that an assistant prepared, waiting on Data, with tik's estimate. */
+export function stagedSales(
+  sales: Partial<AddedSale>[],
+  over: Partial<Sales> = {},
+  preview: Partial<NonNullable<Import["preview"]>> = {},
+): Import {
+  const all = sales.map((s, i) => ({
+    number: i + 1,
+    day: "2026-02-03",
+    area_sqm: "70",
+    price: "1400000",
+    share: null,
+    rooms: null,
+    floor: null,
+    built: null,
+    kind: null,
+    source_text: null,
+    unclear: [],
+    left_out: false,
+    ...s,
+  }));
+  const counted = all.filter((s) => !s.left_out && s.unclear.length === 0);
+  return stagedBatch(
+    null,
+    { id: 23, institution: "manual", file_name: "sales.json" },
+    {
+      diff: null,
+      sales: {
+        assistant: "Helper",
+        source: "List of sales",
+        currency: "ILS",
+        area_sqm: "70",
+        sales: all,
+        counted: counted.map((s) => s.number),
+        comparison: {
+          day: "2026-05-01",
+          basis: "flat",
+          index_day: null,
+          sales: counted.map((s) => ({
+            whole: s.price ?? "0",
+            price: s.price ?? "0",
+            per_sqm: "20000",
+          })),
+          checks: [],
+          amount: "1540000",
+          low: "1463000",
+          high: "1617000",
+          enough: 3,
+        },
+        asked_of: "these",
+        agreed: [],
+        ...over,
       },
       ...preview,
     },

@@ -4,7 +4,7 @@ saves it."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date
 from typing import Annotated, Literal
 
@@ -165,22 +165,23 @@ def _check_purchase(session: Session, account: Account, batch: ValueBatch) -> No
         )
 
 
-def _sent_before(
-    session: Session, service: ImportService, sha: str, account_id: int, batch: ValueBatch
+def sent_before(
+    session: Session, service: ImportService, sha: str, version: str, there: Callable[[], bool]
 ) -> Import | None:
-    """The portfolio's batch of exactly these bytes that waits, or whose values are there."""
+    """The portfolio's batch of exactly these bytes that waits, or one that was saved while what
+    it saved is still `there`. `version`: the parser version that says which kind of batch."""
     for imp in session.scalars(
         select(Import)
         .where(
             Import.portfolio_id == service.portfolio_id,
             Import.file_sha256 == sha,
-            Import.parser_version == VERSION,
+            Import.parser_version == version,
         )
         .order_by(Import.id.desc())
     ):
         if imp.status is ImportStatus.STAGED:
             return imp
-        if is_saved(imp) and still_there(session, account_id, batch):
+        if is_saved(imp) and there():
             return imp
     return None
 
@@ -313,7 +314,10 @@ def stage_property_values(
         _check_form(account, details, batch, today)
         names = Names(session, who)
         old = None if replaces is None else to_replace(session, who, replaces, VERSION)
-        before = _sent_before(session, service, sha256_hex(data), account.id, batch)
+        before = sent_before(
+            session, service, sha256_hex(data), VERSION,
+            lambda: still_there(session, account.id, batch),
+        )  # fmt: skip
         if before is not None:
             waits = before.status is ImportStatus.STAGED
             found = _staged(names, before, "already_waiting" if waits else "already_saved", batch)

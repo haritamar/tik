@@ -21,7 +21,9 @@ from pydantic import (
 )
 
 from tik.analytics.classification import ManagerKind, Source
+from tik.analytics.comparable_sales import ENOUGH, Comparison, SaleCheck
 from tik.analytics.fund_metadata import Basis, Figure
+from tik.analytics.property_value import ValueBasis
 from tik.api.errors import ErrorOut
 from tik.db.enums import (
     NOT_OFFERED,
@@ -1180,6 +1182,88 @@ class AddedValuesOut(BaseModel):
     values: list[AddedValueOut]
 
 
+class SaleCheckOut(Out):
+    key: str
+    code: SaleCheck = Field(
+        description="far_above, far_below: its price per m² against the middle one; per_sqm: the "
+        "price looks like a price per m²; part: only a share was sold, so the price was brought "
+        "to the whole home; uneven: its parts were sold at very different prices; area: its size "
+        "is far from the property's; value: the Tax Authority put it at another amount"
+    )
+    sale: int = Field(description="its place in the list, from 0")
+    other: int | None = Field(description="the earlier sale it looks the same as, or a part of")
+    asks: bool = Field(description="it waits for an answer; false: only said")
+    low: Money | None = Field(
+        description="uneven: the whole home's price by its cheapest part; `high`: by its dearest"
+    )
+    high: Money | None
+
+
+class BroughtOut(Out):
+    whole: Money = Field(description="the whole home's price on the day of the sale")
+    price: Money = Field(description="that, brought to the estimate's day by the index")
+    per_sqm: Money
+
+
+class ComparisonOut(Out):
+    day: date = Field(description="the estimate's")
+    basis: ValueBasis = Field(
+        description="the index that brought the prices to the day; awaiting_index or flat: none, "
+        "so they are as they were"
+    )
+    index_day: date | None
+    sales: list[BroughtOut] = Field(description="in the order given")
+    checks: list[SaleCheckOut]
+    amount: Money | None = Field(description="the estimate; null with fewer than `enough` sales")
+    low: Money | None
+    high: Money | None
+    enough: int
+
+    @classmethod
+    def of(cls, found: Comparison) -> ComparisonOut:
+        cents = Decimal("0.01")
+        return cls(
+            day=found.day, basis=found.basis, index_day=found.index_day,
+            sales=[BroughtOut(whole=b.whole.quantize(cents), price=b.price.quantize(cents),
+                              per_sqm=b.per_sqm.quantize(cents)) for b in found.sales],
+            checks=[SaleCheckOut.model_validate(c) for c in found.checks],
+            amount=found.amount, low=found.low, high=found.high, enough=ENOUGH,
+        )  # fmt: skip
+
+
+class AddedSaleOut(BaseModel):
+    """A similar home that was sold, as the assistant read it."""
+
+    number: int = Field(description="from 1: what the notes and the answers name it by")
+    day: date | None
+    area_sqm: Money | None
+    price: Money | None = Field(description="of the share sold")
+    share: Money | None = Field(description="of the ownership; null: nothing was said of it")
+    rooms: Money | None
+    floor: int | None
+    built: int | None = Field(description="the year")
+    kind: str | None = Field(description="the type of home, in the source's words")
+    source_text: str | None = Field(description="the words of the document it was read from")
+    unclear: list[str] = Field(description="the fields that couldn't be read with confidence")
+    left_out: bool
+
+
+class AddedSalesOut(BaseModel):
+    """Sales of similar homes that an assistant prepared, and the estimate tik makes of them."""
+
+    assistant: str | None = Field(description="the name the assistant gave itself")
+    source: str = Field(description="what the document is")
+    currency: str
+    area_sqm: Money | None = Field(description="the property's own size")
+    sales: list[AddedSaleOut]
+    counted: list[int] = Field(
+        description="the numbers of the sales compared, in the order of `comparison`"
+    )
+    comparison: ComparisonOut | None = Field(description="null when they can't be compared")
+    asked_of: str = Field(description="which sales the checks are about: sent back with an answer")
+    agreed: list[str] = Field(description="the `key` of each check that was answered")
+
+
 class PreviewOut(BaseModel):
     account_question: AccountQuestionOut | None
     unknown_actions: list[UnknownActionOut]
@@ -1200,6 +1284,9 @@ class PreviewOut(BaseModel):
     )
     values: AddedValuesOut | None = Field(
         default=None, description="a batch of a property's values that an assistant prepared"
+    )
+    sales: AddedSalesOut | None = Field(
+        default=None, description="similar homes' sales that an assistant prepared"
     )
 
 
@@ -1246,10 +1333,19 @@ class AddedAnswerIn(In):
     rows: list[int] = Field(min_length=1, max_length=200)
     answer: Literal["leave_out", "reset", "same", "different"] = Field(
         description="leave_out; reset: keep it, and ask again what was answered about it; same or "
-        "different: of one row, beside the movement `other`. Of a property's values only the "
-        "first two"
+        "different: of one row, beside the movement `other`. Of a property's values and "
+        "of similar sales only the first two"
     )
     other: str | None = Field(default=None, max_length=64, description="the movement's `key`")
+
+
+class AddedAgreeIn(In):
+    """What a person said is right of what is asked about similar sales."""
+
+    of: str = Field(max_length=64, description="the `asked_of` of what was shown")
+    keys: list[Annotated[str, Field(max_length=40)]] = Field(
+        max_length=1000, description="the `key` of every check answered, instead of those before"
+    )
 
 
 class AddedPatch(In):
@@ -1257,6 +1353,7 @@ class AddedPatch(In):
     confirm_totals: str | None = Field(
         default=None, max_length=64, description="the `totals_key` of the differences shown"
     )
+    agree: AddedAgreeIn | None = None
 
 
 class SavedBatchOut(BaseModel):

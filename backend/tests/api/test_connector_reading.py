@@ -24,6 +24,7 @@ from tik.connector.names import HIDDEN, hide_long_numbers, hide_parts
 from tik.connector.permissions import Permission
 from tik.connector.questions import TYPES
 from tik.connector.rows import Action
+from tik.connector.server import INSTRUCTIONS
 from tik.db.base import Base
 from tik.db.enums import (
     AccountKind,
@@ -62,10 +63,11 @@ DETAILS = ["get_summary", "get_returns", "get_costs", "get_allocation", "list_tr
 PREPARE = [
     "stage_rows",
     "stage_property_values",
+    "stage_comparable_sales",
     "propose_answers",
     "suggest_security_facts",
-]  # `test_connector_rows.py`, `test_connector_values.py`, `test_proposals.py` and
-# `test_suggestions.py`
+]  # `test_connector_rows.py`, `test_connector_values.py`, `test_connector_sales.py`,
+# `test_proposals.py` and `test_suggestions.py`
 SETTINGS = ["update_account"]  # `test_account_changes.py`
 
 
@@ -452,7 +454,7 @@ def test_the_days_a_row_may_be_added_on(a: Assistant, monkeypatch: pytest.Monkey
     assert days("Flat") == [("2023-05-01", "2026-12-01", "property")]
     assert by_name["Flat"]["property"] == {
         "country": "IL", "city": "Haifa", "street": "5 Invented St", "area_sqm": "71.5",
-        "occupancy": "rented",
+        "occupancy": "rented", "sales_link": None,
     }  # fmt: skip
     assert by_name["Flat"]["covered"] == [{"start": "2023-05-01", "end": "2026-12-01"}]
     assert by_name["Broker"]["covered"][0] == {"start": "2022-01-01", "end": "2022-12-31"}
@@ -801,6 +803,44 @@ def test_the_instructions(a: Assistant) -> None:
     assert sent == ACTIONS.keys() | {str(item) for item in PROPERTY_ACTIONS}
     wrong = a.call("get_instructions", about="passwords").json()["result"]
     assert wrong["isError"] is True
+
+
+def test_nobody_is_told_to_collect_data_from_a_website_that_forbids_it(a: Assistant) -> None:
+    """nadlan.gov.il is only ever named as a page for the person to open (#32)."""
+    sales = TEXTS["comparable_sales"]
+    [told] = [line for line in sales.ask if "nadlan.gov.il" in line]
+    assert "for them to open and look at themselves" in told and "`sales_link`" in told
+    assert "Never open, read or search that website yourself" in told
+    assert "terms of use forbid automated access" in told
+    assert any("any other website whose terms forbid" in line for line in sales.ask)
+    everywhere = [
+        line for t in TEXTS.values() for line in (*t.send, *t.ask, *t.checks, t.how)
+    ] + [t.description for t in tools.TOOLS]  # fmt: skip
+    named = [line for line in everywhere if "nadlan" in line]
+    assert len(named) == 2  # that line, and the tool's own description
+    assert all("Never" in line and "the person" in line for line in named)
+    # Nor anywhere else that an assistant reads: a tool's schemas, the server's own instructions.
+    a.connect(pid(a.browser))
+    listed = json.dumps(a.rpc("tools/list").json())
+    assert listed.count("nadlan") == 2 and "nadlan" not in INSTRUCTIONS
+    assert "for the person to open and look at themselves: never open or read it for them" in listed
+
+
+def test_the_link_to_a_homes_sales_is_for_the_person(a: Assistant) -> None:
+    b = a.browser
+    a.connect(pid(b))
+    home = int(add(b.client, city="Jerusalem", street="Example 1")["account_id"])
+
+    def about() -> tuple[dict[str, Any], str]:
+        data, text = result(a, "list_accounts")
+        return next(x for x in data["accounts"] if x["id"] == home)["property"], text
+
+    assert about()[0]["sales_link"] is None and "nadlan" not in about()[1]
+    link = "https://www.nadlan.gov.il/?view=address&id=123&page=deals"
+    assert b.client.patch(f"/api/properties/{home}", json={"nadlan_link": link}).status_code == 200
+    property_, text = about()
+    assert property_["sales_link"] == link
+    assert f"for the person to open themselves and never you: {link}" in text
 
 
 def test_what_each_tool_needs() -> None:

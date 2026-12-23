@@ -327,7 +327,8 @@
       "notApproved_one": "One file wasn't saved. It is still in the list below:",
       "notApproved_other": "{{count}} files weren't saved. They are still in the list below:",
       "savedRows": "Saved the rows in {{account}}:",
-      "savedValues": "Saved the values of {{account}}:"
+      "savedValues": "Saved the values of {{account}}:",
+      "savedSales": "Saved the estimate of {{account}} from these sales:"
     },
     "import": {
       "step": {
@@ -1260,6 +1261,37 @@
       "correctLine": "To correct a value, ask the assistant to send the values again. Once saved, they are in the property's values, where you can change or remove them.",
       "discardNote": "Discard these values? None of them is saved. The assistant can send them again.",
       "discard": "Discard the values"
+    },
+    "addedSales": {
+      "title": "The sales",
+      "intro": "Sales of similar homes near {{name}}. tik compares them and makes the estimate below.",
+      "sale": "Sale {{number}}",
+      "leftOut": "Left out",
+      "fields": {
+        "day": "Date of sale",
+        "area": "Size",
+        "price": "Price",
+        "share": "Share sold",
+        "rooms": "Rooms",
+        "floor": "Floor",
+        "built": "Built",
+        "kind": "Type"
+      },
+      "sqm": "{{area}} m²",
+      "leaveOut": "Leave out",
+      "leaveOutLabel": "Leave out sale {{number}}",
+      "keep": "Keep this sale",
+      "keepLabel": "Keep this sale (sale {{number}})",
+      "ask": "Tick each one that is right. If one isn't, leave the sale out, or ask the assistant to send the sales again corrected.",
+      "correctLine": "Saving adds the estimate to the property's values, as today's value. To correct a sale before that, ask the assistant to send the sales again. After that you can correct the estimate in the property's values.",
+      "discardNote": "Discard these sales? No estimate is saved. The assistant can send them again.",
+      "discard": "Discard the sales",
+      "askViewer": "What has to be checked before the estimate is saved:",
+      "awaiting": "The prices are as they were on the day of each sale: the house-price index comes with the next update of market data. To bring them to today, wait for it and open these sales again.",
+      "checks": {
+        "part": "Only a part of the home was sold in sale {{n}}, so its price was brought to the whole home: {{whole}}. If the other parts are here as sales of their own, ask the assistant to send them all as one sale.",
+        "same_home": "Sale {{n}} and sale {{other}} look like two parts of one home: the same day and size. If so, ask the assistant to send them as one sale. Tick only if they are parts of two different homes."
+      }
     }
   },
   "analytics": {
@@ -2510,6 +2542,12 @@
     "values_dont_fit": "Values {{rows}} don't fit the property's other values and rows. Leave them out.",
     "values_nothing_left": "Every value is left out. Discard these values, or keep one.",
     "values_start_earlier": "The property's return and history will start on {{first}} instead of {{before}}.",
+    "sales_unclear": "Sales {{rows}} have a detail that couldn't be read with confidence. Leave them out, or ask the assistant to send the sales again.",
+    "sales_no_area": "Comparing needs the property's own size. Enter it in the property's details.",
+    "sales_too_few": "An estimate needs at least {{least}} sales. Keep more of them, or ask the assistant to send more.",
+    "sales_estimated_today": "The property already has an estimate from sales of today. Correct that one in the property's values, or save this one on another day.",
+    "sales_dont_fit": "These sales can't give the property a value. Discard them, and ask the assistant to send them again.",
+    "sales_unanswered": "There is something to check about sales {{rows}}. Tick each point that is right, or leave the sale out.",
     "added_history_runs_past": "These rows say they are the whole record up to {{added_end}}, which is past this file's start ({{start}}). This file's rows replace them for the days of its period, and there is nothing else to do.",
     "added_costs_replaced": "The costs of buying in these rows come to {{amount}}. They will count instead of the {{typed_amount}} you entered with the property. If these aren't all the costs, ask the assistant to send the missing ones too.",
     "added_payments_replaced": "The payments of the price in these rows come to {{amount}}. They will count instead of the {{typed_amount}} you entered with the property. If these aren't all the payments, ask the assistant to send the missing ones too."

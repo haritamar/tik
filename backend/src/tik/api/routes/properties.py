@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tik.access import lock_portfolio
-from tik.analytics.comparable_sales import ENOUGH, Part, Sale
+from tik.analytics.comparable_sales import Part, Sale
 from tik.analytics.loan_interest import InterestBasis, LoanInterest, last_due
 from tik.analytics.market import Market
 from tik.analytics.property_returns import Figures, property_figures
@@ -36,9 +36,7 @@ from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
 from tik.api.property_schemas import (
     AddressAnswerIn,
-    BroughtOut,
     CashOnCashOut,
-    ComparisonOut,
     IndexAreaOut,
     MortgageMonthOut,
     MortgageOut,
@@ -57,13 +55,12 @@ from tik.api.property_schemas import (
     PurchaseCostOut,
     PurchasePaymentIn,
     PurchasePaymentOut,
-    SaleCheckOut,
     SalesFileOut,
     SalesIn,
     SalesSaveIn,
     TownOut,
 )
-from tik.api.schemas import MAX_ID, Id
+from tik.api.schemas import MAX_ID, ComparisonOut, Id
 from tik.db.enums import AddressCheck, PaidBy, PropertyItem
 from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
 from tik.file_codes import FileCode
@@ -395,6 +392,8 @@ def update_property(
             details.area_sqm = _area(body.area_sqm)
         if "nadlan_link" in given:
             details.nadlan_page = _page(details.country, body.nadlan_link)
+        if given & {"area_sqm", "index_series", "city"}:  # what waiting sales are compared by
+            mark_previews_due(session, account.portfolio_id, accounts=[account.id])
     except PropertyError as e:
         raise _refused(e) from e
     except IntegrityError as e:  # the same value came in from another request
@@ -649,14 +648,7 @@ def preview_sales(
         found = compare_sales(session, details, _sales(body), old.date if old else today, today)
     except PropertyError as e:
         raise _refused(e) from e
-    cents = Decimal("0.01")
-    return ComparisonOut(
-        day=found.day, basis=found.basis, index_day=found.index_day,
-        sales=[BroughtOut(whole=b.whole.quantize(cents), price=b.price.quantize(cents),
-                          per_sqm=b.per_sqm.quantize(cents)) for b in found.sales],
-        checks=[SaleCheckOut.model_validate(c) for c in found.checks],
-        amount=found.amount, low=found.low, high=found.high, enough=ENOUGH,
-    )  # fmt: skip
+    return ComparisonOut.of(found)
 
 
 @router.post(

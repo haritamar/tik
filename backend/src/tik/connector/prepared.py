@@ -1,7 +1,7 @@
 """`list_prepared`: what a person's assistants sent for this portfolio, and where it stands: the
-rows and the property values they sent (`tik.connector.rows`, `tik.connector.values`), the answers
-they proposed (`tik.proposals`) and the shared data they suggested (`tik.suggestions`). The tools
-that prepare other data add to it."""
+rows, the property values and the similar homes' sales they sent (`tik.connector.rows`,
+`tik.connector.values`, `tik.connector.sales`), the answers they proposed (`tik.proposals`) and the
+shared data they suggested (`tik.suggestions`). The tools that prepare other data add to it."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from tik.connector.rows import batch_id
 from tik.connector.suggesting import in_words
 from tik.db.enums import ImportStatus, ProposalStatus
 from tik.db.models import Import, Proposal
+from tik.importers.added_sales import VERSION as SALES_VERSION
 from tik.importers.added_values import BATCH_VERSIONS
 from tik.importers.added_values import VERSION as VALUES_VERSION
 from tik.importers.kraken import LOCAL_TZ
@@ -41,25 +42,29 @@ STATUS: dict[ProposalStatus, Status] = {
 }
 
 
+WHAT = {VALUES_VERSION: "values", SALES_VERSION: "sales of similar homes"}  # else rows
+
+
 class Prepared(BaseModel):
     id: str
     what: str = Field(description="what was sent, in words")
     account: AccountRef | None = Field(
-        None, description="the account of rows or values that were sent"
+        None, description="the account of rows, values or sales that were sent"
     )
     sent_at: datetime
     status: Status = Field(
         description="waiting: for a person, in tik. Nothing that waits counts in any figure. "
-        "saved: rows or values the person approved. accepted: an answer or a suggestion that "
-        "was approved. "
-        "declined: a person said no, or discarded them. replaced: rows or values you sent again. "
+        "saved: rows, values or sales the person approved. accepted: an answer or a "
+        "suggestion that was approved. declined: a person said no, or discarded them. "
+        "replaced: those you sent again. "
         "removed: rows that were saved, and that the person removed later. "
         "ended: another answer replaced it, its question was answered otherwise, changed or went "
         "away, 30 days passed, or tik has the suggested value from elsewhere"
     )
     can_replace: bool = Field(
         False,
-        description="rows or values this assistant may still send again corrected, with `replaces`",
+        description="rows, values or sales this assistant may still send again corrected, with "
+        "`replaces`",
     )
 
 
@@ -97,8 +102,7 @@ def _batches(session: Session, who: Caller) -> list[Prepared]:
         Prepared(
             id=batch_id(imp),
             what=names.note(
-                f"{'values' if imp.parser_version == VALUES_VERSION else 'rows'} from "
-                f'"{source_of(imp)}"'
+                f'{WHAT.get(imp.parser_version or "", "rows")} from "{source_of(imp)}"'
             ),
             account=None if imp.account_id is None else names.account(imp.account_id),
             sent_at=imp.imported_at,

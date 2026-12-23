@@ -15,6 +15,7 @@ import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatNumber } from "../../lib/format";
 import { token } from "../../theme/theme";
 import { AddedPreview } from "./AddedBatch";
+import { SalesPreview } from "./AddedSales";
 import { ValuesPreview } from "./AddedValues";
 import {
   type Account,
@@ -470,7 +471,7 @@ function Pill({ tone, children }: { tone: "gain" | "warn" | "loss"; children: Re
 /** What a card is called: a file's name, or the document the assistant read for what it prepared. */
 function CardTitle({ imp }: { imp: Import }) {
   const { t } = useTranslation();
-  const added = imp.preview?.added ?? imp.preview?.values;
+  const added = imp.preview?.added ?? imp.preview?.values ?? imp.preview?.sales;
   if (!added)
     return (
       <bdi dir="ltr" style={{ fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" }}>
@@ -555,6 +556,9 @@ function shownForBatch(step: Step, imp: Import): boolean {
   return true;
 }
 
+/** What a card holds: a file or an assistant's rows, or a property's values or similar sales. */
+export type Prepared = "rows" | "values" | "sales";
+
 export function ImportCard({
   imp: listed,
   canManage,
@@ -570,22 +574,30 @@ export function ImportCard({
   /** Files are being saved together: this one waits. */
   busy?: boolean;
   /** `source`: the document of what an assistant prepared (it has no file to name). */
-  onCommitted: (imp: Import, source: string | null, values: boolean) => void;
+  onCommitted: (imp: Import, source: string | null, what: Prepared) => void;
 }) {
   const { t } = useTranslation();
   const importId = listed.id;
-  const isBatch = listed.preview?.added != null;
+  const isSales = listed.preview?.sales != null;
+  const isBatch = listed.preview?.added != null || isSales;
   const [opened, setOpened] = useState(false);
   const open = !compact || opened;
   // Rows an assistant prepared come with their rows from the import's own request only, made
-  // with the rights of whoever opens it (the list leaves them out).
+  // with the rights of whoever opens it (the list leaves them out). So does the estimate of similar
+  // sales, which is of the day it is looked at.
   const single = useImport(importId, isBatch && open && listed.status === "staged");
-  const imp = isBatch && single.data?.preview?.added != null ? single.data : listed;
+  const whole = single.data?.preview;
+  const imp =
+    isBatch && single.data && (whole?.added != null || whole?.sales != null) ? single.data : listed;
   const added = imp.preview?.added ?? null;
   // Or a property's values it prepared, which come whole with the list.
   const values = imp.preview?.values ?? null;
-  const prepared = added ?? values;
-  const own = added !== null ? "added" : values !== null ? "addedValues" : "import"; // its words
+  const sales = imp.preview?.sales ?? null;
+  const prepared = added ?? values ?? sales;
+  const what: Prepared = sales !== null ? "sales" : values !== null ? "values" : "rows";
+  const own = { sales: "addedSales", values: "addedValues", rows: added ? "added" : "import" }[
+    what
+  ] as "addedSales" | "addedValues" | "added" | "import"; // its words
   const accounts = useAccounts();
   const commit = useCommitImport(importId);
   const discard = useDiscardImport(importId);
@@ -695,12 +707,19 @@ export function ImportCard({
                 loading={single.isPending}
                 failed={single.isError}
               />
+            ) : values !== null ? (
+              <ValuesPreview
+                importId={imp.id}
+                batch={values}
+                currency={account?.base_currency ?? "ILS"}
+                canManage={canManage}
+              />
             ) : (
-              values !== null && (
-                <ValuesPreview
+              sales !== null && (
+                <SalesPreview
                   importId={imp.id}
-                  batch={values}
-                  currency={account?.base_currency ?? "ILS"}
+                  batch={sales}
+                  name={account?.display_name ?? ""}
                   canManage={canManage}
                 />
               )
@@ -748,7 +767,7 @@ export function ImportCard({
         {compact ? (
           <CardLine
             imp={imp}
-            about={[account?.display_name ?? institution, values === null && kind]
+            about={[account?.display_name ?? institution, what === "rows" && kind]
               .filter(Boolean)
               .join(" · ")}
             dates={dates}
@@ -850,7 +869,7 @@ export function ImportCard({
                           },
                           {
                             onSuccess: (done) => {
-                              onCommitted(done, prepared?.source ?? null, values !== null);
+                              onCommitted(done, prepared?.source ?? null, what);
                             },
                           },
                         );
