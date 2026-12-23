@@ -246,6 +246,22 @@ def test_sales_that_dont_make_an_estimate_are_to_settle(ready: Assistant) -> Non
     assert len(estimates(a)) == 1
 
 
+def test_with_details_and_too_few_sales_no_estimate_is_said(a: Assistant) -> None:
+    a.connect(pid(a.browser), "prepare", "details")
+    data, text = stage(a, flat(a), *THREE[:2], sale("", unclear=["price"]))
+    assert data["estimate"] is None and "tik's estimate" not in text
+    assert ESTIMATE_IN_TIK not in text
+
+
+def test_a_tick_taken_back_leaves_the_batch_to_be_replaced(ready: Assistant) -> None:
+    a, home = ready, flat(ready)
+    data, _ = stage(a, home, *THREE, THREE[0])
+    agree(a, data, "same_sale:3")
+    assert "begun to check" in refusal(a, home, replaces=data["id"])
+    assert agree(a, data)["sales"]["agreed"] == []
+    assert stage(a, home, replaces=data["id"])[0]["status"] == "waiting"
+
+
 def test_one_that_couldnt_be_read_can_be_sent_again(ready: Assistant) -> None:
     a, home = ready, flat(ready)
     batch = (*THREE, sale("", unclear=["price"]))

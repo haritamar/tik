@@ -148,7 +148,8 @@ def agree(service: ImportService, imp: Import, of: str, keys: Collection[str]) -
         raise ImportError_("only similar sales have checks to answer")
     if of != found.asked_of or not set(keys) <= {c.key for c in found.asks}:
         raise PreviewChangedError("what is asked about the sales changed since it was shown")
-    said = {"of": of, "keys": sorted(set(keys))}
+    # Nothing answered is no answer: the assistant may still replace the batch.
+    said = {"of": of, "keys": sorted(set(keys))} if keys else {}
     _store(service, imp, {**added_rows.answers(imp), added_sales.AGREED: said})
 
 

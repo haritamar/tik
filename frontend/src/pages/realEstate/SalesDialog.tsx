@@ -93,15 +93,16 @@ function saleOf(row: Row): SalesIn["sales"][number] {
 }
 
 /** What the sales come to: the estimate, what is said of them, and what is asked. `numbers`: each
- * sale's number in the form. Data shows it too, of sales an assistant prepared: there `ask` says
- * what to do about one that isn't right, and someone who can't answer has no `onAgree`. */
+ * sale's number in the form. Data shows it too, of sales an assistant prepared: there
+ * (`prepared`) a sale can only be left out or sent again, so what it says differs, and someone who
+ * can't answer has no `onAgree`. */
 export function SalesResult({
   found,
   property: { currency, area_sqm: own },
   sales,
   numbers,
   agreed,
-  ask: askWords,
+  prepared = false,
   disabled = false,
   onAgree,
 }: {
@@ -110,16 +111,26 @@ export function SalesResult({
   sales: { area_sqm: string; sale_value?: string | null }[];
   numbers: number[];
   agreed: ReadonlySet<string>;
-  ask?: string;
+  prepared?: boolean;
   disabled?: boolean;
   onAgree: ((key: string, yes: boolean) => void) | null;
 }) {
   const { t } = useTranslation();
-  const ask = askWords ?? t("realEstate.sales.ask");
+  const ask = t(
+    !prepared
+      ? "realEstate.sales.ask"
+      : onAgree === null
+        ? "data.addedSales.askViewer"
+        : "data.addedSales.ask",
+  );
+  const wordsOf = (code: Comparison["checks"][number]["code"]) =>
+    prepared && (code === "part" || code === "same_home")
+      ? (`data.addedSales.checks.${code}` as const)
+      : (`realEstate.sales.checks.${code}` as const);
   const { language } = useLanguage();
   const money = (v: string | undefined) => formatMoney(v ?? "0", currency, language);
   const worded = (c: Comparison["checks"][number]) =>
-    t(`realEstate.sales.checks.${c.code}`, {
+    t(wordsOf(c.code), {
       n: numbers[c.sale],
       other: c.other === null ? "" : numbers[c.other],
       perSqm: money(found.sales[c.sale]?.per_sqm),
@@ -156,7 +167,9 @@ export function SalesResult({
             })
           : t(
               found.basis === "awaiting_index"
-                ? "realEstate.sales.awaiting"
+                ? prepared
+                  ? "data.addedSales.awaiting"
+                  : "realEstate.sales.awaiting"
                 : "realEstate.sales.notBrought",
             )}
       </Text>

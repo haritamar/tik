@@ -260,8 +260,8 @@ def stage_comparable_sales(
         Field(
             min_length=1,
             max_length=300,
-            description="where the person got the sales, for them to recognise it: list of sales "
-            "on nadlan.gov.il, copied on 03/05",
+            description="where the person got the sales, for them to recognise it: list the "
+            "person copied on 03/05",
         ),
     ],
     currency: Annotated[

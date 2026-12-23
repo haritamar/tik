@@ -1285,7 +1285,13 @@
       "ask": "Tick each one that is right. If one isn't, leave the sale out, or ask the assistant to send the sales again corrected.",
       "correctLine": "Saving adds the estimate to the property's values, as today's value. To correct a sale before that, ask the assistant to send the sales again. After that you can correct the estimate in the property's values.",
       "discardNote": "Discard these sales? No estimate is saved. The assistant can send them again.",
-      "discard": "Discard the sales"
+      "discard": "Discard the sales",
+      "askViewer": "What has to be checked before the estimate is saved:",
+      "awaiting": "The prices are as they were on the day of each sale: the house-price index comes with the next update of market data. To bring them to today, wait for it and open these sales again.",
+      "checks": {
+        "part": "Only a part of the home was sold in sale {{n}}, so its price was brought to the whole home: {{whole}}. If the other parts are here as sales of their own, ask the assistant to send them all as one sale.",
+        "same_home": "Sale {{n}} and sale {{other}} look like two parts of one home: the same day and size. If so, ask the assistant to send them as one sale. Tick only if they are parts of two different homes."
+      }
     }
   },
   "analytics": {

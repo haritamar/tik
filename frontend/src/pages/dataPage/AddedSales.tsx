@@ -155,7 +155,7 @@ export function SalesPreview({
           sales={batch.counted.map((n) => ({ area_sqm: byNumber.get(n)?.area_sqm ?? "" }))}
           numbers={batch.counted}
           agreed={new Set(batch.agreed)}
-          ask={t("data.addedSales.ask")}
+          prepared
           disabled={answer.isPending}
           onAgree={
             canManage

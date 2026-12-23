@@ -24,6 +24,7 @@ from tik.connector.names import HIDDEN, hide_long_numbers, hide_parts
 from tik.connector.permissions import Permission
 from tik.connector.questions import TYPES
 from tik.connector.rows import Action
+from tik.connector.server import INSTRUCTIONS
 from tik.db.base import Base
 from tik.db.enums import (
     AccountKind,
@@ -804,7 +805,7 @@ def test_the_instructions(a: Assistant) -> None:
     assert wrong["isError"] is True
 
 
-def test_nobody_is_told_to_collect_data_from_a_website_that_forbids_it() -> None:
+def test_nobody_is_told_to_collect_data_from_a_website_that_forbids_it(a: Assistant) -> None:
     """nadlan.gov.il is only ever named as a page for the person to open (#32)."""
     sales = TEXTS["comparable_sales"]
     [told] = [line for line in sales.ask if "nadlan.gov.il" in line]
@@ -818,6 +819,11 @@ def test_nobody_is_told_to_collect_data_from_a_website_that_forbids_it() -> None
     named = [line for line in everywhere if "nadlan" in line]
     assert len(named) == 2  # that line, and the tool's own description
     assert all("Never" in line and "the person" in line for line in named)
+    # Nor anywhere else that an assistant reads: a tool's schemas, the server's own instructions.
+    a.connect(pid(a.browser))
+    listed = json.dumps(a.rpc("tools/list").json())
+    assert listed.count("nadlan") == 2 and "nadlan" not in INSTRUCTIONS
+    assert "for the person to open and look at themselves: never open or read it for them" in listed
 
 
 def test_the_link_to_a_homes_sales_is_for_the_person(a: Assistant) -> None:

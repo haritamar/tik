@@ -191,8 +191,13 @@ describe("the card of similar homes' sales an assistant prepared", () => {
     const sales = [{}, {}, {}];
     const comparison = stagedSales(sales).preview?.sales?.comparison;
     if (!comparison) throw new Error("no comparison");
-    const checks = [{ ...nothingAsked, key: "area:0", code: "area" as const, sale: 0, asks: true }];
-    open(stagedSales(sales, { comparison: { ...comparison, checks } }), { canManage: false });
+    const home = { ...nothingAsked, code: "same_home" as const, sale: 1, other: 0, asks: true };
+    const checks = [{ ...home, key: "same_home:1" }];
+    const waits = { ...comparison, basis: "awaiting_index" as const, checks };
+    open(stagedSales(sales, { comparison: waits }), { canManage: false });
+    expect(screen.getByRole("group", { name: w.askViewer })).toBeInTheDocument();
+    expect(screen.getByText(/ask the assistant to send them as one sale/)).toBeInTheDocument();
+    expect(screen.getByText(w.awaiting)).toBeInTheDocument();
     expect(saleOf(1)).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(screen.getByRole("checkbox")).toBeDisabled();
