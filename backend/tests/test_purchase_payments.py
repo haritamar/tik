@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from tik.api.main import create_app
 from tik.cli import main
 
-from .api.test_imports import staged, upload
+from .api.test_imports import commit, staged, upload
 from .api.test_properties import add, get
 from .api.test_routes import error
 from .test_mortgage_figures import statement
@@ -207,6 +207,30 @@ def test_a_manual_file_pays_the_price_and_replaces_the_typed_payments(client: Te
     # No statement yet: the mortgage's payment counts as the owner's, as if there were no loan.
     assert equity(client, "2023-06-01") == 1000000
     assert home
+
+
+def test_typed_payments_fit_the_purchase_when_a_file_stops_stating_them(client: TestClient) -> None:
+    """Meanwhile they count in nothing, so the purchase day may move past one, which then counts
+    on that day; the price still can't go below what they come to."""
+    home = add(client, first_value=BOUGHT, payments=THREE)["account_id"]
+    url = f"/api/properties/{home}"
+    save(client, "01/05/2023,purchase_payment,owner,ILS,400000,,")
+    later = {**BOUGHT, "date": "2023-03-01"}
+    error(client.patch(url, json={"first_value": {**later, "amount": "900000"}}), 422,
+          "payments_above_price")  # fmt: skip
+    moved = client.patch(url, json={"first_value": later})
+    assert moved.status_code == 200, moved.text
+    without = rows_file("02/05/2023,rent,owner,ILS,100,,")  # its period again, with no payment
+    imp = staged(upload(client, **{"h.csv": without})["h.csv"])
+    assert commit(client, imp["id"], confirm_removals=True).status_code == 200
+    assert [p["date"] for p in listed(client)["payments"]] == [
+        "2023-03-01", "2023-07-02", "2024-01-01"]  # fmt: skip
+    assert [equity(client, d) for d in ("2023-03-01", "2023-07-02", "2024-01-01")] == [
+        200000, 500000, 1000000]  # fmt: skip
+    value(client, home, "2024-12-31", "1100000")  # nothing holds a later value back
+    # Moved back, the purchase leaves the first its own day again.
+    assert client.patch(url, json={"first_value": BOUGHT}).status_code == 200
+    assert equity(client, "2023-01-01") == 200000
 
 
 def test_a_file_that_pays_more_than_the_price_is_refused(client: TestClient) -> None:

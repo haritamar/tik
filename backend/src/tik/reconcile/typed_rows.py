@@ -156,10 +156,10 @@ def stated_by_file(
 
 
 def day_of(row: PropertyRow, bought: date | None) -> date | None:
-    """The day a typed cost counts on; None is the purchase day, wherever that is moved to. So is a
-    day before the purchase, which was moved past it while a file stated the costs (the form doesn't
-    show the typed ones then): it would count in no figure. The day stays stored, and counts again
-    if the purchase is moved back."""
+    """The day a typed cost or payment counts on; None is the purchase day, wherever that is moved
+    to. So is a day before the purchase, which was moved past it while a file stated the costs (or
+    the payments; the form doesn't show the typed ones then): it would count in no figure. The day
+    stays stored, and counts again if the purchase is moved back."""
     return None if row.date is None or (bought is not None and row.date < bought) else row.date
 
 
@@ -174,7 +174,7 @@ def _wanted(session: Session, account: Account) -> list[dict[str, Any]]:
     return _costs(account, costs, bought) + [
         {
             "fingerprint": hashlib.sha256(f"typed-property-row-{r.id}".encode()).hexdigest(),
-            "value_date": r.date,
+            "value_date": day_of(r, bought) or bought,
             "type": TransactionType.CASH_DEPOSIT,
             "raw_action": TYPED_PAYMENT,
             "currency": account.base_currency,

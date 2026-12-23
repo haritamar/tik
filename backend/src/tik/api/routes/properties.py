@@ -64,7 +64,7 @@ from tik.api.property_schemas import (
     TownOut,
 )
 from tik.api.schemas import MAX_ID, Id
-from tik.db.enums import AddressCheck, PropertyItem
+from tik.db.enums import AddressCheck, PaidBy, PropertyItem
 from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
 from tik.file_codes import FileCode
 from tik.importers.tax_sales import MAX_BYTES, SalesFileError
@@ -183,7 +183,9 @@ def _out(session: Session, details: Property) -> PropertyOut:
         has_mortgage=details.has_mortgage, index_series=details.index_series,
         costs=[PurchaseCostOut(id=c.id, amount=c.amount, date=day_of(c, bought), kind=c.kind)
                for c in costs_of(session, account.id)],
-        payments=[PurchasePaymentOut.model_validate(p) for p in payments_of(session, account.id)],
+        payments=[PurchasePaymentOut(id=p.id, date=day_of(p, bought) or bought, amount=p.amount,
+                                     paid_by=p.paid_by or PaidBy.OWNER)
+                  for p in payments_of(session, account.id) if bought is not None],
         payments_in_rows=stated_by_file(session, account.id, PropertyItem.PURCHASE_PAYMENT),
         to_pay=None if home is None or not home.payments else home.to_seller(local_today()),
         nadlan_url=nadlan_url(details.nadlan_page),

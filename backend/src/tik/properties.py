@@ -214,17 +214,18 @@ def set_payments(
     sync_property(session, session.get_one(Account, details.account_id))
 
 
-def counted_payments(session: Session, account_id: int) -> list[Decimal]:
-    """The payments of the price that count: a file's while one states some, else those typed."""
-    if stated_by_file(session, account_id, PropertyItem.PURCHASE_PAYMENT):
-        return list(session.scalars(
-            select(Transaction.amount_ccy).where(
-                Transaction.account_id == account_id,
-                Transaction.property_item == PropertyItem.PURCHASE_PAYMENT,
-                Transaction.raw_action.not_in(TYPED_ACTIONS),
-            )
-        ))  # fmt: skip
-    return [p.amount for p in payments_of(session, account_id)]
+def _holds_payments(session: Session, account_id: int, price: Decimal) -> None:
+    """A lower price must still hold its payments: a file's, and those typed, which count again
+    once no file states any."""
+    in_files = session.scalars(
+        select(Transaction.amount_ccy).where(
+            Transaction.account_id == account_id,
+            Transaction.property_item == PropertyItem.PURCHASE_PAYMENT,
+            Transaction.raw_action.not_in(TYPED_ACTIONS),
+        )
+    )
+    _within_price(price, list(in_files))
+    _within_price(price, [p.amount for p in payments_of(session, account_id)])
 
 
 def _within_price(price: Decimal, payments: Sequence[Decimal]) -> None:
@@ -388,8 +389,8 @@ def set_value(
     values = [*(v for v in values_of(session, details.account_id) if v is not old), new]
     _fits(values)
     _keeps_rows(session, details.account_id, values)
-    if new.kind is PropertyValueKind.PURCHASE:  # a lower price must still hold its payments
-        _within_price(new.amount, counted_payments(session, details.account_id))
+    if new.kind is PropertyValueKind.PURCHASE:
+        _holds_payments(session, details.account_id, new.amount)
     if old is None:
         session.add(new)
     else:
