@@ -47,6 +47,12 @@ ADDED_NUMBERS = {"he": "91001", "en": "91002"}
 ADDED_SECURITIES = {"he": "3333331", "en": "3333332"}
 ADDED_SOURCE = "Insurance bill, email of 03/05 with a rather long description of its own"
 
+# A property's values an assistant prepared (addedValues.spec.ts): again a portfolio per language,
+# each with a property that has a purchase and an appraisal, and a batch of three values that waits,
+# the first of the kind and day of that appraisal.
+VALUES_PORTFOLIOS = {"he": "Assistant values he", "en": "Assistant values en"}
+VALUES_SOURCE = "Appraisal for the bank, email of 03/05 with a rather long description of its own"
+
 
 def old_files(folder: Path) -> list[Path]:
     """The second portfolio's reports: two statements, a transactions export, a holdings report."""
@@ -179,6 +185,76 @@ def assistant_rows(session: object, settings: object, language: str) -> None:
     session.commit()
 
 
+def assistant_values(session: object, settings: object, language: str) -> None:
+    """A portfolio with a property and a batch of its values that waits: one that the property has
+    already (with another amount), one of a month alone, and a plain one."""
+    from sqlalchemy.orm import Session
+
+    from tik.api.previews import build_preview, previewed, store_preview_on
+    from tik.config import Settings
+    from tik.db.enums import Occupancy, PropertyValueKind
+    from tik.db.models import Portfolio
+    from tik.importers.added_values import write
+    from tik.importers.base import ReportFile
+    from tik.ingest.added_rows import ASSISTANT
+    from tik.ingest.staging import ImportService
+    from tik.properties import Value, add_property, set_value
+
+    assert isinstance(session, Session) and isinstance(settings, Settings)
+    today = date.today()
+    portfolio = Portfolio(name=VALUES_PORTFOLIOS[language])
+    session.add(portfolio)
+    session.flush()
+    home = add_property(
+        session,
+        portfolio,
+        name="Example Street 1",
+        country="IL",
+        occupancy=Occupancy.LIVED_IN,
+        first=Value(date(2022, 1, 1), Decimal(1000000), PropertyValueKind.PURCHASE),
+        today=today,
+        index_series=None,
+    )
+    appraised = Value(date(2024, 3, 10), Decimal(1150000), PropertyValueKind.APPRAISAL)
+    set_value(session, home, appraised, today)
+    session.commit()
+
+    service = ImportService(session, settings, portfolio.id, today=today)
+    values: list[dict[str, object]] = [
+        {
+            "date": "2024-03-10",
+            "kind": "appraisal",
+            "currency": "ILS",
+            "amount": "1180000",
+            "source_text": "Market value on 10/03/2024: 1,180,000",
+        },
+        {
+            "date": "2024-06-01",
+            "month_only": True,
+            "kind": "tax_assessment",
+            "currency": "ILS",
+            "amount": "1200000",
+        },
+        {
+            "date": "2025-02-01",
+            "kind": "known_value",
+            "currency": "ILS",
+            "amount": "1250000",
+        },
+    ]
+    waiting = service.stage_values(
+        ReportFile(
+            f"{VALUES_SOURCE}.json",
+            write(account=home.account_id, source=VALUES_SOURCE, values=values),
+        )
+    )
+    waiting.ready_at = waiting.imported_at
+    waiting.summary_json = {**(waiting.summary_json or {}), ASSISTANT: "Helper"}
+    session.flush()
+    store_preview_on(waiting, build_preview(service, waiting, previewed(service, waiting)), by=None)
+    session.commit()
+
+
 def tik(*args: str) -> None:
     # `tik import` asks before creating the portfolio and before each commit: answer yes.
     answers = "y\n" * 50
@@ -227,6 +303,8 @@ def main(data_dir: str) -> None:
         session.commit()
         for language in ADDED_PORTFOLIOS:
             assistant_rows(session, get_settings(), language)
+        for language in VALUES_PORTFOLIOS:
+            assistant_values(session, get_settings(), language)
     db.close()
 
 
