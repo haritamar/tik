@@ -178,7 +178,8 @@ export function AddReports() {
   const approval = useApproveReady();
   const accounts = useAccounts();
   const [failures, setFailures] = useState<Failure[]>([]);
-  const [saved, setSaved] = useState<Import[]>([]);
+  // What was saved here: `source` is the document of rows an assistant prepared (no file).
+  const [saved, setSaved] = useState<{ imp: Import; source: string | null }[]>([]);
   // A fund's price history from Maya takes the same drop: its preview is a card of its own.
   const [priceFiles, setPriceFiles] = useState<PriceFile[]>([]);
   // So do the public pension and gemel track files (Pensia-net, Gemel-net).
@@ -348,22 +349,31 @@ export function AddReports() {
           }}
         />
       ))}
-      {saved.map((imp) => (
+      {saved.map(({ imp, source }) => (
         <Note key={imp.id} tone="gain" role="status">
           <span aria-hidden="true">✓ </span>
-          {imp.report_kind === "holdings" && imp.as_of
-            ? t("data.add.savedHoldings", {
-                file: imp.file_name,
-                account: accountName(imp.account_id),
-                date: formatDate(imp.as_of),
-              })
-            : imp.period_to
-              ? t("data.add.saved", {
-                  file: imp.file_name,
-                  account: accountName(imp.account_id),
-                  date: formatDate(imp.period_to),
-                })
-              : t("data.add.savedPlain", { file: imp.file_name })}
+          {source !== null ? (
+            <>
+              {t("data.add.savedRows", { account: accountName(imp.account_id) })}{" "}
+              <bdi dir="auto" style={{ overflowWrap: "anywhere" }}>
+                {source}
+              </bdi>
+            </>
+          ) : imp.report_kind === "holdings" && imp.as_of ? (
+            t("data.add.savedHoldings", {
+              file: imp.file_name,
+              account: accountName(imp.account_id),
+              date: formatDate(imp.as_of),
+            })
+          ) : imp.period_to ? (
+            t("data.add.saved", {
+              file: imp.file_name,
+              account: accountName(imp.account_id),
+              date: formatDate(imp.period_to),
+            })
+          ) : (
+            t("data.add.savedPlain", { file: imp.file_name })
+          )}
         </Note>
       ))}
 
@@ -431,8 +441,8 @@ export function AddReports() {
                     canManage
                     compact={compact}
                     busy={approval.running}
-                    onCommitted={(done) => {
-                      setSaved((prev) => [done, ...prev]);
+                    onCommitted={(done, source) => {
+                      setSaved((prev) => [{ imp: done, source }, ...prev]);
                     }}
                   />
                 ))}

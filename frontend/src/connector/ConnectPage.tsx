@@ -329,7 +329,7 @@ function ConsentForm({ requestKey, consent }: { requestKey: string; consent: Con
                   />
                   <PermissionLine
                     permission={permission}
-                    manager={portfolio?.role === "manage"}
+                    manager={portfolio?.role === "manage" && ticked.includes("prepare")}
                     others={portfolio?.has_other_members === true}
                     demo={isDemo}
                   />

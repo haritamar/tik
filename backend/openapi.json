@@ -1922,6 +1922,64 @@
         }
       }
     },
+    "/api/imports/added": {
+      "get": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "List Added Batches",
+        "description": "The saved batches of rows that assistants prepared, newest first, while any of their rows is\nstill there (an official report may have replaced them).",
+        "operationId": "listAddedBatches",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SavedBatchOut"
+                  },
+                  "title": "Response Listaddedbatches"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
     "/api/imports/pending": {
       "get": {
         "tags": [
@@ -2049,7 +2107,7 @@
           "imports"
         ],
         "summary": "Get Import",
-        "description": "One file: for a staged one, the stored preview (`preview_outdated` while it is being\nrecomputed).",
+        "description": "One file: for a staged one, the stored preview (`preview_outdated` while it is being\nrecomputed). A batch that an assistant sent is previewed with the rights of whoever opens it:\nthe one stored was made without an admin's, or with another person's.",
         "operationId": "getImport",
         "parameters": [
           {
@@ -2239,6 +2297,217 @@
           },
           "409": {
             "description": "`import_in_run`: the file waits in a run of approved files"
+          }
+        }
+      }
+    },
+    "/api/imports/{import_id}/added": {
+      "patch": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Answer Added Rows",
+        "description": "Settle what a batch of rows that an assistant prepared asks: rows to leave out, whether one\nis a movement tik has, totals that don't agree. Returns the new preview. 409 `preview_changed`\nwhen what the answer is about isn't there any more.",
+        "operationId": "answerAddedRows",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddedPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          },
+          "409": {
+            "description": "`import_in_run`: the file waits in a run of approved files"
+          }
+        }
+      }
+    },
+    "/api/imports/{import_id}/removal": {
+      "get": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Preview Row Removal",
+        "description": "What removing the rows of a saved batch does, to be shown before it is done.",
+        "operationId": "previewRowRemoval",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemovalOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/imports/{import_id}/remove-rows": {
+      "post": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Remove Added Rows",
+        "description": "Delete the rows of a saved batch, after a backup of the database. 409 `preview_changed` when\nwhat that does isn't what was shown.",
+        "operationId": "removeAddedRows",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveRowsIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
           }
         }
       }
@@ -9373,6 +9642,457 @@
         "title": "ActionsAskedOut",
         "description": "The actions a file that waits has, which tik doesn't know."
       },
+      "AddBackIn": {
+        "properties": {
+          "import_id": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Import Id"
+          },
+          "number": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Number"
+          }
+        },
+        "type": "object",
+        "required": [
+          "import_id",
+          "number"
+        ],
+        "title": "AddBackIn"
+      },
+      "AddedAnswerIn": {
+        "properties": {
+          "rows": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Rows"
+          },
+          "answer": {
+            "type": "string",
+            "enum": [
+              "leave_out",
+              "reset",
+              "same",
+              "different"
+            ],
+            "title": "Answer",
+            "description": "leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`"
+          },
+          "other": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other",
+            "description": "the movement's `key`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows",
+          "answer"
+        ],
+        "title": "AddedAnswerIn",
+        "description": "What a person says of rows of a batch that waits."
+      },
+      "AddedBatchOut": {
+        "properties": {
+          "assistant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant",
+            "description": "the name the assistant gave itself"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "what the document is"
+          },
+          "document_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document From",
+            "description": "the period a statement is about"
+          },
+          "document_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document To"
+          },
+          "rows_seen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Seen",
+            "description": "how many rows the assistant saw"
+          },
+          "rows_sent": {
+            "type": "integer",
+            "title": "Rows Sent"
+          },
+          "rows_left_out": {
+            "type": "integer",
+            "title": "Rows Left Out"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AddedRowOut"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "left empty in `GET /imports/pending`: `GET /imports/{id}` has them"
+          },
+          "totals": {
+            "items": {
+              "$ref": "#/components/schemas/StatedTotalOut"
+            },
+            "type": "array",
+            "title": "Totals"
+          },
+          "totals_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totals Key",
+            "description": "set while a total differs: confirming says which differences were seen"
+          },
+          "totals_confirmed": {
+            "type": "boolean",
+            "title": "Totals Confirmed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "assistant",
+          "source",
+          "document_from",
+          "document_to",
+          "rows_seen",
+          "rows_sent",
+          "rows_left_out",
+          "rows",
+          "totals",
+          "totals_key",
+          "totals_confirmed"
+        ],
+        "title": "AddedBatchOut",
+        "description": "What a batch of rows that an assistant prepared says, and what is asked about it."
+      },
+      "AddedPatch": {
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/AddedAnswerIn"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Answers",
+            "default": []
+          },
+          "confirm_totals": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Totals",
+            "description": "the `totals_key` of the differences shown"
+          }
+        },
+        "type": "object",
+        "title": "AddedPatch"
+      },
+      "AddedRowOut": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "from 1: what the notes and the answers name it by"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day",
+            "description": "null: not given, or one that can't be read"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Security",
+            "description": "its number or symbol"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "positive: the action says which way it went"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "fee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee"
+          },
+          "tax": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax"
+          },
+          "through": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Through",
+            "description": "a property's: owner or manager"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "source_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Text",
+            "description": "the words of the document it was read from"
+          },
+          "unclear": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unclear",
+            "description": "the fields that couldn't be read with confidence"
+          },
+          "left_out": {
+            "type": "boolean",
+            "title": "Left Out"
+          },
+          "counts_as": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "history",
+                  "correction"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts As",
+            "description": "what it is saved as; null for a row that isn't"
+          },
+          "alike": {
+            "items": {
+              "$ref": "#/components/schemas/AlikeOut"
+            },
+            "type": "array",
+            "title": "Alike",
+            "description": "what it may be the same as: to be answered"
+          },
+          "different": {
+            "items": {
+              "$ref": "#/components/schemas/AlikeOut"
+            },
+            "type": "array",
+            "title": "Different",
+            "description": "what a person said it isn't the same as"
+          },
+          "same_as": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AlikeOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what it was left out as the same as"
+          },
+          "same_gone": {
+            "type": "boolean",
+            "title": "Same Gone",
+            "description": "it was left out as the same as a movement that isn't there any more: to be kept or left out"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "day",
+          "action",
+          "security",
+          "name",
+          "quantity",
+          "price",
+          "amount",
+          "currency",
+          "fee",
+          "tax",
+          "through",
+          "note",
+          "source_text",
+          "unclear",
+          "left_out",
+          "counts_as",
+          "alike",
+          "different",
+          "same_as",
+          "same_gone"
+        ],
+        "title": "AddedRowOut",
+        "description": "A row of a batch, with the figures as the assistant sent them."
+      },
       "AddressAnswerIn": {
         "properties": {
           "matched": {
@@ -9404,6 +10124,111 @@
         ],
         "title": "AddressCheck",
         "description": "How far the lookup of a property's address got (`tik.marketdata.geocode`). None: it wasn't\nlooked up."
+      },
+      "AlikeOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "names it, in an answer (`other`)"
+          },
+          "where": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "waiting",
+              "same_batch"
+            ],
+            "title": "Where",
+            "description": "\"saved\" in the account, \"waiting\" in a batch sent earlier, or \"same_batch\": an earlier row of this one"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "the file it came from, or the batch's document"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "its row in a batch"
+          },
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TransactionType"
+          },
+          "raw_action": {
+            "type": "string",
+            "title": "Raw Action"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Security"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "property_item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PropertyItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "where",
+          "source",
+          "number",
+          "day",
+          "type",
+          "raw_action",
+          "security",
+          "quantity",
+          "amount",
+          "currency",
+          "property_item"
+        ],
+        "title": "AlikeOut",
+        "description": "A movement that a row of a batch may be the same as."
       },
       "AllocationOut": {
         "properties": {
@@ -14494,6 +15319,63 @@
         "title": "KindQuestionOut",
         "description": "A TASE security that no list has and no source prices: the question \"what is it?\", or the\nanswer given (`answer`), which can be changed. `shared`: several portfolios hold it, so only\nan admin is asked, in any portfolio, and the answer changes it for everyone; the note has no\n`security_id` where this portfolio doesn't hold it. `holdings`: for one this portfolio holds\nthat was answered \"mutual fund\", what tik knows it holds (not a question: nothing waits on\nit); else null."
       },
+      "LeftElsewhereOut": {
+        "properties": {
+          "import_id": {
+            "type": "integer",
+            "title": "Import Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "same_as": {
+            "type": "integer",
+            "title": "Same As",
+            "description": "the number of the row to be removed that it is the same as: of those with the same one, at most one may be added"
+          },
+          "may_add": {
+            "type": "boolean",
+            "title": "May Add",
+            "description": "false: its day takes no row any more, or it is half of a conversion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "import_id",
+          "source",
+          "number",
+          "day",
+          "action",
+          "currency",
+          "amount",
+          "same_as",
+          "may_add"
+        ],
+        "title": "LeftElsewhereOut",
+        "description": "A row that another saved batch left out as the same as one of these."
+      },
       "Locale": {
         "type": "string",
         "enum": [
@@ -15183,6 +16065,29 @@
           "currency"
         ],
         "title": "NearPriceOut"
+      },
+      "NeedsPeriodOut": {
+        "properties": {
+          "import_id": {
+            "type": "integer",
+            "title": "Import Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "import_id",
+          "source",
+          "rows"
+        ],
+        "title": "NeedsPeriodOut"
       },
       "NewAccountIn": {
         "properties": {
@@ -16049,6 +16954,17 @@
             "type": "string",
             "title": "Token",
             "description": "stands for what this preview says: `seen` in a batch commit"
+          },
+          "added": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AddedBatchOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a batch of rows that an assistant prepared; null for a file"
           }
         },
         "type": "object",
@@ -18364,6 +19280,107 @@
         ],
         "title": "Region"
       },
+      "RemovalOut": {
+        "properties": {
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "first": {
+            "type": "string",
+            "format": "date",
+            "title": "First"
+          },
+          "last": {
+            "type": "string",
+            "format": "date",
+            "title": "Last"
+          },
+          "period_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period From",
+            "description": "the days the batch says it covers"
+          },
+          "period_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period To"
+          },
+          "needed_by": {
+            "items": {
+              "$ref": "#/components/schemas/NeedsPeriodOut"
+            },
+            "type": "array",
+            "title": "Needed By",
+            "description": "other batches with rows on those days only: then the days stay covered"
+          },
+          "left_elsewhere": {
+            "items": {
+              "$ref": "#/components/schemas/LeftElsewhereOut"
+            },
+            "type": "array",
+            "title": "Left Elsewhere"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token",
+            "description": "stands for all this: `seen` when removing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows",
+          "first",
+          "last",
+          "period_from",
+          "period_to",
+          "needed_by",
+          "left_elsewhere",
+          "token"
+        ],
+        "title": "RemovalOut",
+        "description": "What removing the rows of a saved batch does."
+      },
+      "RemoveRowsIn": {
+        "properties": {
+          "seen": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Seen",
+            "description": "the `token` of what was shown"
+          },
+          "add_back": {
+            "items": {
+              "$ref": "#/components/schemas/AddBackIn"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Add Back",
+            "description": "rows of `left_elsewhere` to add now",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "seen"
+        ],
+        "title": "RemoveRowsIn"
+      },
       "ReportCadence": {
         "type": "string",
         "enum": [
@@ -19444,6 +20461,70 @@
         "title": "SameFundOut",
         "description": "Two entries that look like one fund bought abroad: the question \"are they the same fund?\".\nThe survivor is the entry with no ISIN, which takes the duplicate's ISIN on yes. `shared`:\nother portfolios hold one of them too, so only an admin is asked and yes changes it for\neveryone."
       },
+      "SavedBatchOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "account_name": {
+            "type": "string",
+            "title": "Account Name"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "assistant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sent At"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "first": {
+            "type": "string",
+            "format": "date",
+            "title": "First"
+          },
+          "last": {
+            "type": "string",
+            "format": "date",
+            "title": "Last"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "account_id",
+          "account_name",
+          "source",
+          "assistant",
+          "sent_at",
+          "rows",
+          "first",
+          "last"
+        ],
+        "title": "SavedBatchOut",
+        "description": "A saved batch of rows that an assistant prepared."
+      },
       "SecurityAnswerIn": {
         "properties": {
           "answer": {
@@ -20471,6 +21552,49 @@
         ],
         "title": "StagedFileOut",
         "description": "One uploaded file: staged, or why not. A broker report has `staged`; a Maya price file\n(`kind` \"prices\") has `prices` and a pension track file (`kind` \"tracks\") has `tracks`: each\nis committed on its own, not as an import. The Tax Authority's deals export (`kind` \"sales\")\nhas `sales`, for the form of the property it is for; tik keeps nothing of it."
+      },
+      "StatedTotalOut": {
+        "properties": {
+          "what": {
+            "type": "string",
+            "title": "What",
+            "description": "an action, or money_in, money_out, payout, cash_start or cash_end"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "stated": {
+            "type": "string",
+            "title": "Stated"
+          },
+          "found": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Found",
+            "description": "null: it can't be checked"
+          },
+          "differs": {
+            "type": "boolean",
+            "title": "Differs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "what",
+          "currency",
+          "stated",
+          "found",
+          "differs"
+        ],
+        "title": "StatedTotalOut",
+        "description": "A total that the document states, beside what the rows come to."
       },
       "StockShareOut": {
         "properties": {

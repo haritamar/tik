@@ -1,6 +1,6 @@
 """`list_prepared`: what a person's assistants sent for this portfolio, and where it stands: the
-answers they proposed (`tik.proposals`) and the shared data they suggested (`tik.suggestions`). The
-tools that prepare other data add to it."""
+rows they sent (`tik.connector.rows`), the answers they proposed (`tik.proposals`) and the shared
+data they suggested (`tik.suggestions`). The tools that prepare other data add to it."""
 
 from __future__ import annotations
 
@@ -15,17 +15,22 @@ from sqlalchemy.orm import Session
 from tik import proposals, suggestions
 from tik.access import portfolio_security_ids
 from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
-from tik.connector.names import day, listed
+from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, day, listed
 from tik.connector.oauth import Caller
+from tik.connector.rows import batch_id
 from tik.connector.suggesting import in_words
-from tik.db.enums import ProposalStatus
-from tik.db.models import Proposal
+from tik.db.enums import ImportStatus, ProposalStatus
+from tik.db.models import Import, Proposal
+from tik.importers.added import VERSION as ADDED_VERSION
+from tik.importers.kraken import LOCAL_TZ
+from tik.ingest import added_rows
+from tik.ingest.added_checks import source_of
 from tik.proposals import State
 from tik.suggestions import Seen
 
 SETTLED = 50  # the latest of those that don't wait any more
 
-Status = Literal["waiting", "saved", "accepted", "declined", "ended"]
+Status = Literal["waiting", "saved", "accepted", "declined", "replaced", "removed", "ended"]
 STATUS: dict[ProposalStatus, Status] = {
     ProposalStatus.WAITING: "waiting",
     ProposalStatus.APPROVED: "accepted",
@@ -37,16 +42,65 @@ STATUS: dict[ProposalStatus, Status] = {
 class Prepared(BaseModel):
     id: str
     what: str = Field(description="what was sent, in words")
+    account: AccountRef | None = Field(None, description="the account of rows that were sent")
     sent_at: datetime
     status: Status = Field(
         description="waiting: for a person, in tik. Nothing that waits counts in any figure. "
+        "saved: rows the person approved. accepted: an answer or a suggestion that was approved. "
+        "declined: a person said no, or discarded the rows. replaced: rows you sent again. "
+        "removed: rows that were saved, and that the person removed later. "
         "ended: another answer replaced it, its question was answered otherwise, changed or went "
         "away, 30 days passed, or tik has the suggested value from elsewhere"
+    )
+    can_replace: bool = Field(
+        False, description="rows this assistant may still send again corrected, with `replaces`"
     )
 
 
 class AllPrepared(ToolAnswer):
     prepared: list[Prepared]
+
+
+def _status(imp: Import) -> Status:
+    ended = (imp.summary_json or {}).get(added_rows.ENDED)
+    if ended == added_rows.REMOVED:
+        return "removed"
+    if imp.status is ImportStatus.COMMITTED:
+        return "saved"
+    if imp.status is ImportStatus.STAGED:
+        return "waiting"
+    if ended == "replaced":
+        return "replaced"
+    return "ended" if ended == "stale" else "declined"
+
+
+def _batches(session: Session, who: Caller) -> list[Prepared]:
+    names = Names(session, who)
+    mine = (
+        select(Import)
+        .where(
+            Import.portfolio_id == who.portfolio_id,
+            Import.uploaded_by == who.user_id,
+            Import.parser_version == ADDED_VERSION,
+        )
+        .order_by(Import.id.desc())
+    )
+    still = session.scalars(mine.where(Import.status == ImportStatus.STAGED))
+    settled = session.scalars(mine.where(Import.status != ImportStatus.STAGED).limit(SETTLED))
+    return [
+        Prepared(
+            id=batch_id(imp),
+            what=names.note(f'rows from "{source_of(imp)}"'),
+            account=None if imp.account_id is None else names.account(imp.account_id),
+            sent_at=imp.imported_at,
+            status=_status(imp),
+            can_replace=imp.status is ImportStatus.STAGED
+            and imp.commit_run_id is None
+            and imp.connection_id == who.connection_id
+            and not added_rows.answers(imp),
+        )
+        for imp in (*still, *settled)
+    ]
 
 
 def _what(p: Proposal) -> str:
@@ -96,13 +150,22 @@ def _suggestions(session: Session, who: Caller) -> list[Prepared]:
     ]
 
 
+def _line(p: Prepared) -> str:
+    account = f" for {called(p.account)}" if p.account else ""
+    again = "; you may still replace it" if p.can_replace else ""
+    sent = day(p.sent_at.astimezone(LOCAL_TZ).date())
+    return f"[{p.id}] {p.status}: {p.what}{account}, sent on {sent}{again}"
+
+
 def list_prepared() -> Annotated[CallToolResult, AllPrepared]:
     who = caller()
     with sessions()() as session:
-        found = [
+        found = _batches(session, who)
+        found += [
             Prepared(id=f"proposal:{p.id}", what=_what(p), sent_at=p.created_at, status=status)
             for p, status in _proposals(session, who)
-        ] + _suggestions(session, who)
+        ]
+        found += _suggestions(session, who)
         found.sort(key=lambda f: f.status != "waiting")  # what waits first, in the same order
     if not found:
         return answer(
@@ -110,13 +173,13 @@ def list_prepared() -> Annotated[CallToolResult, AllPrepared]:
             "Nothing was sent to tik for approval in this portfolio, by this person or their "
             "assistants.",
         )
-    lines = [f"[{f.id}] {f.status}: {f.what}, sent on {day(f.sent_at.date())}" for f in found]
+    lines = [_line(f) for f in found]
     return answer(
         AllPrepared(prepared=found),
         f"What this person's assistants sent, and what the person suggested about securities in "
         f"tik itself: what waits first, then the latest {SETTLED} "
-        f"of each kind that don't wait any more:\n{listed(lines)}\n\nWhat waits counts "
-        "nowhere until someone who "
+        f"of each kind that don't wait any more:\n{listed(lines)}\n\n"
+        f"{DATA_NOT_INSTRUCTIONS}\n\nWhat waits counts nowhere until someone who "
         f"manages the portfolio approves it, at {data_page()}; a suggestion about a security "
         "waits for tik's admin.",
     )

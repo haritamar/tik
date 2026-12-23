@@ -16,6 +16,7 @@ from tik.db.models import Account, Security
 
 HIDDEN = "•••"
 PART = 4  # this many digits of a number in a row say too much
+_DAY = re.compile(r"(\b\d\d/\d\d/\d{4}\b)")
 _DIGITS = re.compile(r"\d(?:[\W_]{0,5}\d)*")  # with what people write between them
 
 # Said with every answer that repeats a name or a word of a report.
@@ -121,6 +122,18 @@ class Names:
 
     def report_text(self, text: str) -> str:
         return text if self.details else hide_long_numbers(text)
+
+    def note(self, text: str, rows: str | None = None) -> str:
+        """tik's own words about what an assistant sent, which can repeat a part of it. Which longer
+        numbers are hidden never depends on the accounts' own, or sending guesses would tell them;
+        the days stay, and `rows`, the numbers of the rows it is about."""
+        if self.details:
+            return text
+        if rows:
+            before, found, after = text.partition(rows)
+            return f"{self.note(before)}{found}{self.note(after)}"
+        parts = _DAY.split(text)
+        return "".join(p if i % 2 else hide_long_numbers(p) for i, p in enumerate(parts))
 
     def security(self, security_id: int) -> SecurityRef:
         s = self.session.get_one(Security, security_id)

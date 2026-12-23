@@ -19,7 +19,8 @@ export function usePermissionLabel(): (permission: Permission, demo?: boolean) =
 
 /**
  * The line under a permission's label: what it shares. `manager` adds, for full details, that
- * the assistant can still prepare data without it (the consent page, where the role is known);
+ * the assistant can still prepare data without it (for a manager, while preparing is ticked on
+ * the consent page, or allowed in Settings);
  * `others` that the portfolio's managers see that it was allowed.
  */
 export function PermissionLine({

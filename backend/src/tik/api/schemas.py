@@ -1065,6 +1065,89 @@ def _as_notes(values: object) -> object:
 Notes = Annotated[list[NoteOut], BeforeValidator(_as_notes)]
 
 
+class AlikeOut(BaseModel):
+    """A movement that a row of a batch may be the same as."""
+
+    key: str = Field(description="names it, in an answer (`other`)")
+    where: Literal["saved", "waiting", "same_batch"] = Field(
+        description='"saved" in the account, "waiting" in a batch sent earlier, or "same_batch": '
+        "an earlier row of this one"
+    )
+    source: str = Field(description="the file it came from, or the batch's document")
+    number: int | None = Field(description="its row in a batch")
+    day: date
+    type: TransactionType
+    raw_action: str
+    security: str | None
+    quantity: Money | None
+    amount: Money
+    currency: str
+    property_item: PropertyItem | None
+
+
+class AddedRowOut(BaseModel):
+    """A row of a batch, with the figures as the assistant sent them."""
+
+    number: int = Field(description="from 1: what the notes and the answers name it by")
+    day: date | None = Field(description="null: not given, or one that can't be read")
+    action: str | None
+    security: str | None = Field(description="its number or symbol")
+    name: str | None
+    quantity: str | None
+    price: str | None
+    amount: str | None = Field(description="positive: the action says which way it went")
+    currency: str | None
+    fee: str | None
+    tax: str | None
+    through: str | None = Field(description="a property's: owner or manager")
+    note: str | None
+    source_text: str | None = Field(description="the words of the document it was read from")
+    unclear: list[str] = Field(description="the fields that couldn't be read with confidence")
+    left_out: bool
+    counts_as: Literal["history", "correction"] | None = Field(
+        description="what it is saved as; null for a row that isn't"
+    )
+    alike: list[AlikeOut] = Field(description="what it may be the same as: to be answered")
+    different: list[AlikeOut] = Field(description="what a person said it isn't the same as")
+    same_as: AlikeOut | None = Field(description="what it was left out as the same as")
+    same_gone: bool = Field(
+        description="it was left out as the same as a movement that isn't there any more: to be "
+        "kept or left out"
+    )
+
+
+class StatedTotalOut(BaseModel):
+    """A total that the document states, beside what the rows come to."""
+
+    what: str = Field(
+        description="an action, or money_in, money_out, payout, cash_start or cash_end"
+    )
+    currency: str
+    stated: Money
+    found: Money | None = Field(description="null: it can't be checked")
+    differs: bool
+
+
+class AddedBatchOut(BaseModel):
+    """What a batch of rows that an assistant prepared says, and what is asked about it."""
+
+    assistant: str | None = Field(description="the name the assistant gave itself")
+    source: str = Field(description="what the document is")
+    document_from: date | None = Field(description="the period a statement is about")
+    document_to: date | None
+    rows_seen: int | None = Field(description="how many rows the assistant saw")
+    rows_sent: int
+    rows_left_out: int
+    rows: list[AddedRowOut] = Field(
+        description="left empty in `GET /imports/pending`: `GET /imports/{id}` has them"
+    )
+    totals: list[StatedTotalOut]
+    totals_key: str | None = Field(
+        description="set while a total differs: confirming says which differences were seen"
+    )
+    totals_confirmed: bool
+
+
 class PreviewOut(BaseModel):
     account_question: AccountQuestionOut | None
     unknown_actions: list[UnknownActionOut]
@@ -1080,6 +1163,9 @@ class PreviewOut(BaseModel):
         "file can be approved together with others (`batch` in the commit)"
     )
     token: str = Field(description="stands for what this preview says: `seen` in a batch commit")
+    added: AddedBatchOut | None = Field(
+        default=None, description="a batch of rows that an assistant prepared; null for a file"
+    )
 
 
 class ImportOut(BaseModel):
@@ -1116,6 +1202,90 @@ class ImportOut(BaseModel):
     in_run: bool = Field(
         description="staged and waiting in a run of files approved together: the worker saves it "
         "next (it can't be changed, saved or discarded meanwhile: 409 `import_in_run`)"
+    )
+
+
+class AddedAnswerIn(In):
+    """What a person says of rows of a batch that waits."""
+
+    rows: list[int] = Field(min_length=1, max_length=200)
+    answer: Literal["leave_out", "reset", "same", "different"] = Field(
+        description="leave_out; reset: keep it, and ask again what was answered about it; same or "
+        "different: of one row, beside the movement `other`"
+    )
+    other: str | None = Field(default=None, max_length=64, description="the movement's `key`")
+
+
+class AddedPatch(In):
+    answers: list[AddedAnswerIn] = Field(default=[], max_length=200)
+    confirm_totals: str | None = Field(
+        default=None, max_length=64, description="the `totals_key` of the differences shown"
+    )
+
+
+class SavedBatchOut(BaseModel):
+    """A saved batch of rows that an assistant prepared."""
+
+    id: int
+    account_id: int
+    account_name: str
+    source: str
+    assistant: str | None
+    sent_at: datetime
+    rows: int
+    first: date
+    last: date
+
+
+class NeedsPeriodOut(BaseModel):
+    import_id: int
+    source: str
+    rows: int
+
+
+class LeftElsewhereOut(BaseModel):
+    """A row that another saved batch left out as the same as one of these."""
+
+    import_id: int
+    source: str
+    number: int
+    day: date
+    action: str
+    currency: str
+    amount: Money
+    same_as: int = Field(
+        description="the number of the row to be removed that it is the same as: of those with the "
+        "same one, at most one may be added"
+    )
+    may_add: bool = Field(
+        description="false: its day takes no row any more, or it is half of a conversion"
+    )
+
+
+class RemovalOut(BaseModel):
+    """What removing the rows of a saved batch does."""
+
+    rows: int
+    first: date
+    last: date
+    period_from: date | None = Field(description="the days the batch says it covers")
+    period_to: date | None
+    needed_by: list[NeedsPeriodOut] = Field(
+        description="other batches with rows on those days only: then the days stay covered"
+    )
+    left_elsewhere: list[LeftElsewhereOut]
+    token: str = Field(description="stands for all this: `seen` when removing")
+
+
+class AddBackIn(In):
+    import_id: Id
+    number: int = Field(ge=1, le=200)
+
+
+class RemoveRowsIn(In):
+    seen: str = Field(max_length=64, description="the `token` of what was shown")
+    add_back: list[AddBackIn] = Field(
+        default=[], max_length=200, description="rows of `left_elsewhere` to add now"
     )
 
 

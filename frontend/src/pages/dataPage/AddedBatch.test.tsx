@@ -1,0 +1,451 @@
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import en from "../../i18n/en.json";
+import he from "../../i18n/he.json";
+import { renderWithProviders } from "../../testing/fakeApi";
+import { type Import } from "./dataApi";
+import { ImportCard } from "./ImportCard";
+import { account, addedBatch, addedRow, alike, stagedBatch } from "./testFixtures";
+
+// The card of rows an assistant prepared, against a stubbed API (English, invented values).
+
+const a = en.data.added;
+type Batch = NonNullable<NonNullable<Import["preview"]>["added"]>;
+
+let server: Import;
+let role: "manage" | "view";
+let commitAnswer: (() => Response) | null = null;
+let calls: { method: string; path: string; body: unknown }[];
+let patchAnswer: (body: Record<string, unknown>) => Response | null;
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function withRows(imp: Import): Import {
+  return imp;
+}
+
+function serve() {
+  calls = [];
+  commitAnswer = null;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (req: Request) => {
+      const path = new URL(req.url).pathname;
+      if (path === "/api/portfolios")
+        return json([{ id: 1, name: "Mine", locale: "en", role, is_demo: false }]);
+      if (path === "/api/accounts") return json([account(7, { display_name: "Brokerage" })]);
+      if (path === `/api/imports/${String(server.id)}` && req.method === "GET")
+        return json(withRows(server));
+      if (path === `/api/imports/${String(server.id)}/added`) {
+        const body = (await req.json()) as Record<string, unknown>;
+        calls.push({ method: req.method, path, body });
+        const refused = patchAnswer(body);
+        if (refused) return refused;
+        return json(server);
+      }
+      if (path === `/api/imports/${String(server.id)}` && req.method === "DELETE") {
+        calls.push({ method: "DELETE", path, body: null });
+        return new Response(null, { status: 204 });
+      }
+      if (path === `/api/imports/${String(server.id)}/commit`) {
+        calls.push({ method: "POST", path, body: await req.json() });
+        return commitAnswer?.() ?? json({ ...server, status: "committed" });
+      }
+      return json({ code: "not_found", message: "", details: {} }, 404);
+    }),
+  );
+}
+
+/** The card as the page's list gives it: a batch without its rows. */
+function listed(imp: Import): Import {
+  const added = imp.preview?.added;
+  if (!added || !imp.preview) return imp;
+  return { ...imp, preview: { ...imp.preview, added: { ...added, rows: [] } } };
+}
+
+function open(imp: Import, props: { canManage?: boolean; onCommitted?: () => void } = {}) {
+  server = imp;
+  return renderWithProviders(
+    <ImportCard
+      imp={listed(imp)}
+      canManage={props.canManage ?? true}
+      onCommitted={props.onCommitted ?? (() => undefined)}
+    />,
+  );
+}
+
+const rowList = () => screen.getByRole("list", { name: a.rowsTitle });
+const rowOf = (n: number) => screen.getByRole("listitem", { name: `Row ${String(n)}` });
+
+describe("the card of rows an assistant prepared", () => {
+  beforeEach(() => {
+    window.localStorage.setItem("tik-language", "en");
+    role = "manage";
+    patchAnswer = () => null;
+    serve();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("is titled by its source and the assistant, and shows each row with the words it came from", async () => {
+    open(
+      stagedBatch(
+        addedBatch({
+          rows: [
+            addedRow(1, { source_text: "BUY 10 INVENTED 5.5", note: "first lot" }),
+            addedRow(2, { counts_as: "correction", through: "owner" }),
+          ],
+        }),
+      ),
+    );
+    expect(screen.getByText("Broker statement, email of 03/02")).toBeInTheDocument();
+    expect(screen.getByText("Prepared by Helper")).toBeInTheDocument();
+    expect(screen.queryByText("added-0123456789ab.json")).toBeNull();
+    const first = await screen.findByRole("listitem", { name: "Row 1" });
+    expect(within(first).getByText("BUY 10 INVENTED 5.5")).toBeInTheDocument();
+    expect(within(first).getByText(a.fromDocument)).toBeInTheDocument();
+    expect(within(first).getByText("03/02/2026")).toBeInTheDocument();
+    expect(within(first).getByText("Buy")).toBeInTheDocument();
+    expect(within(first).getByText("first lot")).toBeInTheDocument();
+    expect(within(first).getByText(a.countsAsHistory)).toBeInTheDocument();
+    expect(within(rowOf(2)).getByText(a.countsAsCorrection)).toBeInTheDocument();
+    expect(within(rowOf(2)).getByText(a.through.owner)).toBeInTheDocument();
+    expect(screen.getByText(a.correctLine)).toBeInTheDocument();
+  });
+
+  it("says when the assistant has no name", async () => {
+    open(stagedBatch(addedBatch({ assistant: null })));
+    expect(await screen.findByText(a.preparedByAnon)).toBeInTheDocument();
+  });
+
+  it("reads the rows from the import's own request, not the list's", async () => {
+    open(stagedBatch(addedBatch()));
+    expect(await screen.findByRole("listitem", { name: "Row 1" })).toBeInTheDocument();
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.some(([r]) => new URL((r as Request).url).pathname === "/api/imports/21"),
+    ).toBe(true);
+  });
+
+  it("is never asked for an account or a period, and its dates can't be edited", async () => {
+    open(stagedBatch(addedBatch()));
+    await screen.findByRole("listitem", { name: "Row 1" });
+    expect(screen.queryByText(en.data.import.step.period)).toBeNull();
+    expect(screen.queryByText(en.data.import.periodMissing)).toBeNull();
+    expect(screen.queryByLabelText(en.data.import.from)).toBeNull();
+    expect(screen.queryByText(en.data.import.confirmPeriod)).toBeNull();
+    expect(screen.queryByText(en.data.import.isItFrom.replace("{{account}}", "x"))).toBeNull();
+    expect(screen.getByText("Brokerage")).toBeInTheDocument();
+  });
+
+  it("states the days it covers, and counts them as covered once saved", async () => {
+    open(
+      stagedBatch(addedBatch(), {
+        period_from: "2026-01-01",
+        period_to: "2026-01-31",
+        period_source: "file",
+      }),
+    );
+    expect(
+      await screen.findByText(
+        a.covers.replace("{{from}}", "01/01/2026").replace("{{to}}", "31/01/2026"),
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(en.data.import.from)).toBeNull();
+  });
+
+  it("says how many rows the assistant saw and sent, also when equal", async () => {
+    open(
+      stagedBatch(
+        addedBatch({ rows_seen: 2, document_from: "2026-01-01", document_to: "2026-01-31" }),
+      ),
+    );
+    expect(
+      await screen.findByText("The assistant saw 2 rows in the document and sent 2."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("The document is about 01/01/2026–31/01/2026.")).toBeInTheDocument();
+  });
+
+  it("marks a field that couldn't be read in words, also when it has no value", async () => {
+    open(
+      stagedBatch(
+        addedBatch({
+          rows: [
+            addedRow(1, {
+              price: null,
+              amount: "55",
+              unclear: ["price", "quantity"],
+              quantity: null,
+            }),
+          ],
+        }),
+      ),
+    );
+    const row = await screen.findByRole("listitem", { name: "Row 1" });
+    expect(within(row).getAllByText(a.notReadMark)).toHaveLength(2);
+    expect(within(row).getByText(a.fields.price)).toBeInTheDocument();
+    expect(within(row).getAllByText("—").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("shows untrusted text as plain text, never markup", async () => {
+    open(
+      stagedBatch(
+        addedBatch({
+          source: "<b>bold</b> statement",
+          rows: [
+            addedRow(1, {
+              note: "<img src=x onerror=alert(1)>",
+              source_text: "<script>x</script>",
+            }),
+          ],
+        }),
+      ),
+    );
+    const row = await screen.findByRole("listitem", { name: "Row 1" });
+    expect(within(row).getByText("<img src=x onerror=alert(1)>")).toBeInTheDocument();
+    expect(within(row).getByText("<script>x</script>")).toBeInTheDocument();
+    expect(screen.getByText("<b>bold</b> statement")).toBeInTheDocument();
+    expect(document.querySelector("img[src='x']")).toBeNull();
+  });
+
+  it("leaves a row out, keeps it again, and keeps a left-out row visible with the words", async () => {
+    open(stagedBatch(addedBatch({ rows: [addedRow(1), addedRow(2, { left_out: true })] })));
+    const second = await screen.findByRole("listitem", { name: "Row 2" });
+    expect(within(second).getByText(a.rowLeftOut)).toBeInTheDocument();
+    fireEvent.click(within(second).getByRole("button", { name: "Keep this row (row 2)" }));
+    await waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    expect(calls[0]).toEqual({
+      method: "PATCH",
+      path: "/api/imports/21/added",
+      body: { answers: [{ rows: [2], answer: "reset" }] },
+    });
+    fireEvent.click(within(rowOf(1)).getByRole("button", { name: "Leave out row 1" }));
+    await waitFor(() => {
+      expect(calls).toHaveLength(2);
+    });
+    expect(calls[1]?.body).toEqual({ answers: [{ rows: [1], answer: "leave_out" }] });
+  });
+
+  it("shows a likely duplicate beside the movement, and answers yes or no", async () => {
+    open(
+      stagedBatch(
+        addedBatch({
+          rows: [
+            addedRow(1, {
+              alike: [
+                alike("k-saved"),
+                alike("k-wait", { where: "waiting", source: "Other statement", number: 3 }),
+                alike("k-same", { where: "same_batch", source: "x", number: 1 }),
+              ],
+            }),
+          ],
+        }),
+      ),
+    );
+    const row = await screen.findByRole("listitem", { name: "Row 1" });
+    expect(within(row).getAllByText(a.alikeTitle)).toHaveLength(3);
+    expect(within(row).getByText(/Saved in tik, from/)).toHaveTextContent("bank-statement.xlsx");
+    expect(within(row).getByText(/Waiting to be saved, from/)).toHaveTextContent(
+      "Other statement, Row 3",
+    );
+    expect(within(row).getByText("An earlier row of these rows, row 1")).toBeInTheDocument();
+    const buttons = within(row).getAllByRole("button", { name: a.yesSame });
+    fireEvent.click(buttons[0] as HTMLElement);
+    await waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    expect(calls[0]?.body).toEqual({ answers: [{ rows: [1], answer: "same", other: "k-saved" }] });
+    fireEvent.click(within(row).getAllByRole("button", { name: a.noDifferent })[1] as HTMLElement);
+    await waitFor(() => {
+      expect(calls).toHaveLength(2);
+    });
+    expect(calls[1]?.body).toEqual({
+      answers: [{ rows: [1], answer: "different", other: "k-wait" }],
+    });
+  });
+
+  it("shows what a row was left out as, and an answer that it isn't the same, each with Change answer", async () => {
+    open(
+      stagedBatch(
+        addedBatch({
+          rows: [
+            addedRow(1, { left_out: true, same_as: alike("k1"), counts_as: null }),
+            addedRow(2, { different: [alike("k2", { source: "other.xlsx" })] }),
+          ],
+        }),
+      ),
+    );
+    const first = await screen.findByRole("listitem", { name: "Row 1" });
+    expect(
+      within(first).getByText(
+        "Left out: the same as the movement from \u2068bank-statement.xlsx\u2069.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(within(first).getByRole("button", { name: a.changeAnswer }));
+    await waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    expect(calls[0]?.body).toEqual({ answers: [{ rows: [1], answer: "reset" }] });
+    const second = rowOf(2);
+    expect(
+      within(second).getByText(
+        "You said it isn't the same as the movement from \u2068other.xlsx\u2069 on 04/02/2026.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(within(second).getByRole("button", { name: a.changeAnswer }));
+    await waitFor(() => {
+      expect(calls).toHaveLength(2);
+    });
+    expect(calls[1]?.body).toEqual({ answers: [{ rows: [2], answer: "reset" }] });
+  });
+
+  it("offers to keep or leave out a row that was the same as a movement no longer there", async () => {
+    open(stagedBatch(addedBatch({ rows: [addedRow(1, { left_out: true, same_gone: true })] })));
+    const row = await screen.findByRole("listitem", { name: "Row 1" });
+    expect(within(row).getByText(a.sameGone)).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Keep this row (row 1)" }));
+    await waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    expect(calls[0]?.body).toEqual({ answers: [{ rows: [1], answer: "reset" }] });
+    fireEvent.click(within(row).getByRole("button", { name: "Leave out row 1" }));
+    await waitFor(() => {
+      expect(calls).toHaveLength(2);
+    });
+    expect(calls[1]?.body).toEqual({ answers: [{ rows: [1], answer: "leave_out" }] });
+  });
+
+  it("compares the totals, marks a difference in words, and confirms them", async () => {
+    const totals: Batch["totals"] = [
+      { what: "buy", currency: "ILS", stated: "110", found: "110", differs: false },
+      { what: "money_in", currency: "ILS", stated: "500", found: "400", differs: true },
+      { what: "cash_end", currency: "USD", stated: "9", found: null, differs: false },
+    ];
+    open(stagedBatch(addedBatch({ totals, totals_key: "k-totals" })));
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText(a.what.money_in)).toBeInTheDocument();
+    expect(within(table).getByText(a.totalsDiffer)).toBeInTheDocument();
+    expect(within(table).getByText(a.totalsAgree)).toBeInTheDocument();
+    expect(within(table).getByText(a.totalsUnchecked)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: a.confirmTotals }));
+    await waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    expect(calls[0]?.body).toEqual({ answers: [], confirm_totals: "k-totals" });
+  });
+
+  it("says that the totals were confirmed, with no button", async () => {
+    const totals: Batch["totals"] = [
+      { what: "money_in", currency: "ILS", stated: "500", found: "400", differs: true },
+    ];
+    open(stagedBatch(addedBatch({ totals, totals_key: "k", totals_confirmed: true })));
+    expect(await screen.findByText(a.totalsConfirmed)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: a.confirmTotals })).toBeNull();
+  });
+
+  it("folds a long list, but shows the rows far down that need an answer", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) =>
+      addedRow(i + 1, i === 57 ? { alike: [alike("far")] } : {}),
+    );
+    open(stagedBatch(addedBatch({ rows })));
+    await screen.findByRole("listitem", { name: "Row 1" });
+    expect(within(rowList()).getAllByRole("listitem")).toHaveLength(51);
+    expect(screen.getByRole("listitem", { name: "Row 58" })).toBeInTheDocument();
+    expect(screen.queryByRole("listitem", { name: "Row 55" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 60 rows" }));
+    expect(within(rowList()).getAllByRole("listitem")).toHaveLength(60);
+    fireEvent.click(screen.getByRole("button", { name: a.showFewer }));
+    expect(within(rowList()).getAllByRole("listitem")).toHaveLength(51);
+  });
+
+  it("shows the existing error text when the answer no longer fits, and reads the card again", async () => {
+    patchAnswer = () => json({ code: "preview_changed", message: "", details: {} }, 409);
+    open(stagedBatch(addedBatch()));
+    const row = await screen.findByRole("listitem", { name: "Row 1" });
+    const reads = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([r]) => new URL((r as Request).url).pathname === "/api/imports/21")
+        .length;
+    const before = reads();
+    fireEvent.click(within(row).getByRole("button", { name: "Leave out row 1" }));
+    expect(await screen.findByText(en.data.errors.preview_changed)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(before);
+    });
+  });
+
+  it("has no buttons for a viewer", async () => {
+    open(
+      stagedBatch(
+        addedBatch({
+          rows: [addedRow(1, { alike: [alike("k")] }), addedRow(2, { left_out: true })],
+          totals: [{ what: "buy", currency: "ILS", stated: "1", found: "2", differs: true }],
+          totals_key: "k",
+        }),
+      ),
+      { canManage: false },
+    );
+    await screen.findByRole("listitem", { name: "Row 1" });
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("discards with words that the assistant can send the rows again", async () => {
+    open(stagedBatch(addedBatch()));
+    await screen.findByRole("listitem", { name: "Row 1" });
+    fireEvent.click(screen.getByRole("button", { name: en.data.import.cancel }));
+    expect(screen.getByText(a.discardNote)).toBeInTheDocument();
+    expect(screen.queryByText(en.data.import.discardNote)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: a.discard }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === "DELETE")).toBe(true);
+    });
+  });
+
+  it("reads the card again when a save is refused as changed since", async () => {
+    commitAnswer = () => json({ code: "preview_changed", message: "", details: {} }, 409);
+    open(stagedBatch(addedBatch()));
+    await screen.findByRole("listitem", { name: "Row 1" });
+    const reads = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([r]) => new URL((r as Request).url).pathname === "/api/imports/21")
+        .length;
+    const before = reads();
+    fireEvent.click(screen.getByRole("button", { name: en.data.import.confirm }));
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(before);
+    });
+  });
+
+  it("saves, and says which document was saved", async () => {
+    const onCommitted = vi.fn();
+    open(stagedBatch(addedBatch(), {}, { ready: true }), { onCommitted });
+    await screen.findByRole("listitem", { name: "Row 1" });
+    fireEvent.click(screen.getByRole("button", { name: en.data.import.confirm }));
+    await waitFor(() => {
+      expect(onCommitted).toHaveBeenCalled();
+    });
+    expect(onCommitted.mock.calls[0]?.[1]).toBe("Broker statement, email of 03/02");
+  });
+
+  it("has wording for every field, action and total in both languages", () => {
+    const keys = (o: Record<string, unknown>) => Object.keys(o).sort();
+    expect(keys(he.data.added.what)).toEqual(keys(a.what));
+    expect(keys(he.data.added.action)).toEqual(keys(a.action));
+    expect(keys(he.data.added.fields)).toEqual(keys(a.fields));
+    expect(keys(he.data.added.saved)).toEqual(keys(a.saved));
+    expect(keys(he.data.added)).toEqual(keys(a));
+  });
+});

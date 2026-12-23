@@ -6,6 +6,7 @@ import { NewPortfolioForm } from "../../portfolio/NewPortfolio";
 import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { token } from "../../theme/theme";
 import { PageTitle } from "../Page";
+import { AddedBatchesSection } from "./AddedBatches";
 import { AddReports } from "./AddReports";
 import { useAccounts, useAccountsHealth, usePortfolioScope } from "./dataApi";
 import { FreshnessSection } from "./Freshness";
@@ -86,6 +87,7 @@ export function DataPage() {
         ) : (
           <Note tone="soft">{t(current.is_demo ? "demo.readOnly" : "data.viewerNote")}</Note>
         )}
+        <AddedBatchesSection />
         <FreshnessSection />
         <MarketDataSection />
       </Fragment>

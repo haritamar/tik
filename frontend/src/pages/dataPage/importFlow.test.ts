@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Import } from "./dataApi";
 import { importFlow, standing, startingPeriod } from "./importFlow";
-import { diff, staged } from "./testFixtures";
+import { addedBatch, diff, staged, stagedBatch } from "./testFixtures";
 
 const states = (imp: Import, removals = false) =>
   Object.fromEntries(importFlow(imp, removals).steps.map((s) => [s.id, s.state]));
@@ -55,6 +55,21 @@ describe("importFlow", () => {
     const flow = importFlow(stated);
     expect(states(stated)).toMatchObject({ dates: "done", preview: "done" });
     expect(flow.canCommit).toBe(true);
+  });
+
+  it("never asks rows an assistant prepared for a period, with or without days they cover", () => {
+    const none = stagedBatch(addedBatch());
+    expect(importFlow(none).steps[2]).toEqual({ id: "dates", state: "done" });
+    expect(importFlow(none).current).toBeNull();
+    const covers = stagedBatch(addedBatch(), {
+      period_from: "2026-01-01",
+      period_to: "2026-01-31",
+      period_source: "suggested",
+    });
+    expect(importFlow(covers).steps[2]).toEqual({ id: "dates", state: "done" });
+    // The server still decides what blocks saving: an unanswered question does.
+    const asking = stagedBatch(addedBatch(), {}, { blockers: ["answer the questions"] });
+    expect(importFlow(asking).canCommit).toBe(false);
   });
 
   it("holds a file with unknown actions", () => {

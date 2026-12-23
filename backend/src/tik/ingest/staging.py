@@ -65,6 +65,7 @@ from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.added import is_added
 from tik.importers.base import (
     MORTGAGE_PREFIX,
+    AddedBatch,
     ParsedTransaction,
     ParseError,
     ParseResult,
@@ -88,7 +89,7 @@ from tik.importers.manual import VERSION as HISTORY_VERSION
 from tik.importers.mapping import MappingRule, classify_row, matches, unknown_actions
 from tik.importers.phoenix import RESTATED, TRACK_REPORTS
 from tik.importers.workbook import WorkbookError
-from tik.ingest import account_match, added_rows, claims, stored_matches
+from tik.ingest import account_match, added_checks, added_rows, claims, stored_matches
 from tik.ingest.errors import ImportError_ as ImportError_
 from tik.ingest.estimates import MATCHED, dated_rows, match_estimated_dates
 from tik.ingest.fingerprint import CASH_KEY, RowIdentity, fingerprints
@@ -118,6 +119,7 @@ SIGN_CONDITIONS = (MappingCondition.AMOUNT_POSITIVE, MappingCondition.AMOUNT_NEG
 
 EXPORT_LAG = timedelta(days=7)  # a last row this close to the upload: exported to that day
 STALE_AFTER = timedelta(days=7)  # a staged import nobody finished is discarded after this
+ADDED_STALE_AFTER = timedelta(days=30)  # a batch of added rows, see `stale_after`
 
 
 MAPPING_KEY_BYTES = 1200  # each of a mapping's action and escaped description, in UTF-8
@@ -249,6 +251,8 @@ class Preview:
     account_name: str | None = None  # the file's own name for a new account
     redated: int = 0  # after commit: rows whose date matching moved (ingest/estimates.py)
     added: bool = False  # a batch of added rows: with no `covers` it has no period to set
+    batch: AddedBatch | None = None  # what the batch says beside its rows ...
+    check: added_checks.BatchCheck | None = None  # ... and what is checked while it waits
 
     @property
     def blockers(self) -> list[str]:
@@ -564,6 +568,7 @@ class ImportService(Matching):
             return
         given = added_rows.answers(imp)
         left_out = set(given.get(added_rows.LEFT_OUT) or ())
+        result.added.left_out = [t for t in result.transactions if t.file_row_index in left_out]
         result.transactions = [t for t in result.transactions if t.file_row_index not in left_out]
         result.added.unclear = [u for u in result.added.unclear if u.file_row_index not in left_out]
         saved: dict[str, str] = given.get(added_rows.KINDS) or {}
@@ -816,6 +821,8 @@ class ImportService(Matching):
             .order_by(Import.id.desc())
             .limit(1)
         )
+        if done is not None and added_rows.is_removed(done):
+            done = None  # its rows were removed: sent again, it is a new batch
         extends = False
         if done is not None:
             # The same bytes with a later period (Kraken's fetch names its period only in the
@@ -1426,14 +1433,14 @@ class ImportService(Matching):
         self.session.flush()
         self._mark_mortgage_alike(imp)
 
-    def _manual_end(self, account_id: int) -> date | None:
-        """Where the account's committed manual history ends, if it has any: its files, and the
-        batches of added rows that say which days they cover."""
+    def _manual_end(self, account_id: int, version: str) -> date | None:
+        """Where the account's committed manual history ends, if it has any: its files, or the
+        batches of added rows that say which days they cover, by the parser's `version`."""
         return self.session.scalar(
             select(func.max(Import.period_to)).where(
                 Import.account_id == account_id,
                 Import.status == ImportStatus.COMMITTED,
-                Import.parser_version.in_(added_rows.COVERING_VERSIONS),
+                Import.parser_version == version,
             )
         )
 
@@ -1481,6 +1488,7 @@ class ImportService(Matching):
             ],
             account_name=result.account_name,
             added=result.added is not None,
+            batch=result.added,
         )
         if imp.account_id is None:
             if result.statement is not None and preview.period is not None:
@@ -1583,7 +1591,8 @@ class ImportService(Matching):
                     )
                     return preview
             else:
-                manual_end = self._manual_end(imp.account_id)
+                added_end = self._manual_end(imp.account_id, ADDED_VERSION)
+                manual_end = self._manual_end(imp.account_id, HISTORY_VERSION)
                 if manual_end is not None and manual_end >= preview.period[0]:
                     preview.warnings.append(
                         Note(
@@ -1593,6 +1602,18 @@ class ImportService(Matching):
                             "replace manual ones in this file's period, but shorten the manual "
                             "file's 'covers' and re-import it",
                             manual_end=manual_end,
+                            start=preview.period[0],
+                        )
+                    )
+                elif added_end is not None and added_end >= preview.period[0]:
+                    preview.warnings.append(
+                        Note(
+                            "added_history_runs_past",
+                            "rows that an assistant prepared say they are the whole record up to "
+                            f"{added_end:%d/%m/%Y}, past this file's start "
+                            f"({preview.period[0]:%d/%m/%Y}): this file's rows replace them for "
+                            "the days in its period, and there is nothing else to do",
+                            added_end=added_end,
                             start=preview.period[0],
                         )
                     )
@@ -1620,6 +1641,8 @@ class ImportService(Matching):
             )
             preview.diff = self._diff(imp.account_id, result, *window)
             d = preview.diff
+            if (imp.parser_version or "").startswith(MANUAL_PREFIX):
+                preview.warnings += self._same_removed(imp.account_id, d)
             if (
                 account is not None
                 and account.account_kind is AccountKind.PROPERTY
@@ -1697,7 +1720,10 @@ class ImportService(Matching):
         preview.diff = self._only_new(account.id, result)
         if added_rows.KINDS in added_rows.answers(imp):
             return
+        preview.check = added_checks.check(self.session, imp, account, result)
         preview.conflicts += self._added_conflicts(imp, account, result)
+        preview.conflicts += self._unanswered(preview.check, result)
+        preview.warnings += self._twice(preview.check)
         if account.account_kind is AccountKind.PROPERTY:
             for note in (
                 self._costs_replaced(account, result),
@@ -1705,6 +1731,106 @@ class ImportService(Matching):
             ):
                 if note is not None:
                     preview.warnings.append(note)
+
+    def _same_removed(self, account_id: int, d: Diff[Transaction, ParsedTransaction]) -> list[Note]:
+        """The file drops rows that a saved batch left its own out for, as the same movement: then
+        neither has it. (An official report that replaces one holds the movement itself.)"""
+        removed = {old.item.fingerprint for old in d.removed}
+        out = []
+        for batch in added_rows.batches(self.session, account_id) if removed else ():
+            same: dict[str, str] = added_rows.answers(batch).get(added_rows.SAME) or {}
+            numbers = ", ".join(sorted((n for n, key in same.items() if key in removed), key=int))
+            if numbers:
+                source = added_checks.source_of(batch)
+                out.append(
+                    Note(
+                        "added_same_removed",
+                        f'row(s) {numbers} of "{source}" were left out as the same as rows that '
+                        "this file removes: make sure it still has those movements",
+                        rows=numbers,
+                        source=source,
+                    )
+                )
+        return out
+
+    @staticmethod
+    def _twice(check: added_checks.BatchCheck) -> list[Note]:
+        """Rows that were all left out as one and the same movement: a document can list one twice,
+        or two that are equal."""
+        of: defaultdict[str, list[int]] = defaultdict(list)
+        for n, row in check.rows.items():
+            if row.same is not None:
+                of[row.same.key].append(n)
+        out = []
+        for numbers in of.values():
+            if len(numbers) > 1:
+                rows = ", ".join(map(str, numbers))
+                out.append(
+                    Note(
+                        "added_rows_same_twice",
+                        f"rows {rows} were all left out as the same one movement: if the document "
+                        "has more than one, keep the others",
+                        rows=rows,
+                    )
+                )
+        return out
+
+    @staticmethod
+    def _unanswered(check: added_checks.BatchCheck, result: ParseResult) -> list[Note]:
+        """What a person still has to say about a batch: whether a row is a movement tik has, and
+        whether to save it though a total of its document doesn't agree."""
+        out = []
+
+        def rows(of: list[int]) -> str:
+            return ", ".join(map(str, of))
+
+        if alike := [n for n, r in check.rows.items() if r.alike]:
+            out.append(
+                Note(
+                    "added_rows_alike",
+                    f"row(s) {rows(alike)} look like movements that tik has, or that wait to be "
+                    "saved: say of each whether it is the same one",
+                    rows=rows(alike),
+                )
+            )
+        if gone := [n for n, r in check.rows.items() if r.same_gone]:
+            out.append(
+                Note(
+                    "added_rows_same_gone",
+                    f"row(s) {rows(gone)} were left out as the same as a movement that isn't in "
+                    "tik any more: keep them, or leave them out",
+                    rows=rows(gone),
+                )
+            )
+        waiting: defaultdict[str, list[int]] = defaultdict(list)
+        for n, row in check.rows.items():
+            if row.same is not None and row.same.where is added_checks.Where.WAITING:
+                waiting[row.same.source].append(n)
+        for source, numbers in waiting.items():
+            out.append(
+                Note(
+                    "added_rows_same_waiting",
+                    f'row(s) {rows(numbers)} were left out as the same as rows of "{source}", '
+                    "which still waits: save that one first",
+                    rows=rows(numbers),
+                    source=source,
+                )
+            )
+        if check.differences and not check.totals_confirmed:
+            out.append(
+                Note(
+                    "added_totals_differ",
+                    f"{len(check.differences)} total(s) that the document states don't agree "
+                    "with its rows: check them, then confirm or ask for the batch again",
+                    count=len(check.differences),
+                )
+            )
+        assert result.added is not None
+        if not (result.transactions or result.added.unclear or out):
+            out.append(
+                Note("added_nothing_left", "every row is left out: discard it, or keep a row")
+            )
+        return out
 
     def _only_new(
         self, account_id: int, result: ParseResult
@@ -2397,13 +2523,7 @@ class ImportService(Matching):
             # its id and notes, so nothing attached to it is lost and nothing goes stale.
             d = preview.diff
             for old in d.removed:
-                if old.item.transfer_ref is not None:  # the other side is no longer paired
-                    for other in self.session.scalars(
-                        select(Transaction).where(Transaction.transfer_ref == old.item.transfer_ref)
-                    ):
-                        if other is not old.item and not remove_derived(self.session, other):
-                            other.transfer_ref = None
-                self.session.delete(old.item)
+                self.remove_row(old.item)
             self.session.flush()
             self._settle_currencies(result, imp.id)
             for old, new in [*d.changed, *d.refreshed, *d.unchanged]:
@@ -2428,15 +2548,7 @@ class ImportService(Matching):
                 stored.import_id = imp.id
             self.session.flush()
             for new in d.added:
-                row, fp = new.item, new.fingerprint
-                self.session.add(
-                    Transaction(
-                        account_id=imp.account_id,
-                        import_id=imp.id,
-                        security_id=self._security_id(row.security, imp.id),
-                        **_transaction_fields(row, fp),
-                    )
-                )
+                self._add_row(imp, new.item, new.fingerprint)
         if result.report_kind is ReportKind.HOLDINGS or _has_snapshot(result):
             self._write_snapshot(imp, result)
         if is_mortgage(result.parser_version):
@@ -2470,10 +2582,9 @@ class ImportService(Matching):
         self._restate_next(imp)
         if nested:
             return preview
-        derive_unreported(self.session, self.portfolio_id)
-        derive_track_estimates(self.session, self.portfolio_id)
-        derive_typed_rows(self.session, self.portfolio_id)
-        match_estimated_dates(self.session, self.portfolio_id)
+        self.derive()
+        if not replay and imp.account_id is not None:  # a report may have replaced the last of them
+            added_rows.end_unneeded(self.session, imp.account_id)
         dated_after = dated_rows(self.session, self.portfolio_id)
         # Rows whose date moved: an estimate matched (this file's or an earlier one's), or put
         # back. A re-imported row matched again, as before, didn't move.
@@ -2483,6 +2594,57 @@ class ImportService(Matching):
             if dated_before.get(i) != (day, basis) and (i in dated_before or basis == MATCHED)
         )
         return preview
+
+    def _add_row(self, imp: Import, row: ParsedTransaction, fingerprint: str) -> None:
+        self.session.add(
+            Transaction(
+                account_id=imp.account_id,
+                import_id=imp.id,
+                security_id=self._security_id(row.security, imp.id),
+                **_transaction_fields(row, fingerprint),
+            )
+        )
+
+    def read_again(self, imp: Import) -> ParseResult:
+        """A saved batch of added rows, with its answers (`ingest/added_answers.py`)."""
+        return self._parse(imp)
+
+    def reports_for(self, imp: Import, result: ParseResult) -> added_rows.Reports:
+        return self._reports(imp, result)
+
+    def save_row(self, imp: Import, row: ParsedTransaction) -> None:
+        """Save one more row of a batch that was saved: its security as the batch's own commit
+        finds it."""
+        assert row.external_id is not None
+        one = ParseResult(imp.institution or Institution.OTSAR, ReportKind.TRANSACTIONS, "")
+        one.transactions = [row]
+        self._decide(imp, one)
+        self._settle_currencies(one, imp.id)
+        self._add_row(imp, row, row.external_id)
+        self._plan, self._recorded = Plan(), {}
+        self.session.flush()
+
+    def record_matches(self, imp: Import) -> None:
+        """Which security each name of a saved batch is on, again after its rows changed."""
+        stored_matches.record(self.session, imp, self._parse(imp))
+
+    def remove_row(self, row: Transaction) -> None:
+        """Delete a saved row, with what hung on it: the other side of a confirmed pair is free
+        again, and an arrival tik made for it goes."""
+        if row.transfer_ref is not None:  # the other side is no longer paired
+            for other in self.session.scalars(
+                select(Transaction).where(Transaction.transfer_ref == row.transfer_ref)
+            ).all():
+                if other is not row and not remove_derived(self.session, other):
+                    other.transfer_ref = None
+        self.session.delete(row)
+
+    def derive(self) -> None:
+        """What tik works out from all the saved rows, again after they change."""
+        derive_unreported(self.session, self.portfolio_id)
+        derive_track_estimates(self.session, self.portfolio_id)
+        derive_typed_rows(self.session, self.portfolio_id)
+        match_estimated_dates(self.session, self.portfolio_id)
 
     def _lock_changed(self, imp: Import) -> None:
         """Hold the import's securities before who else holds them is decided: another portfolio's
@@ -2904,6 +3066,9 @@ class ImportService(Matching):
         self.session.execute(delete(StagedTransaction).where(StagedTransaction.import_id == imp.id))
         self.session.flush()
         self._mark_mortgage_alike(imp)
+        if imp.parser_version == ADDED_VERSION and imp.account_id is not None:
+            # A batch sent later may have left a row out as one of this one's.
+            mark_previews_due(self.session, self.portfolio_id, accounts=[imp.account_id])
 
     def discard_unread(self, imp_id: int) -> bool:
         """Discard a file nothing has staged: queued (no worker has it) or failed (only a notice),
@@ -2950,11 +3115,13 @@ class ImportService(Matching):
         )
         stale: list[int] = []
         for imp in list(staged):
-            if staged_since(imp) < now - STALE_AFTER:
+            if staged_since(imp) < now - stale_after(imp):
                 try:
                     self.discard(imp.id)
                 except ImportError_:  # saved or discarded meanwhile
                     continue
+                if imp.parser_version == ADDED_VERSION:  # what the assistant is told of it
+                    imp.summary_json = {**self._summary(imp), added_rows.ENDED: "stale"}
                 stale.append(imp.id)
         failed = self.session.scalars(
             select(Import).where(
@@ -3014,6 +3181,12 @@ def staged_since(imp: Import) -> datetime:
     the queue)."""
     answered = (imp.summary_json or {}).get("answered_at")
     return datetime.fromisoformat(answered) if answered else imp.ready_at or imp.imported_at
+
+
+def stale_after(imp: Import) -> timedelta:
+    """How long a staged file waits before it is discarded. A batch of added rows waits longer, as
+    the person has no file to add again."""
+    return ADDED_STALE_AFTER if imp.parser_version == ADDED_VERSION else STALE_AFTER
 
 
 def _replaced(done: Import, d: Diff[Transaction, ParsedTransaction]) -> bool:

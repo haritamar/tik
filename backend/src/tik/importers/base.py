@@ -240,6 +240,16 @@ class UnclearRow:
     source_text: str | None = None
 
 
+@dataclass(frozen=True)
+class SentRow:
+    """A row of a batch as the assistant sent it, to show beside what tik reads from it."""
+
+    number: int  # from 1, the `file_row_index` of its transaction
+    cells: dict[str, str]
+    unclear: tuple[str, ...] = ()
+    source_text: str | None = None
+
+
 @dataclass
 class AddedBatch:
     """What a batch prepared by an assistant says beside its rows (importers/added.py)."""
@@ -250,6 +260,9 @@ class AddedBatch:
     rows_seen: int | None = None
     totals: list[StatedTotal] = field(default_factory=list)
     unclear: list[UnclearRow] = field(default_factory=list)
+    sent: list[SentRow] = field(default_factory=list)  # every row, in order
+    # The rows an answer left out (`ingest/staging.py` takes them out of the transactions).
+    left_out: list[ParsedTransaction] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

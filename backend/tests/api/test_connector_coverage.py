@@ -16,6 +16,8 @@ from tik.connector.tools import TOOLS
 
 # operationId -> the connector's tool that does it, or prepares it for a person to approve.
 BUILT: dict[str, str] = {
+    "approveImports": "stage_rows",
+    "commitImport": "stage_rows",
     "confirmQuiet": "propose_answers",
     "answerSplit": "propose_answers",
     "confirmTransferPair": "propose_answers",
@@ -39,8 +41,6 @@ BUILT: dict[str, str] = {
 
 # operationId -> the tool that will, and the issue that builds it.
 PLANNED: dict[str, tuple[str, int]] = {
-    "approveImports": ("stage_rows", 303),
-    "commitImport": ("stage_rows", 303),
     "addPropertyValue": ("stage_property_values", 305),
     "saveComparableSales": ("stage_comparable_sales", 306),
 }
@@ -83,6 +83,8 @@ EXEMPT: dict[str, str] = {
     "stageFromBucket": REPORT,
     "fetchReport": "fetches with the person's own keys, when they ask for it",
     "discardImport": DELETE,
+    "answerAddedRows": "what a person answers about rows an assistant sent: never the assistant",
+    "removeAddedRows": DELETE,
     "removeSecuritySplit": UNDO,
     "clearFundDetails": UNDO,
     "undoQuiet": UNDO,

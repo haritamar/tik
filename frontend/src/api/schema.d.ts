@@ -732,6 +732,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/imports/added": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Added Batches
+     * @description The saved batches of rows that assistants prepared, newest first, while any of their rows is
+     *     still there (an official report may have replaced them).
+     */
+    get: operations["listAddedBatches"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/imports/pending": {
     parameters: {
       query?: never;
@@ -795,7 +816,8 @@ export interface paths {
     /**
      * Get Import
      * @description One file: for a staged one, the stored preview (`preview_outdated` while it is being
-     *     recomputed).
+     *     recomputed). A batch that an assistant sent is previewed with the rights of whoever opens it:
+     *     the one stored was made without an admin's, or with another person's.
      */
     get: operations["getImport"];
     put?: never;
@@ -815,6 +837,69 @@ export interface paths {
      *     the holdings date or the dates of estimated rows. Returns the new preview.
      */
     patch: operations["updateImport"];
+    trace?: never;
+  };
+  "/api/imports/{import_id}/added": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Answer Added Rows
+     * @description Settle what a batch of rows that an assistant prepared asks: rows to leave out, whether one
+     *     is a movement tik has, totals that don't agree. Returns the new preview. 409 `preview_changed`
+     *     when what the answer is about isn't there any more.
+     */
+    patch: operations["answerAddedRows"];
+    trace?: never;
+  };
+  "/api/imports/{import_id}/removal": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Preview Row Removal
+     * @description What removing the rows of a saved batch does, to be shown before it is done.
+     */
+    get: operations["previewRowRemoval"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/imports/{import_id}/remove-rows": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Remove Added Rows
+     * @description Delete the rows of a saved batch, after a backup of the database. 409 `preview_changed` when
+     *     what that does isn't what was shown.
+     */
+    post: operations["removeAddedRows"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   "/api/imports/{import_id}/commit": {
@@ -2902,6 +2987,172 @@ export interface components {
       /** Actions */
       actions: components["schemas"]["UnknownActionOut"][];
     };
+    /** AddBackIn */
+    AddBackIn: {
+      /** Import Id */
+      import_id: number;
+      /** Number */
+      number: number;
+    };
+    /**
+     * AddedAnswerIn
+     * @description What a person says of rows of a batch that waits.
+     */
+    AddedAnswerIn: {
+      /** Rows */
+      rows: number[];
+      /**
+       * Answer
+       * @description leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`
+       * @enum {string}
+       */
+      answer: "leave_out" | "reset" | "same" | "different";
+      /**
+       * Other
+       * @description the movement's `key`
+       */
+      other?: string | null;
+    };
+    /**
+     * AddedBatchOut
+     * @description What a batch of rows that an assistant prepared says, and what is asked about it.
+     */
+    AddedBatchOut: {
+      /**
+       * Assistant
+       * @description the name the assistant gave itself
+       */
+      assistant: string | null;
+      /**
+       * Source
+       * @description what the document is
+       */
+      source: string;
+      /**
+       * Document From
+       * @description the period a statement is about
+       */
+      document_from: string | null;
+      /** Document To */
+      document_to: string | null;
+      /**
+       * Rows Seen
+       * @description how many rows the assistant saw
+       */
+      rows_seen: number | null;
+      /** Rows Sent */
+      rows_sent: number;
+      /** Rows Left Out */
+      rows_left_out: number;
+      /**
+       * Rows
+       * @description left empty in `GET /imports/pending`: `GET /imports/{id}` has them
+       */
+      rows: components["schemas"]["AddedRowOut"][];
+      /** Totals */
+      totals: components["schemas"]["StatedTotalOut"][];
+      /**
+       * Totals Key
+       * @description set while a total differs: confirming says which differences were seen
+       */
+      totals_key: string | null;
+      /** Totals Confirmed */
+      totals_confirmed: boolean;
+    };
+    /** AddedPatch */
+    AddedPatch: {
+      /**
+       * Answers
+       * @default []
+       */
+      answers: components["schemas"]["AddedAnswerIn"][];
+      /**
+       * Confirm Totals
+       * @description the `totals_key` of the differences shown
+       */
+      confirm_totals?: string | null;
+    };
+    /**
+     * AddedRowOut
+     * @description A row of a batch, with the figures as the assistant sent them.
+     */
+    AddedRowOut: {
+      /**
+       * Number
+       * @description from 1: what the notes and the answers name it by
+       */
+      number: number;
+      /**
+       * Day
+       * @description null: not given, or one that can't be read
+       */
+      day: string | null;
+      /** Action */
+      action: string | null;
+      /**
+       * Security
+       * @description its number or symbol
+       */
+      security: string | null;
+      /** Name */
+      name: string | null;
+      /** Quantity */
+      quantity: string | null;
+      /** Price */
+      price: string | null;
+      /**
+       * Amount
+       * @description positive: the action says which way it went
+       */
+      amount: string | null;
+      /** Currency */
+      currency: string | null;
+      /** Fee */
+      fee: string | null;
+      /** Tax */
+      tax: string | null;
+      /**
+       * Through
+       * @description a property's: owner or manager
+       */
+      through: string | null;
+      /** Note */
+      note: string | null;
+      /**
+       * Source Text
+       * @description the words of the document it was read from
+       */
+      source_text: string | null;
+      /**
+       * Unclear
+       * @description the fields that couldn't be read with confidence
+       */
+      unclear: string[];
+      /** Left Out */
+      left_out: boolean;
+      /**
+       * Counts As
+       * @description what it is saved as; null for a row that isn't
+       */
+      counts_as: ("history" | "correction") | null;
+      /**
+       * Alike
+       * @description what it may be the same as: to be answered
+       */
+      alike: components["schemas"]["AlikeOut"][];
+      /**
+       * Different
+       * @description what a person said it isn't the same as
+       */
+      different: components["schemas"]["AlikeOut"][];
+      /** @description what it was left out as the same as */
+      same_as: components["schemas"]["AlikeOut"] | null;
+      /**
+       * Same Gone
+       * @description it was left out as the same as a movement that isn't there any more: to be kept or left out
+       */
+      same_gone: boolean;
+    };
     /** AddressAnswerIn */
     AddressAnswerIn: {
       /**
@@ -2919,6 +3170,50 @@ export interface components {
      * @enum {string}
      */
     AddressCheck: "waiting" | "suggested" | "confirmed" | "not_found" | "failed";
+    /**
+     * AlikeOut
+     * @description A movement that a row of a batch may be the same as.
+     */
+    AlikeOut: {
+      /**
+       * Key
+       * @description names it, in an answer (`other`)
+       */
+      key: string;
+      /**
+       * Where
+       * @description "saved" in the account, "waiting" in a batch sent earlier, or "same_batch": an earlier row of this one
+       * @enum {string}
+       */
+      where: "saved" | "waiting" | "same_batch";
+      /**
+       * Source
+       * @description the file it came from, or the batch's document
+       */
+      source: string;
+      /**
+       * Number
+       * @description its row in a batch
+       */
+      number: number | null;
+      /**
+       * Day
+       * Format: date
+       */
+      day: string;
+      type: components["schemas"]["TransactionType"];
+      /** Raw Action */
+      raw_action: string;
+      /** Security */
+      security: string | null;
+      /** Quantity */
+      quantity: string | null;
+      /** Amount */
+      amount: string;
+      /** Currency */
+      currency: string;
+      property_item: components["schemas"]["PropertyItem"] | null;
+    };
     /** AllocationOut */
     AllocationOut: {
       /**
@@ -5141,6 +5436,39 @@ export interface components {
       holdings?: components["schemas"]["FundHoldingsOut"] | null;
     };
     /**
+     * LeftElsewhereOut
+     * @description A row that another saved batch left out as the same as one of these.
+     */
+    LeftElsewhereOut: {
+      /** Import Id */
+      import_id: number;
+      /** Source */
+      source: string;
+      /** Number */
+      number: number;
+      /**
+       * Day
+       * Format: date
+       */
+      day: string;
+      /** Action */
+      action: string;
+      /** Currency */
+      currency: string;
+      /** Amount */
+      amount: string;
+      /**
+       * Same As
+       * @description the number of the row to be removed that it is the same as: of those with the same one, at most one may be added
+       */
+      same_as: number;
+      /**
+       * May Add
+       * @description false: its day takes no row any more, or it is half of a conversion
+       */
+      may_add: boolean;
+    };
+    /**
      * Locale
      * @enum {string}
      */
@@ -5432,6 +5760,15 @@ export interface components {
       unit: components["schemas"]["PriceUnit"];
       /** Currency */
       currency: string;
+    };
+    /** NeedsPeriodOut */
+    NeedsPeriodOut: {
+      /** Import Id */
+      import_id: number;
+      /** Source */
+      source: string;
+      /** Rows */
+      rows: number;
     };
     /** NewAccountIn */
     NewAccountIn: {
@@ -5820,6 +6157,8 @@ export interface components {
        * @description stands for what this preview says: `seen` in a batch commit
        */
       token: string;
+      /** @description a batch of rows that an assistant prepared; null for a file */
+      added?: components["schemas"]["AddedBatchOut"] | null;
     };
     /**
      * PriceFileOut
@@ -6869,6 +7208,57 @@ export interface components {
       | "none"
       | "unclassified";
     /**
+     * RemovalOut
+     * @description What removing the rows of a saved batch does.
+     */
+    RemovalOut: {
+      /** Rows */
+      rows: number;
+      /**
+       * First
+       * Format: date
+       */
+      first: string;
+      /**
+       * Last
+       * Format: date
+       */
+      last: string;
+      /**
+       * Period From
+       * @description the days the batch says it covers
+       */
+      period_from: string | null;
+      /** Period To */
+      period_to: string | null;
+      /**
+       * Needed By
+       * @description other batches with rows on those days only: then the days stay covered
+       */
+      needed_by: components["schemas"]["NeedsPeriodOut"][];
+      /** Left Elsewhere */
+      left_elsewhere: components["schemas"]["LeftElsewhereOut"][];
+      /**
+       * Token
+       * @description stands for all this: `seen` when removing
+       */
+      token: string;
+    };
+    /** RemoveRowsIn */
+    RemoveRowsIn: {
+      /**
+       * Seen
+       * @description the `token` of what was shown
+       */
+      seen: string;
+      /**
+       * Add Back
+       * @description rows of `left_elsewhere` to add now
+       * @default []
+       */
+      add_back: components["schemas"]["AddBackIn"][];
+    };
+    /**
      * ReportCadence
      * @description How often an account's reports are expected (see "Staying up to date"): a monthly,
      *     quarterly or yearly report, or data fetched through an API whenever the user fetches it.
@@ -7342,6 +7732,39 @@ export interface components {
       note: components["schemas"]["NoteOut"];
     };
     /**
+     * SavedBatchOut
+     * @description A saved batch of rows that an assistant prepared.
+     */
+    SavedBatchOut: {
+      /** Id */
+      id: number;
+      /** Account Id */
+      account_id: number;
+      /** Account Name */
+      account_name: string;
+      /** Source */
+      source: string;
+      /** Assistant */
+      assistant: string | null;
+      /**
+       * Sent At
+       * Format: date-time
+       */
+      sent_at: string;
+      /** Rows */
+      rows: number;
+      /**
+       * First
+       * Format: date
+       */
+      first: string;
+      /**
+       * Last
+       * Format: date
+       */
+      last: string;
+    };
+    /**
      * SecurityAnswerIn
      * @description The answer, with what the question showed: if either changed meanwhile, nothing is done
      *     (`question_changed`).
@@ -7775,6 +8198,28 @@ export interface components {
       prices?: components["schemas"]["PriceFileOut"] | null;
       tracks?: components["schemas"]["TrackFileOut"] | null;
       sales?: components["schemas"]["SalesFileOut"] | null;
+    };
+    /**
+     * StatedTotalOut
+     * @description A total that the document states, beside what the rows come to.
+     */
+    StatedTotalOut: {
+      /**
+       * What
+       * @description an action, or money_in, money_out, payout, cash_start or cash_end
+       */
+      what: string;
+      /** Currency */
+      currency: string;
+      /** Stated */
+      stated: string;
+      /**
+       * Found
+       * @description null: it can't be checked
+       */
+      found: string | null;
+      /** Differs */
+      differs: boolean;
     };
     /**
      * StockShareOut
@@ -10009,6 +10454,38 @@ export interface operations {
       };
     };
   };
+  listAddedBatches: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SavedBatchOut"][];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
   listPendingImports: {
     parameters: {
       query?: never;
@@ -10186,6 +10663,121 @@ export interface operations {
       };
       /** @description `import_in_run`: the file waits in a run of approved files */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  answerAddedRows: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        import_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AddedPatch"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ImportOut"];
+        };
+      };
+      /** @description `import_in_run`: the file waits in a run of approved files */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  previewRowRemoval: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        import_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RemovalOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  removeAddedRows: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        import_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RemoveRowsIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
         headers: {
           [name: string]: unknown;
         };

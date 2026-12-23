@@ -21,6 +21,7 @@ type Portfolio = {
 };
 
 const ALL = ["read", "details"];
+const MANAGER = ["read", "details", "prepare", "settings"];
 
 function consent(over: Record<string, unknown> = {}) {
   return {
@@ -29,7 +30,7 @@ function consent(over: Record<string, unknown> = {}) {
     on_this_computer: false,
     asked: ["read"],
     portfolios: [
-      { id: 1, name: "Mine", role: "manage", offered: ALL, has_other_members: false },
+      { id: 1, name: "Mine", role: "manage", offered: MANAGER, has_other_members: false },
       { id: 2, name: "Shared", role: "view", offered: ALL, has_other_members: true },
     ] satisfies Portfolio[],
     demo: null,
@@ -98,6 +99,7 @@ async function open(body: unknown = consent()) {
 }
 
 const details = () => screen.getByRole("checkbox", { name: c.permissions.details.label });
+const prepare = () => screen.getByRole("checkbox", { name: c.permissions.prepare.label });
 const read = () => screen.getByRole("checkbox", { name: c.permissions.read.label });
 const allow = () => screen.getByRole("button", { name: c.consent.allow });
 
@@ -190,6 +192,33 @@ describe("the consent page", () => {
     expect(sent[0]?.body).toEqual({ portfolio_id: 1, allow: ["read", "prepare"], renew: null });
   });
 
+  it("starts preparing unticked for a connection that has it, and says so", async () => {
+    await open(
+      consent({
+        connections: [connection(9, 1, ["read", "prepare"], "2026-12-01T10:00:00Z", null)],
+      }),
+    );
+    expect(screen.getByText(c.consent.allowedNow)).toBeInTheDocument();
+    expect(prepare()).not.toBeChecked();
+    fireEvent.click(allow());
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).toEqual({ portfolio_id: 1, allow: ["read"], renew: 9 });
+  });
+
+  it("doesn't offer preparing in a portfolio the person only views", async () => {
+    await open();
+    fireEvent.click(prepare());
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "2" } });
+    expect(screen.queryByRole("checkbox", { name: c.permissions.prepare.label })).toBeNull();
+    fireEvent.click(allow());
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).toEqual({ portfolio_id: 2, allow: ["read"], renew: null });
+  });
+
   it("starts details unticked again when the portfolio changes", async () => {
     await open();
     fireEvent.click(details());
@@ -205,6 +234,9 @@ describe("the consent page", () => {
 
   it("words the line by role and by other members", async () => {
     await open();
+    // Only while preparing is ticked.
+    expect(screen.queryByText(new RegExp(c.permissions.details.withoutIt))).toBeNull();
+    fireEvent.click(prepare());
     expect(screen.getByText(new RegExp(c.permissions.details.withoutIt))).toBeInTheDocument();
     expect(screen.queryByText(new RegExp(c.permissions.details.managers))).toBeNull();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "2" } });

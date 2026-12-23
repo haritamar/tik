@@ -102,3 +102,93 @@ export function health(id: number, over: Partial<AccountHealth> = {}): AccountHe
     ...over,
   };
 }
+
+type Batch = NonNullable<NonNullable<Import["preview"]>["added"]>;
+type BatchRow = Batch["rows"][number];
+type BatchAlike = BatchRow["alike"][number];
+
+/** A row of rows an assistant prepared: a plain buy of a made-up security. */
+export function addedRow(number: number, over: Partial<BatchRow> = {}): BatchRow {
+  return {
+    number,
+    day: "2026-02-03",
+    action: "buy",
+    security: "7000",
+    name: "Invented Fund",
+    quantity: "10",
+    price: "5.5",
+    amount: "55",
+    currency: "ILS",
+    fee: null,
+    tax: null,
+    through: null,
+    note: null,
+    source_text: `line ${String(number)} of the statement`,
+    unclear: [],
+    left_out: false,
+    counts_as: "history",
+    alike: [],
+    different: [],
+    same_as: null,
+    same_gone: false,
+    ...over,
+  };
+}
+
+/** A movement a row may be the same as. */
+export function alike(key: string, over: Partial<BatchAlike> = {}): BatchAlike {
+  return {
+    key,
+    where: "saved",
+    source: "bank-statement.xlsx",
+    number: null,
+    day: "2026-02-04",
+    type: "BUY",
+    raw_action: "buy",
+    security: "Invented Fund",
+    quantity: "10",
+    amount: "55",
+    currency: "ILS",
+    property_item: null,
+    ...over,
+  };
+}
+
+/** What an assistant sent, as the preview shows it. */
+export function addedBatch(over: Partial<Batch> = {}): Batch {
+  const rows = over.rows ?? [addedRow(1), addedRow(2, { day: "2026-02-10" })];
+  return {
+    assistant: "Helper",
+    source: "Broker statement, email of 03/02",
+    document_from: null,
+    document_to: null,
+    rows_seen: null,
+    rows_sent: rows.length,
+    rows_left_out: rows.filter((r) => r.left_out).length,
+    rows,
+    totals: [],
+    totals_key: null,
+    totals_confirmed: false,
+    ...over,
+  };
+}
+
+/** A batch waiting on Data: its account is known, and it has no period unless it gives `covers`. */
+export function stagedBatch(
+  added: Batch,
+  over: Partial<Import> = {},
+  preview: Partial<NonNullable<Import["preview"]>> = {},
+): Import {
+  return staged(
+    {
+      id: 21,
+      file_name: "added-0123456789ab.json",
+      institution: "manual",
+      period_from: null,
+      period_to: null,
+      period_source: null,
+      ...over,
+    },
+    { added, ready: false, blockers: [], ...preview },
+  );
+}

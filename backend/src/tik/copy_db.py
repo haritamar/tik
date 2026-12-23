@@ -39,11 +39,13 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import (
     JSON,
     Connection,
+    Dialect,
     Engine,
     Integer,
     MetaData,
     String,
     Table,
+    TypeDecorator,
     UniqueConstraint,
     column,
     delete,
@@ -151,10 +153,21 @@ NOT_COPIED = frozenset(
 )
 
 
+class _LeftOut(TypeDecorator[int]):
+    """A reference to a table that isn't copied (the connection a batch was sent through): read as
+    NULL, so it is copied as NULL."""
+
+    impl = Integer
+    cache_ok = True
+
+    def process_result_value(self, value: int | None, dialect: Dialect) -> None:
+        return None
+
+
 def _tables() -> list[Table]:
     """The schema's tables in foreign-key order, without NOT_COPIED, with JSON columns that keep
     a missing value as SQL NULL (the default would write the JSON `null` for a None), so the copy
-    is exact."""
+    is exact but for references to NOT_COPIED, which are left out."""
     metadata = MetaData()
     copies = {
         t.name: t.to_metadata(metadata)
@@ -165,6 +178,14 @@ def _tables() -> list[Table]:
         for col in table.columns:
             if isinstance(col.type, JSON):
                 col.type = JSON(none_as_null=True)
+        for constraint in list(table.foreign_key_constraints):
+            if constraint.elements[0].target_fullname.partition(".")[0] in NOT_COPIED:
+                for col in constraint.columns:
+                    col.type = _LeftOut()
+                for key in constraint.elements:  # it names a table that isn't in this schema
+                    key.parent.foreign_keys.discard(key)
+                    table.foreign_keys.discard(key)
+                table.constraints.discard(constraint)
     return [copies[t.name] for t in Base.metadata.sorted_tables if t.name in copies]
 
 

@@ -24,6 +24,7 @@ from tik.db.session import open_database
 from tik.importers.added import VERSION, AddedRows
 from tik.importers.base import MORTGAGE_PREFIX, ParseError, ReportFile, StatedTotal
 from tik.importers.detect import UnrecognizedFormatError, detect, parse_file
+from tik.ingest.added_answers import Answer, answer
 from tik.ingest.added_rows import ADDED, Kind, Refusal, Reports
 from tik.ingest.rebuild import rebuild
 from tik.ingest.staging import (
@@ -89,9 +90,19 @@ def svc(session: Session, settings: Settings) -> ImportService:
 def add(svc: ImportService, file: ReportFile, left_out: tuple[int, ...] = ()) -> Import:
     imp = svc.stage(file, added=True)
     if left_out:
-        imp.summary_json = {**(imp.summary_json or {}), ADDED: {"left_out": list(left_out)}}
+        answer(svc, imp, left_out, Answer.LEAVE_OUT)
+    keep_all(svc, imp)
     svc.commit(imp.id)
     return imp
+
+
+def keep_all(svc: ImportService, imp: Import) -> None:
+    """Say of every row that looks like another movement that it isn't the same one."""
+    check = svc.preview(imp.id).check
+    assert check is not None
+    for number, row_ in check.rows.items():
+        for other in row_.alike:
+            answer(svc, imp, [number], Answer.DIFFERENT, other.key)
 
 
 def codes(svc: ImportService, file: ReportFile) -> dict[str, object]:
@@ -488,6 +499,7 @@ def test_a_second_copy_staged_at_once_is_refused(svc: ImportService, session: Se
     session.flush()
     two = svc.stage(file, added=True)
     one.status = ImportStatus.STAGED
+    keep_all(svc, two)
     svc.commit(two.id)
     with pytest.raises(ImportError_, match="already added"):
         svc.commit(one.id)
@@ -545,7 +557,10 @@ def test_a_report_over_added_history_replaces_it(
     assert preview.diff is not None
     taken = [*preview.diff.removed, *(old for old, _ in preview.diff.changed)]
     assert [k.item.value_date for k in taken] == [date(2025, 1, 20)]
-    assert "manual_history_runs_past" in [w.code for w in preview.warnings]
+    # It says nothing of a manual file, which there is nothing to do about.
+    assert {"manual_history_runs_past", "added_history_runs_past"} & {
+        w.code for w in preview.warnings
+    } == {"added_history_runs_past"}
     svc.commit(report.id)
     assert len(added(session)) == 1
     before = stored(session)

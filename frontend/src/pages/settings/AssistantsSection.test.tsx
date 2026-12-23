@@ -211,6 +211,28 @@ describe("AI assistants in Settings", () => {
     });
   });
 
+  it("lists what only managers may allow for them, and for a viewer who still has it", async () => {
+    renderWithProviders(<AssistantsSection />);
+    expect(await screen.findByText(p.prepare.label)).toBeInTheDocument();
+    expect(screen.getByText(p.settings.label)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(p.details.withoutIt))).toBeNull();
+    cleanup();
+    connections = [conn({ allowed: ["read", "prepare"] })];
+    renderWithProviders(<AssistantsSection />);
+    // The assistant can prepare without full details: said while it is allowed.
+    expect(await screen.findByText(new RegExp(p.details.withoutIt))).toBeInTheDocument();
+    cleanup();
+    role = "view";
+    renderWithProviders(<AssistantsSection />);
+    expect(await screen.findByText(p.prepare.label)).toBeInTheDocument();
+    expect(screen.queryByText(p.settings.label)).toBeNull();
+    cleanup();
+    connections = [conn()];
+    renderWithProviders(<AssistantsSection />);
+    expect(await screen.findByText(p.details.label)).toBeInTheDocument();
+    expect(screen.queryByText(p.prepare.label)).toBeNull();
+  });
+
   it("disconnects after asking, and can be cancelled", async () => {
     renderWithProviders(<AssistantsSection />);
     fireEvent.click(await screen.findByRole("button", { name: "Disconnect Helper" }));

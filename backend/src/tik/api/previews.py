@@ -17,6 +17,9 @@ from sqlalchemy.orm import Session
 from tik.api.errors import ApiError, ErrorOut
 from tik.api.schemas import (
     AccountQuestionOut,
+    AddedBatchOut,
+    AddedRowOut,
+    AlikeOut,
     CandidateOut,
     ChangedRowOut,
     DiffOut,
@@ -26,6 +29,7 @@ from tik.api.schemas import (
     ImportRunOut,
     PreviewOut,
     RowOut,
+    StatedTotalOut,
     UnknownActionOut,
     note_out,
 )
@@ -39,7 +43,9 @@ from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.base import ParseError, ReportFile, UnreadReportError
 from tik.importers.detect import SpreadsheetTooLargeError, UnrecognizedFormatError
 from tik.importers.kraken import LOCAL_TZ
+from tik.importers.manual import CORRECTION_ACTION
 from tik.importers.workbook import WorkbookError
+from tik.ingest import added_checks, added_rows
 from tik.ingest.assign import Decision, decide, default_name, may_create, needs_kind
 from tik.ingest.fingerprint import RowIdentity
 from tik.ingest.raw_store import UNREADABLE_DAYS, sha256_hex, unreadable_store
@@ -173,6 +179,72 @@ def previewed(service: ImportService, imp: Import) -> Preview:
         )
 
 
+def _alike(of: added_checks.Alike) -> AlikeOut:
+    return AlikeOut(
+        key=of.key, where=of.where.value, source=of.source, number=of.number, day=of.day,
+        type=of.type, raw_action=of.raw_action, security=of.security, quantity=of.quantity,
+        amount=of.amount, currency=of.currency, property_item=of.property_item,
+    )  # fmt: skip
+
+
+def _sent_day(text: str | None) -> date | None:
+    try:
+        return date.fromisoformat(text or "")
+    except ValueError:
+        return None
+
+
+def _added(imp: Import, preview: Preview) -> AddedBatchOut | None:
+    """What a batch of added rows says, and what is asked of a person about it."""
+    batch, check = preview.batch, preview.check or added_checks.BatchCheck()
+    if batch is None:
+        return None
+    summary = imp.summary_json or {}
+    left_out = set(added_rows.answers(imp).get(added_rows.LEFT_OUT) or ())
+    kinds = {
+        k.item.file_row_index: "correction"
+        if k.item.raw_action.startswith(CORRECTION_ACTION)
+        else "history"
+        for k in (preview.diff.added if preview.diff else [])
+    }
+    rows = []
+    for row in batch.sent:
+        said, found = row.cells.get, check.rows.get(row.number) or added_checks.RowCheck(row.number)
+        rows.append(
+            AddedRowOut(
+                number=row.number, day=_sent_day(said("date")), action=said("action"),
+                security=said("security"), name=said("name"), quantity=said("quantity"),
+                price=said("price"), amount=said("amount"), currency=said("currency"),
+                fee=said("fee"), tax=said("tax"), through=said("through"), note=said("note"),
+                source_text=row.source_text, unclear=list(row.unclear),
+                left_out=row.number in left_out,
+                counts_as=kinds.get(row.number),
+                alike=[_alike(a) for a in found.alike],
+                different=[_alike(a) for a in found.different],
+                same_as=None if found.same is None else _alike(found.same),
+                same_gone=found.same_gone,
+            )
+        )  # fmt: skip
+    return AddedBatchOut(
+        assistant=summary.get(added_rows.ASSISTANT),
+        source=batch.source,
+        document_from=batch.period[0] if batch.period else None,
+        document_to=batch.period[1] if batch.period else None,
+        rows_seen=batch.rows_seen,
+        rows_sent=len(batch.sent),
+        rows_left_out=len(left_out),
+        rows=rows,
+        totals=[
+            StatedTotalOut(
+                what=t.what, currency=t.currency, stated=t.stated, found=t.found, differs=t.differs
+            )
+            for t in check.totals
+        ],
+        totals_key=check.digest if check.differences else None,
+        totals_confirmed=check.totals_confirmed,
+    )
+
+
 def build_preview(
     service: ImportService, imp: Import, preview: Preview | None = None
 ) -> PreviewOut:
@@ -216,6 +288,7 @@ def build_preview(
         holdings_replaced=preview.holdings_replaced,
         ready=not_ready(imp, preview) is None,
         token=preview.token,
+        added=_added(imp, preview),
     )
 
 
@@ -223,7 +296,9 @@ ROW_LISTS = ("added_rows", "removed_rows", "changed_rows")
 
 
 def _without_rows(stored: Any) -> Any:
-    """A stored preview with its diff's row lists emptied (the counts stay)."""
+    """A stored preview with its diff's row lists, and a batch's rows, emptied (the counts stay)."""
+    if isinstance(stored, dict) and isinstance(stored.get("added"), dict):
+        stored = {**stored, "added": {**stored["added"], "rows": []}}
     if not isinstance(stored, dict) or not isinstance(stored.get("diff"), dict):
         return stored
     return {**stored, "diff": {**stored["diff"], **{name: [] for name in ROW_LISTS}}}

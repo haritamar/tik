@@ -15,11 +15,6 @@ from tik.importers.manual import CURRENCIES
 
 About = Literal["reports", "rows", "answers", "security_facts"]
 
-NOT_YET = (
-    "tik can't take this from an assistant yet. Tell the person what you found, and where, and "
-    "that nothing was sent to tik."
-)
-
 # A row's action, and what it is. A test holds it equal to what tik reads.
 ROW_ACTIONS = {
     "buy": "a purchase of a security",
@@ -74,11 +69,17 @@ TEXTS: dict[About, Instructions] = {
             "Amounts and prices are positive, in whole shekels or dollars and never in agorot or "
             f"cents. Currencies: {', '.join(sorted(CURRENCIES))}.",
             "The fee and the tax of a trade go with the trade, and not as rows of their own.",
-            "Where each was read: the words or the line of the document.",
+            "Where each was read: the words or the line of the document, in `source_text`.",
+            "What the document is, in `source`, such as: statement of March, email of 03/05.",
+            "The totals the document states, its period, and for a picture or a scan how many "
+            "rows you see in it (`rows_seen`). tik compares them with the rows.",
+            "`covers` only for days before the account's first official report, and only when the "
+            "document lists everything that happened in the account on those days.",
         ],
         ask=[
             "Which account it is, when the document doesn't say.",
-            "Any figure that is unclear. Say that it is unclear, and never guess it.",
+            "Any figure that is unclear, before you send it. If it stays unclear, leave it empty "
+            "and name the field in `unclear`. Never guess it: such a row can't be saved.",
             "Whether the document lists everything that happened in its period.",
         ],
         checks=[
@@ -86,8 +87,15 @@ TEXTS: dict[About, Instructions] = {
             "other days the official report of those days is needed.",
             "That a trade's amount is the units times the price, within 0.5%.",
             "That an account whose cash is outside it gets no deposit or withdrawal.",
+            "Whether a row looks like a movement tik already has: the same direction, currency "
+            "and amount, at most 10 days apart. The person says whether it is the same one.",
+            "That a total the document states is what its rows come to.",
+            "A property's rows can't be sent yet.",
         ],
-        how=NOT_YET,
+        how="Send them with stage_rows. They wait on Data in tik, where the person sees each row "
+        "beside its source, answers what tik asks, can leave rows out, and saves them. They can't "
+        "change a row there: to correct one, send the whole batch again with `replaces`, before "
+        "the person has answered anything about it.",
     ),
     "answers": Instructions(
         about="answers",

@@ -44,6 +44,7 @@ from tik.db.models import (
     Account,
     ActionMapping,
     AllowedPerson,
+    ConnectorClient,
     Cpi,
     ErrorLog,
     FundMetadata,
@@ -62,6 +63,9 @@ from tik.db.models import (
     Transaction,
     User,
     UserSecret,
+)
+from tik.db.models import (
+    Connection as ConnectionRow,
 )
 from tik.db.session import make_engine, open_database
 from tik.db.types import Money
@@ -241,6 +245,34 @@ def test_copies_every_table_exactly(
     names = sorted(p.name for p in source.raw.iterdir())
     assert raw_bucket.names("raw/") == [f"raw/{n}" for n in names]
     assert f"raw files: {len(names)} copied, 0 already there" in out
+
+
+@postgres
+def test_the_connection_that_sent_rows_is_left_out(source: Source, raw_bucket: FakeBucket) -> None:
+    """Connections aren't copied, so the copied batch names none."""
+    db = open_database(source.settings)
+    with db.sessions.begin() as session:
+        client = ConnectorClient(
+            address="https://assistant.example/client.json", name="Helper", redirect_uris=[],
+            fresh_until=datetime.now(UTC),
+        )  # fmt: skip
+        session.add(client)
+        session.flush()
+        sent = ConnectionRow(
+            user_id=session.scalars(select(User.id)).one(), client_id=client.id,
+            portfolio_id=session.scalars(select(Portfolio.id).order_by(Portfolio.id)).first(),
+            host="assistant.example", allowed="read prepare", session_version=1,
+            agreed_at=datetime.now(UTC),
+        )  # fmt: skip
+        session.add(sent)
+        session.flush()
+        session.scalars(select(Import)).one().connection_id = sent.id
+    db.close()
+    assert main(copy_args(source)) == 0
+    db = open_database(get_settings())
+    with db.sessions() as session:
+        assert session.scalars(select(Import.connection_id)).all() == [None]
+    db.close()
 
 
 @postgres
@@ -985,13 +1017,15 @@ def test_a_target_with_only_the_demo_is_copied_into(
 def test_the_sources_own_demo_comes_with_the_copy(
     source: Source, raw_bucket: FakeBucket, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Both demos are of one day, so their raw files are the same ones."""
+    """Both demos are of one day, so their raw files are the same ones, but for the rows that an
+    assistant sent, which name an account of their own demo."""
     with monkeypatch.context() as local:
         local.delenv("TIK_RAW_BUCKET")
         with_demo(source.settings, monkeypatch)
     with_demo(get_settings(), monkeypatch)
     names = sorted(f"raw/{p.name}" for p in source.raw.iterdir())
-    assert set(raw_bucket.names("raw/")) < set(names)
+    there = {n for n in raw_bucket.names("raw/") if not n.endswith(".json")}
+    assert there < set(names)
     assert main(copy_args(source)) == 0
     assert target_counts() == source_counts(source)
     assert [demo for _, demo in target_portfolios()].count(True) == 1

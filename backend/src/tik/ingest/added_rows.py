@@ -25,10 +25,20 @@ from tik.importers.manual import VERSION as HISTORY_VERSION
 COVERING_VERSIONS = (HISTORY_VERSION, ADDED_VERSION)
 
 # In an added import's summary_json, the answers about its rows, by their number in the file:
-# {"left_out": [3], "kinds": {"1": "history"}, "totals_confirmed": true}. `kinds` is written when
-# it is saved, and holds every saved row.
+# {"left_out": [3, 4], "same": {"4": "a fingerprint"}, "different": {"2": ["a fingerprint"]},
+#  "totals_confirmed": "a digest", "kinds": {"1": "history"}, "removed": true}.
+# `left_out` holds every row that isn't added, so also those in `same`: left out as the same
+# movement as the named row of the account. `different`: rows a person said aren't the same one.
+# `totals_confirmed` names the differences that were shown (`added_checks.BatchCheck.digest`).
+# `kinds` is written when it is saved, and holds every saved row. `removed`: its rows were removed
+# after it was saved, and only the days it covers stay.
 ADDED = "added"
 LEFT_OUT, KINDS = "left_out", "kinds"
+SAME, DIFFERENT = "same", "different"
+TOTALS_CONFIRMED, REMOVED = "totals_confirmed", "removed"
+# Beside them in summary_json: who sent it, by the name it gave itself, and why it ended when no
+# person discarded it.
+ASSISTANT, ENDED = "assistant", "ended"
 
 
 class Kind(StrEnum):
@@ -100,6 +110,58 @@ def reports_of(session: Session, account: Account, covers: tuple[date, date] | N
 
 def answers(imp: Import) -> dict[str, Any]:
     return dict((imp.summary_json or {}).get(ADDED) or {})
+
+
+def is_removed(imp: Import) -> bool:
+    return bool(answers(imp).get(REMOVED))
+
+
+def batches(session: Session, account_id: int) -> list[Import]:
+    """The account's saved batches, oldest first."""
+    return list(
+        session.scalars(
+            select(Import)
+            .where(
+                Import.account_id == account_id,
+                Import.status == ImportStatus.COMMITTED,
+                Import.parser_version == ADDED_VERSION,
+            )
+            .order_by(Import.id)
+        )
+    )
+
+
+def needing(session: Session, imp: Import) -> list[tuple[Import, int]]:
+    """The other batches with history rows on days that only this one's period covers, and how
+    many rows each."""
+    if imp.period_from is None or imp.period_to is None or imp.account_id is None:
+        return []
+    account = session.get_one(Account, imp.account_id)
+    covered = list(reports_of(session, account, None).manual)
+    covered.remove((imp.period_from, imp.period_to))
+    out = []
+    for other in batches(session, imp.account_id):
+        if other.id == imp.id:
+            continue
+        days = session.scalars(
+            select(Transaction.value_date).where(
+                Transaction.import_id == other.id,
+                Transaction.value_date.between(imp.period_from, imp.period_to),
+                Transaction.raw_action.startswith(HISTORY_ACTION, autoescape=True),
+            )
+        )
+        if count := sum(not any(a <= day <= b for a, b in covered) for day in days):
+            out.append((other, count))
+    return out
+
+
+def end_unneeded(session: Session, account_id: int) -> None:
+    """A batch whose rows were removed stays for the days it covers only while other added rows need
+    them. One at a time, as two may cover the same days."""
+    for imp in batches(session, account_id):
+        if is_removed(imp) and not needing(session, imp):
+            imp.status = ImportStatus.DISCARDED
+            session.flush()
 
 
 def not_added() -> ColumnElement[bool]:
