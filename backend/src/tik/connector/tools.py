@@ -85,8 +85,8 @@ TOOLS: list[ConnectorTool] = [
         "list_missing",
         "List missing data",
         "What tik lacks to show the portfolio in full, and what would help: overdue reports, days "
-        "no report covers, securities without a price, a ticker, a fee or a class, and a "
-        "mortgage's monthly notices.",
+        "no report covers, securities without a price, a ticker, a fee or a class, months without "
+        "rent, and a mortgage's monthly notices.",
         Permission.READ,
         list_missing,
     ),
@@ -147,11 +147,12 @@ TOOLS: list[ConnectorTool] = [
         "stage_rows",
         "Send rows for approval",
         "Send movements that you read from a document (an email, a letter, a photo, a statement "
-        "tik can't read) for one account, up to 200 at once. Nothing is saved: the rows wait in "
-        "tik until the person checks and approves them there. Call get_instructions about rows "
-        "first, and list_accounts for the account's id and the days a row may be added on. Never "
-        "send rows of an official report (the person adds its file in tik), a figure you computed, "
-        "or a guess: leave an unclear field empty and name it in `unclear`. tik checks the rows "
+        "tik can't read) for one account or property, up to 200 at once. Nothing is saved: the "
+        "rows wait in tik until the person checks and approves them there. First call "
+        "get_instructions about rows (about property_rows for a property's rent and costs), and "
+        "list_accounts for the account's id and the days a row may be added on. Never send rows "
+        "of an official report (the person adds its file in tik), a figure you computed, or a "
+        "guess: leave an unclear field empty and name it in `unclear`. tik checks the rows "
         "against what it has and answers with what the person will be asked; tell them, with the "
         "link. To correct rows that still wait, send them all again with `replaces`.",
         Permission.PREPARE,

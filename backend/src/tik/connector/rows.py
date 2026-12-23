@@ -19,11 +19,12 @@ from tik.api.previews import build_preview, previewed, store_preview_on
 from tik.api.schemas import Money
 from tik.connections import lock_user
 from tik.connector import calling
+from tik.connector.accounts import row_days
 from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, day, listed
 from tik.connector.oauth import Caller
 from tik.connector.proposing import still_allowed
-from tik.db.enums import AccountKind, ImportStatus, TransactionType
+from tik.db.enums import AccountKind, ImportStatus, Institution, PropertyItem, TransactionType
 from tik.db.models import Account, Connection, ConnectorClient, Import, Portfolio
 from tik.importers.added import SUFFIX, write
 from tik.importers.added import VERSION as ADDED_VERSION
@@ -42,7 +43,10 @@ MAX_ROWS = 200
 MAX_ASKED = 50  # pairs of alike rows in an answer: equal rows of one day make thousands
 MAX_WAITING = 20  # batches of a portfolio
 ID = "rows-"  # what a batch's id starts with, as later kinds of prepared data have their own
-READ = "Read get_instructions about rows, then send the batch again."
+READ = (
+    "Read get_instructions about rows (about property_rows for a property), then send the batch "
+    "again."
+)
 
 Figure = Annotated[
     str,
@@ -54,11 +58,14 @@ Figure = Annotated[
 Action = Literal[
     "buy", "sell", "deposit", "withdrawal", "transfer_in", "transfer_out", "dividend", "interest",
     "fee", "tax", "conversion_out", "conversion_in",
+    # A property's, with deposit and withdrawal above.
+    "rent", "management_fee", "repair", "insurance", "property_tax", "accounting", "other_cost",
+    "improvement", "purchase_costs", "purchase_payment",
 ]  # fmt: skip
 Currency = Literal["ILS", "USD", "EUR", "GBP", "CHF", "JPY", "CAD", "AUD"]
 Unclear = Literal[
-    "date", "action", "security", "name", "quantity", "price", "currency", "amount", "fee", "tax",
-    "note",
+    "date", "action", "through", "security", "name", "quantity", "price", "currency", "amount",
+    "fee", "tax", "note",
 ]  # fmt: skip
 
 
@@ -75,7 +82,16 @@ class SentRow(_In):
         default="",
         description="which way it went; the amount itself is positive. fee and tax: a payment of "
         "its own, not the fee of a trade. A conversion is two rows on one day: conversion_out in "
-        "the currency paid and conversion_in in the one received",
+        "the currency paid and conversion_in in the one received. A property's rows take only "
+        "deposit (sent to its manager), withdrawal (paid out by its manager) and the actions from "
+        "rent on, which only a property takes",
+    )
+    through: Literal["owner", "manager", "mortgage", ""] = Field(
+        default="",
+        description="only for a property: whose hands the money went through. owner: paid or "
+        "received directly. manager: a property manager paid or collected it for the owner. "
+        "mortgage: only a purchase_payment that the loan paid. Required but for purchase_costs, "
+        "purchase_payment, deposit and withdrawal",
     )
     security: str = Field(
         default="",
@@ -105,7 +121,7 @@ class SentRow(_In):
     )
     unclear: list[Unclear] = Field(
         default=[],
-        max_length=11,
+        max_length=12,
         description="fields you couldn't read with confidence. Leave such a figure empty, never "
         "guess it. A row with any is shown to the person and can't be saved",
     )
@@ -117,9 +133,10 @@ class Days(_In):
 
 
 class StatedTotal(_In):
-    what: Action | Literal["money_in", "money_out", "cash_start", "cash_end"] = Field(
+    what: Action | Literal["money_in", "money_out", "payout", "cash_start", "cash_end"] = Field(
         description="the total of an action, or: all money in, all money out, cash held before "
-        "the first row and after the last"
+        "the first row and after the last. For a property these are of the cash its manager holds, "
+        "money_out is without the payout, and payout is what the manager paid the owner"
     )
     currency: Currency
     amount: Annotated[str, Field(pattern=r"^-?\d{1,15}(\.\d{1,8})?$")] = Field(
@@ -135,6 +152,7 @@ class AskedAlike(BaseModel):
     )
     day: date
     action: TransactionType
+    property_item: PropertyItem | None = Field(description="what a property's movement is")
     security: str | None
     units: Money | None
     amount: Money
@@ -184,17 +202,18 @@ def _refused(why: str) -> ToolError:
     return ToolError(f"Nothing was sent: {why}. {READ}")
 
 
-def _account(session: Session, who: Caller, account_id: int) -> Account:
+def _account(session: Session, who: Caller, account_id: int, today: date) -> Account:
     account = session.get(Account, account_id) if 0 < account_id < 2**31 else None
     if account is None or account.portfolio_id != who.portfolio_id:
         raise ToolError(
             f"Nothing was sent: there is no account {account_id} in this portfolio. "
             "list_accounts lists them."
         )
-    if account.account_kind is AccountKind.PROPERTY:
+    if account.account_kind is AccountKind.PROPERTY and not row_days(session, account, today):
         raise ToolError(
-            "Nothing was sent: tik can't take a property's rows from an assistant yet. The person "
-            "enters them in tik."
+            "Nothing was sent: this property has no value yet, and a row counts only from its "
+            "first one on. The person first enters what it was bought for, or what it was worth on "
+            "a day, in tik."
         )
     return account
 
@@ -296,10 +315,50 @@ def _asked(number: int, of: Alike) -> AskedAlike:
     """A movement tik has, by what a person needs to tell it: never the report's own words, which
     can hold an account's number, nor the file it came from."""
     return AskedAlike(
-        row=number, where=of.where.value, day=of.day, action=of.type, security=of.security,
+        row=number, where=of.where.value, day=of.day, action=of.type,
+        property_item=of.property_item, security=of.security,
         units=None if of.quantity is None else abs(of.quantity), amount=abs(of.amount),
         currency=of.currency,
     )  # fmt: skip
+
+
+# What a check says of the person's own figures. Without full details none is said, and nor is
+# whether a check of a balance or a price failed: sending guesses would find the figure out.
+FIGURES = {"amount", "typed_amount", "total_amount", "price"}
+REPLACED = (
+    "The {what} in these rows will count instead of those the person typed with the property. If "
+    "these aren't all of them, the missing ones have to be sent too"
+)
+WITHOUT_FIGURES = {
+    "added_costs_replaced": REPLACED.format(what="costs of buying"),
+    "added_payments_replaced": REPLACED.format(what="payments of the price"),
+}
+SEEN_IN_TIK = (
+    "tik compares these rows with the cash the property's manager holds, or with its price. The "
+    "person sees the result in tik: it isn't said here, as they didn't allow full details"
+)
+
+
+def _notes(names: Names, notes: list[Note]) -> list[str]:
+    if names.details:
+        return [_note(names, n) for n in notes]
+    return [
+        WITHOUT_FIGURES.get(n.code) or _note(names, n)
+        for n in notes
+        if n.code in WITHOUT_FIGURES or not FIGURES & n.params.keys()
+    ]
+
+
+def _compared(preview: Preview | None) -> bool:
+    """Whether the batch has rows of a property that are compared with a figure of it: told by what
+    was sent, never by what the comparison found."""
+    if preview is None or preview.batch is None or preview.institution is not Institution.MANUAL:
+        return False
+    return any(
+        row.cells.get("through") == "manager"
+        or row.cells.get("action") in ("withdrawal", "deposit", "purchase_payment")
+        for row in preview.batch.sent
+    )
 
 
 def _note(names: Names, note: Note) -> str:
@@ -326,12 +385,12 @@ def _staged(
             for t in check.differences
             if t.found is not None
         ],
-        to_settle=[
-            _note(names, note)
-            for note in (preview.conflicts if preview else [])
-            if note.code not in ASKED_APART
-        ],
-        notes=[_note(names, note) for note in (preview.warnings if preview else [])],
+        to_settle=_notes(
+            names,
+            [n for n in (preview.conflicts if preview else []) if n.code not in ASKED_APART],
+        ),
+        notes=_notes(names, preview.warnings if preview else [])
+        + ([SEEN_IN_TIK] if not names.details and _compared(preview) else []),
         approve_at=data_page(),
     )
 
@@ -348,8 +407,9 @@ def _line(a: AskedAlike) -> str:
     }[a.where]
     units = f"{a.units:f} units, " if a.units is not None else ""
     security = f" of {a.security}" if a.security else ""
+    what = _words(a.property_item or a.action)
     return (
-        f"row {a.row} may be the {_words(a.action)}{security} on {day(a.day)}, {units}"
+        f"row {a.row} may be the {what}{security} on {day(a.day)}, {units}"
         f"{a.currency} {a.amount:f} ({where})"
     )
 
@@ -412,7 +472,7 @@ def _lock(session: Session, who: Caller) -> None:
 
 
 def stage_rows(
-    account_id: Annotated[int, Field(description="from list_accounts; not a property")],
+    account_id: Annotated[int, Field(description="from list_accounts: an account or a property")],
     source: Annotated[
         str,
         Field(
@@ -432,7 +492,8 @@ def stage_rows(
         Days | None,
         Field(
             description="only for days before the account's first official report, and only when "
-            "the document lists everything that happened in the account on them"
+            "the document lists everything that happened in the account on them. Never for a "
+            "property"
         ),
     ] = None,
     period: Annotated[
@@ -473,7 +534,12 @@ def stage_rows(
                 drop_created_account(session, session.get_one(Import, stale))
             session.commit()  # they ended, also when this batch is refused
             _lock(session, who)
-        account = _account(session, who, account_id)
+        account = _account(session, who, account_id, today)
+        is_home = account.account_kind is AccountKind.PROPERTY
+        if is_home and covers is not None:
+            raise _refused("a property's rows need no `covers`, so leave it out")
+        if not is_home and any(total.what == "payout" for total in totals or []):
+            raise _refused("a payout is a total of a property's manager only")
         file = ReportFile(
             clean_file_name(f"{said}{SUFFIX}"),
             write(

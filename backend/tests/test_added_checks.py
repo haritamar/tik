@@ -17,9 +17,25 @@ from sqlalchemy.orm import Session
 from tik.analytics.report import manual_history_note
 from tik.api.previews import build_preview, stored_preview
 from tik.config import Settings, get_settings
-from tik.db.enums import AccountKind, CashModel, ImportStatus, Institution, TransactionType
+from tik.db.enums import (
+    AccountKind,
+    CashModel,
+    ImportStatus,
+    Institution,
+    Occupancy,
+    PropertyValueKind,
+    TransactionType,
+)
 from tik.db.migrate import migrate
-from tik.db.models import Account, Import, ImportSecurity, Portfolio, StagedTransaction, Transaction
+from tik.db.models import (
+    Account,
+    Import,
+    ImportSecurity,
+    Portfolio,
+    Property,
+    StagedTransaction,
+    Transaction,
+)
 from tik.db.session import open_database
 from tik.importers.added import write
 from tik.importers.base import ReportFile
@@ -36,8 +52,10 @@ from tik.ingest.staging import (
     ImportService,
     PreviewChangedError,
 )
+from tik.properties import Value, add_property, set_costs, set_payments
 from tik.reconcile.coverage import Window
 from tik.reconcile.health import account_health
+from tik.reconcile.typed_rows import Cost, Payment
 
 from .test_added import add, added, batch, deposit, keep_all, rebuilt, row, stored
 from .test_manual import correction, manual, official_otsar
@@ -431,51 +449,142 @@ def test_a_row_left_out_as_the_same_counts_in_the_documents_totals(
     assert conflicts(svc, imp) == []
 
 
-def test_a_propertys_payout_is_a_total_of_its_own(svc: ImportService, session: Session) -> None:
-    home = Account(
-        portfolio_id=svc.portfolio_id, institution=Institution.MANUAL, display_name="Flat",
-        account_kind=AccountKind.PROPERTY, cash_model=CashModel.INSIDE, base_currency="ILS",
-    )  # fmt: skip
-    session.add(home)
-    session.flush()
-    rows = [
-        row("2025-03-01", action="rent", through="manager", currency="ILS", amount="4000"),
-        row("2025-03-01", action="management_fee", through="manager", currency="ILS", amount="320"),
-        row("2025-03-05", action="withdrawal", currency="ILS", amount="3680"),
-        row("2025-03-07", action="repair", through="owner", currency="ILS", amount="90"),
-    ]
-    stated = [total("money_in", "4000"), total("money_out", "320"), total("payout", "3680"),
-              total("cash_start", "0"), total("cash_end", "0"), total("repair", "90")]  # fmt: skip
-    imp = send(svc, home, *rows, covers=None, totals=stated)
-    assert check(svc, imp).differences == []
+# --- a property ---
 
 
-def test_one_row_of_purchase_costs_warns_that_it_replaces_those_typed(
-    svc: ImportService, session: Session
-) -> None:
-    """They count again once the batch's rows are removed."""
-    from tik.db.enums import Occupancy, PropertyValueKind
-    from tik.properties import Value, add_property, set_costs
-    from tik.reconcile.typed_rows import Cost
-
-    home = add_property(
+def flat(svc: ImportService, session: Session) -> Account:
+    """Bought for 900,000 on 05/01/2025."""
+    details = add_property(
         session, session.get_one(Portfolio, svc.portfolio_id), name="Flat", country="IL",
         city="Haifa", occupancy=Occupancy.RENTED, has_mortgage=False, area_sqm=D(60),
         today=date(2026, 11, 1), index_series=None,
         first=Value(date(2025, 1, 5), D(900_000), PropertyValueKind.PURCHASE),
     )  # fmt: skip
-    set_costs(session, home, [Cost(D(31_000))], date(2026, 11, 1))
-    account = session.get_one(Account, home.account_id)
-    bill = row("2025-01-06", action="purchase_costs", currency="ILS", amount="700")
-    imp = send(svc, account, bill, covers=None)
+    return session.get_one(Account, details.account_id)
+
+
+def home_row(action: str, amount: str, day: str, through: str = "") -> dict[str, Any]:
+    more = {"through": through} if through else {}
+    return row(day, action=action, currency="ILS", amount=amount, **more)
+
+
+def of_home(svc: ImportService, home: Account, *rows: dict[str, Any], **top: Any) -> Import:
+    return send(svc, home, *rows, **{"covers": None, **top})
+
+
+REPAIR = home_row("repair", "500", "2025-03-10", "owner")
+
+
+@pytest.mark.parametrize(
+    ("saved", "sent", "alike"),
+    [
+        (REPAIR, home_row("repair", "500", "2025-04-24", "manager"), True),  # 45 days
+        (REPAIR, home_row("repair", "500", "2025-04-25", "manager"), False),
+        (REPAIR, home_row("repair", "500.01", "2025-03-10", "owner"), False),
+        (REPAIR, home_row("other_cost", "500", "2025-04-01", "manager"), True),
+        # The owner's is stored above zero, the manager's below: money out both times.
+        (REPAIR, home_row("improvement", "500", "2025-04-01", "owner"), True),
+        (home_row("improvement", "500", "2025-03-10", "owner"),
+         home_row("improvement", "500", "2025-04-01", "manager"), True),
+        (REPAIR, home_row("rent", "500", "2025-03-10", "owner"), False),
+        (REPAIR, home_row("deposit", "500", "2025-03-10"), False),
+        # What comes every month: only days apart, and a fee never.
+        (home_row("rent", "4000", "2025-03-01", "owner"),
+         home_row("rent", "4000", "2025-03-11", "manager"), True),
+        (home_row("rent", "4000", "2025-03-01", "owner"),
+         home_row("rent", "4000", "2025-04-01", "owner"), False),
+        (home_row("withdrawal", "4000", "2025-03-01"),
+         home_row("withdrawal", "4000", "2025-03-31"), False),
+        (home_row("management_fee", "320", "2025-03-01", "manager"),
+         home_row("management_fee", "320", "2025-03-01", "manager"), False),
+        (home_row("management_fee", "500", "2025-03-10", "manager"), REPAIR, False),
+    ],
+)  # fmt: skip
+def test_what_looks_like_the_same_movement_of_a_property(
+    saved: dict[str, Any], sent: dict[str, Any], alike: bool, svc: ImportService, session: Session
+) -> None:
+    home = flat(svc, session)
+    first = of_home(svc, home, saved, source="a bill")
+    later = of_home(svc, home, sent, source="a statement")
+    assert asked(svc, later) == ({1: [("waiting", 1)]} if alike else {})
+    svc.commit(first.id)
+    assert asked(svc, later) == ({1: [("saved", 1)]} if alike else {})
+
+
+def test_a_document_that_lists_a_cost_every_month_isnt_asked_about(
+    svc: ImportService, session: Session
+) -> None:
+    months = [home_row("other_cost", "200", f"2025-0{m}-01", "owner") for m in range(2, 7)]
+    imp = of_home(svc, flat(svc, session), *months, months[-1])
+    assert asked(svc, imp) == {6: [("same_batch", 5)]}
+
+
+def test_a_propertys_payout_is_a_total_of_its_own(svc: ImportService, session: Session) -> None:
+    rows = [
+        home_row("rent", "4000", "2025-03-01", "manager"),
+        home_row("management_fee", "320", "2025-03-01", "manager"),
+        home_row("withdrawal", "3680", "2025-03-05"),
+        home_row("repair", "90", "2025-03-07", "owner"),
+    ]
+    stated = [total("money_in", "4000"), total("money_out", "320"), total("payout", "3680"),
+              total("cash_start", "0"), total("cash_end", "0"), total("repair", "90")]  # fmt: skip
+    imp = of_home(svc, flat(svc, session), *rows, totals=stated)
+    assert check(svc, imp).differences == []
+
+
+def test_a_total_of_improvements_counts_both_who_paid(svc: ImportService, session: Session) -> None:
+    rows = [home_row("improvement", "600", "2025-03-01", "owner"),
+            home_row("improvement", "400", "2025-03-01", "manager")]  # fmt: skip
+    imp = of_home(svc, flat(svc, session), *rows, totals=[total("improvement", "1000")])
+    assert check(svc, imp).differences == []
+
+
+@pytest.mark.parametrize("item", ["purchase_costs", "purchase_payment"])
+def test_rows_that_count_instead_of_those_typed_say_so(
+    item: str, svc: ImportService, session: Session
+) -> None:
+    """A typed one is never offered as the same: a row left out for it, with another saved, would
+    count nowhere. They count again once the batch's rows are removed."""
+    home, today = flat(svc, session), date(2026, 11, 1)
+    details = session.get_one(Property, home.id)
+    if item == "purchase_costs":
+        set_costs(session, details, [Cost(D(31_000)), Cost(D(700))], today)
+    else:
+        typed = [Payment(date(2025, 1, 5), D(31_000)), Payment(date(2025, 1, 5), D(700))]
+        set_payments(session, details, typed, today)
+    rows = [home_row(item, "700", "2025-01-06"), home_row(item, "55", "2025-01-07")]
+    imp = of_home(svc, home, *rows)
+    assert asked(svc, imp) == {}
     [note] = svc.preview(imp.id).warnings
-    assert note.code == "property_costs_replaced"
-    assert (note.params["amount"], note.params["typed_amount"]) == ("700", "31000")
-    assert amounts(session) == [31_000]
+    code = "added_costs_replaced" if item == "purchase_costs" else "added_payments_replaced"
+    assert note.code == code
+    assert (note.params["amount"], note.params["typed_amount"]) == ("755", "31700")
+    assert amounts(session) == [700, 31_000]
     svc.commit(imp.id)
-    assert amounts(session) == [700]
+    assert amounts(session) == [55, 700]
+    assert svc.preview(of_home(svc, home, home_row(item, "8", "2025-05-01")).id).warnings == []
     remove(svc, imp, removal(svc, imp).token)
-    assert amounts(session) == [31_000]
+    assert amounts(session) == [700, 31_000]
+
+
+def test_payments_in_several_batches_stay_within_the_price(
+    svc: ImportService, session: Session, settings: Settings
+) -> None:
+    home = flat(svc, session)
+    first = of_home(svc, home, home_row("purchase_payment", "600000", "2025-01-05"))
+    later = of_home(svc, home, home_row("purchase_payment", "600000", "2025-06-01", "mortgage"))
+    fits = of_home(svc, home, home_row("purchase_payment", "300000", "2025-06-01"))
+    assert conflicts(svc, later) == []
+    svc.commit(first.id)
+    [note] = svc.preview(later.id).conflicts
+    assert note.code == "property_payments_with_saved_above_price"
+    assert [note.params[k] for k in ("amount", "total_amount", "price")] == [
+        "600000", "1200000", "900000"]  # fmt: skip
+    svc.commit(fits.id)
+    svc.discard(later.id)
+    before = stored(session)
+    rebuilt(session, settings)
+    assert stored(session) == before
 
 
 # --- a rebuild ---

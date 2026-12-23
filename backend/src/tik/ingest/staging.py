@@ -56,6 +56,7 @@ from tik.db.models import (
     LoanNotice,
     LoanYear,
     Portfolio,
+    PropertyRow,
     Security,
     StagedTransaction,
     Transaction,
@@ -103,7 +104,13 @@ from tik.reconcile.chains import Step
 from tik.reconcile.quiet import MAX_DAYS
 from tik.reconcile.track_estimate import TRACK_ACTIONS, derive_track_estimates
 from tik.reconcile.transfers import DERIVED_ARRIVAL, clear_outcome, remove_derived
-from tik.reconcile.typed_rows import TYPED_ACTIONS, costs_of, derive_typed_rows, stated_by_file
+from tik.reconcile.typed_rows import (
+    TYPED_ACTIONS,
+    costs_of,
+    derive_typed_rows,
+    payments_of,
+    stated_by_file,
+)
 from tik.reconcile.unreported import (
     COMMITTED_SEQ,
     UNREPORTED_PARSER,
@@ -1030,18 +1037,35 @@ class ImportService(Matching):
                     rows=listed(paid),
                 )
             )
-        elif paid and (total := sum((r.amount_ccy for r in paid), Decimal(0))) > (home.price or 0):
-            out.append(
-                Note(
-                    "property_payments_above_price",
-                    f"the file's payments of the price come to {total:,.2f} "
-                    f"{account.base_currency}, more than the price of {home.price:,.2f}: index "
-                    "linkage paid on top of the contract price is a cost of buying",
-                    amount=total,
-                    price=home.price,
-                    currency=account.base_currency,
+        elif paid and home.price is not None:
+            total = sum((r.amount_ccy for r in paid), Decimal(0))
+            in_all = total + self._payments_beside(account, result)
+            if total > home.price:
+                out.append(
+                    Note(
+                        "property_payments_above_price",
+                        f"the file's payments of the price come to {total:,.2f} "
+                        f"{account.base_currency}, more than the price of {home.price:,.2f}: index "
+                        "linkage paid on top of the contract price is a cost of buying",
+                        amount=total,
+                        price=home.price,
+                        currency=account.base_currency,
+                    )
                 )
-            )
+            elif in_all > home.price:
+                out.append(
+                    Note(
+                        "property_payments_with_saved_above_price",
+                        f"these payments of the price, {total:,.2f} {account.base_currency}, come "
+                        f"to {in_all:,.2f} with those saved before, more than the price of "
+                        f"{home.price:,.2f}: one may be saved already, and index linkage paid on "
+                        "top of the contract price is a cost of buying",
+                        amount=total,
+                        total_amount=in_all,
+                        price=home.price,
+                        currency=account.base_currency,
+                    )
+                )
         if early := [r for r in result.transactions if r.value_date < home.start]:
             out.append(
                 Note(
@@ -1055,37 +1079,93 @@ class ImportService(Matching):
             )
         return out
 
-    def _costs_replaced(self, account: Account, result: ParseResult) -> Note | None:
-        """That the file's costs of buying will count instead of those typed in the property's
-        form, unless a saved row of a file already does. (A row in another currency is a conflict
-        of its own.)"""
-        costs = [
-            r.amount_ccy
-            for r in result.transactions
-            if r.property_item is PropertyItem.PURCHASE_COSTS
-            and r.currency == account.base_currency
-        ]
-        if not costs:
-            return None
-        home = load_home(self.session, account)
-        typed = sum((r.amount for r in costs_of(self.session, account.id)), Decimal(0))
-        if (
-            home is None
-            or not home.has_purchase  # typed costs count only with a purchase
-            or not typed
-            or stated_by_file(self.session, account.id)
-        ):
-            return None
-        amount = sum(costs, Decimal(0))
-        return Note(
-            "property_costs_replaced",
-            f"this file's costs of buying, {amount:,.2f} {account.base_currency}, will count "
-            f"instead of the {typed:,.2f} {account.base_currency} entered with the "
-            "property. If the file doesn't list them all, add the missing ones to it",
-            amount=amount,
-            typed_amount=typed,
-            currency=account.base_currency,
+    def _payments_beside(self, account: Account, result: ParseResult) -> Decimal:
+        """What the property's saved payments of its price come to, that will count beside those of
+        this file: not the typed ones, nor those of a file that this one replaces. A rebuild asks
+        nothing new of a file it saves again."""
+        if self._replaying is not None:
+            return Decimal(0)
+        saved = select(Transaction.amount_ccy).where(
+            Transaction.account_id == account.id,
+            Transaction.property_item == PropertyItem.PURCHASE_PAYMENT,
+            Transaction.raw_action.not_in(TYPED_ACTIONS),
         )
+        if result.added is None and result.period_from and result.period_to:
+            saved = saved.where(
+                or_(
+                    ~added_rows.not_added(),
+                    ~Transaction.value_date.between(result.period_from, result.period_to),
+                )
+            )
+        return sum(self.session.scalars(saved).all(), Decimal(0))
+
+    def _typed_replaced(self, account: Account, result: ParseResult) -> list[Note]:
+        """That the file's costs of buying, or its payments of the price, will count instead of all
+        those typed in the property's form, unless a saved row of a file already does. (A row in
+        another currency is a conflict of its own.)"""
+        home = load_home(self.session, account)
+        if home is None or not home.has_purchase:  # the typed ones count only with a purchase
+            return []
+        batch = result.added is not None
+        rest = (
+            "If these aren't all of them, the missing ones have to be sent too"
+            if batch
+            else "If the file doesn't list them all, add the missing ones to it"
+        )
+
+        def replaced(item: PropertyItem, typed: list[PropertyRow]) -> tuple[Decimal, Decimal, str]:
+            """What the file's come to and what the typed ones do, and both in words; nothing where
+            none is replaced."""
+            given = sum(
+                (
+                    r.amount_ccy
+                    for r in result.transactions
+                    if r.property_item is item and r.currency == account.base_currency
+                ),
+                Decimal(0),
+            )
+            entered = sum((r.amount for r in typed), Decimal(0))
+            if not given or not entered or stated_by_file(self.session, account.id, item):
+                return Decimal(0), Decimal(0), ""
+            currency = account.base_currency
+            return (
+                given,
+                entered,
+                (
+                    f"{given:,.2f} {currency}, will count instead of the {entered:,.2f} {currency} "
+                    f"entered with the property. {rest}"
+                ),
+            )
+
+        out = []
+        given, entered, said = replaced(
+            PropertyItem.PURCHASE_COSTS, costs_of(self.session, account.id)
+        )
+        if said:
+            out.append(
+                Note(
+                    "added_costs_replaced" if batch else "property_costs_replaced",
+                    f"the costs of buying in {'these rows' if batch else 'this file'}, {said}",
+                    amount=given,
+                    typed_amount=entered,
+                    currency=account.base_currency,
+                )
+            )
+        given, entered, said = replaced(
+            PropertyItem.PURCHASE_PAYMENT, payments_of(self.session, account.id)
+        )
+        if said:
+            out.append(
+                Note(
+                    "added_payments_replaced" if batch else "property_payments_replaced",
+                    f"the payments of the price in {'these rows' if batch else 'this file'}, "
+                    f"{said}",
+                    amount=given,
+                    typed_amount=entered,
+                    currency=account.base_currency,
+                )
+            )
+        return out
 
     def _manager_owed(
         self, account: Account, result: ParseResult, d: Diff[Transaction, ParsedTransaction]
@@ -1544,8 +1624,7 @@ class ImportService(Matching):
                 account = self.session.get(Account, imp.account_id)
                 if account is not None:
                     preview.conflicts += self._row_conflicts(account, result)
-                    if (replaced := self._costs_replaced(account, result)) is not None:
-                        preview.warnings.append(replaced)
+                    preview.warnings += self._typed_replaced(account, result)
                 if imp.parser_version == CORRECTION_VERSION:
                     blocked = len(preview.conflicts)
                     for report, inside in self._inside_reports(imp.account_id, result):
@@ -1725,12 +1804,9 @@ class ImportService(Matching):
         preview.conflicts += self._unanswered(preview.check, result)
         preview.warnings += self._twice(preview.check)
         if account.account_kind is AccountKind.PROPERTY:
-            for note in (
-                self._costs_replaced(account, result),
-                self._manager_owed(account, result, preview.diff),
-            ):
-                if note is not None:
-                    preview.warnings.append(note)
+            preview.warnings += self._typed_replaced(account, result)
+            if (owed := self._manager_owed(account, result, preview.diff)) is not None:
+                preview.warnings.append(owed)
 
     def _same_removed(self, account_id: int, d: Diff[Transaction, ParsedTransaction]) -> list[Note]:
         """The file drops rows that a saved batch left its own out for, as the same movement: then

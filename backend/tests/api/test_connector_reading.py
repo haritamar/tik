@@ -9,7 +9,7 @@ import json
 import re
 from collections.abc import Iterator
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from sqlalchemy import delete, select, update
@@ -19,10 +19,11 @@ from tik.analytics.series import month_end
 from tik.api.analytics_schemas import MessageOut, PriceGapOut
 from tik.api.routes import datahealth
 from tik.connector import accounts, missing, tools
-from tik.connector.instructions import ROW_ACTIONS, TEXTS
+from tik.connector.instructions import PROPERTY_ROW_ACTIONS, ROW_ACTIONS, TEXTS
 from tik.connector.names import HIDDEN, hide_long_numbers, hide_parts
 from tik.connector.permissions import Permission
 from tik.connector.questions import TYPES
+from tik.connector.rows import Action
 from tik.db.base import Base
 from tik.db.enums import (
     AccountKind,
@@ -34,7 +35,7 @@ from tik.db.enums import (
     TransactionType,
 )
 from tik.db.models import Account, Import, Portfolio, Security, Transaction
-from tik.importers.manual import ACTIONS
+from tik.importers.manual import ACTIONS, PROPERTY_ACTIONS
 from tik.reconcile import fund_questions, health
 from tik.reconcile.freshness import local_today
 
@@ -42,10 +43,12 @@ from .. import test_mortgage_notices as mortgages
 from .. import test_same_fund as funds
 from .. import test_track_estimate as pensions
 from ..analytics.test_known import World
+from ..test_property_rows import rows_file
 from .connector import Assistant
 from .connector_portfolio import KINDS, Made, brokerage, questions_of_every_kind
 from .test_auth import db, fake, hosted  # noqa: F401 (fixtures)
 from .test_connector import OTHER, a, b, documents, pid, share  # noqa: F401 (fixtures)
+from .test_imports import commit, staged, upload
 from .test_people import ADMIN, MANAGER
 from .test_properties import add
 
@@ -709,6 +712,28 @@ def test_a_mortgages_missing_notices_are_suggested_as_on_data(a: Assistant) -> N
     assert on_data() == [] and suggested() == []
 
 
+def test_months_without_rent(a: Assistant, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Of a rented property, since the first whole month it is known in, up to the last one."""
+    monkeypatch.setattr(missing, "local_today", lambda: date(2023, 9, 15))
+    client = a.browser.client
+    known = {"date": "2023-01-10", "amount": "900000", "kind": "purchase"}
+    home = add(client, name="Home", first_value=known)["account_id"]
+    add(client, name="Own", first_value=known, occupancy="lived_in")
+    add(client, name="New", first_value={**known, "date": "2023-08-02"})
+    rent = [f"{d},rent,owner,ILS,4000,," for d in ("28/02/2023", "01/03/2023", "05/06/2023")]
+    imp = staged(upload(client, **{"r.csv": rows_file(*rent)})["r.csv"])
+    assert commit(client, imp["id"]).status_code == 200
+    a.connect(pid(a.browser))
+    data, text = result(a, "list_missing")
+    found = [m for m in data["missing"] if m["kind"] == "no_rent"]
+    says_all(text, found)
+    assert [(m["account"]["id"], m["start"], m["end"]) for m in found] == [
+        (home, "2023-04-01", "2023-05-31"),
+        (home, "2023-07-01", "2023-08-31"),
+    ]
+    assert "4000" not in text and "suggestion" in found[0]["helps"]
+
+
 def test_notices_of_a_year_with_no_statement_yet(a: Assistant) -> None:
     client = a.browser.client
     portfolio = pid(a.browser)
@@ -769,6 +794,9 @@ def test_the_instructions(a: Assistant) -> None:
         for line in (*stored.send, *stored.ask, *stored.checks, stored.how):
             assert line in text
     assert ROW_ACTIONS.keys() == ACTIONS.keys()
+    assert PROPERTY_ROW_ACTIONS.keys() == PROPERTY_ACTIONS.keys()
+    sent = set(get_args(Action))
+    assert sent == ACTIONS.keys() | {str(item) for item in PROPERTY_ACTIONS}
     wrong = a.call("get_instructions", about="passwords").json()["result"]
     assert wrong["isError"] is True
 

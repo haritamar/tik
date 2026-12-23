@@ -11,9 +11,10 @@ from mcp_types import CallToolResult
 from pydantic import Field
 
 from tik.connector.calling import ToolAnswer, answer
+from tik.db.enums import PropertyItem
 from tik.importers.manual import CURRENCIES
 
-About = Literal["reports", "rows", "answers", "security_facts"]
+About = Literal["reports", "rows", "property_rows", "answers", "security_facts"]
 
 # A row's action, and what it is. A test holds it equal to what tik reads.
 ROW_ACTIONS = {
@@ -29,6 +30,23 @@ ROW_ACTIONS = {
     "tax": "a tax paid, as a movement of its own",
     "conversion_out": "the currency paid in a conversion",
     "conversion_in": "the currency received in a conversion, as a second row on the same day",
+}
+# The same of a property's.
+PROPERTY_ROW_ACTIONS = {
+    PropertyItem.RENT: "rent a tenant paid, before any deduction, on the day it was collected",
+    PropertyItem.MANAGEMENT_FEE: "a property manager's fee",
+    PropertyItem.REPAIR: "a repair or upkeep, which keeps the property as it was: a running cost",
+    PropertyItem.INSURANCE: "its insurance",
+    PropertyItem.PROPERTY_TAX: "municipal tax (arnona) or another tax on it",
+    PropertyItem.ACCOUNTING: "bookkeeping, or a tax return about it",
+    PropertyItem.OTHER_COST: "any other running cost, such as a building committee's",
+    PropertyItem.IMPROVEMENT: "a renovation or an addition: money put into the property, which "
+    "raises its value by the same amount",
+    PropertyItem.PURCHASE_COSTS: "a cost of buying it beside the price: a lawyer, an agent, "
+    "purchase tax",
+    PropertyItem.PURCHASE_PAYMENT: "a payment of its price",
+    PropertyItem.WITHDRAWAL: "what a manager paid out to the owner",
+    PropertyItem.DEPOSIT: "what the owner sent a manager",
 }
 
 
@@ -90,12 +108,70 @@ TEXTS: dict[About, Instructions] = {
             "Whether a row looks like a movement tik already has: the same direction, currency "
             "and amount, at most 10 days apart. The person says whether it is the same one.",
             "That a total the document states is what its rows come to.",
-            "A property's rows can't be sent yet.",
+            "A property's rent and costs have actions of their own: read property_rows for them.",
         ],
         how="Send them with stage_rows. They wait on Data in tik, where the person sees each row "
         "beside its source, answers what tik asks, can leave rows out, and saves them. They can't "
         "change a row there: to correct one, send the whole batch again with `replaces`, before "
         "the person has answered anything about it.",
+    ),
+    "property_rows": Instructions(
+        about="property_rows",
+        send=[
+            "A property's rent and costs, as a document states them, with the property's id from "
+            "list_accounts as `account_id`.",
+            "For each: its date, its action, `through`, the property's own currency and its "
+            "amount, always positive.",
+            "Actions: " + "; ".join(f"{k}: {v}" for k, v in PROPERTY_ROW_ACTIONS.items()) + ".",
+            "`through` says whose hands the money went through: owner when the owner paid or "
+            "received it directly, manager when a property manager did for them. deposit, "
+            "withdrawal and purchase_costs go one way only and need none. A purchase_payment is "
+            "the owner's, or the mortgage's (mortgage) when the loan paid it.",
+            "Rent: the whole rent, and what was taken off it as rows of their own. One row for "
+            "each payment, never a year's rent divided by months.",
+            "A manager's statement: every line of it through manager: the rent, the fee, each "
+            "repair or bill they paid, and the payout as withdrawal, on the day it was paid. Send "
+            "the period, the totals it states (all money in, all money out, the payout, the cash "
+            "at the start and at the end) and how many rows you see. A bill the owner paid isn't "
+            "in it.",
+            "Money a manager sent the owner, seen in a bank's line or an email, is a withdrawal "
+            "and never rent: the rent itself is in the manager's statement, and would count twice.",
+            "Insurance: the premium that was paid, on the day it was paid, not the sum insured. "
+            "One paid in instalments is a row for each payment.",
+            "Accounting: the bill for this property's books or tax return.",
+            "Repairs: what was paid, on the day of the payment (the bill's day when that isn't "
+            "known, and say so in `note`), with VAT.",
+            "All of the costs of buying in one batch, and all payments of the price in one: they "
+            "count instead of those the person typed in tik, not beside them.",
+            "Where each was read, in `source_text`, and what the document is, in `source`, such "
+            "as: insurance bill, email of 03/05.",
+            "No `covers`: a bill says nothing of the days around it.",
+        ],
+        ask=[
+            "Which property it is, when the document doesn't say.",
+            "Who paid or collected it, the owner or a manager, when the document doesn't say. "
+            "The two count differently, so never guess it.",
+            "Whether a work on the property kept it as it was (repair) or put money into it "
+            "(improvement), when it isn't plain. The two have opposite effects on the return. If "
+            "it stays unclear, name `action` in `unclear`: the row then can't be saved.",
+            "Any figure or day that is unclear, before you send it.",
+        ],
+        checks=[
+            "That the property has a value, and that no row is from before its first one.",
+            "That every amount is in the property's own currency. Never convert one yourself.",
+            "Whether a row looks like a movement tik already has: money the same way, in the same "
+            "amount, at most 10 days apart, or 45 for what doesn't come every month (a repair, an "
+            "insurance, a tax), as a bill and a manager's statement can both have it. The person "
+            "says whether it is the same one. A manager's fee is never asked about, so don't send "
+            "a statement's rows twice.",
+            "That a total the document states is what its rows come to. Money in, money out and "
+            "cash are of what a manager holds, so for a bill send no total or its action's.",
+            "That more doesn't leave a manager's cash than came in, and that the payments of the "
+            "price don't come to more than the price.",
+        ],
+        how="Send them with stage_rows. They wait on Data in tik until the person checks and "
+        "saves them, and nothing saved before is replaced. A property's values and what similar "
+        "homes sold for can't be sent: the person enters them in tik.",
     ),
     "answers": Instructions(
         about="answers",
@@ -158,7 +234,8 @@ def get_instructions(
         About,
         Field(
             description="reports: an institution's own files. rows: movements read from another "
-            "document. answers: tik's open questions. security_facts: a security's ticker, price, "
+            "document. property_rows: a property's rent, costs and managers' statements. answers: "
+            "tik's open questions. security_facts: a security's ticker, price, "
             "fee or class"
         ),
     ],

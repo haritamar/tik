@@ -183,7 +183,7 @@ export function stagedBatch(
     {
       id: 21,
       file_name: "added-0123456789ab.json",
-      institution: "manual",
+      institution: "excellence",
       period_from: null,
       period_to: null,
       period_source: null,

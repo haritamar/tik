@@ -3113,7 +3113,7 @@ export interface components {
       tax: string | null;
       /**
        * Through
-       * @description a property's: owner or manager
+       * @description a property's: owner, manager or mortgage
        */
       through: string | null;
       /** Note */

@@ -129,11 +129,18 @@ class Names:
         the days stay, and `rows`, the numbers of the rows it is about."""
         if self.details:
             return text
-        if rows:
-            before, found, after = text.partition(rows)
-            return f"{self.note(before)}{found}{self.note(after)}"
-        parts = _DAY.split(text)
-        return "".join(p if i % 2 else hide_long_numbers(p) for i, p in enumerate(parts))
+        out = []
+        for i, part in enumerate(_DAY.split(text)):  # a row's number can stand in a day
+            found = rows and re.search(rf"(?<!\d){re.escape(rows)}(?!\d)", part)
+            if i % 2:
+                out.append(part)
+            elif found:
+                before, after = part[: found.start()], part[found.end() :]
+                out += [hide_long_numbers(before), found[0], hide_long_numbers(after)]
+                rows = None
+            else:
+                out.append(hide_long_numbers(part))
+        return "".join(out)
 
     def security(self, security_id: int) -> SecurityRef:
         s = self.session.get_one(Security, security_id)

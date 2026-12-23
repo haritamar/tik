@@ -36,14 +36,18 @@ from tik.db.models import (
 from tik.importers.added import VERSION
 from tik.reconcile.freshness import local_today
 
+from ..test_property_rows import rows_file
 from .connector import Assistant
 from .test_auth import db, error, fake, hosted  # noqa: F401 (fixtures)
 from .test_connector import OTHER, a, b, documents, pid, share  # noqa: F401 (fixtures)
+from .test_imports import commit, staged, upload
 from .test_people import ADMIN, MANAGER
+from .test_properties import add as add_home
 
 pytestmark = pytest.mark.postgres  # access control, locks and the queue
 
 NUMBER = "77-1083912"
+TYPED_YEAR = "01/01/2025,31/12/2025"
 
 
 def account(a: Assistant, name: str = "Broker", **over: Any) -> int:
@@ -302,7 +306,9 @@ def test_another_portfolios_account_and_batch_dont_exist(ready: Assistant) -> No
     [
         ({"rows": [paid(amount="1,000")]}, "amount"),
         ({"rows": [paid(amount="-5")]}, "amount"),
-        ({"rows": [paid(action="rent")]}, "action"),
+        ({"rows": [paid(action="rent")]}, "unknown action 'rent'"),
+        ({"rows": [paid(action="gift")]}, "action"),
+        ({"rows": [paid(through="owner")]}, "through"),
         ({"rows": [paid(currency="shekels")]}, "currency"),
         ({"rows": [paid(day="10/03/2025")]}, "date"),
         ({"rows": [paid(amount="")]}, "row 1"),  # missing, and not said to be unclear
@@ -317,7 +323,7 @@ def test_another_portfolios_account_and_batch_dont_exist(ready: Assistant) -> No
         ({"covers": {"first": "2025-02-01", "last": "2025-01-01"}}, "covers"),
         ({"covers": {"first": "2025-01-01", "last": "2099-01-01"}}, "covers"),
         ({"period": {"first": "2025-02-01", "last": "2025-01-01"}}, "period"),
-        ({"totals": [{"what": "payout", "currency": "ILS", "amount": "1"}]}, "totals"),
+        ({"totals": [{"what": "payout", "currency": "ILS", "amount": "1"}]}, "payout"),
         ({"replaces": "rows-x"}, "rows-x"),
         ({"replaces": "rows-²"}, "rows-"),
     ],
@@ -337,7 +343,7 @@ def test_days_that_havent_come_and_accounts_that_take_none(ready: Assistant) -> 
     assert "hasn't come" in refusal(a, to, paid(tomorrow))
     assert stage(a, to, paid(local_today().isoformat()), covers=None)[0]["status"] == "waiting"
     flat = account(a, "Flat", account_kind=AccountKind.PROPERTY, institution=Institution.MANUAL)
-    assert "property" in refusal(a, flat)
+    assert "has no value yet" in refusal(a, flat, covers=None)
     coins = account(a, "Coins", account_kind=AccountKind.CRYPTO, institution=Institution.KRAKEN)
     assert "Nothing was sent" in refusal(a, coins)
     assert len(imports(a)) == 1
@@ -381,7 +387,7 @@ def test_what_looks_like_a_saved_movement_is_asked_without_its_own_words(
     data, text = stage(a, to, buy, covers=None)
     [asked] = data["asked_about"]
     assert asked == {
-        "row": 1, "where": "saved", "day": "2025-03-08", "action": "BUY",
+        "row": 1, "where": "saved", "day": "2025-03-08", "action": "BUY", "property_item": None,
         "security": asked["security"], "units": "10", "amount": "150", "currency": "ILS",
     }  # fmt: skip
     assert asked["security"] in text and "08/03/2025" in text and "10 units" in text
@@ -628,3 +634,118 @@ def test_an_admins_assistant_has_no_admins_rights(ready: Assistant) -> None:
     b.enter(ADMIN)
     shown = b.client.get(f"/api/imports/{number(data)}", headers={"X-Tik-Portfolio": str(pid(b))})
     assert shown.status_code == 200 and shown.json()["preview"]["added"]["rows"]
+
+
+# --- a property ---
+
+
+def flat(a: Assistant) -> int:
+    first = {"date": "2025-01-05", "amount": "900000", "kind": "purchase"}
+    return int(add_home(a.browser.client, name="Flat", first_value=first)["account_id"])
+
+
+def of_home(action: str, amount: str, day: str, **over: Any) -> dict[str, Any]:
+    return {"date": day, "action": action, "currency": "ILS", "amount": amount, **over}
+
+
+def home_rows(a: Assistant) -> list[tuple[str | None, D]]:
+    with db(a.browser.client).sessions() as s:
+        found = s.scalars(select(Transaction).order_by(Transaction.value_date, Transaction.id))
+        return [(t.property_item, t.amount_ccy) for t in found]
+
+
+def test_a_bill_leaves_the_rent_before_it_in_place_and_a_statement_asks_about_it(
+    ready: Assistant,
+) -> None:
+    a, b, home = ready, ready.browser, flat(ready)
+    typed = rows_file("01/02/2025,rent,owner,ILS,4000,,", home="Flat", covers=TYPED_YEAR)
+    imp = staged(upload(b.client, **{"rent.csv": typed})["rent.csv"])
+    assert commit(b.client, imp["id"]).status_code == 200
+    bills = [of_home("insurance", "890", "2025-02-01", through="owner"),
+             of_home("repair", "500", "2025-03-10", through="owner")]  # fmt: skip
+    data, text = stage(a, home, *bills, source="two bills", covers=None)
+    assert data["to_settle"] == data["asked_about"] == data["notes"] == [], text
+    shown = get(a, f"/api/imports/{number(data)}")["preview"]
+    assert (shown["diff"]["added"], shown["diff"]["removed"]) == (2, 0)
+    assert shown["added"]["rows"][0]["through"] == "owner"
+    assert commit(b.client, number(data)).status_code == 200
+    kept = [("rent", D(4000)), ("insurance", D(-890)), ("repair", D(-500))]
+    assert home_rows(a) == kept
+    # The manager's statement of the month after has the same repair.
+    lines = [of_home("rent", "4000", "2025-04-01", through="manager"),
+             of_home("management_fee", "320", "2025-04-01", through="manager"),
+             of_home("repair", "500", "2025-04-02", through="manager"),
+             of_home("withdrawal", "3180", "2025-04-09")]  # fmt: skip
+    stated = [{"what": w, "currency": "ILS", "amount": n} for w, n in
+              (("money_in", "4000"), ("money_out", "820"), ("payout", "3180"))]  # fmt: skip
+    data, text = stage(a, home, *lines, source="statement", covers=None, totals=stated)
+    assert data["totals_differ"] == []
+    [asked] = data["asked_about"]
+    assert (asked["row"], asked["property_item"], asked["amount"]) == (3, "repair", "500")
+    assert "row 3 may be the repair on 10/03/2025" in text
+    [row] = [r for r in get(a, f"/api/imports/{number(data)}")["preview"]["added"]["rows"]
+             if r["alike"]]  # fmt: skip
+    body = {"rows": [3], "answer": "same", "other": row["alike"][0]["key"]}
+    url = f"/api/imports/{number(data)}/added"
+    assert b.client.patch(url, json={"answers": [body]}).status_code == 200
+    assert commit(b.client, number(data)).status_code == 200
+    assert home_rows(a)[3:] == [
+        ("rent", D(4000)), ("management_fee", D(-320)), ("withdrawal", D(-3180))]  # fmt: skip
+
+
+def test_what_a_propertys_rows_cant_be(ready: Assistant) -> None:
+    a, home = ready, flat(ready)
+    bill = of_home("repair", "500", "2025-03-10", through="owner")
+    assert "no `covers`" in refusal(a, home, bill)
+    assert "'through'" in refusal(a, home, bill | {"through": ""}, covers=None)
+    assert "unknown action 'buy'" in refusal(a, home, bill | {"action": "buy"}, covers=None)
+    assert imports(a) == []
+    # Before the property is known: the day stays whole, though it has the row's number in it.
+    data, text = stage(a, home, bill | {"date": "2025-01-04"}, covers=None)
+    [why] = data["to_settle"]
+    assert "known from 05/01/2025, and row(s) 1 are" in why and why in text
+    unsure = bill | {"unclear": ["action", "through"], "through": "", "action": ""}
+    data, _ = stage(a, home, unsure, covers=None)
+    assert "row(s) 1 have a figure" in data["to_settle"][0]
+
+
+def test_without_details_what_a_property_holds_and_cost_cant_be_guessed(a: Assistant) -> None:
+    """Rows that fit and rows that don't get the same answer, however small the difference; with
+    full details it is said. The person sees it on Data."""
+    home, b = flat(a), a.browser
+    rent = rows_file("01/02/2025,rent,manager,ILS,4321,,", home="Flat", covers=TYPED_YEAR)
+    imp = staged(upload(b.client, **{"rent.csv": rent})["rent.csv"])
+    assert commit(b.client, imp["id"]).status_code == 200
+
+    def said(action: str, amount: str) -> tuple[list[str], list[str], list[str]]:
+        row = of_home(action, amount, "2025-03-02")
+        data, _ = stage(a, home, row, covers=None, source=f"{action} {amount}")
+        shown = get(a, f"/api/imports/{number(data)}")["preview"]
+        codes = [n["code"] for n in shown["warnings"] + shown["conflicts"]]
+        return data["to_settle"], data["notes"], codes
+
+    guesses: list[tuple[str, str, list[str]]] = [
+        ("withdrawal", "4321", []),
+        ("withdrawal", "4326", ["property_cash_negative"]),
+        ("purchase_payment", "900000", []),
+        ("purchase_payment", "900001", ["property_payments_above_price"]),
+    ]
+    a.connect(pid(b), "prepare")
+    for action, amount, codes in guesses:
+        assert said(action, amount) == ([], [connector_rows.SEEN_IN_TIK], codes)
+    costs = {"costs": [{"amount": "7"}]}
+    assert b.client.patch(f"/api/properties/{home}", json=costs).status_code == 200
+    replaced = connector_rows.WITHOUT_FIGURES["added_costs_replaced"]
+    assert said("purchase_costs", "8") == ([], [replaced], ["added_costs_replaced"])
+    a.connect(pid(b), "prepare", "details")
+    assert "5.00 ILS" in said("withdrawal", "4326.00")[1][0]
+    assert "900,000.00" in said("purchase_payment", "900001.00")[0][0]
+
+
+def test_a_waiting_batch_goes_with_its_property(ready: Assistant) -> None:
+    a, home = ready, flat(ready)
+    stage(a, home, of_home("repair", "500", "2025-03-10", through="owner"), covers=None)
+    kept, _ = stage(a, account(a))
+    assert a.browser.client.delete(f"/api/properties/{home}?rows=0").status_code == 204
+    assert [x["id"] for x in prepared(a)] == [kept["id"]]
+    assert [i.id for i in imports(a)] == [number(kept)]

@@ -121,6 +121,36 @@ describe("the card of rows an assistant prepared", () => {
     expect(screen.getByText(a.correctLine)).toBeInTheDocument();
   });
 
+  it("names a property's rows by what they are, and whose hands the money went through", async () => {
+    open(
+      stagedBatch(
+        addedBatch({
+          rows: [
+            addedRow(1, { action: "withdrawal", through: null }),
+            addedRow(2, { action: "purchase_payment", through: "mortgage" }),
+            addedRow(3, { action: "repair", through: null, unclear: ["through"] }),
+          ],
+          totals: [
+            { what: "rent", currency: "ILS", stated: "4000", found: "4000", differs: false },
+            { what: "payout", currency: "ILS", stated: "3680", found: "3680", differs: false },
+          ],
+        }),
+        { institution: "manual" },
+      ),
+    );
+    const items = en.data.propertyItems;
+    const first = await screen.findByRole("listitem", { name: "Row 1" });
+    expect(within(first).getByText(items.withdrawal)).toBeInTheDocument();
+    expect(within(first).queryByText(a.countsAsHistory)).toBeNull();
+    expect(within(first).queryByText(a.fields.through)).toBeNull();
+    expect(within(rowOf(2)).getByText(items.purchase_payment)).toBeInTheDocument();
+    expect(within(rowOf(2)).getByText(a.through.mortgage)).toBeInTheDocument();
+    expect(within(rowOf(3)).getByText(a.fields.through)).toBeInTheDocument();
+    expect(within(rowOf(3)).getByText(a.notReadMark)).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: items.rent })).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: a.what.payout })).toBeInTheDocument();
+  });
+
   it("says when the assistant has no name", async () => {
     open(stagedBatch(addedBatch({ assistant: null })));
     expect(await screen.findByText(a.preparedByAnon)).toBeInTheDocument();

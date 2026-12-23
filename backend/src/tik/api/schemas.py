@@ -1099,7 +1099,7 @@ class AddedRowOut(BaseModel):
     currency: str | None
     fee: str | None
     tax: str | None
-    through: str | None = Field(description="a property's: owner or manager")
+    through: str | None = Field(description="a property's: owner, manager or mortgage")
     note: str | None
     source_text: str | None = Field(description="the words of the document it was read from")
     unclear: list[str] = Field(description="the fields that couldn't be read with confidence")

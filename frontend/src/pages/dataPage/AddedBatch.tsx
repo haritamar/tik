@@ -56,12 +56,14 @@ function useFigures() {
   };
 }
 
-function useActionWord() {
+/** An action in words. A property's are named by what they are: its withdrawal is what the manager
+ * paid out. */
+function useActionWord(ofProperty: boolean) {
   const { t } = useTranslation();
   return (action: string | null): string =>
     action === null
       ? "—"
-      : t([`data.added.action.${action}`, `data.propertyItems.${action}`], {
+      : t(ofProperty ? `data.propertyItems.${action}` : `data.added.action.${action}`, {
           defaultValue: action,
         });
 }
@@ -113,10 +115,10 @@ function Figure({ label, value, unclear }: { label: string; value: ReactNode; un
   );
 }
 
-function RowFigures({ row }: { row: AddedRow }) {
+function RowFigures({ row, ofProperty }: { row: AddedRow; ofProperty: boolean }) {
   const { t } = useTranslation();
   const f = useFigures();
-  const action = useActionWord();
+  const action = useActionWord(ofProperty);
   const unclear = new Set<string>(row.unclear);
   const f2 = (key: string) => t(`data.added.fields.${key}`);
   const currency = row.currency;
@@ -198,11 +200,15 @@ function RowFigures({ row }: { row: AddedRow }) {
           unclear={unclear.has("tax")}
         />
       )}
-      {row.through !== null && (
+      {(row.through !== null || unclear.has("through")) && (
         <Figure
           label={f2("through")}
-          value={t(`data.added.through.${row.through}`, { defaultValue: row.through })}
-          unclear={false}
+          value={
+            row.through === null
+              ? null
+              : t(`data.added.through.${row.through}`, { defaultValue: row.through })
+          }
+          unclear={unclear.has("through")}
         />
       )}
       {(row.note !== null || unclear.has("note")) && (
@@ -278,12 +284,14 @@ function Side({ title, children }: { title: string; children: ReactNode }) {
 /** One likely duplicate: the row and the movement beside each other, and the question. */
 function AlikeQuestion({
   row,
+  ofProperty,
   other,
   canManage,
   answering,
   onAnswer,
 }: {
   row: AddedRow;
+  ofProperty: boolean;
   other: Alike;
   canManage: boolean;
   answering: boolean;
@@ -292,7 +300,7 @@ function AlikeQuestion({
   const { t } = useTranslation();
   const words = useMovementWords();
   const f = useFigures();
-  const action = useActionWord();
+  const action = useActionWord(ofProperty);
   const mine = (
     <>
       {row.day !== null && <bdi>{formatDate(row.day)}</bdi>}
@@ -377,11 +385,14 @@ function AlikeQuestion({
 
 function RowView({
   row,
+  ofProperty,
   canManage,
   answering,
   send,
 }: {
   row: AddedRow;
+  /** Its rows are neither history nor corrections, as no report is of a property. */
+  ofProperty: boolean;
   canManage: boolean;
   answering: boolean;
   send: (answers: { answer: "leave_out" | "reset" | "same" | "different"; other?: string }) => void;
@@ -413,7 +424,7 @@ function RowView({
           {t("data.added.row", { number: row.number })}
         </Text>
         {out && <Pill tone="warn">{t("data.added.rowLeftOut")}</Pill>}
-        {counts !== null && !out && (
+        {counts !== null && !out && !ofProperty && (
           <Pill tone="soft">
             {t(
               counts === "history" ? "data.added.countsAsHistory" : "data.added.countsAsCorrection",
@@ -422,7 +433,7 @@ function RowView({
         )}
       </Box>
       <Box style={{ opacity: out ? 0.6 : 1 }}>
-        <RowFigures row={row} />
+        <RowFigures row={row} ofProperty={ofProperty} />
       </Box>
       {row.source_text !== null && (
         <Box
@@ -460,6 +471,7 @@ function RowView({
           <AlikeQuestion
             key={a.key}
             row={row}
+            ofProperty={ofProperty}
             other={a}
             canManage={canManage}
             answering={answering}
@@ -523,16 +535,21 @@ function RowView({
   );
 }
 
+/** The totals that aren't of one action. */
+const OF_CASH = new Set(["money_in", "money_out", "payout", "cash_start", "cash_end"]);
+
 const needsAnswer = (r: AddedRow) =>
   !r.left_out && (r.alike.length > 0 || r.unclear.length > 0) ? true : r.same_gone;
 
 function Totals({
   added,
+  ofProperty,
   canManage,
   answering,
   onConfirm,
 }: {
   added: AddedBatch;
+  ofProperty: boolean;
   canManage: boolean;
   answering: boolean;
   onConfirm: (key: string) => void;
@@ -540,8 +557,9 @@ function Totals({
   const { t } = useTranslation();
   const f = useFigures();
   if (added.totals.length === 0) return null;
+  const own = (w: string) => ofProperty && !OF_CASH.has(w);
   const what = (w: string) =>
-    t([`data.added.what.${w}`, `data.propertyItems.${w}`], { defaultValue: w });
+    t(own(w) ? `data.propertyItems.${w}` : `data.added.what.${w}`, { defaultValue: w });
   const status = (x: StatedTotal) =>
     x.found === null
       ? { icon: "?", text: t("data.added.totalsUnchecked"), tone: "muted" as const }
@@ -662,6 +680,7 @@ export function AddedPreview({
   const answer = useAnswerAdded(imp.id);
   const [all, setAll] = useState(false);
   const rows = added.rows;
+  const ofProperty = imp.institution === "manual";
   const fold = rows.length > FOLDED_ROWS && !all;
   const shown = fold ? rows.filter((r, i) => i < FOLDED_ROWS || needsAnswer(r)) : rows;
   const send =
@@ -724,6 +743,7 @@ export function AddedPreview({
             <RowView
               key={row.number}
               row={row}
+              ofProperty={ofProperty}
               canManage={canManage}
               answering={answer.isPending}
               send={send(row.number)}
@@ -748,6 +768,7 @@ export function AddedPreview({
       )}
       <Totals
         added={added}
+        ofProperty={ofProperty}
         canManage={canManage}
         answering={answer.isPending}
         onConfirm={(key) => {

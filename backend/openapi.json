@@ -9980,7 +9980,7 @@
               }
             ],
             "title": "Through",
-            "description": "a property's: owner or manager"
+            "description": "a property's: owner, manager or mortgage"
           },
           "note": {
             "anyOf": [

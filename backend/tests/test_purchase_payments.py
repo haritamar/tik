@@ -298,6 +298,27 @@ def test_a_file_that_pays_more_than_the_price_is_refused(client: TestClient) -> 
     assert "property_payments_above_price" in codes
 
 
+def test_payments_of_an_earlier_file_count_in_the_price(client: TestClient) -> None:
+    """Those a file replaces, of its own period, don't; nor do the typed ones, which it is said to
+    replace."""
+    typed = [paid("2023-01-01", "50000")]
+    add(client, first_value=BOUGHT, payments=typed)
+
+    def preview(day: str, amount: str, covers: str) -> Any:
+        rows = rows_file(f"{day},purchase_payment,owner,ILS,{amount},,", covers=covers)
+        return staged(upload(client, **{"home.csv": rows})["home.csv"])
+
+    first = preview("01/01/2023", "600000", "01/01/2023,31/01/2023")
+    [note] = first["preview"]["warnings"]
+    assert note["code"] == "property_payments_replaced"
+    assert (D(note["params"]["amount"]), D(note["params"]["typed_amount"])) == (600000, 50000)
+    assert commit(client, first["id"]).status_code == 200
+    other = preview("01/06/2023", "600000", "01/06/2023,30/06/2023")["preview"]
+    assert [n["code"] for n in other["conflicts"]] == ["property_payments_with_saved_above_price"]
+    again = preview("01/01/2023", "700000", "01/01/2023,31/01/2023")["preview"]
+    assert again["conflicts"] == [] and again["warnings"] == []
+
+
 def test_a_file_row_paid_by_someone_else_is_refused(client: TestClient) -> None:
     add(client, first_value=BOUGHT)
     found = upload(client, **{"home.csv": rows_file(
