@@ -55,6 +55,7 @@ from tik.db.enums import (
     Locale,
     MappingCondition,
     Occupancy,
+    PaidBy,
     PortfolioGroup,
     PriceSource,
     PriceUnit,
@@ -594,6 +595,8 @@ class PropertyRow(Base):
     date: Mapped[date | None] = mapped_column(Date)
     amount: Mapped[Decimal] = mapped_column(Money)  # positive, in the property's currency
     kind: Mapped[CostKind | None] = mapped_column(str_enum(CostKind, "cost_kind"))
+    # Of a payment of the price: who paid it. None on any other row.
+    paid_by: Mapped[PaidBy | None] = mapped_column(str_enum(PaidBy, "paid_by"))
 
 
 class LoanYear(Base):

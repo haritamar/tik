@@ -148,6 +148,16 @@ class PropertyItem(StrEnum):
     DEPOSIT = "deposit"  # money the owner sent the manager
     # What the owner paid the bank that month, from its statement (`tik.analytics.loans`).
     MORTGAGE_PAYMENT = "mortgage_payment"
+    # A payment of the price, typed in the form or in a manual file (#397): until the price is
+    # paid in full, the rest is owed to the seller.
+    PURCHASE_PAYMENT = "purchase_payment"
+
+
+class PaidBy(StrEnum):
+    """Who paid a payment of a property's price (`PropertyRow.paid_by`, #397)."""
+
+    OWNER = "owner"
+    MORTGAGE = "mortgage"  # the loan was paid out to the seller
 
 
 class CostKind(StrEnum):
