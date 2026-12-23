@@ -32,6 +32,7 @@ from .test_connector_values import codes
 from .test_connector_values import stage as stage_values
 from .test_properties import NATIONAL
 from .test_properties import add as add_home
+from .uploads import previews_made
 
 pytestmark = pytest.mark.postgres  # access control, locks and the queue
 
@@ -78,6 +79,7 @@ def number(data: dict[str, Any]) -> int:
 
 
 def shown(a: Assistant, data: dict[str, Any]) -> dict[str, Any]:
+    previews_made()
     found: dict[str, Any] = get(a, f"/api/imports/{number(data)}")["preview"]
     return found
 

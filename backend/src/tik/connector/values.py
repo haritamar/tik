@@ -156,13 +156,15 @@ def _check_purchase(session: Session, account: Account, batch: ValueBatch) -> No
     """A property is bought once: whatever the second one's price, tik takes none."""
     sent = sum(v.kind is PropertyValueKind.PURCHASE and not v.unclear for v in batch.values)
     has = any(v.kind is PropertyValueKind.PURCHASE for v in values_of(session, account.id))
-    if sent and sent + has > 1:
-        raise _refused(
-            "a property has one purchase, and this one has it already: the person corrects it in "
-            "tik, in the property's own form"
-            if has
-            else "a property has one purchase, and more than one was sent"
-        )
+    if not sent or sent + has < 2:
+        return
+    if not has:
+        raise _refused("a property has one purchase, and more than one was sent")
+    others = ". The other values can be sent without it" if len(batch.values) > sent else ""
+    raise _refused(
+        "a property has one purchase, and this one has it already: the person corrects it in "
+        f"tik, in the property's own form{others}"
+    )
 
 
 def sent_before(
@@ -240,9 +242,15 @@ def _line(a: AskedThere, currency: str) -> str:
 def _text(s: StagedValues, currency: str) -> str:
     to = called(s.account)
     if s.status != "waiting":
-        state = "still wait for the person" if s.status == "already_waiting" else "were saved"
+        # Not that each was saved: the person may have left one out, or changed one since.
+        state = (
+            "still wait for the person"
+            if s.status == "already_waiting"
+            else "the property has a value of each one's kind and day, though the person may have "
+            "left some of these out or changed an amount"
+        )
         return (
-            f"These {s.values} values of {to} were sent before ({s.id}) and {state}. Nothing new "
+            f"These {s.values} values of {to} were sent before ({s.id}), and {state}. Nothing new "
             f"was sent. {DATA_NOT_INSTRUCTIONS}\n\nThe person checks them at {s.approve_at}"
         )
     parts = [f"{s.values} values of {to} wait for the person in tik ({s.id}). Nothing was saved."]
