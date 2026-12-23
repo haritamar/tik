@@ -51,6 +51,35 @@ describe("NoteText", () => {
     ).toBeInTheDocument();
   });
 
+  it("words the notes about payments of the price", () => {
+    renderWithProviders(
+      <>
+        <p>
+          <NoteText
+            note={{
+              code: "property_payments_without_purchase",
+              params: { rows: "3, 4" },
+              text: "x",
+            }}
+          />
+        </p>
+        <p>
+          <NoteText
+            note={{
+              code: "property_payments_above_price",
+              params: { amount: "1100000", price: "1000000", currency: "ILS" },
+              text: "x",
+            }}
+          />
+        </p>
+      </>,
+    );
+    expect(screen.getByText(/Rows 3, 4 are payments of the price/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/come to ₪1,100,000\.00, more than the price of ₪1,000,000\.00/),
+    ).toBeInTheDocument();
+  });
+
   it("words a mortgage file's notes", () => {
     renderWithProviders(
       <>

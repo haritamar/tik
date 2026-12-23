@@ -5,16 +5,24 @@ import { useTranslation } from "react-i18next";
 import { todayIso, yearsBefore } from "../../analytics/dates";
 import { mortgageParts } from "../../analytics/mortgageParts";
 import { useLanguage } from "../../i18n/LanguageProvider";
+import { subtractDecimals } from "../../lib/decimal";
 import { formatDate, formatMoney, formatMonth, formatPercent } from "../../lib/format";
 import { Isolated } from "../../lib/Isolated";
 import { token } from "../../theme/theme";
 import { Card, CardTitle } from "../common";
-import { ActionButton } from "../dataPage/ui";
+import { ActionButton, Note } from "../dataPage/ui";
 import { CashOnCash } from "./CashOnCash";
 import { Location } from "./Location";
 import { MortgageYears } from "./MortgageYears";
 import { NadlanLink } from "./NadlanLink";
-import { isSome, owesOn, type Property, type PropertyFigures, startOf } from "./realEstateApi";
+import {
+  isSome,
+  mortgageOwed,
+  owesOn,
+  type Property,
+  type PropertyFigures,
+  startOf,
+} from "./realEstateApi";
 import { YearsTable } from "./YearsTable";
 
 /** A figure with its lines. `width`: what it takes before the row wraps. `small`: on a phone's
@@ -148,6 +156,10 @@ export function PropertyCard({
   const xirr = figures?.xirr?.rate ?? null;
   const missing = canManage ? missingOf(property, figures, todayIso()) : [];
   const years = missingStatements(property, todayIso());
+  const mortgageLeft = estimate ? mortgageOwed(estimate) : null;
+  const toSeller = estimate && isSome(estimate.owed_to_seller) ? estimate.owed_to_seller : null;
+  const loanGap =
+    estimate?.loan_gap != null && isSome(estimate.loan_gap) ? estimate.loan_gap : null;
   const held = figures && isSome(figures.held) ? figures.held : null;
   return (
     <Card fb="property-card" aria-labelledby={titleId}>
@@ -228,11 +240,11 @@ export function PropertyCard({
             )}
           </Stat>
         )}
-        {owes && estimate?.owed && estimate.equity && estimate.mortgage_as_of && (
+        {owes && mortgageLeft !== null && estimate?.equity && estimate.mortgage_as_of && (
           <>
             <Stat
               label={t("realEstate.mortgageLeft")}
-              value={money(estimate.owed)}
+              value={money(mortgageLeft)}
               width={width}
               small={!open}
               fb="property-owed"
@@ -287,6 +299,18 @@ export function PropertyCard({
         )}
         {open && <Location property={property} canManage={canManage} onEdit={onEdit} />}
       </Group>
+      {open && toSeller !== null && (
+        <Line fb="property-seller">{t("realEstate.toSeller", { amount: money(toSeller) })}</Line>
+      )}
+      {open && loanGap !== null && (
+        <Note tone="warn" role="status">
+          {t(loanGap.startsWith("-") ? "realEstate.loanGapLess" : "realEstate.loanGapMore", {
+            statement: money(estimate?.loan_lent ?? "0"),
+            paid: money(subtractDecimals(estimate?.loan_lent ?? "0", loanGap) ?? "0"),
+            gap: money(loanGap.replace(/^-/, "")),
+          })}
+        </Note>
+      )}
       {open && livedIn && <Line>{t("realEstate.livedIn")}</Line>}
       {open && figures && (
         <YearsTable

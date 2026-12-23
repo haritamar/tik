@@ -1,5 +1,6 @@
-"""The transactions of a property's typed rows (`PropertyRow`): for now the costs of buying it, as
-typed in its form, one per payment (docs/plan/03-data-model.md, "Properties"; #396).
+"""The transactions of a property's typed rows (`PropertyRow`): the costs of buying it (#396) and
+the payments of its price (#397), as typed in its form, one per payment (docs/plan/03-data-model.md,
+"Properties").
 
 What was typed is kept in `property_rows`, which nothing but the form changes. Each row counts
 through a transaction tik derives from it, in an import of its own with no raw file
@@ -10,7 +11,7 @@ rebuild, which deletes every derived import.
 
 A file's rows of the costs of buying count instead of the typed ones: while the property has one,
 the typed rows have no transaction, so nothing counts twice. Their own rows stay, and count again
-once no file states the costs.
+once no file states the costs. The same goes for the payments of the price, apart from the costs.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from tik.db.enums import (
     AccountKind,
     CostKind,
     ImportStatus,
+    PaidBy,
     PropertyItem,
     PropertyValueKind,
     TransactionType,
@@ -36,6 +38,8 @@ from tik.db.models import Account, Import, Property, PropertyRow, PropertyValue,
 
 TYPED_PARSER = "typed-property-1"
 TYPED_ACTION = "tik: a cost of buying typed in the property's form"
+TYPED_PAYMENT = "tik: a payment of the price typed in the property's form"
+TYPED_ACTIONS = (TYPED_ACTION, TYPED_PAYMENT)
 ZERO = Decimal(0)
 
 
@@ -48,8 +52,17 @@ class Cost:
     kind: CostKind | None = None
 
 
+@dataclass(frozen=True)
+class Payment:
+    """A payment of the price as the form gives it."""
+
+    day: date
+    amount: Decimal
+    paid_by: PaidBy = PaidBy.OWNER
+
+
 def is_typed(t: Transaction) -> bool:
-    return t.raw_action == TYPED_ACTION
+    return t.raw_action in TYPED_ACTIONS
 
 
 def costs_of(session: Session, account_id: int) -> list[PropertyRow]:
@@ -86,6 +99,36 @@ def replace_costs(session: Session, account_id: int, costs: list[Cost]) -> None:
     session.flush()
 
 
+def payments_of(session: Session, account_id: int) -> list[PropertyRow]:
+    """The property's typed payments of its price, by day, then in the order typed."""
+    return list(
+        session.scalars(
+            select(PropertyRow)
+            .where(
+                PropertyRow.account_id == account_id,
+                PropertyRow.item == PropertyItem.PURCHASE_PAYMENT,
+            )
+            .order_by(PropertyRow.date, PropertyRow.id)
+        )
+    )
+
+
+def replace_payments(session: Session, account_id: int, payments: list[Payment]) -> None:
+    """The property's payments of its price are these now (checked by the caller)."""
+    session.execute(
+        delete(PropertyRow).where(
+            PropertyRow.account_id == account_id,
+            PropertyRow.item == PropertyItem.PURCHASE_PAYMENT,
+        )
+    )
+    session.add_all(
+        PropertyRow(account_id=account_id, item=PropertyItem.PURCHASE_PAYMENT, date=p.day,
+                    amount=p.amount, paid_by=p.paid_by)
+        for p in payments
+    )  # fmt: skip
+    session.flush()
+
+
 def purchase_day(session: Session, account_id: int) -> date | None:
     return session.scalar(
         select(PropertyValue.date).where(
@@ -95,14 +138,17 @@ def purchase_day(session: Session, account_id: int) -> date | None:
     )
 
 
-def stated_by_file(session: Session, account_id: int) -> bool:
-    """Whether a row of a file on the property states its costs of buying."""
+def stated_by_file(
+    session: Session, account_id: int, item: PropertyItem = PropertyItem.PURCHASE_COSTS
+) -> bool:
+    """Whether a row of a file on the property states its costs of buying (or, with `item`, the
+    payments of its price)."""
     found = session.scalar(
         select(Transaction.id)
         .where(
             Transaction.account_id == account_id,
-            Transaction.property_item == PropertyItem.PURCHASE_COSTS,
-            Transaction.raw_action != TYPED_ACTION,
+            Transaction.property_item == item,
+            Transaction.raw_action.not_in(TYPED_ACTIONS),
         )
         .limit(1)
     )
@@ -110,19 +156,41 @@ def stated_by_file(session: Session, account_id: int) -> bool:
 
 
 def day_of(row: PropertyRow, bought: date | None) -> date | None:
-    """The day a typed cost counts on; None is the purchase day, wherever that is moved to. So is a
-    day before the purchase, which was moved past it while a file stated the costs (the form doesn't
-    show the typed ones then): it would count in no figure. The day stays stored, and counts again
-    if the purchase is moved back."""
+    """The day a typed cost or payment counts on; None is the purchase day, wherever that is moved
+    to. So is a day before the purchase, which was moved past it while a file stated the costs (or
+    the payments; the form doesn't show the typed ones then): it would count in no figure. The day
+    stays stored, and counts again if the purchase is moved back."""
     return None if row.date is None or (bought is not None and row.date < bought) else row.date
 
 
 def _wanted(session: Session, account: Account) -> list[dict[str, Any]]:
     """The transactions the property's typed rows count through, as their fields."""
-    rows = costs_of(session, account.id)
     bought = purchase_day(session, account.id)
-    if not rows or bought is None or stated_by_file(session, account.id):
+    if bought is None:
         return []
+    costs = [] if stated_by_file(session, account.id) else costs_of(session, account.id)
+    paid = PropertyItem.PURCHASE_PAYMENT
+    payments = [] if stated_by_file(session, account.id, paid) else payments_of(session, account.id)
+    return _costs(account, costs, bought) + [
+        {
+            "fingerprint": hashlib.sha256(f"typed-property-row-{r.id}".encode()).hexdigest(),
+            "value_date": day_of(r, bought) or bought,
+            "type": TransactionType.CASH_DEPOSIT,
+            "raw_action": TYPED_PAYMENT,
+            "currency": account.base_currency,
+            "amount_ccy": r.amount,
+            "amount_ils": r.amount if account.base_currency == "ILS" else None,
+            "property_item": paid,
+            "raw_json": {
+                "row": r.id,
+                "paid_by": (r.paid_by or PaidBy.OWNER).value,
+            },
+        }
+        for r in payments
+    ]
+
+
+def _costs(account: Account, rows: list[PropertyRow], bought: date) -> list[dict[str, Any]]:
     return [
         {
             "fingerprint": hashlib.sha256(f"typed-property-row-{r.id}".encode()).hexdigest(),
@@ -182,7 +250,7 @@ def sync_property(session: Session, account: Account) -> bool:
         account_id=account.id,
         institution=account.institution,
         report_kind=None,
-        file_name="typed: the property's costs of buying",
+        file_name="typed: the property's costs of buying and payments of its price",
         file_sha256=hashlib.sha256(key.encode()).hexdigest(),
         raw_path="",
         imported_at=datetime.now(UTC),

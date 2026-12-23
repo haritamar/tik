@@ -41,6 +41,7 @@ from tik.db.enums import (
     JobStatus,
     Locale,
     NotificationKind,
+    PaidBy,
     PortfolioGroup,
     PriceSource,
     PriceUnit,
@@ -902,11 +903,17 @@ class TransactionOut(Out):
         description="the file the row was imported from; null for a row tik derived itself"
     )
     typed: bool = Field(
-        False, description="a property's row typed in its form (a cost of buying), from no file"
+        False,
+        description="a property's row typed in its form (a cost of buying or a payment of "
+        "the price), from no file",
     )
     cost_kind: CostKind | None = Field(
         None, description="of a typed cost of buying: what it was for (a label only)"
     )
+    paid_by: PaidBy | None = Field(
+        None, description="of a payment of a property's price: who paid it; a payment the "
+        "mortgage paid is no money of the owner's put in"
+    )  # fmt: skip
     estimate: Literal["unreported", "track"] | None = Field(
         description="a row tik estimated: for a period no report covers, or for the months after "
         "a pension's latest report from its linked track; null for a reported row"

@@ -4,6 +4,7 @@ fraction: 0.05 is 5%)."""
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -111,11 +112,25 @@ class PropertyEstimateOut(BaseModel):
         "change, and in no return (the rent it saves isn't recorded)"
     )
     owed: Money | None = Field(
-        description="on its mortgage at the response's end, as a positive amount; 0 without a "
-        "statement of one, null before `mortgage_known_from` (not known then, so the property "
-        "is in no value or return). Between two statements it falls with each payment; after the "
-        "last it stays as it was"
+        description="against it at the response's end, as a positive amount: on its mortgage and "
+        "`owed_to_seller`. The mortgage's part is 0 without a statement of one; null before "
+        "`mortgage_known_from` (not known then, so the property is in no value or return). Between "
+        "two statements it falls with each payment; after the last it stays as it was"
     )
+    owed_to_seller: Money = Field(
+        Decimal(0),
+        description="of `owed`, what of the price is still to pay, when it is paid in several "
+        "payments; 0 without them",
+    )
+    loan_gap: Money | None = Field(
+        None, description="what the mortgage's statement says it lent for the purchase less what "
+        "the payments marked as paid by it come to, when the two disagree: to ask about; counted "
+        "as money to the owner (or from them, below 0) on the first of those payments' days"
+    )  # fmt: skip
+    loan_lent: Money | None = Field(
+        None, description="with `loan_gap`: what the statement says its loans for the purchase "
+        "lent; the payments marked as paid by the mortgage come to `loan_lent - loan_gap`"
+    )  # fmt: skip
     equity: Money | None = Field(
         description="value - owed: what it adds to net worth; null when `owed` is"
     )
@@ -145,7 +160,8 @@ class PropertyEstimateOut(BaseModel):
                    mortgage_as_of=p.mortgage.as_of if p.mortgage else None,
                    mortgage_known_from=p.mortgage_from,
                    mortgage_missing_years=list(p.mortgage.missing) if p.mortgage else [],
-                   before_mortgage=p.before_mortgage)  # fmt: skip
+                   before_mortgage=p.before_mortgage, owed_to_seller=p.to_seller,
+                   loan_gap=p.loan_gap, loan_lent=p.loan_lent)  # fmt: skip
 
 
 class ReturnOut(BaseModel):
@@ -646,6 +662,10 @@ class HoldingOut(BaseModel):
     )
     is_property: bool = Field(description="a property, not cash: named by its account")
     is_mortgage: bool = Field(description="what is owed on a property: a loan, not a margin loan")
+    is_owed_to_seller: bool = Field(
+        False, description="of what is owed on a property, the part of its price still to pay to "
+        "the seller, not its mortgage"
+    )  # fmt: skip
     classes: list[HoldingClassPartOut] = Field(
         description="its value by asset class (empty for a loan, which is not exposure)"
     )

@@ -34,7 +34,7 @@ from tik.connector.figures import (
     words,
 )
 from tik.connector.names import AccountRef, SecurityRef, called, day, named
-from tik.db.enums import CostKind, PriceUnit, PropertyItem, TransactionType
+from tik.db.enums import CostKind, PaidBy, PriceUnit, PropertyItem, TransactionType
 from tik.text import strip_nul
 
 ROWS = 50
@@ -81,9 +81,15 @@ class Row(BaseModel):
         description="a row tik estimated: for a period no report covers, or from a pension's track"
     )
     typed: bool = Field(
-        False, description="a cost of buying typed in the property's form, from no file"
+        False,
+        description="a cost of buying or a payment of the price typed in the property's "
+        "form, from no file",
     )
     cost_kind: CostKind | None = Field(None, description="of such a cost: what it was for")
+    paid_by: PaidBy | None = Field(
+        None, description="of a payment of a property's price: the owner, or the mortgage (then "
+        "it is no money of the owner's put in)"
+    )  # fmt: skip
     file_name: str | None
     notes: str | None
 
@@ -160,7 +166,11 @@ def _row_text(r: Row) -> str:
         said.append("estimated by tik " + (
             "for a period no report covers" if r.estimate == "unreported"
             else "from the pension's track"))  # fmt: skip
-    if r.typed:
+    if r.paid_by is not None:
+        said.append(f"a payment of the price paid by the {words(r.paid_by).lower()}")
+        if r.typed:
+            said.append("typed in the property's form")
+    elif r.typed:
         kind = f" ({words(r.cost_kind).lower()})" if r.cost_kind is not None else ""
         said.append(f"a cost of buying typed in the property's form{kind}")
     if r.file_name:

@@ -283,6 +283,8 @@ def _property(p: PropertyEstimateOut, name: str) -> str:
         f"{name}: its value is an estimate, {own(p.value)}, likely between {own(p.low)} and "
         f"{own(p.high)}. {basis} Last checked against {CHECKED[p.checked_kind]}, {checked}."
     ]
+    if p.owed_to_seller:
+        said.append(f"Of its price, {own(p.owed_to_seller)} is still to pay the seller.")
     if p.lived_in:
         said.append("Its owner lives in it, so it counts in the value and in no return.")
     elif not p.has_purchase:
@@ -293,8 +295,8 @@ def _property(p: PropertyEstimateOut, name: str) -> str:
         said.append("What is owed on its mortgage isn't known on this day.")
     elif p.mortgage_as_of is not None and p.equity is not None:
         said.append(
-            f"Owed on its mortgage: {own(p.owed)}, by the statement of {day(p.mortgage_as_of)}, "
-            f"which leaves {own(p.equity)}."
+            f"Owed on its mortgage: {own(p.owed - p.owed_to_seller)}, by the statement of "
+            f"{day(p.mortgage_as_of)}, which leaves {own(p.equity)}."
         )
         if p.equity <= 0 and not p.lived_in:
             said.append(

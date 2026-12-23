@@ -30,6 +30,7 @@ from tik.db.enums import (
     AddressCheck,
     CostKind,
     Occupancy,
+    PaidBy,
     PriceSource,
     PropertyValueKind,
     SecurityKind,
@@ -50,7 +51,7 @@ from tik.demo import standins
 from tik.demo.catalog import FUND, HOLDINGS, INVENTED, Holding
 from tik.demo.delete import delete_portfolio, note_raw_file
 from tik.demo.generate import generate
-from tik.demo.homes import FLAT, HOME, flat_since, home_since
+from tik.demo.homes import BORROWED, FLAT, HOME, flat_since, home_since
 from tik.demo.ledger import Demo, DemoFile, add_months, first_month
 from tik.importers.base import ReportFile
 from tik.ingest.claims import others_hold
@@ -71,6 +72,7 @@ from tik.properties import (
     index_of,
     save_sales,
     set_costs,
+    set_payments,
     set_value,
 )
 from tik.reconcile.closed import answer_closed
@@ -83,7 +85,7 @@ from tik.reconcile.transfers import (
     suggest_arrivals,
     suggest_cash_pairs,
 )
-from tik.reconcile.typed_rows import Cost
+from tik.reconcile.typed_rows import Cost, Payment
 
 NAME = "Demo"
 LOCK_KEY = 0x74696B64  # "tikd": the Postgres advisory lock of the one build at work
@@ -360,8 +362,8 @@ def _place(home: Property, latitude: float, longitude: float) -> None:
 
 def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
     """Two invented homes, added with the app's own code: one its owner lives in, whose purchase
-    is known by its month and which was appraised since, and one rented out, with the costs of
-    buying it."""
+    is known by its month, was paid for in several payments, and was appraised since, and one
+    rented out, with the costs of buying it."""
     bought, seen = home_since(today), add_months(today, -14)
     home = add_property(
         session, portfolio, name=HOME, country="IL", city="Haifa",
@@ -369,6 +371,14 @@ def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
         index_series=index_of("IL", "Haifa"),
         first=Value(bought, Decimal(1_850_000), PropertyValueKind.PURCHASE, month_only=True),
     )  # fmt: skip
+    # The owner paid 20% at the signing, 15% two months later and the rest with the keys; the
+    # mortgage's loan was paid out on the first day. Until the keys, the rest was owed the seller.
+    set_payments(session, home, [
+        Payment(bought, Decimal(370_000)),
+        Payment(bought, BORROWED, PaidBy.MORTGAGE),
+        Payment(bought + timedelta(days=60), Decimal(280_000)),
+        Payment(bought + timedelta(days=120), Decimal(1_850_000) - BORROWED - 650_000),
+    ], today)  # fmt: skip
     appraisal = Value(seen, Decimal(2_100_000), PropertyValueKind.APPRAISAL)
     set_value(session, home, appraisal, today)
     _place(home, 32.8115, 34.9986)

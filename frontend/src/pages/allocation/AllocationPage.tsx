@@ -146,16 +146,24 @@ function ExposureCard({
         row(
           names.has(loan.account_id)
             ? t(
-                loan.is_mortgage
-                  ? "allocation.mortgageAt"
-                  : accounts.get(loan.account_id)?.account_kind === "property"
-                    ? "allocation.managerOwedAt"
-                    : "allocation.marginAt",
+                loan.is_owed_to_seller
+                  ? "allocation.sellerOwedAt"
+                  : loan.is_mortgage
+                    ? "allocation.mortgageAt"
+                    : accounts.get(loan.account_id)?.account_kind === "property"
+                      ? "allocation.managerOwedAt"
+                      : "allocation.marginAt",
                 {
                   account: names.get(loan.account_id),
                 },
               )
-            : t(loan.is_mortgage ? "allocation.mortgage" : "allocation.marginLoan"),
+            : t(
+                loan.is_owed_to_seller
+                  ? "allocation.sellerOwed"
+                  : loan.is_mortgage
+                    ? "allocation.mortgage"
+                    : "allocation.marginLoan",
+              ),
           money(loan.value),
         ),
       )}
@@ -283,11 +291,13 @@ function HoldingsTable({
   const share = (h: Holding) =>
     h.share === null
       ? t(
-          h.is_mortgage
-            ? "allocation.mortgage"
-            : accounts.get(h.account_id)?.account_kind === "property"
-              ? "allocation.managerOwed"
-              : "allocation.loan",
+          h.is_owed_to_seller
+            ? "allocation.sellerOwed"
+            : h.is_mortgage
+              ? "allocation.mortgage"
+              : accounts.get(h.account_id)?.account_kind === "property"
+                ? "allocation.managerOwed"
+                : "allocation.loan",
         )
       : formatPercent(h.share, language);
   const units = (h: Holding) => (h.quantity === null ? "—" : formatUnits(h.quantity, language));
@@ -295,7 +305,7 @@ function HoldingsTable({
     h.price === null ? "—" : formatPrice(h.price, h.currency, language);
   const nameOf = (h: Holding) => {
     if (h.is_mortgage)
-      return t("allocation.mortgageOn", {
+      return t(h.is_owed_to_seller ? "allocation.sellerOwedOn" : "allocation.mortgageOn", {
         name: accounts.get(h.account_id)?.display_name ?? String(h.account_id),
       });
     if (h.is_property) return accounts.get(h.account_id)?.display_name ?? String(h.account_id);
@@ -378,7 +388,7 @@ function HoldingsTable({
     );
   };
   const key = (h: Holding) =>
-    `${String(h.account_id)}-${String(h.security_id ?? h.currency)}${h.is_mortgage ? "-mortgage" : ""}`;
+    `${String(h.account_id)}-${String(h.security_id ?? h.currency)}${h.is_mortgage ? (h.is_owed_to_seller ? "-seller" : "-mortgage") : ""}`;
 
   return (
     <Card fb="holdings-table" padding="20px 8px 12px" aria-labelledby="alloc-holdings">

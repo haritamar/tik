@@ -415,17 +415,25 @@ KIND_SAID = {
 
 def mortgage_lines(p: PropertyEstimate) -> list[str]:
     """What is owed on a property, and what of it isn't known, as the CLI says it."""
+    seller = []
+    if p.to_seller:
+        seller = [f"{p.to_seller:,.0f} {p.currency} of the price still to pay the seller"]
+    if p.loan_gap is not None:
+        seller.append(f"the mortgage's statement lent {p.loan_gap:,.0f} {p.currency} more for the "
+                      "purchase than the payments marked as paid by it say (less, below 0): "
+                      "check them")  # fmt: skip
     if p.before_mortgage:
         return ["before mortgage: no statement of its mortgage is in, so its value and returns are "
-                "as if it had none"]  # fmt: skip
+                "as if it had none", *seller]  # fmt: skip
     if p.mortgage is None:
-        return []
+        return seller
     if p.owed is None:
         return ["what was owed on its mortgage then isn't known, so it counts from "
                 f"{p.mortgage.known_from:%d/%m/%Y}"]  # fmt: skip
-    out = [f"{p.owed:,.0f} {p.currency} owed on its mortgage (its last statement is of "
+    loan = p.owed - p.to_seller
+    out = [f"{loan:,.0f} {p.currency} owed on its mortgage (its last statement is of "
            f"{p.mortgage.as_of:%d/%m/%Y}): {p.estimate.value - p.owed:,.0f} {p.currency} of it is "
-           "the owner's"]  # fmt: skip
+           "the owner's", *seller]  # fmt: skip
     if p.mortgage.missing:
         years = ", ".join(map(str, p.mortgage.missing))
         out.append(f"no mortgage statement of {years}: its returns start after")

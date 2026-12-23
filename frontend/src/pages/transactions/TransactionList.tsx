@@ -31,7 +31,9 @@ function useCells(row: Transaction, ctx: ListContext) {
   const kind = t(kindLabel(row.property_item ?? row.type));
   const type = row.cost_kind
     ? `${kind} · ${t(`realEstate.form.costKinds.${row.cost_kind}`)}`
-    : kind;
+    : row.paid_by
+      ? `${kind} · ${t(`realEstate.form.paidByRow.${row.paid_by}`)}`
+      : kind;
   const date = formatDate(row.value_date);
   const isOpen = ctx.open.has(row.id);
   return {

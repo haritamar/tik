@@ -85,7 +85,8 @@ class Figures:
     xirr: Return | None  # since its start, as Returns shows its account; None when lived in
     xirr_ils: Return | None  # in shekels, for a property in another currency
     value_ils: Decimal | None  # None without an exchange rate
-    owed_ils: Decimal | None  # on its mortgage; None also while what it owes isn't known
+    owed_ils: Decimal | None  # on its mortgage and of its price; None also while not known
+    to_seller_ils: Decimal | None  # of that, of its price still to pay to the seller
     cash_on_cash: CashOnCash | None  # None with no such year, or with nothing owed
 
 
@@ -184,7 +185,12 @@ def _cash_on_cash(
     own: Decimal | None = None
     if home.has_purchase and mortgage.known_from <= home.start:
         put_in = sum((p.put_in for p in periods if p.end <= year.end), ZERO)
-        own = put_in - mortgage.owed_before_payments(home.start)
+        if any(p.by_mortgage for p in home.payments):  # lent on those payments' days
+            borrowed = mortgage.opening + mortgage.for_purchase
+        else:
+            borrowed = mortgage.owed_before_payments(home.start)
+        # What of the price is still to pay by then isn't the owner's money yet.
+        own = put_in - borrowed - home.to_seller(year.end)
     left = year.net_rent - paid
     return CashOnCash(
         start=year.start, end=year.end, net_rent=year.net_rent, paid=paid, left=left,
@@ -219,8 +225,10 @@ def property_figures(account: Account, market: Market, end: date) -> Figures | N
     estimate = PropertyEstimate.of(account.id, home, end)
     owed = None if estimate is None else estimate.owed
     owed_ils: Decimal | None = None
+    to_seller_ils: Decimal | None = None
     if value_ils is not None and owed is not None:
         owed_ils = market.convert(owed, home.currency, end, SHEKEL)
+        to_seller_ils = market.convert(home.to_seller(end), home.currency, end, SHEKEL)
     return Figures(
         periods=periods,
         first_value=None if home.has_purchase else first_value(home),
@@ -235,5 +243,6 @@ def property_figures(account: Account, market: Market, end: date) -> Figures | N
         xirr_ils=_xirr(account, home, market, end, SHEKEL) if abroad else None,
         value_ils=value_ils,
         owed_ils=owed_ils,
+        to_seller_ils=to_seller_ils,
         cash_on_cash=_cash_on_cash(d, home, periods, end),
     )

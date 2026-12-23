@@ -88,6 +88,11 @@ class Mortgage:
     lowered: Mapping[tuple[str, date], Decimal]  # by a loan's payment of a day, its balance
     as_of: date  # the last statement's balance day
     missing: tuple[int, ...]  # years without a statement between two that have one
+    # What the first statement's loans for the purchase lent (0 without such loans), and what of
+    # it the payments of the price marked as paid by the mortgage don't say (#397): lent besides
+    # them when positive. 0 when they agree, or no payment says the loan paid it.
+    for_purchase: Decimal = ZERO
+    gap: Decimal = ZERO
 
     def owed(self, day: date) -> Decimal:
         """What is owed at the end of a day; before the first statement, what it opens with."""
@@ -148,39 +153,54 @@ def _move(
         moves[day] += amount
 
 
-def _for_purchase(loan: LoanOfYear, start: date) -> bool:
-    """Whether a loan on the first statement was taken to buy the property on `start`: its payments
-    began in the purchase's year, not before its month, or up to three months after it."""
+def _paid_out_on(loan: LoanOfYear, day: date) -> bool:
+    """Whether a loan on the first statement may have been paid out on `day`: its payments began in
+    that day's year, not before its month, or up to three months after it."""
     first = loan.first_month or 12
-    if start.year == loan.year:
-        return first >= start.month
-    return 0 < (loan.year - start.year) * 12 + first - start.month <= 3
+    if day.year == loan.year:
+        return first >= day.month
+    return 0 < (loan.year - day.year) * 12 + first - day.month <= 3
 
 
-def _opens_exactly(loan: LoanOfYear, start: date, bought: bool) -> bool:
+def _for_purchase(loan: LoanOfYear, start: date, drawn: Sequence[date] = ()) -> bool:
+    """Whether a loan on the first statement was taken to buy the property on `start`: paid out on
+    the purchase day, or, where payments of the price say the mortgage paid them (`drawn`, #397),
+    on one of their days instead of a guess."""
+    return any(_paid_out_on(loan, day) for day in (drawn or [start]))
+
+
+def _opens_exactly(loan: LoanOfYear, start: date, bought: bool, drawn: Sequence[date] = ()) -> bool:
     """Whether the first statement tells what was owed on a loan when its year began: the balance
     and the principal repaid. Not when it ended (what repaid it isn't in the payments), was repaid
     early in part, began that year for something else than the purchase (it may have replaced a
     loan of another bank), or was already running with indexation added by then."""
     if not loan.owed or loan.repaid_early:
         return False
-    if bought and _for_purchase(loan, start):
+    if bought and _for_purchase(loan, start, drawn):
         return True
     return loan.first_month == 1 and not loan.linked
 
 
-def runs_before(loans: Sequence[LoanOfYear], start: date, bought: bool) -> bool:
+def runs_before(
+    loans: Sequence[LoanOfYear], start: date, bought: bool, drawn: Sequence[date] = ()
+) -> bool:
     """Whether a loan on the first statement was already running before it: paid from January on
     (a running loan is paid every month), or not at all, and not taken for the purchase."""
     return any(
-        loan.first_month in (None, 1) and not (bought and _for_purchase(loan, start))
+        loan.first_month in (None, 1) and not (bought and _for_purchase(loan, start, drawn))
         for loan in loans
     )
 
 
-def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> Mortgage | None:
+def mortgage_of(
+    statements: Sequence[LoanOfYear], start: date, bought: bool,
+    paid_out: Sequence[tuple[date, Decimal]] = (),
+) -> Mortgage | None:  # fmt: skip
     """The balance over time. `start`: the property's first day; `bought`: it is its purchase, so
-    that a loan first paid from that month on was taken for it."""
+    that a loan first paid from that month on was taken for it. `paid_out`: the payments of the
+    price the mortgage paid (#397), the days its loans for the purchase were paid out on: they lent
+    what those payments say on their days, and what they lent besides (or less) went to the owner
+    (or came from them) on the first of those days."""
     if not statements:
         return None
     by_year: dict[int, list[LoanOfYear]] = defaultdict(list)
@@ -192,6 +212,8 @@ def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> 
     lowered: dict[tuple[str, date], Decimal] = {}
     opening = ZERO
     known_from = max(start, date(run[0], 1, 1))
+    days = sorted({day for day, _ in paid_out})
+    lent = ZERO  # by the loans for the purchase
 
     def pay(loan: LoanOfYear, before: Decimal) -> None:
         """The year's change from `before` to its closing balance, over its payments."""
@@ -212,15 +234,15 @@ def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> 
     for year in run:
         loans = by_year[year]
         if year == run[0]:
-            known = all(_opens_exactly(loan, start, bought) for loan in loans)
+            known = all(_opens_exactly(loan, start, bought, days) for loan in loans)
             if not known:
                 known_from = max(start, date(year + 1, 1, 1))
-            elif bought and all(_for_purchase(loan, start) for loan in loans):
+            elif bought and all(_for_purchase(loan, start, days) for loan in loans):
                 known_from = start
             for loan in loans:
                 before = loan.principal_before if known else loan.owed + loan.repaid_all
-                if known and bought and _for_purchase(loan, start):
-                    changes[start] += before  # paid to the seller
+                if known and bought and _for_purchase(loan, start, days):
+                    lent += before  # paid to the seller
                 else:
                     opening += before
                 pay(loan, before)
@@ -260,15 +282,34 @@ def mortgage_of(statements: Sequence[LoanOfYear], start: date, bought: bool) -> 
                 _move(day, amount, changes, moves)
         previous = {loan.number: loan for loan in loans}
 
+    gap = ZERO
+    # Statements that begin after every such payment say nothing of its loan: nothing to pay out
+    # on those days (before the returns start), and nothing to compare them with. A payment on or
+    # after their start is compared, and asked about, as any.
+    if paid_out and bought and (lent or any(day >= known_from for day, _ in paid_out)):
+        for day, amount in paid_out:
+            changes[day] += amount
+        gap = lent - sum((amount for _, amount in paid_out), ZERO)
+        if abs(gap) <= max(lent, ZERO) * CHAIN_TOLERANCE:
+            changes[max(days)] += gap  # the bank's rounding
+            gap = ZERO
+        else:
+            changes[days[0]] += gap
+    elif lent:
+        changes[start] += lent
+    later = {day: amount for day, amount in moves.items() if day > start}
+    if gap and days[0] > start:  # on the first day it is in what is owed then (`bought_in`)
+        later[days[0]] = later.get(days[0], ZERO) + gap
+
     steps, owed = [], opening
     for day in sorted(changes):
         owed += changes[day]
         steps.append((day, owed))
     return Mortgage(
         known_from=known_from, opening=opening, steps=tuple(steps),
-        moves=tuple((day, amount) for day, amount in sorted(moves.items()) if day > start),
-        lowered=lowered, as_of=year_end(run[-1]),
+        moves=tuple(sorted(later.items())), lowered=lowered, as_of=year_end(run[-1]),
         missing=tuple(y for y in range(min(by_year), max(by_year)) if y not in by_year),
+        for_purchase=lent, gap=gap,
     )  # fmt: skip
 
 

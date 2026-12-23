@@ -2132,6 +2132,7 @@ export interface paths {
      * @description Add a property, starting at its purchase or at a value known on a day. Errors (422):
      *     unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
      *     unknown_index, bad_amount, bad_area, bad_costs, bad_link, costs_without_purchase,
+     *     bad_payment, payments_without_purchase, payment_before_purchase, payments_above_price,
      *     future_date, too_early, before_purchase (the current value).
      */
     post: operations["createProperty"];
@@ -2207,8 +2208,10 @@ export interface paths {
      *     `index_series` is given too. A purchase before the known value the property started from
      *     leaves that value in place; a start that is no purchase drops the purchase costs. Errors:
      *     unknown_city, unknown_index, bad_area, bad_costs, bad_link (not an address's page on
-     *     nadlan.gov.il, or not in Israel), costs_without_purchase, occupancy_required,
-     *     and a value's (422); rows_before, value_exists (409).
+     *     nadlan.gov.il, or not in Israel), costs_without_purchase, bad_payment,
+     *     payments_without_purchase, payment_before_purchase, payments_above_price (also when the price
+     *     is lowered below them), occupancy_required, and a value's (422); rows_before,
+     *     value_exists (409).
      */
     patch: operations["updateProperty"];
     trace?: never;
@@ -4793,6 +4796,12 @@ export interface components {
        */
       is_mortgage: boolean;
       /**
+       * Is Owed To Seller
+       * @description of what is owed on a property, the part of its price still to pay to the seller, not its mortgage
+       * @default false
+       */
+      is_owed_to_seller: boolean;
+      /**
        * Classes
        * @description its value by asset class (empty for a loan, which is not exposure)
        */
@@ -5555,6 +5564,12 @@ export interface components {
        */
       without_report: boolean;
     };
+    /**
+     * PaidBy
+     * @description Who paid a payment of a property's price (`PropertyRow.paid_by`, #397).
+     * @enum {string}
+     */
+    PaidBy: "owner" | "mortgage";
     /** PairIn */
     PairIn: {
       /** Out Id */
@@ -6017,7 +6032,7 @@ export interface components {
       value: string;
       /**
        * Owed
-       * @description on their mortgages, in shekels, but those whose `owed_ils` is null
+       * @description on their mortgages and of their prices, in shekels, but those whose `owed_ils` is null
        */
       owed: string;
       /**
@@ -6095,9 +6110,25 @@ export interface components {
       lived_in: boolean;
       /**
        * Owed
-       * @description on its mortgage at the response's end, as a positive amount; 0 without a statement of one, null before `mortgage_known_from` (not known then, so the property is in no value or return). Between two statements it falls with each payment; after the last it stays as it was
+       * @description against it at the response's end, as a positive amount: on its mortgage and `owed_to_seller`. The mortgage's part is 0 without a statement of one; null before `mortgage_known_from` (not known then, so the property is in no value or return). Between two statements it falls with each payment; after the last it stays as it was
        */
       owed: string | null;
+      /**
+       * Owed To Seller
+       * @description of `owed`, what of the price is still to pay, when it is paid in several payments; 0 without them
+       * @default 0
+       */
+      owed_to_seller: string;
+      /**
+       * Loan Gap
+       * @description what the mortgage's statement says it lent for the purchase less what the payments marked as paid by it come to, when the two disagree: to ask about; counted as money to the owner (or from them, below 0) on the first of those payments' days
+       */
+      loan_gap?: string | null;
+      /**
+       * Loan Lent
+       * @description with `loan_gap`: what the statement says its loans for the purchase lent; the payments marked as paid by the mortgage come to `loan_lent - loan_gap`
+       */
+      loan_lent?: string | null;
       /**
        * Equity
        * @description value - owed: what it adds to net worth; null when `owed` is
@@ -6135,9 +6166,14 @@ export interface components {
       value_ils: string | null;
       /**
        * Owed Ils
-       * @description owed on its mortgage, in shekels; 0 without a statement of one, null without an exchange rate or while what it owes isn't known
+       * @description owed on its mortgage and of its price, in shekels; the mortgage's part is 0 without a statement of one; null without an exchange rate or while what it owes isn't known
        */
       owed_ils: string | null;
+      /**
+       * To Seller Ils
+       * @description of `owed_ils`, what of the price is still to pay to the seller; null when `owed_ils` is
+       */
+      to_seller_ils: string | null;
       /**
        * Equity Ils
        * @description value_ils - owed_ils
@@ -6232,6 +6268,11 @@ export interface components {
        * @description the costs of buying it (purchase tax, lawyer, agent...), each a payment: only with a purchase
        */
       costs?: components["schemas"]["PurchaseCostIn"][];
+      /**
+       * Payments
+       * @description the price paid in several payments, from the signing to the keys: only with a purchase; together no more than the price, and what is left is owed to the seller. None: all of it on the purchase day
+       */
+      payments?: components["schemas"]["PurchasePaymentIn"][];
       /** @description what it was worth on a later day, if that is known too */
       current_value?: components["schemas"]["PropertyValueIn"] | null;
     };
@@ -6302,6 +6343,22 @@ export interface components {
        */
       costs: components["schemas"]["PurchaseCostOut"][];
       /**
+       * Payments
+       * @description the payments of the price as typed in the form, by day; a file's rows of them count instead
+       */
+      payments: components["schemas"]["PurchasePaymentOut"][];
+      /**
+       * Payments In Rows
+       * @description a file's rows state the payments of the price: they count instead of those typed, which `to_pay` then doesn't follow
+       * @default false
+       */
+      payments_in_rows: boolean;
+      /**
+       * To Pay
+       * @description what of the price the payments counted don't cover yet, owed to the seller; null when none are listed (all of it counts on the purchase day)
+       */
+      to_pay: string | null;
+      /**
        * Nadlan Url
        * @description its address's page of deals on nadlan.gov.il
        */
@@ -6333,6 +6390,11 @@ export interface components {
        * @description replace the costs of buying with these; [] removes them
        */
       costs?: components["schemas"]["PurchaseCostIn"][] | null;
+      /**
+       * Payments
+       * @description replace the payments of the price with these; [] removes them, so all of it counts on the purchase day
+       */
+      payments?: components["schemas"]["PurchasePaymentIn"][] | null;
       occupancy?: components["schemas"]["Occupancy"] | null;
       /** City */
       city?: string | null;
@@ -6565,6 +6627,37 @@ export interface components {
        */
       date: string | null;
       kind: components["schemas"]["CostKind"] | null;
+    };
+    /** PurchasePaymentIn */
+    PurchasePaymentIn: {
+      /**
+       * Date
+       * Format: date
+       */
+      date: string;
+      /**
+       * Amount
+       * @description in the property's currency, as a decimal string
+       */
+      amount: string;
+      /**
+       * @description the owner, or the mortgage: its loan was paid out that day
+       * @default owner
+       */
+      paid_by: components["schemas"]["PaidBy"];
+    };
+    /** PurchasePaymentOut */
+    PurchasePaymentOut: {
+      /** Id */
+      id: number;
+      /**
+       * Date
+       * Format: date
+       */
+      date: string;
+      /** Amount */
+      amount: string;
+      paid_by: components["schemas"]["PaidBy"];
     };
     /**
      * QueueCountsOut
@@ -8307,12 +8400,14 @@ export interface components {
       file_name: string | null;
       /**
        * Typed
-       * @description a property's row typed in its form (a cost of buying), from no file
+       * @description a property's row typed in its form (a cost of buying or a payment of the price), from no file
        * @default false
        */
       typed: boolean;
       /** @description of a typed cost of buying: what it was for (a label only) */
       cost_kind?: components["schemas"]["CostKind"] | null;
+      /** @description of a payment of a property's price: who paid it; a payment the mortgage paid is no money of the owner's put in */
+      paid_by?: components["schemas"]["PaidBy"] | null;
       /**
        * Estimate
        * @description a row tik estimated: for a period no report covers, or for the months after a pension's latest report from its linked track; null for a reported row

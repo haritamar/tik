@@ -71,6 +71,7 @@ class Holding:
     price: Decimal | None = None
     property_country: str | None = None  # a property's, whose value isn't cash
     mortgage: bool = False  # what is owed on a property (negative)
+    to_seller: bool = False  # of those, what of its price is still to pay to the seller (#397)
 
 
 @dataclass(frozen=True)
@@ -545,9 +546,12 @@ def holdings_at(
         if worth:
             out.append(Holding(d.account.id, None, ccy, market.convert(worth, ccy, day, currency),
                                property_country=d.home.country))  # fmt: skip
-        if owed := d.home.owed(day):
+        if owed := d.home.on_mortgage(day):
             out.append(Holding(d.account.id, None, ccy, market.convert(-owed, ccy, day, currency),
                                mortgage=True))  # fmt: skip
+        if unpaid := d.home.to_seller(day):
+            out.append(Holding(d.account.id, None, ccy, market.convert(-unpaid, ccy, day, currency),
+                               mortgage=True, to_seller=True))  # fmt: skip
         cash = {ccy: held} if held else {}
     for ccy, amount in cash.items():
         out.append(Holding(d.account.id, None, ccy, market.convert(amount, ccy, day, currency)))

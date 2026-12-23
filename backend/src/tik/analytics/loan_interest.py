@@ -231,7 +231,7 @@ class LoanInterest:
 
 def interest_of(
     statements: Sequence[LoanOfYear], notices: Mapping[date, NoticeOfMonth], start: date,
-    bought: bool,
+    bought: bool, drawn: Sequence[date] = (),
 ) -> LoanInterest | None:  # fmt: skip
     """The mortgage's cost from the property's first day; None when nothing says any of it."""
     by_year: dict[int, list[LoanOfYear]] = defaultdict(list)
@@ -248,7 +248,7 @@ def interest_of(
         return LoanInterest({}, notices, (known, None), first_day if ran_before else None, start)
     earliest, latest = min(by_year), max(by_year)
     since = date(earliest, 1, 1)
-    ran = first_day < since and runs_before(by_year[earliest], start, bought)
+    ran = first_day < since and runs_before(by_year[earliest], start, bought, drawn)
     owes = sum((x.owed for x in by_year[latest]), ZERO) > 0
     running = (max(since, first_day), None if owes else year_end(latest))
     return LoanInterest(by_year, notices, running, first_day if ran else None, start)

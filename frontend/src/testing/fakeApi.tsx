@@ -198,6 +198,7 @@ export const PROPERTY: S["PropertyEstimateOut"] = {
   has_purchase: true,
   lived_in: true,
   owed: "0",
+  owed_to_seller: "0",
   equity: "1200000",
   mortgage_as_of: null,
   mortgage_known_from: null,
@@ -304,6 +305,7 @@ export const ALLOCATION: S["AllocationOut"] = {
     {
       is_property: false,
       is_mortgage: false,
+      is_owed_to_seller: false,
       account_id: 1,
       security_id: 10,
       currency: "USD",
@@ -331,6 +333,7 @@ export const ALLOCATION: S["AllocationOut"] = {
     {
       is_property: false,
       is_mortgage: false,
+      is_owed_to_seller: false,
       account_id: 1,
       security_id: null,
       currency: "USD",
@@ -355,6 +358,7 @@ export const ALLOCATION: S["AllocationOut"] = {
     {
       is_property: false,
       is_mortgage: false,
+      is_owed_to_seller: false,
       account_id: 2,
       security_id: 11,
       currency: "ILS",
@@ -766,6 +770,9 @@ export const FLAT: S["PropertyOut"] = {
   index_series: "cbs:1",
   mortgage: null,
   costs: [{ id: 1, amount: "30000", date: null, kind: null }],
+  payments: [],
+  payments_in_rows: false,
+  to_pay: null,
   nadlan_url: null,
   location: { check: null, matched: null, latitude: null, longitude: null },
   values: [
@@ -793,6 +800,7 @@ export const FLAT: S["PropertyOut"] = {
     has_purchase: true,
     lived_in: false,
     owed: "0",
+    owed_to_seller: "0",
     equity: "1120000",
     mortgage_as_of: null,
     mortgage_known_from: null,
@@ -827,6 +835,7 @@ export const FLAT_FIGURES: S["PropertyFiguresOut"] = {
   account_id: 5,
   value_ils: "1120000",
   owed_ils: "0",
+  to_seller_ils: "0",
   equity_ils: "1120000",
   cash_on_cash: null,
   periods: [
@@ -893,6 +902,7 @@ export function portfolioRoutes(over: Record<string, Route> = {}): Record<string
       end: "2026-11-15",
       value: "1120000",
       owed: "0",
+      owed_to_seller: "0",
       equity: "1120000",
       left_out: [],
       properties: [FLAT_FIGURES],

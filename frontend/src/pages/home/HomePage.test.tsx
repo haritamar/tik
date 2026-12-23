@@ -68,6 +68,31 @@ describe("Home", () => {
     expect(screen.queryByText(/הלוואת מרג׳ין/)).not.toBeInTheDocument();
   });
 
+  it("words what is still to pay the seller of a home, not as a mortgage", async () => {
+    const homes = ACCOUNTS.map((a) => (a.id === 1 ? { ...a, account_kind: "property" } : a));
+    const owed = {
+      ...ALLOCATION.holdings[1],
+      is_mortgage: true,
+      is_owed_to_seller: true,
+      value: "-200000",
+      currency: "ILS",
+    };
+    fakeApi(
+      portfolioRoutes({
+        "/api/accounts": homes,
+        "/api/analytics/allocation": {
+          ...ALLOCATION,
+          holdings: [ALLOCATION.holdings[0], owed],
+        },
+      }),
+    );
+    renderWithProviders(<HomePage />);
+    expect(
+      await screen.findByRole("link", { name: /אחרי חוב של 200,000\s₪ למוכר של Broker A/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/משכנתה/)).not.toBeInTheDocument();
+  });
+
   it("shows net worth, this year's change, the margin loan and returns", async () => {
     fakeApi(portfolioRoutes());
     renderWithProviders(<HomePage />);

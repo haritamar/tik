@@ -7189,7 +7189,7 @@
           "properties"
         ],
         "summary": "Create Property",
-        "description": "Add a property, starting at its purchase or at a value known on a day. Errors (422):\nunknown_city (an Israeli town tik doesn't know, when no `index_series` is given),\nunknown_index, bad_amount, bad_area, bad_costs, bad_link, costs_without_purchase,\nfuture_date, too_early, before_purchase (the current value).",
+        "description": "Add a property, starting at its purchase or at a value known on a day. Errors (422):\nunknown_city (an Israeli town tik doesn't know, when no `index_series` is given),\nunknown_index, bad_amount, bad_area, bad_costs, bad_link, costs_without_purchase,\nbad_payment, payments_without_purchase, payment_before_purchase, payments_above_price,\nfuture_date, too_early, before_purchase (the current value).",
         "operationId": "createProperty",
         "parameters": [
           {
@@ -7361,7 +7361,7 @@
           "properties"
         ],
         "summary": "Update Property",
-        "description": "Change a property's details, all or none. A new city moves it to that city's index unless\n`index_series` is given too. A purchase before the known value the property started from\nleaves that value in place; a start that is no purchase drops the purchase costs. Errors:\nunknown_city, unknown_index, bad_area, bad_costs, bad_link (not an address's page on\nnadlan.gov.il, or not in Israel), costs_without_purchase, occupancy_required,\nand a value's (422); rows_before, value_exists (409).",
+        "description": "Change a property's details, all or none. A new city moves it to that city's index unless\n`index_series` is given too. A purchase before the known value the property started from\nleaves that value in place; a start that is no purchase drops the purchase costs. Errors:\nunknown_city, unknown_index, bad_area, bad_costs, bad_link (not an address's page on\nnadlan.gov.il, or not in Israel), costs_without_purchase, bad_payment,\npayments_without_purchase, payment_before_purchase, payments_above_price (also when the price\nis lowered below them), occupancy_required, and a value's (422); rows_before,\nvalue_exists (409).",
         "operationId": "updateProperty",
         "parameters": [
           {
@@ -13567,6 +13567,12 @@
             "title": "Is Mortgage",
             "description": "what is owed on a property: a loan, not a margin loan"
           },
+          "is_owed_to_seller": {
+            "type": "boolean",
+            "title": "Is Owed To Seller",
+            "description": "of what is owed on a property, the part of its price still to pay to the seller, not its mortgage",
+            "default": false
+          },
           "classes": {
             "items": {
               "$ref": "#/components/schemas/HoldingClassPartOut"
@@ -15427,6 +15433,15 @@
         "title": "OutdatedOut",
         "description": "An account counted at its last known value: its data fails a check, or something it holds\nhas no price. Nothing is stored: fixed data replaces it by itself."
       },
+      "PaidBy": {
+        "type": "string",
+        "enum": [
+          "owner",
+          "mortgage"
+        ],
+        "title": "PaidBy",
+        "description": "Who paid a payment of a property's price (`PropertyRow.paid_by`, #397)."
+      },
       "PairIn": {
         "properties": {
           "out_id": {
@@ -16419,7 +16434,7 @@
           "owed": {
             "type": "string",
             "title": "Owed",
-            "description": "on their mortgages, in shekels, but those whose `owed_ils` is null"
+            "description": "on their mortgages and of their prices, in shekels, but those whose `owed_ils` is null"
           },
           "equity": {
             "type": "string",
@@ -16546,7 +16561,37 @@
               }
             ],
             "title": "Owed",
-            "description": "on its mortgage at the response's end, as a positive amount; 0 without a statement of one, null before `mortgage_known_from` (not known then, so the property is in no value or return). Between two statements it falls with each payment; after the last it stays as it was"
+            "description": "against it at the response's end, as a positive amount: on its mortgage and `owed_to_seller`. The mortgage's part is 0 without a statement of one; null before `mortgage_known_from` (not known then, so the property is in no value or return). Between two statements it falls with each payment; after the last it stays as it was"
+          },
+          "owed_to_seller": {
+            "type": "string",
+            "title": "Owed To Seller",
+            "description": "of `owed`, what of the price is still to pay, when it is paid in several payments; 0 without them",
+            "default": "0"
+          },
+          "loan_gap": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loan Gap",
+            "description": "what the mortgage's statement says it lent for the purchase less what the payments marked as paid by it come to, when the two disagree: to ask about; counted as money to the owner (or from them, below 0) on the first of those payments' days"
+          },
+          "loan_lent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loan Lent",
+            "description": "with `loan_gap`: what the statement says its loans for the purchase lent; the payments marked as paid by the mortgage come to `loan_lent - loan_gap`"
           },
           "equity": {
             "anyOf": [
@@ -16652,7 +16697,19 @@
               }
             ],
             "title": "Owed Ils",
-            "description": "owed on its mortgage, in shekels; 0 without a statement of one, null without an exchange rate or while what it owes isn't known"
+            "description": "owed on its mortgage and of its price, in shekels; the mortgage's part is 0 without a statement of one; null without an exchange rate or while what it owes isn't known"
+          },
+          "to_seller_ils": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Seller Ils",
+            "description": "of `owed_ils`, what of the price is still to pay to the seller; null when `owed_ils` is"
           },
           "equity_ils": {
             "anyOf": [
@@ -16773,6 +16830,7 @@
           "account_id",
           "value_ils",
           "owed_ils",
+          "to_seller_ils",
           "equity_ils",
           "cash_on_cash",
           "periods",
@@ -16900,6 +16958,15 @@
             "maxItems": 50,
             "title": "Costs",
             "description": "the costs of buying it (purchase tax, lawyer, agent...), each a payment: only with a purchase"
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/PurchasePaymentIn"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Payments",
+            "description": "the price paid in several payments, from the signing to the keys: only with a purchase; together no more than the price, and what is left is owed to the seller. None: all of it on the purchase day"
           },
           "current_value": {
             "anyOf": [
@@ -17085,6 +17152,32 @@
             "title": "Costs",
             "description": "the costs of buying as typed in the form, in the order typed; a file's rows of them count instead"
           },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/PurchasePaymentOut"
+            },
+            "type": "array",
+            "title": "Payments",
+            "description": "the payments of the price as typed in the form, by day; a file's rows of them count instead"
+          },
+          "payments_in_rows": {
+            "type": "boolean",
+            "title": "Payments In Rows",
+            "description": "a file's rows state the payments of the price: they count instead of those typed, which `to_pay` then doesn't follow",
+            "default": false
+          },
+          "to_pay": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Pay",
+            "description": "what of the price the payments counted don't cover yet, owed to the seller; null when none are listed (all of it counts on the purchase day)"
+          },
           "nadlan_url": {
             "anyOf": [
               {
@@ -17149,6 +17242,8 @@
           "has_mortgage",
           "index_series",
           "costs",
+          "payments",
+          "to_pay",
           "nadlan_url",
           "location",
           "values",
@@ -17199,6 +17294,22 @@
             ],
             "title": "Costs",
             "description": "replace the costs of buying with these; [] removes them"
+          },
+          "payments": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PurchasePaymentIn"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payments",
+            "description": "replace the payments of the price with these; [] removes them, so all of it counts on the purchase day"
           },
           "occupancy": {
             "anyOf": [
@@ -17838,6 +17949,61 @@
           "kind"
         ],
         "title": "PurchaseCostOut"
+      },
+      "PurchasePaymentIn": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "amount": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Amount",
+            "description": "in the property's currency, as a decimal string"
+          },
+          "paid_by": {
+            "$ref": "#/components/schemas/PaidBy",
+            "description": "the owner, or the mortgage: its loan was paid out that day",
+            "default": "owner"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "amount"
+        ],
+        "title": "PurchasePaymentIn"
+      },
+      "PurchasePaymentOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "paid_by": {
+            "$ref": "#/components/schemas/PaidBy"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "date",
+          "amount",
+          "paid_by"
+        ],
+        "title": "PurchasePaymentOut"
       },
       "QueueCountsOut": {
         "properties": {
@@ -21742,7 +21908,7 @@
           "typed": {
             "type": "boolean",
             "title": "Typed",
-            "description": "a property's row typed in its form (a cost of buying), from no file",
+            "description": "a property's row typed in its form (a cost of buying or a payment of the price), from no file",
             "default": false
           },
           "cost_kind": {
@@ -21755,6 +21921,17 @@
               }
             ],
             "description": "of a typed cost of buying: what it was for (a label only)"
+          },
+          "paid_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaidBy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "of a payment of a property's price: who paid it; a payment the mortgage paid is no money of the owner's put in"
           },
           "estimate": {
             "anyOf": [

@@ -102,7 +102,7 @@ from tik.reconcile.chains import Step
 from tik.reconcile.quiet import MAX_DAYS
 from tik.reconcile.track_estimate import TRACK_ACTIONS, derive_track_estimates
 from tik.reconcile.transfers import DERIVED_ARRIVAL, clear_outcome, remove_derived
-from tik.reconcile.typed_rows import TYPED_ACTION, costs_of, derive_typed_rows, stated_by_file
+from tik.reconcile.typed_rows import TYPED_ACTIONS, costs_of, derive_typed_rows, stated_by_file
 from tik.reconcile.unreported import (
     COMMITTED_SEQ,
     UNREPORTED_PARSER,
@@ -1013,6 +1013,28 @@ class ImportService(Matching):
         home = load_home(self.session, account)
         if home is None:
             return out
+        paid = [r for r in result.transactions if r.property_item is PropertyItem.PURCHASE_PAYMENT]
+        if paid and home.price is None:
+            out.append(
+                Note(
+                    "property_payments_without_purchase",
+                    f"row(s) {listed(paid)} pay a price, and the property has no purchase: enter "
+                    "its purchase first",
+                    rows=listed(paid),
+                )
+            )
+        elif paid and (total := sum((r.amount_ccy for r in paid), Decimal(0))) > (home.price or 0):
+            out.append(
+                Note(
+                    "property_payments_above_price",
+                    f"the file's payments of the price come to {total:,.2f} "
+                    f"{account.base_currency}, more than the price of {home.price:,.2f}: index "
+                    "linkage paid on top of the contract price is a cost of buying",
+                    amount=total,
+                    price=home.price,
+                    currency=account.base_currency,
+                )
+            )
         if early := [r for r in result.transactions if r.value_date < home.start]:
             out.append(
                 Note(
@@ -2218,14 +2240,14 @@ class ImportService(Matching):
             conditions.append(Transaction.external_id.in_(txids))
         # A file replaces its own kind of rows: corrections only corrections, everything else
         # everything but corrections and derived arrivals (which no report contains). No file
-        # replaces a property's typed rows: a file's costs of buying count instead of them, by
+        # replaces a property's typed rows: a file's costs of buying (or payments) count instead, by
         # `derive_typed_rows` after the commit.
         if result.parser_version == CORRECTION_VERSION:
             own = Transaction.raw_action.startswith(CORRECTION_ACTION)
         else:
             own = and_(
                 Transaction.raw_action != DERIVED_ARRIVAL,
-                Transaction.raw_action != TYPED_ACTION,
+                Transaction.raw_action.not_in(TYPED_ACTIONS),
                 # By import, not by action: one of its rows can be a restated opening.
                 Transaction.import_id.not_in(
                     select(Import.id).where(

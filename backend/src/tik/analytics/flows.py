@@ -22,7 +22,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.market import Market
-from tik.analytics.property_value import Home, bought_in, cash_moved, load_home, loan_moves
+from tik.analytics.property_value import (
+    Home,
+    bought_in,
+    cash_moved,
+    load_home,
+    loan_moves,
+    paid_by_mortgage,
+)
 from tik.db.enums import CashModel, PropertyItem, TransactionType
 from tik.db.models import Account, Portfolio, Transaction, portfolio_accounts
 from tik.notes import Note
@@ -125,6 +132,14 @@ class Position:
         return market.value(security_id, quantity, day, currency)
 
 
+def _loans_payment(t: Transaction, home: Home) -> bool:
+    """A payment of a property's price that is no money of the owner's: the mortgage's, once a
+    statement of it is in, or any without a purchase, which has no price to pay."""
+    if t.property_item is not PropertyItem.PURCHASE_PAYMENT:
+        return False
+    return not home.has_purchase or (paid_by_mortgage(t) and home.mortgage is not None)
+
+
 @dataclass
 class AccountData:
     """An account with its health and transactions, loaded once. The fields after them are set
@@ -182,10 +197,11 @@ class AccountData:
         )
         home = load_home(session, account, transactions)
         if home is not None:
-            # A payment of the price (#397) counts from the next release on; here the whole price
-            # counts on the purchase day, so a payment that release wrote counts in nothing.
-            later = [t for t in transactions if t.value_date >= home.start
-                     and t.property_item is not PropertyItem.PURCHASE_PAYMENT]  # fmt: skip
+            # A payment of the price the mortgage paid is the loan's money, not the owner's
+            # (`Home.counts`): the loan's balance and what is owed to the seller say it.
+            # Without a purchase there is no price to pay, so a file's payments count in nothing.
+            later = [t for t in transactions
+                     if t.value_date >= home.start and not _loans_payment(t, home)]  # fmt: skip
             later = sorted([*later, *loan_moves(account.id, home)], key=lambda t: t.value_date)
             transactions = [*bought_in(account.id, home), *later]
         return cls(account, health, transactions, home=home)
