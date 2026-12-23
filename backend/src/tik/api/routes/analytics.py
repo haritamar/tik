@@ -1000,7 +1000,7 @@ def _compute_allocation(
                            stock_estimated=bool(f and f.estimated),
                            fund_balance=bool(c and c.balance),
                            is_property=h.property_country is not None,
-                           is_mortgage=h.mortgage,
+                           is_mortgage=h.mortgage, is_owed_to_seller=h.to_seller,
                            **_class_fields(c))
                 for h, f, c in zip(found.holdings, figures, classified, strict=True)]  # fmt: skip
     exposure = found.exposure

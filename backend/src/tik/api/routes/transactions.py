@@ -27,6 +27,7 @@ from tik.analytics.flows import (
     transaction_flow,
 )
 from tik.analytics.market import Market, MarketError
+from tik.analytics.property_value import paid_by_mortgage
 from tik.api.deps import PortfolioDep, SessionDep, SettingsDep
 from tik.api.errors import ApiError, not_found
 from tik.api.routes.dataversion import version_of
@@ -37,7 +38,7 @@ from tik.api.schemas import (
     TransactionPage,
     TransactionTotals,
 )
-from tik.db.enums import CashModel, PropertyItem, TransactionType
+from tik.db.enums import CashModel, PaidBy, PropertyItem, TransactionType
 from tik.db.models import Account, Import, Portfolio, Security, Transaction, portfolio_accounts
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION
 from tik.marketdata.names import shown_as
@@ -54,14 +55,24 @@ MAX_SEARCH = 200
 ILS = "ILS"
 _COMPUTED = ("external", "manual", "corrected", "direction", "flow_ils", "amount_in_ils",
              "paired", "crosses_groups", "file_name", "estimate", "typed",
-             "cost_kind")  # fmt: skip
+             "cost_kind", "paid_by")  # fmt: skip
 ESTIMATE_KINDS = {ESTIMATE: "unreported", TRACK_ESTIMATE: "track"}
+
+
+def _crosses(t: Transaction, account: Account) -> bool:
+    """Whether the row moves money across the portfolio's boundary. A payment of a property's
+    price that its mortgage paid is the loan's money, not the owner's (#397): what the owner put
+    in is the loan's later payments. (Until a statement of the loan is in, the figures count it as
+    the owner's, as if there were no loan; the row itself says who paid it.)"""
+    if t.property_item is PropertyItem.PURCHASE_PAYMENT and paid_by_mortgage(t):
+        return False
+    return is_external(t, account.cash_model)
 
 
 def direction(t: Transaction, account: Account) -> Literal["in", "out"] | None:
     """Into or out of the portfolio, from the row alone (no market data): a transfer by its
     side, any other external row by the sign of its flow (a rate never changes it)."""
-    if not is_external(t, account.cash_model):
+    if not _crosses(t, account):
         return None
     if t.type in TRANSFERS:
         return "in" if t.type is TransactionType.SECURITY_TRANSFER_IN else "out"
@@ -106,7 +117,7 @@ def transaction_out(
     return TransactionOut.model_validate(
         {
             **stored,
-            "external": is_external(t, account.cash_model),
+            "external": _crosses(t, account),
             "manual": t.raw_action.startswith((HISTORY_ACTION, CORRECTION_ACTION)),
             "corrected": t.raw_action.startswith(CORRECTION_ACTION),
             "direction": way,
@@ -118,6 +129,11 @@ def transaction_out(
             "estimate": ESTIMATE_KINDS.get((t.raw_json or {}).get("estimate", "")),
             "typed": is_typed(t),
             "cost_kind": (t.raw_json or {}).get("kind") if is_typed(t) else None,
+            "paid_by": (
+                (PaidBy.MORTGAGE if paid_by_mortgage(t) else PaidBy.OWNER)
+                if t.property_item is PropertyItem.PURCHASE_PAYMENT
+                else None
+            ),
         }
     )
 
@@ -140,7 +156,7 @@ def totals(
             unvalued += 1
             continue
         flow: Decimal | None = ZERO
-        if is_external(t, account.cash_model):
+        if _crosses(t, account):
             flow = _flow(t, account, market, t.transfer_ref in cancelled)
         if flow is None:
             unvalued += 1
@@ -200,7 +216,13 @@ def _external(accounts: dict[int, Account]) -> ColumnElement[bool]:
                 Transaction.amount_ccy != ZERO,
             )
         )
-    return or_(*clauses)
+    # A payment of the price the mortgage paid (`_crosses`).
+    by_loan = and_(  # never NULL, so that its negation keeps every other row
+        Transaction.property_item.is_not(None),
+        Transaction.property_item == PropertyItem.PURCHASE_PAYMENT,
+        func.coalesce(Transaction.raw_json["paid_by"].as_string(), "") == PaidBy.MORTGAGE.value,
+    )
+    return and_(or_(*clauses), ~by_loan)
 
 
 COLLAPSE_ROUNDS = 6  # runs of up to 64 spaces

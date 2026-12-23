@@ -12,7 +12,7 @@ from tik.analytics.loan_interest import InterestBasis
 from tik.analytics.property_value import ValueBasis
 from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
 from tik.api.schemas import Id, In, Money, MoneyText, Name, Out
-from tik.db.enums import AddressCheck, CostKind, Occupancy, PropertyValueKind
+from tik.db.enums import AddressCheck, CostKind, Occupancy, PaidBy, PropertyValueKind
 from tik.ingest.sales_file import Match, SalesRead
 
 City = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -214,6 +214,21 @@ class PurchaseCostOut(Out):
     kind: CostKind | None
 
 
+class PurchasePaymentIn(In):
+    date: Day
+    amount: Amount = Field(description="in the property's currency, as a decimal string")
+    paid_by: PaidBy = Field(
+        PaidBy.OWNER, description="the owner, or the mortgage: its loan was paid out that day"
+    )
+
+
+class PurchasePaymentOut(Out):
+    id: int
+    date: Day
+    amount: Money
+    paid_by: PaidBy
+
+
 class PropertyValueOut(Out):
     id: int
     date: date
@@ -262,6 +277,13 @@ class PropertyIn(In):
         description="the costs of buying it (purchase tax, lawyer, agent...), each a payment: only "
         "with a purchase",
     )
+    payments: list[PurchasePaymentIn] = Field(
+        default_factory=list,
+        max_length=100,
+        description="the price paid in several payments, from the signing to the keys: only with "
+        "a purchase; together no more than the price, and what is left is owed to the seller. "
+        "None: all of it on the purchase day",
+    )
     current_value: PropertyValueIn | None = Field(
         None, description="what it was worth on a later day, if that is known too"
     )
@@ -275,6 +297,10 @@ class PropertyPatch(In):
     costs: list[PurchaseCostIn] | None = Field(
         None, max_length=50, description="replace the costs of buying with these; [] removes them"
     )
+    payments: list[PurchasePaymentIn] | None = Field(
+        None, max_length=100, description="replace the payments of the price with these; [] "
+        "removes them, so all of it counts on the purchase day"
+    )  # fmt: skip
     occupancy: Occupancy | None = None
     city: City | None = None
     street: Street | None = None
@@ -360,6 +386,14 @@ class PropertyOut(Out):
         description="the costs of buying as typed in the form, in the order typed; a file's rows "
         "of them count instead"
     )
+    payments: list[PurchasePaymentOut] = Field(
+        description="the payments of the price as typed in the form, by day; a file's rows of them "
+        "count instead"
+    )
+    to_pay: Money | None = Field(
+        description="what of the price the payments counted don't cover yet, owed to the seller; "
+        "null when none are listed (all of it counts on the purchase day)"
+    )
     nadlan_url: str | None = Field(description="its address's page of deals on nadlan.gov.il")
     location: PropertyLocationOut
     values: list[PropertyValueOut] = Field(description="the entered ones, the oldest first")
@@ -438,8 +472,13 @@ class PropertyFiguresOut(Out):
     account_id: int
     value_ils: Money | None = Field(description="null without an exchange rate")
     owed_ils: Money | None = Field(
-        description="owed on its mortgage, in shekels; 0 without a statement of one, null without "
-        "an exchange rate or while what it owes isn't known"
+        description="owed on its mortgage and of its price, in shekels; the mortgage's part is 0 "
+        "without a statement of one; null without an exchange rate or while what it owes isn't "
+        "known"
+    )
+    to_seller_ils: Money | None = Field(
+        description="of `owed_ils`, what of the price is still to pay to the seller; null when "
+        "`owed_ils` is"
     )
     equity_ils: Money | None = Field(description="value_ils - owed_ils")
     cash_on_cash: CashOnCashOut | None = Field(
@@ -469,7 +508,8 @@ class PropertiesFiguresOut(Out):
     end: date
     value: Money = Field(description="all the properties, in shekels, but those in `left_out`")
     owed: Money = Field(
-        description="on their mortgages, in shekels, but those whose `owed_ils` is null"
+        description="on their mortgages and of their prices, in shekels, but those whose "
+        "`owed_ils` is null"
     )
     equity: Money = Field(
         description="value less what is owed, in shekels, but those whose `equity_ils` is null"

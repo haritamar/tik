@@ -111,11 +111,8 @@ def test_every_action(row: str, kind: TransactionType, amount: int, direct: bool
 
 
 def test_every_kind_of_row_can_be_written() -> None:
-    """But a mortgage's payments, which come from the bank's statement, and for now a payment of the
-    price, which no release before this one could read (#397)."""
-    assert set(PROPERTY_ACTIONS) == set(PropertyItem) - {
-        PropertyItem.MORTGAGE_PAYMENT, PropertyItem.PURCHASE_PAYMENT,
-    }  # fmt: skip
+    """But a mortgage's payments: they come from the bank's statement."""
+    assert set(PROPERTY_ACTIONS) == set(PropertyItem) - {PropertyItem.MORTGAGE_PAYMENT}
 
 
 @pytest.mark.parametrize(

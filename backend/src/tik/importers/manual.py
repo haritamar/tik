@@ -66,6 +66,7 @@ from typing import ClassVar
 from tik.db.enums import (
     NOT_OFFERED,
     Institution,
+    PaidBy,
     PriceUnit,
     PropertyItem,
     ReportKind,
@@ -129,10 +130,12 @@ PROPERTY_ACTIONS = {
     PropertyItem.OTHER_COST: TransactionType.FEE_OTHER,
     PropertyItem.IMPROVEMENT: TransactionType.CASH_DEPOSIT,
     PropertyItem.PURCHASE_COSTS: TransactionType.CASH_DEPOSIT,
+    PropertyItem.PURCHASE_PAYMENT: TransactionType.CASH_DEPOSIT,
     PropertyItem.WITHDRAWAL: TransactionType.CASH_WITHDRAWAL,
     PropertyItem.DEPOSIT: TransactionType.CASH_DEPOSIT,
 }
 OWNER, MANAGER = "owner", "manager"
+MORTGAGE = "mortgage"  # a payment of the price its loan paid (#397)
 # Those that can go only one way: the buyer pays the costs of buying, and a withdrawal or a deposit
 # moves the cash a manager holds.
 ONLY_THROUGH = {
@@ -154,6 +157,7 @@ VOCABULARY: frozenset[str] = vocabulary(
         *PROPERTY_ACTIONS,
         OWNER,
         MANAGER,
+        MORTGAGE,
         *META_KEYS,
         *KINDS,
         *(i.value for i in Institution),
@@ -392,6 +396,13 @@ def property_row(index: int, cells: dict[str, str]) -> ParsedTransaction:
     if used := [c for c in COLUMNS if c not in PROPERTY_COLUMNS and cells.get(c)]:
         raise ParseError(f"row {index}: a property's row has no {used[0]}")
     through, only = (cells.get("through") or "").lower(), ONLY_THROUGH.get(item)
+    raw: dict[str, JSONValue] = {k: v for k, v in cells.items() if v}
+    if item is PropertyItem.PURCHASE_PAYMENT:  # the owner paid it, or the mortgage did
+        if through not in ("", OWNER, MORTGAGE):
+            raise ParseError(f"row {index}: a {action} row is paid by the owner ({OWNER!r}) or "
+                             f"the mortgage ({MORTGAGE!r})")  # fmt: skip
+        raw["paid_by"] = (PaidBy.MORTGAGE if through == MORTGAGE else PaidBy.OWNER).value
+        through = OWNER
     if through not in (OWNER, MANAGER) and not (only and not through):
         raise ParseError(f"row {index}: 'through' must say whether the money went through a "
                          f"property manager ({MANAGER!r}) or straight to or from you "
@@ -408,7 +419,6 @@ def property_row(index: int, cells: dict[str, str]) -> ParsedTransaction:
     into = item is PropertyItem.RENT or kind is TransactionType.CASH_DEPOSIT
     signed = amount if into else -amount
     said = [text for text in (cells.get("note"), cells.get("source")) if text]
-    raw: dict[str, JSONValue] = {k: v for k, v in cells.items() if v}
     return ParsedTransaction(
         file_row_index=index,
         value_date=day,

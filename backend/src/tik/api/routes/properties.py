@@ -55,6 +55,8 @@ from tik.api.property_schemas import (
     PropertyValueOut,
     PurchaseCostIn,
     PurchaseCostOut,
+    PurchasePaymentIn,
+    PurchasePaymentOut,
     SaleCheckOut,
     SalesFileOut,
     SalesIn,
@@ -88,12 +90,22 @@ from tik.properties import (
     rows_of,
     save_sales,
     set_costs,
+    set_payments,
     set_start,
     set_value,
     values_of,
 )
 from tik.reconcile.freshness import local_today
-from tik.reconcile.typed_rows import Cost, costs_of, day_of, purchase_day, replace_costs
+from tik.reconcile.typed_rows import (
+    Cost,
+    Payment,
+    costs_of,
+    day_of,
+    payments_of,
+    purchase_day,
+    replace_costs,
+    replace_payments,
+)
 
 router = APIRouter(tags=["properties"])
 
@@ -170,6 +182,8 @@ def _out(session: Session, details: Property) -> PropertyOut:
         has_mortgage=details.has_mortgage, index_series=details.index_series,
         costs=[PurchaseCostOut(id=c.id, amount=c.amount, date=day_of(c, bought), kind=c.kind)
                for c in costs_of(session, account.id)],
+        payments=[PurchasePaymentOut.model_validate(p) for p in payments_of(session, account.id)],
+        to_pay=None if home is None or not home.payments else home.to_seller(local_today()),
         nadlan_url=nadlan_url(details.nadlan_page),
         location=_location(details),
         values=[PropertyValueOut.model_validate(v) for v in values_of(session, account.id)],
@@ -209,6 +223,10 @@ def _costs(given: list[PurchaseCostIn]) -> list[Cost]:
     return [Cost(Decimal(c.amount), c.date, c.kind) for c in given]
 
 
+def _payments(given: list[PurchasePaymentIn]) -> list[Payment]:
+    return [Payment(p.date, Decimal(p.amount), p.paid_by) for p in given]
+
+
 def _area(text: str | None) -> Decimal | None:
     return None if text is None else check_area(Decimal(text))
 
@@ -237,6 +255,7 @@ def _return(r: Return | None) -> ReturnOut | None:
 def _figures_out(account_id: int, f: Figures) -> PropertyFiguresOut:
     return PropertyFiguresOut(
         account_id=account_id, value_ils=f.value_ils, owed_ils=f.owed_ils,
+        to_seller_ils=f.to_seller_ils,
         equity_ils=None if f.value_ils is None or f.owed_ils is None else f.value_ils - f.owed_ils,
         cash_on_cash=None if f.cash_on_cash is None
         else CashOnCashOut.model_validate(f.cash_on_cash),
@@ -301,6 +320,7 @@ def create_property(
     """Add a property, starting at its purchase or at a value known on a day. Errors (422):
     unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
     unknown_index, bad_amount, bad_area, bad_costs, bad_link, costs_without_purchase,
+    bad_payment, payments_without_purchase, payment_before_purchase, payments_above_price,
     future_date, too_early, before_purchase (the current value)."""
     try:
         details = add_property(
@@ -311,6 +331,7 @@ def create_property(
             else index_of(body.country, body.city),
         )  # fmt: skip
         set_costs(session, details, _costs(body.costs), local_today())
+        set_payments(session, details, _payments(body.payments), local_today())
         details.nadlan_page = _page(details.country, body.nadlan_link)
         if body.current_value is not None:
             set_value(session, details, _given(body.current_value), local_today())
@@ -334,22 +355,32 @@ def update_property(
     `index_series` is given too. A purchase before the known value the property started from
     leaves that value in place; a start that is no purchase drops the purchase costs. Errors:
     unknown_city, unknown_index, bad_area, bad_costs, bad_link (not an address's page on
-    nadlan.gov.il, or not in Israel), costs_without_purchase, occupancy_required,
-    and a value's (422); rows_before, value_exists (409)."""
+    nadlan.gov.il, or not in Israel), costs_without_purchase, bad_payment,
+    payments_without_purchase, payment_before_purchase, payments_above_price (also when the price
+    is lowered below them), occupancy_required, and a value's (422); rows_before,
+    value_exists (409)."""
     given = body.model_fields_set
     account = session.get_one(Account, details.account_id)
     try:
         costs = None if body.costs is None else _costs(body.costs)
-        if costs is not None or body.first_value is not None:
+        payments = None if body.payments is None else _payments(body.payments)
+        if costs is not None or payments is not None or body.first_value is not None:
             hold(session, details)  # before anything is read that the typed rows rest on
-        if costs is not None:  # the old ones' days don't hold back a purchase day moved with them
+        # The old ones' days don't hold back a purchase day moved with them, nor do the old
+        # payments a lower price.
+        if costs is not None:
             replace_costs(session, details.account_id, [])
+        if payments is not None:
+            replace_payments(session, details.account_id, [])
         if body.first_value is not None:
             set_start(session, details, _given(body.first_value), local_today())
             mark_previews_due(session, account.portfolio_id, accounts=[account.id])
         if costs is not None:
             set_costs(session, details, costs, local_today())
             # A waiting file's preview says which typed costs its own will replace.
+            mark_previews_due(session, account.portfolio_id, accounts=[account.id])
+        if payments is not None:
+            set_payments(session, details, payments, local_today())
             mark_previews_due(session, account.portfolio_id, accounts=[account.id])
         if "index_series" in given:
             details.index_series = check_index(details.country, body.index_series)
