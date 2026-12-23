@@ -194,7 +194,7 @@ def test_they_go_with_the_property(client: TestClient) -> None:
     url = f"/api/properties/{home['account_id']}"
     [listed] = client.get("/api/properties").json()
     asked = listed["rows"]
-    assert asked == 0  # no file's: the question doesn't count them, and no backup is taken
+    assert asked == 0  # no file's: the question doesn't count them
     gone = client.delete(f"{url}?rows={asked}")
     assert gone.status_code == 204, gone.text
     with database(client).sessions() as session:
