@@ -93,7 +93,7 @@ from tik.properties import (
     values_of,
 )
 from tik.reconcile.freshness import local_today
-from tik.reconcile.typed_rows import Cost, costs_of, replace_costs
+from tik.reconcile.typed_rows import Cost, costs_of, day_of, purchase_day, replace_costs
 
 router = APIRouter(tags=["properties"])
 
@@ -161,13 +161,15 @@ def _out(session: Session, details: Property) -> PropertyOut:
     account = session.get_one(Account, details.account_id)
     rows = session.scalars(select(Transaction).where(Transaction.account_id == account.id))
     home = load_home(session, account, rows)
+    bought = purchase_day(session, account.id)
     found = None if home is None else PropertyEstimate.of(account.id, home, local_today())
     return PropertyOut(
         account_id=account.id, name=account.display_name, country=details.country,
         currency=account.base_currency, city=details.city, street=details.street,
         area_sqm=details.area_sqm, occupancy=details.occupancy,
         has_mortgage=details.has_mortgage, index_series=details.index_series,
-        costs=[PurchaseCostOut.model_validate(c) for c in costs_of(session, account.id)],
+        costs=[PurchaseCostOut(id=c.id, amount=c.amount, date=day_of(c, bought), kind=c.kind)
+               for c in costs_of(session, account.id)],
         nadlan_url=nadlan_url(details.nadlan_page),
         location=_location(details),
         values=[PropertyValueOut.model_validate(v) for v in values_of(session, account.id)],

@@ -52,6 +52,7 @@ from tik.reconcile.typed_rows import (
     TYPED_PARSER,
     Cost,
     costs_of,
+    purchase_day,
     replace_costs,
     stated_by_file,
     sync_property,
@@ -294,14 +295,16 @@ def _keeps_rows(session: Session, account_id: int, values: list[PropertyValue]) 
             Transaction.raw_action != TYPED_ACTION,
         )
     )
-    # Without a purchase they go with it. While a file states the costs they count in nothing, and
-    # one the purchase moves past becomes undated (`sync_property`).
+    # Without a purchase they go with it. While a file states the costs they count in nothing; one
+    # the purchase moved past meanwhile counts on the purchase day (`day_of`).
     if any(v.kind is PropertyValueKind.PURCHASE for v in values) and not stated_by_file(
         session, account_id
     ):
-        typed = session.scalar(
-            select(func.min(PropertyRow.date)).where(PropertyRow.account_id == account_id)
-        )
+        days = select(func.min(PropertyRow.date)).where(PropertyRow.account_id == account_id)
+        bought = purchase_day(session, account_id)
+        if bought is not None:
+            days = days.where(PropertyRow.date >= bought)
+        typed = session.scalar(days)
         if typed is not None:
             first = typed if first is None else min(first, typed)
     if first is not None and first_day(values) > first:

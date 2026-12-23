@@ -1,12 +1,12 @@
 """The transactions of a property's typed rows (`PropertyRow`): for now the costs of buying it, as
 typed in its form, one per payment (docs/plan/03-data-model.md, "Properties"; #396).
 
-What was typed is kept in `property_rows`, which nothing but the form changes (and `_undate`, for
-a day that the purchase moved past). Each row counts through a transaction tik derives from it, in
-an import of its own with no raw file (`TYPED_PARSER`, one of `DERIVED_PARSERS`), so that
-Transactions lists it and every figure counts it like a row of a file. Those transactions are made
-afresh whenever what they rest on changes: the rows, the purchase day (where an undated cost
-counts), a file saved on the property, and a rebuild, which deletes every derived import.
+What was typed is kept in `property_rows`, which nothing but the form changes. Each row counts
+through a transaction tik derives from it, in an import of its own with no raw file
+(`TYPED_PARSER`, one of `DERIVED_PARSERS`), so that Transactions lists it and every figure counts
+it like a row of a file. Those transactions are made afresh whenever what they rest on changes:
+the rows, the purchase day (where an undated cost counts), a file saved on the property, and a
+rebuild, which deletes every derived import.
 
 A file's rows of the costs of buying count instead of the typed ones: while the property has one,
 the typed rows have no transaction, so nothing counts twice. Their own rows stay, and count again
@@ -109,18 +109,12 @@ def stated_by_file(session: Session, account_id: int) -> bool:
     return found is not None
 
 
-def _undate(session: Session, account_id: int) -> None:
-    """A typed cost whose day the purchase was moved past loses that day, so it counts on the
-    purchase day: dated before the property starts, it would count in no figure, and hold back
-    every change of its values. The purchase can only move past one while a file states the costs:
-    the typed ones count in nothing then, and the form doesn't show them to correct."""
-    bought = purchase_day(session, account_id)
-    if bought is None:
-        return
-    for row in costs_of(session, account_id):
-        if row.date is not None and row.date < bought:
-            row.date = None
-    session.flush()
+def day_of(row: PropertyRow, bought: date | None) -> date | None:
+    """The day a typed cost counts on; None is the purchase day, wherever that is moved to. So is a
+    day before the purchase, which was moved past it while a file stated the costs (the form doesn't
+    show the typed ones then): it would count in no figure. The day stays stored, and counts again
+    if the purchase is moved back."""
+    return None if row.date is None or (bought is not None and row.date < bought) else row.date
 
 
 def _wanted(session: Session, account: Account) -> list[dict[str, Any]]:
@@ -132,7 +126,7 @@ def _wanted(session: Session, account: Account) -> list[dict[str, Any]]:
     return [
         {
             "fingerprint": hashlib.sha256(f"typed-property-row-{r.id}".encode()).hexdigest(),
-            "value_date": r.date or bought,
+            "value_date": day_of(r, bought) or bought,
             "type": TransactionType.CASH_DEPOSIT,
             "raw_action": TYPED_ACTION,
             "currency": account.base_currency,
@@ -142,7 +136,7 @@ def _wanted(session: Session, account: Account) -> list[dict[str, Any]]:
             "raw_json": {
                 "row": r.id,
                 "kind": None if r.kind is None else r.kind.value,
-                "undated": r.date is None,
+                "undated": day_of(r, bought) is None,
             },
         }
         for r in rows
@@ -158,9 +152,8 @@ def _fields(t: Transaction) -> dict[str, Any]:
 
 
 def sync_property(session: Session, account: Account) -> bool:
-    """Make the property's derived transactions match its typed rows; whether any of them changed.
+    """Make the property's derived transactions match its typed rows; whether anything changed.
     Nothing is written when they already do, so a read of the same figures stays cached."""
-    _undate(session, account.id)
     wanted = _wanted(session, account)
     imports = list(
         session.scalars(
