@@ -37,7 +37,7 @@ test("a property is added, valued and shown by year", async ({ page }, info) => 
   await form.getByRole("radio", { name: s.form.bought }).check();
   await form.getByLabel(s.form.boughtDate).fill("2022-01-01");
   await form.getByLabel(s.form.price.replace("{{currency}}", "₪")).fill("1000000");
-  await form.getByLabel(s.form.costs.replace("{{currency}}", "₪")).fill("50,000");
+  await form.getByLabel(s.form.costAmount.replace("{{n}}", "1")).fill("50,000");
   await form.getByRole("combobox", { name: s.form.city }).fill("Haifa");
   await form.getByRole("button", { name: s.form.save }).click();
   await expect(form).toBeHidden();
