@@ -34,7 +34,7 @@ from tik.connector.figures import (
     words,
 )
 from tik.connector.names import AccountRef, SecurityRef, called, day, named
-from tik.db.enums import PriceUnit, PropertyItem, TransactionType
+from tik.db.enums import CostKind, PriceUnit, PropertyItem, TransactionType
 from tik.text import strip_nul
 
 ROWS = 50
@@ -80,6 +80,10 @@ class Row(BaseModel):
     estimate: Literal["unreported", "track"] | None = Field(
         description="a row tik estimated: for a period no report covers, or from a pension's track"
     )
+    typed: bool = Field(
+        False, description="a cost of buying typed in the property's form, from no file"
+    )
+    cost_kind: CostKind | None = Field(None, description="of such a cost: what it was for")
     file_name: str | None
     notes: str | None
 
@@ -156,6 +160,9 @@ def _row_text(r: Row) -> str:
         said.append("estimated by tik " + (
             "for a period no report covers" if r.estimate == "unreported"
             else "from the pension's track"))  # fmt: skip
+    if r.typed:
+        kind = f" ({words(r.cost_kind).lower()})" if r.cost_kind is not None else ""
+        said.append(f"a cost of buying typed in the property's form{kind}")
     if r.file_name:
         said.append(f"from the file {r.file_name}")
     if r.notes:

@@ -27,6 +27,8 @@ export function tx(id: number, over: Partial<Transaction> = {}): Transaction {
     tax_foreign: "0",
     external: false,
     manual: false,
+    typed: false,
+    cost_kind: null,
     corrected: false,
     direction: null,
     flow_ils: null,

@@ -28,7 +28,10 @@ function useCells(row: Transaction, ctx: ListContext) {
   const outside = account?.cash_model === "outside";
   const money = (value: string, currency: string) =>
     formatMoney(value, currency, language, { amount: "single" });
-  const type = t(kindLabel(row.property_item ?? row.type));
+  const kind = t(kindLabel(row.property_item ?? row.type));
+  const type = row.cost_kind
+    ? `${kind} · ${t(`realEstate.form.costKinds.${row.cost_kind}`)}`
+    : kind;
   const date = formatDate(row.value_date);
   const isOpen = ctx.open.has(row.id);
   return {

@@ -765,7 +765,7 @@ export const FLAT: S["PropertyOut"] = {
   has_mortgage: false,
   index_series: "cbs:1",
   mortgage: null,
-  purchase_costs: "30000",
+  costs: [{ id: 1, amount: "30000", date: null, kind: null }],
   nadlan_url: null,
   location: { check: null, matched: null, latitude: null, longitude: null },
   values: [

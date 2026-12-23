@@ -20,6 +20,13 @@ describe("badges", () => {
     expect(kinds(transfer, true)).toEqual(["outOf"]);
   });
 
+  it("mark a row typed in a property's form", () => {
+    const [badge] = badges(tx(1, { typed: true }), false);
+    expect(badge?.kind).toBe("typed");
+    expect(badge?.tip).toBe("transactions.badges.typedTip");
+    expect(kinds(tx(1, { typed: false }), false)).toEqual([]);
+  });
+
   it("mark manual and corrected rows, a correction once", () => {
     expect(kinds(tx(1, { manual: true }), false)).toEqual(["manual"]);
     expect(kinds(tx(1, { manual: true, corrected: true, direction: "in" }), false)).toEqual([

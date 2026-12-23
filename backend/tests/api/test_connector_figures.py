@@ -639,6 +639,10 @@ def test_the_text_of_a_row_says_what_it_is() -> None:
                                  "direction": None, "flow_ils": None})  # fmt: skip
     says(transactions._row_text(row), "in no official report", "the pension's track",
          "3 units at 120 agorot", "across the portfolio")  # fmt: skip
+    row = row.model_copy(update={"typed": True, "cost_kind": "purchase_tax"})
+    says(
+        transactions._row_text(row), "a cost of buying typed in the property's form (purchase tax)"
+    )
 
 
 # --- accounts with problems ----------------------------------------------------------------------

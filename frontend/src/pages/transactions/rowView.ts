@@ -5,7 +5,7 @@ import type { Transaction } from "./txApi";
 // whether a row is external and which way; this only picks the words for it.
 
 export type BadgeKind =
-  "into" | "outOf" | "fromBank" | "toBank" | "manual" | "corrected" | "estimated";
+  "into" | "outOf" | "fromBank" | "toBank" | "manual" | "typed" | "corrected" | "estimated";
 
 export interface Badge {
   kind: BadgeKind;
@@ -48,6 +48,13 @@ export function badges(t: Transaction, outside: boolean): Badge[] {
     out.push({
       kind: "manual",
       tip: "transactions.badges.manualTip",
+      fg: "manual",
+      bg: "manual-soft",
+    });
+  if (t.typed)
+    out.push({
+      kind: "typed",
+      tip: "transactions.badges.typedTip",
       fg: "manual",
       bg: "manual-soft",
     });
