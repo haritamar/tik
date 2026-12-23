@@ -34,6 +34,7 @@ from tik.connector.settings import update_account
 from tik.connector.suggesting import suggest_security_facts
 from tik.connector.summary import get_summary
 from tik.connector.transactions import list_transactions
+from tik.connector.values import stage_property_values
 from tik.db.enums import ErrorKind
 from tik.db.session import Database
 from tik.errorlog import record_error
@@ -157,6 +158,20 @@ TOOLS: list[ConnectorTool] = [
         "link. To correct rows that still wait, send them all again with `replaces`.",
         Permission.PREPARE,
         stage_rows,
+    ),
+    ConnectorTool(
+        "stage_property_values",
+        "Send a property's values for approval",
+        "Send what a document says a property was worth on a day: an appraisal, a tax assessment, "
+        "or the price it was bought for. Nothing is saved: the values wait in tik until the "
+        "person checks and approves them there. First call get_instructions about "
+        "property_values, and list_accounts for the property's id. Never send an estimate of "
+        "your own, what similar homes sold for, or a guess: leave an unclear field empty and name "
+        "it in `unclear`. A value never replaces one that tik has. tik answers with what the "
+        "person will be asked; tell them, with the link. To correct values that still wait, send "
+        "them all again with `replaces`.",
+        Permission.PREPARE,
+        stage_property_values,
     ),
     ConnectorTool(
         "propose_answers",

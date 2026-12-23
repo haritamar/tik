@@ -36,12 +36,12 @@ BUILT: dict[str, str] = {
     "addSecuritySplit": "suggest_security_facts",
     "setFundDetails": "suggest_security_facts",
     "setClassification": "suggest_security_facts",
+    "addPropertyValue": "stage_property_values",
     "updateAccount": "update_account",  # its name and expected report only
 }
 
 # operationId -> the tool that will, and the issue that builds it.
 PLANNED: dict[str, tuple[str, int]] = {
-    "addPropertyValue": ("stage_property_values", 305),
     "saveComparableSales": ("stage_comparable_sales", 306),
 }
 
@@ -83,7 +83,7 @@ EXEMPT: dict[str, str] = {
     "stageFromBucket": REPORT,
     "fetchReport": "fetches with the person's own keys, when they ask for it",
     "discardImport": DELETE,
-    "answerAddedRows": "what a person answers about rows an assistant sent: never the assistant",
+    "answerAddedRows": "what a person answers about what an assistant sent: never the assistant",
     "removeAddedRows": DELETE,
     "removeSecuritySplit": UNDO,
     "clearFundDetails": UNDO,

@@ -807,9 +807,9 @@ def answer_added_rows(
     db: DatabaseDep,
     tasks: BackgroundTasks,
 ) -> ImportOut:
-    """Settle what a batch of rows that an assistant prepared asks: rows to leave out, whether one
-    is a movement tik has, totals that don't agree. Returns the new preview. 409 `preview_changed`
-    when what the answer is about isn't there any more."""
+    """Settle what a batch that an assistant prepared asks: rows or a property's values to leave
+    out, whether a row is a movement tik has, totals that don't agree. Returns the new preview.
+    409 `preview_changed` when what the answer is about isn't there any more."""
     lock_portfolio(session, portfolio)
     session.expire_all()
     imp = _staged(session, portfolio, import_id)

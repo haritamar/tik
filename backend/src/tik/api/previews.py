@@ -19,7 +19,10 @@ from tik.api.schemas import (
     AccountQuestionOut,
     AddedBatchOut,
     AddedRowOut,
+    AddedValueOut,
+    AddedValuesOut,
     AlikeOut,
+    AlreadyThereOut,
     CandidateOut,
     ChangedRowOut,
     DiffOut,
@@ -39,7 +42,7 @@ from tik.db.enums import ErrorKind, ImportStatus, ReportKind
 from tik.db.models import ErrorLog, Import, ImportRun
 from tik.errorlog import classify_import_failure, record_error, release_file
 from tik.file_codes import FileCode
-from tik.importers.added import VERSION as ADDED_VERSION
+from tik.importers.added_values import BATCH_VERSIONS
 from tik.importers.base import ParseError, ReportFile, UnreadReportError
 from tik.importers.detect import SpreadsheetTooLargeError, UnrecognizedFormatError
 from tik.importers.kraken import LOCAL_TZ
@@ -175,7 +178,7 @@ def previewed(service: ImportService, imp: Import) -> Preview:
             conflicts=[
                 e.note if isinstance(e, RowsDontFitError) else Note("rows_dont_fit", str(e))
             ],
-            added=imp.parser_version == ADDED_VERSION,
+            added=imp.parser_version in BATCH_VERSIONS,
         )
 
 
@@ -245,6 +248,31 @@ def _added(imp: Import, preview: Preview) -> AddedBatchOut | None:
     )
 
 
+def _values(imp: Import, preview: Preview) -> AddedValuesOut | None:
+    """What a batch of a property's values says, and what each is asked about."""
+    found = preview.values
+    if found is None:
+        return None
+    rows = []
+    for v in found.batch.values:
+        there = found.there.get(v.number)
+        rows.append(
+            AddedValueOut(
+                number=v.number, day=v.day, month_only=v.month_only, kind=v.kind,
+                currency=v.currency, amount=v.amount, source_text=v.source_text,
+                unclear=list(v.unclear), left_out=v.number in found.left_out,
+                there=None if there is None else AlreadyThereOut(
+                    amount=there.amount, month_only=there.month_only, number=there.number
+                ),
+            )
+        )  # fmt: skip
+    return AddedValuesOut(
+        assistant=(imp.summary_json or {}).get(added_rows.ASSISTANT),
+        source=found.batch.source,
+        values=rows,
+    )
+
+
 def build_preview(
     service: ImportService, imp: Import, preview: Preview | None = None
 ) -> PreviewOut:
@@ -289,6 +317,7 @@ def build_preview(
         ready=not_ready(imp, preview) is None,
         token=preview.token,
         added=_added(imp, preview),
+        values=_values(imp, preview),
     )
 
 

@@ -178,8 +178,9 @@ export function AddReports() {
   const approval = useApproveReady();
   const accounts = useAccounts();
   const [failures, setFailures] = useState<Failure[]>([]);
-  // What was saved here: `source` is the document of rows an assistant prepared (no file).
-  const [saved, setSaved] = useState<{ imp: Import; source: string | null }[]>([]);
+  // What was saved here: `source` is the document of what an assistant prepared (no file), rows
+  // or a property's `values`.
+  const [saved, setSaved] = useState<{ imp: Import; source: string | null; values: boolean }[]>([]);
   // A fund's price history from Maya takes the same drop: its preview is a card of its own.
   const [priceFiles, setPriceFiles] = useState<PriceFile[]>([]);
   // So do the public pension and gemel track files (Pensia-net, Gemel-net).
@@ -349,12 +350,14 @@ export function AddReports() {
           }}
         />
       ))}
-      {saved.map(({ imp, source }) => (
+      {saved.map(({ imp, source, values }) => (
         <Note key={imp.id} tone="gain" role="status">
           <span aria-hidden="true">✓ </span>
           {source !== null ? (
             <>
-              {t("data.add.savedRows", { account: accountName(imp.account_id) })}{" "}
+              {t(values ? "data.add.savedValues" : "data.add.savedRows", {
+                account: accountName(imp.account_id),
+              })}{" "}
               <bdi dir="auto" style={{ overflowWrap: "anywhere" }}>
                 {source}
               </bdi>
@@ -441,8 +444,8 @@ export function AddReports() {
                     canManage
                     compact={compact}
                     busy={approval.running}
-                    onCommitted={(done, source) => {
-                      setSaved((prev) => [{ imp: done, source }, ...prev]);
+                    onCommitted={(done, source, values) => {
+                      setSaved((prev) => [{ imp: done, source, values }, ...prev]);
                     }}
                   />
                 ))}

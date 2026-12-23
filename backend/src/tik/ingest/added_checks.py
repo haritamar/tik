@@ -21,6 +21,7 @@ from tik.analytics.property_value import cash_moved
 from tik.db.enums import AccountKind, ImportStatus, PropertyItem, TransactionType
 from tik.db.models import Account, Import, Security, StagedTransaction, Transaction
 from tik.importers.added import VERSION as ADDED_VERSION
+from tik.importers.added_values import BATCH_VERSIONS
 from tik.importers.base import ZERO, ParsedTransaction, ParseResult
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION
 from tik.ingest import added_rows
@@ -247,7 +248,7 @@ def _described(
 def source_of(imp: Import) -> str:
     """What to call the import: a file by its name, a batch by its document."""
     name = imp.file_name
-    return name.removesuffix(".json") if imp.parser_version == ADDED_VERSION else name
+    return name.removesuffix(".json") if imp.parser_version in BATCH_VERSIONS else name
 
 
 def _of_batch(row: ParsedTransaction, imp: Import, source: str) -> Alike:

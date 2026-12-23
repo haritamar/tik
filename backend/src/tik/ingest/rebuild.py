@@ -64,6 +64,7 @@ from tik.db.models import (
     StagedTransaction,
     Transaction,
 )
+from tik.importers.added_values import VERSION as VALUES_VERSION
 from tik.importers.manual import CORRECTION_ACTION, MANUAL_PREFIX
 from tik.ingest.claims import holders, rows_on
 from tik.ingest.estimates import match_estimated_dates
@@ -558,7 +559,8 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
             select(Import)
             .where(
                 Import.status != ImportStatus.DISCARDED,
-                Import.parser_version.not_in(DERIVED_PARSERS),
+                # A property's values, which wait beside those typed in the app, have no rows.
+                Import.parser_version.not_in((*DERIVED_PARSERS, VALUES_VERSION)),
             )
             .order_by(Import.id)
         )

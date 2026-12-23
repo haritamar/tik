@@ -44,7 +44,7 @@ from tik.db.models import (
     StagedTransaction,
     Transaction,
 )
-from tik.importers.added import VERSION as ADDED_VERSION
+from tik.importers.added_values import BATCH_VERSIONS
 from tik.ingest.queue import mark_previews_due, release_raw
 from tik.ingest.raw_store import raw_store
 from tik.marketdata.house_places import is_published, series_of_town
@@ -248,8 +248,9 @@ def _within_price(price: Decimal, payments: Sequence[Decimal]) -> None:
         )
 
 
-def _checked(country: str, value: Value, today: date) -> Value:
-    """The value as it is stored: a month alone is kept as its first day."""
+def checked_value(country: str, value: Value, today: date) -> Value:
+    """The value as it is stored: a month alone is kept as its first day. Refused when no property
+    there could have it."""
     if value.month_only:
         value = Value(value.day.replace(day=1), value.amount, value.kind, True)
     if not 0 < value.amount <= MOST or value.amount != round(value.amount, 2):
@@ -282,7 +283,7 @@ def add_property(
     if not name.strip():
         raise PropertyError("name_required", "a name can't be empty")
     check_index(country, index_series)
-    first = _checked(country, first, today)
+    first = checked_value(country, first, today)
     account = Account(
         portfolio_id=portfolio.id, institution=Institution.MANUAL, display_name=name.strip(),
         account_kind=AccountKind.PROPERTY, cash_model=CashModel.INSIDE,
@@ -321,7 +322,7 @@ def set_start(session: Session, details: Property, value: Value, today: date) ->
     values is one more fact about it: the values known after it stay."""
     hold(session, details)
     old = start_of(session, details)
-    value = _checked(details.country, value, today)
+    value = checked_value(details.country, value, today)
     adds = (
         value.kind is PropertyValueKind.PURCHASE
         and old.kind is not PropertyValueKind.PURCHASE
@@ -387,20 +388,31 @@ def _keeps_rows(session: Session, account_id: int, values: list[PropertyValue]) 
         )
 
 
+def new_value(
+    session: Session, details: Property, value: Value, today: date, *,
+    beside: Sequence[PropertyValue],
+) -> PropertyValue:  # fmt: skip
+    """`value` as it would be stored beside the property's others, checked with them and with its
+    recorded rows; not stored."""
+    value = checked_value(details.country, value, today)
+    new = PropertyValue(account_id=details.account_id, date=value.day, amount=value.amount,
+                        kind=value.kind, month_only=value.month_only, low=value.low,
+                        high=value.high, sales=_stored(value.sales))  # fmt: skip
+    values = [*beside, new]
+    _fits(values)
+    _keeps_rows(session, details.account_id, values)
+    if new.kind is PropertyValueKind.PURCHASE:
+        _holds_payments(session, details.account_id, new.amount)
+    return new
+
+
 def set_value(
     session: Session, details: Property, value: Value, today: date, old: PropertyValue | None = None
 ) -> PropertyValue:
     """Add a dated value, or correct `old`."""
     hold(session, details)
-    value = _checked(details.country, value, today)
-    new = PropertyValue(account_id=details.account_id, date=value.day, amount=value.amount,
-                        kind=value.kind, month_only=value.month_only, low=value.low,
-                        high=value.high, sales=_stored(value.sales))  # fmt: skip
-    values = [*(v for v in values_of(session, details.account_id) if v is not old), new]
-    _fits(values)
-    _keeps_rows(session, details.account_id, values)
-    if new.kind is PropertyValueKind.PURCHASE:
-        _holds_payments(session, details.account_id, new.amount)
+    others = [v for v in values_of(session, details.account_id) if v is not old]
+    new = new_value(session, details, value, today, beside=others)
     if old is None:
         session.add(new)
     else:
@@ -561,7 +573,7 @@ def delete_property(
         i
         for i in files
         if i.status in (ImportStatus.COMMITTED, ImportStatus.DISCARDED)
-        or i.parser_version == ADDED_VERSION
+        or i.parser_version in BATCH_VERSIONS
     ]
     gone = {imp.id for imp in done}
     raw_files = sorted({imp.raw_path for imp in done if imp.raw_path})

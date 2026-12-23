@@ -326,7 +326,8 @@
       "approved_other": "Saved {{count}} files.",
       "notApproved_one": "One file wasn't saved. It is still in the list below:",
       "notApproved_other": "{{count}} files weren't saved. They are still in the list below:",
-      "savedRows": "Saved the rows in {{account}}:"
+      "savedRows": "Saved the rows in {{account}}:",
+      "savedValues": "Saved the values of {{account}}:"
     },
     "import": {
       "step": {
@@ -1241,6 +1242,24 @@
         "changed": "What removing the rows does has changed since you looked at it. Check it again.",
         "removed": "The rows were removed."
       }
+    },
+    "addedValues": {
+      "title": "The values",
+      "value": "Value {{number}}",
+      "leftOut": "Left out",
+      "kind": "Where it is from",
+      "day": "Date",
+      "amount": "Value",
+      "currency": "Currency",
+      "there": "The property already has a value of this kind on this day: {{amount}}. It stays as it is. Leave this one out, or correct that one in the property's values.",
+      "thereBefore": "Value {{number}} is of the same kind and day: {{amount}}. Leave one of them out.",
+      "leaveOut": "Leave out",
+      "leaveOutLabel": "Leave out value {{number}}",
+      "keep": "Keep this value",
+      "keepLabel": "Keep this value (value {{number}})",
+      "correctLine": "To correct a value, ask the assistant to send the values again. Once saved, they are in the property's values, where you can change or remove them.",
+      "discardNote": "Discard these values? None of them is saved. The assistant can send them again.",
+      "discard": "Discard the values"
     }
   },
   "analytics": {
@@ -1823,7 +1842,7 @@
       "confirm": "Disconnect {{name}}? It stops working at its next request.",
       "confirmYes": "Yes, disconnect",
       "stays": "What an assistant has already read stays with the company that runs it.",
-      "turnOffPrepareLabel": "Turn off preparing transactions, answers and tags for {{name}}",
+      "turnOffPrepareLabel": "Turn off preparing transactions, property values, answers and tags for {{name}}",
       "detailsOff": "Not allowed. To allow it, connect again from the assistant.",
       "turnOffSettingsLabel": "Turn off changing accounts' settings for {{name}}",
       "changes": {
@@ -2482,6 +2501,15 @@
     "added_rows_same_twice": "Rows {{rows}} were all left out as the same movement. If the document has more than one, keep the others.",
     "added_same_removed": "Rows {{rows}} of “{{source}}” were left out as the same as rows that this file removes. Make sure this file still has those movements.",
     "added_nothing_left": "Every row is left out. Discard these rows, or keep one.",
+    "values_unclear": "Values {{rows}} have a detail that couldn't be read with confidence. Leave them out, or ask the assistant to send the values again.",
+    "values_already_there": "Values {{rows}} are of the same kind and day as a value that is already there, which stays as it is. Leave them out.",
+    "values_second_purchase": "Values {{rows}} are a purchase, and the property has one already. Leave them out. You can correct the purchase in the property's details.",
+    "values_before_purchase": "Values {{rows}} are dated before the purchase. Leave them out.",
+    "values_purchase_after_others": "Values {{rows}} are a purchase on a later day than another value of the property. Leave them out, or correct the property's values first.",
+    "values_below_payments": "Values {{rows}} are a purchase price that is less than the payments of it that tik has. Leave them out.",
+    "values_dont_fit": "Values {{rows}} don't fit the property's other values and rows. Leave them out.",
+    "values_nothing_left": "Every value is left out. Discard these values, or keep one.",
+    "values_start_earlier": "The property's return and history will start on {{first}} instead of {{before}}.",
     "added_history_runs_past": "These rows say they are the whole record up to {{added_end}}, which is past this file's start ({{start}}). This file's rows replace them for the days of its period, and there is nothing else to do.",
     "added_costs_replaced": "The costs of buying in these rows come to {{amount}}. They will count instead of the {{typed_amount}} you entered with the property. If these aren't all the costs, ask the assistant to send the missing ones too.",
     "added_payments_replaced": "The payments of the price in these rows come to {{amount}}. They will count instead of the {{typed_amount}} you entered with the property. If these aren't all the payments, ask the assistant to send the missing ones too."
@@ -3209,8 +3237,8 @@
         "managers": "The portfolio's managers can see that you allowed this."
       },
       "prepare": {
-        "label": "Prepare transactions, answers, tags and security data for approval",
-        "line": "It puts transactions that it read from your documents, answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
+        "label": "Prepare transactions, property values, answers, tags and security data for approval",
+        "line": "It puts transactions and property values that it read from your documents, answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
       },
       "settings": {
         "label": "Rename accounts and set how often their reports are expected",

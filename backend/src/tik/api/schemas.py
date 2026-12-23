@@ -46,6 +46,7 @@ from tik.db.enums import (
     PriceSource,
     PriceUnit,
     PropertyItem,
+    PropertyValueKind,
     Region,
     ReportCadence,
     ReportKind,
@@ -1148,6 +1149,37 @@ class AddedBatchOut(BaseModel):
     totals_confirmed: bool
 
 
+class AlreadyThereOut(BaseModel):
+    """The value of the same kind and day that is there already, and stays."""
+
+    amount: Money
+    month_only: bool
+    number: int | None = Field(description="an earlier one of the batch; null: the property's own")
+
+
+class AddedValueOut(BaseModel):
+    """A dated value of a property, as the assistant read it."""
+
+    number: int = Field(description="from 1: what the notes and the answers name it by")
+    day: date | None
+    month_only: bool = Field(description="the document states only the month")
+    kind: PropertyValueKind | None
+    currency: str | None
+    amount: Money | None
+    source_text: str | None = Field(description="the words of the document it was read from")
+    unclear: list[str] = Field(description="the fields that couldn't be read with confidence")
+    left_out: bool
+    there: AlreadyThereOut | None
+
+
+class AddedValuesOut(BaseModel):
+    """What a batch of a property's values that an assistant prepared says."""
+
+    assistant: str | None = Field(description="the name the assistant gave itself")
+    source: str = Field(description="what the document is")
+    values: list[AddedValueOut]
+
+
 class PreviewOut(BaseModel):
     account_question: AccountQuestionOut | None
     unknown_actions: list[UnknownActionOut]
@@ -1165,6 +1197,9 @@ class PreviewOut(BaseModel):
     token: str = Field(description="stands for what this preview says: `seen` in a batch commit")
     added: AddedBatchOut | None = Field(
         default=None, description="a batch of rows that an assistant prepared; null for a file"
+    )
+    values: AddedValuesOut | None = Field(
+        default=None, description="a batch of a property's values that an assistant prepared"
     )
 
 
@@ -1211,7 +1246,8 @@ class AddedAnswerIn(In):
     rows: list[int] = Field(min_length=1, max_length=200)
     answer: Literal["leave_out", "reset", "same", "different"] = Field(
         description="leave_out; reset: keep it, and ask again what was answered about it; same or "
-        "different: of one row, beside the movement `other`"
+        "different: of one row, beside the movement `other`. Of a property's values only the "
+        "first two"
     )
     other: str | None = Field(default=None, max_length=64, description="the movement's `key`")
 

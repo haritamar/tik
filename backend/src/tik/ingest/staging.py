@@ -64,6 +64,10 @@ from tik.db.models import (
 from tik.file_codes import FileCode
 from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.added import is_added
+from tik.importers.added_values import BATCH_VERSIONS
+from tik.importers.added_values import SUFFIX as VALUES_SUFFIX
+from tik.importers.added_values import VERSION as VALUES_VERSION
+from tik.importers.added_values import read as read_values
 from tik.importers.base import (
     MORTGAGE_PREFIX,
     AddedBatch,
@@ -90,7 +94,14 @@ from tik.importers.manual import VERSION as HISTORY_VERSION
 from tik.importers.mapping import MappingRule, classify_row, matches, unknown_actions
 from tik.importers.phoenix import RESTATED, TRACK_REPORTS
 from tik.importers.workbook import WorkbookError
-from tik.ingest import account_match, added_checks, added_rows, claims, stored_matches
+from tik.ingest import (
+    account_match,
+    added_checks,
+    added_rows,
+    added_values,
+    claims,
+    stored_matches,
+)
 from tik.ingest.errors import ImportError_ as ImportError_
 from tik.ingest.estimates import MATCHED, dated_rows, match_estimated_dates
 from tik.ingest.fingerprint import CASH_KEY, RowIdentity, fingerprints
@@ -101,6 +112,7 @@ from tik.ingest.raw_store import raw_store, sha256_hex
 from tik.ingest.window_replace import Diff, Keyed, diff, in_window
 from tik.notes import Note
 from tik.reconcile.chains import Step
+from tik.reconcile.freshness import local_today
 from tik.reconcile.quiet import MAX_DAYS
 from tik.reconcile.track_estimate import TRACK_ACTIONS, derive_track_estimates
 from tik.reconcile.transfers import DERIVED_ARRIVAL, clear_outcome, remove_derived
@@ -126,7 +138,7 @@ SIGN_CONDITIONS = (MappingCondition.AMOUNT_POSITIVE, MappingCondition.AMOUNT_NEG
 
 EXPORT_LAG = timedelta(days=7)  # a last row this close to the upload: exported to that day
 STALE_AFTER = timedelta(days=7)  # a staged import nobody finished is discarded after this
-ADDED_STALE_AFTER = timedelta(days=30)  # a batch of added rows, see `stale_after`
+ADDED_STALE_AFTER = timedelta(days=30)  # a batch an assistant prepared, see `stale_after`
 
 
 MAPPING_KEY_BYTES = 1200  # each of a mapping's action and escaped description, in UTF-8
@@ -257,9 +269,10 @@ class Preview:
     estimated: list[Estimated] = field(default_factory=list)
     account_name: str | None = None  # the file's own name for a new account
     redated: int = 0  # after commit: rows whose date matching moved (ingest/estimates.py)
-    added: bool = False  # a batch of added rows: with no `covers` it has no period to set
+    added: bool = False  # a batch an assistant prepared: with no `covers` it has no period to set
     batch: AddedBatch | None = None  # what the batch says beside its rows ...
     check: added_checks.BatchCheck | None = None  # ... and what is checked while it waits
+    values: added_values.ValueCheck | None = None  # of a batch of a property's values instead
 
     @property
     def blockers(self) -> list[str]:
@@ -304,6 +317,10 @@ class Preview:
                 for k in rows
             ),
         ]
+        if self.values is not None:
+            content.append(
+                [[n, v.day, v.amount, v.kind, v.month_only] for n, v in self.values.kept]
+            )
         return ".".join([_digest(content), *sorted({_digest([w.code, w]) for w in self.warnings})])
 
     def changes_unseen(self, token: str) -> bool:
@@ -1294,8 +1311,8 @@ class ImportService(Matching):
         """Change the account, period, holdings date, the day of rows the report dates only by
         period, or add action mappings, then re-parse."""
         imp = self._import(imp_id)
-        if imp.parser_version == ADDED_VERSION:
-            raise ImportError_("a batch of added rows names its own account and days")
+        if imp.parser_version in BATCH_VERSIONS:
+            raise ImportError_("what an assistant prepared names its own account and days")
         if account_id is not None:
             account = self._account(account_id)
             if is_mortgage(imp.parser_version):
@@ -1541,6 +1558,8 @@ class ImportService(Matching):
         self._held.clear()
         self._backed.clear()
         imp = self._import(imp_id)
+        if imp.parser_version == VALUES_VERSION:
+            return self._preview_values(imp)
         result = self._parse(imp)
         self._decide(imp, result)
         self._settles = self._own_currencies(result)
@@ -1766,6 +1785,57 @@ class ImportService(Matching):
         elif result.report_kind is ReportKind.HOLDINGS and imp.as_of:
             self._snapshot_preview(preview, imp, result)
         preview.warnings += self._move_notes(preview.diff)
+        return preview
+
+    def stage_values(self, file: ReportFile) -> Import:
+        """Keep a batch of a property's values (`importers/added_values.py`), which tik writes
+        itself, until a person saves it."""
+        batch = read_values(file.data)
+        account = self._account(batch.account_id)
+        if account.account_kind is not AccountKind.PROPERTY:
+            raise ImportError_("only a property has values")
+        imp = Import(
+            portfolio_id=self.portfolio_id,
+            account_id=account.id,
+            institution=account.institution,
+            report_kind=ReportKind.TRANSACTIONS,  # of the two, the one that states no holdings
+            file_name=file.name,
+            file_sha256=sha256_hex(file.data),
+            raw_path=self.raw.put(file.data, VALUES_SUFFIX),
+            imported_at=datetime.now(UTC),
+            parser_version=VALUES_VERSION,
+            status=ImportStatus.STAGED,
+        )
+        self.session.add(imp)
+        self.session.flush()
+        return imp
+
+    def _preview_values(self, imp: Import) -> Preview:
+        assert imp.institution is not None and imp.report_kind is not None
+        batch = read_values(self.raw.get(imp.raw_path))
+        found = added_values.check(self.session, imp, batch, self.today or local_today())
+        return Preview(
+            import_id=imp.id,
+            institution=imp.institution,
+            report_kind=imp.report_kind,
+            account_id=imp.account_id,
+            period=None,
+            as_of=None,
+            unknown_actions=[],
+            warnings=list(found.warnings),
+            conflicts=list(found.conflicts),
+            added=True,
+            values=found,
+        )
+
+    def _commit_values(self, imp: Import, *, backup: bool) -> Preview:
+        preview = self._preview_values(imp)
+        if preview.blockers:
+            raise ImportError_("can't commit yet: " + "; ".join(preview.blockers))
+        assert preview.values is not None
+        if backup:
+            self.backup()
+        added_values.save(self.session, imp, preview.values, self.today or local_today())
         return preview
 
     def _row_conflicts(self, account: Account, result: ParseResult) -> list[Note]:
@@ -2531,8 +2601,12 @@ class ImportService(Matching):
         self.session.flush()  # expiring would drop unsaved changes
         lock_portfolio(self.session, self.session.get_one(Portfolio, self.portfolio_id))
         self.session.expire_all()  # what was read before the lock may have changed since
-        account_id = self._import(imp_id).account_id
-        done = self._commit(imp_id, nested=False, backup=backup, seen=seen)
+        imp = self._import(imp_id)
+        account_id = imp.account_id
+        if imp.parser_version == VALUES_VERSION:
+            done = self._commit_values(imp, backup=backup)
+        else:
+            done = self._commit(imp_id, nested=False, backup=backup, seen=seen)
         # The account's other files with a period tik suggested may now continue this one.
         for other in self.session.scalars(
             select(Import).where(
@@ -3196,7 +3270,7 @@ class ImportService(Matching):
                     self.discard(imp.id)
                 except ImportError_:  # saved or discarded meanwhile
                     continue
-                if imp.parser_version == ADDED_VERSION:  # what the assistant is told of it
+                if imp.parser_version in BATCH_VERSIONS:  # what the assistant is told of it
                     imp.summary_json = {**self._summary(imp), added_rows.ENDED: "stale"}
                 stale.append(imp.id)
         failed = self.session.scalars(
@@ -3260,9 +3334,9 @@ def staged_since(imp: Import) -> datetime:
 
 
 def stale_after(imp: Import) -> timedelta:
-    """How long a staged file waits before it is discarded. A batch of added rows waits longer, as
-    the person has no file to add again."""
-    return ADDED_STALE_AFTER if imp.parser_version == ADDED_VERSION else STALE_AFTER
+    """How long a staged file waits before it is discarded. A batch an assistant prepared waits
+    longer, as the person has no file to add again."""
+    return ADDED_STALE_AFTER if imp.parser_version in BATCH_VERSIONS else STALE_AFTER
 
 
 def _replaced(done: Import, d: Diff[Transaction, ParsedTransaction]) -> bool:

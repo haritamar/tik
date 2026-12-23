@@ -854,9 +854,9 @@ export interface paths {
     head?: never;
     /**
      * Answer Added Rows
-     * @description Settle what a batch of rows that an assistant prepared asks: rows to leave out, whether one
-     *     is a movement tik has, totals that don't agree. Returns the new preview. 409 `preview_changed`
-     *     when what the answer is about isn't there any more.
+     * @description Settle what a batch that an assistant prepared asks: rows or a property's values to leave
+     *     out, whether a row is a movement tik has, totals that don't agree. Returns the new preview.
+     *     409 `preview_changed` when what the answer is about isn't there any more.
      */
     patch: operations["answerAddedRows"];
     trace?: never;
@@ -3003,7 +3003,7 @@ export interface components {
       rows: number[];
       /**
        * Answer
-       * @description leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`
+       * @description leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`. Of a property's values only the first two
        * @enum {string}
        */
       answer: "leave_out" | "reset" | "same" | "different";
@@ -3152,6 +3152,60 @@ export interface components {
        * @description it was left out as the same as a movement that isn't there any more: to be kept or left out
        */
       same_gone: boolean;
+    };
+    /**
+     * AddedValueOut
+     * @description A dated value of a property, as the assistant read it.
+     */
+    AddedValueOut: {
+      /**
+       * Number
+       * @description from 1: what the notes and the answers name it by
+       */
+      number: number;
+      /** Day */
+      day: string | null;
+      /**
+       * Month Only
+       * @description the document states only the month
+       */
+      month_only: boolean;
+      kind: components["schemas"]["PropertyValueKind"] | null;
+      /** Currency */
+      currency: string | null;
+      /** Amount */
+      amount: string | null;
+      /**
+       * Source Text
+       * @description the words of the document it was read from
+       */
+      source_text: string | null;
+      /**
+       * Unclear
+       * @description the fields that couldn't be read with confidence
+       */
+      unclear: string[];
+      /** Left Out */
+      left_out: boolean;
+      there: components["schemas"]["AlreadyThereOut"] | null;
+    };
+    /**
+     * AddedValuesOut
+     * @description What a batch of a property's values that an assistant prepared says.
+     */
+    AddedValuesOut: {
+      /**
+       * Assistant
+       * @description the name the assistant gave itself
+       */
+      assistant: string | null;
+      /**
+       * Source
+       * @description what the document is
+       */
+      source: string;
+      /** Values */
+      values: components["schemas"]["AddedValueOut"][];
     };
     /** AddressAnswerIn */
     AddressAnswerIn: {
@@ -3313,6 +3367,21 @@ export interface components {
      * @enum {string}
      */
     AllowedBy: "admin" | "settings" | "app";
+    /**
+     * AlreadyThereOut
+     * @description The value of the same kind and day that is there already, and stays.
+     */
+    AlreadyThereOut: {
+      /** Amount */
+      amount: string;
+      /** Month Only */
+      month_only: boolean;
+      /**
+       * Number
+       * @description an earlier one of the batch; null: the property's own
+       */
+      number: number | null;
+    };
     /**
      * AnswerOut
      * @description An answer the user gave about a transfer out; undoing it returns the question.
@@ -6159,6 +6228,8 @@ export interface components {
       token: string;
       /** @description a batch of rows that an assistant prepared; null for a file */
       added?: components["schemas"]["AddedBatchOut"] | null;
+      /** @description a batch of a property's values that an assistant prepared */
+      values?: components["schemas"]["AddedValuesOut"] | null;
     };
     /**
      * PriceFileOut
