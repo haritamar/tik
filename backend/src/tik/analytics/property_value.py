@@ -54,6 +54,7 @@ ORDER = (
 # manager holds.
 INTO_PROPERTY = {
     PropertyItem.IMPROVEMENT, PropertyItem.PURCHASE_COSTS, PropertyItem.MORTGAGE_PAYMENT,
+    PropertyItem.PURCHASE_PAYMENT,
 }  # fmt: skip
 
 # The range beside the value: a fixed band, as neither publisher gives one home's spread around

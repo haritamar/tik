@@ -100,6 +100,7 @@ def label(value: enum.StrEnum) -> str:
 NO_DEMO_VALUE = {
     label(TransactionType.UNKNOWN): "an action tik doesn't know: it stops an import",
     label(SecurityKind.CASH): "cash is a balance: no importer makes such a security",
+    label(PropertyItem.PURCHASE_PAYMENT): "nothing writes it in the release that adds it (#397)",
 }
 
 NOT_COVERED: dict[type[enum.StrEnum], str] = {
@@ -123,6 +124,7 @@ NOT_COVERED: dict[type[enum.StrEnum], str] = {
     enums.Locale: "a user's language",
     enums.MappingCondition: "how tik reads an action: no page shows it",
     enums.NotificationKind: "a user's switches",
+    enums.PaidBy: "nothing writes it in the release that adds it (#397)",
     enums.Occupancy: "the demo has a home of each, and the page words a lived-in one",
     enums.ProposalStatus: "Data shows those that wait alone: the demo has one",
     enums.PropertyValueKind: "a wording each, in one sentence of the notes",

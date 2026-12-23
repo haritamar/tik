@@ -451,7 +451,11 @@ def test_owner_to_portfolio_rename_keeps_every_row() -> None:
         names = conn.execute(
             text("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
         ).all()
-        leftovers = [name for name, sql in names if "owner" in name or "owner" in (sql or "")]
+        # 'owner' as a value (who paid a property's price, #397) names no owner of a portfolio.
+        leftovers = [
+            name for name, sql in names
+            if "owner" in name or "owner" in (sql or "").replace("'owner'", "")
+        ]  # fmt: skip
         assert leftovers == []
         index_names = {n for n, _ in names}
         assert {
@@ -1389,3 +1393,62 @@ def test_connections_stay_when_their_portfolio_may_be_missing() -> None:
     assert there() == [[1]] * 3
     engine.dispose()
     command.upgrade(cfg, "head")
+
+
+def test_purchase_payment_migration_keeps_the_previous_release_working() -> None:
+    """The item and who paid are only widened and added: the previous release's rows go in as they
+    did, and going back takes only the payments (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "d633263ebca7")
+    engine = make_engine(settings.db_url)
+    row = text(
+        "INSERT INTO transactions (account_id, import_id, fingerprint, value_date, type,"
+        " raw_action, currency, amount_ccy, commission, custody_fee, tax_il, tax_foreign,"
+        " raw_json, property_item, outside_cash) SELECT account_id, id, :item, '2023-01-02',"
+        " 'CASH_DEPOSIT', 'x', 'ILS', '10.5', '0', '0', '0', '0', '{}', :item, false FROM imports"
+    )
+    typed = text(
+        "INSERT INTO property_rows (account_id, item, amount) SELECT account_id, :item, '5'"
+        " FROM properties"
+    )
+    with engine.begin() as conn:
+        for said in (
+            "INSERT INTO portfolios (name, locale) VALUES ('p', 'he')",
+            "INSERT INTO accounts (portfolio_id, institution, display_name, account_kind,"
+            " cash_model, base_currency) SELECT id, 'manual', 'home', 'property', 'inside', 'ILS'"
+            " FROM portfolios",
+            "INSERT INTO properties (account_id, country, occupancy) SELECT id, 'IL', 'rented'"
+            " FROM accounts",
+            "INSERT INTO imports (portfolio_id, account_id, institution, file_name, file_sha256,"
+            " raw_path, imported_at, status) SELECT portfolio_id, id, 'manual', 'f', 's', 'r',"
+            " '2026-01-01 00:00:00', 'committed' FROM accounts",
+        ):
+            conn.execute(text(said))
+        conn.execute(row, {"item": "rent"})
+        conn.execute(typed, {"item": "purchase_costs"})
+    for statement in (row, typed):
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(statement, {"item": "purchase_payment"})
+
+    command.upgrade(cfg, "b5e2c7a9d013")
+    with engine.begin() as conn:
+        conn.execute(row, {"item": "purchase_payment"})
+        conn.execute(typed, {"item": "purchase_costs"})  # as the previous release writes one
+        conn.execute(typed, {"item": "purchase_payment"})
+        conn.execute(text("UPDATE property_rows SET paid_by = 'mortgage'"
+                          " WHERE item = 'purchase_payment'"))  # fmt: skip
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(text("UPDATE property_rows SET paid_by = 'bank'"))
+    with engine.connect() as conn:
+        paid = conn.execute(text("SELECT item, paid_by FROM property_rows ORDER BY id")).all()
+    assert [tuple(r) for r in paid] == [
+        ("purchase_costs", None), ("purchase_costs", None), ("purchase_payment", "mortgage"),
+    ]  # fmt: skip
+
+    command.downgrade(cfg, "d633263ebca7")
+    with engine.connect() as conn:
+        items = conn.scalars(text("SELECT property_item FROM transactions ORDER BY id")).all()
+        kept = conn.scalars(text("SELECT item FROM property_rows ORDER BY id")).all()
+    assert (items, kept) == (["rent"], ["purchase_costs", "purchase_costs"])
+    engine.dispose()

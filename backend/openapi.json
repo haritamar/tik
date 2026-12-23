@@ -16936,7 +16936,8 @@
           "purchase_costs",
           "withdrawal",
           "deposit",
-          "mortgage_payment"
+          "mortgage_payment",
+          "purchase_payment"
         ],
         "title": "PropertyItem",
         "description": "What a row of a property is (docs/plan/05-parsers/07-manual-history.md, \"A property's rows\"):\nthe words its type has no room for. Its `TransactionType` says how it counts."

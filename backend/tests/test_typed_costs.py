@@ -5,6 +5,7 @@ by a file's. Invented values."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, date, datetime
 from decimal import Decimal as D
 from typing import Any
 
@@ -273,3 +274,29 @@ def test_typed_rows_change_under_the_portfolios_lock(
     held.clear()
     value(client, home, "2024-01-01", "1100000")
     assert held
+
+
+def test_a_payment_of_the_price_counts_in_nothing_yet(client: TestClient) -> None:
+    """The release that adds the item reads a payment the next one writes, after a rollback, and
+    counts the whole price on the purchase day as before (#397): no rent, no money put in, no flow,
+    no cash held by a manager."""
+    account = add(client)["account_id"]
+    value(client, account, "2023-12-31", "1100000")
+    before = figures(client, account)
+    with database(client).sessions() as session:
+        imp = Import(portfolio_id=1, account_id=account, institution="manual", file_name="t",
+                     file_sha256="t", raw_path="", imported_at=datetime.now(UTC),
+                     status="committed")  # fmt: skip
+        session.add(imp)
+        session.flush()
+        session.add(Transaction(account_id=account, import_id=imp.id, fingerprint="p",
+                                value_date=date(2023, 6, 1), type="CASH_DEPOSIT", raw_action="p",
+                                currency="ILS", amount_ccy=D(400000), commission=D(0),
+                                custody_fee=D(0), tax_il=D(0), tax_foreign=D(0), raw_json={},
+                                property_item=PropertyItem.PURCHASE_PAYMENT))  # fmt: skip
+        session.commit()
+    after = figures(client, account)
+    assert (after["periods"], after["xirr"], after["held"]) == (
+        before["periods"], before["xirr"], before["held"],
+    )  # fmt: skip
+    assert after["periods"][0]["put_in"] == "1000000.00"

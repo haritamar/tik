@@ -6253,7 +6253,8 @@ export interface components {
       | "purchase_costs"
       | "withdrawal"
       | "deposit"
-      | "mortgage_payment";
+      | "mortgage_payment"
+      | "purchase_payment";
     /** PropertyLocationOut */
     PropertyLocationOut: {
       /** @description how far the lookup of the address got; null: it wasn't looked up */

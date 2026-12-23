@@ -522,6 +522,7 @@
       "improvement": "Renovation or addition",
       "purchase_costs": "Costs of buying",
       "mortgage_payment": "Mortgage payment",
+      "purchase_payment": "Payment of the price",
       "withdrawal": "Paid out by the manager",
       "deposit": "Sent to the manager"
     },
