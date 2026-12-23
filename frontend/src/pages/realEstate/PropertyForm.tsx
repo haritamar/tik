@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 
 import { todayIso } from "../../analytics/dates";
 import { useLanguage } from "../../i18n/LanguageProvider";
+import { subtractDecimals, sumDecimals } from "../../lib/decimal";
 import { formatMoney } from "../../lib/format";
 import { token } from "../../theme/theme";
 import { ActionButton, errorCode, Note } from "../dataPage/ui";
@@ -43,6 +44,23 @@ interface CostLine {
 let nextCostKey = 0;
 const blankCost = (): CostLine => ({ key: nextCostKey++, amount: "", date: "", kind: "" });
 const isBlankCost = (c: CostLine) => c.amount.trim() === "" && c.date === "" && c.kind === "";
+type PaidBy = Property["payments"][number]["paid_by"];
+const PAID_BY: PaidBy[] = ["owner", "mortgage"];
+/** One payment of the price, as typed. */
+interface PaymentLine {
+  key: number;
+  amount: string;
+  date: string;
+  paidBy: PaidBy;
+}
+let nextPaymentKey = 0;
+const blankPayment = (): PaymentLine => ({
+  key: nextPaymentKey++,
+  amount: "",
+  date: "",
+  paidBy: "owner",
+});
+const isBlankPayment = (p: PaymentLine) => p.amount.trim() === "" && p.date === "";
 type Mortgage = "unknown" | "yes" | "no";
 const CURRENCY: Record<Country, string> = { IL: "ILS", US: "USD" };
 
@@ -154,6 +172,20 @@ export function PropertyForm({
   const changeCost = (key: number, change: Partial<CostLine>) => {
     setCosts((all) => all.map((c) => (c.key === key ? { ...c, ...change } : c)));
   };
+  const [several, setSeveral] = useState((property?.payments.length ?? 0) > 0);
+  const [payments, setPayments] = useState<PaymentLine[]>(() =>
+    property && property.payments.length > 0
+      ? property.payments.map((p) => ({
+          key: nextPaymentKey++,
+          amount: p.amount,
+          date: p.date,
+          paidBy: p.paid_by,
+        }))
+      : [blankPayment()],
+  );
+  const changePayment = (key: number, change: Partial<PaymentLine>) => {
+    setPayments((all) => all.map((p) => (p.key === key ? { ...p, ...change } : p)));
+  };
   const [current, setCurrent] = useState("");
   const [currentDate, setCurrentDate] = useState(today);
   const [mortgage, setMortgage] = useState<Mortgage>(
@@ -166,6 +198,13 @@ export function PropertyForm({
   const costsInFile = figures?.costs_in_rows === true;
   const asksCosts = from === "bought" && !costsInFile;
   const isDay = (day: string) => day !== "" && day <= today;
+  const asksPayments = from === "bought";
+  const listed = asksPayments && several ? payments.filter((p) => !isBlankPayment(p)) : [];
+  const paid = sumDecimals(listed.map((p) => amountOf(p.amount) ?? "0"));
+  const priceOk = amountOf(price);
+  // What of the price the payments leave to pay the seller (exact decimals, not floats).
+  const toPay = priceOk !== null && listed.length > 0 ? subtractDecimals(priceOk, paid) : null;
+  const aboveTheDay = toPay?.startsWith("-") === true;
   const needed = {
     name: name.trim() === "",
     use: use === null,
@@ -176,6 +215,10 @@ export function PropertyForm({
     costs: asksCosts && costs.some((c) => !isBlankCost(c) && amountOf(c.amount) === null),
     costDates: asksCosts && costs.some((c) => c.date !== "" && !isDay(c.date)),
     costsEarly: asksCosts && costs.some((c) => c.date !== "" && date !== "" && c.date < date),
+    payments: listed.some((p) => amountOf(p.amount) === null),
+    paymentDates: listed.some((p) => !isDay(p.date)),
+    paymentsEarly: listed.some((p) => p.date !== "" && date !== "" && p.date < date),
+    paymentsAbove: aboveTheDay,
     current: current.trim() !== "" && amountOf(current) === null,
     currentDate: current.trim() !== "" && !isDay(currentDate),
   };
@@ -213,7 +256,23 @@ export function PropertyForm({
         kind: c.kind === "" ? null : c.kind,
       }));
     const stored = property?.costs.map((c) => ({ amount: c.amount, date: c.date, kind: c.kind }));
+    const typedPayments = listed.map((p) => ({
+      date: p.date,
+      amount: amountOf(p.amount) ?? "",
+      paid_by: p.paidBy,
+    }));
+    const storedPayments = property?.payments.map((p) => ({
+      date: p.date,
+      amount: p.amount,
+      paid_by: p.paid_by,
+    }));
+    // Only when they changed: saving them again would make their rows anew. A property that is
+    // no longer a purchase has none.
+    const changedPayments = JSON.stringify(typedPayments) !== JSON.stringify(storedPayments ?? []);
     const details = {
+      ...(changedPayments && (asksPayments || (property?.payments.length ?? 0) > 0)
+        ? { payments: typedPayments }
+        : {}),
       name: name.trim(),
       occupancy: use,
       city: city.trim() || null,
@@ -391,6 +450,106 @@ export function PropertyForm({
                 }}
               />
             </>
+          )}
+          {asksPayments && (
+            <Stack gap={8} role="group" aria-label={t("realEstate.form.paymentsLabel")}>
+              <Checkbox
+                label={t("realEstate.form.several")}
+                description={t("realEstate.form.severalHint")}
+                checked={several}
+                onChange={(e) => {
+                  setSeveral(e.currentTarget.checked);
+                }}
+              />
+              {several && (
+                <>
+                  {payments.map((p, i) => (
+                    <Group key={p.key} gap={8} align="flex-start" role="group">
+                      <TextInput
+                        type="date"
+                        aria-label={t("realEstate.form.paymentDate", { n: i + 1 })}
+                        value={p.date}
+                        max={today}
+                        onChange={(e) => {
+                          changePayment(p.key, { date: e.currentTarget.value });
+                        }}
+                        error={
+                          tried && !isBlankPayment(p) && !isDay(p.date)
+                            ? dateText
+                            : tried && p.date !== "" && date !== "" && p.date < date
+                              ? t("realEstate.form.paymentBeforePurchase")
+                              : undefined
+                        }
+                        style={{ flex: "1 1 150px" }}
+                      />
+                      <TextInput
+                        aria-label={t("realEstate.form.paymentAmount", { n: i + 1 })}
+                        placeholder={t("realEstate.form.costAmountPlaceholder")}
+                        value={p.amount}
+                        inputMode="decimal"
+                        dir="ltr"
+                        onChange={(e) => {
+                          changePayment(p.key, { amount: e.currentTarget.value });
+                        }}
+                        error={
+                          tried && !isBlankPayment(p) && amountOf(p.amount) === null
+                            ? amountText
+                            : undefined
+                        }
+                        style={{ flex: "1 1 120px" }}
+                      />
+                      <NativeSelect
+                        aria-label={t("realEstate.form.paymentPaidBy", { n: i + 1 })}
+                        value={p.paidBy}
+                        data={PAID_BY.map((v) => ({
+                          value: v,
+                          label: t(`realEstate.form.paidBy.${v}`),
+                        }))}
+                        onChange={(e) => {
+                          const v = e.currentTarget.value;
+                          changePayment(p.key, { paidBy: PAID_BY.find((x) => x === v) ?? "owner" });
+                        }}
+                        style={{ flex: "1 1 150px" }}
+                      />
+                      {payments.length > 1 && (
+                        <ActionButton
+                          aria-label={t("realEstate.form.paymentRemove", { n: i + 1 })}
+                          onClick={() => {
+                            setPayments((all) => all.filter((x) => x.key !== p.key));
+                          }}
+                        >
+                          {t("realEstate.form.remove")}
+                        </ActionButton>
+                      )}
+                    </Group>
+                  ))}
+                  <Box>
+                    <ActionButton
+                      onClick={() => {
+                        setPayments((all) => [...all, blankPayment()]);
+                      }}
+                    >
+                      {t("realEstate.form.paymentAdd")}
+                    </ActionButton>
+                  </Box>
+                  {toPay !== null &&
+                    (aboveTheDay ? (
+                      <Note tone="loss" role="alert">
+                        {t("realEstate.form.paymentsAbove", {
+                          paid: formatMoney(paid, currency, language),
+                          price: formatMoney(priceOk ?? "0", currency, language),
+                        })}
+                      </Note>
+                    ) : (
+                      <Text fz={14} role="status">
+                        {t("realEstate.form.toPay", {
+                          amount: formatMoney(toPay, currency, language),
+                        })}
+                      </Text>
+                    ))}
+                </>
+              )}
+            </Stack>
           )}
           <Text component="h3" fz={16} fw={600} m={0}>
             {t("realEstate.form.optional")}

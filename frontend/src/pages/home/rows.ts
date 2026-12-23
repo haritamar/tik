@@ -199,7 +199,8 @@ export function marginLoans(allocation: AllocationOut | undefined) {
 export function loanKey(
   loan: ReturnType<typeof marginLoans>[number],
   properties: ReadonlySet<number>,
-): "home.mortgage" | "home.managerOwed" | "home.margin" {
+): "home.mortgage" | "home.sellerOwed" | "home.managerOwed" | "home.margin" {
+  if (loan.is_owed_to_seller) return "home.sellerOwed";
   if (loan.is_mortgage) return "home.mortgage";
   return properties.has(loan.account_id) ? "home.managerOwed" : "home.margin";
 }

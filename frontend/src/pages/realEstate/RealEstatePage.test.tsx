@@ -830,3 +830,170 @@ it("reads an amount as typed, and nothing else", () => {
   for (const bad of ["", "0", "0.00", "-5", "1.234", "1e6", "abc"])
     expect(amountOf(bad)).toBe(null);
 });
+
+describe("a price paid in several payments", () => {
+  const PAID = [
+    { id: 1, date: "2022-03-01", amount: "300000", paid_by: "owner" as const },
+    { id: 2, date: "2022-06-01", amount: "200000", paid_by: "mortgage" as const },
+  ];
+  const withPayments: Property = { ...FLAT, payments: PAID, to_pay: "400000" };
+
+  async function openForm(property: Property) {
+    serve([property], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
+    return screen.findByRole("dialog");
+  }
+
+  it("offers the list only once asked, and sends no payments for a price paid at once", async () => {
+    const box = await openForm(FLAT);
+    expect(within(box).queryByLabelText("Date of payment 1")).not.toBeInTheDocument();
+    fireEvent.click(within(box).getByRole("checkbox", { name: /Paid in several payments/ }));
+    expect(within(box).getByLabelText("Date of payment 1")).toHaveValue("");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).not.toHaveProperty("payments");
+  });
+
+  it("shows how much of the price is still to pay as payments are typed", async () => {
+    const box = await openForm(FLAT);
+    fireEvent.click(within(box).getByRole("checkbox", { name: /Paid in several payments/ }));
+    type(box, /^Date of payment 1/, "2022-03-01");
+    type(box, /^Amount of payment 1/, "300,000");
+    expect(within(box).getByRole("status")).toHaveTextContent("Still to pay the seller: ₪600,000");
+    fireEvent.click(within(box).getByRole("button", { name: "Add another payment" }));
+    type(box, /^Date of payment 2/, "2022-06-01");
+    type(box, /^Amount of payment 2/, "200,000");
+    type(box, /^Who paid payment 2/, "mortgage");
+    expect(within(box).getByRole("status")).toHaveTextContent("₪400,000");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).toMatchObject({
+      payments: [
+        { date: "2022-03-01", amount: "300000", paid_by: "owner" },
+        { date: "2022-06-01", amount: "200000", paid_by: "mortgage" },
+      ],
+    });
+  });
+
+  it("says before sending that payments above the price are not the price", async () => {
+    const box = await openForm(FLAT);
+    fireEvent.click(within(box).getByRole("checkbox", { name: /Paid in several payments/ }));
+    type(box, /^Date of payment 1/, "2022-03-01");
+    type(box, /^Amount of payment 1/, "950000");
+    const alert = within(box).getByRole("alert");
+    expect(alert).toHaveTextContent("more than the price of ₪900,000");
+    expect(alert).toHaveTextContent("Index linkage paid on top of the contract price is a cost");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(sent).toEqual([]);
+  });
+
+  it("asks for the date of a payment, and not before the purchase", async () => {
+    const box = await openForm(FLAT);
+    fireEvent.click(within(box).getByRole("checkbox", { name: /Paid in several payments/ }));
+    type(box, /^Amount of payment 1/, "100");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(within(box).getByText(/Enter a date/)).toBeInTheDocument();
+    type(box, /^Date of payment 1/, "2021-01-01");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(
+      within(box).getByText(/A payment can't be dated before the purchase/),
+    ).toBeInTheDocument();
+    expect(sent).toEqual([]);
+  });
+
+  it("loads the stored payments and sends them only when changed", async () => {
+    const box = await openForm(withPayments);
+    expect(within(box).getByRole("checkbox", { name: /Paid in several payments/ })).toBeChecked();
+    expect(within(box).getByLabelText("Amount of payment 1")).toHaveValue("300000");
+    expect(within(box).getByLabelText("Date of payment 2")).toHaveValue("2022-06-01");
+    expect(within(box).getByLabelText("Who paid payment 2")).toHaveValue("mortgage");
+    expect(within(box).getByRole("status")).toHaveTextContent("Still to pay the seller: ₪400,000");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).not.toHaveProperty("payments");
+  });
+
+  it("sends [] when the payments are taken away", async () => {
+    const box = await openForm(withPayments);
+    fireEvent.click(within(box).getByRole("checkbox", { name: /Paid in several payments/ }));
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).toMatchObject({ payments: [] });
+  });
+
+  it("words the server's payment errors", async () => {
+    serve([FLAT], [FLAT_FIGURES], { change: ["payments_above_price"] });
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
+    const box = await screen.findByRole("dialog");
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(await within(box).findByRole("alert")).toHaveTextContent(
+      "The payments come to more than the price",
+    );
+  });
+
+  it("names what is still to pay the seller apart from the mortgage", async () => {
+    const owing: Property = {
+      ...mortgaged({ owed: "700000", owed_to_seller: "200000", equity: "420000" }),
+      payments: PAID,
+      to_pay: "200000",
+    };
+    serve([owing], [{ ...MORTGAGED_FIGURES, to_seller_ils: "200000" }], {
+      owed: "700000",
+      equity: "420000",
+    });
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(card).toHaveTextContent("Mortgage left₪500,000");
+    expect(card).toHaveTextContent("Still to pay the seller of the price: ₪200,000");
+    expect(tiles()[1]).toContain("Owed on mortgages and to sellers₪700,000");
+  });
+
+  it("shows a seller's debt with no mortgage statement as a debt of its own", async () => {
+    const owing: Property = {
+      ...FLAT,
+      estimate: FLAT.estimate && {
+        ...FLAT.estimate,
+        owed: "200000",
+        owed_to_seller: "200000",
+        equity: "920000",
+      },
+    };
+    serve([owing], [FLAT_FIGURES], { owed: "200000", equity: "920000" });
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(card).toHaveTextContent("Still to pay the seller of the price: ₪200,000");
+    expect(card).not.toHaveTextContent("Mortgage left");
+  });
+
+  it("asks to check the payments marked as the mortgage's against its statement", async () => {
+    const off: Property = {
+      ...mortgaged({ owed: "300000", owed_to_seller: "0", loan_gap: "-50000" }),
+      payments: PAID,
+    };
+    serve([off], [MORTGAGED_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(card).toHaveTextContent(
+      "The bank's statement says the mortgage lent ₪150,000 for the purchase, but the payments " +
+        "marked as paid by the mortgage come to ₪200,000. Check those payments against the statement.",
+    );
+    expect(card).toHaveTextContent("₪50,000 between them counts as money you paid");
+  });
+
+  it("says nothing of a gap when there is none", async () => {
+    serve([{ ...withPayments }], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(card).not.toHaveTextContent("Check those payments");
+  });
+});

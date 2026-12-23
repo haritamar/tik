@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 
+import { subtractDecimals } from "../lib/decimal";
 import { formatDate } from "../lib/format";
 import type { PropertyEstimate } from "./PropertyNotes";
 
@@ -21,7 +22,8 @@ export function mortgageParts(
     if (figures)
       out.push(
         t("property.owed", {
-          owed: money(p.owed),
+          // The mortgage's part: what is still to pay the seller is said on its own.
+          owed: money(subtractDecimals(p.owed, p.owed_to_seller) ?? p.owed),
           day: formatDate(p.mortgage_as_of),
           equity: money(p.equity),
         }),

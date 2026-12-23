@@ -17,6 +17,7 @@ import { PageTitle, PortfolioGate } from "../Page";
 import { PropertyCard } from "./PropertyCard";
 import { PropertyForm } from "./PropertyForm";
 import {
+  isSome,
   owesOn,
   type Property,
   type PropertyValue,
@@ -112,7 +113,9 @@ function RealEstateContent() {
   // known yet, so it is in neither the mortgages nor the equity.
   const noStatement = all.filter((p) => p.estimate?.before_mortgage);
   const owedUnknown = all.filter((p) => p.estimate?.owed === null);
-  const mortgaged = all.some(owesOn) || noStatement.length > 0 || owedUnknown.length > 0;
+  const sellerOwed = all.some((p) => p.estimate && isSome(p.estimate.owed_to_seller));
+  const mortgaged =
+    all.some(owesOn) || sellerOwed || noStatement.length > 0 || owedUnknown.length > 0;
   const total = (amount: string, none: boolean) =>
     none ? "—" : formatMoney(amount, "ILS", language);
   const add = canManage && (
@@ -150,10 +153,12 @@ function RealEstateContent() {
               {mortgaged && (
                 <>
                   <Tile
-                    label={t("realEstate.mortgages")}
-                    value={total(figures.data.owed, !all.some(owesOn))}
+                    label={t(sellerOwed ? "realEstate.owedTotal" : "realEstate.mortgages")}
+                    value={total(figures.data.owed, !all.some(owesOn) && !sellerOwed)}
                   >
-                    <TileNote>{t("realEstate.mortgagesNote")}</TileNote>
+                    <TileNote>
+                      {t(sellerOwed ? "realEstate.owedTotalNote" : "realEstate.mortgagesNote")}
+                    </TileNote>
                     {noStatement.length > 0 && (
                       <Names i18nKey="realEstate.noStatement" of={noStatement} />
                     )}

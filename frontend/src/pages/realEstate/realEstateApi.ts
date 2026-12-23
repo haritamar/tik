@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, unwrapEmpty } from "../../api/client";
 import { forPortfolio, portfolioKey } from "../../api/keys";
 import type { components } from "../../api/schema";
+import { subtractDecimals } from "../../lib/decimal";
 import { usePortfolioScope } from "../dataPage/dataApi";
 
 type S = components["schemas"];
@@ -206,7 +207,20 @@ export function isSome(amount: string): boolean {
   return /[1-9]/.test(amount);
 }
 
+/** What is owed on a property's mortgage: what is owed in all, less the part still to pay the
+ * seller of the price. Null while what is owed isn't known. */
+export function mortgageOwed(estimate: {
+  owed: string | null;
+  owed_to_seller: string;
+}): string | null {
+  return estimate.owed === null
+    ? null
+    : (subtractDecimals(estimate.owed, estimate.owed_to_seller) ?? estimate.owed);
+}
+
 /** Whether a bank's statement says that something is still owed on its mortgage. */
 export function owesOn({ estimate }: Property): boolean {
-  return estimate?.owed != null && estimate.mortgage_as_of !== null && isSome(estimate.owed);
+  if (!estimate || estimate.mortgage_as_of === null) return false;
+  const owed = mortgageOwed(estimate);
+  return owed !== null && isSome(owed);
 }

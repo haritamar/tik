@@ -256,6 +256,30 @@ describe("Allocation", () => {
     expect(screen.queryByText(/הלוואת מרג׳ין/)).not.toBeInTheDocument();
   });
 
+  it("calls what is still to pay the seller of a home that, not a mortgage", async () => {
+    const homes = ACCOUNTS.map((a) => (a.id === 1 ? { ...a, account_kind: "property" } : a));
+    const owed = {
+      ...ALLOCATION.holdings[1],
+      is_mortgage: true,
+      is_owed_to_seller: true,
+      is_property: false,
+      value: "-200000",
+    };
+    fakeApi(
+      portfolioRoutes({
+        "/api/accounts": homes,
+        "/api/analytics/allocation": {
+          ...ALLOCATION,
+          holdings: [ALLOCATION.holdings[0], ALLOCATION.holdings[1], owed],
+        },
+      }),
+    );
+    renderWithProviders(<AllocationPage />);
+    expect((await screen.findAllByText("עוד לשלם למוכר של Broker A")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("עוד לשלם למוכר").length).toBeGreaterThan(0);
+    expect(screen.queryByText("משכנתה")).not.toBeInTheDocument();
+  });
+
   it("names a property by its account, and says what its value rests on", async () => {
     const holding = {
       ...ALLOCATION.holdings[1],
