@@ -91,9 +91,12 @@ test("leave out one of a property's values an assistant prepared, and save the r
   await expect(items.nth(0)).toContainText("01/02/2025");
   await expect(items.nth(1)).toContainText("1,200,000");
   await expect(items.nth(1)).toContainText(kinds.tax_assessment);
-  await expect(items.nth(1)).toContainText("06/2024");
+  await expect(items.nth(1).getByText("06/2024", { exact: true })).toBeVisible(); // no day
   await expect(items.nth(2)).toContainText("1,150,000");
   await expect(items.nth(2)).toContainText(kinds.appraisal);
+  await expect(items.nth(2)).toContainText("10/03/2024");
   await expect(items.nth(3)).toContainText("1,000,000");
   await noSidewaysScroll(page);
+  // The dialog scrolls inside itself, so the page's own width says nothing about it.
+  expect(await dialog.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
 });
