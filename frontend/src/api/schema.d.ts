@@ -2210,8 +2210,9 @@ export interface paths {
      *     unknown_city, unknown_index, bad_area, bad_costs, bad_link (not an address's page on
      *     nadlan.gov.il, or not in Israel), costs_without_purchase, bad_payment,
      *     payments_without_purchase, payment_before_purchase, payments_above_price (also when the price
-     *     is lowered below them), occupancy_required, and a value's (422); rows_before,
-     *     value_exists (409).
+     *     is lowered below them), typed_payments_above_price (the price is lowered below those typed
+     *     while a file's count instead: send them corrected too), occupancy_required, and a value's
+     *     (422); rows_before, value_exists (409).
      */
     patch: operations["updateProperty"];
     trace?: never;

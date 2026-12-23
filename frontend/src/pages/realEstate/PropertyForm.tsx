@@ -27,6 +27,7 @@ import {
   type PropertyValueIn,
   startOf,
   useDeleteProperty,
+  useLatestProperty,
   usePlaces,
   useSaveProperty,
 } from "./realEstateApi";
@@ -61,6 +62,16 @@ const blankPayment = (): PaymentLine => ({
   paidBy: "owner",
 });
 const isBlankPayment = (p: PaymentLine) => p.amount.trim() === "" && p.date === "";
+/** The payments typed so far as the form's lines, or one blank line. */
+const paymentLines = (stored: Property["payments"]): PaymentLine[] =>
+  stored.length > 0
+    ? stored.map((p) => ({
+        key: nextPaymentKey++,
+        amount: p.amount,
+        date: p.date,
+        paidBy: p.paid_by,
+      }))
+    : [blankPayment()];
 type Mortgage = "unknown" | "yes" | "no";
 const CURRENCY: Record<Country, string> = { IL: "ILS", US: "USD" };
 
@@ -140,6 +151,7 @@ export function PropertyForm({
   const { language } = useLanguage();
   const places = usePlaces();
   const save = useSaveProperty();
+  const latest = useLatestProperty();
   const remove = useDeleteProperty();
   const start = property && startOf(property);
   const today = todayIso();
@@ -173,16 +185,7 @@ export function PropertyForm({
     setCosts((all) => all.map((c) => (c.key === key ? { ...c, ...change } : c)));
   };
   const [several, setSeveral] = useState((property?.payments.length ?? 0) > 0);
-  const [payments, setPayments] = useState<PaymentLine[]>(() =>
-    property && property.payments.length > 0
-      ? property.payments.map((p) => ({
-          key: nextPaymentKey++,
-          amount: p.amount,
-          date: p.date,
-          paidBy: p.paid_by,
-        }))
-      : [blankPayment()],
-  );
+  const [payments, setPayments] = useState(() => paymentLines(property?.payments ?? []));
   const changePayment = (key: number, change: Partial<PaymentLine>) => {
     setPayments((all) => all.map((p) => (p.key === key ? { ...p, ...change } : p)));
   };
@@ -198,11 +201,27 @@ export function PropertyForm({
   const costsInFile = figures?.costs_in_rows === true;
   const asksCosts = from === "bought" && !costsInFile;
   const isDay = (day: string) => day !== "" && day <= today;
-  // A file's payments count instead of those typed: the form then only says so.
+  // A file's payments count instead of those typed: the form then only says so, until the typed
+  // ones are what refuses the price. They count again without the file, so they must fit it too.
   const paymentsInFile = property?.payments_in_rows === true;
-  const asksPayments = from === "bought" && !paymentsInFile;
+  const [showTyped, setShowTyped] = useState(false);
+  const asksPayments = from === "bought" && (!paymentsInFile || showTyped);
   const listed = asksPayments && several ? payments.filter((p) => !isBlankPayment(p)) : [];
   const paid = sumDecimals(listed.map((p) => amountOf(p.amount) ?? "0"));
+  const typedPayments = listed.map((p) => ({
+    date: p.date,
+    amount: amountOf(p.amount) ?? "",
+    paid_by: p.paidBy,
+  }));
+  const storedPayments = (property?.payments ?? []).map((p) => ({
+    date: p.date,
+    amount: p.amount,
+    paid_by: p.paid_by,
+  }));
+  const changedPayments = JSON.stringify(typedPayments) !== JSON.stringify(storedPayments);
+  // The purchase may move past typed payments that a file's replace, while they stay as they are.
+  const isEarly = (p: PaymentLine) =>
+    (!paymentsInFile || changedPayments) && p.date !== "" && date !== "" && p.date < date;
   const priceOk = amountOf(price);
   // What of the price the payments leave to pay the seller (exact decimals, not floats).
   const toPay = priceOk !== null && listed.length > 0 ? subtractDecimals(priceOk, paid) : null;
@@ -219,7 +238,7 @@ export function PropertyForm({
     costsEarly: asksCosts && costs.some((c) => c.date !== "" && date !== "" && c.date < date),
     payments: listed.some((p) => amountOf(p.amount) === null),
     paymentDates: listed.some((p) => !isDay(p.date)),
-    paymentsEarly: listed.some((p) => p.date !== "" && date !== "" && p.date < date),
+    paymentsEarly: listed.some(isEarly),
     paymentsAbove: aboveTheDay,
     current: current.trim() !== "" && amountOf(current) === null,
     currentDate: current.trim() !== "" && !isDay(currentDate),
@@ -258,23 +277,11 @@ export function PropertyForm({
         kind: c.kind === "" ? null : c.kind,
       }));
     const stored = property?.costs.map((c) => ({ amount: c.amount, date: c.date, kind: c.kind }));
-    const typedPayments = listed.map((p) => ({
-      date: p.date,
-      amount: amountOf(p.amount) ?? "",
-      paid_by: p.paidBy,
-    }));
-    const storedPayments = property?.payments.map((p) => ({
-      date: p.date,
-      amount: p.amount,
-      paid_by: p.paid_by,
-    }));
-    // Only when they changed: saving them again would make their rows anew. A property that is
-    // no longer a purchase has none.
-    const changedPayments = JSON.stringify(typedPayments) !== JSON.stringify(storedPayments ?? []);
+    // The payments only when they changed: saving them again would make their rows anew. A property
+    // that is no longer a purchase has none.
     const details = {
       ...(changedPayments &&
-      !(paymentsInFile && from === "bought") &&
-      (asksPayments || (property?.payments.length ?? 0) > 0)
+      (asksPayments || (from !== "bought" && (property?.payments.length ?? 0) > 0))
         ? { payments: typedPayments }
         : {}),
       name: name.trim(),
@@ -321,7 +328,19 @@ export function PropertyForm({
       start.kind !== first.kind;
     save.mutate(
       { id: property.account_id, body: { ...details, ...(moved ? { first_value: first } : {}) } },
-      { onSuccess },
+      {
+        onSuccess,
+        onError: (error) => {
+          if (showTyped || errorCode(error) !== "typed_payments_above_price") return;
+          // As they are now (a refused save reads the property again), not as when the form
+          // opened: saving an older list would replace payments that were never shown.
+          const typedNow = latest(property.account_id)?.payments ?? [];
+          if (typedNow.length === 0) return;
+          setShowTyped(true);
+          setSeveral(true);
+          setPayments(paymentLines(typedNow));
+        },
+      },
     );
   }
 
@@ -458,6 +477,7 @@ export function PropertyForm({
           {from === "bought" && paymentsInFile && (
             <Text fz={14} c={token("muted")}>
               {t("realEstate.form.paymentsInFile")}
+              {showTyped && ` ${t("realEstate.form.paymentsTyped")}`}
             </Text>
           )}
           {asksPayments && (
@@ -485,7 +505,7 @@ export function PropertyForm({
                         error={
                           tried && !isBlankPayment(p) && !isDay(p.date)
                             ? dateText
-                            : tried && p.date !== "" && date !== "" && p.date < date
+                            : tried && isEarly(p)
                               ? t("realEstate.form.paymentBeforePurchase")
                               : undefined
                         }
@@ -550,11 +570,14 @@ export function PropertyForm({
                         })}
                       </Note>
                     ) : (
-                      <Text fz={14} role="status">
-                        {t("realEstate.form.toPay", {
-                          amount: formatMoney(toPay, currency, language),
-                        })}
-                      </Text>
+                      // With a file's payments counting, what is still to pay isn't up to these.
+                      !paymentsInFile && (
+                        <Text fz={14} role="status">
+                          {t("realEstate.form.toPay", {
+                            amount: formatMoney(toPay, currency, language),
+                          })}
+                        </Text>
+                      )
                     ))}
                 </>
               )}
