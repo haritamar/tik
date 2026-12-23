@@ -3317,6 +3317,40 @@
       "bad_request": "The assistant's request wasn't one tik can answer. Start again from the assistant.",
       "request_too_long": "The assistant's request was too long for tik. Start again from the assistant.",
       "other": "Something went wrong. Start again from the assistant."
+    },
+    "preview": {
+      "sending": "The assistant is sending rows to tik…",
+      "title_one": "One row for {{account}}",
+      "title_other": "{{count}} rows for {{account}}",
+      "waiting": "Nothing is saved yet: the rows wait for your approval in tik.",
+      "already_waiting": "The same rows were sent before, and they still wait for your approval in tik.",
+      "already_saved": "The same rows were sent before, and they are saved in tik. Nothing new was sent.",
+      "asSent": "This shows the rows as they were sent. What was done with them since is in tik.",
+      "from": "From:",
+      "rowNumber": "Row",
+      "alike": "May be the same as a movement",
+      "where": {
+        "saved": "saved in tik",
+        "waiting": "sent earlier and still waiting",
+        "same_batch": "in an earlier row here"
+      },
+      "moreAlike_one": "One more question about rows that look alike is in tik.",
+      "moreAlike_other": "{{count}} more questions about rows that look alike are in tik.",
+      "moreRows_one": "One more row was sent. It isn't shown here, only in tik.",
+      "moreRows_other": "{{count}} more rows were sent. They aren't shown here, only in tik.",
+      "noRows": "The rows can't be shown here. They are all in tik.",
+      "totalsDiffer": "The document's totals don't agree with the rows",
+      "total": "{{what}}: the document says {{stated}}, and the rows come to {{found}}",
+      "open": "Check and approve in tik",
+      "openSaved": "Open tik",
+      "cantOpen": "The assistant hasn't opened tik. You can copy the address:",
+      "refused": "No rows were sent to tik this time. The assistant has tik's answer, and can tell you what it says.",
+      "stopped": "The assistant stopped before tik answered. If the rows were sent, they are on the Data page in tik.",
+      "notes": {
+        "added_costs_replaced_unsaid": "The costs of buying in these rows will count instead of those you entered with the property. If these aren't all the costs, ask the assistant to send the missing ones too.",
+        "added_payments_replaced_unsaid": "The payments of the price in these rows will count instead of those you entered with the property. If these aren't all the payments, ask the assistant to send the missing ones too.",
+        "compared_in_tik": "tik compares these rows with the cash the property's manager holds, or with its price. The result is shown only in tik, as you didn't allow the assistant to see full details."
+      }
     }
   },
   "suggestions": {

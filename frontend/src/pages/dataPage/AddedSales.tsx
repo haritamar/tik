@@ -6,7 +6,7 @@ import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney } from "../../lib/format";
 import { token } from "../../theme/theme";
 import { SalesResult } from "../realEstate/SalesDialog";
-import { Figure, FromDocument, Pill, Said } from "./AddedBatch";
+import { Figure, FromDocument, Pill, Said } from "./addedParts";
 import { type AddedSale, type AddedSales, useAnswerAdded } from "./dataApi";
 import { ActionButton, ErrorNote } from "./ui";
 

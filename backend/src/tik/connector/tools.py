@@ -36,6 +36,7 @@ from tik.connector.suggesting import suggest_security_facts
 from tik.connector.summary import get_summary
 from tik.connector.transactions import list_transactions
 from tik.connector.values import stage_property_values
+from tik.connector.view import ROWS_URI
 from tik.db.enums import ErrorKind
 from tik.db.session import Database
 from tik.errorlog import record_error
@@ -50,6 +51,7 @@ class ConnectorTool:
     description: str
     needs: Permission
     run: Callable[..., Any]
+    view: str | None = None  # the page that shows its answer inside the chat (`view.py`)
 
     @property
     def read_only(self) -> bool:
@@ -159,6 +161,7 @@ TOOLS: list[ConnectorTool] = [
         "link. To correct rows that still wait, send them all again with `replaces`.",
         Permission.PREPARE,
         stage_rows,
+        ROWS_URI,
     ),
     ConnectorTool(
         "stage_property_values",

@@ -40,7 +40,41 @@ test("answer the questions about rows an assistant prepared, save them, then rem
     },
     [String(id), language] as const,
   );
-  await page.goto("/#/data");
+  // By the link an assistant gives, which goes to the batch's card on a page still loading.
+  const waiting = await page.request.get("/api/imports/pending", {
+    headers: { "X-Tik-Portfolio": String(id) },
+  });
+  const { imports } = (await waiting.json()) as {
+    imports: { id: number; preview: { added: { source: string } | null } | null }[];
+  };
+  const batch = imports.find((i) => i.preview?.added?.source === SOURCE);
+  if (batch === undefined) throw new Error("the seed has no such batch");
+  // Questions above the card that come late, and push it down.
+  await page.route(
+    "**/api/health/same-funds",
+    async (route) => {
+      await new Promise((done) => setTimeout(done, 1000));
+      await route.fulfill({
+        json: Array.from({ length: 6 }, (_, i) => ({
+          survivor_id: 9000 + i,
+          duplicate_id: 9100 + i,
+          shared: false,
+          note: { code: "invented", params: {}, text: `Invented question ${String(i)}` },
+        })),
+      });
+    },
+    { times: 1 },
+  );
+  await page.goto(`/#/data?portfolio=${String(id)}&file=${String(batch.id)}`);
+  await expect(page.getByRole("article", { name: SOURCE })).toBeFocused();
+  await expect(page.getByText("Invented question 5")).toBeAttached();
+  const top = async () =>
+    (await page.getByRole("article", { name: SOURCE }).boundingBox())?.y ?? -1;
+  await expect.poll(top).toBeGreaterThanOrEqual(0);
+  await page.waitForTimeout(1000); // it stays there
+  expect(await top()).toBeGreaterThanOrEqual(0);
+  expect(await top()).toBeLessThan(200);
+  expect(new URL(page.url()).hash).toBe("#/data");
 
   // The saved batch is listed already, with what it is.
   const saved = page.getByRole("region", { name: a.saved.title });

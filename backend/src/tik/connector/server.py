@@ -9,6 +9,7 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend
@@ -24,7 +25,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from tik import __version__
 from tik.config import AuthConfig, Settings
-from tik.connector import MAX_BODY, MCP_PATH, address, calling, oauth, tools
+from tik.connector import MAX_BODY, MCP_PATH, address, calling, oauth, tools, view
 from tik.connector.oauth import Caller
 from tik.connector.permissions import OFFERED, Permission, write
 from tik.db.session import Database
@@ -52,11 +53,14 @@ INSTRUCTIONS = (
 )
 
 
-def build() -> MCPServer[Any]:
-    """The SDK's server with tik's tools."""
+def build(static_dir: Path | None = None) -> MCPServer[Any]:
+    """The SDK's server with tik's tools, and with the page inside the chat when the frontend is
+    built. Every assistant is told of the page: a stateless server doesn't know which of them show
+    one, and those that don't have the whole answer in its text."""
+    apps = view.apps(static_dir)
     server: MCPServer[Any] = MCPServer(
         name="tik", title="tik", version=__version__, instructions=INSTRUCTIONS, log_level=None,
-        subscriptions=False,
+        subscriptions=False, extensions=[apps] if apps else None,
     )  # fmt: skip
     for tool in tools.TOOLS:
         server.add_tool(
@@ -69,6 +73,7 @@ def build() -> MCPServer[Any]:
                 read_only_hint=tool.read_only,
                 destructive_hint=None if tool.read_only else False,
             ),
+            meta={"ui": {"resourceUri": tool.view}} if apps and tool.view else None,
         )
     return server
 
@@ -113,8 +118,8 @@ class Endpoint:
     """The ASGI app at `MCP_PATH`. `running` goes around the app's life; a request outside of it
     has nothing to answer it."""
 
-    def __init__(self, auth: AuthConfig) -> None:
-        self.auth = auth
+    def __init__(self, auth: AuthConfig, static_dir: Path | None = None) -> None:
+        self.auth, self.static_dir = auth, static_dir
         self._manager: StreamableHTTPSessionManager | None = None
         self._limited = RequestBodyLimitMiddleware(self._serve, MAX_BODY)
 
@@ -122,7 +127,7 @@ class Endpoint:
     async def running(self) -> AsyncIterator[None]:
         # The SDK's check of Host and Origin is left off: behind a CDN the host is another name,
         # and the origin is checked below.
-        server = build()
+        server = build(self.static_dir)
         server.streamable_http_app(
             json_response=True,
             stateless_http=True,

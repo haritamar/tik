@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setCurrentPortfolio } from "../../api/client";
 import { fakeApi, portfolioRoutes, PORTFOLIOS, renderWithProviders } from "../../testing/fakeApi";
 import { staged } from "../dataPage/testFixtures";
-import { revealStaged, STAGED_ID } from "../dataPage/ui";
+import { importCardId, revealLinked, revealStaged, STAGED_ID } from "../dataPage/ui";
 import { HomePage } from "./HomePage";
 
 const COUNTS = {
@@ -135,5 +135,49 @@ describe("revealStaged", () => {
     revealStaged(() => true);
     vi.advanceTimersByTime(10_000);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("revealLinked", () => {
+  function card() {
+    const el = document.createElement("article");
+    el.id = importCardId(7);
+    el.tabIndex = -1;
+    const scroll = vi.fn();
+    el.scrollIntoView = scroll;
+    document.body.append(el);
+    return { el, scroll };
+  }
+
+  it("keeps the card's top in place until the page has settled for a moment", () => {
+    vi.useFakeTimers();
+    let settled = false;
+    revealLinked(7, () => settled);
+    vi.advanceTimersByTime(300);
+    const { el, scroll } = card();
+    vi.advanceTimersByTime(100);
+    expect(el).toHaveFocus();
+    expect(scroll).toHaveBeenLastCalledWith({ block: "start" });
+    vi.advanceTimersByTime(3000);
+    expect(scroll.mock.calls.length).toBeGreaterThan(20);
+    settled = true;
+    vi.advanceTimersByTime(500);
+    expect(vi.getTimerCount()).toBe(0);
+    el.remove();
+  });
+
+  it("leaves the page to a person who scrolls it, and gives up in the end", () => {
+    vi.useFakeTimers();
+    const { el, scroll } = card();
+    revealLinked(7, () => false);
+    vi.advanceTimersByTime(200);
+    const before = scroll.mock.calls.length;
+    window.dispatchEvent(new Event("wheel"));
+    vi.advanceTimersByTime(1000);
+    expect(scroll).toHaveBeenCalledTimes(before);
+    revealLinked(7, () => false);
+    vi.advanceTimersByTime(11_000);
+    expect(vi.getTimerCount()).toBe(0);
+    el.remove();
   });
 });

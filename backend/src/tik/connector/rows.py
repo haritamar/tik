@@ -20,12 +20,21 @@ from tik.api.schemas import Money
 from tik.connections import lock_user
 from tik.connector import calling
 from tik.connector.accounts import row_days
-from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
+from tik.connector.calling import (
+    ToolAnswer,
+    answer,
+    batch_page,
+    caller,
+    data_page,
+    sessions,
+    settings,
+)
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, day, listed
 from tik.connector.oauth import Caller
 from tik.connector.proposing import still_allowed
+from tik.connector.view import ViewNote, rows_meta, view_note
 from tik.db.enums import AccountKind, ImportStatus, Institution, PropertyItem, TransactionType
-from tik.db.models import Account, Connection, ConnectorClient, Import, Portfolio
+from tik.db.models import Account, Connection, ConnectorClient, Import, Portfolio, User
 from tik.importers.added import SUFFIX, write
 from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.added_sales import VERSION as SALES_VERSION
@@ -345,14 +354,16 @@ SEEN_IN_TIK = (
 )
 
 
-def _notes(names: Names, notes: list[Note]) -> list[str]:
-    if names.details:
-        return [note_text(names, n) for n in notes]
-    return [
-        WITHOUT_FIGURES.get(n.code) or note_text(names, n)
-        for n in notes
-        if n.code in WITHOUT_FIGURES or not FIGURES & n.params.keys()
-    ]
+def _notes(names: Names, notes: list[Note]) -> list[ViewNote]:
+    """What tik says, in words and for the page inside the chat."""
+    found = []
+    for n in notes:
+        if not names.details and n.code in WITHOUT_FIGURES:
+            # Worded without its figures: a code of the page's own.
+            found.append(ViewNote(code=f"{n.code}_unsaid", params={}, text=WITHOUT_FIGURES[n.code]))
+        elif names.details or not FIGURES & n.params.keys():
+            found.append(view_note(names, n, note_text(names, n)))
+    return found
 
 
 def _compared(preview: Preview | None) -> bool:
@@ -374,7 +385,7 @@ def note_text(names: Names, note: Note) -> str:
 
 def _staged(
     names: Names, imp: Import, status: Literal["waiting", "already_waiting", "already_saved"],
-    rows: int, preview: Preview | None,
+    rows: int, preview: Preview | None, to_settle: list[ViewNote], notes: list[ViewNote],
 ) -> Staged:  # fmt: skip
     assert imp.account_id is not None
     check = (preview.check if preview else None) or BatchCheck()
@@ -391,14 +402,18 @@ def _staged(
             for t in check.differences
             if t.found is not None
         ],
-        to_settle=_notes(
-            names,
-            [n for n in (preview.conflicts if preview else []) if n.code not in ASKED_APART],
-        ),
-        notes=_notes(names, preview.warnings if preview else [])
-        + ([SEEN_IN_TIK] if not names.details and _compared(preview) else []),
-        approve_at=data_page(),
+        to_settle=[n.text for n in to_settle],
+        notes=[n.text for n in notes],
+        approve_at=batch_page(None if status == "already_saved" else imp.id),
     )
+
+
+def _said_of(names: Names, preview: Preview) -> tuple[list[ViewNote], list[ViewNote]]:
+    """What keeps the batch from being saved as it is, and what else there is to say."""
+    notes = _notes(names, preview.warnings)
+    if not names.details and _compared(preview):
+        notes.append(ViewNote(code="compared_in_tik", params={}, text=SEEN_IN_TIK))
+    return _notes(names, [n for n in preview.conflicts if n.code not in ASKED_APART]), notes
 
 
 def _words(value: str) -> str:
@@ -585,18 +600,28 @@ def stage_rows(
             ),
         )
         try:
-            parse_file(file, [])
+            read = parse_file(file, []).added
         except ParseError as e:
             raise _refused(str(e)) from None
+        assert read is not None
+
+        def answered(
+            imp: Import, status: Literal["waiting", "already_waiting", "already_saved"],
+            preview: Preview | None = None,
+        ) -> CallToolResult:  # fmt: skip
+            to_settle, notes = ([], []) if preview is None else _said_of(names, preview)
+            found = _staged(names, imp, status, len(rows), preview, to_settle, notes)
+            return answer(found, _text(found), rows_meta(
+                language=session.get_one(User, who.user_id).locale, source=said,
+                of_property=is_home, sent=read.sent, to_settle=to_settle, notes=notes,
+            ))  # fmt: skip
+
         names = Names(session, who)
         old = None if replaces is None else to_replace(session, who, replaces, ADDED_VERSION)
         before = _sent_before(session, who, sha256_hex(file.data))
         if before is not None:
             waits = before.status is ImportStatus.STAGED
-            found = _staged(
-                names, before, "already_waiting" if waits else "already_saved", len(rows), None
-            )
-            return answer(found, _text(found))
+            return answered(before, "already_waiting" if waits else "already_saved")
         if old is None:
             check_room(session, who)
         else:
@@ -606,8 +631,8 @@ def stage_rows(
         except ImportError_ as e:
             raise _refused(str(e)) from None
         preview = keep(session, who, service, imp, old)
-        found = _staged(names, imp, "waiting", len(rows), preview)
+        done = answered(imp, "waiting", preview)
         session.commit()
     if old is not None:  # a batch sent after it may have named its rows
         kick_if_work(None, calling.current.get().db, settings())
-    return answer(found, _text(found))
+    return done

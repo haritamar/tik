@@ -1,7 +1,7 @@
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
-import { setTapped } from "./tapped";
+import { setTapped, setTappedFile } from "./tapped";
 
 /** Reads the list again when a notification comes while tik is open (public/sw.js says so). */
 export function useRereadOnNotification(queryKey: QueryKey): void {
@@ -17,12 +17,17 @@ export function useRereadOnNotification(queryKey: QueryKey): void {
   }, [client, queryKey]);
 }
 
-/** The address a tap opened tik with, `#/data?portfolio=7`, made the plain page's. */
+/**
+ * The address a tap opened tik with, `#/data?portfolio=7`, made the plain page's. An assistant's link
+ * to what it prepared has the file on Data too (`&file=12`).
+ */
 function readAddress(): void {
-  const [, page, id] = /^(#\/[^?]*)\?portfolio=(\d+)$/.exec(window.location.hash) ?? [];
+  const [, page, id, file] =
+    /^(#\/[^?]*)\?portfolio=(\d+)(?:&file=(\d+))?$/.exec(window.location.hash) ?? [];
   if (page === undefined) return;
   window.history.replaceState(window.history.state, "", page);
   setTapped(Number(id));
+  setTappedFile(file === undefined ? null : Number(file));
 }
 
 /**

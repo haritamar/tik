@@ -154,6 +154,44 @@ export function revealImport(importId: number, tries = 40): void {
   }
 }
 
+const TICK_MS = 100;
+
+/**
+ * Takes a link from outside tik to a staged import's card, on a page that is still loading: the
+ * card's top stays at the top of the screen while the sections above it grow, until `settled` holds
+ * for a moment, 10 seconds passed, or the person does something on the page.
+ */
+export function revealLinked(importId: number, settled: () => boolean): void {
+  const touched = new AbortController();
+  for (const kind of ["wheel", "touchstart", "pointerdown", "keydown"])
+    window.addEventListener(
+      kind,
+      () => {
+        touched.abort();
+      },
+      { signal: touched.signal, passive: true },
+    );
+  let focused = false;
+  let calm = 0;
+  const place = (tries: number) => {
+    if (touched.signal.aborted || typeof document === "undefined") return;
+    const card = document.getElementById(importCardId(importId));
+    if (card) {
+      card.scrollIntoView({ block: "start" });
+      if (!focused) card.focus({ preventScroll: true });
+      focused = true;
+      calm = settled() ? calm + 1 : 0;
+    }
+    if (calm >= 5 || tries === 0)
+      touched.abort(); // the listeners go with it
+    else
+      window.setTimeout(() => {
+        place(tries - 1);
+      }, TICK_MS);
+  };
+  place(100);
+}
+
 /** The id of the box on Data that lists the staged files and approves them. */
 export const STAGED_ID = "staged-files";
 

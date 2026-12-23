@@ -2,9 +2,17 @@ import { Box, Skeleton, Stack, Text, UnstyledButton } from "@mantine/core";
 import { Fragment, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useLanguage } from "../../i18n/LanguageProvider";
-import { formatDate, formatMoney, formatPrice, formatUnits } from "../../lib/format";
+import { formatDate } from "../../lib/format";
 import { token } from "../../theme/theme";
+import {
+  Figure,
+  FromDocument,
+  Pill,
+  Said,
+  useActionWord,
+  useFigures,
+  useTotalWord,
+} from "./addedParts";
 import {
   type AddedBatch,
   type AddedRow,
@@ -24,126 +32,6 @@ import { ActionButton, ErrorNote, Note } from "./ui";
 
 /** With more rows than this, the ones that need nothing are folded (the others always show). */
 export const FOLDED_ROWS = 50;
-
-const NUMBER = /^-?\d+(\.\d+)?$/;
-
-/** Plain text of the assistant's, isolated from the text around it, breaking long words. */
-export function Said({ children, block = false }: { children: ReactNode; block?: boolean }) {
-  return (
-    <bdi
-      dir="auto"
-      style={{
-        overflowWrap: "anywhere",
-        ...(block ? { display: "block", whiteSpace: "pre-wrap" } : {}),
-      }}
-    >
-      {children}
-    </bdi>
-  );
-}
-
-function useFigures() {
-  const { language } = useLanguage();
-  return {
-    money: (value: string, currency: string | null) =>
-      NUMBER.test(value) && currency
-        ? formatMoney(value, currency, language, { amount: "single" })
-        : value,
-    units: (value: string) => (NUMBER.test(value) ? formatUnits(value, language) : value),
-    price: (value: string, currency: string | null) =>
-      NUMBER.test(value) && currency ? formatPrice(value, currency, language) : value,
-    plainNumber: (value: string) => (NUMBER.test(value) ? formatUnits(value, language) : value),
-  };
-}
-
-/** An action in words. A property's are named by what they are: its withdrawal is what the manager
- * paid out. */
-function useActionWord(ofProperty: boolean) {
-  const { t } = useTranslation();
-  return (action: string | null): string =>
-    action === null
-      ? "—"
-      : t(ofProperty ? `data.propertyItems.${action}` : `data.added.action.${action}`, {
-          defaultValue: action,
-        });
-}
-
-const PILL = {
-  warn: ["warn-soft", "warn"],
-  gain: ["gain-soft", "gain"],
-  soft: ["card", "muted"],
-} as const;
-
-export function Pill({ tone, children }: { tone: keyof typeof PILL; children: ReactNode }) {
-  const [bg, fg] = PILL[tone];
-  return (
-    <Text
-      component="span"
-      fz={13}
-      fw={600}
-      style={{
-        color: token(fg),
-        background: token(bg),
-        padding: "2px 10px",
-        borderRadius: 999,
-      }}
-    >
-      {children}
-    </Text>
-  );
-}
-
-/** The words of the document that a row was read from. */
-export function FromDocument({ text }: { text: string }) {
-  const { t } = useTranslation();
-  return (
-    <Box
-      component="blockquote"
-      m={0}
-      style={{
-        borderInlineStart: `3px solid ${token("line")}`,
-        paddingInlineStart: 10,
-        fontSize: 14,
-        color: token("muted"),
-      }}
-    >
-      <Text component="span" fz={12} c={token("muted")} display="block">
-        {t("data.added.fromDocument")}
-      </Text>
-      <Said block>{text}</Said>
-    </Box>
-  );
-}
-
-/** One labelled figure of a row: a field that couldn't be read is marked in words and an icon. */
-export function Figure({
-  label,
-  value,
-  unclear,
-}: {
-  label: string;
-  value: ReactNode;
-  unclear: boolean;
-}) {
-  const { t } = useTranslation();
-  const empty = value === null || value === "";
-  return (
-    <Box style={{ minWidth: 0 }}>
-      <Text component="dt" fz={12} c={token("muted")}>
-        {label}
-      </Text>
-      <Text component="dd" fz={15} m={0} style={{ overflowWrap: "anywhere" }}>
-        {empty ? "—" : value}
-        {unclear && (
-          <Text component="span" fz={13} fw={600} c={token("warn")} display="block">
-            <span aria-hidden="true">? </span>
-            {t("data.added.notReadMark")}
-          </Text>
-        )}
-      </Text>
-    </Box>
-  );
-}
 
 function RowFigures({ row, ofProperty }: { row: AddedRow; ofProperty: boolean }) {
   const { t } = useTranslation();
@@ -549,9 +437,6 @@ function RowView({
   );
 }
 
-/** The totals that aren't of one action. */
-const OF_CASH = new Set(["money_in", "money_out", "payout", "cash_start", "cash_end"]);
-
 const needsAnswer = (r: AddedRow) =>
   !r.left_out && (r.alike.length > 0 || r.unclear.length > 0) ? true : r.same_gone;
 
@@ -570,10 +455,8 @@ function Totals({
 }) {
   const { t } = useTranslation();
   const f = useFigures();
+  const what = useTotalWord(ofProperty);
   if (added.totals.length === 0) return null;
-  const own = (w: string) => ofProperty && !OF_CASH.has(w);
-  const what = (w: string) =>
-    t(own(w) ? `data.propertyItems.${w}` : `data.added.what.${w}`, { defaultValue: w });
   const status = (x: StatedTotal) =>
     x.found === null
       ? { icon: "?", text: t("data.added.totalsUnchecked"), tone: "muted" as const }
