@@ -761,6 +761,7 @@ export function ImportCard({
         background: token("soft"),
         borderRadius: 14,
         padding: open ? 14 : "0 14px",
+        scrollMarginTop: 88,
       }}
     >
       <Stack gap={12}>

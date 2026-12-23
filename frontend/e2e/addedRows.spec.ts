@@ -40,7 +40,19 @@ test("answer the questions about rows an assistant prepared, save them, then rem
     },
     [String(id), language] as const,
   );
-  await page.goto("/#/data");
+  // By the link an assistant gives, which goes to the batch's card on a page still loading.
+  const waiting = await page.request.get("/api/imports/pending", {
+    headers: { "X-Tik-Portfolio": String(id) },
+  });
+  const { imports } = (await waiting.json()) as {
+    imports: { id: number; preview: { added: { source: string } | null } | null }[];
+  };
+  const batch = imports.find((i) => i.preview?.added?.source === SOURCE);
+  if (batch === undefined) throw new Error("the seed has no such batch");
+  await page.goto(`/#/data?portfolio=${String(id)}&file=${String(batch.id)}`);
+  await expect(page.getByRole("article", { name: SOURCE })).toBeFocused();
+  await expect(page.getByRole("article", { name: SOURCE })).toBeInViewport();
+  expect(new URL(page.url()).hash).toBe("#/data");
 
   // The saved batch is listed already, with what it is.
   const saved = page.getByRole("region", { name: a.saved.title });

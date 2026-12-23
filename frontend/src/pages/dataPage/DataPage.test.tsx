@@ -534,6 +534,14 @@ describe("the Data page", () => {
       Element.prototype.scrollIntoView = scrolled;
       state.portfolios = [...MANAGER, { id: 2, name: "Other", locale: "en", role: "manage" }];
       state.imports = names(5);
+      // The file is the other portfolio's only.
+      const answer = globalThis.fetch as (request: Request) => Promise<Response>;
+      vi.stubGlobal("fetch", (request: Request) =>
+        request.url.endsWith("/api/imports/pending") &&
+        request.headers.get("X-Tik-Portfolio") !== "2"
+          ? Promise.resolve(json(pendingOf([])))
+          : answer(request),
+      );
       setTapped(2);
       setTappedFile(7);
       renderPage();
@@ -541,7 +549,7 @@ describe("the Data page", () => {
       await waitFor(() => {
         expect(card).toHaveFocus();
       });
-      expect(scrolled).toHaveBeenCalled();
+      expect(scrolled).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
       expect(within(card).getByRole("button", { name: s.import.confirm })).toBeInTheDocument();
       expect(kept()).toBeNull();
       expect(window.localStorage.getItem("tik-portfolio")).toBe("2");

@@ -6,7 +6,7 @@ import he from "../../i18n/he.json";
 import { type RowsAnswer, type RowsView } from "./answer";
 import { connect } from "./host";
 import sample from "./sample.json";
-import { FOLDED } from "./StagedRows";
+import { FOLDED, OPENS_MS } from "./StagedRows";
 import { View } from "./View";
 
 // The view of staged rows inside an assistant's chat, against a stand-in for the assistant's side
@@ -221,6 +221,28 @@ describe("the view of staged rows", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     await press({ result: { isError: true } });
     expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
+
+  it("gives the address when the assistant doesn't answer, until it does", async () => {
+    const a = assistant();
+    await a.greet();
+    a.result(answer);
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: words.open }));
+    act(() => {
+      vi.advanceTimersByTime(OPENS_MS - 1);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(answer.structuredContent.approve_at);
+    a.say({ id: a.sent.at(-1)?.id, result: {} });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    vi.useRealTimers();
   });
 
   it.each([

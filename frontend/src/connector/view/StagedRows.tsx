@@ -21,6 +21,8 @@ export const FOLDED = 12;
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const AMOUNTS = new Set(["amount", "typed_amount", "total_amount", "price"]);
+/** How long the assistant has to open tik before the address shows. It may be asking the person. */
+export const OPENS_MS = 4000;
 /** An amount longer than this may break, so that no row is wider than the chat. */
 const LONG_AMOUNT = 16;
 const cell: CSSProperties = { padding: "8px 6px 2px", textAlign: "start", verticalAlign: "top" };
@@ -310,7 +312,11 @@ function Answer({ answer, open }: { answer: RowsAnswer; open: (url: string) => P
         <ActionButton
           primary
           onClick={() => {
+            const late = window.setTimeout(() => {
+              setFailed(true);
+            }, OPENS_MS);
             void open(said.approve_at).then((opened) => {
+              window.clearTimeout(late);
               setFailed(!opened);
             });
           }}

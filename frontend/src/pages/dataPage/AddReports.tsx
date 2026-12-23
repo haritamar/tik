@@ -181,7 +181,7 @@ function useLinkedFile() {
     if (!ready || data === undefined || dataUpdatedAt < file.at) return;
     setTappedFile(null);
     if (data.imports.some((imp) => imp.id === file.id && imp.status === "staged"))
-      revealImport(file.id);
+      revealImport(file.id, "start");
   }, [ready, file, data, dataUpdatedAt]);
 }
 

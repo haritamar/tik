@@ -139,17 +139,24 @@ export function importCardId(importId: number): string {
   return `import-${String(importId)}`;
 }
 
-/** Scrolls to a staged import's card and focuses it, once it has been drawn. */
-export function revealImport(importId: number, tries = 40): void {
+/**
+ * Scrolls to a staged import's card and focuses it, once it has been drawn. `block`: "start" for one
+ * that may be taller than the screen, so that it is read from its top.
+ */
+export function revealImport(
+  importId: number,
+  block: "center" | "start" = "center",
+  tries = 40,
+): void {
   // A retry can outlive the page (or a test's document): then there is nothing to reveal.
   if (typeof document === "undefined") return;
   const card = document.getElementById(importCardId(importId));
   if (card) {
-    card.scrollIntoView({ behavior: "smooth", block: "center" });
-    card.focus();
+    card.scrollIntoView({ behavior: "smooth", block });
+    card.focus({ preventScroll: true });
   } else if (tries > 0) {
     window.setTimeout(() => {
-      revealImport(importId, tries - 1);
+      revealImport(importId, block, tries - 1);
     }, 100);
   }
 }
