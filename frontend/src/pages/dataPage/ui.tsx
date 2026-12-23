@@ -139,26 +139,57 @@ export function importCardId(importId: number): string {
   return `import-${String(importId)}`;
 }
 
-/**
- * Scrolls to a staged import's card and focuses it, once it has been drawn. `block`: "start" for one
- * that may be taller than the screen, so that it is read from its top.
- */
-export function revealImport(
-  importId: number,
-  block: "center" | "start" = "center",
-  tries = 40,
-): void {
+/** Scrolls to a staged import's card and focuses it, once it has been drawn. */
+export function revealImport(importId: number, tries = 40): void {
   // A retry can outlive the page (or a test's document): then there is nothing to reveal.
   if (typeof document === "undefined") return;
   const card = document.getElementById(importCardId(importId));
   if (card) {
-    card.scrollIntoView({ behavior: "smooth", block });
-    card.focus({ preventScroll: true });
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.focus();
   } else if (tries > 0) {
     window.setTimeout(() => {
-      revealImport(importId, block, tries - 1);
+      revealImport(importId, tries - 1);
     }, 100);
   }
+}
+
+const TICK_MS = 100;
+
+/**
+ * Takes a link from outside tik to a staged import's card, on a page that is still loading: the
+ * card's top stays at the top of the screen while the sections above it grow, until `settled` holds
+ * for a moment, 10 seconds passed, or the person does something on the page.
+ */
+export function revealLinked(importId: number, settled: () => boolean): void {
+  const touched = new AbortController();
+  for (const kind of ["wheel", "touchstart", "pointerdown", "keydown"])
+    window.addEventListener(
+      kind,
+      () => {
+        touched.abort();
+      },
+      { signal: touched.signal, passive: true },
+    );
+  let focused = false;
+  let calm = 0;
+  const place = (tries: number) => {
+    if (touched.signal.aborted || typeof document === "undefined") return;
+    const card = document.getElementById(importCardId(importId));
+    if (card) {
+      card.scrollIntoView({ block: "start" });
+      if (!focused) card.focus({ preventScroll: true });
+      focused = true;
+      calm = settled() ? calm + 1 : 0;
+    }
+    if (calm >= 5 || tries === 0)
+      touched.abort(); // the listeners go with it
+    else
+      window.setTimeout(() => {
+        place(tries - 1);
+      }, TICK_MS);
+  };
+  place(100);
 }
 
 /** The id of the box on Data that lists the staged files and approves them. */

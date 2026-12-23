@@ -242,6 +242,15 @@ describe("the view of staged rows", () => {
       await Promise.resolve();
     });
     expect(screen.queryByRole("alert")).toBeNull();
+    // Pressed twice, the first never answered: the second's answer counts.
+    fireEvent.click(screen.getByRole("button", { name: words.open }));
+    fireEvent.click(screen.getByRole("button", { name: words.open }));
+    a.say({ id: a.sent.at(-1)?.id, result: {} });
+    await act(async () => {
+      await Promise.resolve();
+      vi.advanceTimersByTime(2 * OPENS_MS);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
     vi.useRealTimers();
   });
 

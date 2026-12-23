@@ -549,7 +549,7 @@ describe("the Data page", () => {
       await waitFor(() => {
         expect(card).toHaveFocus();
       });
-      expect(scrolled).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+      expect(scrolled).toHaveBeenCalledWith({ block: "start" });
       expect(within(card).getByRole("button", { name: s.import.confirm })).toBeInTheDocument();
       expect(kept()).toBeNull();
       expect(window.localStorage.getItem("tik-portfolio")).toBe("2");

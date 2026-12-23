@@ -1,5 +1,6 @@
 import { Box, Checkbox, Progress, Skeleton, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
+import { useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -30,7 +31,7 @@ import { ImportCard, type Prepared } from "./ImportCard";
 import { failureDetail, PriceFileCard, priceFilesOf } from "./PriceFile";
 import { SalesFileCard, salesFilesOf, type SalesUpload } from "./SalesFile";
 import { TrackFileCard, trackFilesOf } from "./TrackFile";
-import { ActionButton, errorCode, Note, Panel, revealImport, SectionTitle, STAGED_ID } from "./ui";
+import { ActionButton, errorCode, Note, Panel, revealLinked, SectionTitle, STAGED_ID } from "./ui";
 
 // Add reports: a dropzone and a file button, then each staged file's steps. Staged files are
 // listed from the API, so a file left half-way (or held for an answer) is picked up again here.
@@ -170,6 +171,7 @@ function UploadIcon() {
 /** Goes to the file that a link from an assistant named, once its portfolio is the one shown and the
  * list was read since. One that doesn't wait any more is dropped: the page says what does. */
 function useLinkedFile() {
+  const client = useQueryClient();
   const portfolio = useTapped();
   const file = useTappedFile();
   const { data, dataUpdatedAt, refetch } = usePendingImports();
@@ -181,8 +183,8 @@ function useLinkedFile() {
     if (!ready || data === undefined || dataUpdatedAt < file.at) return;
     setTappedFile(null);
     if (data.imports.some((imp) => imp.id === file.id && imp.status === "staged"))
-      revealImport(file.id, "start");
-  }, [ready, file, data, dataUpdatedAt]);
+      revealLinked(file.id, () => client.isFetching() === 0);
+  }, [ready, file, data, dataUpdatedAt, client]);
 }
 
 const SAVED = {

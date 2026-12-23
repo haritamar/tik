@@ -1,5 +1,5 @@
 import { Box, Text, UnstyledButton } from "@mantine/core";
-import { type CSSProperties, type ReactNode, useState } from "react";
+import { type CSSProperties, type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useLanguage } from "../../i18n/LanguageProvider";
@@ -244,6 +244,7 @@ function Answer({ answer, open }: { answer: RowsAnswer; open: (url: string) => P
   const view = answer._meta?.[ROWS_KEY];
   const total = useTotalWord(view?.of_property ?? false);
   const [failed, setFailed] = useState(false);
+  const late = useRef<number>(undefined);
   const plain = (text: string): ViewNote => ({ code: "", params: {}, text });
   // Without the view's own part (an assistant may drop it), tik's English says it.
   const notes = view
@@ -312,11 +313,12 @@ function Answer({ answer, open }: { answer: RowsAnswer; open: (url: string) => P
         <ActionButton
           primary
           onClick={() => {
-            const late = window.setTimeout(() => {
+            window.clearTimeout(late.current);
+            late.current = window.setTimeout(() => {
               setFailed(true);
             }, OPENS_MS);
             void open(said.approve_at).then((opened) => {
-              window.clearTimeout(late);
+              window.clearTimeout(late.current);
               setFailed(!opened);
             });
           }}
