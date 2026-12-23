@@ -80,6 +80,11 @@ REFUSED = {
 OTHER = ("values_dont_fit", "don't fit the property's other values and rows: leave them out")
 
 
+def _stored_day(value: SentValue) -> date | None:
+    """A month alone is stored as its first day."""
+    return value.day.replace(day=1) if value.day and value.month_only else value.day
+
+
 def as_value(sent: SentValue) -> Value:
     assert sent.day is not None and sent.amount is not None and sent.kind is not None
     return Value(sent.day, sent.amount, sent.kind, sent.month_only)
@@ -99,10 +104,11 @@ def check(session: Session, imp: Import, batch: ValueBatch, today: date) -> Valu
     asked = [v for v in batch.values if v.number not in left_out]
     unclear = [v.number for v in asked if v.unclear]
     clear = sorted(
-        ((v.number, as_value(v)) for v in asked if not v.unclear),
-        key=lambda v: (v[1].kind is not PropertyValueKind.PURCHASE, v[1].day, v[0]),
+        (v for v in asked if not v.unclear),
+        key=lambda v: (v.kind is not PropertyValueKind.PURCHASE, _stored_day(v), v.number),
     )
-    for number, value in clear:
+    for sent in clear:
+        number, value = sent.number, as_value(sent)
         try:
             day = checked_value(details.country, value, today).day
             same = next((v for v in values if (v.date, v.kind) == (day, value.kind)), None)
@@ -179,7 +185,7 @@ def save(session: Session, imp: Import, found: ValueCheck, today: date) -> None:
     for _, value in found.kept:
         try:
             set_value(session, details, value, today)
-        except PropertyError as e:  # `check` has just let it through
+        except PropertyError as e:  # pragma: no cover - `check` has just let it through
             raise ImportError_(str(e)) from e
     imp.status = ImportStatus.DISCARDED
     imp.summary_json = {**(imp.summary_json or {}), added_rows.ENDED: SAVED}
@@ -190,14 +196,8 @@ def is_saved(imp: Import) -> bool:
     return (imp.summary_json or {}).get(added_rows.ENDED) == SAVED
 
 
-def still_there(session: Session, imp: Import, batch: ValueBatch) -> bool:
-    """Whether the property still has a value of the kind and day of each one saved from `imp`,
-    whatever its amount is now."""
-    left_out = set(added_rows.answers(imp).get(added_rows.LEFT_OUT) or ())
-    assert imp.account_id is not None
-    has = {(v.date, v.kind) for v in values_of(session, imp.account_id)}
-    return all(
-        (v.day.replace(day=1) if v.month_only else v.day, v.kind) in has
-        for v in batch.values
-        if v.number not in left_out and v.day is not None
-    )
+def still_there(session: Session, account_id: int, batch: ValueBatch) -> bool:
+    """Whether the property has a value of the kind and day of each one of the batch, whatever its
+    amount is now. One that the person left out counts too: it may be sent again."""
+    has = {(v.date, v.kind) for v in values_of(session, account_id)}
+    return all((_stored_day(v), v.kind) in has for v in batch.values)

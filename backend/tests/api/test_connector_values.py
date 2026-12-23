@@ -329,6 +329,25 @@ def test_sent_again_they_are_one_batch_while_their_values_are_there(ready: Assis
     assert stage(a, home)[0]["status"] == "waiting"
 
 
+def test_one_left_out_can_be_sent_again(ready: Assistant) -> None:
+    a, home = ready, flat(ready)
+    both = value(), value("970000", "2025-08-01")
+    first, _ = stage(a, home, *both)
+    answer(a, first, "leave_out", 2)
+    assert save(a, first).status_code == 200
+    again, _ = stage(a, home, *both)
+    assert again["status"] == "waiting" and [x["value"] for x in again["asked_about"]] == [1]
+    answer(a, again, "leave_out", 1)
+    assert save(a, again).status_code == 200
+    assert stage(a, home, *both)[0]["status"] == "already_saved"
+
+
+def test_the_later_of_two_alike_is_asked_about(ready: Assistant) -> None:
+    a, home = ready, flat(ready)
+    data, _ = stage(a, home, value(day="2025-06-17", month_only=True), value("940000"))
+    assert [(x["value"], x["where"]) for x in data["asked_about"]] == [(2, "same_batch")]
+
+
 def test_they_are_replaced_until_the_person_answers(ready: Assistant) -> None:
     a, home = ready, flat(ready)
     first, _ = stage(a, home)

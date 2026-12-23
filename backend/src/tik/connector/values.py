@@ -165,7 +165,9 @@ def _check_purchase(session: Session, account: Account, batch: ValueBatch) -> No
         )
 
 
-def _sent_before(session: Session, service: ImportService, sha: str) -> Import | None:
+def _sent_before(
+    session: Session, service: ImportService, sha: str, account_id: int, batch: ValueBatch
+) -> Import | None:
     """The portfolio's batch of exactly these bytes that waits, or whose values are there."""
     for imp in session.scalars(
         select(Import)
@@ -178,7 +180,7 @@ def _sent_before(session: Session, service: ImportService, sha: str) -> Import |
     ):
         if imp.status is ImportStatus.STAGED:
             return imp
-        if is_saved(imp) and still_there(session, imp, read(service.raw.get(imp.raw_path))):
+        if is_saved(imp) and still_there(session, account_id, batch):
             return imp
     return None
 
@@ -311,7 +313,7 @@ def stage_property_values(
         _check_form(account, details, batch, today)
         names = Names(session, who)
         old = None if replaces is None else to_replace(session, who, replaces, VERSION)
-        before = _sent_before(session, service, sha256_hex(data))
+        before = _sent_before(session, service, sha256_hex(data), account.id, batch)
         if before is not None:
             waits = before.status is ImportStatus.STAGED
             found = _staged(names, before, "already_waiting" if waits else "already_saved", batch)
