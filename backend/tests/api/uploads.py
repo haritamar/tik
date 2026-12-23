@@ -8,6 +8,16 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from tik.api import import_queue
+
+
+def previews_made() -> None:
+    """Wait for the worker threads. A change to a property's values starts one, which makes its
+    waiting files' previews again: until it ends, the preview read is the one from before."""
+    for thread in import_queue.running_threads():
+        thread.join(timeout=30)
+        assert not thread.is_alive(), "the import queue's worker didn't end"
+
 
 def settled(
     client: TestClient, results: list[dict[str, Any]], headers: dict[str, str] | None = None

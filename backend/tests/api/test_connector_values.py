@@ -28,6 +28,7 @@ from .test_connector_rows import account, get, imports, of_home, paid, prepared,
 from .test_connector_rows import stage as stage_rows
 from .test_imports import commit, staged, upload
 from .test_properties import add as add_home
+from .uploads import previews_made
 
 pytestmark = pytest.mark.postgres  # access control, locks and the queue
 
@@ -76,6 +77,7 @@ def stored(a: Assistant) -> list[tuple[str, str, str]]:
 
 
 def shown(a: Assistant, data: dict[str, Any]) -> dict[str, Any]:
+    previews_made()
     found: dict[str, Any] = get(a, f"/api/imports/{number(data)}")["preview"]
     return found
 
