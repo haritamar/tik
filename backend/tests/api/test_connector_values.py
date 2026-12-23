@@ -342,6 +342,32 @@ def test_one_left_out_can_be_sent_again(ready: Assistant) -> None:
     assert stage(a, home, *both)[0]["status"] == "already_saved"
 
 
+def test_sent_again_after_one_of_two_alike_was_left_out(ready: Assistant) -> None:
+    a, home = ready, flat(ready)
+    alike = value(), value("940000")
+    first, _ = stage(a, home, *alike)
+    answer(a, first, "leave_out", 2)
+    assert save(a, first).status_code == 200
+    again, text = stage(a, home, *alike)
+    assert (again["status"], again["id"]) == ("already_saved", first["id"])
+    assert "has a value of each one's kind and day" in text and "were saved" not in text
+    assert "left some of these out" in text and "Nothing new was sent" in text
+
+
+def test_sent_again_with_a_saved_purchase_the_others_can_go_without_it(ready: Assistant) -> None:
+    a, home = ready, flat(ready, KNOWN)
+    bought = value("880000", "2025-01-02", kind="purchase")
+    first, _ = stage(a, home, bought, value())
+    answer(a, first, "leave_out", 2)
+    assert save(a, first).status_code == 200
+    said = refusal(a, home, bought, value())
+    assert "one purchase" in said and "form. The other values can be sent without it. Read" in said
+    assert stage(a, home, value())[0]["status"] == "waiting"
+    # With nothing else in the batch, no others are mentioned.
+    alone = refusal(a, home, bought | {"amount": "890000", "date": "2025-01-03"})
+    assert "own form. Read" in alone and "other values" not in alone
+
+
 def test_the_later_of_two_alike_is_asked_about(ready: Assistant) -> None:
     a, home = ready, flat(ready)
     data, _ = stage(a, home, value(day="2025-06-17", month_only=True), value("940000"))
