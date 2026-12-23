@@ -453,8 +453,10 @@ def test_a_propertys_payout_is_a_total_of_its_own(svc: ImportService, session: S
 def test_one_row_of_purchase_costs_warns_that_it_replaces_those_typed(
     svc: ImportService, session: Session
 ) -> None:
+    """They count again once the batch's rows are removed."""
     from tik.db.enums import Occupancy, PropertyValueKind
-    from tik.properties import Value, add_property, set_purchase_costs
+    from tik.properties import Value, add_property, set_costs
+    from tik.reconcile.typed_rows import Cost
 
     home = add_property(
         session, session.get_one(Portfolio, svc.portfolio_id), name="Flat", country="IL",
@@ -462,13 +464,18 @@ def test_one_row_of_purchase_costs_warns_that_it_replaces_those_typed(
         today=date(2026, 11, 1), index_series=None,
         first=Value(date(2025, 1, 5), D(900_000), PropertyValueKind.PURCHASE),
     )  # fmt: skip
-    set_purchase_costs(session, home, D(31_000))
+    set_costs(session, home, [Cost(D(31_000))], date(2026, 11, 1))
     account = session.get_one(Account, home.account_id)
     bill = row("2025-01-06", action="purchase_costs", currency="ILS", amount="700")
     imp = send(svc, account, bill, covers=None)
     [note] = svc.preview(imp.id).warnings
     assert note.code == "property_costs_replaced"
     assert (note.params["amount"], note.params["typed_amount"]) == ("700", "31000")
+    assert amounts(session) == [31_000]
+    svc.commit(imp.id)
+    assert amounts(session) == [700]
+    remove(svc, imp, removal(svc, imp).token)
+    assert amounts(session) == [31_000]
 
 
 # --- a rebuild ---
