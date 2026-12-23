@@ -255,6 +255,52 @@ def test_typed_days_hold_back_nothing_while_a_file_states_the_costs(client: Test
     assert moved.status_code == 200, moved.text
 
 
+MOVED = [{"amount": "5", "date": "2023-02-01", "kind": "lawyer"},
+         {"amount": "7", "date": "2023-03-01"}]  # fmt: skip
+
+
+def without_the_costs(client: TestClient) -> None:
+    """The file's period read again, with no costs of buying in it."""
+    imp = staged(upload(client, **{"h.csv": rows_file("02/05/2023,rent,owner,ILS,100,,")})["h.csv"])
+    assert commit(client, imp["id"], confirm_removals=True).status_code == 200
+
+
+def test_a_cost_the_purchase_moved_past_counts_on_the_purchase_day(client: TestClient) -> None:
+    """Once the file no longer states the costs, too: before the purchase it would count in
+    nothing and hold back every value (#399)."""
+    home = add(client, costs=MOVED)["account_id"]
+    url = f"/api/properties/{home}"
+    save(client, "01/05/2023,purchase_costs,owner,ILS,8000,lawyer,")
+    moved = client.patch(url, json={"first_value": first("2023-03-01")})
+    assert moved.status_code == 200, moved.text
+    assert [(c["amount"], c["date"]) for c in moved.json()["costs"]] == [
+        ("5", None), ("7", "2023-03-01")]  # fmt: skip
+    assert typed(client, home) == []  # the file's still count instead
+    without_the_costs(client)
+    assert typed(client, home) == [("2023-03-01", "5", "lawyer"), ("2023-03-01", "7", None)]
+    assert figures(client, home)["purchase_costs"] == "12"
+    value(client, home, "2024-01-01", "1100000")
+    # Now they count, so the one that has a day holds the purchase back again.
+    error(client.patch(url, json={"first_value": first("2023-04-01")}), 409, "rows_before")
+    # Moved back, the purchase leaves the first its own day again.
+    assert client.patch(url, json={"first_value": first("2023-01-01")}).status_code == 200
+    assert typed(client, home) == [("2023-02-01", "5", "lawyer"), ("2023-03-01", "7", None)]
+
+
+def test_a_mistaken_purchase_day_loses_no_typed_day(client: TestClient) -> None:
+    """Moved past them and back while a file states the costs, with a rebuild between."""
+    home = add(client, costs=MOVED)["account_id"]
+    url = f"/api/properties/{home}"
+    save(client, "01/05/2023,purchase_costs,owner,ILS,8000,lawyer,")
+    assert client.patch(url, json={"first_value": first("2023-04-01")}).status_code == 200
+    assert main(["rebuild", "--yes"]) == 0
+    assert typed(client, home) == []
+    back = client.patch(url, json={"first_value": first("2023-01-01")})
+    assert [c["date"] for c in back.json()["costs"]] == ["2023-02-01", "2023-03-01"]
+    without_the_costs(client)
+    assert typed(client, home) == [("2023-02-01", "5", "lawyer"), ("2023-03-01", "7", None)]
+
+
 def test_typed_rows_change_under_the_portfolios_lock(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

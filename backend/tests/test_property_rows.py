@@ -266,6 +266,9 @@ def test_a_backup_is_taken_before_recorded_rows_are_deleted(client: TestClient) 
     backups = get_settings().backups_dir
     assert client.delete(f"/api/properties/{add(client)['account_id']}").status_code == 204
     assert list(backups.glob("tik-delete-*.db")) == []  # nothing was recorded
+    typed = add(client, costs=[{"amount": "5"}])["account_id"]
+    assert client.delete(f"/api/properties/{typed}").status_code == 204
+    assert list(backups.glob("tik-delete-*.db")) == []  # typed in the form: no file was saved
     home = add(client)["account_id"]
     save(client, "02/01/2023,rent,owner,ILS,100,,")
     assert client.delete(f"/api/properties/{home}?rows=1").status_code == 204
