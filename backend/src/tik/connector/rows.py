@@ -53,7 +53,7 @@ from tik.text import clean_file_name
 
 MAX_ROWS = 200
 MAX_ASKED = 50  # pairs of alike rows in an answer: equal rows of one day make thousands
-MAX_WAITING = 20  # batches of a portfolio
+MAX_WAITING = 50  # batches of a portfolio, of every kind
 # What a batch's id starts with, by its parser version.
 IDS = {ADDED_VERSION: "rows-", VALUES_VERSION: "values-", SALES_VERSION: "sales-"}
 READ = (
