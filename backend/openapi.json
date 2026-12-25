@@ -9568,6 +9568,18 @@
           "default_name": {
             "type": "string",
             "title": "Default Name"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "the account number the file states, when the account chosen gets it"
           }
         },
         "type": "object",

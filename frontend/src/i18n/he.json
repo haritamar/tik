@@ -371,6 +371,7 @@
       "yesThisAccount": "כן, מהחשבון הזה",
       "anotherAccount": "חשבון אחר",
       "whichAccount": "מאיזה חשבון הקובץ?",
+      "takesNumber": "מספר החשבון בקובץ הוא {{number}}. החשבון שתבחרו יקבל את המספר הזה, ודוחות נוספים עם המספר יגיעו אליו. אם אף אחד מאלה אינו החשבון, בחרו חשבון חדש.",
       "yesThisProperty": "כן, הנכס הזה",
       "anotherProperty": "נכס אחר",
       "chooseProperty": "בחרו נכס",

@@ -357,6 +357,7 @@
       "yesThisAccount": "Yes, this account",
       "anotherAccount": "Another account",
       "whichAccount": "Which account is it from?",
+      "takesNumber": "The file's account number is {{number}}. The account you choose gets this number, and later reports with it go there. If none of these is the account, choose a new one.",
       "yesThisProperty": "Yes, this property",
       "anotherProperty": "Another property",
       "chooseProperty": "Choose a property",

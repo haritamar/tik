@@ -200,6 +200,8 @@ FETCHED = "fetched"  # in summary_json: "kraken" / "ibkr" for a report tik fetch
 FETCHED_BY = "fetched_by"  # hosted: the id of the user whose keys fetched it
 RAW_RESTORED = "raw_restored"  # an upload put back a missing raw copy of an imported file
 CREATED_ACCOUNT = "created_account_id"  # in summary_json: the account made for this file
+# In summary_json: the account whose number this file set, and the number it had before.
+NUMBER_BEFORE = "number_before"
 MORTGAGE_KEYS = "mortgage_keys"  # in summary_json: whose mortgage the file is of
 # In summary_json of an assistant's: what of it a document that a person removed since had replaced.
 MORTGAGE_DROPPED = "mortgage_dropped"
@@ -711,6 +713,57 @@ class ImportService(Matching):
         )
         if holder is not None:  # another portfolio's number is none of this one's business
             raise ImportError_(f"account number {number} belongs to your account {holder.id}")
+
+    def _take_number(self, imp: Import, account: Account, number: str) -> None:
+        """The account gets the file's number, until the file is discarded or given another."""
+        self._ensure_number_free(account.institution, number)
+        before = {"account_id": account.id, "number": account.external_account_no}
+        imp.summary_json = {**self._summary(imp), NUMBER_BEFORE: before}
+        account.external_account_no = number
+        # The other files with this number, which asked too, have their account now.
+        mark_previews_due(self.session, self.portfolio_id, accountless=True, except_id=imp.id)
+
+    def _release_number(self, imp: Import) -> None:
+        """Put back the number an account had before this file set it, or a wrong answer would
+        send every later report with it there. While other files of the account state it, it stays,
+        and the last of those that wait puts it back."""
+        summary = self._summary(imp)
+        before = summary.pop(NUMBER_BEFORE, None)
+        if before is None:
+            return
+        imp.summary_json = summary
+        number = summary.get("external_account_no")
+        account = self.session.get(Account, before["account_id"])
+        if account is None or account.external_account_no != number:
+            return
+        others = [
+            i
+            for i in self.session.scalars(
+                select(Import)
+                .where(
+                    Import.account_id == account.id,
+                    Import.id != imp.id,
+                    Import.status != ImportStatus.DISCARDED,
+                )
+                .order_by(Import.id)
+            )
+            if self._summary(i).get("external_account_no") == number
+        ]
+        if others:
+            if all(i.status is ImportStatus.STAGED for i in others):
+                others[0].summary_json = {**self._summary(others[0]), NUMBER_BEFORE: before}
+            return
+        old = before["number"]
+        taken = old is not None and self.session.scalar(
+            select(Account.id).where(
+                Account.portfolio_id == self.portfolio_id,
+                Account.institution == account.institution,
+                Account.external_account_no == old,
+            )
+        )
+        account.external_account_no = None if taken else old
+        self.session.flush()
+        mark_previews_due(self.session, self.portfolio_id, accountless=True, except_id=imp.id)
 
     def _summary(self, imp: Import) -> dict[str, Any]:
         return dict(imp.summary_json or {})
@@ -1351,21 +1404,21 @@ class ImportService(Matching):
                 raise ImportError_("that account belongs to a different institution")
             number = self._summary(imp).get("external_account_no")
             typed = (imp.parser_version or "").startswith(MANUAL_PREFIX)
-            takes = account.external_account_no is None or (
+            if account.id != imp.account_id:
+                self._release_number(imp)  # of the account it was given before
+            has = account.external_account_no
+            # A typed number like the account's is let in, and changes nothing.
+            alike = typed and account_match.like_number(has, number)
+            takes = has is None or (
                 not typed and account_match.may_take_number(self.session, account, number or "")
             )
-            if number and account.external_account_no != number and not takes:
+            if number and has != number and not takes and not alike:
                 raise ImportError_(
                     f"the file is for account number {number}, not this account's "
                     f"{account.external_account_no}"
                 )
-            if number and account.external_account_no != number:
-                self._ensure_number_free(account.institution, number)
-                account.external_account_no = number
-                # The other files with this number, which asked too, have their account now.
-                mark_previews_due(
-                    self.session, self.portfolio_id, accountless=True, except_id=imp.id
-                )
+            if number and has != number and takes:
+                self._take_number(imp, account, number)
             imp.account_id = account.id
         if period is not None:
             if period[0] > period[1]:
@@ -3486,6 +3539,7 @@ class ImportService(Matching):
             raise ImportError_(f"import {imp_id} is no longer staged")
         self.session.execute(delete(StagedTransaction).where(StagedTransaction.import_id == imp.id))
         self.session.flush()
+        self._release_number(imp)
         self._mark_mortgage_alike(imp)
         if imp.parser_version == ADDED_VERSION and imp.account_id is not None:
             # A batch sent later may have left a row out as one of this one's.

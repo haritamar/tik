@@ -2964,6 +2964,11 @@ export interface components {
       may_create: boolean;
       /** Default Name */
       default_name: string;
+      /**
+       * Number
+       * @description the account number the file states, when the account chosen gets it
+       */
+      number?: string | null;
     };
     /**
      * AccountSetting

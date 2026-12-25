@@ -1122,6 +1122,25 @@ describe("the Data page", () => {
     });
   });
 
+  it("says that the account chosen gets the file's number", async () => {
+    const question = {
+      decision: "choose" as const,
+      suggested_account_id: null,
+      candidates: [{ account_id: 7, label: "Broker", score: null }],
+      needs_kind: false,
+      may_create: true,
+      default_name: "Excellence",
+      number: "12-345",
+    };
+    state.imports = [
+      staged({ id: 5, account_id: null }, { account_question: question, diff: null }),
+    ];
+    renderPage();
+    expect(
+      await screen.findByText(/account number is .*12-345.* gets this number/),
+    ).toBeInTheDocument();
+  });
+
   it("asks which property a property's file is for, with no new account to make", async () => {
     state.imports = [
       staged(

@@ -321,6 +321,40 @@ def test_a_report_added_later_is_of_the_proposed_account(ready: Assistant, how: 
     assert (now["id"], now["external_account_no"]) == (made["id"], EXC_ACCOUNT)
 
 
+@pytest.mark.parametrize("number", [None, f"12-{EXC_ACCOUNT}"])
+@pytest.mark.parametrize("undo", ["discard", "new_account", "another"])
+def test_a_wrong_answer_is_taken_back(ready: Assistant, number: str | None, undo: str) -> None:
+    a, client = ready, ready.browser.client
+    wrong = account(a, external_account_no=number)
+    other = account(a, "Other", external_account_no=None)
+
+    def numbers() -> dict[int, str | None]:
+        return {x["id"]: x["external_account_no"] for x in accounts(a)}
+
+    first, second = (staged(f)["id"] for f in upload(client, *REPORTS).values())
+    assert client.patch(f"/api/imports/{first}", json={"account_id": wrong}).status_code == 200
+    assert numbers()[wrong] == EXC_ACCOUNT
+    if undo == "another":
+        assert client.patch(f"/api/imports/{first}", json={"account_id": other}).status_code == 200
+        assert numbers() == {wrong: number, other: EXC_ACCOUNT}
+        return
+    assert client.patch(f"/api/imports/{second}", json={"account_id": wrong}).status_code == 200
+    assert client.delete(f"/api/imports/{first}").status_code == 204
+    assert numbers()[wrong] == EXC_ACCOUNT  # the other file still states it
+    assert client.delete(f"/api/imports/{second}").status_code == 204
+    assert numbers() == {wrong: number, other: None}
+    again = staged(upload(client, REPORTS[0])[REPORTS[0]])
+    q = again["preview"]["account_question"]
+    assert again["account_id"] is None and q["decision"] == "choose"
+    assert q["number"] == EXC_ACCOUNT and len(q["candidates"]) == 2
+    if undo == "new_account":
+        body = {"new_account": {"display_name": "New"}}
+        assert client.patch(f"/api/imports/{again['id']}", json=body).status_code == 200
+        assert sorted(filter(None, numbers().values())) == sorted(
+            filter(None, [number, EXC_ACCOUNT])
+        )
+
+
 def test_a_number_that_a_report_states_is_never_replaced(ready: Assistant) -> None:
     """Two accounts whose numbers look alike, each from its own report, stay two."""
     client = ready.browser.client

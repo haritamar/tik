@@ -37,7 +37,7 @@ import {
   type Step,
 } from "./importFlow";
 import { type NoteData, NoteText } from "./Notice";
-import { actionQuestionId } from "./Questions";
+import { actionQuestionId, isolate } from "./Questions";
 import { ActionButton, errorCode, ErrorNote, importCardId, Note } from "./ui";
 
 // One staged file, step by step (Import pipeline): its source, account, period or holdings
@@ -120,6 +120,11 @@ function AccountStep({ imp, accounts }: { imp: Import; accounts: Map<number, Acc
           ]}
           size="md"
         />
+        {q.number != null && (
+          <Text fz={14} c={token("muted")}>
+            {t("data.import.takesNumber", { number: isolate(q.number) })}
+          </Text>
+        )}
         <Buttons>
           <ActionButton
             primary
