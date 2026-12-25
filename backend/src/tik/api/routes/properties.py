@@ -521,7 +521,7 @@ def add_value(
     """Enter what the property was worth on a day. Errors: bad_amount, future_date, too_early,
     before_purchase (422); purchase_exists, value_exists, rows_before (409: it would start
     after a recorded row)."""
-    return _set(session, details, body, None, preview_again)
+    return _set(session, details, body, preview_again)
 
 
 @router.put(
@@ -537,15 +537,21 @@ def update_value(
     preview_again: PreviewAgainDep,
 ) -> PropertyOut:
     """Correct an entered value. Errors: as for a new one."""
-    return _set(session, details, body, _value(session, details, value_id), preview_again)
+    account = session.get_one(Account, details.account_id)
+    account_id, portfolio_id = account.id, account.portfolio_id
+    # As in `update_property`: an approval may just have corrected this value.
+    hold(session, details)
+    session.expire_all()
+    details = _details(session, portfolio_id, account_id)
+    return _set(session, details, body, preview_again, _value(session, details, value_id))
 
 
 def _set(
     session: Session,
     details: Property,
     body: PropertyValueIn,
-    old: PropertyValue | None,
     preview_again: Callable[[], None],
+    old: PropertyValue | None = None,
 ) -> PropertyOut:
     try:
         set_value(session, details, _given(body), local_today(), old)

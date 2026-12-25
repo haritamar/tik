@@ -51,9 +51,9 @@ export interface Decide {
 }
 
 /** None of the question cards shows it: tags, a new property or account or a property's details,
- * which are no question of tik's, and what a waiting file asks, which its own card shows. */
+ * or value, which are no question of tik's, and what a waiting file asks, which its own card shows. */
 const isApart = (p: Proposal) =>
-  Boolean(p.tags ?? p.new_property ?? p.details ?? p.new_account ?? p.file);
+  Boolean(p.tags ?? p.new_property ?? p.details ?? p.value_correction ?? p.new_account ?? p.file);
 
 /** The question a suggestion answers, with the id of its card. */
 export function itemOf(p: Proposal, staged: Import[]): QuestionItem | null {
@@ -143,6 +143,7 @@ function useAnswerText(lookups: Lookups): (p: Proposal) => string {
     }
     if (p.new_property) return t("data.proposals.home.add");
     if (p.details) return t("data.proposals.home.change");
+    if (p.value_correction) return t("data.proposals.home.correct");
     if (p.new_account) return t("data.proposals.account.add");
     if (p.file) return ofFile(p);
     if (p.actions)
@@ -185,11 +186,24 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+type HomeValue = NonNullable<Proposal["new_property"]>["first_value"];
+
+/** A property's dated value in one line. */
+function useValueText(): (value: HomeValue, currency: string) => string {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  return (v, currency) =>
+    t("data.proposals.home.valueOn", {
+      kind: t(`realEstate.values.kinds.${v.kind}`),
+      amount: isolate(formatMoney(v.amount, currency, language, { amount: "single" })),
+      day: isolate(v.month_only ? formatMonth(v.date) : formatDate(v.date)),
+    });
+}
+
 /** What a new property would be, as its form has it. */
 function NewHome({ home }: { home: NonNullable<Proposal["new_property"]> }) {
   const { t } = useTranslation();
-  const { language } = useLanguage();
-  const { first_value: first } = home;
+  const valueText = useValueText();
   const area =
     home.area_sqm === null ? null : t("data.proposals.home.sqm", { area: isolate(home.area_sqm) });
   const mortgage = home.has_mortgage === null ? "unknown" : home.has_mortgage ? "yes" : "no";
@@ -210,11 +224,7 @@ function NewHome({ home }: { home: NonNullable<Proposal["new_property"]> }) {
         {t(`realEstate.form.mortgages.${mortgage}`)}
       </Line>
       <Line label={t("data.proposals.home.start")}>
-        {t("data.proposals.home.valueOn", {
-          kind: t(`realEstate.values.kinds.${first.kind}`),
-          amount: isolate(formatMoney(first.amount, home.currency, language, { amount: "single" })),
-          day: isolate(first.month_only ? formatMonth(first.date) : formatDate(first.date)),
-        })}
+        {valueText(home.first_value, home.currency)}
       </Line>
     </>
   );
@@ -258,6 +268,20 @@ function HomeChanges({ details }: { details: NonNullable<Proposal["details"]> })
   ));
 }
 
+/** The saved value, and as it is suggested. */
+function Correction({ of }: { of: NonNullable<Proposal["value_correction"]> }) {
+  const { t } = useTranslation();
+  const valueText = useValueText();
+  return (
+    <>
+      <Line label={t("data.proposals.home.valueNow")}>{valueText(of.now, of.currency)}</Line>
+      <Line label={t("data.proposals.home.valueProposed")}>
+        {valueText(of.proposed, of.currency)}
+      </Line>
+    </>
+  );
+}
+
 /** What approving it does, as a key of `data.proposals.effects`. */
 function effectOf(p: Proposal): string {
   if (p.security_kind) return "kind";
@@ -270,14 +294,28 @@ function effectOf(p: Proposal): string {
   }
   if (p.details?.country === "IL" && p.details.changes.some((c) => c.field === "city"))
     return "details_city";
+  if (p.value_correction) {
+    const { now, proposed } = p.value_correction;
+    const same =
+      now.date === proposed.date &&
+      now.month_only === proposed.month_only &&
+      now.kind === proposed.kind &&
+      now.amount === proposed.amount;
+    return same ? "correct_value_same" : "correct_value";
+  }
   return p.answer.answer;
 }
 
-/** A change of use changes the returns: said beside the rest. */
-const usesOf = (p: Proposal): string[] =>
-  (p.details?.changes ?? [])
-    .filter((c) => c.field === "occupancy")
-    .map((c) => (c.proposed === "lived_in" ? "details_lived_in" : "details_rented"));
+/** What else it does, said beside the rest: a change of use changes the returns, and without a
+ * purchase what was typed about it goes. */
+const alsoOf = (p: Proposal): string[] => {
+  const c = p.value_correction;
+  if (c?.now.kind === "purchase" && c.proposed.kind !== "purchase")
+    return ["correct_value_no_purchase"];
+  return (p.details?.changes ?? [])
+    .filter((d) => d.field === "occupancy")
+    .map((d) => (d.proposed === "lived_in" ? "details_lived_in" : "details_rented"));
+};
 
 /** Who suggests what, why, where it was found, and what approving it does. */
 function What({
@@ -303,6 +341,7 @@ function What({
       </Text>
       {p.new_property && <NewHome home={p.new_property} />}
       {p.details && <HomeChanges details={p.details} />}
+      {p.value_correction && <Correction of={p.value_correction} />}
       {p.new_account && <NewAccount account={p.new_account} />}
       <Line label={t("data.proposals.reason")}>
         <bdi>{p.reason}</bdi>
@@ -311,7 +350,7 @@ function What({
         <bdi>{p.source}</bdi>
       </Line>
       <Line label={t("data.proposals.effect")}>
-        {[effectOf(p), ...usesOf(p)]
+        {[effectOf(p), ...alsoOf(p)]
           .map((key) =>
             t(`data.proposals.effects.${key}`, { number: isolate(p.file?.number ?? "") }),
           )
@@ -501,7 +540,7 @@ export function SuggestedAnswers({
     .filter((p) => ticked.has(p.seen) && !isTaken(p) && (!asksIfSame(p) || others.has(p.seen)))
     .map((p): Chosen => ({ ...p, another: others.has(p.seen) }));
   const asks = ({
-    proposal: { tags, new_property, details, new_account, file },
+    proposal: { tags, new_property, details, value_correction, new_account, file },
     item,
   }: Waiting): ReactNode =>
     item
@@ -510,19 +549,21 @@ export function SuggestedAnswers({
         ? t("data.proposals.home.question", { name: isolate(new_property.name) })
         : details
           ? t("data.proposals.home.detailsQuestion", { name: isolate(details.name) })
-          : new_account
-            ? t("data.proposals.account.question", { name: isolate(new_account.name) })
-            : file
-              ? t(`data.proposals.file.questions.${file.of_property ? "property" : file.asks}`, {
-                  file: isolate(file.file_name),
-                })
-              : tags && (
-                  <SecurityLink id={tags.security_id}>
-                    {t("data.proposals.tagsQuestion", {
-                      security: isolate(nameOf(tags.security_id, tags.security_name)),
-                    })}
-                  </SecurityLink>
-                );
+          : value_correction
+            ? t("data.proposals.home.valueQuestion", { name: isolate(value_correction.name) })
+            : new_account
+              ? t("data.proposals.account.question", { name: isolate(new_account.name) })
+              : file
+                ? t(`data.proposals.file.questions.${file.of_property ? "property" : file.asks}`, {
+                    file: isolate(file.file_name),
+                  })
+                : tags && (
+                    <SecurityLink id={tags.security_id}>
+                      {t("data.proposals.tagsQuestion", {
+                        security: isolate(nameOf(tags.security_id, tags.security_name)),
+                      })}
+                    </SecurityLink>
+                  );
   return (
     <>
       {refused.length > 0 && (

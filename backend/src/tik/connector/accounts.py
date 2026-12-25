@@ -22,12 +22,13 @@ from tik.db.enums import (
     ImportStatus,
     Institution,
     Occupancy,
+    PropertyValueKind,
     ReportCadence,
     ReportKind,
 )
 from tik.db.models import Account, Import, Portfolio, Property, PropertyValue
 from tik.importers.manual import MANUAL_PREFIX
-from tik.properties import nadlan_url
+from tik.properties import nadlan_url, values_of
 from tik.reconcile.coverage import ONE_DAY, Window, segments
 from tik.reconcile.freshness import local_today
 from tik.reconcile.unreported import live_reports
@@ -56,6 +57,16 @@ class RowDays(BaseModel):
     )
 
 
+class SavedValue(BaseModel):
+    """What the property was worth on a day, as it is saved."""
+
+    id: int
+    day: date = Field(description="the first of the month when only the month is known")
+    month_only: bool
+    kind: PropertyValueKind = Field(description="comparable_sales: tik's own estimate")
+    amount: Money | None = Field(description="null when the person didn't allow full details")
+
+
 class PropertyAbout(BaseModel):
     country: str
     city: str | None
@@ -67,6 +78,7 @@ class PropertyAbout(BaseModel):
         description="the page of sales at its address on nadlan.gov.il, for the person to open and "
         "look at themselves: never open or read it for them"
     )
+    values: list[SavedValue] = Field(description="its saved values, by day")
 
 
 class AccountAbout(BaseModel):
@@ -145,6 +157,19 @@ def row_days(session: Session, account: Account, today: date) -> list[RowDays]:
     ]
 
 
+def saved_value(names: Names, v: PropertyValue) -> SavedValue:
+    return SavedValue(
+        id=v.id, day=v.date, month_only=v.month_only, kind=v.kind,
+        amount=v.amount if names.details else None,
+    )  # fmt: skip
+
+
+def value_words(v: SavedValue, currency: str) -> str:
+    amount = "" if v.amount is None else f"{currency} {v.amount:f}, "
+    on = f"in {v.day:%m/%Y}" if v.month_only else f"on {day(v.day)}"
+    return f"{amount}{_words(v.kind)} {on} (value {v.id})"
+
+
 def _about(
     session: Session, names: Names, account: Account, health: AccountHealthOut | None, today: date
 ) -> AccountAbout:
@@ -166,6 +191,7 @@ def _about(
             area_sqm=details.area_sqm, occupancy=details.occupancy,
             has_mortgage=details.has_mortgage,
             sales_link=nadlan_url(details.nadlan_page),
+            values=[saved_value(names, v) for v in values_of(session, account.id)],
         ),
     )  # fmt: skip
 
@@ -192,6 +218,8 @@ def _text(a: AccountAbout, number_left_out: bool) -> str:
         said.append(
             f"known from {day(a.covered[0].start)} on" if a.covered else "it has no value yet"
         )
+        if p.values:
+            said.append("saved values: " + ", ".join(value_words(v, a.currency) for v in p.values))
         if p.sales_link is not None:
             said.append(
                 f"sales at its address, for the person to open themselves and never you: "

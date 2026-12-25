@@ -5941,6 +5941,54 @@ describe("suggested answers", () => {
       expect(text).toContain(words);
   });
 
+  it("shows a saved value beside its correction, and says when it changed meanwhile", async () => {
+    type Correction = NonNullable<Proposal["value_correction"]>;
+    const now: Correction["now"] = {
+      date: "2025-06-01",
+      month_only: false,
+      amount: "950000",
+      kind: "appraisal",
+    };
+    const bought: Correction["now"] = { ...now, date: "2025-01-05", kind: "purchase" };
+    const correction = (id: number, was: typeof now, over: Partial<typeof now>) =>
+      proposal(id, {
+        value_correction: {
+          account_id: 7,
+          name: "Home",
+          currency: "ILS",
+          now: was,
+          proposed: { ...was, ...over },
+        },
+        answer: { answer: "correct_value", types: [], tags: [] },
+      });
+    state.proposals = [
+      correction(5, now, { date: "2025-05-01", month_only: true, amount: "980000" }),
+      correction(6, now, {}),
+      correction(7, bought, { kind: "known_value" }),
+    ];
+    state.writes["POST /api/proposals/approve"] = () => {
+      state.proposals = [];
+      return [200, { approved: [], not_approved: [{ id: 5, code: "value_changed" }] }];
+    };
+    renderPage();
+    const found = within(await panel());
+    const [first, same, sold] = found.getAllByRole("listitem");
+    const text = (item: HTMLElement | undefined) =>
+      (item?.textContent ?? "").replace(/[\u2066-\u2069]/g, "");
+    expect(text(first)).toMatch(/Now: Appraisal, .*950,000.*, 01\/06\/2025/);
+    expect(text(first)).toMatch(/Corrected: Appraisal, .*980,000.*, 05\/2025/);
+    expect(text(first)).toContain(p.effects.correct_value);
+    expect(text(same)).toContain(p.effects.correct_value_same);
+    expect(text(sold)).toContain(
+      `${p.effects.correct_value} ${p.effects.correct_value_no_purchase}`,
+    );
+    const [box] = found.getAllByRole("checkbox", { name: /A saved value of .*Home/ });
+    expect(box).not.toBeChecked();
+    if (box) fireEvent.click(box);
+    fireEvent.click(found.getByRole("button", { name: p.approveChosen }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.data.errors.value_changed);
+  });
+
   it("shows the types suggested for a file's actions", async () => {
     const unknown = [
       { raw_action: "Odd", description: null },

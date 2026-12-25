@@ -363,11 +363,14 @@ def test_sent_again_with_a_saved_purchase_the_others_can_go_without_it(ready: As
     answer(a, first, "leave_out", 2)
     assert save(a, first).status_code == 200
     said = refusal(a, home, bought, value())
-    assert "one purchase" in said and "form. The other values can be sent without it. Read" in said
+    assert (
+        "one purchase" in said
+        and "correction. The other values can be sent without it. Read" in said
+    )
     assert stage(a, home, value())[0]["status"] == "waiting"
     # With nothing else in the batch, no others are mentioned.
     alone = refusal(a, home, bought | {"amount": "890000", "date": "2025-01-03"})
-    assert "own form. Read" in alone and "other values" not in alone
+    assert "propose_value_correction. Read" in alone and "other values" not in alone
 
 
 def test_the_later_of_two_alike_is_asked_about(ready: Assistant) -> None:

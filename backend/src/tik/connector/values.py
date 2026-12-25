@@ -162,8 +162,8 @@ def _check_purchase(session: Session, account: Account, batch: ValueBatch) -> No
         raise _refused("a property has one purchase, and more than one was sent")
     others = ". The other values can be sent without it" if len(batch.values) > sent else ""
     raise _refused(
-        "a property has one purchase, and this one has it already: the person corrects it in "
-        f"tik, in the property's own form{others}"
+        "a property has one purchase, and this one has it already: when that one is wrong, "
+        f"suggest a correction with propose_value_correction{others}"
     )
 
 
@@ -259,6 +259,8 @@ def _text(s: StagedValues, currency: str) -> str:
             "These have the kind and the day of a value that is already there. It stays as it is, "
             "and the person is asked to leave these out:\n"
             + listed([_line(a, currency) for a in s.asked_about])
+            + "\nWhen the document shows that a saved one is wrong, propose_value_correction "
+            "suggests a correction to it."
         )
     if s.to_settle:
         parts.append("These keep values from being saved:\n" + listed(s.to_settle))

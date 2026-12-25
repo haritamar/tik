@@ -23,6 +23,7 @@ from tik.connector.new_accounts import INSTITUTIONS
 from tik.connector.oauth import Caller
 from tik.connector.rows import batch_id
 from tik.connector.suggesting import in_words
+from tik.connector.value_corrections import FIELDS as VALUE_FIELDS
 from tik.db.enums import ImportStatus, ProposalStatus
 from tik.db.models import Import, Proposal
 from tik.importers.added_sales import VERSION as SALES_VERSION
@@ -156,6 +157,10 @@ def _what(names: Names, p: Proposal) -> str:
     if "details" in said:
         fields = ", ".join(FIELDS[f] for f in said["details"])
         return f"details of property {proposals.home_of(p)}: {fields}"
+    if "value" in said:
+        home, value = proposals.corrected_value(p)
+        fields = ", ".join(words for f, words in VALUE_FIELDS.items() if f in said["value"])
+        return f"a correction to value {value} of property {home}: {fields}"
     if "tags" in said:
         return f"tags for security {proposals.tagged_security(p)}: {', '.join(said['tags'])}"
     words = _answer(names, said)

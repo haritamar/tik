@@ -6206,7 +6206,7 @@ export interface components {
       id: number;
       /**
        * Code
-       * @description why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), same_property (the portfolio has one with its name or address, and `another` wasn't said), same_account (the same of an account's name or number), or what the question's own route answers
+       * @description why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), value_changed (the saved value it corrects was changed or deleted), same_property (the portfolio has one with its name or address, and `another` wasn't said), same_account (the same of an account's name or number), or what the question's own route answers
        */
       code: string;
     };
@@ -7342,13 +7342,14 @@ export interface components {
       tags?: components["schemas"]["TagsAskedOut"] | null;
       new_property?: components["schemas"]["NewHomeOut"] | null;
       details?: components["schemas"]["HomeDetailsOut"] | null;
+      value_correction?: components["schemas"]["ValueCorrectionOut"] | null;
       new_account?: components["schemas"]["NewAccountOut"] | null;
     };
     /** ProposedAnswerOut */
     ProposedAnswerOut: {
       /**
        * Answer
-       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · new_account · of a waiting file: account, new, period, date, dates
+       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · correct_value · new_account · of a waiting file: account, new, period, date, dates
        */
       answer: string;
       /**
@@ -9551,6 +9552,21 @@ export interface components {
      */
     ValueBasis:
       "entered" | "district_index" | "national_index" | "area_index" | "awaiting_index" | "flat";
+    /**
+     * ValueCorrectionOut
+     * @description Nor this: a property's saved value that the assistant suggests correcting.
+     */
+    ValueCorrectionOut: {
+      /** Account Id */
+      account_id: number;
+      /** Name */
+      name: string;
+      /** Currency */
+      currency: string;
+      now: components["schemas"]["HomeValueOut"];
+      /** @description the whole value as it would be */
+      proposed: components["schemas"]["HomeValueOut"];
+    };
     /**
      * View
      * @enum {string}
