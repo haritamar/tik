@@ -13525,7 +13525,9 @@
               "city",
               "street",
               "area_sqm",
-              "has_mortgage"
+              "has_mortgage",
+              "index_series",
+              "nadlan_page"
             ],
             "title": "Field"
           },
@@ -13539,7 +13541,7 @@
               }
             ],
             "title": "Now",
-            "description": "null: not known. A yes or no is true or false"
+            "description": "null: not known. A yes or no is true or false. index_series: an American metropolitan area's name, `national`, or `district` for that of an Israeli town's district. nadlan_page: its link"
           },
           "proposed": {
             "type": "string",
@@ -15323,6 +15325,18 @@
             },
             "type": "array",
             "title": "Changes"
+          },
+          "house_price_index": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "House Price Index",
+            "description": "the index that approving gives it, as in `changes`, also when it has it now. null: none was suggested, so a new city in Israel chooses it"
           }
         },
         "type": "object",
@@ -15330,7 +15344,8 @@
           "account_id",
           "name",
           "country",
-          "changes"
+          "changes",
+          "house_price_index"
         ],
         "title": "HomeDetailsOut",
         "description": "Nor this: details of a property that the assistant suggests changing."
@@ -17111,6 +17126,30 @@
             "title": "Has Mortgage",
             "description": "null: not said"
           },
+          "house_price_index": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "House Price Index",
+            "description": "the one suggested for it: an American metropolitan area's name, or `national`. null: its city's in Israel, else none"
+          },
+          "nadlan_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nadlan Url",
+            "description": "its address's page of deals on nadlan.gov.il"
+          },
           "alike": {
             "items": {
               "$ref": "#/components/schemas/AlikePropertyOut"
@@ -17131,6 +17170,8 @@
           "street",
           "area_sqm",
           "has_mortgage",
+          "house_price_index",
+          "nadlan_url",
           "alike"
         ],
         "title": "NewHomeOut",

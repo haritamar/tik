@@ -8,7 +8,16 @@ import openpyxl
 import pytest
 
 from tik.marketdata.house_index import DISTRICTS, NATIONAL
-from tik.marketdata.house_places import build, is_published, places, same_town, series_of_town
+from tik.marketdata.house_places import (
+    area_series,
+    areas_like,
+    build,
+    index_name,
+    is_published,
+    places,
+    same_town,
+    series_of_town,
+)
 
 
 @pytest.mark.parametrize(
@@ -44,6 +53,27 @@ def test_which_series_are_published() -> None:
     assert not is_published("cbs:1", "IL") and not is_published("fhfa:10180", "IL")
     assert is_published("fhfa:10180", "US") and not is_published("fhfa:1", "US")
     assert not is_published(NATIONAL, "US") and not is_published("fhfa:10180", "FR")
+
+
+def test_an_area_is_known_by_its_exact_name() -> None:
+    for code, name in places()["areas"].items():
+        assert area_series(name) == f"fhfa:{code}" and index_name(f"fhfa:{code}") == name
+    assert area_series(" dallas-plano-irving,  tx (msad)") == "fhfa:19124"
+    assert area_series("Dallas, TX") is None and area_series("fhfa:19124") is None
+    assert index_name(NATIONAL) == "national" and index_name(DISTRICTS[3]) == "district"
+    assert index_name("fhfa:1") == "fhfa:1"  # one that a newer list left out
+
+
+def test_the_areas_somebody_may_mean() -> None:
+    dallas = "Dallas-Plano-Irving, TX (MSAD)"
+    assert areas_like("Dallas, TX")[0] == areas_like("plano")[0] == [dallas]
+    assert areas_like("Dallas, Texas") == ([dallas], [])  # the state by its name isn't read
+    named, texas = areas_like("Nowhere, tx")  # all of the state's
+    assert named == []
+    assert dallas in texas and len(texas) > 5
+    assert all(", TX" in name or "-TX" in name for name in texas)
+    assert len(areas_like("Portland")[0]) == 2 and len(areas_like("Portland, ME")[0]) == 1
+    assert areas_like("Nowhere") == areas_like("--") == areas_like("Nowhere, ZZ") == ([], [])
 
 
 def _files(tmp_path: Path, district: int) -> tuple[Path, Path]:

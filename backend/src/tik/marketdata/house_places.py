@@ -113,6 +113,39 @@ def is_published(series: str, country: str) -> bool:
     return country == "US" and provider == FHFA and code in places()["areas"]
 
 
+def index_name(series: str) -> str:
+    """A stored index in words of its own: an American metropolitan area by its name, and in Israel
+    `national`, or `district` for a town's own."""
+    if series in ISRAELI:
+        return "national" if series == NATIONAL else "district"
+    return places()["areas"].get(series.partition(":")[2], series)
+
+
+def area_series(name: str) -> str | None:
+    """The index of the metropolitan area with exactly this name, but for case and spacing."""
+    wanted = " ".join(name.split()).casefold()
+    found = (code for code, area in places()["areas"].items() if area.casefold() == wanted)
+    return next((f"{FHFA}:{code}" for code in found), None)
+
+
+def _cities_and_states(area: str) -> tuple[set[str], set[str]]:
+    """What a name such as "Dallas-Plano-Irving, TX (MSAD)" is made of."""
+    cities, _, states = area.partition(",")
+    return {_key(c) for c in re.split(r"[-/]", cities)} - {""}, set(
+        re.findall(r"\b[A-Z]{2}\b", states.upper())
+    )
+
+
+def areas_like(name: str) -> tuple[list[str], list[str]]:
+    """The areas somebody who wrote this may mean: those named after the city, in its state if one
+    was given; and all of that state's."""
+    cities, states = _cities_and_states(name)
+    known = [(area, *_cities_and_states(area)) for area in sorted(places()["areas"].values())]
+    there = [k for k in known if not states or states & k[2]]
+    named = [area for area, theirs, _ in there if cities & theirs]
+    return named, [area for area, _, _ in there] if states else []
+
+
 def build(localities: Path, metros: Path) -> Places:
     import openpyxl
 

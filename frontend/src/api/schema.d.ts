@@ -4726,10 +4726,18 @@ export interface components {
        * Field
        * @enum {string}
        */
-      field: "name" | "occupancy" | "city" | "street" | "area_sqm" | "has_mortgage";
+      field:
+        | "name"
+        | "occupancy"
+        | "city"
+        | "street"
+        | "area_sqm"
+        | "has_mortgage"
+        | "index_series"
+        | "nadlan_page";
       /**
        * Now
-       * @description null: not known. A yes or no is true or false
+       * @description null: not known. A yes or no is true or false. index_series: an American metropolitan area's name, `national`, or `district` for that of an Israeli town's district. nadlan_page: its link
        */
       now: string | null;
       /** Proposed */
@@ -5471,6 +5479,11 @@ export interface components {
       country: string;
       /** Changes */
       changes: components["schemas"]["DetailChangeOut"][];
+      /**
+       * House Price Index
+       * @description the index that approving gives it, as in `changes`, also when it has it now. null: none was suggested, so a new city in Israel chooses it
+       */
+      house_price_index: string | null;
     };
     /** HomeValueOut */
     HomeValueOut: {
@@ -6194,6 +6207,16 @@ export interface components {
        * @description null: not said
        */
       has_mortgage: boolean | null;
+      /**
+       * House Price Index
+       * @description the one suggested for it: an American metropolitan area's name, or `national`. null: its city's in Israel, else none
+       */
+      house_price_index: string | null;
+      /**
+       * Nadlan Url
+       * @description its address's page of deals on nadlan.gov.il
+       */
+      nadlan_url: string | null;
       /**
        * Alike
        * @description the portfolio's properties with its name or address: ask whether it is another

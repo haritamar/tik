@@ -81,6 +81,7 @@ from tik.ingest import same_fund
 from tik.ingest.errors import ImportError_
 from tik.ingest.merge_securities import MergeConflictError
 from tik.ingest.queue import mark_previews_due
+from tik.marketdata.house_places import index_name
 from tik.properties import (
     CURRENCIES,
     PropertyError,
@@ -88,6 +89,7 @@ from tik.properties import (
     add_property,
     after_added,
     index_of,
+    nadlan_url,
     set_details,
     set_value,
 )
@@ -171,6 +173,11 @@ class NewHomeOut(Out):
     street: str | None
     area_sqm: Money | None
     has_mortgage: bool | None = Field(description="null: not said")
+    house_price_index: str | None = Field(
+        description="the one suggested for it: an American metropolitan area's name, or "
+        "`national`. null: its city's in Israel, else none"
+    )
+    nadlan_url: str | None = Field(description="its address's page of deals on nadlan.gov.il")
     alike: list[AlikePropertyOut] = Field(
         description="the portfolio's properties with its name or address: ask whether it is another"
     )
@@ -203,8 +210,13 @@ class NewAccountOut(Out):
 
 
 class DetailChangeOut(Out):
-    field: Literal["name", "occupancy", "city", "street", "area_sqm", "has_mortgage"]
-    now: str | None = Field(description="null: not known. A yes or no is true or false")
+    field: Literal["name", "occupancy", "city", "street", "area_sqm", "has_mortgage",
+                   "index_series", "nadlan_page"]  # fmt: skip
+    now: str | None = Field(
+        description="null: not known. A yes or no is true or false. index_series: an American "
+        "metropolitan area's name, `national`, or `district` for that of an Israeli town's "
+        "district. nadlan_page: its link"
+    )
     proposed: str
 
 
@@ -215,6 +227,10 @@ class HomeDetailsOut(Out):
     name: str
     country: str
     changes: list[DetailChangeOut]
+    house_price_index: str | None = Field(
+        description="the index that approving gives it, as in `changes`, also when it has it now. "
+        "null: none was suggested, so a new city in Israel chooses it"
+    )
 
 
 class ValueCorrectionOut(Out):
@@ -328,7 +344,8 @@ def _new_home(session: Session, p: Proposal) -> NewHomeOut:
         name=home.name, country=home.country, currency=CURRENCIES[home.country],
         occupancy=home.occupancy, city=home.city, street=home.street, area_sqm=home.area_sqm,
         has_mortgage=home.has_mortgage,
-        first_value=_value(home.first),
+        house_price_index=None if home.index_series is None else index_name(home.index_series),
+        nadlan_url=nadlan_url(home.nadlan_page), first_value=_value(home.first),
         alike=[AlikePropertyOut.model_validate(a) for a in proposals.alike_now(session, p)],
     )  # fmt: skip
 
@@ -342,7 +359,11 @@ def _new_account(session: Session, p: Proposal) -> NewAccountOut:
     )  # fmt: skip
 
 
-def _written(value: proposals.Detail) -> str | None:
+def _written(field: str, value: proposals.Detail) -> str | None:
+    if isinstance(value, str) and field == "index_series":
+        return index_name(value)
+    if isinstance(value, str) and field == "nadlan_page":
+        return nadlan_url(value)
     if isinstance(value, bool):
         return "true" if value else "false"
     return f"{value:f}" if isinstance(value, Decimal) else value
@@ -350,12 +371,15 @@ def _written(value: proposals.Detail) -> str | None:
 
 def _details(session: Session, p: Proposal) -> HomeDetailsOut:
     account_id = proposals.home_of(p)
+    index = p.answer["details"].get("index_series")
     return HomeDetailsOut(
         account_id=account_id, name=session.get_one(Account, account_id).display_name,
         country=session.get_one(Property, account_id).country,
         changes=[DetailChangeOut.model_validate(
-            {"field": c.field, "now": _written(c.now), "proposed": _written(c.proposed)}
+            {"field": c.field, "now": _written(c.field, c.now),
+             "proposed": _written(c.field, c.proposed)}
         ) for c in proposals.changes_now(session, p)],
+        house_price_index=None if index is None else index_name(index),
     )  # fmt: skip
 
 
@@ -460,10 +484,12 @@ def _add_home(session: Session, portfolio: Portfolio, p: Proposal) -> None:
     home = proposals.new_home(p)
     details = add_property(
         session, portfolio, name=home.name, country=home.country, occupancy=home.occupancy,
-        first=home.first, today=local_today(), index_series=index_of(home.country, home.city),
+        first=home.first, today=local_today(),
+        index_series=home.index_series or index_of(home.country, home.city),
         city=home.city, street=home.street, area_sqm=home.area_sqm,
         has_mortgage=home.has_mortgage,
     )  # fmt: skip
+    details.nadlan_page = home.nadlan_page
     after_added(session, details)
     # For the assistant, which goes on with its rows and values (`list_prepared`).
     p.answer = p.answer | {"account": details.account_id}

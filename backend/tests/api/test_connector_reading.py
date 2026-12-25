@@ -460,7 +460,8 @@ def test_the_days_a_row_may_be_added_on(a: Assistant, monkeypatch: pytest.Monkey
     assert days("Flat") == [("2023-05-01", "2026-12-01", "property")]
     assert by_name["Flat"]["property"] == {
         "country": "IL", "city": "Haifa", "street": "5 Invented St", "area_sqm": "71.5",
-        "occupancy": "rented", "has_mortgage": None, "sales_link": None,
+        "occupancy": "rented", "has_mortgage": None, "house_price_index": "district",
+            "sales_link": None,
         "values": [{"id": 1, "day": "2023-05-01", "month_only": False, "kind": "purchase",
                     "amount": None}],
     }  # fmt: skip
@@ -825,12 +826,20 @@ def test_nobody_is_told_to_collect_data_from_a_website_that_forbids_it(a: Assist
         line for t in TEXTS.values() for line in (*t.send, *t.ask, *t.checks, t.how)
     ] + [t.description for t in tools.TOOLS]  # fmt: skip
     named = [line for line in everywhere if "nadlan" in line]
-    assert len(named) == 2  # that line, and the tool's own description
-    assert all("Never" in line and "the person" in line for line in named)
+    [link] = [line for line in TEXTS["properties"].ask if "nadlan.gov.il" in line]
+    assert "copy the link themselves" in link and "never make up a link" in link
+    assert "Never open, read or search that website yourself" in link
+    [kept] = [line for line in TEXTS["properties"].checks if "nadlan.gov.il" in line]
+    assert "never opens it" in kept
+    assert len(named) == 4  # those lines, and the description of the tool that takes sales
+    assert all("Never" in line and "person" in line for line in named if line not in (link, kept))
     # Nor anywhere else that an assistant reads: a tool's schemas, the server's own instructions.
     a.connect(pid(a.browser))
     listed = json.dumps(a.rpc("tools/list").json())
-    assert listed.count("nadlan") == 2 and "nadlan" not in INSTRUCTIONS
+    assert listed.count("nadlan") == 4 and "nadlan" not in INSTRUCTIONS
+    given = "only as the person gave it: the link to its address's page on nadlan.gov.il"
+    assert listed.count(given) == 2  # what takes a new property, and an existing one's details
+    assert listed.count("Never open, read or search that site, and never make up a link") == 2
     assert "for the person to open and look at themselves: never open or read it for them" in listed
 
 

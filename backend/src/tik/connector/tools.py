@@ -221,8 +221,9 @@ TOOLS: list[ConnectorTool] = [
     ConnectorTool(
         "propose_property_details",
         "Propose a property's details for the person to approve",
-        "Puts details of a property that is in tik (its address, size, use, name, or whether it "
-        "has a mortgage) on Data in tik, beside what it says now. They change only once someone "
+        "Puts details of a property that is in tik (its address, size, use, name, house-price "
+        "index, a link the person gave, or whether it has a mortgage) on Data in tik, beside what "
+        "it says now. They change only once someone "
         "who manages the portfolio approves them there. Send only what a document or the person "
         "says, and all of it in one call: a later one replaces the one that waits. What it was "
         "worth goes with stage_property_values, and its rent and costs with stage_rows.",
