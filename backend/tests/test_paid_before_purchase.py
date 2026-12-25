@@ -150,13 +150,22 @@ def test_the_mortgages_payment_from_before_is_the_loans_from_the_purchase_day(
         return int(made["account_id"])
 
     early, on_day = bought("Early", "2022-11-01"), bought("On", "2023-01-01")
+    for home in (early, on_day):
+        value(client, home, "2023-12-31", "1100000")
     with database(client).sessions() as session:
-        for day, rate in ((date(2022, 11, 1), "3"), (date(2023, 1, 1), "4")):
+        for day, rate in (
+            (date(2022, 11, 1), "3"),
+            (date(2023, 1, 1), "4"),
+            (date(2023, 12, 31), "5"),
+        ):
             session.add(FxRate(date=day, currency="USD", rate_to_ils=D(rate), source=FxSource.BOI))
         session.commit()
     assert figures(client, early) == figures(client, on_day)
-    returns = {r["account_id"]: r["mwr"] for r in get(client, "returns")["all_time"]}
+    returns = {
+        r["account_id"]: r["mwr"] for r in get(client, "returns", end="2023-12-31")["all_time"]
+    }
     assert returns[early] == returns[on_day]
+    assert returns[early]
 
 
 def test_other_rows_from_before_are_still_refused(client: TestClient) -> None:
