@@ -84,20 +84,23 @@ def diff[Old, New](
     result: Diff[Old, New] = Diff(
         existing_in_window=sum(in_window(k.identity.value_date, start, end) for k in existing)
     )
-    by_fp = {k.fingerprint: k for k in existing}
+    # Two stored rows can share a fingerprint: equal payments of two loans, from a file of each.
+    by_fp: dict[str, list[Keyed[Old]]] = defaultdict(list)
+    for old in existing:
+        by_fp[old.fingerprint].append(old)
     leftover_new: list[Keyed[New]] = []
-    matched: set[str] = set()
     for new in incoming:
-        old = by_fp.get(new.fingerprint)
-        if old is None:
+        same = by_fp.get(new.fingerprint)
+        if not same:
             leftover_new.append(new)
             continue
-        matched.add(new.fingerprint)
+        old = same.pop(0)
         if _content(old.identity) == _content(new.identity):
             result.unchanged.append((old, new))
         else:
             result.changed.append((old, new))
-    leftover_old = [k for k in existing if k.fingerprint not in matched]
+    left = {id(k) for olds in by_fp.values() for k in olds}
+    leftover_old = [k for k in existing if id(k) in left]
 
     # Pair what's left as changes: first the same event with different numbers (same date,
     # security and type), then the same row re-classified (same date, security and raw action).

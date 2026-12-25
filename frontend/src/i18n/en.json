@@ -2539,6 +2539,7 @@
     "prepared_mortgage_unclear": "The assistant couldn't read some of the figures with confidence, so this can't be saved. Ask it to read them again and to send the document again, or add the bank's own file.",
     "prepared_mortgage_future": "This document is of days that haven't come yet, until {{day}}. Its year or month was probably misread: discard it, and ask the assistant to read it again.",
     "mortgage_loan_beside": "Loan {{loan}} is saved for {{year}} too and isn't in this document, so both count. If it is the same loan and an assistant misread a number, discard this document, or remove the saved one on Data, under \"Added by assistants\".",
+    "mortgage_loan_beside_banks": "The bank's own file has loan {{loan}} for {{year}} too, and it isn't in this document, so both would count. If it is the same loan and the assistant misread its number, discard this document.",
     "prepared_loan_in_bank_file": "The bank's own statement of loan {{loan}} for {{year}} is saved already, and it is the one that counts. Discard this one, or ask the assistant to send the document without that loan.",
     "prepared_notice_in_bank_file": "The bank's own notice for {{month}} is saved already, and it is the one that counts. Discard this one.",
     "prepared_loan_replaced": "This replaces what an assistant prepared of loan {{loan}} for {{year}}.",
