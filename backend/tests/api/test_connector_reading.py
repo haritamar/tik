@@ -67,9 +67,11 @@ PREPARE = [
     "propose_answers",
     "propose_property",
     "propose_property_details",
+    "propose_account",
     "suggest_security_facts",
 ]  # `test_connector_rows.py`, `test_connector_values.py`, `test_connector_sales.py`,
-# `test_connector_homes.py`, `test_proposals.py` and `test_suggestions.py`
+# `test_connector_homes.py`, `test_connector_new_accounts.py`, `test_proposals.py`
+# and `test_suggestions.py`
 SETTINGS = ["update_account"]  # `test_account_changes.py`
 
 

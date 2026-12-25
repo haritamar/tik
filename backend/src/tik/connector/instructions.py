@@ -18,6 +18,7 @@ from tik.importers.manual import CURRENCIES
 About = Literal[
     "reports",
     "rows",
+    "accounts",
     "properties",
     "property_rows",
     "property_values",
@@ -112,7 +113,8 @@ TEXTS: dict[About, Instructions] = {
             "document lists everything that happened in the account on those days.",
         ],
         ask=[
-            "Which account it is, when the document doesn't say.",
+            "Which account it is, when the document doesn't say. For one that tik doesn't have, "
+            "read accounts first.",
             "Any figure that is unclear, before you send it. If it stays unclear, leave it empty "
             "and name the field in `unclear`. Never guess it: such a row can't be saved.",
             "Whether the document lists everything that happened in its period.",
@@ -131,6 +133,43 @@ TEXTS: dict[About, Instructions] = {
         "beside its source, answers what tik asks, can leave rows out, and saves them. They can't "
         "change a row there: to correct one, send the whole batch again with `replaces`, before "
         "the person has answered anything about it.",
+    ),
+    "accounts": Instructions(
+        about="accounts",
+        send=[
+            "An account that list_accounts doesn't list and that no official report can make, with "
+            "propose_account: its institution, and a short name the person will know it by. Give "
+            "two accounts at one institution different names.",
+            "At Spark also its kind: gemel, gemel_lehashkaa, hishtalmut or brokerage. Every other "
+            "institution has one kind, so leave it out there.",
+            "Its number, where the document states one, exactly as the institution's own report "
+            "writes it. At Otsar Ha-Hayal that is the branch, a dash and the account, such as "
+            "123-456789. tik finds the account of a report added later by it: with another "
+            "spelling, that report would get an account of its own. Leave it out when it is "
+            "unclear.",
+            "Why, in the person's language, and which document says it, in `source`.",
+        ],
+        ask=[
+            "Whether they can download the institution's own report. If so, they add that file in "
+            "tik, which makes the account, and nothing has to be proposed.",
+            "Which kind it is, at Spark, when the document doesn't say. It decides which total the "
+            "account counts in, so never guess it.",
+            "Whether it is an account tik already has, when the name or the number is alike.",
+            "The number, when the document shows only a part of it.",
+        ],
+        checks=[
+            "That the institution is one tik knows, and that the kind fits it.",
+            "Whether the portfolio has an account at the institution with the same name, or with "
+            "what may be the same number: the person then says that it is another one, or declines "
+            "yours. Two can't have exactly the same number.",
+            "An account at Kraken takes no rows, as its API gives every movement: the person "
+            "connects it in tik.",
+        ],
+        how="It waits on Data in tik until someone who manages the portfolio approves or declines "
+        "it. After it is approved, list_prepared gives its id: then send its movements with "
+        "stage_rows. To correct one that waits, send it again with the same institution and name; "
+        "when one of those was wrong, the person declines the first. Its portfolio group, and "
+        "removing it, are the person's own to do in tik.",
     ),
     "properties": Instructions(
         about="properties",
@@ -371,7 +410,8 @@ def get_instructions(
         About,
         Field(
             description="reports: an institution's own files. rows: movements read from another "
-            "document. properties: a new property, or its address, size, use and mortgage. "
+            "document. accounts: an account that no report makes. "
+            "properties: a new property, or its address, size, use and mortgage. "
             "property_rows: a property's rent, costs and managers' statements. "
             "property_values: what a property was worth on a day. comparable_sales: what "
             "similar homes near it sold for. answers: tik's open questions. "

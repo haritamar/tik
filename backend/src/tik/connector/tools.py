@@ -24,6 +24,7 @@ from tik.connector.figures import HOW_TO_ALLOW
 from tik.connector.homes import propose_property, propose_property_details
 from tik.connector.instructions import get_instructions
 from tik.connector.missing import list_missing
+from tik.connector.new_accounts import propose_account
 from tik.connector.oauth import Caller
 from tik.connector.permissions import OF_ROLE, Permission
 from tik.connector.prepared import list_prepared
@@ -224,6 +225,19 @@ TOOLS: list[ConnectorTool] = [
         "worth goes with stage_property_values, and its rent and costs with stage_rows.",
         Permission.PREPARE,
         propose_property_details,
+    ),
+    ConnectorTool(
+        "propose_account",
+        "Propose a new account for the person to approve",
+        "Puts an account that isn't in tik yet on Data in tik, for movements that no official "
+        "report holds. It is added only once someone who manages the portfolio approves it there; "
+        "then stage_rows takes its rows. When the person has a report of the institution's own, "
+        "propose nothing: adding that file in tik makes the account. First call list_accounts, as "
+        "it may be there already, and get_instructions about accounts. Never guess its kind or its "
+        "number: ask the person. A property goes with propose_property. To correct one that waits, "
+        "send it again with the same institution and name.",
+        Permission.PREPARE,
+        propose_account,
     ),
     ConnectorTool(
         "suggest_security_facts",

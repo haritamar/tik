@@ -3,8 +3,8 @@
 signed in to the app. The connector's token opens none of these routes.
 
 Approving records the answer through the function the question's own route uses, so whatever that
-route checks is checked here too, and the answer is the approver's. A property is added, and its
-details are changed, through the functions behind its form."""
+route checks is checked here too, and the answer is the approver's. A property or an account is
+added, and a property's details are changed, through the functions behind the app's own routes."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from tik import proposals
 from tik.access import lock_portfolio, portfolio_security_ids, still_manages
+from tik.accounts import AccountError, add_account
 from tik.analytics.early import answer_split
 from tik.api.analytics_schemas import (
     ArrivalOut,
@@ -52,6 +53,8 @@ from tik.api.schemas import Id, In, Money, Out, UnknownActionOut
 from tik.config import Settings
 from tik.db.backup import backup_database
 from tik.db.enums import (
+    AccountKind,
+    Institution,
     Occupancy,
     PropertyValueKind,
     ProposalStatus,
@@ -136,6 +139,32 @@ class NewHomeOut(Out):
     )
 
 
+class AlikeAccountOut(Out):
+    account_id: int
+    name: str
+    number: str | None
+    same_name: bool
+    like_number: bool = Field(
+        description="its number is the same, or the same but for dashes, spaces or a branch"
+    )
+    taken: bool = Field(
+        description="its number is exactly the same, so the new one can't be added with it"
+    )
+
+
+class NewAccountOut(Out):
+    """Nor this: an account the assistant suggests adding."""
+
+    institution: Institution
+    name: str
+    kind: AccountKind
+    number: str | None = Field(description="null: not said")
+    alike: list[AlikeAccountOut] = Field(
+        description="the portfolio's accounts at the institution with its name or number: ask "
+        "whether it is another"
+    )
+
+
 class DetailChangeOut(Out):
     field: Literal["name", "occupancy", "city", "street", "area_sqm", "has_mortgage"]
     now: str | None = Field(description="null: not known. A yes or no is true or false")
@@ -155,7 +184,8 @@ class ProposedAnswerOut(Out):
     answer: str = Field(
         description="none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, "
         "elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a "
-        "security's kind · types (a file's actions) · tags · new_property · details (a property's)"
+        "security's kind · types (a file's actions) · tags · new_property · "
+        "details (a property's) · new_account"
     )
     account_id: int | None = Field(None, description="arrival: where the units arrived")
     track_id: int | None = None
@@ -188,13 +218,15 @@ class ProposalOut(Out):
     tags: TagsAskedOut | None = None
     new_property: NewHomeOut | None = None
     details: HomeDetailsOut | None = None
+    new_account: NewAccountOut | None = None
 
 
 class ApproveProposalIn(In):
     id: Id
     seen: Annotated[str, Field(max_length=64, description="`seen` of the proposal as shown")]
     another: bool = Field(
-        False, description="a new property is another one than those in its `alike`"
+        False,
+        description="a new property or account is another one than those in its `alike`",
     )
 
 
@@ -207,7 +239,8 @@ class NotApprovedOut(Out):
     code: str = Field(
         description="why: proposal_gone (it ended, or was decided on), proposal_changed (its "
         "question reads otherwise than was shown), same_property (the portfolio has one with "
-        "its name or address, and `another` wasn't said), or what the question's own route answers"
+        "its name or address, and `another` wasn't said), same_account (the same of an account's "
+        "name or number), or what the question's own route answers"
     )
 
 
@@ -225,6 +258,15 @@ def _new_home(session: Session, p: Proposal) -> NewHomeOut:
         has_mortgage=home.has_mortgage,
         first_value=HomeValueOut(date=v.day, month_only=v.month_only, amount=v.amount, kind=v.kind),
         alike=[AlikePropertyOut.model_validate(a) for a in proposals.alike_now(session, p)],
+    )  # fmt: skip
+
+
+def _new_account(session: Session, p: Proposal) -> NewAccountOut:
+    new = proposals.new_account(p)
+    found = proposals.accounts_alike_now(session, p)
+    return NewAccountOut(
+        institution=new.institution, name=new.name, kind=new.kind, number=new.number,
+        alike=[AlikeAccountOut.model_validate(a) for a in found],
     )  # fmt: skip
 
 
@@ -251,6 +293,8 @@ def _question(session: Session, p: Proposal, q: Asked | None) -> dict[str, Any]:
         return {"new_property": _new_home(session, p)}
     if kind is Kind.DETAILS:
         return {"details": _details(session, p)}
+    if kind is Kind.ACCOUNT:
+        return {"new_account": _new_account(session, p)}
     if q is None:
         security_id = proposals.tagged_security(p)
         name = session.get_one(Security, security_id).name
@@ -316,7 +360,7 @@ def list_proposals(
 # Those that say more about the accounts come first (quiet days before transfers, as in the CLI's
 # questions), and joining two entries last, as it changes which security the others are about.
 ORDER = (Kind.QUIET, Kind.SPLIT, Kind.TRANSFER, Kind.TRACK, Kind.CLOSED, Kind.SECURITY,
-         Kind.TAGS, Kind.DETAILS, Kind.HOME, Kind.ACTIONS, Kind.FUND)  # fmt: skip
+         Kind.TAGS, Kind.DETAILS, Kind.HOME, Kind.ACCOUNT, Kind.ACTIONS, Kind.FUND)  # fmt: skip
 
 
 def _add_home(session: Session, portfolio: Portfolio, p: Proposal) -> None:
@@ -332,6 +376,28 @@ def _add_home(session: Session, portfolio: Portfolio, p: Proposal) -> None:
     p.answer = p.answer | {"account": details.account_id}
 
 
+def _add_account(session: Session, portfolio: Portfolio, p: Proposal) -> None:
+    new = proposals.new_account(p)
+    account = add_account(
+        session, portfolio.id, institution=new.institution, name=new.name, kind=new.kind,
+        number=new.number,
+    )  # fmt: skip
+    p.answer = p.answer | {"account": account.id}  # as a property's
+
+
+def _asks_if_same(session: Session, p: Proposal) -> str | None:
+    """Why it isn't added unless the person said that it is another one. An account whose number is
+    taken can't be added even so: `add_account` says it."""
+    kind = proposals.kind_of(p.subject)
+    if kind is Kind.HOME and proposals.alike_now(session, p):
+        return "same_property"
+    if kind is Kind.ACCOUNT:
+        found = proposals.accounts_alike_now(session, p)
+        if found and not any(a.taken for a in found):
+            return "same_account"
+    return None
+
+
 def _record(
     session: Session, settings: Settings, portfolio: Portfolio, user: User, p: Proposal,
     q: Asked | None, healths: dict[int, AccountHealth],
@@ -345,6 +411,9 @@ def _record(
     if kind is Kind.DETAILS:
         details = session.get_one(Property, proposals.home_of(p))
         set_details(session, details, proposals.as_details(p.answer["details"]))
+        return
+    if kind is Kind.ACCOUNT:
+        _add_account(session, portfolio, p)
         return
     if q is None:
         tags.add_tags(session, portfolio, proposals.tagged_security(p), p.answer["tags"])
@@ -397,7 +466,7 @@ def _refusal(record: Callable[[], None]) -> str | None:
         record()
     except ApiError as e:
         return e.code
-    except (DepositError, TrackLinkError, ClosedError, PropertyError) as e:
+    except (DepositError, TrackLinkError, ClosedError, PropertyError, AccountError) as e:
         return e.code
     except (same_fund.QuestionClosedError, KindClosedError):
         return "question_closed"
@@ -468,8 +537,8 @@ def approve_proposals(
             if state is State.READING or proposals.token(session, p, q) != chosen[id_].seen:
                 refused[id_] = "proposal_changed"
                 continue
-            if kind is Kind.HOME and not chosen[id_].another and proposals.alike_now(session, p):
-                refused[id_] = "same_property"
+            if not chosen[id_].another and (same := _asks_if_same(session, p)) is not None:
+                refused[id_] = same
                 continue
             about = None if q is None else q.about
             if isinstance(about, Import) and not proposals.types_agree(p, about, typed):

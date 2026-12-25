@@ -1,0 +1,287 @@
+"""An assistant proposes an account that no file makes, and a person approves it (docs/plan/21, "A
+new account"). Invented data."""
+
+# ruff: noqa: F811  (fixtures imported from test_connector and test_auth)
+from __future__ import annotations
+
+from typing import Any, get_args
+
+import pytest
+from sqlalchemy import select
+
+from tik.accounts import alike
+from tik.connector.new_accounts import INSTITUTIONS, At
+from tik.db.base import Base
+from tik.db.enums import Institution, Role
+from tik.ingest.staging import ACCOUNT_DEFAULTS
+
+from .connector import Assistant
+from .test_auth import db, error, fake, hosted  # noqa: F401 (fixtures)
+from .test_connector import OTHER, a, b, documents, pid, share  # noqa: F401 (fixtures)
+from .test_connector_homes import refusal as refused
+from .test_connector_homes import said, send
+from .test_connector_rows import NUMBER, account, get, paid, prepared, ready  # noqa: F401
+from .test_connector_rows import stage as stage_rows
+from .test_proposals import approve, shown, statuses
+
+pytestmark = pytest.mark.postgres  # access control and locks
+
+FUND = {
+    "institution": "spark", "name": "Study fund", "kind": "hishtalmut",
+    "reason": "The letter is about it.", "source": "A letter from the fund",
+}  # fmt: skip
+# As `account` makes one: at Excellence, with NUMBER.
+BROKER = {k: v for k, v in FUND.items() if k != "kind"} | {"institution": "excellence"}
+
+
+def propose(a: Assistant, given: dict[str, Any] = FUND, **over: Any) -> tuple[dict[str, Any], str]:
+    return said(a, "propose_account", **given | over)
+
+
+def refusal(a: Assistant, given: dict[str, Any] = FUND, **over: Any) -> str:
+    return refused(a, "propose_account", **given | over)
+
+
+def accounts(a: Assistant) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = get(a, "/api/accounts")
+    return found
+
+
+def test_from_an_empty_portfolio_to_the_accounts_rows(ready: Assistant) -> None:
+    a = ready
+    assert "propose_account" in said(a, "list_accounts")[1]
+    data, text = propose(a, number=" 77-20 ")
+    assert (data["status"], data["maybe_the_same"]) == ("waiting", [])
+    assert "nothing was changed" in text and data["approved_at"] in text and data["id"] in text
+    assert "hishtalmut at Spark" in text and "No number" not in text
+    assert accounts(a) == []
+    [waits] = prepared(a)
+    assert (waits["id"], waits["status"], waits["account"]) == (data["id"], "waiting", None)
+    assert waits["what"] == 'a new account at Spark, "Study fund"'
+
+    [p] = shown(a)
+    assert p["mine"] is True and p["answer"]["answer"] == "new_account"
+    assert p["new_account"] == {
+        "institution": "spark", "name": "Study fund", "kind": "hishtalmut", "number": "77-20",
+        "alike": [],
+    }  # fmt: skip
+    assert approve(a, p) == {"approved": [p["id"]], "not_approved": []}
+    [made] = accounts(a)
+    typed = a.browser.client.post("/api/accounts", json={
+        "institution": "spark", "display_name": "Typed", "account_kind": "hishtalmut",
+        "external_account_no": "5"}).json()  # fmt: skip
+    own = {"id", "display_name", "external_account_no"}
+    assert {k: v for k, v in made.items() if k not in own} == {
+        k: v for k, v in typed.items() if k not in own
+    }
+    assert (made["display_name"], made["external_account_no"]) == ("Study fund", "77-20")
+
+    [listed] = prepared(a)
+    assert listed["status"] == "accepted"
+    assert listed["account"] == {"id": made["id"], "name": "Study fund"}
+    batch = stage_rows(a, made["id"], paid())[0]
+    assert batch["account"] == listed["account"]
+
+
+def test_proposing_changes_only_the_proposals(ready: Assistant) -> None:
+    a = ready
+    account(a)
+
+    def stored() -> dict[str, list[str]]:
+        skip = {"proposals", "analytics_cache", "connections", "connector_tokens", "users"}
+        with db(a.browser.client).sessions() as s:
+            return {t.name: sorted(map(repr, s.execute(select(t)).all()))
+                    for t in Base.metadata.sorted_tables if t.name not in skip}  # fmt: skip
+
+    before = stored()
+    propose(a)
+    assert stored() == before and len(shown(a)) == 1
+
+
+def test_the_same_twice_waits_once_and_a_corrected_one_replaces_it(ready: Assistant) -> None:
+    a = ready
+    first = propose(a)[0]
+    assert "No number was given" in first["says"]
+    assert propose(a)[0] == first and statuses(a) == ["waiting"]
+    second = propose(a, name=" STUDY  fund ", kind="gemel")[0]
+    assert second["id"] != first["id"] and statuses(a) == ["ended", "waiting"]
+    assert shown(a)[0]["new_account"]["kind"] == "gemel"
+    propose(a, BROKER)  # the same name elsewhere is another account
+    assert len(shown(a)) == 2
+
+
+def test_one_of_the_same_name_is_asked_about(ready: Assistant) -> None:
+    a = ready
+    propose(a)
+    approve(a, *shown(a))
+    [made] = accounts(a)
+    data, text = propose(a, name="study fund")
+    assert data["maybe_the_same"] == [{"id": made["id"], "name": "Study fund"}]
+    assert "Ask the person whether it is the same one" in text
+    [p] = shown(a)
+    assert p["new_account"]["alike"] == [{
+        "account_id": made["id"], "name": "Study fund", "number": None, "same_name": True,
+        "like_number": False, "taken": False,
+    }]  # fmt: skip
+    assert send(a, p)["not_approved"] == [{"id": p["id"], "code": "same_account"}]
+    assert len(accounts(a)) == 1 and statuses(a) == ["approved", "waiting"]
+    assert send(a, p, another=True)["approved"] == [p["id"]]
+    assert len(accounts(a)) == 2
+
+
+def test_two_of_one_number_approved_together_add_one(ready: Assistant) -> None:
+    a = ready
+    propose(a, number="77")
+    propose(a, name="Another", number="77")
+    first, second = shown(a)
+    done = approve(a, first, second)
+    assert done["approved"] == [first["id"]]
+    assert done["not_approved"] == [{"id": second["id"], "code": "proposal_changed"}]
+    [p] = shown(a)
+    assert p["new_account"]["alike"][0]["taken"] is True
+    assert send(a, p, another=True)["not_approved"] == [
+        {"id": p["id"], "code": "account_number_taken"}
+    ]
+    assert len(accounts(a)) == 1 and statuses(a) == ["approved", "waiting"]
+
+
+@pytest.mark.parametrize("sent", [NUMBER, NUMBER.replace("-", ""), NUMBER.partition("-")[2]])
+def test_without_full_details_nothing_says_that_a_number_is_there(a: Assistant, sent: str) -> None:
+    to = account(a)
+    a.connect(pid(a.browser), "prepare")
+    answers = []
+    for number in (sent, "31-5550000"):
+        data, text = propose(a, BROKER, number=number)
+        [now] = [p for p in prepared(a) if p["status"] == "waiting"]
+        text += now["what"]
+        assert number not in text and "isn't said here" in text
+        answers.append(
+            (text.replace(data["id"], "ID"), data | {"id": "ID"}, now | {"id": "", "sent_at": ""})
+        )
+        if number == sent:  # the person is told
+            [p] = shown(a)
+            [like] = p["new_account"]["alike"]
+            assert (like["account_id"], like["number"]) == (to, NUMBER)
+            assert (like["like_number"], like["taken"]) == (True, sent == NUMBER)
+            code = "account_number_taken" if sent == NUMBER else "same_account"
+            assert send(a, p)["not_approved"] == [{"id": p["id"], "code": code}]
+            assert [x["status"] for x in prepared(a)] == ["waiting"]
+    assert answers[0] == answers[1]
+
+
+def test_the_same_name_is_said_without_a_word_of_the_number(a: Assistant) -> None:
+    account(a, name="Study fund")
+    a.connect(pid(a.browser), "prepare")
+    taken, free = (propose(a, BROKER, number=n) for n in (NUMBER, "31-5550000"))
+    assert taken[0]["maybe_the_same"] == free[0]["maybe_the_same"] != []
+    assert taken[1].replace(taken[0]["id"], "") == free[1].replace(free[0]["id"], "")
+
+
+def test_with_full_details_a_taken_number_is_refused(a: Assistant) -> None:
+    to = account(a)
+    a.connect(pid(a.browser), "prepare", "details")
+    assert f"Broker (account {to}) has this number already" in refusal(a, BROKER, number=NUMBER)
+    assert statuses(a) == []
+    data, text = propose(a, BROKER, number=NUMBER.replace("-", " "))
+    assert data["maybe_the_same"] == [{"id": to, "name": "Broker"}]
+    assert "a number like it" in text and "isn't said here" not in text
+    assert propose(a, number=NUMBER)[0]["maybe_the_same"] == []  # at another institution
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "like"),
+    [
+        ("12-345678", "12 345678", True),
+        ("345678", "12-345678", True),  # without the branch
+        ("12-345678", "345678", True),
+        ("u123", "U123", True),
+        ("678", "12-345678", False),  # too short to say
+        ("12-345678", "12-345679", False),
+        (None, "12-345678", False),
+        ("12-345678", None, False),
+        ("--", "-", False),
+    ],
+)
+def test_which_numbers_are_alike(
+    a: Assistant, one: str | None, other: str | None, like: bool
+) -> None:
+    account(a, external_account_no=other)
+    with db(a.browser.client).sessions() as s:
+        found = alike(
+            s, pid(a.browser), institution=Institution.EXCELLENCE, name="Fund", number=one
+        )
+        assert [x.like_number for x in found] == ([True] if like else [])
+
+
+@pytest.mark.parametrize(
+    ("over", "why"),
+    [
+        ({"kind": None}, "several kinds of account"),
+        ({"institution": "otsar"}, "doesn't have that kind"),
+        ({"institution": "manual"}, "institution"),
+        ({"kind": "property"}, "kind"),
+        ({"name": "  "}, "name is empty"),
+        ({"number": "\u0000 "}, "isn't an account number"),
+        ({"number": "12-•••"}, "isn't an account number"),
+        ({"number": "1" * 65}, "number"),
+        ({"reason": " "}, "Say why"),
+    ],
+)
+def test_what_is_refused(ready: Assistant, over: dict[str, Any], why: str) -> None:
+    assert why in refusal(ready, **over)
+    assert statuses(ready) == []
+
+
+def test_a_name_that_could_be_a_number_is_refused_without_full_details(a: Assistant) -> None:
+    account(a)
+    a.connect(pid(a.browser), "prepare")
+    assert "account numbers" in refusal(a, name="Fund 1083912")
+    assert "whole name" in refusal(a, name="Fund •••")
+    a.connect(pid(a.browser), "prepare", "details")
+    propose(a, name="Fund 1083912")
+
+
+def test_it_needs_the_permission_and_a_manager(a: Assistant) -> None:
+    b = a.browser
+    a.connect(pid(b), "details")
+    assert a.call("propose_account", **FUND).status_code == 403
+    share(b, OTHER, Role.VIEW)
+    b.enter(OTHER)
+    viewer = Assistant(b)
+    viewer.connect(pid(b))
+    resp = viewer.call("propose_account", **FUND)
+    assert resp.status_code == 403 or resp.json()["result"]["isError"] is True
+    assert statuses(a) == []
+
+
+def test_another_portfolios_account_is_as_one_that_isnt_there(a: Assistant) -> None:
+    b = a.browser
+    first, second = pid(b), b.portfolio("Second")
+    there = {"X-Tik-Portfolio": str(second)}
+    body = {"institution": "excellence", "display_name": "Study fund", "external_account_no": "77"}
+    assert b.client.post("/api/accounts", json=body, headers=there).status_code == 201
+    a.connect(first, "prepare", "details")
+    assert propose(a, BROKER, number="77")[0]["maybe_the_same"] == []
+    [p] = shown(a, first)
+    assert p["new_account"]["alike"] == [] and shown(a, second) == []
+    chosen = {"proposals": [{"id": p["id"], "seen": p["seen"]}]}
+    done = b.client.post("/api/proposals/approve", json=chosen, headers=there).json()
+    assert done["not_approved"] == [{"id": p["id"], "code": "proposal_gone"}]
+    here = {"X-Tik-Portfolio": str(first)}  # a number that only another portfolio has is free
+    done = b.client.post("/api/proposals/approve", json=chosen, headers=here).json()
+    assert done["approved"] == [p["id"]]
+
+
+def test_the_files_that_ask_which_account_they_are_of_list_it(ready: Assistant) -> None:
+    a = ready
+    propose(a)
+    marked: list[Any] = []
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("tik.accounts.mark_previews_due", lambda *_, **how: marked.append(how))
+        approve(a, *shown(a))
+    assert marked == [{"accountless": True}]
+
+
+def test_it_knows_every_institution_an_account_can_be_at() -> None:
+    assert INSTITUTIONS.keys() == ACCOUNT_DEFAULTS.keys()
+    assert set(get_args(At)) == {i.value for i in INSTITUTIONS}

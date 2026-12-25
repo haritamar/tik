@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from tik import access, account_changes, user_keys
 from tik.access import lock_portfolio, name_taken, portfolios, role_in
+from tik.accounts import AccountError, add_account
 from tik.analytics.classification import ira_accounts
 from tik.api.deps import (
     DatabaseDep,
@@ -41,8 +42,6 @@ from tik.api.schemas import (
 from tik.db.enums import AccountSetting, Role
 from tik.db.models import Account, ConnectorChange, Portfolio, Transaction, User
 from tik.ingest.fetch import fetchable, has_api, may_fetch_hosted
-from tik.ingest.queue import mark_previews_due
-from tik.ingest.staging import ACCOUNT_DEFAULTS
 from tik.reconcile.cadence import expected_cadence
 
 router = APIRouter(tags=["portfolios"])
@@ -184,32 +183,16 @@ def create_account(
 ) -> AccountOut:
     """An account with no report yet (a fully manual one, say). Importing a report creates its
     account on the way, so this is rarely needed."""
-    kind, cash_model, currency = ACCOUNT_DEFAULTS[body.institution]
-    if kind is None:
-        if body.account_kind is None:
-            raise ApiError(422, "account_kind_required", "choose the account kind")
-        kind = body.account_kind
-    elif body.account_kind not in (None, kind):
-        raise ApiError(422, "account_kind_fixed", f"{body.institution} accounts are {kind}")
-    number = body.external_account_no
-    if number is not None:
-        holder = session.scalar(
-            select(Account).where(
-                Account.portfolio_id == portfolio.id,
-                Account.institution == body.institution,
-                Account.external_account_no == number,
-            )
-        )
-        if holder is not None:
-            # Unique per portfolio: another portfolio's number answers as if it didn't exist.
-            raise ApiError(409, "account_number_taken", f"account number {number} is in use")
-    account = Account(portfolio_id=portfolio.id, institution=body.institution,
-                      external_account_no=number,
-                      display_name=body.display_name, account_kind=kind, cash_model=cash_model,
-                      base_currency=currency)  # fmt: skip
-    session.add(account)
-    # The account question of the staged files with no account lists it now.
-    mark_previews_due(session, portfolio.id, accountless=True)
+    lock_portfolio(session, portfolio)  # as an approval of a proposed account does
+    session.expire_all()
+    try:
+        account = add_account(
+            session, portfolio.id, institution=body.institution, name=body.display_name,
+            kind=body.account_kind, number=body.external_account_no,
+        )  # fmt: skip
+    except AccountError as e:
+        status = 409 if e.code == "account_number_taken" else 422
+        raise ApiError(status, e.code, str(e)) from e
     session.commit()
     kick_if_work(tasks, db, settings)
     return account_out(session, account, user)

@@ -4,6 +4,7 @@ nowhere else. What a proposal is about, and whether it still fits, is `tik.propo
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Literal
@@ -18,7 +19,7 @@ from tik.access import lock_portfolio, portfolio_security_ids, role_in
 from tik.connections import lock_user
 from tik.connector import questions
 from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
-from tik.connector.names import DATA_NOT_INSTRUCTIONS, Names, listed
+from tik.connector.names import DATA_NOT_INSTRUCTIONS, HIDDEN, Names, listed
 from tik.connector.oauth import Caller
 from tik.connector.permissions import Permission, parse
 from tik.db.enums import Role, TransactionType
@@ -235,6 +236,53 @@ def save(
     session.flush()
     waiting[r.subject] = sent_now
     return sent_now
+
+
+def name_to_type(names: Names, name: str, shown: str = "", *, by_hand: str) -> None:
+    """Refuses a name that could be an account's number: what tik answers would tell. `by_hand`:
+    what to do when no name can come from the assistant."""
+    if names.details:
+        return
+    if HIDDEN in name:
+        raise ToolError(
+            f"Nothing was sent: {HIDDEN} stands for a number that the person didn't let you see, "
+            "so it can't be in a name. Ask them for the whole name."
+        )
+    if not names.may_type(name, shown):
+        raise ToolError(
+            "Nothing was sent: the person didn't let you see account numbers, so this name can't "
+            "come from you: it has digits, or a word, that could be one. If a name without digits "
+            f"is refused too, don't try others: {by_hand}."
+        )
+
+
+def send_one[T](
+    make: Callable[[Session, Names], tuple[Ready, T]], reason: str, source: str
+) -> tuple[str, T]:
+    """Keep the one proposal that `make` gives, made once nothing it reads can change any more. Its
+    id in `list_prepared`, and what else `make` gave."""
+    from tik.api.guard import rebuild_active  # the API imports the connector
+
+    who, now = caller(), datetime.now(UTC)
+    with sessions()() as session:
+        if rebuild_active(session):
+            raise ToolError("tik is rebuilding from the person's files. Try again later.")
+        # Before the lock, as in `propose_answers`: it takes a while.
+        asked = proposals.by_subject(proposals.asked_now(session, settings(), who.portfolio_id))
+        held = portfolio_security_ids(session, who.portfolio_id)
+        lock_portfolio(session, session.get_one(Portfolio, who.portfolio_id))
+        lock_user(session, who.user_id)
+        session.expire_all()
+        still_allowed(session, who)
+        ready, more = make(session, Names(session, who))
+        waiting = still_waiting(session, who, asked, held, now)
+        try:
+            saved = save(session, who, waiting, ready, reason=reason, source=source, now=now)
+        except Refused as e:
+            raise ToolError(f"Nothing was sent: {e}") from None
+        proposals.forget_old_ended(session, who.portfolio_id)
+        session.commit()
+        return f"proposal:{saved.id}", more
 
 
 def propose_answers(

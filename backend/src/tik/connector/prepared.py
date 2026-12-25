@@ -1,8 +1,8 @@
 """`list_prepared`: what a person's assistants sent for this portfolio, and where it stands: the
 rows, the property values and the similar homes' sales they sent (`tik.connector.rows`,
-`tik.connector.values`, `tik.connector.sales`), the answers and the properties they proposed
-(`tik.proposals`) and the shared data they suggested (`tik.suggestions`). The tools that prepare
-other data add to it."""
+`tik.connector.values`, `tik.connector.sales`), the answers, properties and accounts they
+proposed (`tik.proposals`) and the shared data they suggested (`tik.suggestions`). The tools that
+prepare other data add to it."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from tik.access import portfolio_security_ids
 from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
 from tik.connector.homes import FIELDS
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, day, listed
+from tik.connector.new_accounts import INSTITUTIONS
 from tik.connector.oauth import Caller
 from tik.connector.rows import batch_id
 from tik.connector.suggesting import in_words
@@ -57,8 +58,8 @@ class Prepared(BaseModel):
     what: str = Field(description="what was sent, in words")
     account: AccountRef | None = Field(
         None,
-        description="the account of rows, values or sales that were sent, or the property that "
-        "tik made once a person approved it: its id is for its rows and values",
+        description="the account of rows, values or sales that were sent, or the property or "
+        "account that tik made once a person approved it: its id is for its rows and values",
     )
     sent_at: datetime
     status: Status = Field(
@@ -129,6 +130,9 @@ def _what(names: Names, p: Proposal) -> str:
     said: dict[str, Any] = p.answer
     if "property" in said:
         return names.note(f'a new property, "{said["property"]["name"]}"')
+    if "new_account" in said:
+        new = proposals.new_account(p)
+        return names.note(f'a new account at {INSTITUTIONS[new.institution]}, "{new.name}"')
     if "details" in said:
         fields = ", ".join(FIELDS[f] for f in said["details"])
         return f"details of property {proposals.home_of(p)}: {fields}"
@@ -166,7 +170,8 @@ def _proposed(session: Session, who: Caller) -> list[Prepared]:
     )  # first: it takes a while, and a property may be made meanwhile
     names, out = Names(session, who), []
     for p, status in found:
-        made = p.answer.get("account") if "property" in p.answer else None
+        makes = "property" in p.answer or "new_account" in p.answer
+        made = p.answer.get("account") if makes else None
         if "property" in p.answer and status == "accepted" and made is None:
             status = "removed"
         out.append(Prepared(

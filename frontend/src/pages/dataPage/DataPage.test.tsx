@@ -5651,6 +5651,101 @@ describe("suggested answers", () => {
     expect(said).toHaveTextContent(en.realEstate.form.errors.bad_area);
   });
 
+  const ACCOUNT: NonNullable<Proposal["new_account"]> = {
+    institution: "spark",
+    name: "Study fund",
+    kind: "hishtalmut",
+    number: null,
+    alike: [],
+  };
+  const newAccount = (id: number, over: Partial<typeof ACCOUNT> = {}) =>
+    proposal(id, {
+      new_account: { ...ACCOUNT, ...over },
+      answer: { answer: "new_account", types: [], tags: [] },
+    });
+  const likeAccount = (
+    account_id: number,
+    name: string,
+    over: Partial<(typeof ACCOUNT)["alike"][number]>,
+  ) => ({
+    account_id,
+    name,
+    number: null,
+    same_name: false,
+    like_number: false,
+    taken: false,
+    ...over,
+  });
+
+  it("shows a new account, and adds it once ticked", async () => {
+    state.proposals = [newAccount(5)];
+    state.writes["POST /api/proposals/approve"] = () => {
+      state.proposals = [];
+      return [200, { approved: [5], not_approved: [] }];
+    };
+    renderPage();
+    const found = within(await panel());
+    const text = (await panel()).textContent;
+    for (const words of ["Spark", "Account number: not given", p.effects.new_account])
+      expect(text).toContain(words);
+    expect(text).toContain(`Kind: ${en.data.kinds.hishtalmut}`);
+    fireEvent.click(found.getByRole("checkbox", { name: /A new account: .*Study fund/ }));
+    fireEvent.click(found.getByRole("button", { name: p.approveChosen }));
+    await waitFor(() => {
+      expect(writes("POST")[0]?.body).toEqual({
+        proposals: [{ id: 5, seen: "seen-5", another: false }],
+      });
+    });
+  });
+
+  it("asks whether an account like one that is there is another one", async () => {
+    state.proposals = [
+      newAccount(5, {
+        number: "654321",
+        alike: [
+          likeAccount(7, "Study fund", { same_name: true }),
+          likeAccount(8, "Old one", { like_number: true, number: "12-654321" }),
+          likeAccount(9, "study fund", { same_name: true, like_number: true, number: "65-4321" }),
+        ],
+      }),
+    ];
+    state.writes["POST /api/proposals/approve"] = () => [
+      200,
+      { approved: [], not_approved: [{ id: 5, code: "same_account" }] },
+    ];
+    renderPage();
+    const found = within(await panel());
+    expect(found.getByText(/already have an account called .*Study fund/)).toBeInTheDocument();
+    expect(found.getByText(/Old one.* has a similar number: .*12-654321/)).toBeInTheDocument();
+    expect(found.getByText(/same name and a similar number: .*65-4321/)).toBeInTheDocument();
+    const add = found.getByRole("checkbox", { name: /A new account/ });
+    expect(add).toBeDisabled();
+    fireEvent.click(found.getByRole("checkbox", { name: p.account.another }));
+    fireEvent.click(add);
+    fireEvent.click(found.getByRole("button", { name: p.approveChosen }));
+    await waitFor(() => {
+      expect(writes("POST")[0]?.body).toEqual({
+        proposals: [{ id: 5, seen: "seen-5", another: true }],
+      });
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.data.errors.same_account);
+  });
+
+  it("can't add an account whose number another one has", async () => {
+    state.proposals = [
+      newAccount(5, {
+        number: "12-3",
+        alike: [likeAccount(7, "Bank", { like_number: true, taken: true, number: "12-3" })],
+      }),
+    ];
+    renderPage();
+    const found = within(await panel());
+    expect(found.getByText(/Bank.* has this same number/)).toBeInTheDocument();
+    expect(found.getByRole("checkbox", { name: /A new account/ })).toBeDisabled();
+    expect(found.queryByRole("checkbox", { name: p.account.another })).toBeNull();
+    expect(found.getByRole("button", { name: /^Decline/ })).toBeEnabled();
+  });
+
   it("shows a property's details beside those it has now", async () => {
     const changes: NonNullable<Proposal["details"]>["changes"] = [
       { field: "name", now: "Home", proposed: "Our flat" },
