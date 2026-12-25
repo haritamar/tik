@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -15,7 +16,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from tik.analytics.property_value import cash_moved
 from tik.db.enums import AccountKind, ImportStatus, PropertyItem, TransactionType
@@ -118,6 +119,28 @@ class BatchCheck:
         return bool(self.differences) and self.confirmed == self.digest
 
 
+class _Others:
+    """The movements a row is compared with, by their day: a batch can hold 200 rows and 50 batches
+    can wait, so each row looks only at the days near enough to be the same movement."""
+
+    def __init__(self, first: Iterable[tuple[Alike, Row]]) -> None:
+        self._count = 0
+        self._by_day: defaultdict[date, list[tuple[int, Alike, Row]]] = defaultdict(list)
+        for alike, row in first:
+            self.add(alike, row)
+
+    def add(self, alike: Alike, row: Row) -> None:
+        self._by_day[row.value_date].append((self._count, alike, row))
+        self._count += 1
+
+    def near(self, row: ParsedTransaction) -> list[tuple[Alike, Row]]:
+        """Those that `_alike` may find the same, in the order they were added."""
+        within = ALIKE_DAYS if row.property_item is None else RARE_DAYS
+        days = {_shift(row.value_date, timedelta(days=n)) for n in range(-within, within + 1)}
+        found = [other for day in days for other in self._by_day.get(day, ())]
+        return [(alike, other) for _, alike, other in sorted(found, key=lambda o: o[0])]
+
+
 def check(session: Session, imp: Import, account: Account, result: ParseResult) -> BatchCheck:
     """`result`: the batch as answered (`ImportService._as_answered`)."""
     batch = result.added
@@ -131,22 +154,22 @@ def check(session: Session, imp: Import, account: Account, result: ParseResult) 
     rows = sorted([*result.transactions, *batch.left_out], key=lambda t: t.file_row_index)
     asked = [t for t in rows if t.file_row_index not in out or t.file_row_index in same]
     saved = _saved(session, account, asked)
-    waiting = _waiting(session, imp, account)
+    waiting = _waiting(session, imp, account, asked)
     named = {a.key: a for a, _ in waiting} | _by_key(session, account, set(same.values()))
     found: dict[int, RowCheck] = {}
-    earlier: list[tuple[Alike, Row]] = []
+    others_there = _Others((*saved, *waiting))
+    earlier: dict[str, Alike] = {}
     for row in asked:
         number = row.file_row_index
         if number in same:
             key = same[number]
-            own = next((a for a, _ in earlier if a.key == key), None)
-            target = named.get(key) or own
+            target = named.get(key) or earlier.get(key)
             found[number] = RowCheck(number, same=target, same_gone=target is None)
             continue
         assert row.external_id is not None
         others = [
             a
-            for a, other in (*saved, *waiting, *earlier)
+            for a, other in others_there.near(row)
             if _alike(row, other, one_document=a.where is Where.SAME_BATCH)
             and not _told_there(session, a, row.external_id)
         ]
@@ -158,7 +181,9 @@ def check(session: Session, imp: Import, account: Account, result: ParseResult) 
         )
         if others:
             found[number] = check_
-        earlier.append((_of_batch(row, imp, batch.source), row))
+        own = _of_batch(row, imp, batch.source)
+        others_there.add(own, row)
+        earlier.setdefault(own.key, own)
     counted = [t for t in rows if t.file_row_index not in out or t.file_row_index in same]
     return BatchCheck(
         rows=found,
@@ -269,16 +294,13 @@ def _saved(
     (`ImportService._typed_replaced` says so), so one left out as the same would count nowhere."""
     if not rows:
         return []
-    days = [t.value_date for t in rows]
-    is_home = account.account_kind is AccountKind.PROPERTY
-    near = timedelta(days=RARE_DAYS if is_home else ALIKE_DAYS)
     found = session.execute(
         select(Transaction, Import, Security.name)
         .join(Import, Import.id == Transaction.import_id)
         .outerjoin(Security, Security.id == Transaction.security_id)
         .where(
             Transaction.account_id == account.id,
-            Transaction.value_date.between(_shift(min(days), -near), _shift(max(days), near)),
+            Transaction.value_date.between(*_days_near(account, rows)),
             Import.parser_version.is_distinct_from(UNREPORTED_PARSER),
             Import.parser_version.is_distinct_from(TRACK_PARSER),
             Import.parser_version.is_distinct_from(TYPED_PARSER),
@@ -288,16 +310,29 @@ def _saved(
     return [(_described(t, imp, Where.SAVED, name), t) for t, imp, name in found]
 
 
+def _days_near(account: Account, rows: Sequence[ParsedTransaction]) -> tuple[date, date]:
+    """The first and the last day on which there can be a movement that one of the rows is."""
+    days = [t.value_date for t in rows]
+    is_home = account.account_kind is AccountKind.PROPERTY
+    near = timedelta(days=RARE_DAYS if is_home else ALIKE_DAYS)
+    return _shift(min(days), -near), _shift(max(days), near)
+
+
 def _shift(day: date, by: timedelta) -> date:
     try:
         return day + by
     except OverflowError:
-        return day
+        return date.min if by < timedelta(0) else date.max
 
 
-def _waiting(session: Session, imp: Import, account: Account) -> list[tuple[Alike, Row]]:
-    """The rows of the account's batches sent before this one that still wait, without those left
-    out of them. So a pair is asked about once, on the later row."""
+def _waiting(
+    session: Session, imp: Import, account: Account, rows: Sequence[ParsedTransaction]
+) -> list[tuple[Alike, Row]]:
+    """The rows around the batch's days of the account's batches sent before this one that still
+    wait, without those left out of them. So a pair is asked about once, on the later row."""
+    if not rows:
+        return []
+    near = _days_near(account, rows)
     out: list[tuple[Alike, Row]] = []
     for other in session.scalars(
         select(Import)
@@ -308,11 +343,15 @@ def _waiting(session: Session, imp: Import, account: Account) -> list[tuple[Alik
             Import.id < imp.id,
         )
         .order_by(Import.id)
+        .options(defer(Import.preview_json))  # long, and not read here
     ):
         left_out = set(added_rows.answers(other).get(added_rows.LEFT_OUT) or ())
         for t in session.scalars(
             select(StagedTransaction)
-            .where(StagedTransaction.import_id == other.id)
+            .where(
+                StagedTransaction.import_id == other.id,
+                StagedTransaction.value_date.between(*near),
+            )
             .order_by(StagedTransaction.file_row_index)
         ):
             if t.file_row_index not in left_out:

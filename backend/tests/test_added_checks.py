@@ -182,6 +182,34 @@ def test_what_looks_like_the_same_movement(
     assert (("same_batch", 1) in inside) is alike
 
 
+def test_what_a_row_looks_like_is_listed_saved_first_then_waiting_then_its_own_batch(
+    svc: ImportService, session: Session
+) -> None:
+    """Whatever their days; and one too far from this row, though near another, isn't among them."""
+    account = broker(svc, session)
+    svc.commit(send(svc, account, deposit("2025-03-14"), source="saved").id)
+    send(svc, account, deposit("2025-05-01"), deposit("2025-03-12"), source="waits")
+    imp = send(svc, account, deposit("2025-03-08"), deposit("2025-03-10"), deposit("2025-05-05"),
+               source="a letter")  # fmt: skip
+    assert asked(svc, imp) == {
+        1: [("saved", 1), ("waiting", 2)],
+        2: [("saved", 1), ("waiting", 2), ("same_batch", 1)],
+        3: [("waiting", 1)],
+    }
+
+
+@pytest.mark.parametrize(
+    ("first", "later"), [("0001-01-01", "0001-01-06"), ("9999-12-31", "9999-12-26")]
+)
+def test_misread_days_at_the_ends_of_the_calendar_are_compared_too(
+    first: str, later: str, svc: ImportService, session: Session
+) -> None:
+    account = broker(svc, session)
+    one_ = send(svc, account, deposit(first), covers=None)
+    two = send(svc, account, deposit(later), covers=None, source="another")
+    assert one_.id < two.id and asked(svc, two) == {1: [("waiting", 1)]}
+
+
 def test_rows_of_any_source_count_but_only_the_accounts_own(
     svc: ImportService, session: Session
 ) -> None:

@@ -395,7 +395,7 @@ def test_they_are_replaced_until_the_person_answers(ready: Assistant) -> None:
     assert {p["id"]: p["status"] for p in prepared(a)}[second["id"]] == "declined"
 
 
-def test_they_count_among_the_twenty_that_wait(
+def test_they_count_among_the_batches_that_may_wait(
     ready: Assistant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     a, home = ready, flat(ready)

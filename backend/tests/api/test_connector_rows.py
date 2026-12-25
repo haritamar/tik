@@ -474,7 +474,21 @@ def test_another_connection_cant_replace_it_and_disconnecting_leaves_it(ready: A
     assert get(a, f"/api/imports/{imp.id}")["preview"]["added"]["assistant"] == "Helper"
 
 
-def test_twenty_wait_at_once(ready: Assistant, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_fiftieth_waits_and_one_more_is_refused(ready: Assistant) -> None:
+    a = ready
+    to = account(a)
+    stage(a, to)
+    with db(a.browser.client).sessions.begin() as s:
+        first = s.scalars(select(Import)).one()
+        columns = {c.key: getattr(first, c.key) for c in Import.__table__.columns if c.key != "id"}
+        s.add_all(Import(**{**columns, "file_sha256": f"{n:064}"}) for n in range(48))
+    assert stage(a, to, paid(amount="2"))[0]["status"] == "waiting"
+    assert len(imports(a)) == 50
+    assert "50 batches already wait" in refusal(a, to, paid(amount="3"))
+    assert len(imports(a)) == 50
+
+
+def test_what_makes_room_for_another(ready: Assistant, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(connector_rows, "MAX_WAITING", 2)
     a = ready
     to = account(a)
