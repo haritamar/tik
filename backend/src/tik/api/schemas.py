@@ -1403,6 +1403,9 @@ class SavedBatchOut(BaseModel):
     rows: int
     first: date
     last: date
+    mortgage: bool = Field(
+        False, description="a mortgage's document: its rows are the payments, none of a notice"
+    )
 
 
 class NeedsPeriodOut(BaseModel):

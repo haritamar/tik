@@ -8025,6 +8025,12 @@ export interface components {
        * Format: date
        */
       last: string;
+      /**
+       * Mortgage
+       * @description a mortgage's document: its rows are the payments, none of a notice
+       * @default false
+       */
+      mortgage: boolean;
     };
     /**
      * SecurityAnswerIn

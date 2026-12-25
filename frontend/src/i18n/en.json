@@ -1218,8 +1218,8 @@
       "discardNote": "Discard these rows? Nothing of them is saved. The assistant can send them again.",
       "discard": "Discard the rows",
       "saved": {
-        "title": "Rows added by assistants",
-        "note": "Rows an assistant prepared and someone approved. A row an official report replaced later isn't counted here.",
+        "title": "Added by assistants",
+        "note": "What an assistant prepared and someone approved. What an official report replaced later isn't counted here.",
         "item": "{{source}}",
         "account": "Account: {{account}}",
         "by": "Prepared by {{assistant}}",
@@ -1241,8 +1241,8 @@
         "yes_one": "Yes, remove one row",
         "yes_other": "Yes, remove {{count}} rows",
         "keep": "Keep them",
-        "changed": "What removing the rows does has changed since you looked at it. Check it again.",
-        "removed": "The rows were removed."
+        "changed": "What removing it does has changed since you looked at it. Check it again.",
+        "removed": "It was removed."
       }
     },
     "addedValues": {
@@ -1294,7 +1294,15 @@
       "words": "The document's words",
       "correctLine": "Check the figures against the document. To correct one, ask the assistant to send the document again. The bank's own file, added here, replaces what is saved.",
       "discardNote": "Discard this document? Nothing of it is saved. The assistant can send it again.",
-      "discard": "Discard the document"
+      "discard": "Discard the document",
+      "saved": {
+        "what": "A mortgage document",
+        "remove": "Remove this document",
+        "removeLabel": "Remove this document: {{source}}",
+        "confirm": "Remove what this document says of the mortgage, {{first}}–{{last}}, with its payments? What is owed and the interest will count without it. An earlier document that it replaced doesn't come back.",
+        "yes": "Yes, remove it",
+        "keep": "Keep it"
+      }
     },
     "addedSales": {
       "title": "The sales",
@@ -2388,6 +2396,8 @@
     "mortgage_notice": "The bank's notice for {{month}}: {{amount}} of interest on the mortgage.",
     "mortgage_statement": "The bank's yearly statement: {{amount}} still owed on {{day}}.",
     "prepared_mortgage_unclear": "The assistant couldn't read some of the figures with confidence, so this can't be saved. Ask it to read them again and to send the document again, or add the bank's own file.",
+    "prepared_mortgage_future": "This document is of days that haven't come yet, until {{day}}. Its year or month was probably misread: discard it, and ask the assistant to read it again.",
+    "mortgage_loan_beside": "Loan {{loan}} is saved for {{year}} too and isn't in this document, so both count. If it is the same loan and an assistant misread a number, discard this document, or remove the saved one on Data, under \"Added by assistants\".",
     "prepared_loan_in_bank_file": "The bank's own statement of loan {{loan}} for {{year}} is saved already, and it is the one that counts. Discard this one, or ask the assistant to send the document without that loan.",
     "prepared_notice_in_bank_file": "The bank's own notice for {{month}} is saved already, and it is the one that counts. Discard this one.",
     "prepared_loan_replaced": "This replaces what an assistant prepared of loan {{loan}} for {{year}}.",

@@ -55,6 +55,7 @@ FORMAT = "tik added mortgage"
 FORMAT_VERSION = 1
 VERSION = PREPARED_MORTGAGE
 CURRENCY = "ILS"
+MOST = Decimal(10) ** 13
 PAYMENT_ACTION = f"{HISTORY_ACTION}{PropertyItem.MORTGAGE_PAYMENT.value}"
 MONTHS = tuple(f"month_{n}" for n in range(1, 13))
 LOAN_FIGURES = (*MONTHS, "paid", *PARTS, "parts", *OWED_PARTS, "owed")
@@ -258,6 +259,8 @@ def _stated(
         if not isinstance(unclear, bool):
             raise ParseError(f"{where}: 'unclear' must be true or false")
         amount = number(_text(figure, "amount", where) or None)
+        if amount is not None and (amount >= MOST or -int(amount.as_tuple().exponent) > 2):
+            raise ParseError(f"{where}: {name!r} isn't an amount in shekels and agorot")
         if amount is None and not unclear:
             raise ParseError(f"{where}: {name!r} has no amount")
         words = _text(figure, "source_text", where) or None

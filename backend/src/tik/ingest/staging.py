@@ -201,6 +201,8 @@ FETCHED_BY = "fetched_by"  # hosted: the id of the user whose keys fetched it
 RAW_RESTORED = "raw_restored"  # an upload put back a missing raw copy of an imported file
 CREATED_ACCOUNT = "created_account_id"  # in summary_json: the account made for this file
 MORTGAGE_KEYS = "mortgage_keys"  # in summary_json: whose mortgage the file is of
+# In summary_json of an assistant's: what of it a document that a person removed since had replaced.
+MORTGAGE_DROPPED = "mortgage_dropped"
 MORTGAGE_NOTICE = "mortgage_notice"  # in summary_json: a notice's month and its interest
 
 
@@ -571,7 +573,7 @@ class ImportService(Matching):
         if result.prepared is not None and imp.account_id is not None:
             self._as_known(imp.account_id, result)
             if self._replaying == imp.id:
-                self._leave_out_official(imp.account_id, result)
+                self._leave_out_replaced(imp, result)
         return result
 
     def _inside_reports(
@@ -1628,7 +1630,10 @@ class ImportService(Matching):
                 y
                 for y in same
                 if y.number == loan.number
-                or (prepared and loan_key(y.number) == loan_key(loan.number))
+                or (
+                    (prepared or result.prepared is not None)
+                    and loan_key(y.number) == loan_key(loan.number)
+                )
             ]
         notice = None
         if result.notice is not None:
@@ -1644,14 +1649,19 @@ class ImportService(Matching):
             )
         return years, notice
 
-    def _leave_out_official(self, account_id: int, result: ParseResult) -> None:
+    def _leave_out_replaced(self, imp: Import, result: ParseResult) -> None:
         """A rebuild never lets a prepared document replace what the bank's own file says, also
-        when that one reads differently now: it goes without those loans, or that month."""
-        years, notice = self._in_bank_files(account_id, result)
-        there = {y.number for y in years}
-        result.loans = [x for x in result.loans if x.number not in there]
-        result.transactions = [t for t in result.transactions if t.raw_description not in there]
-        if notice is not None:
+        when that one reads differently now: it goes without those loans, or that month. Nor does
+        it bring back what a document that a person removed since had replaced."""
+        assert imp.account_id is not None
+        years, notice = self._in_bank_files(imp.account_id, result)
+        there = {loan_said(y.number, y.year) for y in years}
+        there |= set((imp.summary_json or {}).get(MORTGAGE_DROPPED) or ())
+        if notice is not None or there & set(said_of_mortgage(result)):
+            left = [x for x in result.loans if loan_said(x.number, x.year) not in there]
+            kept = {x.number for x in left}
+            result.loans = left
+            result.transactions = [t for t in result.transactions if t.raw_description in kept]
             result.notice = None
 
     def _prepared_conflicts(self, account: Account, result: ParseResult) -> list[Note]:
@@ -1664,6 +1674,16 @@ class ImportService(Matching):
                     "prepared_mortgage_unclear",
                     "some figures couldn't be read with confidence, so this can't be saved: ask "
                     "the assistant to read them again and to send the document again",
+                )
+            ]
+        assert result.period_to is not None
+        if result.period_to > (self.today or local_today()):
+            return [
+                Note(
+                    "prepared_mortgage_future",
+                    f"it is of days that haven't come yet, until {result.period_to:%d/%m/%Y}: was "
+                    "its year or month misread?",
+                    day=result.period_to,
                 )
             ]
         years, notice = self._in_bank_files(account.id, result)
@@ -1709,6 +1729,31 @@ class ImportService(Matching):
                 )
             )
         return out
+
+    def _loans_beside(self, account: Account, result: ParseResult) -> list[Note]:
+        """The property's other loans of the statement's year, when an assistant prepared either
+        side: a number it misread looks like another loan, and both would be owed."""
+        if not result.loans:
+            return []
+        mine = {loan_key(x.number) for x in result.loans}
+        saved = self.session.execute(
+            select(LoanYear.number, LoanYear.year, Import.parser_version)
+            .join(Import, Import.id == LoanYear.import_id)
+            .where(LoanYear.account_id == account.id, LoanYear.year == result.loans[0].year)
+            .order_by(LoanYear.number)
+        )
+        return [
+            Note(
+                "mortgage_loan_beside",
+                f"loan {number} is saved for {year} too and isn't in this document, so both "
+                "count: is it another loan, or was a number misread?",
+                loan=number,
+                year=str(year),
+            )
+            for number, year, version in saved
+            if loan_key(number) not in mine
+            and (result.prepared is not None or version == PREPARED_MORTGAGE)
+        ]
 
     def preview(self, imp_id: int) -> Preview:
         self._held.clear()
@@ -1799,6 +1844,7 @@ class ImportService(Matching):
                 if not preview.conflicts and (result.loans or result.notice):
                     preview.warnings += self._mortgage_notes(account, result)
                     preview.warnings += self._prepared_replaced(account, result)
+                    preview.warnings += self._loans_beside(account, result)
             elif (imp.parser_version or "").startswith(MANUAL_PREFIX):
                 account = self.session.get(Account, imp.account_id)
                 if account is not None:
@@ -3519,6 +3565,21 @@ def mortgage_keys(result: ParseResult) -> list[str]:
     if result.notice is not None:
         return [f"bank {result.notice.bank_account}"]
     return [f"loan {loan.number}" for loan in result.loans]
+
+
+def loan_said(number: str, year: int) -> str:
+    return f"loan {loan_key(number)} {year}"
+
+
+def notice_said(bank_account: str, month: date) -> str:
+    return f"account {bank_account} {month}"
+
+
+def said_of_mortgage(result: ParseResult) -> list[str]:
+    """What a prepared document says, to compare with another: its loans' year, or its month."""
+    if (notice := result.notice) is not None:
+        return [notice_said(notice.bank_account, notice.month)]
+    return [loan_said(x.number, x.year) for x in result.loans]
 
 
 def _plain_keys(keys: Iterable[str] | None) -> set[str]:

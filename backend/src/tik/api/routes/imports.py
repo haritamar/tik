@@ -655,6 +655,7 @@ def list_added_batches(
             rows=b.rows,
             first=b.first,
             last=b.last,
+            mortgage=b.mortgage,
         )
         for b in added_answers.saved_batches(session, portfolio.id)
     ]
@@ -790,7 +791,10 @@ def _batch(session: Session, portfolio: Portfolio, import_id: int) -> Import:
     imp = session.get(Import, import_id)
     if imp is None or imp.portfolio_id != portfolio.id:
         raise not_found("import", import_id)
-    if imp.status is not ImportStatus.COMMITTED or imp.parser_version != ADDED_VERSION:
+    if (
+        imp.status is not ImportStatus.COMMITTED
+        or imp.parser_version not in added_answers.REMOVABLE
+    ):
         raise ApiError(409, "no_rows_to_remove", f"import {import_id} isn't a saved batch")
     return imp
 

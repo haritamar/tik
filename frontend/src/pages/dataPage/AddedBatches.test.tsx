@@ -37,6 +37,7 @@ function batch(id: number, over: Partial<SavedBatch> = {}): SavedBatch {
     rows: 3,
     first: "2026-02-01",
     last: "2026-04-30",
+    mortgage: false,
     ...over,
   };
 }
@@ -123,6 +124,19 @@ describe("rows added by assistants", () => {
     renderWithProviders(<AddedBatchesSection />);
     expect(await screen.findByText("<b>bill</b>")).toBeInTheDocument();
     expect(screen.getByText(new RegExp(a.preparedByAnon))).toBeInTheDocument();
+  });
+
+  it("words a mortgage's document as one, not as rows", async () => {
+    const w = en.data.addedMortgage.saved;
+    batches = [batch(31, { mortgage: true, rows: 0 })];
+    removal = removalOf({ rows: 0 });
+    renderWithProviders(<AddedBatchesSection />);
+    expect(await screen.findByRole("listitem")).toHaveTextContent(w.what);
+    fireEvent.click(screen.getByText(w.remove));
+    expect(await screen.findByText(/Remove what this document says/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: w.yes }));
+    expect(await screen.findByText(a.saved.removed)).toBeInTheDocument();
+    expect(calls).toHaveLength(1);
   });
 
   it("removes the rows after saying what that does, without window.confirm", async () => {

@@ -151,6 +151,8 @@ LOANS = ("statement", "loans")
         (statement(owed_arrears=None, interest=None), "must state interest, owed_arrears"),
         (statement(owed=figure("owed", "588000", source_text="")), "'owed' needs the words"),
         (statement(owed={"name": "owed"}), "'owed' has no amount"),
+        (statement(late_interest=figure("late_interest", "0.0000000000001")), "shekels and agorot"),
+        (statement(late_interest=figure("late_interest", "9" * 20)), "shekels and agorot"),
         (statement(owed=figure("grants", "1")), "unknown figure 'grants'"),
         (statement(owed=figure("paid", "1")), "'paid' is there twice"),
         (statement(owed=figure("owed", "1", unclear="yes")), "'unclear' must be"),
@@ -559,3 +561,120 @@ def test_it_waits_as_long_as_other_prepared_data(client: TestClient) -> None:
         assert service.discard_stale(datetime.now(UTC) + timedelta(days=20)) == []
         assert service.discard_stale(datetime.now(UTC) + timedelta(days=31)) == [row.id]
         assert row.status is ImportStatus.DISCARDED
+
+
+def owed(client: TestClient) -> D:
+    return D(get(client, "allocation", day="2024-12-31")["mortgages"])
+
+
+def remove(client: TestClient, number: int) -> None:
+    shown = client.get(f"/api/imports/{number}/removal")
+    assert shown.status_code == 200, shown.text
+    done = client.post(f"/api/imports/{number}/remove-rows", json={"seen": shown.json()["token"]})
+    assert done.status_code == 204, done.text
+    previews_made()
+
+
+def listed(client: TestClient) -> list[int]:
+    found = client.get("/api/imports/added").json()
+    assert all(b["mortgage"] for b in found)
+    return [b["id"] for b in found]
+
+
+MISREAD = "12-3456780-01"
+
+
+@pytest.mark.postgres
+def test_a_misread_loan_number_is_warned_about_and_can_be_removed(client: TestClient) -> None:
+    home = flat(client)
+    wrong = prepare(client, home, statement(loan(number=MISREAD)))
+    save(client, wrong)
+    right = prepare(client, home, statement())
+    [note] = [n for n in right["preview"]["warnings"] if n["code"] == "mortgage_loan_beside"]
+    assert note["params"] == {"loan": MISREAD, "year": "2023"}
+    save(client, right)
+    assert owed(client) == -588000 * 2
+    # The bank's own file says it too, as it replaces only the loan it lists.
+    imp = from_bank(client, home, pdf())
+    assert {"mortgage_loan_beside", "prepared_loan_replaced"} <= set(codes(imp))
+    save(client, imp)
+    assert listed(client) == [wrong["id"]]
+    remove(client, wrong["id"])
+    assert owed(client) == -588000 and listed(client) == []
+    assert len(get_rows(client, property_item="mortgage_payment", limit="100")) == 12
+    assert client.get(f"/api/imports/{wrong['id']}/removal").status_code == 409
+    before = figures_now(client)
+    assert main(["rebuild", "--yes"]) == 0
+    assert figures_now(client) == before
+    # A misread number beside the bank's own file is said as well; the bank's two loans aren't.
+    assert "mortgage_loan_beside" in codes(
+        prepare(client, home, statement(loan(number=MISREAD), loan(number="98-1"))))  # fmt: skip
+    assert "mortgage_loan_beside" not in codes(
+        from_bank(client, home, pdf(loan(number="98-7654321-09")))
+    )
+
+
+def test_removing_a_document_brings_back_none_that_it_replaced(client: TestClient) -> None:
+    home = flat(client)
+    other = "12-3456789-02"
+    save(client, prepare(client, home, statement(loan("1"), loan("7", other))))
+    second = prepare(client, home, statement(loan("2")))
+    save(client, second)
+    save(client, prepare(client, home, notice(interest="1")))
+    month = prepare(client, home, notice(interest="2"))
+    save(client, month)
+    assert owed(client) == -9
+    remove(client, second["id"])
+    remove(client, month["id"])
+    left = [(other, 2023, PREPARED_MORTGAGE)]
+    assert of_mortgage(client) == left and owed(client) == -7
+    assert main(["rebuild", "--yes"]) == 0
+    assert of_mortgage(client) == left and owed(client) == -7
+    # Sent and approved again, it counts, also after a rebuild.
+    save(client, prepare(client, home, statement(loan("3"))))
+    assert main(["rebuild", "--yes"]) == 0
+    assert owed(client) == -10
+
+
+def test_removing_leaves_what_a_later_document_replaced(client: TestClient) -> None:
+    home = flat(client)
+    first = prepare(client, home, statement(loan("1"), loan("7", "12-3456789-02")))
+    save(client, first)
+    save(client, prepare(client, home, statement(loan("2"))))
+    remove(client, first["id"])
+    assert owed(client) == -2
+    assert main(["rebuild", "--yes"]) == 0
+    assert owed(client) == -2
+
+
+@pytest.mark.parametrize("year", [2032, 9999])
+def test_days_that_have_not_come_cannot_be_saved(client: TestClient, year: int) -> None:
+    home = flat(client)
+    imp = prepare(client, home, statement(year=year))
+    assert codes(imp, "conflicts") == ["prepared_mortgage_future"]
+    assert commit(client, imp["id"], seen=imp["preview"]["token"]).status_code == 409
+    late = edited(notice(), "notice", "month", to=f"{year}-12")
+    assert codes(prepare(client, home, late), "conflicts") == ["prepared_mortgage_future"]
+
+
+def test_the_bank_may_spell_one_loan_in_two_ways(client: TestClient) -> None:
+    home = flat(client)
+    save(client, from_bank(client, home, pdf(year=2022)))
+    with database(client).sessions() as session:
+        session.scalars(select(LoanYear)).one().number = "123456789-01"
+        session.commit()
+    save(client, from_bank(client, home, pdf()))
+    imp = prepare(client, home, statement(loan(number="1234567 8901")))
+    assert codes(imp, "conflicts") == ["prepared_loan_in_bank_file"]
+
+
+def test_only_a_manager_of_the_portfolio_removes_one(client: TestClient) -> None:
+    home = flat(client)
+    imp = prepare(client, home, statement())
+    save(client, imp)
+    other = client.post("/api/portfolios", json={"name": "Noa"}).json()["id"]
+    client.headers["X-Tik-Portfolio"] = str(other)
+    assert listed(client) == []
+    assert client.get(f"/api/imports/{imp['id']}/removal").status_code == 404
+    body = {"seen": "x"}
+    assert client.post(f"/api/imports/{imp['id']}/remove-rows", json=body).status_code == 404

@@ -35,6 +35,10 @@ function Said({ children }: { children: string }) {
 
 type LeftRow = Removal["left_elsewhere"][number];
 
+/** The words of a batch's rows, or of a mortgage's document. */
+const wordsOf = (batch: SavedBatch) =>
+  batch.mortgage ? "data.addedMortgage.saved" : "data.added.saved";
+
 const id = (r: LeftRow) => `${String(r.import_id)}:${String(r.number)}`;
 
 /** The row, and for a conversion's row the conversion's other one: they go together. */
@@ -103,10 +107,10 @@ function RemovalForm({
     <Stack
       gap={10}
       role="group"
-      aria-label={t("data.added.saved.removeLabel", { source: batch.source })}
+      aria-label={t(`${wordsOf(batch)}.removeLabel`, { source: batch.source })}
     >
       <Text fz={15} fw={600}>
-        {t("data.added.saved.confirm", {
+        {t(`${wordsOf(batch)}.confirm`, {
           count: removal.rows,
           first: formatDate(removal.first),
           last: formatDate(removal.last),
@@ -175,10 +179,10 @@ function RemovalForm({
             );
           }}
         >
-          {t("data.added.saved.yes", { count: removal.rows })}
+          {t(`${wordsOf(batch)}.yes`, { count: removal.rows })}
         </ActionButton>
         <ActionButton disabled={remove.isPending} onClick={onCancel}>
-          {t("data.added.saved.keep")}
+          {t(`${wordsOf(batch)}.keep`)}
         </ActionButton>
       </div>
     </Stack>
@@ -227,7 +231,9 @@ function BatchItem({
           {t("data.added.saved.sent", { date: formatDate(batch.sent_at.slice(0, 10)) })}
         </Text>
         <Text fz={14} c={token("muted")}>
-          {t("data.added.saved.rows", { count: batch.rows })}
+          {batch.mortgage
+            ? t("data.addedMortgage.saved.what")
+            : t("data.added.saved.rows", { count: batch.rows })}
           {" · "}
           <bdi>
             {t("data.added.saved.days", {
@@ -241,12 +247,12 @@ function BatchItem({
         (!asking ? (
           <div>
             <ActionButton
-              aria-label={t("data.added.saved.removeLabel", { source: batch.source })}
+              aria-label={t(`${wordsOf(batch)}.removeLabel`, { source: batch.source })}
               onClick={() => {
                 setAsking(true);
               }}
             >
-              {t("data.added.saved.remove")}
+              {t(`${wordsOf(batch)}.remove`)}
             </ActionButton>
           </div>
         ) : removal.isPending ? (
