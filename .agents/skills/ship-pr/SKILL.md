@@ -356,7 +356,7 @@ variables don't last from one command to the next), then `git fetch -q && git re
   touched and of those where `main` changed the same code (`git diff --name-only <base> origin/main`
   lists what `main` changed). Not the whole suite: CI runs it on this same commit (AGENTS.md, "Run the
   full suite once");
-- `git push --force-with-lease`, and wait for CI on the new head (a background watch): nothing
+- commit what those checks changed (`ruff format`), `git push --force-with-lease`, and wait for CI on the new head (a background watch): nothing
   merges before its `ci-ok` is green;
 - if resolving conflicts changed code (not only regenerated files), the reviewer re-reviews
   the resolution: `git range-diff <base>..<old head> origin/main..HEAD`, or the conflict hunks.
