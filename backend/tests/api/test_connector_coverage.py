@@ -1,9 +1,10 @@
 """The connector keeps up with the app (AGENTS.md, "Product principles"; docs/plan/21, "Tests that
-bind it"): every route that changes something, every kind of document tik reads and every question
-Data asks has a connector tool, an issue that builds one, or a reason for having none. A reason is
-one of `ONLY_IN_TIK`, which is the plan's list: "the person does it" isn't one. An entry for what
-is gone fails too, and so does an issue's once the tool it names is built. Most issues name none, so
-the PR that closes one moves its entries, and its review checks that."""
+bind it"): every route that changes something and every kind of document tik reads has a connector
+tool, an issue that builds or decides one, or a reason for having none. A reason is one of
+`ONLY_IN_TIK`, which is the plan's list: "the person does it" isn't one. Every question Data asks
+has the tool that lists it, or why none does. An entry for what is gone fails too, and so does an
+issue's once the tool it names is built. Most issues name none, so the PR that closes one moves its
+entries, and its review checks that."""
 
 from __future__ import annotations
 
