@@ -66,14 +66,14 @@ def test_an_area_is_known_by_its_exact_name() -> None:
 
 def test_the_areas_somebody_may_mean() -> None:
     dallas = "Dallas-Plano-Irving, TX (MSAD)"
-    assert areas_like("Dallas, TX") == areas_like("plano") == [dallas]
-    assert areas_like("Dallas, Texas") == [dallas]  # the state by its name isn't read
-    texas = areas_like("Nowhere, tx")  # all of the state's
+    assert areas_like("Dallas, TX")[0] == areas_like("plano")[0] == [dallas]
+    assert areas_like("Dallas, Texas") == ([dallas], [])  # the state by its name isn't read
+    named, texas = areas_like("Nowhere, tx")  # all of the state's
+    assert named == []
     assert dallas in texas and len(texas) > 5
     assert all(", TX" in name or "-TX" in name for name in texas)
-    portlands = areas_like("Portland")
-    assert len(portlands) == 2 and len(areas_like("Portland, ME")) == 1
-    assert areas_like("Nowhere") == areas_like("--") == areas_like("Nowhere, ZZ") == []
+    assert len(areas_like("Portland")[0]) == 2 and len(areas_like("Portland, ME")[0]) == 1
+    assert areas_like("Nowhere") == areas_like("--") == areas_like("Nowhere, ZZ") == ([], [])
 
 
 def _files(tmp_path: Path, district: int) -> tuple[Path, Path]:

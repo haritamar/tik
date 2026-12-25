@@ -23,7 +23,7 @@ from tik.connector.proposing import Ready, Reason, Source, name_to_type, send_on
 from tik.db.enums import Occupancy, PropertyValueKind
 from tik.db.models import Account, Property
 from tik.marketdata.house_index import NATIONAL
-from tik.marketdata.house_places import area_series, areas_like, series_of_town
+from tik.marketdata.house_places import area_series, areas_like, index_name, series_of_town
 from tik.properties import (
     CURRENCIES,
     PropertyError,
@@ -129,15 +129,21 @@ def _index(country: str, city: str | None, given: str | None) -> str | None:
         return NATIONAL
     series = area_series(name)
     if series is None:
-        like = areas_like(name)
+        named, there = areas_like(name)
+        if named:
+            found = f"Those named after that city are:\n{listed(named)}"
+        elif there:
+            found = f"None is named after that city. All those in the state are:\n{listed(there)}"
+        else:
+            raise _refused(
+                "tik lists no metropolitan area under exactly that name. Send the city and the "
+                "state's two letters, such as `Austin, TX`, to see those there"
+            )
         raise _refused(
-            "tik lists no metropolitan area under exactly that name. "
-            + (f"Those like it are:\n{listed(like)}\nSend the one the home is in, as it is written"
-               if like else "Send the city and the state's two letters, such as `Austin, TX`, to "
-               "see those there")
-            + ". When it is in none of them, or you can't tell which, leave it out or ask the "
-            "person"
-        )  # fmt: skip
+            f"tik lists no metropolitan area under exactly that name. {found}\nSend the one the "
+            "home is in, as it is written. When it is in none of them, or you can't tell which, "
+            "leave it out or ask the person"
+        )
     return _checked(lambda: check_index(country, series))
 
 
@@ -365,6 +371,13 @@ def propose_property_details(
             # Kept also when it is the property's now: a new city would choose another.
             stored["index_series"] = every["index_series"]
         says = f"Details of {called(about)} to change: {', '.join(FIELDS[f] for f in changes)}."
+        if "city" in changes and country != "IL" and "index_series" not in every:
+            kept = details.index_series
+            says += (
+                " Its value stays flat, as it has no house-price index."
+                if kept is None
+                else f" Its value goes on following the index of {index_name(kept)}."
+            ) + " If the home is in another area, send them again with `house_price_index`."
         ready = Ready(
             proposals.details_subject(account_id), "", None,
             {"answer": "details", "details": stored}, says,

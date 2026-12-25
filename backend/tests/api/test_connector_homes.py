@@ -459,6 +459,17 @@ def test_an_existing_home_gets_its_areas_index(ready: Assistant) -> None:
     assert prepared(a)[0]["what"].endswith("its house-price index")
 
 
+def test_a_new_city_abroad_says_which_index_stays(ready: Assistant) -> None:
+    a = ready
+    home = add_home(a.browser.client, name="Home", country="US", city="Austin, TX")["account_id"]
+    assert "stays flat, as it has no" in change(a, home, city="Dallas, TX")[1]
+    a.browser.client.patch(f"/api/properties/{home}", json={"index_series": AUSTIN_SERIES})
+    text = change(a, home, city="Plano, TX")[1]
+    assert f"goes on following the index of {AUSTIN}. If the home is in another area" in text
+    dallas = "Dallas-Plano-Irving, TX (MSAD)"
+    assert "goes on" not in change(a, home, city="Dallas, TX", house_price_index=dallas)[1]
+
+
 def test_an_area_that_isnt_listed_any_more_isnt_approved(
     ready: Assistant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -474,7 +485,7 @@ def test_an_area_that_isnt_listed_any_more_isnt_approved(
     ("over", "why"),
     [
         (ABROAD | {"house_price_index": "Nowhere"}, "the state's two letters"),
-        (ABROAD | {"house_price_index": "Nowhere, TX"}, "- Dallas-Plano-Irving, TX (MSAD)"),
+        (ABROAD | {"house_price_index": "Nowhere, TX"}, "All those in the state are:"),
         (ABROAD | {"house_price_index": "national"}, "no metropolitan area"),
         (ABROAD | {"house_price_index": AUSTIN_SERIES}, "no metropolitan area"),
         ({"city": "Haifa", "house_price_index": AUSTIN}, "the city chooses"),

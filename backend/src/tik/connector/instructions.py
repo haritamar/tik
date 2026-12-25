@@ -199,8 +199,8 @@ TEXTS: dict[About, Instructions] = {
             "tik lists it is.",
             "For a property in Israel, if they want tik to keep it: the link to the address's page "
             "on nadlan.gov.il, for `sales_link`. They open the site, find the address and copy "
-            "the link themselves. Never open, read or search that website yourself, in a browser "
-            "neither, and never make up a link.",
+            "the link themselves. Never open, read or search that website yourself, not in a "
+            "browser either, and never make up a link.",
             "The price in shekels in Israel, or in dollars in the United States, when the document "
             "states another currency. Never convert one yourself.",
             "Any day or figure that is unclear, before you send it.",
@@ -348,7 +348,7 @@ TEXTS: dict[About, Instructions] = {
             "For a property in Israel, such sales are published on nadlan.gov.il. Give the person "
             "the property's link from list_accounts (`sales_link`), for them to open and look at "
             "themselves; without one they can search for the address there. Never open, read or "
-            "search that website yourself, in a browser neither: its terms of use forbid "
+            "search that website yourself, not in a browser either: its terms of use forbid "
             "automated access.",
             "The same goes for any other website whose terms forbid collecting data from it: the "
             "person opens it.",

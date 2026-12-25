@@ -136,14 +136,14 @@ def _cities_and_states(area: str) -> tuple[set[str], set[str]]:
     )
 
 
-def areas_like(name: str) -> list[str]:
+def areas_like(name: str) -> tuple[list[str], list[str]]:
     """The areas somebody who wrote this may mean: those named after the city, in its state if one
-    was given, else all of that state's."""
+    was given; and all of that state's."""
     cities, states = _cities_and_states(name)
     known = [(area, *_cities_and_states(area)) for area in sorted(places()["areas"].values())]
     there = [k for k in known if not states or states & k[2]]
     named = [area for area, theirs, _ in there if cities & theirs]
-    return named or ([area for area, _, _ in there] if states else [])
+    return named, [area for area, _, _ in there] if states else []
 
 
 def build(localities: Path, metros: Path) -> Places:
