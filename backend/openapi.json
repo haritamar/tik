@@ -9568,6 +9568,18 @@
           "default_name": {
             "type": "string",
             "title": "Default Name"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "the account number the file states, when the account chosen gets it"
           }
         },
         "type": "object",
@@ -10688,6 +10700,53 @@
         "title": "AddressCheck",
         "description": "How far the lookup of a property's address got (`tik.marketdata.geocode`). None: it wasn't\nlooked up."
       },
+      "AlikeAccountOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "same_name": {
+            "type": "boolean",
+            "title": "Same Name"
+          },
+          "like_number": {
+            "type": "boolean",
+            "title": "Like Number",
+            "description": "its number is the same, or the same but for dashes, spaces or a branch"
+          },
+          "taken": {
+            "type": "boolean",
+            "title": "Taken",
+            "description": "its number is exactly the same, so the new one can't be added with it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "name",
+          "number",
+          "same_name",
+          "like_number",
+          "taken"
+        ],
+        "title": "AlikeAccountOut"
+      },
       "AlikeOut": {
         "properties": {
           "key": {
@@ -11254,7 +11313,7 @@
           "another": {
             "type": "boolean",
             "title": "Another",
-            "description": "a new property is another one than those in its `alike`",
+            "description": "a new property or account is another one than those in its `alike`",
             "default": false
           }
         },
@@ -16868,6 +16927,50 @@
         "type": "object",
         "title": "NewAccountIn"
       },
+      "NewAccountOut": {
+        "properties": {
+          "institution": {
+            "$ref": "#/components/schemas/Institution"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AccountKind"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "null: not said"
+          },
+          "alike": {
+            "items": {
+              "$ref": "#/components/schemas/AlikeAccountOut"
+            },
+            "type": "array",
+            "title": "Alike",
+            "description": "the portfolio's accounts at the institution with its name or number: ask whether it is another"
+          }
+        },
+        "type": "object",
+        "required": [
+          "institution",
+          "name",
+          "kind",
+          "number",
+          "alike"
+        ],
+        "title": "NewAccountOut",
+        "description": "Nor this: an account the assistant suggests adding."
+      },
       "NewHomeOut": {
         "properties": {
           "name": {
@@ -16967,7 +17070,7 @@
           "code": {
             "type": "string",
             "title": "Code",
-            "description": "why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), same_property (the portfolio has one with its name or address, and `another` wasn't said), or what the question's own route answers"
+            "description": "why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), same_property (the portfolio has one with its name or address, and `another` wasn't said), same_account (the same of an account's name or number), or what the question's own route answers"
           }
         },
         "type": "object",
@@ -19595,6 +19698,16 @@
                 "type": "null"
               }
             ]
+          },
+          "new_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewAccountOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -19616,7 +19729,7 @@
           "answer": {
             "type": "string",
             "title": "Answer",
-            "description": "none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's)"
+            "description": "none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · new_account"
           },
           "account_id": {
             "anyOf": [

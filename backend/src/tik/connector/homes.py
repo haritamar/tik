@@ -6,7 +6,7 @@ document says of one that is, put on Data for a manager of the portfolio to appr
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
@@ -16,15 +16,12 @@ from pydantic import Field
 from sqlalchemy.orm import Session
 
 from tik import proposals
-from tik.access import lock_portfolio, portfolio_security_ids
-from tik.connections import lock_user
-from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
-from tik.connector.names import DATA_NOT_INSTRUCTIONS, HIDDEN, AccountRef, Names, called, listed
+from tik.connector.calling import ToolAnswer, answer, caller, data_page
+from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, listed
 from tik.connector.oauth import Caller
-from tik.connector.proposing import Ready, Reason, Refused, Source, save, still_allowed
-from tik.connector.proposing import still_waiting as those_waiting
+from tik.connector.proposing import Ready, Reason, Source, name_to_type, send_one
 from tik.db.enums import Occupancy, PropertyValueKind
-from tik.db.models import Account, Portfolio, Property
+from tik.db.models import Account, Property
 from tik.properties import (
     CURRENCIES,
     PropertyError,
@@ -39,6 +36,7 @@ from tik.reconcile.freshness import local_today
 from tik.text import one_line
 
 READ = "Read get_instructions about properties, then send it again."
+BY_HAND = "the person enters the property in tik, or connects you again with full details"
 
 Name = Annotated[str, Field(min_length=1, max_length=200)]
 City = Annotated[str, Field(min_length=1, max_length=200, description="the city or town")]
@@ -97,54 +95,20 @@ def _line(text: str | None, what: str) -> str | None:
     return said
 
 
-def _named(names: Names, name: str, shown: str = "") -> str:
-    """The name, unless it could be an account's number: what tik answers would tell."""
-    if names.details:
-        return name
-    if HIDDEN in name:
-        raise ToolError(
-            f"Nothing was sent: {HIDDEN} stands for a number that the person didn't let you see, "
-            "so it can't be in a name. Ask them for the whole name."
-        )
-    if not names.may_type(name, shown):
-        raise ToolError(
-            "Nothing was sent: the person didn't let you see account numbers, so this name can't "
-            "come from you: it has digits, or a word, that could be one. If a name without digits "
-            "is refused too, don't try others: the person enters the property in tik, or connects "
-            "you again with full details."
-        )
-    return name
-
-
 def _send(
     make: Callable[[Session, Names], tuple[Ready, AccountRef | None, list[AccountRef]]],
     reason: str, source: str,
 ) -> CallToolResult:  # fmt: skip
-    from tik.api.guard import rebuild_active  # the API imports the connector
-
-    who, now = caller(), datetime.now(UTC)
-    with sessions()() as session:
-        if rebuild_active(session):
-            raise ToolError("tik is rebuilding from the person's files. Try again later.")
-        # Before the lock, as in `propose_answers`: it takes a while.
-        asked = proposals.by_subject(proposals.asked_now(session, settings(), who.portfolio_id))
-        held = portfolio_security_ids(session, who.portfolio_id)
-        lock_portfolio(session, session.get_one(Portfolio, who.portfolio_id))
-        lock_user(session, who.user_id)
-        session.expire_all()
-        still_allowed(session, who)
-        ready, about, same = make(session, Names(session, who))
-        waiting = those_waiting(session, who, asked, held, now)
-        try:
-            saved = save(session, who, waiting, ready, reason=reason, source=source, now=now)
-        except Refused as e:
-            raise ToolError(f"Nothing was sent: {e}") from None
-        proposals.forget_old_ended(session, who.portfolio_id)
-        session.commit()
-        found = ProposedHome(
-            id=f"proposal:{saved.id}", status="waiting", property=about, maybe_the_same=same,
-            says=ready.says, approved_at=data_page(),
+    def ready(session: Session, names: Names) -> tuple[Ready, ProposedHome]:
+        what, about, same = make(session, names)
+        return what, ProposedHome(
+            id="", status="waiting", property=about, maybe_the_same=same, says=what.says,
+            approved_at=data_page(),
         )  # fmt: skip
+
+    sent, found = send_one(ready, reason, source)
+    found = found.model_copy(update={"id": sent})
+    about, same = found.property, found.maybe_the_same
     parts = [f"{found.says} It waits as {found.id}, and nothing was changed."]
     if same:
         parts.append(
@@ -231,7 +195,7 @@ def propose_property(
     _checked(lambda: index_of(country, home.city))
 
     def make(session: Session, names: Names) -> tuple[Ready, None, list[AccountRef]]:
-        _named(names, home.name)
+        name_to_type(names, home.name, by_hand=BY_HAND)
         found = alike(session, who.portfolio_id, name=home.name, country=country, city=home.city,
                       street=home.street)  # fmt: skip
         unsaid = "" if has_mortgage is not None else " Whether it has a mortgage isn't said."
@@ -306,7 +270,7 @@ def propose_property_details(
         details = _home(session, who, account_id)
         about = names.account(account_id)
         if "name" in wanted:
-            _named(names, wanted["name"], about.name)
+            name_to_type(names, wanted["name"], about.name, by_hand=BY_HAND)
         if "city" in wanted:
             _checked(lambda: index_of(details.country, wanted["city"]))
         changes = {c.field: c.proposed for c in proposals.changes_to(session, account_id, wanted)}

@@ -2964,6 +2964,11 @@ export interface components {
       may_create: boolean;
       /** Default Name */
       default_name: string;
+      /**
+       * Number
+       * @description the account number the file states, when the account chosen gets it
+       */
+      number?: string | null;
     };
     /**
      * AccountSetting
@@ -3399,6 +3404,27 @@ export interface components {
      * @enum {string}
      */
     AddressCheck: "waiting" | "suggested" | "confirmed" | "not_found" | "failed";
+    /** AlikeAccountOut */
+    AlikeAccountOut: {
+      /** Account Id */
+      account_id: number;
+      /** Name */
+      name: string;
+      /** Number */
+      number: string | null;
+      /** Same Name */
+      same_name: boolean;
+      /**
+       * Like Number
+       * @description its number is the same, or the same but for dashes, spaces or a branch
+       */
+      like_number: boolean;
+      /**
+       * Taken
+       * @description its number is exactly the same, so the new one can't be added with it
+       */
+      taken: boolean;
+    };
     /**
      * AlikeOut
      * @description A movement that a row of a batch may be the same as.
@@ -3652,7 +3678,7 @@ export interface components {
       seen: string;
       /**
        * Another
-       * @description a new property is another one than those in its `alike`
+       * @description a new property or account is another one than those in its `alike`
        * @default false
        */
       another: boolean;
@@ -6095,6 +6121,26 @@ export interface components {
       account_number?: string | null;
     };
     /**
+     * NewAccountOut
+     * @description Nor this: an account the assistant suggests adding.
+     */
+    NewAccountOut: {
+      institution: components["schemas"]["Institution"];
+      /** Name */
+      name: string;
+      kind: components["schemas"]["AccountKind"];
+      /**
+       * Number
+       * @description null: not said
+       */
+      number: string | null;
+      /**
+       * Alike
+       * @description the portfolio's accounts at the institution with its name or number: ask whether it is another
+       */
+      alike: components["schemas"]["AlikeAccountOut"][];
+    };
+    /**
      * NewHomeOut
      * @description No question of tik's: a property the assistant suggests adding.
      */
@@ -6130,7 +6176,7 @@ export interface components {
       id: number;
       /**
        * Code
-       * @description why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), same_property (the portfolio has one with its name or address, and `another` wasn't said), or what the question's own route answers
+       * @description why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), same_property (the portfolio has one with its name or address, and `another` wasn't said), same_account (the same of an account's name or number), or what the question's own route answers
        */
       code: string;
     };
@@ -7265,12 +7311,13 @@ export interface components {
       tags?: components["schemas"]["TagsAskedOut"] | null;
       new_property?: components["schemas"]["NewHomeOut"] | null;
       details?: components["schemas"]["HomeDetailsOut"] | null;
+      new_account?: components["schemas"]["NewAccountOut"] | null;
     };
     /** ProposedAnswerOut */
     ProposedAnswerOut: {
       /**
        * Answer
-       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's)
+       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · new_account
        */
       answer: string;
       /**

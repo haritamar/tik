@@ -1019,6 +1019,10 @@ class AccountQuestionOut(BaseModel):
         "property is added with its details first"
     )
     default_name: str
+    number: str | None = Field(
+        None,
+        description="the account number the file states, when the account chosen gets it",
+    )
 
 
 class UnknownActionOut(BaseModel):

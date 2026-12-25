@@ -362,6 +362,41 @@ def test_a_numbered_file_with_a_new_number_gets_its_own_account(
     assert counts()[1] == 2
 
 
+def test_a_numbered_file_asks_beside_an_account_with_no_number(files: dict[str, Path]) -> None:
+    """One added by hand may be the file's: `--yes` stops, a typed file with the number the
+    account had is still let in, and declining the file takes its number back."""
+    typed = files["otsar_transactions.xls"].with_name("m.csv")
+    typed.write_text(f"tik manual history,1\ninstitution,otsar\naccount number,{ms.OTSAR_ACCOUNT}\n"
+                     "covers,01/12/2024,31/12/2024\n\n"
+                     "date,action,security,name,quantity,price,currency,amount,fee,tax,note\n"
+                     "10/12/2024,buy,2222222,ETF,1,15,ILS,,,,\n", encoding="utf-8")  # fmt: skip
+    settings, report = get_settings(), files["otsar_transactions.xls"]
+
+    def number() -> str | None:
+        db = open_database(settings)
+        with db.sessions() as s:
+            found = s.scalars(select(Account)).one().external_account_no
+        db.close()
+        return found
+
+    run([typed], Options("Portfolio"), settings, Script(["y", "y"]), lines()[1])
+    assert number() == ms.OTSAR_ACCOUNT
+    out, write = lines()
+    run([report], Options("Portfolio", assume_yes=True), settings, Script([]), write)
+    assert any("or run without --yes for a new account" in line for line in out), out
+    run([report], Options("Portfolio"), settings, Script(["1", "n"]), lines()[1])
+    assert number() == ms.OTSAR_ACCOUNT
+    run([report], Options("Portfolio"), settings, Script(["1", "y"]), lines()[1])
+    full = f"{ms.OTSAR_BRANCH}-{ms.OTSAR_ACCOUNT}"
+    assert number() == full and counts()[1] == 1
+    another = "11/12/2024,buy,2222222,ETF,1,15,ILS,,,,\n"
+    typed.write_text(typed.read_text(encoding="utf-8") + another, encoding="utf-8")
+    out, write = lines()
+    run([typed], Options("Portfolio"), settings, Script(["1", "y"]), write)
+    assert number() == full and counts()[1] == 1
+    assert not any("not this account's" in line for line in out), out
+
+
 def test_a_declined_file_leaves_no_account(files: dict[str, Path]) -> None:
     out, write = lines()
     run(

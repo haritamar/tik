@@ -16,7 +16,7 @@ from tik import proposals
 from tik.api.guard import rebuild_active
 from tik.api.routes import properties as property_routes
 from tik.api.routes import proposals as proposal_routes
-from tik.connector import homes
+from tik.connector import proposing
 from tik.db.base import Base
 from tik.db.enums import AccountKind, AddressCheck, CashModel, Institution, ProposalStatus, Role
 from tik.db.models import Account, Connection, Portfolio, Property, Proposal
@@ -433,14 +433,14 @@ def test_it_needs_the_permission_and_a_manager(a: Assistant) -> None:
 def test_what_ends_meanwhile_stops_it(
     ready: Assistant, monkeypatch: pytest.MonkeyPatch, ends: str
 ) -> None:
-    a, real = ready, homes.lock_portfolio
+    a, real = ready, proposing.lock_portfolio
 
     def meanwhile(session: Any, portfolio: Any) -> None:
         real(session, portfolio)
         session.execute(update(Connection).values(allowed="read"))
 
     if ends == "permission":
-        monkeypatch.setattr(homes, "lock_portfolio", meanwhile)
+        monkeypatch.setattr(proposing, "lock_portfolio", meanwhile)
         assert "hasn't allowed" in refusal(a)
     else:
         assert rebuild_active is not None

@@ -1,7 +1,8 @@
-"""Answers that a person's assistant proposed to tik's questions, tags for a security, and a new
-property or an existing one's details (docs/plan/21-connector-for-ai-assistants.md, "Proposed
-answers" and "A new property and its details"): what each is about, whether it still fits, and
-storing them. `tik.connector.proposing` and `tik.connector.homes` take them from an assistant;
+"""Answers that a person's assistant proposed to tik's questions, tags for a security, a new
+property or an existing one's details, and a new account (docs/plan/21-connector-for-ai-
+assistants.md, "Proposed answers", "A new property and its details" and "A new account"): what each
+is about, whether it still fits, and storing them. `tik.connector.proposing`,
+`tik.connector.homes` and `tik.connector.new_accounts` take them from an assistant;
 `tik.api.routes.proposals` shows them on Data and applies those that a manager approves. A proposal
 counts nowhere until then.
 
@@ -23,9 +24,16 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from tik import waiting
+from tik import accounts, waiting
 from tik.config import Settings
-from tik.db.enums import Occupancy, PropertyValueKind, ProposalStatus, TransferOutcome
+from tik.db.enums import (
+    AccountKind,
+    Institution,
+    Occupancy,
+    PropertyValueKind,
+    ProposalStatus,
+    TransferOutcome,
+)
 from tik.db.models import (
     Account,
     Import,
@@ -79,7 +87,8 @@ class Kind(StrEnum):
     ACTIONS = "labels"
     TAGS = "tags"  # no question: tags the assistant suggests
     HOME = "home"  # nor these: a new property,
-    DETAILS = "details"  # and what to change in one
+    DETAILS = "details"  # what to change in one,
+    ACCOUNT = "account"  # and a new account
 
 
 @dataclass(frozen=True)
@@ -143,6 +152,11 @@ def home_subject(name: str) -> str:
 
 def details_subject(account_id: int) -> str:
     return f"{Kind.DETAILS}:{account_id}"
+
+
+def account_subject(institution: Institution, name: str) -> str:
+    """A new account, by its institution and name, as a new property goes by its name."""
+    return f"{Kind.ACCOUNT}:{_hash([institution.value, accounts.name_key(name)])}"
 
 
 def kind_of(subject: str) -> Kind:
@@ -341,6 +355,34 @@ def alike_now(session: Session, p: Proposal) -> list[Alike]:
                  street=home.street)  # fmt: skip
 
 
+@dataclass(frozen=True)
+class NewAccount:
+    """A proposed account, as `tik.accounts.add_account` takes it."""
+
+    institution: Institution
+    name: str
+    kind: AccountKind
+    number: str | None
+
+    def stored(self) -> Answer:
+        return {"answer": "new_account", "new_account": {
+            "institution": self.institution.value, "name": self.name, "kind": self.kind.value,
+            "number": self.number,
+        }}  # fmt: skip
+
+
+def new_account(p: Proposal) -> NewAccount:
+    a = p.answer["new_account"]
+    return NewAccount(Institution(a["institution"]), a["name"], AccountKind(a["kind"]), a["number"])
+
+
+def accounts_alike_now(session: Session, p: Proposal) -> list[accounts.Alike]:
+    """The portfolio's accounts that the proposed one may be: the approver says it is another."""
+    new = new_account(p)
+    return accounts.alike(session, p.portfolio_id, institution=new.institution, name=new.name,
+                          number=new.number)  # fmt: skip
+
+
 type Detail = str | bool | Decimal | None
 
 
@@ -395,7 +437,7 @@ def state(
         wanted = {normalize_text(name).casefold() for name in p.answer["tags"]}
         have = tags_of(session, p.portfolio_id, security_id)
         return State.OPEN if security_id in held and wanted - have else State.GONE
-    if kind_of(p.subject) is Kind.HOME:
+    if kind_of(p.subject) in (Kind.HOME, Kind.ACCOUNT):
         return State.OPEN
     if kind_of(p.subject) is Kind.DETAILS:  # one that changed since is shown as it is now
         return State.OPEN if changes_now(session, p) else State.GONE
@@ -450,6 +492,8 @@ def token(session: Session, p: Proposal, q: Asked | None) -> str:
     shown = None if q is None else q.shown
     if kind_of(p.subject) is Kind.HOME:
         shown = [astuple(a) for a in alike_now(session, p)]
+    elif kind_of(p.subject) is Kind.ACCOUNT:
+        shown = [astuple(a) for a in accounts_alike_now(session, p)]
     elif kind_of(p.subject) is Kind.DETAILS:
         shown = [session.get_one(Account, home_of(p)).display_name,
                  [astuple(c) for c in changes_now(session, p)]]  # fmt: skip

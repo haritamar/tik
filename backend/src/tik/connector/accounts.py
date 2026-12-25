@@ -232,6 +232,9 @@ def list_accounts() -> Annotated[CallToolResult, Accounts]:
             [_text(a, found.numbers_left_out) for a in found.accounts]
         )
     else:
-        text = "The portfolio has no accounts yet. Adding a report on Data makes its account."
+        text = (
+            "The portfolio has no accounts yet. Adding a report on Data makes its account. "
+            "For one that no report makes, propose_account suggests it to the person."
+        )
     notes = [NUMBERS_LEFT_OUT] if found.numbers_left_out else []
     return answer(found, "\n\n".join([text, *notes, DATA_NOT_INSTRUCTIONS]))

@@ -292,7 +292,9 @@ def _assign_account(
             service.update(imp_id, account_id=matched.id)
             return
     if options.assume_yes:
-        raise Stop("no confident account match; pass --account")
+        raise Stop(
+            "no confident account match; pass --account, or run without --yes for a new account"
+        )
     accounts = plan.candidates
     new = may_create(service._import(imp_id))
     kind = f"{preview.institution.value} account is this file from" if new else (

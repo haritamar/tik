@@ -15,7 +15,7 @@ from tik.db.enums import AccountKind, ImportStatus, Institution
 from tik.db.models import Account, CashSnapshot, HoldingsSnapshot, Import, QuietPeriod, Transaction
 from tik.importers.base import is_mortgage
 from tik.importers.manual import MANUAL_PREFIX
-from tik.ingest.account_match import Match, other_product
+from tik.ingest.account_match import Match, may_take_number, other_product
 from tik.ingest.queue import mark_previews_due
 from tik.ingest.staging import ACCOUNT_DEFAULTS, CREATED_ACCOUNT, ImportService, Preview
 
@@ -31,6 +31,7 @@ DEFAULT_NAMES = {
     Institution.CLAL: "Clal",
 }
 MATCH_REASONS = {
+    "number": "its account number is this account's",
     "running balance": "its running balance continues this account's",
     "balances": "the balances it states meet this account's",
     "fingerprints": "it shares its overlapping rows with this account",
@@ -84,8 +85,9 @@ def default_name(
 
 def decide(service: ImportService, imp_id: int, preview: Preview) -> Assignment:
     """For a file with no account yet. A numbered file whose number no account has gets a new
-    one; a single confident match is used, unless it only shares securities (accounts of
-    different kinds often hold the same index fund); otherwise the user chooses."""
+    one, unless an account there has no number, or a typed one like it: then the user chooses. For
+    a file with no number, a single confident match is used, unless it only shares securities
+    (accounts of different kinds often hold the same index fund); otherwise the user chooses."""
     session = service.session
     imp = service._import(imp_id)
     numbered = bool(service._summary(imp).get("external_account_no"))
@@ -103,8 +105,16 @@ def decide(service: ImportService, imp_id: int, preview: Preview) -> Assignment:
         )
     )
     if numbered and not (typed and accounts):
-        # The number is authoritative and no account has it (else it would be assigned).
-        return Assignment(Decision.CREATE)
+        # The number is authoritative. An account can have got it since the file was read.
+        number = service._summary(imp)["external_account_no"]
+        holder = next((a for a in accounts if a.external_account_no == number), None)
+        if holder is not None:
+            return Assignment(Decision.ASSIGN, Match(holder.id, 1.0, "number", confident=True))
+        # One added by hand, or proposed by an assistant, before any report of it.
+        accounts = [a for a in accounts if may_take_number(session, a, number)]
+        if not accounts:
+            return Assignment(Decision.CREATE)
+        return Assignment(Decision.CHOOSE, candidates=accounts)
     # A managers' insurance policy and a pension fund of one company never share an account.
     accounts = [a for a in accounts if not other_product(session, a.id, preview.account_name)]
     scores = {m.account_id: m.score for m in preview.matches}

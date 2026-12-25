@@ -253,8 +253,8 @@ export function useProposals() {
   });
 }
 
-/** A suggestion to approve. `another`: the person said that a new property is another one than those
- * of the portfolio's with its name or address. */
+/** A suggestion to approve. `another`: the person said that a new property or account is another one
+ * than those of the portfolio's that it looks like. */
 export type Chosen = Proposal & { another?: boolean };
 
 /** Approve the chosen ones as they are shown; the answer says which couldn't be, and why. */

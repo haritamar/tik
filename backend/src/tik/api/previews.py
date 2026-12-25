@@ -52,7 +52,7 @@ from tik.importers.added_values import BATCH_VERSIONS
 from tik.importers.base import ParseError, ReportFile, StatedFigure, UnreadReportError
 from tik.importers.detect import SpreadsheetTooLargeError, UnrecognizedFormatError
 from tik.importers.kraken import LOCAL_TZ
-from tik.importers.manual import CORRECTION_ACTION
+from tik.importers.manual import CORRECTION_ACTION, MANUAL_PREFIX
 from tik.importers.workbook import WorkbookError
 from tik.ingest import added_checks, added_rows
 from tik.ingest.assign import Decision, decide, default_name, may_create, needs_kind
@@ -160,6 +160,10 @@ def question(service: ImportService, imp: Import, preview: Preview) -> AccountQu
         needs_kind=needs_kind(preview.institution),
         may_create=may_create(imp),
         default_name=default_name(preview.institution, None, preview.account_name),
+        number=(imp.summary_json or {}).get("external_account_no")
+        if plan.decision is Decision.CHOOSE
+        and not (imp.parser_version or "").startswith(MANUAL_PREFIX)
+        else None,
     )
 
 

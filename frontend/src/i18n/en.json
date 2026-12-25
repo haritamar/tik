@@ -255,6 +255,7 @@
       "proposal_gone": "This suggestion ended: its question was answered, changed or is no longer asked.",
       "proposal_changed": "The question or the suggestion changed since you saw it. Read it again before you approve.",
       "same_property": "You already have a property with this name or address. Say whether this is another one.",
+      "same_account": "You already have an account with this name or number. Say whether this is another one.",
       "changed_since": "This changed again since, or was already undone. The list has been refreshed.",
       "change_not_found": "This change is no longer listed. The list has been refreshed.",
       "no_rows_to_remove": "There are no rows to remove any more. The list has been refreshed."
@@ -356,6 +357,7 @@
       "yesThisAccount": "Yes, this account",
       "anotherAccount": "Another account",
       "whichAccount": "Which account is it from?",
+      "takesNumber": "The file's account number is {{number}}. The account you choose gets this number, and later reports with it go there. If none of these is the account, choose a new one.",
       "yesThisProperty": "Yes, this property",
       "anotherProperty": "Another property",
       "chooseProperty": "Choose a property",
@@ -1096,6 +1098,7 @@
         "tags": "the tags are added to those the security has. They change no figure.",
         "new_property": "the property is added, and its value follows the house-price index of its city.",
         "new_property_no_index": "the property is added, and its value stays flat until you choose a house-price index in its details.",
+        "new_account": "an empty account is added. It counts in your figures only once it has data, which waits for your approval too.",
         "details": "the property's details change to these.",
         "details_city": "the property's details change to these, and its value follows the new city's house-price index.",
         "details_lived_in": "It then counts in your total value, and no longer in the returns.",
@@ -1126,6 +1129,21 @@
           "both": "You already have {{name}}, with the same name and what seems to be the same address."
         },
         "another": "This is another property. If it is the same one, decline the suggestion."
+      },
+      "account": {
+        "add": "add it as a new account",
+        "question": "A new account: {{name}}",
+        "institution": "Institution:",
+        "kind": "Kind:",
+        "number": "Account number:",
+        "noNumber": "not given",
+        "alike": {
+          "name": "You already have an account called {{name}} there.",
+          "number": "{{name}}, which you already have there, has a similar number: {{number}}.",
+          "both": "You already have {{name}} there, with the same name and a similar number: {{number}}.",
+          "taken": "{{name}}, which you already have there, has this same number, so another account can't be added with it. If it is the same account, decline the suggestion, and the assistant can add to the one you have."
+        },
+        "another": "This is another account. If it is the same one, decline the suggestion."
       }
     },
     "suggested": {
@@ -3409,8 +3427,8 @@
         "managers": "The portfolio's managers can see that you allowed this."
       },
       "prepare": {
-        "label": "Prepare transactions, properties, property values, answers, tags and security data for approval",
-        "line": "It puts transactions, new properties, changes to a property's details and property values that it read from your documents, answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
+        "label": "Prepare transactions, accounts, properties, property values, answers, tags and security data for approval",
+        "line": "It puts transactions, new accounts, new properties, changes to a property's details and property values that it read from your documents, answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
       },
       "settings": {
         "label": "Rename accounts and set how often their reports are expected",
