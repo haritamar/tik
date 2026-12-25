@@ -422,6 +422,92 @@ def test_a_number_written_otherwise_is_the_same_loan(client: TestClient, bank_fi
     assert len(get_rows(client, property_item="mortgage_payment", limit="100")) == 24
 
 
+def counted(client: TestClient) -> D:
+    """What 2023 cost by the notices saved, with no statement of the year."""
+    [home] = client.get("/api/properties").json()
+    [year] = [y for y in home["mortgage"]["years"] if y["year"] == 2023]
+    return D(year["interest"])
+
+
+@pytest.mark.parametrize("bank_first", [False, True])
+@pytest.mark.parametrize(("mine", "banks"), [("0123456", "123456"), ("123456", "00123456")])
+def test_an_account_with_or_without_its_leading_zeros_is_one(
+    client: TestClient, mine: str, banks: str, bank_first: bool
+) -> None:
+    home = flat(client)
+    official = mortgage_notice_pdf(1, 2023, D(510), D(0), account=banks)
+    early = prepare(client, home, notice(account=mine))
+    if bank_first:
+        save(client, from_bank(client, home, official))
+        previews_made()
+        now = shown(client, early["id"])
+        assert codes(now, "conflicts") == ["prepared_notice_in_bank_file"]
+        assert "mortgage_notice_added" not in codes(now)
+        refused = commit(client, early["id"], seen=now["preview"]["token"], confirm_removals=True)
+        assert refused.status_code == 409
+    else:
+        save(client, early)
+        imp = staged(upload(client, **{"m.pdf": official})["m.pdf"])
+        assert imp["account_id"] == home  # the prepared one says whose it is
+        assert {"prepared_notice_replaced", "mortgage_notice_replaced"} <= set(codes(imp))
+        assert "mortgage_notice_added" not in codes(imp)
+        save(client, imp)
+    # Another month of the account, read by the assistant, and a month between that has none.
+    save(client, prepare(client, home, notice(3, account=mine)))
+    stored = sorted([(banks, 1, NOTICE), (mine, 3, PREPARED_MORTGAGE)])
+    assert of_mortgage(client) == stored and counted(client) == 1010
+    before = figures_now(client)
+    assert main(["rebuild", "--yes"]) == 0
+    assert of_mortgage(client) == stored and figures_now(client) == before
+
+
+def test_a_rebuild_leaves_out_a_notice_the_bank_has_by_another_spelling(
+    client: TestClient,
+) -> None:
+    """Both saved, the prepared one last, before the two were known to be of one account."""
+    home = flat(client)
+    save(client, prepare(client, home, notice(account="0777777")))
+    bank = mortgage_notice_pdf(1, 2023, D(510), D(0), account="123456")
+    save(client, from_bank(client, home, bank))
+    assert counted(client) == 1010  # two accounts add up
+    with database(client).sessions() as session:
+        prepared = session.scalars(
+            select(Import).where(Import.parser_version == PREPARED_MORTGAGE)
+        ).one()
+        service = ImportService(session, get_settings(), prepared.portfolio_id)
+        again = edited(notice(account="0123456"), "account", to=home)
+        prepared.raw_path = service.raw.put(again, ".json")
+        row = session.scalars(select(LoanNotice).where(LoanNotice.import_id == prepared.id)).one()
+        row.bank_account = "0123456"
+        prepared.summary_json = {**(prepared.summary_json or {}), "committed_seq": 10**6}
+        session.commit()
+    assert counted(client) == 510  # the bank's own, already before a rebuild
+    assert main(["rebuild", "--yes"]) == 0
+    assert of_mortgage(client) == [("123456", 1, NOTICE)] and counted(client) == 510
+
+
+def test_removing_a_notice_brings_back_none_of_another_spelling(client: TestClient) -> None:
+    home = flat(client)
+    first = prepare(client, home, notice(interest="1", account="0123456"))
+    save(client, first)
+    second = prepare(client, home, notice(interest="2"))
+    assert "mortgage_notice_replaced" in codes(second)
+    save(client, second)
+    assert of_mortgage(client) == [("123456", 1, PREPARED_MORTGAGE)]
+    remove(client, second["id"])
+    assert main(["rebuild", "--yes"]) == 0
+    assert of_mortgage(client) == []
+    # Also when what was removed was kept with the zeros, as it was at first.
+    with database(client).sessions() as session:
+        imp = session.get_one(Import, first["id"])
+        assert (imp.summary_json or {})["mortgage_dropped"] == ["account 123456 2023-01-01"]
+        kept = {"mortgage_dropped": ["account 0123456 2023-01-01"]}
+        imp.summary_json = {**(imp.summary_json or {}), **kept}
+        session.commit()
+    assert main(["rebuild", "--yes"]) == 0
+    assert of_mortgage(client) == []
+
+
 def test_a_corrected_document_replaces_the_first(client: TestClient) -> None:
     home = flat(client)
     save(client, prepare(client, home, statement(loan("1000"))))

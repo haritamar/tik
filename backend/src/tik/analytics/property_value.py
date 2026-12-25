@@ -30,7 +30,16 @@ from sqlalchemy.orm import Session
 from tik.analytics.loan_interest import LoanInterest, interest_of, notices_by_month
 from tik.analytics.loans import Mortgage, load_statements, mortgage_of
 from tik.db.enums import Occupancy, PaidBy, PropertyItem, PropertyValueKind, TransactionType
-from tik.db.models import Account, HouseIndexPoint, LoanNotice, Property, PropertyValue, Transaction
+from tik.db.models import (
+    Account,
+    HouseIndexPoint,
+    Import,
+    LoanNotice,
+    Property,
+    PropertyValue,
+    Transaction,
+)
+from tik.importers.base import PREPARED_MORTGAGE
 from tik.marketdata.house_index import ISRAELI, NATIONAL, Points
 
 if TYPE_CHECKING:
@@ -437,7 +446,14 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
     paid_out = [(p.day, p.amount) for p in payments if p.by_mortgage]
     notices = notices_by_month(
         (n.bank_account, n.month, n.interest, n.fees)
-        for n in session.scalars(select(LoanNotice).where(LoanNotice.account_id == account.id))
+        for n in session.scalars(
+            select(LoanNotice)
+            .join(Import, Import.id == LoanNotice.import_id)
+            .where(LoanNotice.account_id == account.id)
+            # The bank's own last: it counts, also beside a prepared one saved before the two
+            # were known to be of one account.
+            .order_by((Import.parser_version == PREPARED_MORTGAGE).desc(), LoanNotice.id)
+        )
     )
     return Home(account.base_currency, details.country, details.occupancy is Occupancy.LIVED_IN,
                 entered, tuple(index_figures(details.index_series, stored)),

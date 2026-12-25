@@ -323,6 +323,12 @@ def is_mortgage(parser_version: str | None) -> bool:
     return parser_version == PREPARED_MORTGAGE or (parser_version or "").startswith(MORTGAGE_PREFIX)
 
 
+def bank_account_key(number: str) -> str:
+    """A bank account's number as it is compared: one document prints its leading zeros and another
+    leaves them out."""
+    return number.lstrip("0")
+
+
 @dataclass
 class ParseResult:
     institution: Institution

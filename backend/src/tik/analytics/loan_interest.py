@@ -18,6 +18,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from tik.analytics.loans import CENT, LoanOfYear, runs_before, year_end
+from tik.importers.base import bank_account_key
 
 ZERO = Decimal(0)
 # What a year of notices may miss the statement by, each figure being rounded.
@@ -45,10 +46,11 @@ class NoticeOfMonth:
 def notices_by_month(
     stored: Iterable[tuple[str, date, Decimal, Decimal]],
 ) -> dict[date, NoticeOfMonth]:
-    """The notices (bank account, month, interest, fees) added up by month."""
+    """The notices (bank account, month, interest, fees) added up by month. Of one account's two for
+    a month, its number written in two ways, the later in `stored` counts."""
     by_account: dict[str, dict[date, tuple[Decimal, Decimal]]] = defaultdict(dict)
     for bank_account, month, interest, fees in stored:
-        by_account[bank_account][month] = (interest, fees)
+        by_account[bank_account_key(bank_account)][month] = (interest, fees)
     out = {}
     for month in sorted({m for of in by_account.values() for m in of}):
         found = [of[month] for of in by_account.values() if month in of]
