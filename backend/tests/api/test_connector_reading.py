@@ -35,7 +35,7 @@ from tik.db.enums import (
     SecurityKind,
     TransactionType,
 )
-from tik.db.models import Account, Import, Portfolio, Security, Transaction
+from tik.db.models import Account, Import, LoanNotice, LoanYear, Portfolio, Security, Transaction
 from tik.importers.manual import ACTIONS, PROPERTY_ACTIONS
 from tik.reconcile import fund_questions, health
 from tik.reconcile.freshness import local_today
@@ -781,6 +781,35 @@ def test_notices_that_differ_from_the_statement_are_said_without_the_amount(a: A
 
 
 # --- names and instructions --------------------------------------------------------------------
+
+
+def test_a_mortgages_numbers_are_hidden_in_names(a: Assistant) -> None:
+    client = a.browser.client
+    home = add(client, name="Flat", first_value=mortgages.BOUGHT)["account_id"]
+    other = add(client, name="Other", first_value=mortgages.BOUGHT)["account_id"]
+    mortgages.imported(client, home, s=mortgages.statement(owed="0"), n=mortgages.notice(1))
+    with db(client).sessions.begin() as s:
+        loan = s.scalars(select(LoanYear.number)).first()
+        bank = s.scalars(select(LoanNotice.bank_account)).one()
+        assert (
+            loan is not None and s.scalars(select(Account.external_account_no)).all() == [None] * 2
+        )
+        digits = "".join(c for c in loan if c.isdigit())
+        s.get_one(Account, home).display_name = f"Flat {loan}, {digits[2:6]}, since 2019"
+        s.get_one(Account, other).display_name = f"Paid from {bank}"
+
+    def names() -> list[str]:
+        accounts = result(a, "list_accounts")[0]["accounts"]
+        return [x["name"] for x in accounts if x["id"] in (home, other)]
+
+    whole = [f"Flat {loan}, {digits[2:6]}, since 2019", f"Paid from {bank}"]
+    a.connect(pid(a.browser))
+    said = everything(a)
+    assert loan not in said and digits[2:6] not in said and bank not in said
+    assert names() == [f"Flat {HIDDEN}, {HIDDEN}, since 2019", f"Paid from {HIDDEN}"]
+    [connection] = client.get("/api/connector/connections").json()
+    a.connect(pid(a.browser), "details", renew=connection["id"])
+    assert names() == whole
 
 
 def test_numbers_are_hidden_in_names() -> None:
