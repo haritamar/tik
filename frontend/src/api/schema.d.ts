@@ -5110,6 +5110,26 @@ export interface components {
       account_id: number | null;
     };
     /**
+     * FileAskedOut
+     * @description What else a file that waits asks. `answer` has an account (or a new one's `name` and
+     *     `account_kind`), a period (`start` and `end`), a `day` or `row_days`.
+     */
+    FileAskedOut: {
+      /** Import Id */
+      import_id: number;
+      /** File Name */
+      file_name: string;
+      institution: components["schemas"]["Institution"] | null;
+      report_kind: components["schemas"]["ReportKind"] | null;
+      asks: components["schemas"]["FileAsks"];
+    };
+    /**
+     * FileAsks
+     * @description What the card of a waiting file asks, besides its actions' types.
+     * @enum {string}
+     */
+    FileAsks: "account" | "period" | "date" | "row_dates";
+    /**
      * Fix
      * @description What would bring the missing days back.
      * @enum {string}
@@ -7308,6 +7328,7 @@ export interface components {
       same_fund?: components["schemas"]["SameFundOut"] | null;
       security_kind?: components["schemas"]["KindQuestionOut"] | null;
       actions?: components["schemas"]["ActionsAskedOut"] | null;
+      file?: components["schemas"]["FileAskedOut"] | null;
       tags?: components["schemas"]["TagsAskedOut"] | null;
       new_property?: components["schemas"]["NewHomeOut"] | null;
       details?: components["schemas"]["HomeDetailsOut"] | null;
@@ -7317,14 +7338,38 @@ export interface components {
     ProposedAnswerOut: {
       /**
        * Answer
-       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · new_account
+       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · new_account · of a waiting file: account, new, period, date, dates
        */
       answer: string;
       /**
        * Account Id
-       * @description arrival: where the units arrived
+       * @description arrival: where the units arrived. account: whose the file is
        */
       account_id?: number | null;
+      /**
+       * Name
+       * @description new: the account's name
+       */
+      name?: string | null;
+      /** @description new: null where there is one kind */
+      account_kind?: components["schemas"]["AccountKind"] | null;
+      /**
+       * Start
+       * @description period
+       */
+      start?: string | null;
+      /** End */
+      end?: string | null;
+      /**
+       * Day
+       * @description date: the day the holdings are of
+       */
+      day?: string | null;
+      /**
+       * Row Days
+       * @description dates: of the rows it names
+       */
+      row_days?: components["schemas"]["RowDayOut"][] | null;
       /** Track Id */
       track_id?: number | null;
       /**
@@ -7813,6 +7858,18 @@ export interface components {
        * Format: date
        */
       date: string;
+    };
+    /** RowDayOut */
+    RowDayOut: {
+      /** Raw Action */
+      raw_action: string;
+      /** Amount */
+      amount: string;
+      /**
+       * Day
+       * Format: date
+       */
+      day: string;
     };
     /**
      * RowOut

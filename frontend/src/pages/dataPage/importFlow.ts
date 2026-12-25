@@ -4,6 +4,9 @@ import type { NoteData } from "./Notice";
 // The import steps of one staged file (Import pipeline), derived from the API's answer alone,
 // so a file left half-way resumes where it stopped. Pure: the components only render this.
 
+/** With more files than this waiting, each is one line that opens. */
+export const OPEN_CARDS = 3;
+
 export type StepId = "source" | "account" | "dates" | "actions" | "preview" | "removals";
 
 /**

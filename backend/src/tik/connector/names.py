@@ -88,6 +88,9 @@ class Names:
     def account(self, account_id: int) -> AccountRef:
         return AccountRef(id=account_id, name=self._shown[account_id])
 
+    def has(self, account_id: int) -> bool:
+        return account_id in self._shown
+
     def said(self, text: str, account_id: int) -> str:
         """A note about the account, with its name as shown."""
         return text.replace(self._stored[account_id], self._shown[account_id])

@@ -6,12 +6,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from tik import proposals
@@ -19,14 +20,24 @@ from tik.access import lock_portfolio, portfolio_security_ids, role_in
 from tik.connections import lock_user
 from tik.connector import questions
 from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
-from tik.connector.names import DATA_NOT_INSTRUCTIONS, HIDDEN, Names, listed
+from tik.connector.names import DATA_NOT_INSTRUCTIONS, HIDDEN, Names, day, listed
 from tik.connector.oauth import Caller
 from tik.connector.permissions import Permission, parse
-from tik.db.enums import Role, TransactionType
-from tik.db.models import Connection, Import, Portfolio, Proposal, Transaction, User
+from tik.db.enums import AccountKind, Role, TransactionType
+from tik.db.models import (
+    Connection,
+    Import,
+    Portfolio,
+    Proposal,
+    StagedTransaction,
+    Transaction,
+    User,
+)
+from tik.ingest.assign import default_name
 from tik.proposals import MOST_WAITING, Answer, Asked, State
 from tik.reconcile.transfers import row_key
-from tik.text import normalize_text
+from tik.text import normalize_text, one_line
+from tik.waiting import FileAsks, FileQuestion
 
 REASON, SOURCE = 500, 300  # characters: the columns'
 MOST_TAGS = 10  # on one security, in one proposal
@@ -39,17 +50,44 @@ Source = Annotated[str, Field(min_length=1, max_length=SOURCE, description=(
 ))]  # fmt: skip
 
 
+class NewFileAccount(BaseModel):
+    name: str | None = Field(
+        default=None, max_length=200, description="a short name the person will know it by"
+    )
+    kind: Literal["gemel", "gemel_lehashkaa", "hishtalmut", "brokerage"] | None = Field(
+        default=None,
+        description="only where the question says the file doesn't tell it: gemel (a provident "
+        "fund), gemel_lehashkaa (an investment provident fund), hishtalmut (a study fund) or "
+        "brokerage (an ordinary taxable account). When no document says it, ask the person",
+    )
+
+
+class RowDay(BaseModel):
+    row: int = Field(description="the question's `row`")
+    day: date
+
+
 class ProposedAnswer(BaseModel):
     question_id: str = Field(max_length=100, description="the question's id in list_open_questions")
     answer: str = Field(
         default="", max_length=100,
-        description="one of the answers the question takes. Left out for unknown_action",
+        description="one of the answers the question takes. Left out for unknown_action, "
+        "file_period, file_date and file_row_dates, whose answers have fields of their own",
     )  # fmt: skip
     types: list[str] = Field(
         default=[], max_length=200,
         description="unknown_action only: the answer for each of the question's actions, all of "
         "them, in the order it lists them",
     )  # fmt: skip
+    new_account: NewFileAccount | None = Field(
+        default=None, description="file_account only, with the answer `new`"
+    )
+    start: date | None = Field(default=None, description="file_period only: the first day")
+    end: date | None = Field(default=None, description="file_period only: the last day")
+    day: date | None = Field(default=None, description="file_date only")
+    row_dates: list[RowDay] = Field(
+        default=[], max_length=200, description="file_row_dates only: the rows you found a day for"
+    )
     reason: Reason
     source: Source
 
@@ -122,6 +160,124 @@ def _types(q: Asked, sent: ProposedAnswer) -> Answer:
         actions, sent.types, strict=True)]}  # fmt: skip
 
 
+def _new_account(names: Names, q: FileQuestion, sent: ProposedAnswer) -> tuple[Answer, str]:
+    asked, new = q.account, sent.new_account or NewFileAccount()
+    assert asked is not None and q.imp.institution is not None
+    if asked.needs_kind and new.kind is None:
+        raise Refused(
+            "The file doesn't say which kind of account it is, so send `new_account` with its "
+            "`kind`. When no document says it, ask the person."
+        )
+    if not asked.needs_kind and new.kind is not None:
+        raise Refused("There is one kind of account there: leave `kind` out.")
+    kind = None if new.kind is None else AccountKind(new.kind)
+    name = one_line(new.name or "")
+    if name:
+        try:
+            name_to_type(names, name, by_hand="leave the name out, and tik gives it one")
+        except ToolError as e:
+            raise Refused(str(e).removeprefix("Nothing was sent: ")) from None
+        shown = names.note(name)
+    else:  # as the person's own answer without one
+        summary = q.imp.summary_json or {}
+        name = default_name(q.imp.institution, kind, summary.get("account_name"))
+        shown = names.report_text(name)
+    of_kind = "" if kind is None else f", of the kind {kind.value.replace('_', ' ')}"
+    return (
+        {"answer": "new", "name": name, "kind": None if kind is None else kind.value},
+        f'A new account, "{shown}"{of_kind}, made for this file.',
+    )
+
+
+def _period(session: Session, imp: Import, start: date | None, end: date | None) -> Answer:
+    from tik.api.errors import ApiError
+    from tik.api.routes.imports import check_period
+
+    if start is None or end is None:
+        raise Refused("Send the first and the last day it covers, as `start` and `end`.")
+    if start > end:
+        raise Refused("The period starts after it ends.")
+    try:
+        check_period(session, imp, end)
+    except ApiError as e:
+        raise Refused(f"{e.message[0].upper()}{e.message[1:]}.") from None
+    value = StagedTransaction.value_date
+    first, last = session.execute(
+        select(func.min(value), func.max(value)).where(StagedTransaction.import_id == imp.id)
+    ).one()
+    if first is not None and (first < start or last > end):
+        raise Refused(
+            f"The file has rows from {day(first)} to {day(last)}, and that period leaves some out."
+        )
+    return {"answer": "period", "start": start.isoformat(), "end": end.isoformat()}
+
+
+def _day(imp: Import, given: date | None) -> Answer:
+    from tik.api.errors import ApiError
+    from tik.api.routes.imports import check_as_of
+
+    if given is None:
+        raise Refused("Send the day whose holdings it lists, as `day`.")
+    try:
+        check_as_of(imp, given)
+    except ApiError as e:
+        raise Refused(f"{e.message[0].upper()}{e.message[1:]}.") from None
+    return {"answer": "date", "day": given.isoformat()}
+
+
+def _row_dates(q: FileQuestion, sent: list[RowDay]) -> Answer:
+    rows = {r.file_row_index: r for r in q.rows}
+    if not sent:
+        raise Refused("Send `row_dates`, with the `row` and the `day` of each you found.")
+    if len({r.row for r in sent}) != len(sent):
+        raise Refused("A row is there twice.")
+    for r in sent:
+        asked = rows.get(r.row)
+        if asked is None:
+            raise Refused(f"The question has no row {r.row}.")
+        if not asked.within_from <= r.day <= asked.within_to:
+            raise Refused(
+                f"Row {r.row} is between {day(asked.within_from)} and {day(asked.within_to)}."
+            )
+    given = sorted(sent, key=lambda r: r.row)
+    return {"answer": "dates", "rows": [{"row": r.row, "day": r.day.isoformat()} for r in given]}
+
+
+def _of_file(
+    session: Session, names: Names, q: FileQuestion, sent: ProposedAnswer
+) -> tuple[Answer, str, str]:
+    """The answer, the question, and what the answer means."""
+    if q.reading:
+        raise Refused("tik is reading that file again. Try in a minute.")
+    asks = questions.question_of_waiting(q, names)
+    name = sent.answer
+    if q.asks is not FileAsks.ACCOUNT and not name:
+        [only] = asks.answers  # what it takes says the rest
+        name = only.answer
+    chosen = next((o for o in asks.answers if o.answer == name), None)
+    if chosen is None:
+        takes = ", ".join(o.answer for o in asks.answers) or "none yet"
+        raise Refused(f"Not an answer to this question. It takes: {takes}.")
+    if q.asks is FileAsks.ACCOUNT:
+        if name == "new":
+            stored, means = _new_account(names, q, sent)
+        else:
+            stored = {"answer": "account", "account": int(name.partition(":")[2])}
+            means = chosen.means
+    elif q.asks is FileAsks.PERIOD:
+        stored = _period(session, q.imp, sent.start, sent.end)
+        assert sent.start is not None and sent.end is not None
+        means = f"It covers {day(sent.start)} to {day(sent.end)}."
+    elif q.asks is FileAsks.DATE:
+        stored = _day(q.imp, sent.day)
+        assert sent.day is not None
+        means = f"It is of {day(sent.day)}."
+    else:
+        stored = _row_dates(q, sent.row_dates)
+        means = " ".join(f"Row {r.row} is of {day(r.day)}." for r in sent.row_dates)
+    return stored, asks.question, means
+
+
 def _ready(
     session: Session, names: Names, asked: dict[str, Asked], sent: ProposedAnswer
 ) -> Ready:  # fmt: skip
@@ -135,6 +291,8 @@ def _ready(
         stored = _types(q, sent)
         said = questions.question_of_file(q.about, names).question
         means = " ".join(f"It is {questions.TYPES[TransactionType(t)]}." for t in sent.types)
+    elif isinstance(q.about, FileQuestion):
+        stored, said, means = _of_file(session, names, q.about, sent)
     else:
         asks = questions.question_for(q.key, q.about, names, session)
         option = next((o for o in asks.answers if o.answer == sent.answer), None)
@@ -147,7 +305,8 @@ def _ready(
                 "the file that shows them."
             )
         stored, said, means = _stable(session, q, sent.answer), asks.question, option.means
-    if q.subject is None or (not isinstance(q.about, Import) and stored not in q.offers):
+    of_file = isinstance(q.about, Import | FileQuestion)
+    if q.subject is None or (not of_file and stored not in q.offers):
         raise Refused(
             "tik can't tell this movement from another one just like it: tell the person, who "
             "answers it on Data."

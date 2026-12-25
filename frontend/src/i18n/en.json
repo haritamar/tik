@@ -1102,7 +1102,11 @@
         "details": "the property's details change to these.",
         "details_city": "the property's details change to these, and its value follows the new city's house-price index.",
         "details_lived_in": "It then counts in your total value, and no longer in the returns.",
-        "details_rented": "It then counts in the returns too."
+        "details_rented": "It then counts in the returns too.",
+        "file_account": "the file belongs to this account. It still waits for you to check what changes and save it.",
+        "file_period": "the file counts as complete for these days, and replaces what is saved for them. It still waits for you to check what changes and save it.",
+        "file_date": "the holdings in the file count as of this day. The file still waits for you to save it.",
+        "file_row_dates": "these rows get these days instead of an estimate. The file still waits for you to save it."
       },
       "home": {
         "add": "add it as a new property",
@@ -1144,6 +1148,18 @@
           "taken": "{{name}}, which you already have there, has this same number, so another account can't be added with it. If it is the same account, decline the suggestion, and the assistant can add to the one you have."
         },
         "another": "This is another account. If it is the same one, decline the suggestion."
+      },
+      "file": {
+        "questions": {
+          "account": "Which account is the file {{file}} from?",
+          "period": "Which period does the file {{file}} cover?",
+          "date": "Which day are the holdings in the file {{file}} of?",
+          "row_dates": "When were the rows of {{file}} that are dated by an estimate?"
+        },
+        "new": "a new account, {{name}}",
+        "newOfKind": "a new account, {{name}} ({{kind}})",
+        "period": "from {{from}} to {{to}}",
+        "row": "{{action}}, {{amount}}: {{day}}"
       }
     },
     "suggested": {

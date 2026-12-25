@@ -34,7 +34,7 @@ BUILT: dict[str, str] = {
     "answerClosed": "propose_answers",
     "answerSameFund": "propose_answers",
     "answerKindQuestion": "propose_answers",
-    "updateImport": "propose_answers",  # an unknown action's type
+    "updateImport": "propose_answers",  # all it takes: `OF_A_FILE`
     "setSecurityTags": "propose_answers",
     "createTag": "propose_answers",
     "suggestSecurityFact": "suggest_security_facts",
@@ -62,7 +62,6 @@ class Issue(NamedTuple):
 
 MORTGAGE = Issue(419, "stage_mortgage")
 FILE = Issue(421)  # the original file, whatever its kind
-ABOUT_A_FILE = Issue(424)
 CORRECT_VALUE = Issue(425)
 SMALL_ANSWERS = Issue(426)
 FEEDBACK = Issue(427)  # asks whether there should be one
@@ -225,14 +224,19 @@ KEYS = {
     "closed": "closed_account",
     "fund": "same_fund",
     "kind": "what_security",
+    "file_account": "file_account",
+    "file_period": "file_period",
+    "file_date": "file_date",
+    "file_row_dates": "file_row_dates",
     "labels": "unknown_action",
 }
 
 # What the person is asked about a file that waits: field of `ImportPatch` -> the tool or the issue.
-OF_A_FILE = {"mappings": "list_open_questions"}
-PLANNED_OF_A_FILE = dict.fromkeys(
-    ("account_id", "new_account", "period", "as_of", "row_dates"), ABOUT_A_FILE
+OF_A_FILE = dict.fromkeys(
+    ("account_id", "new_account", "period", "as_of", "row_dates", "mappings"),
+    "list_open_questions",
 )
+PLANNED_OF_A_FILE: dict[str, Issue] = {}
 # What the person sets of an account: field of `AccountPatch` -> the tool, or why none.
 OF_AN_ACCOUNT = {"display_name": "update_account", "report_cadence": "update_account"}
 NOT_OF_AN_ACCOUNT = {"portfolio_group": GROUP, "auto_save_fetches": AUTO_SAVE}

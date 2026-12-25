@@ -354,19 +354,30 @@ TEXTS: dict[About, Instructions] = {
         send=[
             "For a question of list_open_questions: which of its answers is right, why, and where "
             "that is written (such as an email of the bank, with its date).",
+            "For a file that waits, what the document or email it came with says: which account it "
+            "is of, the days it was exported for, the day its holdings are of, or the day of a row "
+            "it gives only a period for. Several can be answered in one call.",
             "Tags for a security the portfolio holds, when the person asks for them: each is a "
             "short label of their own, such as a theme or a goal. They are added to those it has.",
         ],
-        ask=["What happened, when no document says. An answer changes the person's figures."],
+        ask=[
+            "What happened, when no document says. An answer changes the person's figures.",
+            "Which days they exported a file for, when nothing says it: its first and last "
+            "transaction don't, and a file counts as complete for its whole period.",
+            "Which kind a new account for a file is, when the question asks for it.",
+        ],
         checks=[
             "That the question is still open and takes that answer.",
+            "That a file's period holds all its rows, and that no day is still to come.",
             "That the security of a tag is one the portfolio holds.",
             "When a person approves it: that the question still reads as it was shown to them.",
         ],
         how="Send it with propose_answers. It then waits on Data in tik, beside its question, "
         "until someone who manages the portfolio approves or declines it there; until then it "
         "counts nowhere. One answer waits per question: another of yours replaces it. One that was "
-        "declined isn't sent again unless the person asks. list_prepared says what became of it.",
+        "declined isn't sent again unless the person asks. list_prepared says what became of it. "
+        "An answer about a file only settles that question: the person then checks what the file "
+        "changes and saves it in tik.",
     ),
     "security_facts": Instructions(
         about="security_facts",

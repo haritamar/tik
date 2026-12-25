@@ -90,6 +90,7 @@ import {
   useUndoTransfer,
   useUpdateImport,
 } from "./dataApi";
+import { OPEN_CARDS } from "./importFlow";
 import { NoteText, SecurityLink } from "./Notice";
 import { itemOf, type Refused, SuggestedAnswers, Suggestion, toAnswer } from "./Proposals";
 import { ActionButton, errorCode, Note } from "./ui";
@@ -2872,7 +2873,13 @@ export function QuestionsSection() {
             waiting={waiting}
             refused={refused}
             questionOf={questionOf}
-            onCard={(p) => shown.some((item) => suggestedFor(item)?.proposal === p)}
+            onCard={(p) =>
+              p.file
+                ? // Its file's card, which is one closed line when many wait.
+                  staged.imports.length <= OPEN_CARDS &&
+                  staged.imports.some((imp) => imp.id === p.file?.import_id)
+                : shown.some((item) => suggestedFor(item)?.proposal === p)
+            }
             lookups={lookups}
             decide={decide}
             error={approve.error ?? decline.error}
