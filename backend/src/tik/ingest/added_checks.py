@@ -322,7 +322,7 @@ def _shift(day: date, by: timedelta) -> date:
     try:
         return day + by
     except OverflowError:
-        return day
+        return date.min if by < timedelta(0) else date.max
 
 
 def _waiting(
