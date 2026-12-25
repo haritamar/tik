@@ -187,7 +187,7 @@ A security is shared by every portfolio, so only an admin changes it (old#150; d
 
 **The consent page** (a page of the app) names the assistant and, prominently, the host it will send the person back to, since a name can be anyone's. It asks which portfolio (one per connection; the demo is offered apart, "The demo" below) and what the assistant may do, each a checkbox of its own: read what preparing data needs (always on), **read full details**, prepare, change harmless settings. None but the first is ever ticked beforehand, whatever the client asked for, and its wording is below. A viewer can only allow the two kinds of reading. The page offers every permission the person's role has, also one the client didn't ask for, and the token's answer names those granted (RFC 6749, 3.3). Above the checkboxes it says once that whatever the assistant sees is sent to the company that runs it, and that nothing it prepares counts before it is approved in tik. An address on the person's own computer (`localhost`) gets a warning, as any program there can claim it.
 
-**The wording says what is shared, never only the permission's name** ("full details" is this plan's term, not the page's). Each checkbox has a label and a line under it, in both languages, and Settings uses the same ones. In English:
+**The wording says what is shared, never only the permission's name** ("full details" is this plan's term, not the page's). Each checkbox has a label and a line under it, in both languages, and Settings uses the same ones, also to explain them before anything is connected (#417). In English:
 
 - **See what it needs to prepare data** (always on). "Your accounts' names and institutions, property addresses, what's missing, and tik's open questions. These can name some of your investments and show the amounts, units and dates they ask about."
 - **See this portfolio's balances, returns and transactions.** "Also its holdings, costs, allocation and full account numbers. Allow this to ask things like “How much did I earn this year?”. The assistant can look whenever you use it, including at data added later, until you turn this off in Settings." A manager also reads "Without it, the assistant can still prepare data for you.", while preparing is ticked or allowed. In a portfolio with other members everyone also reads "The portfolio's managers can see that you allowed this."
@@ -251,12 +251,13 @@ A security is shared by every portfolio, so only an admin changes it (old#150; d
 
 ### What assistants require
 
-Checked on 20/12/2026 in their own documentation; it changes, so look again before changing sign-in or tools.
+Checked on 20/12/2026 in their own documentation, and the first three rows on 25/12/2026; it changes, so look again before changing sign-in, tools or the steps in Settings (docs/plan/12, "Connecting an assistant").
 
 | | Claude | ChatGPT |
 | --- | --- | --- |
 | Who can add a custom connector | Every plan (one on Free); on Team an owner adds it, on Enterprise an owner or a role allowed to | Business, Enterprise and Edu; the pages name no other plan |
-| On a phone | Yes | No, web only |
+| Where the address is added | Connectors, "Add", "Add custom connector"; on Team and Enterprise first in the organization's settings. Claude Code: `claude mcp add --transport http`, then `/mcp` to sign in | Plugins, the plus button, "Add custom MCP server" |
+| On a phone | Yes, once added; the help page names only the web's page for adding | No, web only |
 | A developer setting for tools that write | None mentioned | Not needed |
 | Registration | Metadata document (only when the server announces it and `none`), dynamic, or one's own client | Metadata document preferred, dynamic, or one's own client |
 | What the server's documents must say | `resource` equal to the address the person typed; a 401 that names the document | `S256`; the issuer in answers (RFC 9207) |
@@ -267,4 +268,4 @@ Checked on 20/12/2026 in their own documentation; it changes, so look again befo
 
 **Views (MCP Apps),** checked on 23/12/2026. The extension is stable (version 2026-01-26). A page that names no addresses may run only what is inside it. The extension's page lists Claude (web and desktop), VS Code, Microsoft 365 Copilot and Goose among those that show views, and Claude's own pages add its iPhone app; they don't say that Claude Code does. For ChatGPT, nothing in the pages read settles it. Sources: [the specification](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx), [overview](https://modelcontextprotocol.io/extensions/apps/overview), [Claude: MCP Apps](https://claude.com/docs/connectors/building/mcp-apps/getting-started).
 
-Sources: [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), [Claude: custom connectors](https://support.claude.com/en/articles/11175166), [Claude: authentication](https://claude.com/docs/connectors/building/authentication), [ChatGPT: custom MCP servers](https://help.openai.com/en/articles/12584461), [ChatGPT: authentication](https://developers.openai.com/apps-sdk/build/auth), [MCP Python SDK: authorization](https://py.sdk.modelcontextprotocol.io/run/authorization/).
+Sources: [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), [Claude: custom connectors](https://support.claude.com/en/articles/11175166), [Claude Code: MCP](https://code.claude.com/docs/en/mcp), [Claude: authentication](https://claude.com/docs/connectors/building/authentication), [ChatGPT: custom MCP servers](https://help.openai.com/en/articles/12584461), [ChatGPT: authentication](https://developers.openai.com/apps-sdk/build/auth), [MCP Python SDK: authorization](https://py.sdk.modelcontextprotocol.io/run/authorization/).

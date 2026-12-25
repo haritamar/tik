@@ -1858,7 +1858,7 @@
     },
     "assistants": {
       "title": "AI assistants",
-      "note": "To connect an AI assistant, add this address in it. It sends you back here to choose a portfolio and what it may do. Nothing it prepares counts before you approve it in tik.",
+      "note": "An assistant such as Claude or ChatGPT can read your documents and prepare what they say for tik. You choose a portfolio and what it may do, and nothing it prepares counts before it is approved in tik.",
       "address": "Address to add in the assistant",
       "copy": "Copy",
       "copied": "Copied",
@@ -1888,6 +1888,55 @@
         "undone": "Undone",
         "since": "Changed again since",
         "detected": "detected from the source"
+      },
+      "connectedToday": "Connected: {{name}}, last used today",
+      "connectedUsed": "Connected: {{name}}, last used {{date}}",
+      "connectedUnused": "Connected: {{name}}, not used yet",
+      "off": "Connecting AI assistants is turned off on this tik. Whoever runs it can turn it on.",
+      "readOnly": "This assistant can only read: it can't prepare anything for tik. To allow it, connect tik again from the assistant and tick “{{prepare}}” on tik's page, with anything else you want to keep.",
+      "readOnlyViewer": "This assistant can only read: it can't prepare anything for tik. Only someone who manages the portfolio can allow that, for an assistant of their own. To do it yourself, ask a manager of the portfolio to let you manage it, then connect again.",
+      "readOnlyDemo": "This assistant can only read the demo: nothing can be prepared there. To use it with a portfolio of yours, connect tik again from the assistant and choose that portfolio.",
+      "steps": {
+        "title": "How to connect",
+        "command": "Command to run",
+        "permissions": "What each permission is for",
+        "allow": "tik opens. Sign in if it asks, choose the portfolio, tick what the assistant may do and press Allow. Preparing data is off until you tick “{{prepare}}”.",
+        "allowViewer": "tik opens. Sign in if it asks, choose the portfolio, tick what the assistant may see and press Allow. Only someone who manages a portfolio can let an assistant prepare data for it.",
+        "changes": "Menus change. If something looks different:",
+        "claude": {
+          "name": "Claude (web, computer and phone)",
+          "open": "In Claude, on the web or on your computer, open Connectors (under Customize).",
+          "add": "Press Add, then “Add custom connector”, and paste the address above. If it asks for a sign-in method, choose OAuth.",
+          "connect": "Press Connect next to tik.",
+          "use": "In a chat, press the plus button, then Connectors, and check that tik is on. Then ask for something from the examples below.",
+          "phone": "On a phone, add it at claude.ai in the browser if the app has no place for it. Once added, it works in the app too, with the same account.",
+          "team": "On a Team or Enterprise plan, an owner first adds the address in the organization's settings. Then each person presses Connect.",
+          "help": "Claude's help page"
+        },
+        "claudeCode": {
+          "name": "Claude Code",
+          "run": "Run the command above in a terminal. It adds tik to all your projects.",
+          "signIn": "Start Claude Code, type /mcp, choose tik and sign in. The browser opens.",
+          "use": "Go back to Claude Code and ask for something from the examples below.",
+          "computer": "tik's page warns that the assistant's address is on this computer. That is expected here, as you started the connection yourself.",
+          "help": "Claude Code's help page"
+        },
+        "chatgpt": {
+          "name": "ChatGPT",
+          "open": "In ChatGPT on the web, open Plugins, press the plus button and choose “Add custom MCP server”.",
+          "add": "Name it tik, paste the address above under Connection and, if it asks how to sign in, choose OAuth. Then confirm and create it.",
+          "use": "Start a new chat, type @ and choose tik. Then ask for something from the examples below.",
+          "plans": "It takes a Business, Enterprise or Edu plan, where an administrator adds it or lets you, and it works on the web only, not in the phone app.",
+          "help": "ChatGPT's help page"
+        }
+      },
+      "try": {
+        "title": "What to try next",
+        "bills": "Find my property's insurance bills in my email and add them to tik",
+        "billsNeeds": "Needs “{{permission}}”, and an assistant that can read your email.",
+        "missing": "What is missing in tik, and what should I do first?",
+        "earned": "How much did I earn this year according to tik, and what added the most?",
+        "earnedNeeds": "Needs “{{permission}}”."
       }
     }
   },
@@ -3351,6 +3400,12 @@
         "added_payments_replaced_unsaid": "The payments of the price in these rows will count instead of those you entered with the property. If these aren't all the payments, ask the assistant to send the missing ones too.",
         "compared_in_tik": "tik compares these rows with the cash the property's manager holds, or with its price. The result is shown only in tik, as you didn't allow the assistant to see full details."
       }
+    },
+    "hint": {
+      "data": "An AI assistant can read your documents and prepare what they say for you to approve here.",
+      "realEstate": "An AI assistant can find a property's rent, bills and values in your documents and prepare them for you to approve.",
+      "open": "How to connect one",
+      "dismiss": "Not now"
     }
   },
   "suggestions": {

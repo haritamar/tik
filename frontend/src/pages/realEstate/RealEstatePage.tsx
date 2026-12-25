@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { NameList } from "../../analytics/ValueNotice";
+import { AssistantHint } from "../../connector/AssistantHint";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatMoney } from "../../lib/format";
 import { Isolated } from "../../lib/Isolated";
@@ -133,10 +134,13 @@ function RealEstateContent() {
   return (
     <Stack gap={20}>
       {all.length === 0 ? (
-        <Card fb="empty">
-          <EmptyState>{t(canManage ? "realEstate.empty" : "realEstate.viewerEmpty")}</EmptyState>
-          {add}
-        </Card>
+        <>
+          <Card fb="empty">
+            <EmptyState>{t(canManage ? "realEstate.empty" : "realEstate.viewerEmpty")}</EmptyState>
+            {add}
+          </Card>
+          <AssistantHint page="realEstate" />
+        </>
       ) : (
         <>
           <Group gap={16} align="flex-end" justify="space-between">
@@ -180,6 +184,7 @@ function RealEstateContent() {
             </Group>
             {add}
           </Group>
+          <AssistantHint page="realEstate" />
           {all.map((p, i) => (
             <PropertyCard
               key={p.account_id}

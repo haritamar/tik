@@ -157,11 +157,10 @@ export function revealImport(importId: number, tries = 40): void {
 const TICK_MS = 100;
 
 /**
- * Takes a link from outside tik to a staged import's card, on a page that is still loading: the
- * card's top stays at the top of the screen while the sections above it grow, until `settled` holds
+ * Takes a link to a card (by its element's id) on a page that is still loading: the card's top stays at the top of the screen while the sections above it grow, until `settled` holds
  * for a moment, 10 seconds passed, or the person does something on the page.
  */
-export function revealLinked(importId: number, settled: () => boolean): void {
+export function revealCard(id: string, settled: () => boolean): void {
   const touched = new AbortController();
   for (const kind of ["wheel", "touchstart", "pointerdown", "keydown"])
     window.addEventListener(
@@ -175,7 +174,7 @@ export function revealLinked(importId: number, settled: () => boolean): void {
   let calm = 0;
   const place = (tries: number) => {
     if (touched.signal.aborted || typeof document === "undefined") return;
-    const card = document.getElementById(importCardId(importId));
+    const card = document.getElementById(id);
     if (card) {
       card.scrollIntoView({ block: "start" });
       if (!focused) card.focus({ preventScroll: true });
@@ -190,6 +189,11 @@ export function revealLinked(importId: number, settled: () => boolean): void {
       }, TICK_MS);
   };
   place(100);
+}
+
+/** Takes a link from outside tik to a staged import's card. */
+export function revealLinked(importId: number, settled: () => boolean): void {
+  revealCard(importCardId(importId), settled);
 }
 
 /** The id of the box on Data that lists the staged files and approves them. */

@@ -2,6 +2,7 @@ import { Alert, Button, Loader, Stack, Text } from "@mantine/core";
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 
+import { AssistantHint } from "../../connector/AssistantHint";
 import { NewPortfolioForm } from "../../portfolio/NewPortfolio";
 import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { token } from "../../theme/theme";
@@ -87,6 +88,7 @@ export function DataPage() {
         ) : (
           <Note tone="soft">{t(current.is_demo ? "demo.readOnly" : "data.viewerNote")}</Note>
         )}
+        <AssistantHint page="data" />
         <AddedBatchesSection />
         <FreshnessSection />
         <MarketDataSection />
