@@ -84,20 +84,41 @@ def diff[Old, New](
     result: Diff[Old, New] = Diff(
         existing_in_window=sum(in_window(k.identity.value_date, start, end) for k in existing)
     )
-    by_fp = {k.fingerprint: k for k in existing}
+    # Two stored rows can share a fingerprint: equal payments of two loans, from a file of each.
+    by_fp: dict[str, list[Keyed[Old]]] = defaultdict(list)
+    for old in existing:
+        by_fp[old.fingerprint].append(old)
     leftover_new: list[Keyed[New]] = []
-    matched: set[str] = set()
     for new in incoming:
-        old = by_fp.get(new.fingerprint)
-        if old is None:
+        same = by_fp.get(new.fingerprint)
+        if not same:
             leftover_new.append(new)
             continue
-        matched.add(new.fingerprint)
+        old = same.pop(0)
         if _content(old.identity) == _content(new.identity):
             result.unchanged.append((old, new))
         else:
             result.changed.append((old, new))
-    leftover_old = [k for k in existing if k.fingerprint not in matched]
+    left = {id(k) for olds in by_fp.values() for k in olds}
+    leftover_old = [k for k in existing if id(k) in left]
+
+    # The same content counted at another place among equal rows (a file that lists the loan of
+    # equal payments second): the same row, which only gets its new fingerprint.
+    twins: dict[tuple[object, ...], list[Keyed[Old]]] = defaultdict(list)
+    for old in leftover_old:
+        if old.identity.external_id is None:
+            twins[_content(old.identity)].append(old)
+    unmatched: list[Keyed[New]] = []
+    for new in leftover_new:
+        same = None if new.identity.external_id else twins.get(_content(new.identity))
+        if same:
+            old = same.pop(0)
+            left.discard(id(old))
+            result.unchanged.append((old, new))
+        else:
+            unmatched.append(new)
+    leftover_new = unmatched
+    leftover_old = [k for k in leftover_old if id(k) in left]
 
     # Pair what's left as changes: first the same event with different numbers (same date,
     # security and type), then the same row re-classified (same date, security and raw action).

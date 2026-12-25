@@ -61,7 +61,6 @@ class Issue(NamedTuple):
     tool: str | None = None
 
 
-MORTGAGE = Issue(419, "stage_mortgage")
 FILE = Issue(421)  # the original file, whatever its kind
 SMALL_ANSWERS = Issue(426)
 FEEDBACK = Issue(427)  # asks whether there should be one
@@ -179,9 +178,9 @@ DOCUMENTS: dict[str, str | Issue] = {
     "ClalQuarterly": FILE,
     "ClalPolicyYearly": FILE,
     "ClalPolicyQuarterly": FILE,
-    "OtsarMortgageYearly": MORTGAGE,
-    "OtsarMortgageNotice": MORTGAGE,
-    "AddedMortgage": MORTGAGE,
+    "OtsarMortgageYearly": "stage_mortgage",
+    "OtsarMortgageNotice": "stage_mortgage",
+    "AddedMortgage": "stage_mortgage",
     "prices": FILE,
     "sales": FILE,
     "tracks": ADMIN,

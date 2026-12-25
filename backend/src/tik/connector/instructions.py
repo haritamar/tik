@@ -23,6 +23,7 @@ About = Literal[
     "property_rows",
     "property_values",
     "comparable_sales",
+    "mortgage",
     "answers",
     "security_facts",
 ]
@@ -81,7 +82,8 @@ TEXTS: dict[About, Instructions] = {
         about="reports",
         send=[
             "Nothing: tik reads the institution's own file, exactly as it was downloaded. Never "
-            "retype a report or make a file that looks like one.",
+            "retype a report or make a file that looks like one. A property's mortgage at a bank "
+            "whose files tik doesn't read is the one exception: read mortgage for it.",
             "list_missing says which reports are overdue and which days no report covers.",
         ],
         ask=[
@@ -217,9 +219,9 @@ TEXTS: dict[About, Instructions] = {
         ],
         how="It waits on Data in tik until someone who manages the portfolio approves or declines "
         "it. After a new property is approved, list_prepared gives its id: then send its rent, its "
-        "costs of buying and the payments of its price (property_rows), and other values "
-        "(property_values). To correct one that waits, send it again: a new property under the "
-        "same name. Removing a property or a detail is "
+        "costs of buying and the payments of its price (property_rows), other values "
+        "(property_values) and its mortgage's documents (mortgage). To correct one that waits, "
+        "send it again: a new property under the same name. Removing a property or a detail is "
         "done only in tik.",
     ),
     "property_rows": Instructions(
@@ -253,6 +255,8 @@ TEXTS: dict[About, Instructions] = {
             "Where each was read, in `source_text`, and what the document is, in `source`, such "
             "as: insurance bill, email of 03/05.",
             "No `covers`: a bill says nothing of the days around it.",
+            "Never a mortgage's payment: it is no cost of the property, and tik counts it from the "
+            "bank's documents. Read mortgage for them.",
         ],
         ask=[
             "Which property it is, when the document doesn't say.",
@@ -369,6 +373,52 @@ TEXTS: dict[About, Instructions] = {
         "the property's value of that day. The Tax Authority's own file of deals is different: tik "
         "reads it itself, so the person adds the file on Data and you never retype it.",
     ),
+    "mortgage": Instructions(
+        about="mortgage",
+        send=[
+            "What a bank's document says of the mortgage of one property, with the property's id "
+            "from list_accounts as `account_id`. One document at a time, of any bank, in shekels.",
+            "First, the bank: tik reads the yearly statements and the monthly notices of Otsar "
+            "Ha-Hayal itself. The person adds that PDF on Data, which is better than sending it "
+            "here, and it replaces what you sent of the same loan and year, or month.",
+            "A yearly statement (`statement`): the year, the day the balance is of, and for each "
+            "loan its whole number, what was paid in each month and in all, what the payments were "
+            "made of (principal, interest, the indexation of each, other payments, early repayment "
+            "fees, late interest) and their total, and what is owed at the year's end (principal, "
+            "indexation, arrears, late interest) and its total.",
+            "A monthly notice (`notice`): the bank account's number, the month, and the housing "
+            "loans' interest and fees. The account's own fees and interest aren't the mortgage's.",
+            "Every figure as it is printed, each with the words it was read from in "
+            "`source_text`. 0 only when the document prints 0, leaves it blank, or has no such "
+            "line while its total is the sum of the others.",
+            "What the document is, in `source`, without a loan's or an account's number.",
+        ],
+        ask=[
+            "Which property it is, when the document doesn't say.",
+            "For the bank's yearly statement of the mortgage, when all they have is a loan "
+            "contract, a repayment schedule or a balance on another day: none of those can be "
+            "sent, and never work out a figure from them.",
+            "For a figure that the document lacks, or a loan's number that is partly hidden: "
+            "another document of the bank may have it. Never fill it in.",
+            "Any figure that is unclear, before you send it. If it stays unclear, leave it empty "
+            "with `unclear`: the document is then shown to the person, and can't be saved.",
+        ],
+        checks=[
+            "That each loan's months add up to their total, the parts to theirs, that the two "
+            "totals agree, and that the balance is the sum of its parts. If they don't, a figure "
+            "was misread, or the document splits them otherwise: never change one to make it fit.",
+            "That the balance is of the last day of the payments' year, and that the year, or the "
+            "month, has ended.",
+            "That a notice's interest is the total of its own table.",
+            "Whether tik has the bank's own file of the same loan and year, or of the same bank "
+            "account and month: that one stays, and yours can't be saved.",
+            "Whether another property has the same loan: the person is warned.",
+        ],
+        how="Send it with stage_mortgage. It waits on Data in tik until the person has compared it "
+        "with the document and saves it; they can't change a figure there, so to correct one send "
+        "the document again with `replaces`. What it gives is marked in tik as read by an "
+        "assistant. list_missing says which years and months are missing.",
+    ),
     "answers": Instructions(
         about="answers",
         send=[
@@ -447,7 +497,8 @@ def get_instructions(
             "property_rows: a property's rent, costs and managers' statements. "
             "property_values: what a property was worth on a day, or a saved value that is wrong. "
             "comparable_sales: what "
-            "similar homes near it sold for. answers: tik's open questions. "
+            "similar homes near it sold for. mortgage: a bank's yearly statement or monthly "
+            "notice of a property's mortgage. answers: tik's open questions. "
             "security_facts: a security's ticker, price, fee or class"
         ),
     ],

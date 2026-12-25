@@ -1804,6 +1804,11 @@ class ImportService(Matching):
                     day=result.period_to,
                 )
             ]
+        return self.in_bank_files(account, result)
+
+    def in_bank_files(self, account: Account, result: ParseResult) -> list[Note]:
+        """What of a prepared document the bank's own files say already, so it can't be saved."""
+        self._as_known(account.id, result)
         years, notice = self._in_bank_files(account.id, result)
         out = [
             Note(
@@ -1860,9 +1865,12 @@ class ImportService(Matching):
             .where(LoanYear.account_id == account.id, LoanYear.year == result.loans[0].year)
             .order_by(LoanYear.number)
         )
+        # The bank's own can't be removed: only this document can be the misread one.
         return [
             Note(
-                "mortgage_loan_beside",
+                "mortgage_loan_beside"
+                if version == PREPARED_MORTGAGE
+                else "mortgage_loan_beside_banks",
                 f"loan {number} is saved for {year} too and isn't in this document, so both "
                 "count: is it another loan, or was a number misread?",
                 loan=number,

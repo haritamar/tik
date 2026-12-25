@@ -61,6 +61,11 @@ WRITING: dict[str, dict[str, Any]] = {
     "stage_comparable_sales": {"account_id": 1, "source": "a list", "currency": "ILS", "sales": [
         {"date": "2025-03-10", "area_sqm": "80", "price": "1900000"}
     ] * 3},
+    "stage_mortgage": {"account_id": 1, "source": "a notice", "notice": {
+        "bank_account": "123456", "month": "2025-03", "figures": [
+            {"name": "interest", "amount": "500", "source_text": "interest 500"},
+            {"name": "fees", "amount": "0"},
+        ]}},
     "stage_rows": {"account_id": 1, "source": "a letter", "rows": [{
         "date": "2025-03-10", "action": "deposit", "currency": "ILS", "amount": "100",
     }]},

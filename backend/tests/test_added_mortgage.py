@@ -4,6 +4,7 @@ the bank's PDF), and what it does beside the bank's own files. Everything here i
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal as D
@@ -607,9 +608,9 @@ def test_a_misread_loan_number_is_warned_about_and_can_be_removed(client: TestCl
     assert main(["rebuild", "--yes"]) == 0
     assert figures_now(client) == before
     # A misread number beside the bank's own file is said as well; the bank's two loans aren't.
-    assert "mortgage_loan_beside" in codes(
+    assert "mortgage_loan_beside_banks" in codes(
         prepare(client, home, statement(loan(number=MISREAD), loan(number="98-1"))))  # fmt: skip
-    assert "mortgage_loan_beside" not in codes(
+    assert "mortgage_loan_beside_banks" not in codes(
         from_bank(client, home, pdf(loan(number="98-7654321-09")))
     )
 
@@ -678,3 +679,36 @@ def test_only_a_manager_of_the_portfolio_removes_one(client: TestClient) -> None
     assert client.get(f"/api/imports/{imp['id']}/removal").status_code == 404
     body = {"seen": "x"}
     assert client.post(f"/api/imports/{imp['id']}/remove-rows", json=body).status_code == 404
+
+
+@pytest.mark.parametrize("banks", [False, True])
+def test_equal_payments_of_two_loans_count_once(client: TestClient, banks: bool) -> None:
+    """A document of each loan, then one of both: the payments' rows differ only in their loan."""
+    home = flat(client)
+    first, second = loan(), loan(number="12-3456789-02")
+
+    def add_(*loans: Loan) -> None:
+        if banks:
+            save(client, from_bank(client, home, pdf(*loans)))
+        else:
+            save(client, prepare(client, home, statement(*loans)))
+
+    def by_loan() -> dict[str, int]:
+        with database(client).sessions() as session:
+            return dict(
+                Counter(t.raw_description or "" for t in session.scalars(select(Transaction)))
+            )
+
+    add_(first)
+    add_(second)
+    both = (from_bank(client, home, pdf(first, second)) if banks
+            else prepare(client, home, statement(first, second)))  # fmt: skip
+    # Nothing of them goes, so nothing is asked: they are the same payments.
+    assert commit(client, both["id"], seen=both["preview"]["token"]).status_code == 200
+    previews_made()
+    each_once = {first.number: 12, second.number: 12}
+    assert by_loan() == each_once
+    add_(loan("1"))  # one of them alone again leaves the other's
+    assert by_loan() == each_once
+    assert main(["rebuild", "--yes"]) == 0
+    assert by_loan() == each_once
