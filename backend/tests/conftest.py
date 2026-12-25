@@ -245,7 +245,14 @@ def isolated_env(
     monkeypatch.delenv("TIK_DB_URL", raising=False)
     monkeypatch.delenv("TIK_RAW_STORE", raising=False)
     local = ("TIK_MODE", "TIK_AUTH", "TIK_ALLOW_NETWORK", "K_SERVICE")  # the local mode
-    for name in (*local, "TIK_TASK_RUNNER", "TIK_TASK_JOB", "TIK_STORAGE", "TIK_RAW_BUCKET"):
+    for name in (
+        *local,
+        "TIK_CONNECTOR",
+        "TIK_TASK_RUNNER",
+        "TIK_TASK_JOB",
+        "TIK_STORAGE",
+        "TIK_RAW_BUCKET",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TIK_AUTO_REFRESH", "0")  # no refresh at app start (the network)
     monkeypatch.setenv("TIK_ADDRESS_LOOKUP", "0")  # nor a property's address looked up

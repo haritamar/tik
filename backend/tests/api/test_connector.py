@@ -8,6 +8,7 @@ import logging
 import secrets
 import threading
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -20,7 +21,14 @@ from sqlalchemy.orm import Session
 
 from tik import access, connections
 from tik.api.main import create_app
-from tik.config import REPO_ROOT, connector_enabled, get_auth_config, get_settings
+from tik.config import (
+    REPO_ROOT,
+    AuthConfig,
+    ConfigError,
+    connector_enabled,
+    get_auth_config,
+    get_settings,
+)
 from tik.connector import calling, clients, oauth, server, tools
 from tik.connector.permissions import Permission, parse, write
 from tik.connector.tools import ConnectorTool
@@ -160,15 +168,16 @@ ADDRESSES = [
 ]
 
 
-@pytest.mark.parametrize("missing", ["TIK_CONNECTOR", "TIK_MODE"])
-def test_without_the_setting_or_off_a_server_every_address_answers_404(
+@pytest.mark.parametrize(("name", "value"), [("TIK_CONNECTOR", "0"), ("TIK_MODE", "local")])
+def test_turned_off_or_off_a_server_every_address_answers_404(
     hosted: None,  # noqa: F811
     fake: Any,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
-    missing: str,
+    name: str,
+    value: str,
 ) -> None:
     server_env(monkeypatch)
-    monkeypatch.delenv(missing)
+    monkeypatch.setenv(name, value)
     with TestClient(create_app(), base_url=SITE, headers={"X-Tik-Csrf": "1"}) as client:
         Browser(client, fake).enter(MANAGER)
         assert client.get("/api/me").json()["connector_address"] is None
@@ -182,8 +191,42 @@ def test_without_the_setting_or_off_a_server_every_address_answers_404(
             assert resp.status_code == 404, f"{method} {path}"
 
 
-def test_a_local_tik_takes_no_assistants(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TIK_CONNECTOR", "1")
+SIGN_IN = AuthConfig(mode="oidc", public_url=SITE)
+
+
+@pytest.mark.parametrize("value", [None, "", " ", "1", "true", "yes", "on", " ON "])
+def test_a_server_takes_assistants_unless_told_not_to(value: str | None) -> None:
+    env = {"TIK_MODE": "server"} | ({} if value is None else {"TIK_CONNECTOR": value})
+    assert connector_enabled(SIGN_IN, env)
+    assert not connector_enabled(AuthConfig(), env)  # no sign-in
+    assert not connector_enabled(replace(SIGN_IN, public_url="http://testserver"), env)
+    assert not connector_enabled(SIGN_IN, env | {"TIK_MODE": "local"})
+    assert not connector_enabled(SIGN_IN, env | {"TIK_MODE": ""})
+
+
+@pytest.mark.parametrize("value", ["0", "false", "no", "off", " Off "])
+def test_the_setting_turns_it_off(value: str) -> None:
+    assert not connector_enabled(SIGN_IN, {"TIK_MODE": "server", "TIK_CONNECTOR": value})
+
+
+@pytest.mark.parametrize("mode", ["server", "local"])
+def test_an_unknown_value_is_refused(mode: str) -> None:
+    with pytest.raises(ConfigError, match=r"TIK_CONNECTOR must be '1' .* not 'disabled'"):
+        connector_enabled(SIGN_IN, {"TIK_MODE": mode, "TIK_CONNECTOR": "disabled"})
+
+
+def test_tik_doesnt_start_with_an_unknown_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TIK_CONNECTOR", "disabled")
+    with pytest.raises(ConfigError, match="TIK_CONNECTOR"):
+        create_app()
+
+
+@pytest.mark.parametrize("value", [None, "1"])
+def test_a_local_tik_takes_no_assistants(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    if value:
+        monkeypatch.setenv("TIK_CONNECTOR", value)
     assert not connector_enabled(get_auth_config())
     with TestClient(create_app()) as client:
         assert client.get("/api/me").json()["connector_address"] is None

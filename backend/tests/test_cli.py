@@ -114,6 +114,36 @@ def test_the_local_mode_refuses_to_listen_on_a_network(
     assert "refusing to listen" in out and "TIK_ALLOW_NETWORK=1" in out
 
 
+@pytest.mark.parametrize("workers", ["1", "2"])
+@pytest.mark.parametrize(
+    ("name", "value"), [("TIK_CONNECTOR", "disabled"), ("TIK_HOSTING_NOTE_EN", "x" * 301)]
+)
+def test_serve_says_which_setting_stops_a_server(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    workers: str,
+    name: str,
+    value: str,
+) -> None:
+    for key, given in {
+        "TIK_MODE": "server",
+        "TIK_AUTH": "google",
+        "TIK_OAUTH_CLIENT_ID": "id",
+        "TIK_OAUTH_CLIENT_SECRET": "secret",
+        "TIK_SESSION_KEY": "k" * 43,
+        "TIK_PUBLIC_URL": "https://tik.example",
+        "TIK_TASK_JOB": "job",
+        name: value,
+    }.items():
+        monkeypatch.setenv(key, given)
+    with patch("tik.cli.uvicorn.run") as run:
+        serve = ["serve", "--dist", str(tmp_path), "--no-open", "--workers", workers]
+        assert main(serve) == 1
+    run.assert_not_called()
+    assert f"{name} must be" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "LocalHost", "::1", "[::1]"])
 def test_the_local_mode_listens_on_loopback(tmp_path: Path, host: str) -> None:
     with patch("tik.cli.uvicorn.run") as run:
