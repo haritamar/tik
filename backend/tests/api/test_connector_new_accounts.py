@@ -14,7 +14,7 @@ from tik.accounts import alike
 from tik.connector.new_accounts import INSTITUTIONS, At
 from tik.db.base import Base
 from tik.db.enums import Institution, Role
-from tik.db.models import Account
+from tik.db.models import Account, Import, StagedTransaction
 from tik.ingest.account_match import may_take_number
 from tik.ingest.staging import ACCOUNT_DEFAULTS
 
@@ -26,7 +26,7 @@ from .test_connector_homes import refusal as refused
 from .test_connector_homes import said, send
 from .test_connector_rows import NUMBER, account, get, paid, prepared, ready  # noqa: F401
 from .test_connector_rows import stage as stage_rows
-from .test_imports import staged, upload
+from .test_imports import commit, staged, upload
 from .test_proposals import approve, shown, statuses
 
 pytestmark = pytest.mark.postgres  # access control and locks
@@ -353,6 +353,104 @@ def test_a_wrong_answer_is_taken_back(ready: Assistant, number: str | None, undo
         assert sorted(filter(None, numbers().values())) == sorted(
             filter(None, [number, EXC_ACCOUNT])
         )
+
+
+def numbers(a: Assistant) -> dict[int, str | None]:
+    return {x["id"]: x["external_account_no"] for x in accounts(a)}
+
+
+def two_on_one(a: Assistant, number: str | None) -> tuple[int, int, list[int]]:
+    """Two waiting reports of one number, put on an account that had another; and an account
+    with none."""
+    wrong, other = (
+        account(a, external_account_no=number),
+        account(a, "Other", external_account_no=None),
+    )
+    client = a.browser.client
+    files = [staged(f)["id"] for f in upload(client, *REPORTS).values()]
+    for f in files:
+        assert client.patch(f"/api/imports/{f}", json={"account_id": wrong}).status_code == 200
+    assert numbers(a) == {wrong: EXC_ACCOUNT, other: None}
+    return wrong, other, files
+
+
+@pytest.mark.parametrize("number", [None, f"12-{EXC_ACCOUNT}"])
+def test_a_replaced_copys_account_keeps_the_number(ready: Assistant, number: str | None) -> None:
+    """The period shortened by hand, then the same file again."""
+    a, client = ready, ready.browser.client
+    wrong = account(a, external_account_no=number)
+    old = staged(upload(client, REPORTS[0])[REPORTS[0]])["id"]
+    short = {"account_id": wrong, "period": {"start": "2025-04-01", "end": "2025-05-31"}}
+    assert client.patch(f"/api/imports/{old}", json=short).status_code == 200
+    new = staged(upload(client, REPORTS[0])[REPORTS[0]])
+    assert new["id"] != old and new["account_id"] == wrong
+    assert client.get(f"/api/imports/{old}").json()["status"] == "discarded"
+    assert numbers(a) == {wrong: EXC_ACCOUNT}
+    # The next report with the number doesn't ask, and discarding both puts the old one back.
+    second = staged(upload(client, REPORTS[1])[REPORTS[1]])
+    assert second["account_id"] == wrong
+    for f in (new, second):
+        assert client.delete(f"/api/imports/{f['id']}").status_code == 204
+    assert numbers(a) == {wrong: number}
+
+
+def test_a_replaced_copys_new_account_goes_when_the_new_copy_is_discarded(
+    ready: Assistant,
+) -> None:
+    a, client = ready, ready.browser.client
+    old = staged(upload(client, REPORTS[0])[REPORTS[0]])
+    short = {"period": {"start": "2025-04-01", "end": "2025-05-31"}}
+    assert client.patch(f"/api/imports/{old['id']}", json=short).status_code == 200
+    new = staged(upload(client, REPORTS[0])[REPORTS[0]])
+    assert new["id"] != old["id"] and new["account_id"] == old["account_id"]
+    assert client.delete(f"/api/imports/{new['id']}").status_code == 204
+    assert accounts(a) == []
+
+
+@pytest.mark.parametrize("number", [None, f"12-{EXC_ACCOUNT}"])
+@pytest.mark.parametrize("moved", [0, 1])
+def test_waiting_files_of_one_number_move_together(
+    ready: Assistant, number: str | None, moved: int
+) -> None:
+    a, client = ready, ready.browser.client
+    wrong, other, files = two_on_one(a, number)
+    url = f"/api/imports/{files[moved]}"
+    assert client.patch(url, json={"account_id": other}).status_code == 200
+    assert numbers(a) == {wrong: number, other: EXC_ACCOUNT}
+    for f in files:
+        out = client.get(f"/api/imports/{f}").json()
+        assert out["account_id"] == other and out["preview"]["account_question"] is None
+    with db(client).sessions() as s:
+        rows = s.scalars(
+            select(StagedTransaction.account_id).where(StagedTransaction.import_id.in_(files))
+        )
+        assert set(rows) == {other}
+    for f in files:
+        assert client.delete(f"/api/imports/{f}").status_code == 204
+    assert numbers(a) == {wrong: number, other: None}
+
+
+def test_files_of_one_number_stay_when_one_of_them_cant_be_read(ready: Assistant) -> None:
+    a, client = ready, ready.browser.client
+    wrong, other, files = two_on_one(a, None)
+    with db(client).sessions() as s:
+        s.get_one(Import, files[1]).raw_path = "gone.xlsx"
+        s.commit()
+    refused = client.patch(f"/api/imports/{files[0]}", json={"account_id": other})
+    assert refused.status_code == 422 and REPORTS[1] in refused.text
+    assert numbers(a) == {wrong: EXC_ACCOUNT, other: None}
+
+
+def test_the_number_stays_once_a_file_that_states_it_is_saved(ready: Assistant) -> None:
+    a, client = ready, ready.browser.client
+    wrong, other, (first, second) = two_on_one(a, None)
+    done = commit(client, second)
+    assert done.status_code == 200, done.text
+    # Neither moving the other file nor discarding it takes the saved one's number.
+    moved = client.patch(f"/api/imports/{first}", json={"account_id": other})
+    assert moved.status_code == 422
+    assert client.delete(f"/api/imports/{first}").status_code == 204
+    assert numbers(a) == {wrong: EXC_ACCOUNT, other: None}
 
 
 def test_a_number_that_a_report_states_is_never_replaced(ready: Assistant) -> None:
