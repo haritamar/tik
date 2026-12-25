@@ -3,8 +3,10 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useSecurityName } from "../../analytics/securityNames";
+import { useLanguage } from "../../i18n/LanguageProvider";
+import { formatDate, formatMoney, formatMonth } from "../../lib/format";
 import { token } from "../../theme/theme";
-import type { Import, Proposal } from "./dataApi";
+import type { Chosen, Import, Proposal } from "./dataApi";
 import { SecurityLink } from "./Notice";
 import {
   accountName,
@@ -20,12 +22,12 @@ import {
 import { ActionButton, Note, Panel, SectionTitle } from "./ui";
 
 // What members' assistants suggest (docs/plan/21-connector-for-ai-assistants.md, "Proposed
-// answers"): on the question's own card, and all together with a checkbox each. The reason and
-// the source are the assistant's words: shown as plain text, never as a link.
+// answers" and "A new property and its details"): on the question's own card, and all together with a
+// checkbox each. The reason and the source are the assistant's words: shown as plain text, never as a link.
 
 interface Waiting {
   proposal: Proposal;
-  /** Its question as a card's; null for tags, and for a file that isn't listed yet. */
+  /** Its question as a card's; null for tags and a property, and for a file not listed yet. */
   item: QuestionItem | null;
 }
 
@@ -33,11 +35,14 @@ interface Waiting {
 export type Refused = Waiting & { code: string };
 
 export interface Decide {
-  approve: (chosen: Proposal[]) => void;
+  approve: (chosen: Chosen[]) => void;
   decline: (proposal: Proposal) => void;
   approving: number[];
   declining: number | null;
 }
+
+/** No question of tik's, so no card shows it: tags, a new property, or a property's details. */
+const isApart = (p: Proposal) => Boolean(p.tags ?? p.new_property ?? p.details);
 
 /** The question a suggestion answers, with the id of its card. */
 export function itemOf(p: Proposal, staged: Import[]): QuestionItem | null {
@@ -69,7 +74,7 @@ export function itemOf(p: Proposal, staged: Import[]): QuestionItem | null {
 /** What its card shows once it is approved, as after the person's own answer. */
 export function toAnswer(p: Proposal): Answer | null {
   const { answer } = p.answer;
-  if (p.tags) return null;
+  if (isApart(p)) return null;
   if (p.split) return { type: "confirmed", split: answer === "split" };
   if (p.closed) return { type: "confirmed", closed: answer === "closed" };
   if (p.same_fund) return { type: "confirmed", sameFund: answer === "same" };
@@ -102,6 +107,8 @@ function useAnswerText(lookups: Lookups): (p: Proposal) => string {
       const list = new Intl.ListFormat(i18n.language, { type: "conjunction" });
       return t("data.proposals.tags", { tags: list.format(tags.map(isolate)) });
     }
+    if (p.new_property) return t("data.proposals.home.add");
+    if (p.details) return t("data.proposals.home.change");
     if (p.actions)
       return types
         .map((a) => {
@@ -142,6 +149,81 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** What a new property would be, as its form has it. */
+function NewHome({ home }: { home: NonNullable<Proposal["new_property"]> }) {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  const { first_value: first } = home;
+  const area =
+    home.area_sqm === null ? null : t("data.proposals.home.sqm", { area: isolate(home.area_sqm) });
+  const mortgage = home.has_mortgage === null ? "unknown" : home.has_mortgage ? "yes" : "no";
+  return (
+    <>
+      <Line label={t("data.proposals.home.where")}>
+        {[home.street, home.city]
+          .filter((part) => part !== null)
+          .concat(t(`realEstate.form.countries.${home.country}`))
+          .map(isolate)
+          .join(", ")}
+      </Line>
+      {area && <Line label={t("data.proposals.home.fields.area_sqm")}>{area}</Line>}
+      <Line label={t("data.proposals.home.fields.occupancy")}>
+        {t(`realEstate.use.${home.occupancy}`)}
+      </Line>
+      <Line label={t("data.proposals.home.fields.has_mortgage")}>
+        {t(`realEstate.form.mortgages.${mortgage}`)}
+      </Line>
+      <Line label={t("data.proposals.home.start")}>
+        {t("data.proposals.home.valueOn", {
+          kind: t(`realEstate.values.kinds.${first.kind}`),
+          amount: isolate(formatMoney(first.amount, home.currency, language, { amount: "single" })),
+          day: isolate(first.month_only ? formatMonth(first.date) : formatDate(first.date)),
+        })}
+      </Line>
+    </>
+  );
+}
+
+/** Each detail as it is suggested, beside what it is now. */
+function HomeChanges({ details }: { details: NonNullable<Proposal["details"]> }) {
+  const { t } = useTranslation();
+  type Field = (typeof details.changes)[number]["field"];
+  const worded = (field: Field, value: string | null) => {
+    if (value === null) return t("data.proposals.home.unknown");
+    if (field === "occupancy") return t(`realEstate.use.${value}`);
+    if (field === "has_mortgage")
+      return t(`realEstate.form.mortgages.${value === "true" ? "yes" : "no"}`);
+    if (field === "area_sqm") return t("data.proposals.home.sqm", { area: isolate(value) });
+    return isolate(value);
+  };
+  return details.changes.map(({ field, now, proposed }) => (
+    <Line key={field} label={t(`data.proposals.home.fields.${field}`)}>
+      {t("data.proposals.home.instead", {
+        proposed: worded(field, proposed),
+        now: worded(field, now),
+      })}
+    </Line>
+  ));
+}
+
+/** What approving it does, as a key of `data.proposals.effects`. */
+function effectOf(p: Proposal): string {
+  if (p.security_kind) return "kind";
+  if (p.new_property) {
+    const { country, city } = p.new_property;
+    return city !== null && country === "IL" ? "new_property" : "new_property_no_index";
+  }
+  if (p.details?.country === "IL" && p.details.changes.some((c) => c.field === "city"))
+    return "details_city";
+  return p.answer.answer;
+}
+
+/** A change of use changes the returns: said beside the rest. */
+const usesOf = (p: Proposal): string[] =>
+  (p.details?.changes ?? [])
+    .filter((c) => c.field === "occupancy")
+    .map((c) => (c.proposed === "lived_in" ? "details_lived_in" : "details_rented"));
+
 /** Who suggests what, why, where it was found, and what approving it does. */
 function What({
   proposal: p,
@@ -164,6 +246,8 @@ function What({
       <Text id={answerId} fz={15} fw={600} lh={1.5} style={{ overflowWrap: "anywhere" }}>
         {who} {answerText(p)}
       </Text>
+      {p.new_property && <NewHome home={p.new_property} />}
+      {p.details && <HomeChanges details={p.details} />}
       <Line label={t("data.proposals.reason")}>
         <bdi>{p.reason}</bdi>
       </Line>
@@ -171,7 +255,7 @@ function What({
         <bdi>{p.source}</bdi>
       </Line>
       <Line label={t("data.proposals.effect")}>
-        {t(`data.proposals.effects.${p.security_kind ? "kind" : p.answer.answer}`)}
+        {[effectOf(p), ...usesOf(p)].map((key) => t(`data.proposals.effects.${key}`)).join(" ")}
       </Line>
     </Stack>
   );
@@ -240,6 +324,18 @@ export function Suggestion({
   );
 }
 
+type Alike = NonNullable<Proposal["new_property"]>["alike"][number];
+
+const alikeBy = (a: Alike) =>
+  a.same_name && a.same_address ? "both" : a.same_name ? "name" : "address";
+
+const toggled = (key: string, on: boolean) => (prev: ReadonlySet<string>) => {
+  const next = new Set(prev);
+  if (on) next.add(key);
+  else next.delete(key);
+  return next;
+};
+
 /** All that wait, to approve several at once: none is ticked beforehand. One alone that its own
  * card shows isn't repeated here. */
 export function SuggestedAnswers({
@@ -264,18 +360,28 @@ export function SuggestedAnswers({
   const nameOf = useSecurityName();
   // By what was shown, so one that changed since it was ticked isn't ticked any more.
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  const listed = waiting.filter(({ proposal, item }) => item !== null || proposal.tags);
-  const chosen = listed.map((w) => w.proposal).filter((p) => ticked.has(p.seen));
-  const asks = ({ proposal: { tags }, item }: Waiting): ReactNode =>
+  // The new properties that the person said are others than those they look like, the same way.
+  const [others, setOthers] = useState<ReadonlySet<string>>(new Set());
+  const listed = waiting.filter(({ proposal, item }) => item !== null || isApart(proposal));
+  const asksIfSame = (p: Proposal) => (p.new_property?.alike.length ?? 0) > 0;
+  const chosen = listed
+    .map((w) => w.proposal)
+    .filter((p) => ticked.has(p.seen) && (!asksIfSame(p) || others.has(p.seen)))
+    .map((p): Chosen => ({ ...p, another: others.has(p.seen) }));
+  const asks = ({ proposal: { tags, new_property, details }, item }: Waiting): ReactNode =>
     item
       ? questionOf(item)
-      : tags && (
-          <SecurityLink id={tags.security_id}>
-            {t("data.proposals.tagsQuestion", {
-              security: isolate(nameOf(tags.security_id, tags.security_name)),
-            })}
-          </SecurityLink>
-        );
+      : new_property
+        ? t("data.proposals.home.question", { name: isolate(new_property.name) })
+        : details
+          ? t("data.proposals.home.detailsQuestion", { name: isolate(details.name) })
+          : tags && (
+              <SecurityLink id={tags.security_id}>
+                {t("data.proposals.tagsQuestion", {
+                  security: isolate(nameOf(tags.security_id, tags.security_name)),
+                })}
+              </SecurityLink>
+            );
   return (
     <>
       {refused.length > 0 && (
@@ -285,7 +391,9 @@ export function SuggestedAnswers({
             {refused.map((r) => (
               <li key={r.proposal.id}>
                 {asks(r)}{" "}
-                {t(`data.errors.${r.code}`, { defaultValue: t("data.errors.question_closed") })}
+                {t([`data.errors.${r.code}`, `realEstate.form.errors.${r.code}`], {
+                  defaultValue: t("data.errors.question_closed"),
+                })}
               </li>
             ))}
           </ul>
@@ -318,16 +426,13 @@ export function SuggestedAnswers({
                   <Checkbox
                     size="md"
                     aria-labelledby={`${labelId} ${labelId}-answer`}
-                    checked={ticked.has(proposal.seen)}
-                    disabled={decide.approving.length > 0}
+                    checked={chosen.some((p) => p.id === proposal.id)}
+                    disabled={
+                      decide.approving.length > 0 ||
+                      (asksIfSame(proposal) && !others.has(proposal.seen))
+                    }
                     onChange={(e) => {
-                      const on = e.currentTarget.checked;
-                      setTicked((prev) => {
-                        const next = new Set(prev);
-                        if (on) next.add(proposal.seen);
-                        else next.delete(proposal.seen);
-                        return next;
-                      });
+                      setTicked(toggled(proposal.seen, e.currentTarget.checked));
                     }}
                   />
                   <Stack gap={6} style={{ flex: "1 1 240px", minWidth: 0 }}>
@@ -337,6 +442,26 @@ export function SuggestedAnswers({
                       </Text>
                     </Box>
                     <What proposal={proposal} lookups={lookups} answerId={`${labelId}-answer`} />
+                    {proposal.new_property && asksIfSame(proposal) && (
+                      <Note tone="warn">
+                        {proposal.new_property.alike.map((a) => (
+                          <div key={a.account_id}>
+                            {t(`data.proposals.home.alike.${alikeBy(a)}`, {
+                              name: isolate(a.name),
+                            })}
+                          </div>
+                        ))}
+                        <Checkbox
+                          mt={8}
+                          label={t("data.proposals.home.another")}
+                          checked={others.has(proposal.seen)}
+                          disabled={decide.approving.length > 0}
+                          onChange={(e) => {
+                            setOthers(toggled(proposal.seen, e.currentTarget.checked));
+                          }}
+                        />
+                      </Note>
+                    )}
                   </Stack>
                   <DeclineButton proposal={proposal} lookups={lookups} decide={decide} />
                 </li>

@@ -41,6 +41,11 @@ WRITING: dict[str, dict[str, Any]] = {
     "propose_answers": {"answers": [{
         "question_id": "quiet:1:2026-01-01", "answer": "quiet", "reason": "r", "source": "s",
     }]},
+    "propose_property": {
+        "name": "Flat", "country": "IL", "use": "rented", "first_value_kind": "purchase",
+        "date": "2025-03-10", "amount": "100", "currency": "ILS", "reason": "r", "source": "s",
+    },
+    "propose_property_details": {"account_id": 1, "area_sqm": "80", "reason": "r", "source": "s"},
     "suggest_security_facts": {"facts": [{
         "security_id": 1, "fact": "fee", "value": "0.2", "reason": "r",
         "link": "https://fund.example/fees",

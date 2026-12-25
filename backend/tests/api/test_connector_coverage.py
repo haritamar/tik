@@ -45,6 +45,8 @@ BUILT: dict[str, str] = {
     "setClassification": "suggest_security_facts",
     "addPropertyValue": "stage_property_values",
     "saveComparableSales": "stage_comparable_sales",
+    "createProperty": "propose_property",
+    "updateProperty": "propose_property_details",
     "updateAccount": "update_account",  # what it may set: `OF_AN_ACCOUNT`
     "undoAssistantChange": "update_account",  # its `undo`
 }
@@ -58,7 +60,6 @@ class Issue(NamedTuple):
 
 
 MORTGAGE = Issue(419, "stage_mortgage")
-NEW_PROPERTY = Issue(420)
 FILE = Issue(421)  # the original file, whatever its kind
 NEW_ACCOUNT = Issue(423)
 ABOUT_A_FILE = Issue(424)
@@ -73,8 +74,6 @@ PLANNED: dict[str, Issue] = {
     "createUploadUrl": FILE,
     "stageFromBucket": FILE,
     "commitPriceFile": FILE,
-    "createProperty": NEW_PROPERTY,
-    "updateProperty": NEW_PROPERTY,
     "createAccount": NEW_ACCOUNT,
     "updatePropertyValue": CORRECT_VALUE,
     "renameTag": SMALL_ANSWERS,

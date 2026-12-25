@@ -5330,7 +5330,9 @@ describe("suggested answers", () => {
     expect(found.getByText(new RegExp(p.effects.given))).toBeInTheDocument();
     fireEvent.click(found.getByRole("button", { name: p.approve }));
     await waitFor(() => {
-      expect(writes("POST")[0]?.body).toEqual({ proposals: [{ id: 2, seen: "seen-2" }] });
+      expect(writes("POST")[0]?.body).toEqual({
+        proposals: [{ id: 2, seen: "seen-2", another: false }],
+      });
     });
     // As after the person's own answer: what was recorded, and the way to change it.
     expect(
@@ -5370,8 +5372,8 @@ describe("suggested answers", () => {
     await waitFor(() => {
       expect(writes("POST")[0]?.body).toEqual({
         proposals: [
-          { id: 1, seen: "seen-1" },
-          { id: 3, seen: "seen-3" },
+          { id: 1, seen: "seen-1", another: false },
+          { id: 3, seen: "seen-3", another: false },
         ],
       });
     });
@@ -5548,6 +5550,145 @@ describe("suggested answers", () => {
     fireEvent.click(found.getByRole("button", { name: p.approveChosen }));
     // Each leaves its card with what was recorded.
     expect(await screen.findAllByRole("article")).not.toHaveLength(0);
+  });
+
+  const HOME: NonNullable<Proposal["new_property"]> = {
+    name: "Beach flat",
+    country: "IL",
+    currency: "ILS",
+    occupancy: "rented",
+    first_value: { date: "2025-01-05", month_only: false, amount: "900000.50", kind: "purchase" },
+    city: "Haifa",
+    street: "Example 12",
+    area_sqm: "82.5",
+    has_mortgage: null,
+    alike: [],
+  };
+  const home = (id: number, over: Partial<typeof HOME> = {}) =>
+    proposal(id, {
+      new_property: { ...HOME, ...over },
+      answer: { answer: "new_property", types: [], tags: [] },
+    });
+
+  it("shows a new property as its form has it, and adds it once ticked", async () => {
+    state.proposals = [home(5)];
+    state.writes["POST /api/proposals/approve"] = () => {
+      state.proposals = [];
+      return [200, { approved: [5], not_approved: [] }];
+    };
+    renderPage();
+    const found = within(await panel());
+    const text = (await panel()).textContent;
+    for (const words of ["Example 12", "Haifa", "Israel", "82.5", "Rented out", "Not said"])
+      expect(text).toContain(words);
+    expect(text).toMatch(/Purchase price.*900,000\.50.*05\/01\/2025/);
+    expect(text).toContain(p.effects.new_property);
+    fireEvent.click(found.getByRole("checkbox", { name: /A new property: .*Beach flat/ }));
+    fireEvent.click(found.getByRole("button", { name: p.approveChosen }));
+    await waitFor(() => {
+      expect(writes("POST")[0]?.body).toEqual({
+        proposals: [{ id: 5, seen: "seen-5", another: false }],
+      });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: p.title })).toBeNull();
+    });
+  });
+
+  it("asks whether one like a property that is there is another one, before it is added", async () => {
+    const like = (account_id: number, name: string, same_name: boolean, same_address: boolean) => ({
+      account_id,
+      name,
+      same_name,
+      same_address,
+    });
+    state.proposals = [
+      home(5, {
+        country: "US",
+        currency: "USD",
+        city: null,
+        street: null,
+        area_sqm: null,
+        has_mortgage: true,
+        first_value: { ...HOME.first_value, month_only: true, kind: "known_value" },
+        alike: [
+          like(7, "Beach flat", true, false),
+          like(8, "Old one", false, true),
+          like(9, "Both", true, true),
+        ],
+      }),
+    ];
+    state.writes["POST /api/proposals/approve"] = () => [
+      200,
+      { approved: [], not_approved: [{ id: 5, code: "bad_area" }] },
+    ];
+    renderPage();
+    const found = within(await panel());
+    expect(found.getByText(/already have a property called .*Beach flat/)).toBeInTheDocument();
+    expect(found.getByText(/Old one.* seems to be at the same address/)).toBeInTheDocument();
+    expect(found.getByText(/Both.*, with the same name and/)).toBeInTheDocument();
+    expect((await panel()).textContent).toMatch(/Known value.*01\/2025/);
+    expect((await panel()).textContent).toContain(p.effects.new_property_no_index);
+    const add = found.getByRole("checkbox", { name: /A new property/ });
+    const another = found.getByRole("checkbox", { name: p.home.another });
+    expect(add).toBeDisabled();
+    fireEvent.click(another);
+    fireEvent.click(add);
+    expect(add).toBeChecked();
+    fireEvent.click(another); // taken back: it isn't approved any more
+    expect(add).not.toBeChecked();
+    expect(found.getByRole("button", { name: p.approveChosen })).toBeDisabled();
+    fireEvent.click(another);
+    fireEvent.click(found.getByRole("button", { name: p.approveChosen }));
+    await waitFor(() => {
+      expect(writes("POST")[0]?.body).toEqual({
+        proposals: [{ id: 5, seen: "seen-5", another: true }],
+      });
+    });
+    // Refused as the property's own form refuses it.
+    const said = await screen.findByRole("alert");
+    expect(said).toHaveTextContent("Beach flat");
+    expect(said).toHaveTextContent(en.realEstate.form.errors.bad_area);
+  });
+
+  it("shows a property's details beside those it has now", async () => {
+    const changes: NonNullable<Proposal["details"]>["changes"] = [
+      { field: "name", now: "Home", proposed: "Our flat" },
+      { field: "occupancy", now: "rented", proposed: "lived_in" },
+      { field: "city", now: "Haifa", proposed: "Jerusalem" },
+      { field: "area_sqm", now: "80", proposed: "82.5" },
+      { field: "has_mortgage", now: null, proposed: "false" },
+    ];
+    const details = { account_id: 7, name: "Home", country: "IL", changes };
+    const answer = { answer: "details", types: [], tags: [] };
+    state.proposals = [
+      proposal(5, { details, answer }),
+      proposal(6, {
+        details: {
+          ...details,
+          changes: [
+            { field: "has_mortgage", now: "false", proposed: "true" },
+            { field: "occupancy", now: "lived_in", proposed: "rented" },
+          ],
+        },
+        answer,
+      }),
+    ];
+    renderPage();
+    const found = within(await panel());
+    expect(found.getAllByRole("checkbox", { name: /Details of .*Home/ })).toHaveLength(2);
+    const text = (await panel()).textContent.replace(/[\u2066-\u2069]/g, "");
+    for (const words of [
+      "Our flat (now: Home)",
+      "Lived in (now: Rented out)",
+      "Jerusalem (now: Haifa)",
+      "82.5 m² (now: 80 m²)",
+      "No (now: not known)",
+      "Yes (now: No)",
+      `${p.effects.details_city} ${p.effects.details_lived_in}`,
+      `${p.effects.details} ${p.effects.details_rented}`,
+    ])
+      expect(text).toContain(words);
   });
 
   it("shows the types suggested for a file's actions", async () => {

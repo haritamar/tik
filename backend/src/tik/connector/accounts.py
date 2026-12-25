@@ -38,6 +38,12 @@ NUMBERS_LEFT_OUT = (
     '"See this portfolio\'s balances, returns and transactions". Never guess any of them.'
 )
 
+MORTGAGE = {
+    None: "whether it has a mortgage isn't said",
+    True: "it has a mortgage",
+    False: "it has no mortgage",
+}
+
 
 class RowDays(BaseModel):
     """Days on which a row may be added to the account."""
@@ -56,6 +62,7 @@ class PropertyAbout(BaseModel):
     street: str | None = Field(description="with the house number")
     area_sqm: Money | None
     occupancy: Occupancy
+    has_mortgage: bool | None = Field(description="null: the person didn't say")
     sales_link: str | None = Field(
         description="the page of sales at its address on nadlan.gov.il, for the person to open and "
         "look at themselves: never open or read it for them"
@@ -157,6 +164,7 @@ def _about(
         property=None if details is None else PropertyAbout(
             country=details.country, city=details.city, street=details.street,
             area_sqm=details.area_sqm, occupancy=details.occupancy,
+            has_mortgage=details.has_mortgage,
             sales_link=nadlan_url(details.nadlan_page),
         ),
     )  # fmt: skip
@@ -180,6 +188,7 @@ def _text(a: AccountAbout, number_left_out: bool) -> str:
         where = ", ".join(x for x in (p.street, p.city, p.country) if x)
         area = f"{p.area_sqm:f} m²" if p.area_sqm is not None else "area not known"
         said.append(f"address {where}; {area}; {_words(p.occupancy)}")
+        said.append(MORTGAGE[p.has_mortgage])
         said.append(
             f"known from {day(a.covered[0].start)} on" if a.covered else "it has no value yet"
         )

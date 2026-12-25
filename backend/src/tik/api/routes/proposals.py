@@ -3,13 +3,15 @@
 signed in to the app. The connector's token opens none of these routes.
 
 Approving records the answer through the function the question's own route uses, so whatever that
-route checks is checked here too, and the answer is the approver's."""
+route checks is checked here too, and the answer is the approver's. A property is added, and its
+details are changed, through the functions behind its form."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
-from typing import Annotated, Any
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks
 from pydantic import Field
@@ -46,15 +48,30 @@ from tik.api.figures_cache import uncached
 from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
 from tik.api.routes import datahealth, imports, tags
-from tik.api.schemas import Id, In, Out, UnknownActionOut
+from tik.api.schemas import Id, In, Money, Out, UnknownActionOut
 from tik.config import Settings
 from tik.db.backup import backup_database
-from tik.db.enums import ProposalStatus, SecurityKind, TransactionType, TransferOutcome
-from tik.db.models import Account, Import, Portfolio, Proposal, Security, User
+from tik.db.enums import (
+    Occupancy,
+    PropertyValueKind,
+    ProposalStatus,
+    SecurityKind,
+    TransactionType,
+    TransferOutcome,
+)
+from tik.db.models import Account, Import, Portfolio, Property, Proposal, Security, User
 from tik.importers.base import ParseError
 from tik.ingest import same_fund
 from tik.ingest.errors import ImportError_
 from tik.ingest.merge_securities import MergeConflictError
+from tik.properties import (
+    CURRENCIES,
+    PropertyError,
+    add_property,
+    after_added,
+    index_of,
+    set_details,
+)
 from tik.proposals import Asked, Kind, State
 from tik.reconcile.closed import ClosedError, answer_closed
 from tik.reconcile.freshness import local_today
@@ -88,11 +105,57 @@ class ActionTypeOut(Out):
     type: TransactionType
 
 
+class HomeValueOut(Out):
+    date: date
+    month_only: bool
+    amount: Money
+    kind: PropertyValueKind
+
+
+class AlikePropertyOut(Out):
+    account_id: int
+    name: str
+    same_name: bool
+    same_address: bool
+
+
+class NewHomeOut(Out):
+    """No question of tik's: a property the assistant suggests adding."""
+
+    name: str
+    country: str
+    currency: str
+    occupancy: Occupancy
+    first_value: HomeValueOut
+    city: str | None
+    street: str | None
+    area_sqm: Money | None
+    has_mortgage: bool | None = Field(description="null: not said")
+    alike: list[AlikePropertyOut] = Field(
+        description="the portfolio's properties with its name or address: ask whether it is another"
+    )
+
+
+class DetailChangeOut(Out):
+    field: Literal["name", "occupancy", "city", "street", "area_sqm", "has_mortgage"]
+    now: str | None = Field(description="null: not known. A yes or no is true or false")
+    proposed: str
+
+
+class HomeDetailsOut(Out):
+    """Nor this: details of a property that the assistant suggests changing."""
+
+    account_id: int
+    name: str
+    country: str
+    changes: list[DetailChangeOut]
+
+
 class ProposedAnswerOut(Out):
     answer: str = Field(
         description="none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, "
         "elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a "
-        "security's kind · types (a file's actions) · tags"
+        "security's kind · types (a file's actions) · tags · new_property · details (a property's)"
     )
     account_id: int | None = Field(None, description="arrival: where the units arrived")
     track_id: int | None = None
@@ -123,11 +186,16 @@ class ProposalOut(Out):
     security_kind: KindQuestionOut | None = None
     actions: ActionsAskedOut | None = None
     tags: TagsAskedOut | None = None
+    new_property: NewHomeOut | None = None
+    details: HomeDetailsOut | None = None
 
 
 class ApproveProposalIn(In):
     id: Id
     seen: Annotated[str, Field(max_length=64, description="`seen` of the proposal as shown")]
+    another: bool = Field(
+        False, description="a new property is another one than those in its `alike`"
+    )
 
 
 class ApproveProposalsIn(In):
@@ -138,7 +206,8 @@ class NotApprovedOut(Out):
     id: int
     code: str = Field(
         description="why: proposal_gone (it ended, or was decided on), proposal_changed (its "
-        "question reads otherwise than was shown), or what the question's own route answers"
+        "question reads otherwise than was shown), same_property (the portfolio has one with "
+        "its name or address, and `another` wasn't said), or what the question's own route answers"
     )
 
 
@@ -147,7 +216,41 @@ class ApprovedOut(Out):
     not_approved: list[NotApprovedOut]
 
 
+def _new_home(session: Session, p: Proposal) -> NewHomeOut:
+    home = proposals.new_home(p)
+    v = home.first
+    return NewHomeOut(
+        name=home.name, country=home.country, currency=CURRENCIES[home.country],
+        occupancy=home.occupancy, city=home.city, street=home.street, area_sqm=home.area_sqm,
+        has_mortgage=home.has_mortgage,
+        first_value=HomeValueOut(date=v.day, month_only=v.month_only, amount=v.amount, kind=v.kind),
+        alike=[AlikePropertyOut.model_validate(a) for a in proposals.alike_now(session, p)],
+    )  # fmt: skip
+
+
+def _written(value: proposals.Detail) -> str | None:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return f"{value:f}" if isinstance(value, Decimal) else value
+
+
+def _details(session: Session, p: Proposal) -> HomeDetailsOut:
+    account_id = proposals.home_of(p)
+    return HomeDetailsOut(
+        account_id=account_id, name=session.get_one(Account, account_id).display_name,
+        country=session.get_one(Property, account_id).country,
+        changes=[DetailChangeOut.model_validate(
+            {"field": c.field, "now": _written(c.now), "proposed": _written(c.proposed)}
+        ) for c in proposals.changes_now(session, p)],
+    )  # fmt: skip
+
+
 def _question(session: Session, p: Proposal, q: Asked | None) -> dict[str, Any]:
+    kind = proposals.kind_of(p.subject)
+    if kind is Kind.HOME:
+        return {"new_property": _new_home(session, p)}
+    if kind is Kind.DETAILS:
+        return {"details": _details(session, p)}
     if q is None:
         security_id = proposals.tagged_security(p)
         name = session.get_one(Security, security_id).name
@@ -201,7 +304,8 @@ def list_proposals(
         q = asked.get(p.subject)
         sender = session.get(User, p.user_id) if p.user_id is not None else None
         out.append(ProposalOut(
-            id=p.id, seen=proposals.token(p, q), mine=sender is not None and sender.id == user_id,
+            id=p.id, seen=proposals.token(session, p, q),
+            mine=sender is not None and sender.id == user_id,
             sender=None if sender is None else sender.name or sender.email,
             reason=p.reason, source=p.source, created_at=p.created_at, answer=_answer(p),
             **_question(session, p, q),
@@ -212,7 +316,20 @@ def list_proposals(
 # Those that say more about the accounts come first (quiet days before transfers, as in the CLI's
 # questions), and joining two entries last, as it changes which security the others are about.
 ORDER = (Kind.QUIET, Kind.SPLIT, Kind.TRANSFER, Kind.TRACK, Kind.CLOSED, Kind.SECURITY,
-         Kind.TAGS, Kind.ACTIONS, Kind.FUND)  # fmt: skip
+         Kind.TAGS, Kind.DETAILS, Kind.HOME, Kind.ACTIONS, Kind.FUND)  # fmt: skip
+
+
+def _add_home(session: Session, portfolio: Portfolio, p: Proposal) -> None:
+    home = proposals.new_home(p)
+    details = add_property(
+        session, portfolio, name=home.name, country=home.country, occupancy=home.occupancy,
+        first=home.first, today=local_today(), index_series=index_of(home.country, home.city),
+        city=home.city, street=home.street, area_sqm=home.area_sqm,
+        has_mortgage=home.has_mortgage,
+    )  # fmt: skip
+    after_added(session, details)
+    # For the assistant, which goes on with its rows and values (`list_prepared`).
+    p.answer = p.answer | {"account": details.account_id}
 
 
 def _record(
@@ -221,7 +338,14 @@ def _record(
 ) -> None:  # fmt: skip
     """The answer, as the approver's own. What an admin alone may answer is never among them.
     `healths`: the accounts' health now, for an answer about a transfer."""
-    answer = p.answer["answer"]
+    answer, kind = p.answer["answer"], proposals.kind_of(p.subject)
+    if kind is Kind.HOME:
+        _add_home(session, portfolio, p)
+        return
+    if kind is Kind.DETAILS:
+        details = session.get_one(Property, proposals.home_of(p))
+        set_details(session, details, proposals.as_details(p.answer["details"]))
+        return
     if q is None:
         tags.add_tags(session, portfolio, proposals.tagged_security(p), p.answer["tags"])
         return
@@ -273,7 +397,7 @@ def _refusal(record: Callable[[], None]) -> str | None:
         record()
     except ApiError as e:
         return e.code
-    except (DepositError, TrackLinkError, ClosedError) as e:
+    except (DepositError, TrackLinkError, ClosedError, PropertyError) as e:
         return e.code
     except (same_fund.QuestionClosedError, KindClosedError):
         return "question_closed"
@@ -318,7 +442,7 @@ def approve_proposals(
     healths: dict[int, AccountHealth] = {}
     with uncached(session):  # what is checked is what the lock holds
         found = {p.id: p for p in proposals.waiting_for(session, portfolio.id)}
-        chosen = {c.id: c.seen for c in body.proposals}
+        chosen = {c.id: c for c in body.proposals}
         refused |= dict.fromkeys(chosen.keys() - found.keys(), "proposal_gone")
         asked = proposals.by_subject(proposals.asked_now(session, settings, portfolio.id))
         order = sorted(
@@ -341,8 +465,11 @@ def approve_proposals(
             if state is State.GONE:
                 refused[id_] = "proposal_gone"
                 continue
-            if state is State.READING or proposals.token(p, q) != chosen[id_]:
+            if state is State.READING or proposals.token(session, p, q) != chosen[id_].seen:
                 refused[id_] = "proposal_changed"
+                continue
+            if kind is Kind.HOME and not chosen[id_].another and proposals.alike_now(session, p):
+                refused[id_] = "same_property"
                 continue
             about = None if q is None else q.about
             if isinstance(about, Import) and not proposals.types_agree(p, about, typed):

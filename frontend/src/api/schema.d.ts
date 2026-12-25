@@ -3443,6 +3443,17 @@ export interface components {
       currency: string;
       property_item: components["schemas"]["PropertyItem"] | null;
     };
+    /** AlikePropertyOut */
+    AlikePropertyOut: {
+      /** Account Id */
+      account_id: number;
+      /** Name */
+      name: string;
+      /** Same Name */
+      same_name: boolean;
+      /** Same Address */
+      same_address: boolean;
+    };
     /** AllocationOut */
     AllocationOut: {
       /**
@@ -3639,6 +3650,12 @@ export interface components {
        * @description `seen` of the proposal as shown
        */
       seen: string;
+      /**
+       * Another
+       * @description a new property is another one than those in its `alike`
+       * @default false
+       */
+      another: boolean;
     };
     /** ApproveProposalsIn */
     ApproveProposalsIn: {
@@ -4677,6 +4694,21 @@ export interface components {
        */
       version: string;
     };
+    /** DetailChangeOut */
+    DetailChangeOut: {
+      /**
+       * Field
+       * @enum {string}
+       */
+      field: "name" | "occupancy" | "city" | "street" | "area_sqm" | "has_mortgage";
+      /**
+       * Now
+       * @description null: not known. A yes or no is true or false
+       */
+      now: string | null;
+      /** Proposed */
+      proposed: string;
+    };
     /** DeviceAddressIn */
     DeviceAddressIn: {
       /**
@@ -5371,6 +5403,33 @@ export interface components {
       manual: boolean;
     };
     /**
+     * HomeDetailsOut
+     * @description Nor this: details of a property that the assistant suggests changing.
+     */
+    HomeDetailsOut: {
+      /** Account Id */
+      account_id: number;
+      /** Name */
+      name: string;
+      /** Country */
+      country: string;
+      /** Changes */
+      changes: components["schemas"]["DetailChangeOut"][];
+    };
+    /** HomeValueOut */
+    HomeValueOut: {
+      /**
+       * Date
+       * Format: date
+       */
+      date: string;
+      /** Month Only */
+      month_only: boolean;
+      /** Amount */
+      amount: string;
+      kind: components["schemas"]["PropertyValueKind"];
+    };
+    /**
      * HostingNoteOut
      * @description Where the data is kept, in the operator's own words (plain text, public).
      */
@@ -6035,13 +6094,43 @@ export interface components {
        */
       account_number?: string | null;
     };
+    /**
+     * NewHomeOut
+     * @description No question of tik's: a property the assistant suggests adding.
+     */
+    NewHomeOut: {
+      /** Name */
+      name: string;
+      /** Country */
+      country: string;
+      /** Currency */
+      currency: string;
+      occupancy: components["schemas"]["Occupancy"];
+      first_value: components["schemas"]["HomeValueOut"];
+      /** City */
+      city: string | null;
+      /** Street */
+      street: string | null;
+      /** Area Sqm */
+      area_sqm: string | null;
+      /**
+       * Has Mortgage
+       * @description null: not said
+       */
+      has_mortgage: boolean | null;
+      /**
+       * Alike
+       * @description the portfolio's properties with its name or address: ask whether it is another
+       */
+      alike: components["schemas"]["AlikePropertyOut"][];
+    };
     /** NotApprovedOut */
     NotApprovedOut: {
       /** Id */
       id: number;
       /**
        * Code
-       * @description why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), or what the question's own route answers
+       * @description why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), same_property (the portfolio has one with its name or address, and `another` wasn't said), or what the question's own route answers
        */
       code: string;
     };
@@ -7174,12 +7263,14 @@ export interface components {
       security_kind?: components["schemas"]["KindQuestionOut"] | null;
       actions?: components["schemas"]["ActionsAskedOut"] | null;
       tags?: components["schemas"]["TagsAskedOut"] | null;
+      new_property?: components["schemas"]["NewHomeOut"] | null;
+      details?: components["schemas"]["HomeDetailsOut"] | null;
     };
     /** ProposedAnswerOut */
     ProposedAnswerOut: {
       /**
        * Answer
-       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags
+       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's)
        */
       answer: string;
       /**
