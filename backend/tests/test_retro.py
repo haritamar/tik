@@ -604,11 +604,12 @@ def waited(*histories: Any, hours: float = 10) -> tuple[dict[str, float], dict[s
 def test_why_ready_issues_waited() -> None:
     ready = event("labeled", ago(hours=8), "ready")
     claimed = history(
-        issue(1, body=sections("`backend/src/tik/db/seed.py`")),
+        issue(1, body=sections("`backend/src/tik/cli.py`")),
         event("labeled", ago(hours=6), "in-progress"),
         event("closed", ago(hours=2)),
     )
-    overlapping = history(issue(2, body=sections("`backend/src/tik/db/`, `docs/x.md`")), ready)
+    # A folder that `check` refuses now (#434) still counts as what it was: an overlap.
+    overlapping = history(issue(2, body=sections("`backend/src/tik/`, `docs/x.md`")), ready)
     depending = history(issue(3, body=sections("`a.py`", "#1")), ready)
     asking = history(
         issue(4, body=sections("`b.py`")),
@@ -628,7 +629,7 @@ def test_why_ready_issues_waited() -> None:
             "check": 1,
         }
     )
-    assert paths == pytest.approx({"backend/src/tik/db/": 4})
+    assert paths == pytest.approx({"backend/src/tik/": 4})
 
 
 def test_waiting_for_a_worker_and_for_an_issue_without_touches() -> None:

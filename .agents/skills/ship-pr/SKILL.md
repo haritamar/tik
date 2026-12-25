@@ -65,8 +65,8 @@ widest). Plan, locale and generated files (`docs/plan/`, `docs/PLAN.md`, `he.jso
 (what a migration names).
 "Depends on" lists only the issues that must merge first, else `Nothing.`; anything
 softer ("coordinate with #N", "after #N would be nicer") goes under "Pointers". After
-`gh issue create`, run `python3 scripts/orchestrate.py check N`: it exits 1 with what the
-orchestrator can't read.
+`gh issue create`, run `python3 scripts/orchestrate.py check N`: it exits 1 with what has to
+change.
 
 A small follow-up needs only "What and why" (with the `file:line` and the failure scenario of
 a review finding) and "Done when". No names, account numbers, amounts or dates taken from real reports in an issue (the dates of

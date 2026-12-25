@@ -2118,7 +2118,7 @@ WIDE = [
 ABOVE_WIDE = ["backend/src/tik", "backend/src", "backend", "frontend"]
 
 
-@pytest.mark.parametrize("end", ["", "/", "/*", "/**"])
+@pytest.mark.parametrize("end", ["", "/", "/*", "/**", "/**/", "."])
 @pytest.mark.parametrize("folder", [*WIDE, *ABOVE_WIDE, "./backend/tests", "Backend/Tests"])
 def test_check_refuses_a_wide_folder_and_those_above_it(folder: str, end: str) -> None:
     assert orc.check(issue(1, f"`scripts/x.py`, `{folder}{end}`")) == [

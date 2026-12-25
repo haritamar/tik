@@ -337,22 +337,23 @@ WIDE = frozenset(
 def too_wide(path: str) -> bool:
     """Whether a path is one of the `WIDE` folders or a folder above one, however it is written
     (`backend/tests`, `./backend/tests/`, `backend/tests/**`, `.` for the whole repository)."""
-    folder = posixpath.normpath(path.strip().lower().rstrip("*").strip("/"))
+    folder = posixpath.normpath(path.strip().lower().rstrip("*./").lstrip("/"))
     return folder == "." or any(f"{wide}/".startswith(f"{folder}/") for wide in WIDE)
 
 
-def check(issue: Issue) -> list[str]:
+def check(issue: Issue, *, width: bool = True) -> list[str]:
     """What keeps a ready issue from being scheduled well, if anything (old#562): no Touches (it
     would run alone), Touches in prose (it would overlap everything), a very wide folder there (it
     would hold back most others, #434), or a Depends on with more than issue (or PR) numbers (prose
-    there reads as a hard dependency)."""
+    there reads as a hard dependency). Without `width`, a wide folder passes: the retro replays
+    waits from before the check refused them, which the overlap caused."""
     reasons = []
     touches = section(issue.body, "Touches")
     if touches is None:
         reasons.append("no `## Touches` section")
     elif not re.search(r"`[^`\n]+`", touches):
         reasons.append("`## Touches` names no backticked path")
-    elif wide := [f"`{p}`" for p in re.findall(r"`([^`\n]+)`", touches) if too_wide(p)]:
+    elif width and (wide := [f"`{p}`" for p in re.findall(r"`([^`\n]+)`", touches) if too_wide(p)]):
         reasons.append(
             f"`## Touches` names too wide a folder ({', '.join(dict.fromkeys(wide))}):"
             " name the files or a narrower folder"
