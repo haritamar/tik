@@ -1,18 +1,23 @@
-"""The connector keeps up with the app (docs/plan/21, "Tests that bind it"): every route that
-changes something and every question Data asks has a connector tool, or an entry here that says why
-not. An entry that is no longer true fails too: when the tool it names is built, move it."""
+"""The connector keeps up with the app (AGENTS.md, "Product principles"; docs/plan/21, "Tests that
+bind it"): every route that changes something, every kind of document tik reads and every question
+Data asks has a connector tool, an issue that builds one, or a reason for having none. A reason is
+one of `ONLY_IN_TIK`, which is the plan's list: "the person does it" isn't one. An entry that is no
+longer true fails too, and the PR that closes an issue named here moves its entries."""
 
 from __future__ import annotations
 
 import inspect
 import re
-from typing import get_args
+from collections.abc import Iterable
+from typing import NamedTuple, get_args
 
 from tik import waiting
 from tik.api.main import create_app
-from tik.api.schemas import ImportPatch
+from tik.api.schemas import AccountPatch, ImportPatch
+from tik.api.upload_schemas import StagedFileOut
 from tik.connector import questions
 from tik.connector.tools import TOOLS
+from tik.importers.detect import all_parsers
 
 # operationId -> the connector's tool that does it, or prepares it for a person to approve.
 BUILT: dict[str, str] = {
@@ -38,20 +43,59 @@ BUILT: dict[str, str] = {
     "setClassification": "suggest_security_facts",
     "addPropertyValue": "stage_property_values",
     "saveComparableSales": "stage_comparable_sales",
-    "updateAccount": "update_account",  # its name and expected report only
+    "updateAccount": "update_account",  # what it may set: `OF_AN_ACCOUNT`
 }
 
-# operationId -> the tool that will, and the issue that builds it.
-PLANNED: dict[str, tuple[str, int]] = {}
 
-UNDO = "takes back what a person decided: only they do, in tik"
-DELETE = "deletes: never through the connector"
-SIGN_IN = "the person's own sign-in, profile, keys or devices"
-ACCESS = "members and access: never through the connector"
-REPORT = "an official file: the person adds the institution's own, and an assistant never sends one"
-ADMIN = "only an admin does it, and a token never sees what an admin alone sees"
-CONNECTOR = "the connector's own pages: an assistant can't approve or change its own access"
-PROPERTY = "a property's own details, which the person enters; an assistant sends values and rows"
+class Issue(NamedTuple):
+    """The open issue that builds the tool, and the tool's name where the issue gives it."""
+
+    number: int
+    tool: str | None = None
+
+
+MORTGAGE = Issue(419, "stage_mortgage")
+NEW_PROPERTY = Issue(420)
+FILE = Issue(421)  # the original file, whatever its kind
+NEW_ACCOUNT = Issue(423)
+ABOUT_A_FILE = Issue(424)
+CORRECT_VALUE = Issue(425)
+SMALL_ANSWERS = Issue(426)
+FEEDBACK = Issue(427)
+
+# operationId -> the issue that builds its tool.
+PLANNED: dict[str, Issue] = {
+    "uploadImports": FILE,
+    "createUploadUrl": FILE,
+    "stageFromBucket": FILE,
+    "commitPriceFile": FILE,
+    "createProperty": NEW_PROPERTY,
+    "updateProperty": NEW_PROPERTY,
+    "createAccount": NEW_ACCOUNT,
+    "updatePropertyValue": CORRECT_VALUE,
+    "renameTag": SMALL_ANSWERS,
+    "updatePortfolio": SMALL_ANSWERS,
+    "checkPropertyAddress": SMALL_ANSWERS,
+    "answerPropertyAddress": SMALL_ANSWERS,
+    "dismissMortgageNotices": SMALL_ANSWERS,
+    "createFeedback": FEEDBACK,
+}
+
+# The only reasons for having no tool: what is done only in the app (docs/plan/21, "What each kind
+# of write does"). A new one is a decision of the maintainer's, written in the plan first.
+APPROVING = "approving, declining or undoing: only a person does, in tik"
+ACCESS = "members and access, an assistant's own too"
+SIGN_IN = "the person's own sign-in: their profile, keys and devices"
+DELETING = "deletes or discards"
+ADMIN = "a rebuild, or other work that only an admin does"
+GROUP = "an account's portfolio group"
+AUTO_SAVE = "saves fetched reports without asking"
+# Not an exception to the rule, which is about what a person enters, adds or answers.
+NOTHING_ENTERED = "enters nothing: a form's preview, or the app's own report of a crash"
+ONLY_IN_TIK = {
+    APPROVING, ACCESS, SIGN_IN, DELETING, ADMIN, GROUP, AUTO_SAVE, NOTHING_ENTERED,
+}  # fmt: skip
+
 EXEMPT: dict[str, str] = {
     "startRebuild": ADMIN,
     "answerCurrencyQuestion": ADMIN,
@@ -59,6 +103,8 @@ EXEMPT: dict[str, str] = {
     "undoSecurityAnswer": ADMIN,
     "answerSuggestion": ADMIN,
     "undoSuggestionAnswer": ADMIN,
+    "commitTrackFile": ADMIN,
+    "refreshMarketData": ADMIN,
     "signOut": SIGN_IN,
     "signOutEverywhere": SIGN_IN,
     "updateMe": SIGN_IN,
@@ -68,32 +114,7 @@ EXEMPT: dict[str, str] = {
     "setDeviceKind": SIGN_IN,
     "getDeviceStatus": SIGN_IN,
     "removeDevice": SIGN_IN,
-    "createPortfolio": "a token belongs to one portfolio that exists",
-    "updatePortfolio": "the portfolio's name and language, which the person sets",
-    "createAccount": "an account is made by its first file, or by the person",
-    "createFeedback": "feedback is the person's own words",
-    "reportClientCrash": "the app reports its own errors",
-    "deleteFeedback": DELETE,
-    "declineKeptFile": DELETE,
-    "commitPriceFile": REPORT,
-    "commitTrackFile": REPORT,
-    "uploadImports": REPORT,
-    "createUploadUrl": REPORT,
-    "stageFromBucket": REPORT,
-    "fetchReport": "fetches with the person's own keys, when they ask for it",
-    "discardImport": DELETE,
-    "answerAddedRows": "what a person answers about what an assistant sent: never the assistant",
-    "removeAddedRows": DELETE,
-    "removeSecuritySplit": UNDO,
-    "clearFundDetails": UNDO,
-    "undoQuiet": UNDO,
-    "undoSplit": UNDO,
-    "undoTransferAnswer": UNDO,
-    "undoTrackLink": UNDO,
-    "undoClosed": UNDO,
-    "refreshMarketData": "market data is fetched by tik's own job, and no tool fetches any",
-    "renameTag": "changes a tag on every security that has it: the person does, in tik",
-    "deleteTag": DELETE,
+    "createPortfolio": ACCESS,  # a connection is to one portfolio, which the person chose
     "updateMember": ACCESS,
     "removeMember": ACCESS,
     "inviteMember": ACCESS,
@@ -104,23 +125,65 @@ EXEMPT: dict[str, str] = {
     "removePerson": ACCESS,
     "approveRequest": ACCESS,
     "refuseRequest": ACCESS,
-    "previewComparableSales": "saves nothing: the form's preview before saveComparableSales",
-    "readSalesFile": "saves nothing: reads a file into that form",
-    "createProperty": PROPERTY,
-    "updateProperty": PROPERTY,
-    "checkPropertyAddress": PROPERTY,
-    "answerPropertyAddress": PROPERTY,
-    "dismissMortgageNotices": "only hides a suggestion on Data: the person's own choice",
-    "updatePropertyValue": "changes a value a person entered or approved: they do, in tik",
-    "deletePropertyValue": DELETE,
-    "deleteProperty": DELETE,
-    "agreeToConnect": CONNECTOR,
-    "declineToConnect": CONNECTOR,
-    "updateConnection": CONNECTOR,
-    "disconnect": CONNECTOR,
-    "approveProposals": CONNECTOR,
-    "declineProposal": CONNECTOR,
-    "undoAssistantChange": CONNECTOR,
+    "agreeToConnect": ACCESS,
+    "declineToConnect": ACCESS,
+    "updateConnection": ACCESS,
+    "disconnect": ACCESS,
+    "fetchReport": AUTO_SAVE,  # what it fetches is saved at once when it only adds rows
+    "deleteFeedback": DELETING,
+    "declineKeptFile": DELETING,
+    "discardImport": DELETING,
+    "removeAddedRows": DELETING,
+    "deleteTag": DELETING,
+    "deletePropertyValue": DELETING,
+    "deleteProperty": DELETING,
+    "answerAddedRows": APPROVING,  # what tik asks about what an assistant itself sent
+    "approveProposals": APPROVING,
+    "declineProposal": APPROVING,
+    "undoAssistantChange": APPROVING,
+    "removeSecuritySplit": APPROVING,
+    "clearFundDetails": APPROVING,
+    "undoQuiet": APPROVING,
+    "undoSplit": APPROVING,
+    "undoTransferAnswer": APPROVING,
+    "undoTrackLink": APPROVING,
+    "undoClosed": APPROVING,
+    "previewComparableSales": NOTHING_ENTERED,
+    "readSalesFile": NOTHING_ENTERED,  # fills that form; the file itself is in `DOCUMENTS`
+    "reportClientCrash": NOTHING_ENTERED,
+}
+
+# Every kind of document tik reads (a parser's class, or a `kind` of `StagedFileOut` that has no
+# parser) -> the tool that takes what it says, the issue that builds one, or one of `ONLY_IN_TIK`.
+# All files come through one route, so only this asks about a new kind. For one that holds what no
+# tool takes yet, sending the file isn't enough: people have the same document from institutions
+# tik doesn't read, so it needs a tool that takes its figures, as a mortgage's does.
+DOCUMENTS: dict[str, str | Issue] = {
+    "ManualHistory": "stage_rows",
+    "AddedRows": "stage_rows",
+    "OtsarTransactions": FILE,
+    "OtsarHoldings": FILE,
+    "OtsarStatement": FILE,
+    "ExcellenceTransactions": FILE,
+    "ExcellenceHoldings": FILE,
+    "ExcellenceEndOfDay": FILE,
+    "SparkTransactions": FILE,
+    "SparkHoldings": FILE,
+    "KrakenLedgers": FILE,
+    "IbkrFlex": FILE,
+    "PhoenixYearly": FILE,
+    "PhoenixCurrent": FILE,
+    "PhoenixQuarterly": FILE,
+    "PhoenixPolicyYearly": FILE,
+    "ClalYearly": FILE,
+    "ClalQuarterly": FILE,
+    "ClalPolicyYearly": FILE,
+    "ClalPolicyQuarterly": FILE,
+    "OtsarMortgageYearly": MORTGAGE,
+    "OtsarMortgageNotice": MORTGAGE,
+    "prices": FILE,
+    "sales": FILE,
+    "tracks": ADMIN,
 }
 
 # What Data asks or lists: its route -> the tool that says it, or why none does.
@@ -141,7 +204,7 @@ ASKED = {
 }
 NOT_ASKED = {
     "getHealth": "whether the server runs",
-    "listRebuildNotes": "a rebuild is never through the connector",
+    "listRebuildNotes": ADMIN,
     "listConfirmedQuiet": "answers already given, to change them in tik",
     "getOpenCounts": "only counts what list_open_questions lists",
     "listCurrencyQuestions": ADMIN,
@@ -161,12 +224,14 @@ KEYS = {
     "labels": "unknown_action",
 }
 
-# What the person is asked about a file that waits: field of `ImportPatch` -> the tool, or why none.
+# What the person is asked about a file that waits: field of `ImportPatch` -> the tool or the issue.
 OF_A_FILE = {"mappings": "list_open_questions"}
-NOT_OF_A_FILE = dict.fromkeys(
-    ("account_id", "new_account", "period", "as_of", "row_dates"),
-    "asked beside the file's preview, with what the file says: the person who adds it answers",
+PLANNED_OF_A_FILE = dict.fromkeys(
+    ("account_id", "new_account", "period", "as_of", "row_dates"), ABOUT_A_FILE
 )
+# What the person sets of an account: field of `AccountPatch` -> the tool, or why none.
+OF_AN_ACCOUNT = {"display_name": "update_account", "report_cadence": "update_account"}
+NOT_OF_AN_ACCOUNT = {"portfolio_group": GROUP, "auto_save_fetches": AUTO_SAVE}
 
 
 def operations() -> tuple[set[str], dict[str, str]]:
@@ -181,20 +246,49 @@ def operations() -> tuple[set[str], dict[str, str]]:
     return changing, reading
 
 
+def documents(parsers: Iterable[object]) -> set[str]:
+    """Every kind of document tik reads: the parsers', and the files that have a reader apart."""
+    apart = set(get_args(StagedFileOut.model_fields["kind"].annotation)) - {"report"}
+    return {type(p).__name__ for p in parsers} | apart
+
+
 def test_every_change_has_a_tool_or_a_reason() -> None:
     changing, _ = operations()
     entries = [*BUILT, *PLANNED, *EXEMPT]
     assert len(entries) == len(set(entries)), "an entry is in two lists"
     assert changing - set(entries) == set(), "a new route: give it a tool, or say why it has none"
     assert set(entries) - changing == set(), "these routes are gone"
-    assert all(EXEMPT.values())
+
+
+def test_every_kind_of_document_has_a_tool_or_a_reason() -> None:
+    read = documents(all_parsers())
+    assert read - DOCUMENTS.keys() == set(), (
+        "a new kind of document: which tool takes what it says?"
+    )
+    assert DOCUMENTS.keys() - read == set(), "tik no longer reads these"
+
+
+def test_a_new_kind_of_document_is_noticed() -> None:
+    class InventedReport:
+        pass
+
+    assert documents([*all_parsers(), InventedReport()]) - DOCUMENTS.keys() == {"InventedReport"}
+
+
+def test_a_reason_is_one_the_plan_lists() -> None:
+    names = {t.name for t in TOOLS}
+    of_documents = {v for v in DOCUMENTS.values() if isinstance(v, str)} - names
+    given = {*EXEMPT.values(), *NOT_OF_AN_ACCOUNT.values(), *of_documents}
+    assert given <= ONLY_IN_TIK, "not a reason: name a tool or an issue"
 
 
 def test_the_planned_tools_arent_built_and_the_built_ones_are() -> None:
     names = {t.name for t in TOOLS}
-    assert {tool for tool, _ in PLANNED.values()} & names == set(), "built: move it to BUILT"
+    issues = {*PLANNED.values(), *PLANNED_OF_A_FILE.values()}
+    issues |= {v for v in DOCUMENTS.values() if isinstance(v, Issue)}
+    assert {i.tool for i in issues} & names == set(), "built: name the tool instead of its issue"
     assert set(BUILT.values()) <= names
-    assert set(ASKED.values()) | set(OF_A_FILE.values()) <= names
+    assert {*ASKED.values(), *OF_A_FILE.values(), *OF_AN_ACCOUNT.values()} <= names
 
 
 def test_every_question_data_asks_is_listed() -> None:
@@ -205,7 +299,8 @@ def test_every_question_data_asks_is_listed() -> None:
     }  # fmt: skip
     assert ASKED.keys() & NOT_ASKED.keys() == set()
     assert of_data == ASKED.keys() | NOT_ASKED.keys()
-    assert set(ImportPatch.model_fields) == OF_A_FILE.keys() | NOT_OF_A_FILE.keys()
+    assert set(ImportPatch.model_fields) == OF_A_FILE.keys() | PLANNED_OF_A_FILE.keys()
+    assert set(AccountPatch.model_fields) == OF_AN_ACCOUNT.keys() | NOT_OF_AN_ACCOUNT.keys()
 
 
 def test_every_kind_of_question_is_listed() -> None:

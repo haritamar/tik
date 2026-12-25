@@ -147,6 +147,20 @@ The classes of defect earlier reviews found here, roughly most common first:
   details belong in unit tests. Backend-only changes rely on the API tests
   (`backend/tests/api/`), which should drive the whole flow over HTTP, as a user would.
 
+**The connector keeps up with the app** (AGENTS.md, "Product principles")
+- What a person can now enter, add or answer has a connector tool, or an open issue that the PR
+  names. Read `backend/tests/api/test_connector_coverage.py`'s diff: these are findings, as the test
+  can't judge them:
+  - a new exemption that isn't truly of its kind, or a new kind in `ONLY_IN_TIK` that the plan
+    doesn't list as decided by the maintainer. "The person does it" is no reason;
+  - an entry that names an issue which is closed, or which doesn't build that tool;
+  - a new kind of document whose figures no tool takes, marked as only sent as a file: people have
+    the same document from institutions tik doesn't read;
+  - a field or an answer added to a route that already has a tool, which the tool doesn't take.
+- A new tool, or a new kind of data in one, has its text in `get_instructions`
+  (`backend/src/tik/connector/instructions.py`) where the assistant must know what to send, what to
+  ask the person or what tik refuses. A tool without it is a finding.
+
 **Demo data**
 - A new table, page or value pages branch on comes with demo data (`backend/src/tik/demo/`). A new
   entry in the exemptions (`NO_DEMO_ROWS`, `NO_DEMO_VALUE` and `NOT_COVERED` in

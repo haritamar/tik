@@ -181,6 +181,12 @@ counted for this PR (step 6). A relative path, or none, leaves the agent out of 
   `frontend/src/api/schema.d.ts`.
 - Changed `backend/tests/synthetic/make_synthetic.py`: regenerate and commit the files.
 - Changed models: an Alembic migration, reviewed by hand; a new enum value needs a hand-written one.
+- **Can an assistant prepare it too?** Ask it before the PR opens, of everything a person can now
+  enter, add or answer, and of each new kind of document or figure tik reads (AGENTS.md, "Product
+  principles"). Either this PR has the connector's tool, with its text in `get_instructions`, or an
+  open issue builds it and the PR body names it, or it is one of the kinds done only in the app.
+  `backend/tests/api/test_connector_coverage.py` has the entry. A PR that builds a tool moves the
+  entries that name its issue.
 
 ## 3. Check locally
 

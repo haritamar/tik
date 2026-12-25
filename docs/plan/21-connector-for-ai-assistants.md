@@ -12,6 +12,24 @@ A person adds tik to their AI assistant by its address, signs in once, and can t
 - **The person chooses what an assistant may read.** Full details (balances, returns, transactions, account numbers) are a permission of their own, off until the person allows it.
 - **It never runs SQL,** and its instructions never tell an assistant to collect data from a website whose terms forbid it (#32).
 
+### The same as the app
+
+**What a person can enter, add or answer in tik, their assistant can prepare** (decided with the maintainer, 25/12/2026; #418). The tool comes in the same change as the app's own form, or an issue builds it. Approving stays the person's.
+
+**Only in the app** (decided with the maintainer, 11/12/2026 and 19/12/2026):
+
+- approving, declining and undoing answers, also those about what an assistant sent;
+- members and access, an assistant's own too, and making a portfolio, since a connection is to one the person chose;
+- sign-in and keys, with the person's own profile and devices;
+- deleting and discarding;
+- rebuilds and other admin work;
+- an account's portfolio group;
+- saving fetched reports without asking, and so starting a fetch, as what it brings is saved at once when it only adds rows.
+
+Nothing else is a reason for having no tool. Another kind of exception is a decision of the maintainer's, written here first. A route that enters nothing (a form's preview, the app's own report of a crash) isn't one.
+
+**Not built yet:** a property's mortgage (#419), a new property and its details (#420), an original file (#421), an account that no file makes (#423), the questions about a waiting file: its account, period and dates (#424), a correction to a saved property value (#425), and a tag's new name, the portfolio's name, the check of an address and notices to stop suggesting (#426). Whether an assistant may prepare feedback is open (#427).
+
 ### What each kind of write does
 
 | Kind | Examples | How it is applied |
@@ -22,7 +40,7 @@ A person adds tik to their AI assistant by its address, signs in once, and can t
 | Answers that change numbers | transfer pairs, what happened to units, quiet periods, the portfolio's own tags | proposed with a reason and a source; a manager of the portfolio approves them together on Data |
 | Shared security data | ticker, currency, manual price, split, fund fee and exposure, classification | suggested with a source link; an admin approves |
 | Harmless settings | an account's name, how often its report is expected | directly, logged, can be undone |
-| Never | members and access, sign-in, deleting, rebuilds, an account's portfolio group, saving fetched reports without asking | only in tik itself |
+| Never | what "The same as the app" lists: approving, members and access, sign-in and keys, deleting, rebuilds and other admin work, an account's portfolio group, saving fetched reports without asking | only in tik itself |
 
 ### Tools
 
@@ -246,7 +264,7 @@ A security is shared by every portfolio, so only an admin changes it (old#150; d
 - **An admin's view** of a suggestion holds no person, portfolio, amount of theirs or reason.
 - **The view** holds what the text says, and no figure the answer leaves out (`tests/api/test_connector_view.py`). The built page is shown in both languages and themes in a frame that may load nothing, calls no tool and opens the right address (`e2e/stagedRowsView.spec.ts`). Both read one sample of an answer.
 - **OAuth:** a used or expired code, a wrong verifier, `plain` or no challenge, a redirect address not in the document, another `resource`, a missing one, a request of another person, a document that names another `client_id`, an old refresh token within and after the 60 seconds, two refreshes with one token at once (on Postgres: one live pair is left, and using the replaced one ends the connection), a removed member, and a document address that leads to a private network (`tests/api/test_connector.py`, `tests/test_connector_clients.py`).
-- **Coverage stays complete:** a test lists every route that changes something and every question Data asks. Each has a connector tool or an exemption that says why, and an entry that is no longer true fails too, as with the demo's (docs/plan/20-demo-portfolio.md).
+- **Coverage stays complete** (`tests/api/test_connector_coverage.py`): a test lists every route that changes something, every kind of document tik reads and every question Data asks. Each has a connector tool, the issue that builds one, or a reason, which must be one of the kinds under "The same as the app". Documents are listed apart, by parser, since every file comes through one route. An entry that is no longer true fails too, as with the demo's (docs/plan/20-demo-portfolio.md).
 - **Two assistants:** before a release that changes sign-in or tools, adding the connector and staging a batch is tried in at least two. Claude Code can be tried against a tik on one's own computer (`claude mcp add --transport http`, then `claude mcp login`), over https with a certificate it is told to trust; the assistants on the web need a deployed one.
 
 ### What assistants require
