@@ -453,6 +453,31 @@ def test_the_number_stays_once_a_file_that_states_it_is_saved(ready: Assistant) 
     assert numbers(a) == {wrong: EXC_ACCOUNT, other: None}
 
 
+def test_the_number_stays_while_a_file_that_states_it_is_being_saved(ready: Assistant) -> None:
+    a, client = ready, ready.browser.client
+    wrong, other, (first, second) = two_on_one(a, None)
+    with db(client).sessions() as s:
+        s.get_one(Import, second).commit_run_id = 1
+        s.commit()
+    moved = client.patch(f"/api/imports/{first}", json={"account_id": other})
+    assert moved.status_code == 422
+    assert numbers(a) == {wrong: EXC_ACCOUNT, other: None}
+    with db(client).sessions() as s:
+        assert [s.get_one(Import, f).account_id for f in (first, second)] == [wrong, wrong]
+
+
+def test_an_accounts_own_number_moves_with_no_file(ready: Assistant) -> None:
+    """The account was made from the first report, with its number: no answer gave it."""
+    a, client = ready, ready.browser.client
+    files = [staged(f) for f in upload(client, *REPORTS).values()]
+    [own] = {f["account_id"] for f in files}
+    other = account(a, "Other", external_account_no=None)
+    for f in files:
+        moved = client.patch(f"/api/imports/{f['id']}", json={"account_id": other})
+        assert moved.status_code == 422
+    assert numbers(a) == {own: EXC_ACCOUNT, other: None}
+
+
 def test_a_number_that_a_report_states_is_never_replaced(ready: Assistant) -> None:
     """Two accounts whose numbers look alike, each from its own report, stay two."""
     client = ready.browser.client
