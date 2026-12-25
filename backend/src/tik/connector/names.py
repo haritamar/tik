@@ -1,5 +1,6 @@
 """How the connector names accounts and securities. An account's number, or a part of it, is a full
-detail, and a person may have typed one into a name: without that permission it is left out."""
+detail, and so are those of a property's mortgage. A person may have typed one into a name: without
+that permission it is left out."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from tik.connector.oauth import Caller
 from tik.connector.permissions import Permission
-from tik.db.models import Account, Security
+from tik.db.models import Account, LoanNotice, LoanYear, Security
 
 HIDDEN = "•••"
 PART = 4  # this many digits of a number in a row say too much
@@ -78,7 +79,16 @@ class Names:
         accounts = session.scalars(
             select(Account).where(Account.portfolio_id == who.portfolio_id).order_by(Account.id)
         ).all()
-        self._numbers = [a.external_account_no for a in accounts if a.external_account_no]
+        numbers = {a.external_account_no for a in accounts if a.external_account_no}
+        for column, account_id in (  # a mortgage's loans, and the bank accounts it is paid from
+            (LoanYear.number, LoanYear.account_id),
+            (LoanNotice.bank_account, LoanNotice.account_id),
+        ):
+            numbers |= set(
+                session.scalars(select(column).where(account_id.in_([a.id for a in accounts])))
+            )
+        # Longest first: a shorter one inside it would leave the rest of it in the name.
+        self._numbers = sorted(numbers, key=lambda n: (-len(n), n))
         self._stored = {a.id: a.display_name for a in accounts}
         self._shown = {
             i: name if self.details else hide_parts(name, self._numbers)

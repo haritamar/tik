@@ -35,7 +35,7 @@ from tik.db.enums import (
     SecurityKind,
     TransactionType,
 )
-from tik.db.models import Account, Import, Portfolio, Security, Transaction
+from tik.db.models import Account, Import, LoanNotice, LoanYear, Portfolio, Security, Transaction
 from tik.importers.manual import ACTIONS, PROPERTY_ACTIONS
 from tik.reconcile import fund_questions, health
 from tik.reconcile.freshness import local_today
@@ -781,6 +781,84 @@ def test_notices_that_differ_from_the_statement_are_said_without_the_amount(a: A
 
 
 # --- names and instructions --------------------------------------------------------------------
+
+
+def mortgage_numbers(a: Assistant, home: int, bank: str, loan: str | None = None) -> str:
+    """Reads a mortgage of the property, paid from `bank`; the number of its loan."""
+    client = a.browser.client
+    mortgages.imported(client, home, s=mortgages.statement(owed="0"), n=mortgages.notice(1))
+    with db(client).sessions.begin() as s:
+        s.scalars(select(LoanNotice)).one().bank_account = bank
+        first, *others = s.scalars(select(LoanYear).order_by(LoanYear.id)).all()
+        for other in others:
+            s.delete(other)
+        first.number = loan or first.number
+        assert set(s.scalars(select(Account.external_account_no))) == {None}
+        return first.number
+
+
+def rename(a: Assistant, account: int, name: str) -> None:
+    with db(a.browser.client).sessions.begin() as s:
+        s.get_one(Account, account).display_name = name
+
+
+def test_a_mortgages_numbers_are_hidden_in_names(a: Assistant) -> None:
+    client = a.browser.client
+    home = add(client, name="Flat", first_value=mortgages.BOUGHT)["account_id"]
+    other = add(client, name="Other", first_value=mortgages.BOUGHT)["account_id"]
+    loan, bank = mortgage_numbers(a, home, "908172"), "908172"
+    digits = "".join(c for c in loan if c.isdigit())
+    part = digits[2:6]
+    # The two share no part, so each is hidden for its own sake.
+    assert not {bank[i : i + 4] for i in range(3)} & {digits[i : i + 4] for i in range(len(digits))}
+    whole = [f"Flat {loan}, {part}, since 2019", f"Paid from {bank}, {bank[1:5]}"]
+    for account, name in zip((home, other), whole, strict=True):
+        rename(a, account, name)
+
+    def names() -> list[str]:
+        accounts = result(a, "list_accounts")[0]["accounts"]
+        return [x["name"] for x in accounts if x["id"] in (home, other)]
+
+    a.connect(pid(a.browser))
+    said = everything(a)
+    assert not [x for x in (loan, part, bank, bank[1:5]) if x in said]
+    assert names() == [f"Flat {HIDDEN}, {HIDDEN}, since 2019", f"Paid from {HIDDEN}, {HIDDEN}"]
+    [connection] = client.get("/api/connector/connections").json()
+    a.connect(pid(a.browser), "details", renew=connection["id"])
+    assert names() == whole
+
+
+def test_a_number_inside_another_leaves_nothing_of_it(a: Assistant) -> None:
+    home = add(a.browser.client, name="Flat", first_value=mortgages.BOUGHT)["account_id"]
+    loan = mortgage_numbers(a, home, "3456789", loan="12-3456789-01")
+    rename(a, home, f"Flat {loan}")
+    a.connect(pid(a.browser))
+    [found] = result(a, "list_accounts")[0]["accounts"]
+    assert found["name"] == f"Flat {HIDDEN}"
+
+
+def test_another_portfolios_mortgage_hides_nothing_here(a: Assistant) -> None:
+    """Or a name here would tell that the number is someone's."""
+    home = add(a.browser.client, name="Flat", first_value=mortgages.BOUGHT)["account_id"]
+    loan = mortgage_numbers(a, home, "908172")
+    second = a.browser.portfolio("Second")
+    with db(a.browser.client).sessions.begin() as s:
+        brokerage(s, s.get_one(Portfolio, second), f"Mine {loan}, 908172")
+    a.connect(second)
+    [found] = result(a, "list_accounts")[0]["accounts"]
+    assert found["name"] == f"Mine {loan}, 908172"
+
+
+def test_a_name_tells_nothing_of_a_short_loan_number(a: Assistant) -> None:
+    home = add(a.browser.client, name="Flat", first_value=mortgages.BOUGHT)["account_id"]
+    mortgage_numbers(a, home, "908172", loan="1-2-3")
+    a.connect(pid(a.browser), "settings")
+    said = [
+        result(a, "update_account", account_id=home, name=f"Flat {guess}")[0]["changes"][0]
+        for guess in ("123", "101", "12")
+    ]
+    assert [c["status"] for c in said] == ["refused", "refused", "changed"]
+    assert said[0]["says"] == said[1]["says"]
 
 
 def test_numbers_are_hidden_in_names() -> None:
