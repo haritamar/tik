@@ -35,6 +35,7 @@ SPARK = "spark_transactions.xlsx"
 HOLDINGS = "spark_holdings.xlsx"
 YEARLY = "yearly.pdf"
 GEMEL = {"new_account": {"name": "Savings", "kind": "gemel"}, "answer": "new"}
+FILE = ("import_id", "file_name", "institution", "report_kind", "asks")
 PERIOD = {"start": "2025-01-01", "end": "2025-06-30"}
 
 
@@ -104,7 +105,7 @@ def test_the_account_and_the_period_are_approved_as_the_persons_own(ready: Assis
     assert "It covers 01/01/2025 to 30/06/2025" in sent[1]["says"]
     assert now(a, file) == file  # nothing is settled yet
     waits = shown(a)
-    assert [p["file"] for p in waits] == [
+    assert [{k: p["file"][k] for k in FILE} for p in waits] == [
         {"import_id": file["id"], "file_name": SPARK, "institution": "spark",
          "report_kind": "transactions", "asks": asks} for asks in ("account", "period")
     ]  # fmt: skip
@@ -135,6 +136,7 @@ def test_an_account_the_portfolio_has(ready: Assistant) -> None:
     propose(a, sends(file, "account", answer=f"account:{ref['id']}"))
     [p] = shown(a)
     assert (p["answer"]["answer"], p["answer"]["account_id"]) == ("account", ref["id"])
+    assert "Spark Gemel (account" in result(a, "list_prepared")[1]
     assert approve(a, p)["approved"] == [p["id"]]
     assert now(a, file)["account_id"] == ref["id"]
 
@@ -431,10 +433,76 @@ def test_a_mortgages_file_is_of_a_property(ready: Assistant) -> None:
     assert q["question"].startswith("Which property is the mortgage file from Otsar Ha-Hayal")
     assert [o["answer"] for o in q["answers"]] == [f"account:{home}"]
     assert "It takes: account:" in refusal(a, sends(file, "account", answer="new"))
+    with db(a.browser.client).sessions.begin() as s:  # as once its property is deleted
+        imp = s.get_one(Import, file["id"])
+        kept = imp.preview_json
+        assert kept is not None
+        imp.preview_json = kept | {"account_question": kept["account_question"] | {
+            "candidates": [], "suggested_account_id": None}}  # fmt: skip
+    [q] = by_kind(a)["file_account"]
+    assert q["answers"] == [] and "propose_property" in q["why"]
+    assert "It takes: none yet" in refusal(a, sends(file, "account", answer=f"account:{home}"))
+    with db(a.browser.client).sessions.begin() as s:
+        s.get_one(Import, file["id"]).preview_json = kept
     propose(a, sends(file, "account", answer=f"account:{home}"))
     [p] = shown(a)
+    assert p["file"]["of_property"] is True
     assert approve(a, p)["approved"] == [p["id"]]
     assert now(a, file)["account_id"] == home
+
+
+def test_the_account_tik_thinks_it_is_can_be_chosen(ready: Assistant) -> None:
+    """A match found only after the file was added is the one suggested, with no list to choose
+    from. The number the file states goes to the account, which the person is told."""
+    a = ready
+    with db(a.browser.client).sessions.begin() as s:
+        portfolio = s.get_one(Portfolio, pid(a.browser))
+        like = brokerage(s, portfolio, "My broker", None, Institution.OTSAR).id
+    file = add(a, "otsar_transactions.xls")
+    number = file["preview"]["account_question"]["number"]
+    with db(a.browser.client).sessions.begin() as s:
+        imp = s.get_one(Import, file["id"])
+        assert imp.preview_json is not None
+        asked = imp.preview_json["account_question"]
+        imp.preview_json = imp.preview_json | {"account_question": asked | {
+            "decision": "confirm", "candidates": [], "suggested_account_id": like}}  # fmt: skip
+    [q] = by_kind(a)["file_account"]
+    assert [o["answer"] for o in q["answers"]] == [f"account:{like}", "new"]
+    assert f"It looks like My broker (account {like})." in q["why"]
+    propose(a, sends(file, "account", answer=f"account:{like}"))
+    [p] = shown(a)
+    assert (p["file"]["number"], p["file"]["of_property"]) == (number, False)
+    assert approve(a, p)["approved"] == [p["id"]]
+    with db(a.browser.client).sessions() as s:
+        assert s.get_one(Account, like).external_account_no == number
+
+
+def test_days_of_other_files_are_approved_with_a_new_account(ready: Assistant) -> None:
+    """The new account makes every file with none ask again whose it is, and nothing else."""
+    a = ready
+    file, holdings = add(a, SPARK), add(a, HOLDINGS)
+    propose(a, sends(file, "account", **GEMEL), sends(file, "period", **PERIOD),
+            sends(holdings, "date", day="2025-06-30"))  # fmt: skip
+    waits = shown(a)
+    assert approve(a, *waits) == {"approved": [p["id"] for p in waits], "not_approved": []}
+    done = now(a, holdings)
+    assert (done["as_of"], done["as_of_source"]) == ("2025-06-30", "user")
+    made = now(a, file)["account_id"]
+    assert not done["preview_outdated"]
+    question = done["preview"]["account_question"]
+    assert [c["account_id"] for c in question["candidates"]] == [made]
+
+
+def test_what_another_question_takes_isnt_dropped_silently(ready: Assistant) -> None:
+    a = ready
+    file = add(a, SPARK)
+    said = refusal(a, sends(file, "period", **PERIOD, day="2025-06-30", **{
+        "new_account": {"kind": "gemel"}}))  # fmt: skip
+    assert "doesn't take `new_account`, `day`" in said
+    made = patch(a, file, new_account={"account_kind": "gemel"})["account_id"]
+    holdings = add(a, HOLDINGS)
+    both = {"answer": f"account:{made}", "new_account": {"kind": "gemel"}}
+    assert "doesn't take `new_account`" in refusal(a, sends(holdings, "account", **both))
 
 
 def test_the_kinds_are_the_files_questions() -> None:

@@ -286,9 +286,8 @@ def _of_file(session: Session, q: FileQuestion) -> Asked:
         reads = [[r.file_row_index, r.raw_action, f"{r.amount.normalize():f}", str(r.within_from),
                   str(r.within_to)] for r in q.rows]  # fmt: skip
     subject = file_subject(q.imp.id, q.asks)
-    return Asked(
-        q.key, subject, _hash([subject, reads]), [q.imp.file_name, reads], q, reading=q.reading
-    )
+    shown = [q.imp.file_name, reads, None if q.account is None else q.account.number]
+    return Asked(q.key, subject, _hash([subject, reads]), shown, q, reading=q.reading)
 
 
 def file_now(session: Session, portfolio_id: int, subject: str) -> dict[str, Asked]:

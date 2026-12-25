@@ -14422,6 +14422,23 @@
           },
           "asks": {
             "$ref": "#/components/schemas/FileAsks"
+          },
+          "of_property": {
+            "type": "boolean",
+            "title": "Of Property",
+            "description": "account: it is a mortgage's file, of a property"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "account: the number the file states, which the account chosen gets"
           }
         },
         "type": "object",
@@ -14430,7 +14447,9 @@
           "file_name",
           "institution",
           "report_kind",
-          "asks"
+          "asks",
+          "of_property",
+          "number"
         ],
         "title": "FileAskedOut",
         "description": "What else a file that waits asks. `answer` has an account (or a new one's `name` and\n`account_kind`), a period (`start` and `end`), a `day` or `row_days`."

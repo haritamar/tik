@@ -9,6 +9,7 @@ added, and a property's details are changed, through the functions behind the ap
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
@@ -115,6 +116,10 @@ class FileAskedOut(Out):
     institution: Institution | None
     report_kind: ReportKind | None
     asks: FileAsks
+    of_property: bool = Field(description="account: it is a mortgage's file, of a property")
+    number: str | None = Field(
+        description="account: the number the file states, which the account chosen gets"
+    )
 
 
 class TagsAskedOut(Out):
@@ -358,6 +363,8 @@ def _question(session: Session, p: Proposal, q: Asked | None) -> dict[str, Any]:
         return {"file": FileAskedOut(
             import_id=imp.id, file_name=imp.file_name, institution=imp.institution,
             report_kind=imp.report_kind, asks=about.asks,
+            of_property=about.account is not None and not about.account.may_create,
+            number=None if about.account is None else about.account.number,
         )}  # fmt: skip
     fields = {
         Kind.QUIET: "quiet", Kind.SPLIT: "split", Kind.TRACK: "track", Kind.CLOSED: "closed",
@@ -606,8 +613,13 @@ def approve_proposals(
                     asked |= proposals.transfer_now(session, portfolio.id, p.subject, healths)
             elif kind in proposals.OF_A_FILE.values() and approved:
                 # An account made for another file, or anything else just recorded.
-                asked.pop(p.subject, None)
-                asked |= proposals.file_now(session, portfolio.id, p.subject)
+                before = asked.pop(p.subject, None)
+                fresh = proposals.file_now(session, portfolio.id, p.subject)
+                if kind is not Kind.FILE_ACCOUNT and before is not None and not before.reading:
+                    # Its preview is due only because of those: they change whose it may be, never
+                    # its days. Recording this one makes the preview again.
+                    fresh = {s: replace(q, reading=False) for s, q in fresh.items()}
+                asked |= fresh
             held = portfolio_security_ids(session, portfolio.id)
             state = proposals.state(session, p, asked, held, now)
             q = asked.get(p.subject)

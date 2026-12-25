@@ -243,6 +243,25 @@ def _row_dates(q: FileQuestion, sent: list[RowDay]) -> Answer:
     return {"answer": "dates", "rows": [{"row": r.row, "day": r.day.isoformat()} for r in given]}
 
 
+# The fields of an answer that only one question takes.
+FIELDS = {
+    FileAsks.ACCOUNT: {"new_account"},
+    FileAsks.PERIOD: {"start", "end"},
+    FileAsks.DATE: {"day"},
+    FileAsks.ROW_DATES: {"row_dates"},
+}
+
+
+def _only_its_fields(q: Asked, sent: ProposedAnswer) -> None:
+    """What another question takes is never dropped silently: the answer may be meant for it."""
+    takes = FIELDS[q.about.asks] if isinstance(q.about, FileQuestion) else set()
+    if sent.answer.startswith("account:"):
+        takes = set()
+    extra = [f for of in FIELDS.values() for f in sorted(of) if getattr(sent, f) and f not in takes]
+    if extra:
+        raise Refused(f"This answer doesn't take `{'`, `'.join(extra)}`. Send it without.")
+
+
 def _of_file(
     session: Session, names: Names, q: FileQuestion, sent: ProposedAnswer
 ) -> tuple[Answer, str, str]:
@@ -287,6 +306,7 @@ def _ready(
             "tik doesn't ask this now: it was answered, or never was one of its questions. Call "
             "list_open_questions again."
         )
+    _only_its_fields(q, sent)
     if isinstance(q.about, Import):
         stored = _types(q, sent)
         said = questions.question_of_file(q.about, names).question

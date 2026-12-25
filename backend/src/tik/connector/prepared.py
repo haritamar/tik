@@ -133,6 +133,8 @@ def _answer(names: Names, said: dict[str, Any]) -> str:
     if "types" in said:
         return ", ".join(t["type"] for t in said["types"])
     match said["answer"]:  # those about a waiting file
+        case "account":
+            return called(names.account(i)) if names.has(i := said["account"]) else f"account {i}"
         case "new":
             return names.note(f'a new account, "{said["name"]}"')
         case "period":
@@ -158,7 +160,7 @@ def _what(names: Names, p: Proposal) -> str:
         return f"tags for security {proposals.tagged_security(p)}: {', '.join(said['tags'])}"
     words = _answer(names, said)
     for field in ("account", "track"):
-        if field in said:
+        if field in said and said["answer"] != "account":
             words += f" ({field} {said[field]})"
     return f"an answer to question [{p.question}]: {words}"
 

@@ -5573,7 +5573,12 @@ describe("suggested answers", () => {
 
   // What a waiting file asks (#424): on its own card.
   type FileAsked = NonNullable<Proposal["file"]>;
-  const ofFile = (id: number, asks: FileAsked["asks"], over: Partial<Proposal["answer"]>) =>
+  const ofFile = (
+    id: number,
+    asks: FileAsked["asks"],
+    over: Partial<Proposal["answer"]>,
+    file: Partial<FileAsked> = {},
+  ) =>
     proposal(id, {
       file: {
         import_id: 1,
@@ -5581,6 +5586,9 @@ describe("suggested answers", () => {
         institution: "spark",
         report_kind: "transactions",
         asks,
+        of_property: false,
+        number: null,
+        ...file,
       },
       answer: { answer: asks, types: [], tags: [], ...over },
     });
@@ -5674,6 +5682,19 @@ describe("suggested answers", () => {
     await waitFor(() => {
       expect(found.queryByText(/Your assistant suggests:/)).toBeNull();
     });
+  });
+
+  it("says that the account gets the file's number, and calls a mortgage's a property", async () => {
+    const account = { answer: "account", account_id: 1 };
+    state.proposals = [
+      ofFile(6, "account", account, { number: "12-345" }),
+      ofFile(7, "account", account, { of_property: true }),
+    ];
+    renderPage();
+    const list = within(await panel());
+    expect(list.getByText(/gets the number .*12-345/)).toBeInTheDocument();
+    expect(list.getByText(/Which property is the file .*report\.xlsx.* for\?/)).toBeVisible();
+    expect(list.getByText(new RegExp(p.effects.file_property))).toBeInTheDocument();
   });
 
   it.each([

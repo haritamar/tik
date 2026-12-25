@@ -5122,6 +5122,16 @@ export interface components {
       institution: components["schemas"]["Institution"] | null;
       report_kind: components["schemas"]["ReportKind"] | null;
       asks: components["schemas"]["FileAsks"];
+      /**
+       * Of Property
+       * @description account: it is a mortgage's file, of a property
+       */
+      of_property: boolean;
+      /**
+       * Number
+       * @description account: the number the file states, which the account chosen gets
+       */
+      number: string | null;
     };
     /**
      * FileAsks

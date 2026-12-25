@@ -261,6 +261,8 @@ function HomeChanges({ details }: { details: NonNullable<Proposal["details"]> })
 /** What approving it does, as a key of `data.proposals.effects`. */
 function effectOf(p: Proposal): string {
   if (p.security_kind) return "kind";
+  if (p.file?.of_property) return "file_property";
+  if (p.file?.number != null && p.answer.answer === "account") return "file_account_number";
   if (p.file) return `file_${p.file.asks}`;
   if (p.new_property) {
     const { country, city } = p.new_property;
@@ -309,7 +311,11 @@ function What({
         <bdi>{p.source}</bdi>
       </Line>
       <Line label={t("data.proposals.effect")}>
-        {[effectOf(p), ...usesOf(p)].map((key) => t(`data.proposals.effects.${key}`)).join(" ")}
+        {[effectOf(p), ...usesOf(p)]
+          .map((key) =>
+            t(`data.proposals.effects.${key}`, { number: isolate(p.file?.number ?? "") }),
+          )
+          .join(" ")}
       </Line>
     </Stack>
   );
@@ -507,7 +513,9 @@ export function SuggestedAnswers({
           : new_account
             ? t("data.proposals.account.question", { name: isolate(new_account.name) })
             : file
-              ? t(`data.proposals.file.questions.${file.asks}`, { file: isolate(file.file_name) })
+              ? t(`data.proposals.file.questions.${file.of_property ? "property" : file.asks}`, {
+                  file: isolate(file.file_name),
+                })
               : tags && (
                   <SecurityLink id={tags.security_id}>
                     {t("data.proposals.tagsQuestion", {
