@@ -1,6 +1,6 @@
 """connector for AI assistants: the assistants people connected, and how they sign in (#299)
 
-Only new tables, which nothing writes unless `TIK_CONNECTOR=1`, so the previous release (after a
+Only new tables, which nothing writes unless the connector is on, so the previous release (after a
 rollback) ignores them and runs as before. It runs as is on SQLite and Postgres.
 
 Revision ID: fcfc6cf16dd7

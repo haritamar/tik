@@ -24,7 +24,9 @@ from tik.config import (
     REPO_ROOT,
     ConfigError,
     check_listen_address,
+    connector_enabled,
     get_auth_config,
+    get_hosting_note,
     get_settings,
     jobs_elsewhere,
     storage_backend,
@@ -1565,7 +1567,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
                 "more than one worker only hosted, where jobs run apart from the app (TIK_TASK_JOB)"
             )
             return 1
-        get_auth_config()
+        auth = get_auth_config()
+        get_hosting_note(auth)
+        connector_enabled(auth)
         check_listen_address(args.host)
     except ConfigError as e:
         print(e)

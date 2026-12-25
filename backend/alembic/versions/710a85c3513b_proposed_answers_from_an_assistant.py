@@ -1,6 +1,6 @@
 """proposed answers from an assistant (#307)
 
-Only a new table, which nothing writes unless `TIK_CONNECTOR=1` (and the demo's build), so the
+Only a new table, which nothing writes unless the connector is on (and the demo's build), so the
 previous release (after a rollback) ignores it and runs as before; deleting a portfolio takes its
 rows along. It doesn't move the data version: a proposal counts in no figure. It runs as is on
 SQLite and Postgres.

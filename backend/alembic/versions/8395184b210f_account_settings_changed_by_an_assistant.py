@@ -1,6 +1,6 @@
 """account settings changed by an assistant (#309)
 
-Only a new table, which nothing writes unless `TIK_CONNECTOR=1`, so the previous release (after a
+Only a new table, which nothing writes unless the connector is on, so the previous release (after a
 rollback) ignores it and runs as before: an account, a person or a portfolio it deletes takes the
 rows along, or its name off them. It doesn't move the data version: the account's own row does. It
 runs as is on SQLite and Postgres.
