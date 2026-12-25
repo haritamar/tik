@@ -213,8 +213,8 @@ file. Read the coverage of the touched files only (`missing_lines` and `missing_
 
 The whole suite runs locally in one case only: on the final commit when GitHub Actions can't run
 (`just test`, `just e2e` and the rest of AGENTS.md's list). A rebased head gets step 6's shorter
-checks. Postgres is apart: CI runs only the marked tests there, so a change to how tik uses the database also gets one
-`just test-pg` from the lead (AGENTS.md, "Tests").
+checks. Postgres is apart: CI runs only the marked tests there, so a change to how tik uses the
+database also gets one `just test-pg` from the lead (AGENTS.md, "Tests").
 
 ## 4. Commit, push, open the PR
 
