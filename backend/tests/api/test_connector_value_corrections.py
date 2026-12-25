@@ -196,14 +196,18 @@ def rent_from(a: Assistant, home: int) -> None:
     assert commit(a.browser.client, imp["id"]).status_code == 200
 
 
-def test_a_start_after_a_recorded_row_says_its_day_only_with_full_details(a: Assistant) -> None:
+def test_a_start_after_a_recorded_row_is_told_only_with_full_details(a: Assistant) -> None:
     home = flat(a)
     rent_from(a, home)
     a.connect(pid(a.browser), "prepare")
-    why = refusal(a, home, first_of(a, home), date="2025-03-01")
-    assert "after a row" in why and "2025-02-01" not in why
+    of = first_of(a, home)
+    fits, after = correct(a, home, of, date="2025-02-01"), correct(a, home, of, date="2025-02-02")
+    assert fits[0]["notes"] == after[0]["notes"] and len(after[0]["notes"]) == 2
+    assert fits[0]["says"] == after[0]["says"] and "2025-02-01" not in str(after)
+    [p] = shown(a)
+    assert approve(a, p)["not_approved"] == [{"id": p["id"], "code": "rows_before"}]
     a.connect(pid(a.browser), "prepare", "details")
-    assert "2025-02-01" in refusal(a, home, first_of(a, home), date="2025-03-01")
+    assert "2025-02-01" in refusal(a, home, of, date="2025-02-02")
 
 
 def paid(a: Assistant, home: int, amount: str) -> None:
@@ -355,6 +359,33 @@ def test_a_value_changed_or_deleted_meanwhile_ends_it_and_says_why(
     if how == "deleted":  # on SQLite the next one can get its id
         valued(a, home, amount="1")
         assert shown(a) == []
+
+
+@pytest.mark.parametrize("form", ["value", "details"])
+def test_one_whose_value_was_changed_and_changed_back_stays_ended(
+    ready: Assistant, form: str
+) -> None:
+    a, client, home = ready, ready.browser.client, flat(ready)
+    of = first_of(a, home)
+    correct(a, home, of, date="2025-01-02")
+    [p] = shown(a)
+    url = f"/api/properties/{home}"
+
+    def typed(amount: str) -> None:
+        body = BOUGHT | {"amount": amount}
+        if form == "value":
+            resp = client.put(f"{url}/values/{of}", json=body)
+        else:
+            resp = client.patch(url, json={"first_value": body})
+        assert resp.status_code == 200, resp.text
+
+    typed(SECRET)  # saved as it was: nothing changed
+    assert shown(a) == [p]
+    typed("5")
+    assert statuses(a) == ["ended"]
+    assert send(a, p)["not_approved"] == [{"id": p["id"], "code": "value_changed"}]
+    typed(SECRET)
+    assert shown(a) == [] and send(a, p)["not_approved"][0]["code"] == "proposal_gone"
 
 
 def test_a_deleted_property_ends_its_corrections(ready: Assistant) -> None:

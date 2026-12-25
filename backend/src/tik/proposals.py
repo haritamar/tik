@@ -519,6 +519,27 @@ def correction_now(session: Session, p: Proposal) -> Correction | None:
     ))  # fmt: skip
 
 
+def end_changed_corrections(session: Session, portfolio_id: int) -> None:
+    """A person changed or deleted a property's value: a correction to it ends, and doesn't come
+    back with the value."""
+    now = datetime.now(UTC)
+    for p in waiting_for(session, portfolio_id):
+        if kind_of(p.subject) is Kind.VALUE and correction_now(session, p) is None:
+            end(p, now)
+
+
+def value_changed(session: Session, portfolio_id: int, proposal_id: int) -> bool:
+    """Whether it was a correction that ended because its value is no longer what it was."""
+    p = session.get(Proposal, proposal_id)
+    return (
+        p is not None
+        and p.portfolio_id == portfolio_id
+        and p.status in (ProposalStatus.WAITING, ProposalStatus.ENDED)
+        and kind_of(p.subject) is Kind.VALUE
+        and correction_now(session, p) is None
+    )
+
+
 def state(
     session: Session, p: Proposal, asked: dict[str, Asked], held: set[int], now: datetime
 ) -> State:

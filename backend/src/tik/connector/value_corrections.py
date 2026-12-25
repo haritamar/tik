@@ -33,9 +33,13 @@ AMOUNT_NOT_SAID = (
     "full details. They see both in tik"
 )
 FIELDS = {"date": "its day", "kind": "its kind", "amount": "its amount"}
-# Without full details these aren't told: what was paid of the price, and the days of rows.
-PAYMENTS = {"payments_above_price", "typed_payments_above_price"}
-ROWS_BEFORE = "the property would start after a row that is recorded on it"
+# Refusals that aren't told without full details, or sending guesses would find what was paid of the
+# price, or the day of the first row. They are checked last, so all else fits.
+NOT_TOLD = {"payments_above_price", "typed_payments_above_price", "rows_before"}
+ROWS_NOT_SAID = (
+    "tik checks that the property doesn't start after a row that is recorded on it. The person "
+    "sees the result in tik: it isn't said here, as they didn't allow full details"
+)
 
 
 class ProposedCorrection(ToolAnswer):
@@ -76,10 +80,8 @@ def _check(
     try:
         new_value(session, details, given, today, beside=beside)
     except PropertyError as e:
-        if names.details:
+        if names.details or e.code not in NOT_TOLD:
             raise _refused(str(e)) from None
-        if e.code not in PAYMENTS:  # which is checked last, so all else fits
-            raise _refused(ROWS_BEFORE if e.code == "rows_before" else str(e)) from None
 
 
 def propose_value_correction(
@@ -166,7 +168,10 @@ def propose_value_correction(
         if not names.details:
             if "amount" in changes:
                 notes.append(AMOUNT_NOT_SAID)
-            if given.kind is PropertyValueKind.PURCHASE:  # whether or not it fits them
+            # These two whether or not it fits.
+            if "date" in changes or "kind" in changes:
+                notes.append(ROWS_NOT_SAID)
+            if given.kind is PropertyValueKind.PURCHASE:
                 notes.append(SEEN_IN_TIK)
         about, value = names.account(account_id), saved_value(names, old)
         says = (

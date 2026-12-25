@@ -608,6 +608,11 @@ def _refusal(record: Callable[[], None]) -> str | None:
     return None
 
 
+def _gone(session: Session, portfolio_id: int, proposal_id: int) -> str:
+    changed = proposals.value_changed(session, portfolio_id, proposal_id)
+    return "value_changed" if changed else "proposal_gone"
+
+
 class _Refused(Exception):
     pass
 
@@ -639,7 +644,7 @@ def approve_proposals(
     with uncached(session):  # what is checked is what the lock holds
         found = {p.id: p for p in proposals.waiting_for(session, portfolio.id)}
         chosen = {c.id: c for c in body.proposals}
-        refused |= dict.fromkeys(chosen.keys() - found.keys(), "proposal_gone")
+        refused |= {i: _gone(session, portfolio.id, i) for i in chosen.keys() - found.keys()}
         asked = proposals.by_subject(proposals.asked_now(session, settings, portfolio.id))
         order = sorted(
             chosen.keys() & found.keys(),
@@ -668,8 +673,7 @@ def approve_proposals(
             state = proposals.state(session, p, asked, held, now)
             q = asked.get(p.subject)
             if state is State.GONE:
-                changed = kind is Kind.VALUE and proposals.correction_now(session, p) is None
-                refused[id_] = "value_changed" if changed else "proposal_gone"
+                refused[id_] = _gone(session, portfolio.id, id_)
                 continue
             if state is State.READING or proposals.token(session, p, q) != chosen[id_].seen:
                 refused[id_] = "proposal_changed"

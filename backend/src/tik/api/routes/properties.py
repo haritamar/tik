@@ -385,6 +385,7 @@ def update_property(
             replace_payments(session, details.account_id, [])
         if body.first_value is not None:
             set_start(session, details, _given(body.first_value), local_today())
+            proposals.end_changed_corrections(session, portfolio_id)
             mark_previews_due(session, account.portfolio_id, accounts=[account.id])
         if costs is not None:
             set_costs(session, details, costs, local_today())
@@ -568,6 +569,7 @@ def _values_changed(session: Session, details: Property, preview_again: Callable
     """A value may move the property's first day, which its waiting files are checked against."""
     account = session.get_one(Account, details.account_id)
     mark_previews_due(session, account.portfolio_id, accounts=[account.id])
+    proposals.end_changed_corrections(session, account.portfolio_id)
     _save(session)
     preview_again()
 

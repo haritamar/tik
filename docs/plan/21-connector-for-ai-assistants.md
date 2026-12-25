@@ -238,9 +238,9 @@ A document can show that a value tik has is of the wrong day, kind or amount. `s
 
 **Approving goes through `set_value`** (`tik/properties.py`), the function behind the property's form, so the value, the returns and the waiting files' previews are those of the same correction made there. What the form refuses is refused when it is sent, and checked again when it is approved: the proposal then stays, and the person sees why. Data shows the saved value beside the corrected one, whole. A purchase that becomes another kind takes the typed costs of buying and payments of the price with it, as in the form, and the suggestion says so.
 
-**The value changed meanwhile.** The proposal keeps a digest of the value as it was. Once it was changed or deleted, the proposal ends: approving one that is still on the screen applies nothing and says that the value was changed or deleted (`value_changed`). It ends with its property too.
+**The value changed meanwhile.** The proposal keeps a digest of the value as it was. Once it was changed or deleted, the proposal ends, also when the value is changed back later: approving one that is still on the screen applies nothing and says that the value was changed or deleted (`value_changed`). It ends with its property too.
 
-**Without full details** the answer gives the saved value's day and kind, and says that its amount isn't told, nor whether the proposed one is the same. So an amount that is the saved one waits like any other, and Data tells the person that nothing would change; with full details it is refused at once. Nor is it said that a price is below the payments of it, or from which day the property has rows.
+**Without full details** the answer gives the saved value's day and kind, and says that its amount isn't told, nor whether the proposed one is the same. So an amount that is the saved one waits like any other, and Data tells the person that nothing would change; with full details it is refused at once. Nor is a correction refused then because a price is below the payments of it, or because the property would start after a row it has, as sending guesses would find the figure or the day: it waits, the answer says that this isn't told, and the person sees the refusal when they approve.
 
 ### A new account
 
