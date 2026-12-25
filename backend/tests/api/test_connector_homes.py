@@ -542,15 +542,18 @@ def test_the_form_reads_the_property_again_once_it_has_the_lock(
     client, real = ready.browser.client, property_routes.hold
     home = add_home(client, name="Home", city="Haifa")["account_id"]
 
+    held: list[int] = []
+
     def after_an_approval(session: Any, details: Property) -> None:
         real(session, details)
+        held.append(details.account_id)
         session.execute(
             update(Property).values(city="Jerusalem").execution_options(synchronize_session=False)
         )
 
     monkeypatch.setattr(property_routes, "hold", after_an_approval)
     now = client.patch(f"/api/properties/{home}", json={"city": "Haifa"}).json()
-    assert now["city"] == "Haifa"
+    assert held == [home] and now["city"] == "Haifa"
 
 
 def test_the_form_still_changes_details_as_before(a: Assistant) -> None:
