@@ -40,7 +40,7 @@ from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.added_sales import VERSION as SALES_VERSION
 from tik.importers.added_values import BATCH_VERSIONS
 from tik.importers.added_values import VERSION as VALUES_VERSION
-from tik.importers.base import ParseError, ReportFile
+from tik.importers.base import PREPARED_MORTGAGE, ParseError, ReportFile
 from tik.importers.detect import parse_file
 from tik.ingest import added_rows
 from tik.ingest.added_checks import Alike, BatchCheck
@@ -55,7 +55,12 @@ MAX_ROWS = 200
 MAX_ASKED = 50  # pairs of alike rows in an answer: equal rows of one day make thousands
 MAX_WAITING = 20  # batches of a portfolio
 # What a batch's id starts with, by its parser version.
-IDS = {ADDED_VERSION: "rows-", VALUES_VERSION: "values-", SALES_VERSION: "sales-"}
+IDS = {
+    ADDED_VERSION: "rows-",
+    VALUES_VERSION: "values-",
+    SALES_VERSION: "sales-",
+    PREPARED_MORTGAGE: "mortgage-",
+}
 READ = (
     "Read get_instructions about rows (about property_rows for a property), then send the batch "
     "again."

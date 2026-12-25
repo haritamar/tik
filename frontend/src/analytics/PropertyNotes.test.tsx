@@ -1,6 +1,7 @@
 import { screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import en from "../i18n/en.json";
 import { fakeApi, portfolioRoutes, PROPERTY, renderWithProviders } from "../testing/fakeApi";
 import { PropertyNotes } from "./PropertyNotes";
 import { groupsIn, scopeOf } from "./scopes";
@@ -67,6 +68,7 @@ describe("PropertyNotes", () => {
             owed: "300000",
             equity: "900000",
             mortgage_as_of: "2025-12-31",
+            mortgage_prepared: true,
             mortgage_known_from: "2024-01-01",
             mortgage_missing_years: [2022, 2023],
           },
@@ -74,6 +76,7 @@ describe("PropertyNotes", () => {
       />,
     );
     const item = await screen.findByRole("listitem");
+    expect(item).toHaveTextContent(en.property.mortgagePrepared);
     expect(item).toHaveTextContent("Still owed on its mortgage: ₪300,000 on 31/12/2025");
     expect(item).toHaveTextContent("you own ₪900,000 of it");
     expect(item).toHaveTextContent("Its figures start on 01/01/2024");

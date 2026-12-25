@@ -306,6 +306,11 @@ def _property(p: PropertyEstimateOut, name: str) -> str:
                 else "It has no rate of return, as it is fully financed by its mortgage, so none "
                 "of its owner's own money is in it."
             )
+    if p.mortgage_prepared:
+        said.append(
+            "What is owed comes from statements an assistant prepared, not from the bank's own "
+            "files."
+        )
     if p.mortgage_known_from is not None:
         said.append(
             f"Its figures start on {day(p.mortgage_known_from)}, as what was owed "

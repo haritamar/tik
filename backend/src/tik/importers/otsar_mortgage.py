@@ -14,7 +14,7 @@ parts to the balance). A number in a row tik doesn't know the meaning of fails l
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -132,9 +132,6 @@ class _Column:
     def holds(self, piece: PdfPiece) -> bool:
         return self.left - LEFT_OF_COLUMN <= piece.x < self.left + COLUMN_WIDTH
 
-    def get(self, name: str) -> Decimal:
-        return self.cells.get(name, ZERO)
-
 
 def _has_labels(page: Sequence[PdfPiece]) -> bool:
     labels = {line.label for line in _lines(page)}
@@ -162,9 +159,7 @@ class OtsarMortgageYearly:
         [year] = years
         if len({loan.number for loan in result.loans}) < len(result.loans):
             raise ParseError("a loan is listed twice")
-        result.transactions.sort(key=lambda t: t.value_date)
-        for index, row in enumerate(result.transactions, start=1):
-            row.file_row_index = index
+        number_rows(result)
         result.period_from, result.period_to = date(year, 1, 1), date(year, 12, 31)
         return result
 
@@ -203,8 +198,8 @@ class OtsarMortgageYearly:
         assert year is not None  # `_has_labels` found its row
         for column in columns:
             with located(partial(file.pdf_piece_location, n, 0)):
-                _checked(column)
-            _add(result, column, year)
+                check_loan(column.cells)
+            add_loan(result, column.number, year, column.cells, PAYMENT_ACTION)
         return year
 
 
@@ -240,9 +235,14 @@ def _fill(columns: list[_Column], name: str, line: _Line) -> None:
             columns[n].cells[name] = value
 
 
-def _checked(column: _Column) -> None:
+def check_loan(cells: Mapping[str, Decimal], unknown: Collection[str] = ()) -> None:
+    """Whether a loan's year adds up, by the names of `ROWS`. A sum with a figure in `unknown`
+    can't be checked yet."""
+
     def adds_up(parts: Sequence[str], total: str, what: str) -> None:
-        gap = sum((column.get(p) for p in parts), ZERO) - column.get(total)
+        if not {*parts, total}.isdisjoint(unknown):
+            return
+        gap = sum((cells.get(p, ZERO) for p in parts), ZERO) - cells.get(total, ZERO)
         if gap:
             raise ParseError(f"a loan's {what}", gap=Gap(gap, "ILS"))
 
@@ -250,28 +250,35 @@ def _checked(column: _Column) -> None:
     adds_up(PARTS, "parts", "payments' parts don't add up to their total")
     adds_up(["parts"], "paid", "payments and their parts have different totals")
     adds_up(OWED_PARTS, "owed", "balance isn't the sum of its parts")
-    if any(column.get(name) < 0 for name in column.cells):
+    if any(amount < 0 for amount in cells.values()):
         raise ParseError("a negative amount, which tik doesn't read yet")
 
 
-def _add(result: ParseResult, column: _Column, year: int) -> None:
+def add_loan(
+    result: ParseResult,
+    loan: str,
+    year: int,
+    cells: Mapping[str, Decimal],
+    action: str,
+    said: Mapping[str, JSONValue] | None = None,
+) -> None:
+    """The loan's year, and a payment of each month that has one. `said`: what else a payment's
+    raw row keeps."""
     result.loans.append(
-        ParsedLoan(
-            column.number, year, **{name: column.get(name) for name in (*PARTS, *OWED_PARTS)}
-        )
+        ParsedLoan(loan, year, **{name: cells.get(name, ZERO) for name in (*PARTS, *OWED_PARTS)})
     )
     for month in range(1, 13):
-        paid = column.get(f"month_{month}")
+        paid = cells.get(f"month_{month}", ZERO)
         if not paid:
             continue
-        raw: dict[str, JSONValue] = {"loan": column.number, "month": f"{month:02}/{year}",
-                                     "paid": format(paid, "f")}  # fmt: skip
+        raw: dict[str, JSONValue] = {"loan": loan, "month": f"{month:02}/{year}",
+                                     "paid": format(paid, "f"), **(said or {})}  # fmt: skip
         result.transactions.append(
             ParsedTransaction(
                 file_row_index=0,
                 value_date=date(year, month, PAYMENT_DAY),
-                raw_action=PAYMENT_ACTION,
-                raw_description=column.number,
+                raw_action=action,
+                raw_description=loan,
                 currency="ILS",
                 amount_ccy=paid,
                 amount_ils=paid,
@@ -280,6 +287,13 @@ def _add(result: ParseResult, column: _Column, year: int) -> None:
                 property_item=PropertyItem.MORTGAGE_PAYMENT,
             )
         )
+
+
+def number_rows(result: ParseResult) -> None:
+    """The payments in the order of their days, numbered from 1."""
+    result.transactions.sort(key=lambda t: t.value_date)
+    for index, row in enumerate(result.transactions, start=1):
+        row.file_row_index = index
 
 
 VOCABULARY: frozenset[str] = vocabulary(

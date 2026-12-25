@@ -28,7 +28,7 @@ from tik.db.enums import PropertyValueKind
 from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.added import _day, _is_count, _known, _text
 from tik.importers.added_sales import VERSION as SALES_VERSION
-from tik.importers.base import ParseError, number
+from tik.importers.base import PREPARED_MORTGAGE, ParseError, number
 from tik.importers.manual import CURRENCIES, MANUAL_PREFIX
 
 FORMAT = "tik added values"
@@ -42,9 +42,10 @@ VALUE_KEYS = ("date", "month_only", "kind", "currency", "amount", "source_text",
 KINDS = tuple(k for k in PropertyValueKind if k is not PropertyValueKind.COMPARABLE_SALES)
 
 # What a property's own form writes once a person saved it, with no rows: values, or the sales that
-# an estimate is made of. And all that an assistant sends to wait for a person: rows too.
+# an estimate is made of. And all that an assistant sends to wait for a person: rows too, and a
+# mortgage's document.
 PROPERTY_VERSIONS = (VERSION, SALES_VERSION)
-BATCH_VERSIONS = (ADDED_VERSION, *PROPERTY_VERSIONS)
+BATCH_VERSIONS = (ADDED_VERSION, *PROPERTY_VERSIONS, PREPARED_MORTGAGE)
 
 
 @dataclass(frozen=True)

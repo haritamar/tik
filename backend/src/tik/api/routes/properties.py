@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from tik.access import lock_portfolio
 from tik.analytics.comparable_sales import Part, Sale
 from tik.analytics.loan_interest import InterestBasis, LoanInterest, last_due
+from tik.analytics.loans import prepared_years
 from tik.analytics.market import Market
 from tik.analytics.property_returns import Figures, property_figures
 from tik.analytics.property_value import PropertyEstimate, load_home
@@ -190,7 +191,8 @@ def _out(session: Session, details: Property) -> PropertyOut:
         values=[PropertyValueOut.model_validate(v) for v in values_of(session, account.id)],
         estimate=None if found is None else PropertyEstimateOut.of(found),
         mortgage=None if home is None or home.interest is None
-        else _mortgage(home.interest, details.notices_dismissed_to),
+        else _mortgage(home.interest, details.notices_dismissed_to,
+                       prepared_years(session, account.id)),
         rows=rows_of(session, account.id),
     )  # fmt: skip
 
@@ -200,10 +202,10 @@ def _missing(interest: LoanInterest, dismissed_to: date | None) -> list[date]:
     return [m for m in found if dismissed_to is None or m > dismissed_to]
 
 
-def _mortgage(interest: LoanInterest, dismissed_to: date | None) -> MortgageOut:
+def _mortgage(interest: LoanInterest, dismissed_to: date | None, prepared: set[int]) -> MortgageOut:
     years = [
         MortgageYearOut(
-            year=y.year, statement=y.statement,
+            year=y.year, statement=y.statement, prepared=y.year in prepared,
             months=[MortgageMonthOut(month=m.month, paid=m.paid, interest=m.interest,
                                      basis=m.basis) for m in y.months],
             paid=y.paid, principal=y.principal, indexation=y.indexation, interest=y.interest,

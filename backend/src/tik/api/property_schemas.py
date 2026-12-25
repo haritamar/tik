@@ -308,6 +308,11 @@ class MortgageYearOut(Out):
 
     year: int
     statement: bool = Field(description="whether the year's statement is in")
+    prepared: bool = Field(
+        False,
+        description="the statement, or some of the notices, an assistant prepared: they aren't "
+        "the bank's own files",
+    )
     months: list[MortgageMonthOut] = Field(description="those with a payment or a notice")
     paid: Money | None = Field(description="None without a statement, like the next two")
     principal: Money | None = Field(description="repaid, with its indexation")

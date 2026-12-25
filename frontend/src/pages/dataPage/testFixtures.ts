@@ -1,4 +1,11 @@
-import type { Account, AccountHealth, AddedSale, AddedValue, Import } from "./dataApi";
+import type {
+  Account,
+  AccountHealth,
+  AddedMortgage,
+  AddedSale,
+  AddedValue,
+  Import,
+} from "./dataApi";
 
 // Builders for the Data page's tests: invented values only.
 
@@ -282,5 +289,56 @@ export function stagedBatch(
       ...over,
     },
     { added, ready: false, blockers: [], ...preview },
+  );
+}
+
+/** A mortgage's document that an assistant prepared, waiting on Data: a yearly statement, or with
+ * `over` a notice. */
+export function stagedMortgage(
+  over: Partial<AddedMortgage> = {},
+  preview: Partial<NonNullable<Import["preview"]>> = {},
+): Import {
+  const figure = (name: string, amount: string | null, source_text: string | null = null) => ({
+    name,
+    amount,
+    source_text,
+    unclear: amount === null,
+  });
+  return stagedBatch(
+    null,
+    {
+      id: 24,
+      institution: "manual",
+      file_name: "mortgage.json",
+      period_from: "2025-01-01",
+      period_to: "2025-12-31",
+      period_source: "file",
+    },
+    {
+      diff: null,
+      ready: true,
+      mortgage: {
+        assistant: "Helper",
+        source: "Mortgage statement of 2025",
+        year: 2025,
+        loans: [
+          {
+            number: "12-345-6",
+            figures: [
+              figure("month_1", "1500", "January 1,500.00"),
+              figure("paid", "1500"),
+              figure("principal", "1000"),
+              figure("parts", "1500"),
+              figure("owed", "90000", "Balance 90,000.00"),
+            ],
+          },
+        ],
+        month: null,
+        bank_account: null,
+        figures: [],
+        ...over,
+      },
+      ...preview,
+    },
   );
 }

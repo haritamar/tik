@@ -9848,6 +9848,156 @@
         "title": "AddedBatchOut",
         "description": "What a batch of rows that an assistant prepared says, and what is asked about it."
       },
+      "AddedFigureOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "of a loan's year: month_1 to month_12, paid, principal, principal_indexation, interest, interest_indexation, other_payments, early_repayment_fees, late_interest, parts, owed_principal, owed_indexation, owed_arrears, owed_late_interest and owed; of a notice: interest, fees, interest_total"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "null: it couldn't be read"
+          },
+          "source_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Text",
+            "description": "the words of the document it was read from"
+          },
+          "unclear": {
+            "type": "boolean",
+            "title": "Unclear",
+            "description": "it couldn't be read with confidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "amount",
+          "source_text",
+          "unclear"
+        ],
+        "title": "AddedFigureOut",
+        "description": "A figure of a mortgage's document, as the assistant read it."
+      },
+      "AddedLoanOut": {
+        "properties": {
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "figures": {
+            "items": {
+              "$ref": "#/components/schemas/AddedFigureOut"
+            },
+            "type": "array",
+            "title": "Figures"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "figures"
+        ],
+        "title": "AddedLoanOut"
+      },
+      "AddedMortgageOut": {
+        "properties": {
+          "assistant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant",
+            "description": "the name the assistant gave itself"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "what the document is"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          },
+          "loans": {
+            "items": {
+              "$ref": "#/components/schemas/AddedLoanOut"
+            },
+            "type": "array",
+            "title": "Loans"
+          },
+          "month": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Month",
+            "description": "its first day"
+          },
+          "bank_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Account"
+          },
+          "figures": {
+            "items": {
+              "$ref": "#/components/schemas/AddedFigureOut"
+            },
+            "type": "array",
+            "title": "Figures"
+          }
+        },
+        "type": "object",
+        "required": [
+          "assistant",
+          "source",
+          "year",
+          "loans",
+          "month",
+          "bank_account",
+          "figures"
+        ],
+        "title": "AddedMortgageOut",
+        "description": "What a mortgage's document that an assistant prepared says: a yearly statement (`year` and\n`loans`) or a monthly notice (`month`, `bank_account` and `figures`)."
+      },
       "AddedPatch": {
         "properties": {
           "answers": {
@@ -16276,6 +16426,12 @@
             "title": "Statement",
             "description": "whether the year's statement is in"
           },
+          "prepared": {
+            "type": "boolean",
+            "title": "Prepared",
+            "description": "the statement, or some of the notices, an assistant prepared: they aren't the bank's own files",
+            "default": false
+          },
           "months": {
             "items": {
               "$ref": "#/components/schemas/MortgageMonthOut"
@@ -17432,6 +17588,17 @@
               }
             ],
             "description": "similar homes' sales that an assistant prepared"
+          },
+          "mortgage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AddedMortgageOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a mortgage's document that an assistant prepared"
           }
         },
         "type": "object",
@@ -18000,6 +18167,12 @@
             ],
             "title": "Mortgage As Of",
             "description": "the balance day of its last mortgage statement; None without one"
+          },
+          "mortgage_prepared": {
+            "type": "boolean",
+            "title": "Mortgage Prepared",
+            "description": "what is owed on its mortgage comes, at least in part, from statements an assistant prepared, not from the bank's own files",
+            "default": false
           },
           "mortgage_known_from": {
             "anyOf": [

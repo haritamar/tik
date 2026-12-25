@@ -95,6 +95,7 @@ export function importFlow(imp: Import, removalsConfirmed = false): ImportFlow {
       preview?.diff != null ||
       preview?.values != null ||
       preview?.sales != null ||
+      preview?.mortgage != null ||
       conflicts.length > 0);
   const needsRemovals = preview?.diff?.warning ?? false;
 

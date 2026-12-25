@@ -12,7 +12,7 @@ import contextlib
 import hashlib
 import json
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -64,6 +64,7 @@ from tik.db.models import (
 from tik.file_codes import FileCode
 from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.added import is_added
+from tik.importers.added_mortgage import is_added_mortgage, loan_key
 from tik.importers.added_sales import VERSION as SALES_VERSION
 from tik.importers.added_sales import read as read_sales
 from tik.importers.added_values import BATCH_VERSIONS, PROPERTY_VERSIONS
@@ -72,10 +73,12 @@ from tik.importers.added_values import VERSION as VALUES_VERSION
 from tik.importers.added_values import read as read_values
 from tik.importers.base import (
     MORTGAGE_PREFIX,
+    PREPARED_MORTGAGE,
     AddedBatch,
     ParsedTransaction,
     ParseError,
     ParseResult,
+    PreparedMortgage,
     ReportFile,
     SecurityRef,
     Statement,
@@ -277,6 +280,7 @@ class Preview:
     check: added_checks.BatchCheck | None = None  # ... and what is checked while it waits
     values: added_values.ValueCheck | None = None  # of a batch of a property's values instead
     sales: added_sales.SalesCheck | None = None  # or of similar homes' sales
+    mortgage: PreparedMortgage | None = None  # or a mortgage's document
 
     @property
     def blockers(self) -> list[str]:
@@ -564,6 +568,10 @@ class ImportService(Matching):
         self._as_answered(imp, result)
         if self._replaying is not None and self._replaying == imp.id:
             self._leave_out_inside_reports(imp, result)
+        if result.prepared is not None and imp.account_id is not None:
+            self._as_known(imp.account_id, result)
+            if self._replaying == imp.id:
+                self._leave_out_official(imp.account_id, result)
         return result
 
     def _inside_reports(
@@ -808,7 +816,7 @@ class ImportService(Matching):
         queued (its raw file is kept already, its upload time and uploader stay): it is filled
         in and becomes staged, instead of a new row. `added`: a batch of added rows, which tik
         writes itself and an upload can't be."""
-        if is_added(file) is not added:
+        if is_added(file) is not added or is_added_mortgage(file):
             raise UnrecognizedFormatError(f"unrecognized format: {file.name}")
         sha = sha256_hex(file.data)
         result: ParseResult | None = None
@@ -973,17 +981,27 @@ class ImportService(Matching):
         """The property whose files say the same loans, or the same bank account (a notice names
         no loan); None when there is none yet, or several: the user picks, once."""
         self._properties()
+        wanted = _plain_keys(keys)
         known = {
             other.account_id
             for other in self.session.scalars(
                 select(Import).where(
                     Import.portfolio_id == self.portfolio_id,
                     Import.account_id.is_not(None),
-                    Import.parser_version.startswith(MORTGAGE_PREFIX),
-                    Import.status.in_((ImportStatus.STAGED, ImportStatus.COMMITTED)),
+                    or_(
+                        and_(
+                            Import.parser_version.startswith(MORTGAGE_PREFIX),
+                            Import.status.in_((ImportStatus.STAGED, ImportStatus.COMMITTED)),
+                        ),
+                        # An assistant's pick counts once a person approved it.
+                        and_(
+                            Import.parser_version == PREPARED_MORTGAGE,
+                            Import.status == ImportStatus.COMMITTED,
+                        ),
+                    ),
                 )
             )
-            if set(keys) & set((other.summary_json or {}).get(MORTGAGE_KEYS) or [])
+            if wanted & _plain_keys((other.summary_json or {}).get(MORTGAGE_KEYS))
         }
         return known.pop() if len(known) == 1 else None
 
@@ -1562,6 +1580,136 @@ class ImportService(Matching):
             )
         )
 
+    def _as_known(self, account_id: int, result: ParseResult) -> None:
+        """A loan of a prepared statement by its number as the property has it already, when the two
+        differ only in how they are written: the years of one loan are told by it."""
+        known: defaultdict[str, set[str]] = defaultdict(set)
+        for number in self.session.scalars(
+            select(LoanYear.number).where(LoanYear.account_id == account_id).distinct()
+        ):
+            known[loan_key(number)].add(number)
+        named = {}
+        for loan in result.loans:
+            stored = known[loan_key(loan.number)]
+            if len(stored) == 1:
+                named[loan.number] = next(iter(stored))
+        result.loans = [replace(x, number=named.get(x.number, x.number)) for x in result.loans]
+        for row in result.transactions:
+            row.raw_description = named.get(row.raw_description or "", row.raw_description)
+            row.raw["loan"] = row.raw_description
+
+    def _in_bank_files(
+        self, account_id: int, result: ParseResult
+    ) -> tuple[list[LoanYear], LoanNotice | None]:
+        """What of a mortgage's document the bank's own files already say: the loans' year, or the
+        bank account's month."""
+        return self._saved_mortgage(account_id, result, prepared=False)
+
+    def _saved_mortgage(
+        self, account_id: int, result: ParseResult, *, prepared: bool
+    ) -> tuple[list[LoanYear], LoanNotice | None]:
+        """What is saved of the same loans' year, or of the same bank account's month: from an
+        assistant's document (`prepared`) or from the bank's own file. A prepared loan is the same
+        one also when its number is only written otherwise."""
+        of = (
+            Import.parser_version == PREPARED_MORTGAGE
+            if prepared
+            else Import.parser_version.startswith(MORTGAGE_PREFIX)
+        )
+        years = []
+        for loan in result.loans:
+            same = self.session.scalars(
+                select(LoanYear)
+                .join(Import, Import.id == LoanYear.import_id)
+                .where(LoanYear.account_id == account_id, LoanYear.year == loan.year, of)
+                .order_by(LoanYear.id)
+            )
+            years += [
+                y
+                for y in same
+                if y.number == loan.number
+                or (prepared and loan_key(y.number) == loan_key(loan.number))
+            ]
+        notice = None
+        if result.notice is not None:
+            notice = self.session.scalar(
+                select(LoanNotice)
+                .join(Import, Import.id == LoanNotice.import_id)
+                .where(
+                    LoanNotice.account_id == account_id,
+                    LoanNotice.bank_account == result.notice.bank_account,
+                    LoanNotice.month == result.notice.month,
+                    of,
+                )
+            )
+        return years, notice
+
+    def _leave_out_official(self, account_id: int, result: ParseResult) -> None:
+        """A rebuild never lets a prepared document replace what the bank's own file says, also
+        when that one reads differently now: it goes without those loans, or that month."""
+        years, notice = self._in_bank_files(account_id, result)
+        there = {y.number for y in years}
+        result.loans = [x for x in result.loans if x.number not in there]
+        result.transactions = [t for t in result.transactions if t.raw_description not in there]
+        if notice is not None:
+            result.notice = None
+
+    def _prepared_conflicts(self, account: Account, result: ParseResult) -> list[Note]:
+        """Why a prepared document can't be saved: a figure the assistant couldn't read, or the
+        bank's own file, which is the better source, says it already."""
+        assert result.prepared is not None
+        if result.prepared.unclear:
+            return [
+                Note(
+                    "prepared_mortgage_unclear",
+                    "some figures couldn't be read with confidence, so this can't be saved: ask "
+                    "the assistant to read them again and to send the document again",
+                )
+            ]
+        years, notice = self._in_bank_files(account.id, result)
+        out = [
+            Note(
+                "prepared_loan_in_bank_file",
+                f"the bank's own statement of loan {y.number} for {y.year} is saved already, and "
+                "it counts",
+                loan=y.number,
+                year=str(y.year),
+            )
+            for y in years
+        ]
+        if notice is not None:
+            out.append(
+                Note(
+                    "prepared_notice_in_bank_file",
+                    f"the bank's own notice for {notice.month:%m/%Y} is saved already, and it "
+                    "counts",
+                    month=notice.month,
+                )
+            )
+        return out
+
+    def _prepared_replaced(self, account: Account, result: ParseResult) -> list[Note]:
+        """What an assistant's documents said of the same, which this file replaces."""
+        years, notice = self._saved_mortgage(account.id, result, prepared=True)
+        out = [
+            Note(
+                "prepared_loan_replaced",
+                f"this replaces what an assistant prepared of loan {y.number} for {y.year}",
+                loan=y.number,
+                year=str(y.year),
+            )
+            for y in years
+        ]
+        if notice is not None:
+            out.append(
+                Note(
+                    "prepared_notice_replaced",
+                    f"this replaces the notice for {notice.month:%m/%Y} that an assistant prepared",
+                    month=notice.month,
+                )
+            )
+        return out
+
     def preview(self, imp_id: int) -> Preview:
         self._held.clear()
         self._backed.clear()
@@ -1594,8 +1742,9 @@ class ImportService(Matching):
                 if r.date_range is not None and r.raw.get("date_basis")  # an unmapped row has none
             ],
             account_name=result.account_name,
-            added=result.added is not None,
+            added=result.added is not None or result.prepared is not None,
             batch=result.added,
+            mortgage=result.prepared,
         )
         if imp.account_id is None:
             if result.statement is not None and preview.period is not None:
@@ -1645,8 +1794,11 @@ class ImportService(Matching):
             if is_mortgage(imp.parser_version):
                 assert account is not None
                 preview.conflicts += self._property_conflicts(account, result)
-                if not preview.conflicts:
+                if result.prepared is not None and self._replaying != imp.id:
+                    preview.conflicts += self._prepared_conflicts(account, result)
+                if not preview.conflicts and (result.loans or result.notice):
                     preview.warnings += self._mortgage_notes(account, result)
+                    preview.warnings += self._prepared_replaced(account, result)
             elif (imp.parser_version or "").startswith(MANUAL_PREFIX):
                 account = self.session.get(Account, imp.account_id)
                 if account is not None:
@@ -1804,10 +1956,22 @@ class ImportService(Matching):
         """The same of similar homes' sales (`importers/added_sales.py`)."""
         return self._stage_property(file, read_sales(file.data).account_id, SALES_VERSION)
 
+    def stage_mortgage(self, file: ReportFile) -> Import:
+        """The same of a mortgage's document (`importers/added_mortgage.py`), whose payments are
+        rows: a rebuild reads it again."""
+        result = parse_file(file, [])
+        if result.prepared is None:
+            raise UnrecognizedFormatError(f"unrecognized format: {file.name}")
+        imp = self._stage_property(file, result.prepared.account_id, PREPARED_MORTGAGE)
+        imp.period_from, imp.period_to = result.period_from, result.period_to
+        imp.summary_json = {"period_source": "file"}
+        self._restage(imp, self._parse(imp))
+        return imp
+
     def _stage_property(self, file: ReportFile, account_id: int, version: str) -> Import:
         account = self._account(account_id)
         if account.account_kind is not AccountKind.PROPERTY:
-            raise ImportError_("only a property has values")
+            raise ImportError_("only a property has values or a mortgage")
         imp = Import(
             portfolio_id=self.portfolio_id,
             account_id=account.id,
@@ -2554,7 +2718,8 @@ class ImportService(Matching):
             )
             paid = Transaction.property_item == PropertyItem.MORTGAGE_PAYMENT
             if is_mortgage(result.parser_version):  # only its own loans' payments
-                numbers = [loan.number for loan in result.loans]
+                years, _ = self._saved_mortgage(account_id, result, prepared=True)
+                numbers = [*(x.number for x in result.loans), *(y.number for y in years)]
                 own = and_(own, paid, Transaction.raw_description.in_(numbers))
             else:
                 own = and_(own, or_(Transaction.property_item.is_(None), ~paid))
@@ -2921,6 +3086,8 @@ class ImportService(Matching):
         """Keep what a statement says of each loan's year, or a notice of its month, in place of
         what an earlier file said of the same."""
         assert imp.account_id is not None
+        if result.prepared is None:
+            self._name_prepared(imp.account_id, result)
         for loan in result.loans:
             self.session.execute(
                 delete(LoanYear).where(
@@ -2948,6 +3115,30 @@ class ImportService(Matching):
                     fees=notice.fees,
                 )
             )
+
+    def _name_prepared(self, account_id: int, result: ParseResult) -> None:
+        """The bank's own spelling of a loan's number, also on the prepared years of that loan."""
+        keys = Counter(loan_key(x.number) for x in result.loans)
+        official = {k: x.number for x in result.loans if keys[k := loan_key(x.number)] == 1}
+        for stored in self.session.scalars(
+            select(LoanYear)
+            .join(Import, Import.id == LoanYear.import_id)
+            .where(LoanYear.account_id == account_id, Import.parser_version == PREPARED_MORTGAGE)
+        ).all():
+            number = official.get(loan_key(stored.number), stored.number)
+            if number == stored.number:
+                continue
+            for row in self.session.scalars(
+                select(Transaction).where(
+                    Transaction.account_id == account_id,
+                    Transaction.import_id == stored.import_id,
+                    Transaction.raw_description == stored.number,
+                )
+            ):
+                row.raw_description = number
+                row.raw_json = {**(row.raw_json or {}), "loan": number}
+            stored.number = number
+        self.session.flush()
 
     def _mortgage_notes(self, account: Account, result: ParseResult) -> list[Note]:
         """What a mortgage's file says, as it has no rows of its own to show (a notice) or they
@@ -3031,7 +3222,10 @@ class ImportService(Matching):
             .where(
                 Import.portfolio_id == self.portfolio_id,
                 Import.account_id.is_not(None),
-                Import.parser_version.startswith(MORTGAGE_PREFIX),
+                or_(
+                    Import.parser_version.startswith(MORTGAGE_PREFIX),
+                    Import.parser_version == PREPARED_MORTGAGE,
+                ),
                 Import.status == ImportStatus.STAGED,
             )
             .order_by(Import.id)
@@ -3057,21 +3251,21 @@ class ImportService(Matching):
     def _loans_elsewhere(self, account: Account, result: ParseResult) -> list[Note]:
         """The statement's loans that another property's files have too, saved or waiting: both
         properties would owe them."""
-        keys = dict(zip(mortgage_keys(result), (x.number for x in result.loans), strict=True))
+        keys = {f"loan {loan_key(x.number)}": x.number for x in result.loans}
         saved = self.session.execute(
             select(LoanYear.number, Account.id, Account.display_name)
             .join(Account, Account.id == LoanYear.account_id)
-            .where(
-                Account.portfolio_id == self.portfolio_id,
-                Account.id != account.id,
-                LoanYear.number.in_(keys.values()),
-            )
+            .where(Account.portfolio_id == self.portfolio_id, Account.id != account.id)
         )
-        found = {(number, home, name) for number, home, name in saved}
+        found = {
+            (keys[key], home, name)
+            for number, home, name in saved
+            if (key := f"loan {loan_key(number)}") in keys
+        }
         for other in self._waiting_mortgage_files():
             if other.account_id != account.id and other.account_id is not None:
                 name = self._account(other.account_id).display_name
-                shared = keys.keys() & set((other.summary_json or {}).get(MORTGAGE_KEYS) or [])
+                shared = keys.keys() & _plain_keys((other.summary_json or {}).get(MORTGAGE_KEYS))
                 found |= {(keys[key], other.account_id, name) for key in shared}
         return [
             Note(
@@ -3090,13 +3284,13 @@ class ImportService(Matching):
         if not is_mortgage(imp.parser_version):
             return
         mine = self._summary(imp)
-        keys = set(mine.get(MORTGAGE_KEYS) or [])
+        keys = _plain_keys(mine.get(MORTGAGE_KEYS))
         month = (mine.get(MORTGAGE_NOTICE) or {}).get("month")
         alike = []
         for other in self._waiting_mortgage_files():
             theirs = self._summary(other)
             if other.id != imp.id and (
-                keys & set(theirs.get(MORTGAGE_KEYS) or [])
+                keys & _plain_keys(theirs.get(MORTGAGE_KEYS))
                 or (month and (theirs.get(MORTGAGE_NOTICE) or {}).get("month") == month)
             ):
                 alike.append(other.id)
@@ -3325,6 +3519,14 @@ def mortgage_keys(result: ParseResult) -> list[str]:
     if result.notice is not None:
         return [f"bank {result.notice.bank_account}"]
     return [f"loan {loan.number}" for loan in result.loans]
+
+
+def _plain_keys(keys: Iterable[str] | None) -> set[str]:
+    """Those of `mortgage_keys` as they are compared: a loan's number however it is written."""
+    return {
+        f"loan {loan_key(key.removeprefix('loan '))}" if key.startswith("loan ") else key
+        for key in keys or ()
+    }
 
 
 def _twice_note(name: str, security_id: int | None) -> Note:

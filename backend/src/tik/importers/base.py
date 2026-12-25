@@ -284,12 +284,43 @@ class LoanNotice:
     fees: Decimal
 
 
-# A mortgage's files (`importers/otsar_mortgage*.py`) are a property's, though a bank's reports.
+@dataclass(frozen=True)
+class StatedFigure:
+    """A figure of a mortgage's document as an assistant read it."""
+
+    name: str
+    amount: Decimal | None  # None only when unclear
+    source_text: str | None
+    unclear: bool
+
+
+@dataclass(frozen=True)
+class PreparedMortgage:
+    """What an assistant read from one mortgage document (importers/added_mortgage.py): a yearly
+    statement (`year`, and each loan's figures by its number) or a monthly notice (`month`, its
+    bank account and figures)."""
+
+    account_id: int
+    source: str
+    year: int | None = None
+    loans: tuple[tuple[str, tuple[StatedFigure, ...]], ...] = ()
+    month: date | None = None
+    bank_account: str | None = None
+    figures: tuple[StatedFigure, ...] = ()
+
+    @property
+    def unclear(self) -> bool:
+        return any(f.unclear for of in (self.figures, *(x for _, x in self.loans)) for f in of)
+
+
+# A mortgage's files are a property's: the bank's own (`importers/otsar_mortgage*.py`), and those
+# an assistant prepared (`importers/added_mortgage.py`), which count until the bank's own come.
 MORTGAGE_PREFIX = "otsar-mortgage-"
+PREPARED_MORTGAGE = "manual-mortgage-1"
 
 
 def is_mortgage(parser_version: str | None) -> bool:
-    return (parser_version or "").startswith(MORTGAGE_PREFIX)
+    return parser_version == PREPARED_MORTGAGE or (parser_version or "").startswith(MORTGAGE_PREFIX)
 
 
 @dataclass
@@ -319,6 +350,7 @@ class ParseResult:
     # the link to the regulator's tracks is made from it (reconcile/track_link.py).
     track_name: str | None = None
     added: AddedBatch | None = None  # a batch prepared by an assistant (importers/added.py)
+    prepared: PreparedMortgage | None = None  # a mortgage's document an assistant read
 
 
 ROW_HEIGHT = 2.0  # points between the heights of one row's pieces

@@ -23,6 +23,10 @@ The bank's monthly notice of fees and interest (הודעה בגין סיכום �
 - **A mortgage paid from two bank accounts** has two notices a month, which add up; the import says what another account's has, saved or still waiting (a waiting correction instead of the saved one). That only informs: one that came after a file was approved doesn't refuse it, so approving both together saves both. A month that has one account's and not the other's, which has notices before and after it, counts as missing (docs/plan/10-analytics.md); one account's ending where another's begin is the mortgage moving. One of the same account with another amount replaces the saved one, and says so, naming the interest, the fees or both, whichever changed.
 - **A notice with no interest and no fees on a mortgage** (of a bank account that pays none) is refused (`notice_without_mortgage`): kept, it would say that the month cost nothing.
 
+#### Another bank's
+
+tik reads only this bank's files. What another bank's statement or notice says can come from an AI assistant that reads it (#419, docs/plan/21-connector-for-ai-assistants.md, "A property's mortgage"): `importers/added_mortgage.py` gives the same loans, payments and notices, through the same checks. This bank's own file always replaces it.
+
 #### Which property
 
 Neither file names a property. tik asks once: "Which property is this?", with the portfolio's properties to pick from, and never makes one. After that a statement is known by its loans' numbers and a notice by its bank account's number, from the files already saved; an answer also settles the other files waiting with the same number, and changing it moves those it settled. A loan that is on another property's statement too, saved or waiting (one year answered as one property's and another year as another's), is warned about by its number and that property's name (`mortgage_loan_elsewhere`): both would owe it. It is a warning and not a refusal, as a loan can move with its owner to another property. A portfolio with no property gets an error that says to add it first (`property_not_added`).

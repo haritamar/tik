@@ -3077,6 +3077,69 @@ export interface components {
       /** Totals Confirmed */
       totals_confirmed: boolean;
     };
+    /**
+     * AddedFigureOut
+     * @description A figure of a mortgage's document, as the assistant read it.
+     */
+    AddedFigureOut: {
+      /**
+       * Name
+       * @description of a loan's year: month_1 to month_12, paid, principal, principal_indexation, interest, interest_indexation, other_payments, early_repayment_fees, late_interest, parts, owed_principal, owed_indexation, owed_arrears, owed_late_interest and owed; of a notice: interest, fees, interest_total
+       */
+      name: string;
+      /**
+       * Amount
+       * @description null: it couldn't be read
+       */
+      amount: string | null;
+      /**
+       * Source Text
+       * @description the words of the document it was read from
+       */
+      source_text: string | null;
+      /**
+       * Unclear
+       * @description it couldn't be read with confidence
+       */
+      unclear: boolean;
+    };
+    /** AddedLoanOut */
+    AddedLoanOut: {
+      /** Number */
+      number: string;
+      /** Figures */
+      figures: components["schemas"]["AddedFigureOut"][];
+    };
+    /**
+     * AddedMortgageOut
+     * @description What a mortgage's document that an assistant prepared says: a yearly statement (`year` and
+     *     `loans`) or a monthly notice (`month`, `bank_account` and `figures`).
+     */
+    AddedMortgageOut: {
+      /**
+       * Assistant
+       * @description the name the assistant gave itself
+       */
+      assistant: string | null;
+      /**
+       * Source
+       * @description what the document is
+       */
+      source: string;
+      /** Year */
+      year: number | null;
+      /** Loans */
+      loans: components["schemas"]["AddedLoanOut"][];
+      /**
+       * Month
+       * @description its first day
+       */
+      month: string | null;
+      /** Bank Account */
+      bank_account: string | null;
+      /** Figures */
+      figures: components["schemas"]["AddedFigureOut"][];
+    };
     /** AddedPatch */
     AddedPatch: {
       /**
@@ -5836,6 +5899,12 @@ export interface components {
        */
       statement: boolean;
       /**
+       * Prepared
+       * @description the statement, or some of the notices, an assistant prepared: they aren't the bank's own files
+       * @default false
+       */
+      prepared: boolean;
+      /**
        * Months
        * @description those with a payment or a notice
        */
@@ -6344,6 +6413,8 @@ export interface components {
       values?: components["schemas"]["AddedValuesOut"] | null;
       /** @description similar homes' sales that an assistant prepared */
       sales?: components["schemas"]["AddedSalesOut"] | null;
+      /** @description a mortgage's document that an assistant prepared */
+      mortgage?: components["schemas"]["AddedMortgageOut"] | null;
     };
     /**
      * PriceFileOut
@@ -6664,6 +6735,12 @@ export interface components {
        * @description the balance day of its last mortgage statement; None without one
        */
       mortgage_as_of: string | null;
+      /**
+       * Mortgage Prepared
+       * @description what is owed on its mortgage comes, at least in part, from statements an assistant prepared, not from the bank's own files
+       * @default false
+       */
+      mortgage_prepared: boolean;
       /**
        * Mortgage Known From
        * @description where its value and returns start, when that is after its own first day: what it owed before isn't known. Null when it is known from the first day

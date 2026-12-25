@@ -11,6 +11,7 @@ from tik.db.seed import SEED_MAPPINGS
 from tik.diagnostics import vocabulary
 from tik.importers import (
     added,
+    added_mortgage,
     clal,
     clal_policy,
     excellence,
@@ -28,6 +29,7 @@ from tik.marketdata import catalog, fund_catalog, maya, pension_tracks
 
 PARSER_VOCABULARIES: dict[str, frozenset[str]] = {
     "added": added.VOCABULARY,
+    "added_mortgage": added_mortgage.VOCABULARY,
     "clal": clal.VOCABULARY,
     "clal_policy": clal_policy.VOCABULARY,
     "excellence": excellence.VOCABULARY,

@@ -137,6 +137,11 @@ class PropertyEstimateOut(BaseModel):
     mortgage_as_of: date | None = Field(
         description="the balance day of its last mortgage statement; None without one"
     )
+    mortgage_prepared: bool = Field(
+        False,
+        description="what is owed on its mortgage comes, at least in part, from statements an "
+        "assistant prepared, not from the bank's own files",
+    )
     mortgage_known_from: date | None = Field(
         description="where its value and returns start, when that is after its own first day: what "
         "it owed before isn't known. Null when it is known from the first day"
@@ -158,6 +163,7 @@ class PropertyEstimateOut(BaseModel):
                    has_purchase=p.has_purchase, lived_in=p.lived_in, owed=p.owed,
                    equity=None if p.owed is None else e.value - p.owed,
                    mortgage_as_of=p.mortgage.as_of if p.mortgage else None,
+                   mortgage_prepared=p.mortgage is not None and p.mortgage.prepared,
                    mortgage_known_from=p.mortgage_from,
                    mortgage_missing_years=list(p.mortgage.missing) if p.mortgage else [],
                    before_mortgage=p.before_mortgage, owed_to_seller=p.to_seller,

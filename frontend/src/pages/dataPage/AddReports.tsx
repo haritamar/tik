@@ -191,6 +191,7 @@ const SAVED = {
   rows: "data.add.savedRows",
   values: "data.add.savedValues",
   sales: "data.add.savedSales",
+  mortgage: "data.add.savedMortgage",
 } as const;
 
 export function AddReports() {
@@ -207,7 +208,7 @@ export function AddReports() {
   useLinkedFile();
   const [failures, setFailures] = useState<Failure[]>([]);
   // What was saved here: `source` is the document of what an assistant prepared (no file), rows,
-  // a property's values or similar sales (`what`).
+  // a property's values, similar sales or a mortgage's document (`what`).
   const [saved, setSaved] = useState<{ imp: Import; source: string | null; what: Prepared }[]>([]);
   // A fund's price history from Maya takes the same drop: its preview is a card of its own.
   const [priceFiles, setPriceFiles] = useState<PriceFile[]>([]);

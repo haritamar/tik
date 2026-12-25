@@ -15,6 +15,7 @@ import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatNumber } from "../../lib/format";
 import { token } from "../../theme/theme";
 import { AddedPreview } from "./AddedBatch";
+import { MortgagePreview } from "./AddedMortgage";
 import { SalesPreview } from "./AddedSales";
 import { ValuesPreview } from "./AddedValues";
 import {
@@ -471,7 +472,8 @@ function Pill({ tone, children }: { tone: "gain" | "warn" | "loss"; children: Re
 /** What a card is called: a file's name, or the document the assistant read for what it prepared. */
 function CardTitle({ imp }: { imp: Import }) {
   const { t } = useTranslation();
-  const added = imp.preview?.added ?? imp.preview?.values ?? imp.preview?.sales;
+  const added =
+    imp.preview?.added ?? imp.preview?.values ?? imp.preview?.sales ?? imp.preview?.mortgage;
   if (!added)
     return (
       <bdi dir="ltr" style={{ fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" }}>
@@ -556,8 +558,9 @@ function shownForBatch(step: Step, imp: Import): boolean {
   return true;
 }
 
-/** What a card holds: a file or an assistant's rows, or a property's values or similar sales. */
-export type Prepared = "rows" | "values" | "sales";
+/** What a card holds: a file or an assistant's rows, or a property's values, similar sales or a
+ * mortgage's document. */
+export type Prepared = "rows" | "values" | "sales" | "mortgage";
 
 export function ImportCard({
   imp: listed,
@@ -593,11 +596,18 @@ export function ImportCard({
   // Or a property's values it prepared, which come whole with the list.
   const values = imp.preview?.values ?? null;
   const sales = imp.preview?.sales ?? null;
-  const prepared = added ?? values ?? sales;
-  const what: Prepared = sales !== null ? "sales" : values !== null ? "values" : "rows";
-  const own = { sales: "addedSales", values: "addedValues", rows: added ? "added" : "import" }[
-    what
-  ] as "addedSales" | "addedValues" | "added" | "import"; // its words
+  const mortgage = imp.preview?.mortgage ?? null;
+  const prepared = added ?? values ?? sales ?? mortgage;
+  const what: Prepared =
+    sales !== null ? "sales" : values !== null ? "values" : mortgage !== null ? "mortgage" : "rows";
+  const own = (
+    {
+      sales: "addedSales",
+      values: "addedValues",
+      mortgage: "addedMortgage",
+      rows: added ? "added" : "import",
+    } as const
+  )[what]; // its words
   const accounts = useAccounts();
   const commit = useCommitImport(importId);
   const discard = useDiscardImport(importId);
@@ -646,7 +656,7 @@ export function ImportCard({
     dates:
       step("dates")?.state === "done" ? (
         <Text fz={14} c={token("muted")}>
-          {added !== null && imp.period_from !== null && imp.period_to !== null ? (
+          {(added ?? mortgage) !== null && imp.period_from !== null && imp.period_to !== null ? (
             <bdi>{`${formatDate(imp.period_from)}–${formatDate(imp.period_to)}`}</bdi>
           ) : (
             <bdi>{dates}</bdi>
@@ -714,15 +724,15 @@ export function ImportCard({
                 currency={account?.base_currency ?? "ILS"}
                 canManage={canManage}
               />
+            ) : sales !== null ? (
+              <SalesPreview
+                importId={imp.id}
+                batch={sales}
+                name={account?.display_name ?? ""}
+                canManage={canManage}
+              />
             ) : (
-              sales !== null && (
-                <SalesPreview
-                  importId={imp.id}
-                  batch={sales}
-                  name={account?.display_name ?? ""}
-                  canManage={canManage}
-                />
-              )
+              mortgage !== null && <MortgagePreview document={mortgage} />
             )
           }
         />

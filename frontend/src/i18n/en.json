@@ -328,7 +328,8 @@
       "notApproved_other": "{{count}} files weren't saved. They are still in the list below:",
       "savedRows": "Saved the rows in {{account}}:",
       "savedValues": "Saved the values of {{account}}:",
-      "savedSales": "Saved the estimate of {{account}} from these sales:"
+      "savedSales": "Saved the estimate of {{account}} from these sales:",
+      "savedMortgage": "Saved the mortgage document of {{account}}:"
     },
     "import": {
       "step": {
@@ -1261,6 +1262,39 @@
       "correctLine": "To correct a value, ask the assistant to send the values again. Once saved, they are in the property's values, where you can change or remove them.",
       "discardNote": "Discard these values? None of them is saved. The assistant can send them again.",
       "discard": "Discard the values"
+    },
+    "addedMortgage": {
+      "loan": "Loan {{number}}",
+      "loanLabel": "Loan",
+      "notice": "Notice for {{month}}",
+      "bankAccount": "Bank account",
+      "groups": {
+        "payments": "Payments in {{year}}",
+        "parts": "What they were made of",
+        "owed": "Owed at the end of {{year}}"
+      },
+      "figures": {
+        "paid": "Total paid",
+        "principal": "Principal",
+        "principal_indexation": "Indexation of the principal",
+        "interest": "Interest",
+        "interest_indexation": "Indexation of the interest",
+        "other_payments": "Other payments",
+        "early_repayment_fees": "Early repayment fees",
+        "late_interest": "Late interest",
+        "parts": "Total of the parts",
+        "owed_principal": "Principal",
+        "owed_indexation": "Indexation",
+        "owed_arrears": "Arrears",
+        "owed_late_interest": "Late interest",
+        "owed": "Total owed",
+        "fees": "Fees",
+        "interest_total": "Total of the interest table"
+      },
+      "words": "The document's words",
+      "correctLine": "Check the figures against the document. To correct one, ask the assistant to send the document again. The bank's own file, added here, replaces what is saved.",
+      "discardNote": "Discard this document? Nothing of it is saved. The assistant can send it again.",
+      "discard": "Discard the document"
     },
     "addedSales": {
       "title": "The sales",
@@ -2353,6 +2387,11 @@
     "mortgage_currency": "This mortgage is in shekels, while the property's amounts are all in {{currency}}. Is this the right property?",
     "mortgage_notice": "The bank's notice for {{month}}: {{amount}} of interest on the mortgage.",
     "mortgage_statement": "The bank's yearly statement: {{amount}} still owed on {{day}}.",
+    "prepared_mortgage_unclear": "The assistant couldn't read some of the figures with confidence, so this can't be saved. Ask it to read them again and to send the document again, or add the bank's own file.",
+    "prepared_loan_in_bank_file": "The bank's own statement of loan {{loan}} for {{year}} is saved already, and it is the one that counts. Discard this one, or ask the assistant to send the document without that loan.",
+    "prepared_notice_in_bank_file": "The bank's own notice for {{month}} is saved already, and it is the one that counts. Discard this one.",
+    "prepared_loan_replaced": "This replaces what an assistant prepared of loan {{loan}} for {{year}}.",
+    "prepared_notice_replaced": "This replaces the notice for {{month}} that an assistant prepared.",
     "property_currency": "This property's amounts are all in {{currency}}. Convert the amounts in rows {{rows}}.",
     "property_rows_early": "The property is known from {{start}}, and rows {{rows}} are from before that day. Remove them, or correct the day the property is known from.",
     "property_costs_replaced": "The costs of buying in this file come to {{amount}}. They will count instead of the {{typed_amount}} you entered with the property. If the file doesn't list all the costs, add the missing ones to it.",
@@ -2844,6 +2883,7 @@
     "livedIn": "A home you live in counts in the value, not in the returns.",
     "beforeMortgage": "Before its mortgage: add the bank's yearly statement to count it.",
     "owed": "Still owed on its mortgage: {{owed}} on {{day}}, so you own {{equity}} of it.",
+    "mortgagePrepared": "What is owed on its mortgage comes, at least in part, from statements an assistant read, not from the bank's own files.",
     "mortgageFrom": "Its figures start on {{day}}, as what its mortgage owed before isn't known.",
     "mortgageMissingYears_one": "The bank's statement for {{years}} is missing, so what it owed before then doesn't count.",
     "mortgageMissingYears_other": "The bank's statements for {{years}} are missing, so what it owed before then doesn't count.",
@@ -3225,6 +3265,7 @@
       "explain": "The year's interest is from the bank's yearly statement, and each month's from its monthly notices.",
       "paidYear": "{{paid}} paid, of it {{interest}} interest",
       "noticesYear": "{{interest}} of interest in the notices there are",
+      "prepared": "Some of this year's figures come from documents an assistant read, not from the bank's own files.",
       "noStatement": "The bank's statement for this year isn't in yet, so this counts only the months with a notice.",
       "parts": "Principal: {{principal}}. Interest: {{interest}}. Indexation of the interest: {{indexation}}. Fees: {{fees}}.",
       "month": "Month",
