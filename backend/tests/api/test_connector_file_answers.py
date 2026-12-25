@@ -27,7 +27,16 @@ from .test_connector_reading import by_kind, result
 from .test_imports import commit, recompute, staged, upload
 from .test_people import MANAGER
 from .test_properties import add as add_property
-from .test_proposals import WHY, approve, propose, shown, statuses
+from .test_proposals import (  # noqa: F401 (found is a fixture)
+    WHY,
+    Made,
+    approve,
+    found,
+    one_of_each,
+    propose,
+    shown,
+    statuses,
+)
 
 pytestmark = [pytest.mark.postgres]
 
@@ -503,6 +512,33 @@ def test_what_another_question_takes_isnt_dropped_silently(ready: Assistant) -> 
     holdings = add(a, HOLDINGS)
     both = {"answer": f"account:{made}", "new_account": {"kind": "gemel"}}
     assert "doesn't take `new_account`" in refusal(a, sends(holdings, "account", **both))
+
+
+def test_types_are_taken_by_an_unknown_action_only(ready: Assistant) -> None:
+    a, types = ready, {"types": ["BUY"]}
+    refused = "doesn't take `types`"
+    file = add(a, SPARK)
+    assert refused in refusal(a, sends(file, "period", **PERIOD, **types))
+    assert refused in refusal(a, sends(file, "account", **GEMEL, **types))
+    made = patch(a, file, new_account={"account_kind": "gemel"})["account_id"]
+    holdings = add(a, HOLDINGS)
+    own = {"answer": f"account:{made}"}
+    assert refused in refusal(a, sends(holdings, "account", **own, **types))
+    assert refused in refusal(a, sends(holdings, "date", day="2025-06-30", **types))
+    yearly = add(a, YEARLY, ms.phoenix_yearly_pdf())
+    [row] = by_kind(a)["file_row_dates"][0]["rows"]
+    days = [{"row": row["row"], "day": "2024-05-01"}]
+    assert refused in refusal(a, sends(yearly, "row_dates", row_dates=days, **types))
+    # Without them, the same answer is taken.
+    assert [r["status"] for r in propose(a, sends(yearly, "row_dates", row_dates=days))] == [
+        "waiting"
+    ]
+
+
+def test_types_are_refused_with_questions_of_no_file(a: Assistant, found: Made) -> None:
+    for answer in one_of_each(a, found):
+        assert "doesn't take `types`" in refusal(a, answer | {"types": ["BUY"]})
+    assert shown(a) == []
 
 
 def test_the_kinds_are_the_files_questions() -> None:
