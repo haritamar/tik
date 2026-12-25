@@ -481,14 +481,21 @@ REPAIR = home_row("repair", "500", "2025-03-10", "owner")
         (REPAIR, home_row("repair", "500", "2025-04-24", "manager"), True),  # 45 days
         (REPAIR, home_row("repair", "500", "2025-04-25", "manager"), False),
         (REPAIR, home_row("repair", "500.01", "2025-03-10", "owner"), False),
-        (REPAIR, home_row("other_cost", "500", "2025-04-01", "manager"), True),
+        (REPAIR, home_row("accounting", "500", "2025-04-24", "manager"), True),
+        (home_row("property_tax", "500", "2025-03-10", "owner"),
+         home_row("property_tax", "500", "2025-04-24", "manager"), True),
+        (home_row("deposit", "500", "2025-03-10"), home_row("deposit", "500", "2025-04-24"), True),
+        (home_row("purchase_costs", "500", "2025-03-10"),
+         home_row("purchase_costs", "500", "2025-04-24"), True),
+        (home_row("purchase_payment", "500", "2025-03-10"),
+         home_row("purchase_payment", "500", "2025-04-24"), True),
         # The owner's is stored above zero, the manager's below: money out both times.
         (REPAIR, home_row("improvement", "500", "2025-04-01", "owner"), True),
         (home_row("improvement", "500", "2025-03-10", "owner"),
          home_row("improvement", "500", "2025-04-01", "manager"), True),
         (REPAIR, home_row("rent", "500", "2025-03-10", "owner"), False),
         (REPAIR, home_row("deposit", "500", "2025-03-10"), False),
-        # What comes every month: only days apart, and a fee never.
+        # What often comes every month: only days apart, also beside a kind that doesn't.
         (home_row("rent", "4000", "2025-03-01", "owner"),
          home_row("rent", "4000", "2025-03-11", "manager"), True),
         (home_row("rent", "4000", "2025-03-01", "owner"),
@@ -496,8 +503,21 @@ REPAIR = home_row("repair", "500", "2025-03-10", "owner")
         (home_row("withdrawal", "4000", "2025-03-01"),
          home_row("withdrawal", "4000", "2025-03-31"), False),
         (home_row("management_fee", "320", "2025-03-01", "manager"),
-         home_row("management_fee", "320", "2025-03-01", "manager"), False),
-        (home_row("management_fee", "500", "2025-03-10", "manager"), REPAIR, False),
+         home_row("management_fee", "320", "2025-03-11", "manager"), True),
+        (home_row("management_fee", "320", "2025-03-01", "manager"),
+         home_row("management_fee", "320", "2025-03-12", "manager"), False),
+        (home_row("insurance", "200", "2025-03-01", "owner"),
+         home_row("insurance", "200", "2025-03-11", "manager"), True),
+        (home_row("insurance", "200", "2025-03-01", "owner"),
+         home_row("insurance", "200", "2025-03-12", "owner"), False),
+        (home_row("other_cost", "200", "2025-03-01", "owner"),
+         home_row("other_cost", "200", "2025-03-11", "manager"), True),
+        (home_row("other_cost", "200", "2025-03-01", "owner"),
+         home_row("other_cost", "200", "2025-03-12", "owner"), False),
+        (REPAIR, home_row("other_cost", "500", "2025-03-20", "manager"), True),
+        (REPAIR, home_row("other_cost", "500", "2025-03-21", "manager"), False),
+        (REPAIR, home_row("management_fee", "500", "2025-03-20", "manager"), True),
+        (REPAIR, home_row("management_fee", "500", "2025-03-21", "manager"), False),
     ],
 )  # fmt: skip
 def test_what_looks_like_the_same_movement_of_a_property(
@@ -511,10 +531,11 @@ def test_what_looks_like_the_same_movement_of_a_property(
     assert asked(svc, later) == ({1: [("saved", 1)]} if alike else {})
 
 
+@pytest.mark.parametrize("action", ["property_tax", "other_cost", "management_fee"])
 def test_a_document_that_lists_a_cost_every_month_isnt_asked_about(
-    svc: ImportService, session: Session
+    action: str, svc: ImportService, session: Session
 ) -> None:
-    months = [home_row("other_cost", "200", f"2025-0{m}-01", "owner") for m in range(2, 7)]
+    months = [home_row(action, "200", f"2025-0{m}-01", "manager") for m in range(2, 7)]
     imp = of_home(svc, flat(svc, session), *months, months[-1])
     assert asked(svc, imp) == {6: [("same_batch", 5)]}
 
