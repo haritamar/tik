@@ -150,6 +150,18 @@ test("the consent page, and Settings' connections, on a phone", async ({ page },
   expect(agreed).toEqual({ portfolio_id: portfolio.id, allow: ["read", "details"], renew: 7 });
   await expect(card.getByText(s.connector.demo.details.label)).toBeVisible();
   await fits();
+  // How to connect: each opens on its own, and the command with the long address fits.
+  const steps = s.settings.assistants.steps;
+  for (const title of [
+    steps.claude.name,
+    steps.claudeCode.name,
+    steps.chatgpt.name,
+    steps.permissions,
+  ])
+    await card.getByRole("button", { name: title, exact: true }).click();
+  await expect(card.getByText(/claude mcp add .*a-rather-long-host-name/)).toBeVisible();
+  await expect(card.getByText(steps.chatgpt.plans)).toBeVisible();
+  await fits();
   await card
     .getByRole("button", { name: s.settings.assistants.turnOffLabel.replace("{{name}}", name) })
     .click();

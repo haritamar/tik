@@ -47,11 +47,13 @@ export function useAnswerRequest(key: string) {
   return { agree, decline };
 }
 
-/** The signed-in person's own connections, of every portfolio. */
+/** The signed-in person's own connections, of every portfolio. Read again on coming back to tik:
+ * connecting happens in the assistant's own window. */
 export function useConnections(enabled: boolean) {
   return useQuery({
     queryKey: CONNECTIONS_KEY,
     enabled,
+    refetchOnWindowFocus: "always",
     queryFn: async () => unwrap(await api.GET("/api/connector/connections")),
   });
 }

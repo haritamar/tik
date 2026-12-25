@@ -125,12 +125,115 @@ describe("AI assistants in Settings", () => {
     vi.unstubAllGlobals();
   });
 
-  it("is not there without an address", async () => {
+  it("says in one sentence that the server has it off, and is not there on a local tik", async () => {
     me = { ...me, connector_address: null };
+    renderWithProviders(<AssistantsSection />);
+    expect(await screen.findByText(a.off)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: a.title })).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText(a.empty)).toBeNull();
+    cleanup();
+    me = { ...me, is_local: true };
     renderWithProviders(<AssistantsSection />);
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText(a.title)).toBeNull();
-    expect(calls).toEqual([]);
+  });
+
+  it("says on top which are connected, the last used first, and the same one once", async () => {
+    connections = [
+      conn({ id: 1, name: "Unused", last_used_at: null }),
+      conn({ id: 2 }),
+      conn({ id: 3, name: "Fresh", last_used_at: "2026-12-01T10:00:00Z" }),
+      conn({ id: 4, name: "Fresh", last_used_at: new Date().toISOString() }),
+    ];
+    renderWithProviders(<AssistantsSection />);
+    const lines = await screen.findAllByText(/^Connected: /);
+    expect(lines.map((l) => l.textContent.replace(/[\u2068\u2069]/g, ""))).toEqual([
+      "Connected: Fresh, last used today",
+      "Connected: Helper, last used 05/12/2026",
+      "Connected: Unused, not used yet",
+    ]);
+    expect(screen.queryByText(a.empty)).toBeNull();
+  });
+
+  it("opens each assistant's steps on its own, with the command for this tik", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    connections = [];
+    renderWithProviders(<AssistantsSection />);
+    const claude = await screen.findByRole("button", { name: a.steps.claude.name });
+    const code = screen.getByRole("button", { name: a.steps.claudeCode.name });
+    expect(screen.getByRole("button", { name: a.steps.chatgpt.name })).toBeInTheDocument();
+    expect(claude).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(claude);
+    expect(claude).toHaveAttribute("aria-expanded", "true");
+    expect(code).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(code);
+    expect(claude).toHaveAttribute("aria-expanded", "true");
+    const off = a.steps.allow.replace("{{prepare}}", p.prepare.label);
+    expect(screen.getAllByText(off)).toHaveLength(2);
+    expect(screen.queryByText(a.steps.chatgpt.plans)).toBeNull();
+    const command =
+      "claude mcp add --transport http --scope user tik https://tik.example/api/connector/mcp";
+    expect(screen.getByText(command)).toHaveAttribute("dir", "ltr");
+    fireEvent.click(await screen.findByRole("button", { name: `${a.copy}: ${a.steps.command}` }));
+    await screen.findByRole("button", { name: `${a.copied}: ${a.steps.command}` });
+    expect(writeText).toHaveBeenCalledWith(command);
+    expect(await screen.findByRole("link", { name: a.steps.claude.help })).toHaveAttribute(
+      "href",
+      expect.stringContaining("https://support.claude.com/"),
+    );
+  });
+
+  it("says what each permission is for, and offers requests to copy", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    connections = [];
+    renderWithProviders(<AssistantsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: a.steps.permissions }));
+    for (const one of [p.read, p.details, p.prepare, p.settings])
+      expect(await screen.findByText(one.line)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: `${a.copy}: ${a.try.bills}` }));
+    await screen.findByRole("button", { name: `${a.copied}: ${a.try.bills}` });
+    expect(writeText).toHaveBeenCalledWith(a.try.bills);
+    expect(
+      screen.getByText(a.try.billsNeeds.replace("{{permission}}", p.prepare.label)),
+    ).toBeInTheDocument();
+  });
+
+  it("offers a viewer only what they can allow", async () => {
+    role = "view";
+    connections = [];
+    renderWithProviders(<AssistantsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: a.steps.claude.name }));
+    fireEvent.click(screen.getByRole("button", { name: a.steps.permissions }));
+    expect(screen.getByText(a.steps.allowViewer)).toBeInTheDocument();
+    expect(screen.getByText(a.noteViewer)).toBeInTheDocument();
+    expect(screen.queryByText(a.note)).toBeNull();
+    expect(screen.getByText(p.details.line)).toBeInTheDocument();
+    expect(screen.getByText(a.try.earned)).toBeInTheDocument();
+    expect(screen.queryByText(a.try.bills)).toBeNull();
+    expect(screen.queryByText(p.prepare.line)).toBeNull();
+  });
+
+  it("says of one that may only read what it can't do, and how to allow it", async () => {
+    const note = a.readOnly.replace("{{prepare}}", p.prepare.label);
+    renderWithProviders(<AssistantsSection />);
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    cleanup();
+    role = "view";
+    renderWithProviders(<AssistantsSection />);
+    expect(await screen.findByText(a.readOnlyViewer)).toBeInTheDocument();
+    cleanup();
+    connections = [conn({ portfolio_id: null, portfolio_name: null })];
+    renderWithProviders(<AssistantsSection />);
+    expect(await screen.findByText(a.readOnlyDemo)).toBeInTheDocument();
+    cleanup();
+    role = "manage";
+    connections = [conn({ allowed: ["read", "prepare"] })];
+    renderWithProviders(<AssistantsSection />);
+    expect(await screen.findByText("Helper")).toBeInTheDocument();
+    expect(screen.queryByText(note)).toBeNull();
   });
 
   it("shows the address to copy and the connections with their wording", async () => {
@@ -148,8 +251,8 @@ describe("AI assistants in Settings", () => {
     expect(screen.getByText(p.read.line)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(p.details.managers))).toBeInTheDocument();
     expect(screen.getByText(a.stays)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: a.copy }));
-    await screen.findByRole("button", { name: a.copied });
+    fireEvent.click(screen.getByRole("button", { name: `${a.copy}: ${a.address}` }));
+    await screen.findByRole("button", { name: `${a.copied}: ${a.address}` });
     expect(writeText).toHaveBeenCalledWith("https://tik.example/api/connector/mcp");
   });
 
