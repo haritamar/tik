@@ -182,6 +182,14 @@ def test_the_same_document_twice_is_one(ready: Assistant) -> None:
     again, text = stage(a, home, yearly())
     assert (again["status"], again["id"]) == ("already_saved", first["id"]) and "was saved" in text
     assert len(imports(a)) == 1
+    # Removed on Data, it can be sent again.
+    path = f"/api/imports/{number(first)}"
+    seen = {"seen": get(a, f"{path}/removal")["token"]}
+    assert a.browser.client.post(f"{path}/remove-rows", json=seen).status_code == 204
+    assert prepared(a)[0]["status"] == "removed"
+    second, _ = stage(a, home, yearly())
+    assert second["status"] == "waiting"
+    save(a, second)
     # Once the bank's own file took its place it is what tik has already.
     bank(a, home, mortgage_yearly_pdf([loan()], 2023))
     assert stage(a, home, yearly())[0]["status"] == "waiting"

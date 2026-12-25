@@ -69,7 +69,8 @@ class Prepared(BaseModel):
         "saved: rows, values, sales or a mortgage's document the person approved. accepted: an "
         "answer or a suggestion that was approved. declined: a person said no, or discarded them. "
         "replaced: those you sent again. "
-        "removed: rows or a new property that were saved, and that the person removed later. "
+        "removed: rows, a document or a new property that were saved, and that the person removed "
+        "later. "
         "ended: another answer replaced it, its question was answered otherwise, changed or went "
         "away, 30 days passed, or tik has the suggested value from elsewhere"
     )
