@@ -1804,6 +1804,11 @@ class ImportService(Matching):
                     day=result.period_to,
                 )
             ]
+        return self.in_bank_files(account, result)
+
+    def in_bank_files(self, account: Account, result: ParseResult) -> list[Note]:
+        """What of a prepared document the bank's own files say already, so it can't be saved."""
+        self._as_known(account.id, result)
         years, notice = self._in_bank_files(account.id, result)
         out = [
             Note(

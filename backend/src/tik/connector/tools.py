@@ -24,6 +24,7 @@ from tik.connector.figures import HOW_TO_ALLOW
 from tik.connector.homes import propose_property, propose_property_details
 from tik.connector.instructions import get_instructions
 from tik.connector.missing import list_missing
+from tik.connector.mortgage import stage_mortgage
 from tik.connector.new_accounts import propose_account
 from tik.connector.oauth import Caller
 from tik.connector.permissions import OF_ROLE, Permission
@@ -196,6 +197,22 @@ TOOLS: list[ConnectorTool] = [
         "that still wait, send them all again with `replaces`.",
         Permission.PREPARE,
         stage_comparable_sales,
+    ),
+    ConnectorTool(
+        "stage_mortgage",
+        "Send a mortgage document for approval",
+        "Send what a bank's document says of one property's mortgage: a yearly statement or a "
+        "monthly notice, of any bank, one document at a time. Nothing is saved: it waits in tik "
+        "until the person checks and approves it there. First call get_instructions about "
+        "mortgage, and list_accounts for the property's id. Send each figure as it is printed, "
+        "with the words it was read from: never one you computed, estimated or took from a loan "
+        "contract or a repayment schedule. Name what you couldn't read in `unclear`. If the "
+        "document lacks a figure tik needs, don't fill it in: tell the person. tik checks that "
+        "the figures add up. Where tik reads the bank's own PDF (Otsar Ha-Hayal's), the person "
+        "adds that in tik instead. tik answers with what the person will see; tell them, with the "
+        "link. To correct a document that still waits, send it all again with `replaces`.",
+        Permission.PREPARE,
+        stage_mortgage,
     ),
     ConnectorTool(
         "propose_answers",

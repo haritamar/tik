@@ -59,14 +59,15 @@ class Prepared(BaseModel):
     what: str = Field(description="what was sent, in words")
     account: AccountRef | None = Field(
         None,
-        description="the account of rows, values or sales that were sent, or the property or "
-        "account that tik made once a person approved it: its id is for its rows and values",
+        description="the account of rows, values, sales or a mortgage's document that were sent, or "
+        "the property or account that tik made once a person approved it: its id is for its rows "
+        "and values",
     )
     sent_at: datetime
     status: Status = Field(
         description="waiting: for a person, in tik. Nothing that waits counts in any figure. "
-        "saved: rows, values or sales the person approved. accepted: an answer or a "
-        "suggestion that was approved. declined: a person said no, or discarded them. "
+        "saved: rows, values, sales or a mortgage's document the person approved. accepted: an "
+        "answer or a suggestion that was approved. declined: a person said no, or discarded them. "
         "replaced: those you sent again. "
         "removed: rows or a new property that were saved, and that the person removed later. "
         "ended: another answer replaced it, its question was answered otherwise, changed or went "
@@ -74,8 +75,8 @@ class Prepared(BaseModel):
     )
     can_replace: bool = Field(
         False,
-        description="rows, values or sales this assistant may still send again corrected, with "
-        "`replaces`",
+        description="rows, values, sales or a document this assistant may still send again "
+        "corrected, with `replaces`",
     )
 
 

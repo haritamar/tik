@@ -18,8 +18,9 @@ from tik.analytics.classification import Classifier
 from tik.analytics.loans import year_end
 from tik.analytics.missing import Fix
 from tik.analytics.series import month_end
-from tik.api.analytics_schemas import AccountHealthOut
+from tik.api.analytics_schemas import AccountHealthOut, PropertyEstimateOut
 from tik.api.figures_cache import cached
+from tik.api.property_schemas import PropertyOut
 from tik.api.routes import datahealth, properties
 from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions
 from tik.connector.names import (
@@ -40,7 +41,8 @@ from tik.reconcile.fund_questions import held_security_ids
 Kind = Literal[
     "report_overdue", "days_not_covered", "period_estimated", "no_price", "price_estimated",
     "no_exchange_rate", "no_statement", "history_cut", "no_ticker", "no_fee", "no_class",
-    "pension_track_data", "no_holdings", "check_failed", "mortgage_notices", "no_rent",
+    "pension_track_data", "no_holdings", "check_failed", "mortgage_statement", "mortgage_notices",
+    "no_rent",
 ]  # fmt: skip
 
 
@@ -306,10 +308,45 @@ def _month_runs(months: list[date]) -> list[tuple[date, date]]:
     return runs
 
 
+OF_ANY_BANK = "Of a bank whose files tik doesn't read, stage_mortgage sends what the document says."
+
+
+def _missing_statements(e: PropertyEstimateOut, today: date) -> list[int]:
+    """The years whose statement isn't in, as the property's card has them: between two that are,
+    and since the last one while something is owed, up to the last year that has ended."""
+    if e.mortgage_as_of is None:
+        return []
+    owes = e.owed is None or e.owed > 0
+    since = range(e.mortgage_as_of.year + 1, today.year) if owes else ()
+    return [*e.mortgage_missing_years, *since]
+
+
+def _statements(p: PropertyOut, account: AccountRef) -> Iterator[Missing]:
+    """The bank's yearly statements that the property's card asks for."""
+    if p.estimate is None:
+        return
+    helps = f"The bank's yearly statement, added on Data. {OF_ANY_BANK}"
+    if p.estimate.before_mortgage:
+        yield _item(
+            "mortgage_statement",
+            f"{called(account)} has a mortgage and no statement of it is in, so tik counts it as "
+            "if without one.", helps, account,
+        )  # fmt: skip
+    for year in _missing_statements(p.estimate, local_today()):
+        start, end = date(year, 1, 1), year_end(year)
+        yield _item(
+            "mortgage_statement",
+            f"The bank's yearly statement of the mortgage of {called(account)} for {day(start)} "
+            f"to {day(end)} isn't in.", helps, account, start=start, end=end,
+        )  # fmt: skip
+
+
 def _mortgages(session: Session, portfolio: Portfolio, names: Names) -> Iterator[Missing]:
-    """What Data says of a property's mortgage: the bank's monthly notices it suggests adding, and
-    a year whose notices differ from its statement, without the amount."""
+    """What tik says of a property's mortgage: the yearly statements its card asks for, the bank's
+    monthly notices that Data suggests adding, and a year whose notices differ from its statement,
+    without the amount."""
     for p in properties.list_properties(session, portfolio):
+        yield from _statements(p, names.account(p.account_id))
         if p.mortgage is None:
             continue
         account = names.account(p.account_id)
@@ -320,8 +357,9 @@ def _mortgages(session: Session, portfolio: Portfolio, names: Names) -> Iterator
                 f"Not all of the bank's monthly notices on the mortgage of {of} are in for "
                 f"{day(start)} to {day(end)}, so tik can't show each month's interest then.",
                 "Only a suggestion, nothing waits on it: the bank's notice of each of those "
-                "months, added on Data. Without them, a year's interest is known only from the "
-                "bank's yearly statement, once that is in.", account, start=start, end=end,
+                f"months, added on Data. {OF_ANY_BANK} Without them, a year's interest is known "
+                "only from the bank's yearly statement, once that is in.",
+                account, start=start, end=end,
             )  # fmt: skip
         for y in p.mortgage.years:
             if Decimal(y.difference):
