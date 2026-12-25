@@ -4,6 +4,7 @@ which of the portfolio's accounts a new one may be."""
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -11,11 +12,10 @@ from sqlalchemy.orm import Session
 
 from tik.db.enums import AccountKind, Institution
 from tik.db.models import Account
+from tik.ingest.account_match import like_number
 from tik.ingest.queue import mark_previews_due
 from tik.ingest.staging import ACCOUNT_DEFAULTS
-from tik.text import normalize_text
-
-LEAST_PART = 4  # characters of a number that say it may be the end of a longer one
+from tik.text import normalize_text, one_line
 
 
 class AccountError(Exception):
@@ -57,6 +57,7 @@ def add_account(
 ) -> Account:  # fmt: skip
     """The caller holds the portfolio's lock."""
     is_kind = kind_at(institution, kind)
+    number = plain_number(number or "") or None
     if holder_of(session, portfolio_id, institution, number) is not None:
         raise AccountError("account_number_taken", f"account number {number} is in use")
     _, cash_model, currency = ACCOUNT_DEFAULTS[institution]
@@ -86,12 +87,10 @@ def name_key(name: str) -> str:
     return normalize_text(name).casefold()
 
 
-def _like(one: str | None, other: str | None) -> bool:
-    """Whether two numbers can be one, written otherwise: a document may leave out the branch."""
-    short, long = sorted(
-        ("".join(c for c in (n or "").casefold() if c.isalnum()) for n in (one, other)), key=len
-    )
-    return bool(short) and (short == long or (len(short) >= LEAST_PART and long.endswith(short)))
+def plain_number(number: str) -> str:
+    """A number as it is kept: without the marks that nobody sees, which text copied from a Hebrew
+    document can have and which would keep a report from finding its account."""
+    return one_line("".join(c for c in number if unicodedata.category(c) != "Cf"))
 
 
 def alike(
@@ -107,7 +106,7 @@ def alike(
     ):
         named = name_key(a.display_name) == name_key(name)
         taken = number is not None and a.external_account_no == number
-        numbered = taken or _like(number, a.external_account_no)
+        numbered = taken or like_number(number, a.external_account_no)
         if named or numbered:
             found.append(Alike(a.id, a.display_name, a.external_account_no, named, numbered, taken))
     return found

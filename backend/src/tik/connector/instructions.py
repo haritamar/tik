@@ -144,9 +144,8 @@ TEXTS: dict[About, Instructions] = {
             "institution has one kind, so leave it out there.",
             "Its number, where the document states one, exactly as the institution's own report "
             "writes it. At Otsar Ha-Hayal that is the branch, a dash and the account, such as "
-            "123-456789. tik finds the account of a report added later by it: with another "
-            "spelling, that report would get an account of its own. Leave it out when it is "
-            "unclear.",
+            "123-456789. tik finds the account of a report added later by it. Leave it "
+            "out when it is unclear: tik then asks the person which account such a report is of.",
             "Why, in the person's language, and which document says it, in `source`.",
         ],
         ask=[
@@ -168,8 +167,9 @@ TEXTS: dict[About, Instructions] = {
         how="It waits on Data in tik until someone who manages the portfolio approves or declines "
         "it. After it is approved, list_prepared gives its id: then send its movements with "
         "stage_rows. To correct one that waits, send it again with the same institution and name; "
-        "when one of those was wrong, the person declines the first. Its portfolio group, and "
-        "removing it, are the person's own to do in tik.",
+        "when one of those was wrong, the person declines the first. Its portfolio "
+        "group is the person's own to set in tik. tik has no way to remove an account, so check "
+        "the details with the person first.",
     ),
     "properties": Instructions(
         about="properties",

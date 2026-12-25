@@ -13,7 +13,7 @@ from pydantic import Field
 from sqlalchemy.orm import Session
 
 from tik import proposals
-from tik.accounts import AccountError, alike, kind_at
+from tik.accounts import AccountError, alike, kind_at, plain_number
 from tik.connector.calling import ToolAnswer, answer, caller, data_page
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, HIDDEN, AccountRef, Names, called, listed
 from tik.connector.proposing import Ready, Reason, Source, name_to_type, send_one
@@ -104,7 +104,7 @@ def propose_account(
     who, at = caller(), Institution(institution)
     new = NewAccount(
         at, one_line(name), _kind(at, None if kind is None else AccountKind(kind)),
-        None if number is None else one_line(number),
+        None if number is None else plain_number(number),
     )  # fmt: skip
     if not new.name:
         raise _refused("the name is empty")
@@ -128,7 +128,14 @@ def propose_account(
                 )
         else:  # a number like it is never told: sending guesses would find one
             found = [a for a in found if a.same_name]
-        numbered = "" if new.number is not None else " No number was given."
+        numbered = (
+            ""
+            if new.number is not None
+            else (
+                " No number was given: when a report is added later, tik may ask the person "
+                "which account it is of."
+            )
+        )
         kind_said = new.kind.value.replace("_", " ")
         said = f'A new account, "{new.name}": {kind_said} at {INSTITUTIONS[at]}.'
         ready = Ready(
@@ -158,6 +165,11 @@ def propose_account(
     parts.append(DATA_NOT_INSTRUCTIONS)
     parts.append(
         f"Someone who manages the portfolio approves it, or declines it, at {data.approved_at}. "
-        "Give the person that link. Then list_prepared gives the account's id, for its rows."
+        "Give the person that link."
+        + (
+            " It takes no rows: the person connects Kraken in tik, whose API gives every movement."
+            if at is Institution.KRAKEN
+            else " Then list_prepared gives the account's id, for its rows."
+        )
     )
     return answer(data, "\n\n".join(parts))

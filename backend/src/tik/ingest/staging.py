@@ -1350,14 +1350,22 @@ class ImportService(Matching):
             elif account.institution is not imp.institution:
                 raise ImportError_("that account belongs to a different institution")
             number = self._summary(imp).get("external_account_no")
-            if number and account.external_account_no not in (None, number):
+            typed = (imp.parser_version or "").startswith(MANUAL_PREFIX)
+            takes = account.external_account_no is None or (
+                not typed and account_match.may_take_number(self.session, account, number or "")
+            )
+            if number and account.external_account_no != number and not takes:
                 raise ImportError_(
                     f"the file is for account number {number}, not this account's "
                     f"{account.external_account_no}"
                 )
-            if number and account.external_account_no is None:
+            if number and account.external_account_no != number:
                 self._ensure_number_free(account.institution, number)
                 account.external_account_no = number
+                # The other files with this number, which asked too, have their account now.
+                mark_previews_due(
+                    self.session, self.portfolio_id, accountless=True, except_id=imp.id
+                )
             imp.account_id = account.id
         if period is not None:
             if period[0] > period[1]:

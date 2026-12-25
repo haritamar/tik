@@ -31,6 +31,7 @@ from tik.db.enums import ImportStatus, Institution, ReportKind
 from tik.db.models import Account, HoldingsSnapshot, Import, Security, Transaction
 from tik.importers import clal_policy, phoenix_policy
 from tik.importers.base import ParseError, Statement, number
+from tik.importers.manual import MANUAL_PREFIX
 from tik.ingest.fingerprint import RowIdentity, fingerprints
 from tik.reconcile.chains import Step, check_chain
 from tik.reconcile.transfers import DERIVED_ARRIVAL
@@ -47,7 +48,7 @@ POLICY_NAMES = frozenset({clal_policy.ACCOUNT_NAME, phoenix_policy.ACCOUNT_NAME}
 class Match:
     account_id: int
     score: float
-    method: str  # "running balance", "balances", "fingerprints", "quantities", "securities", "fund"
+    method: str  # a key of `assign.MATCH_REASONS` or `CONFIRM_REASONS`
     confident: bool
 
 
@@ -164,6 +165,36 @@ def _fund_names(
         )
         if (name := (summary or {}).get("account_name"))
     }
+
+
+LEAST_PART = 4  # characters of a number that say it may be the end of a longer one
+
+
+def like_number(one: str | None, other: str | None) -> bool:
+    """Whether two account numbers can be one, written otherwise: a document may leave out the
+    branch."""
+    short, long = sorted(
+        ("".join(c for c in (n or "").casefold() if c.isalnum()) for n in (one, other)), key=len
+    )
+    return bool(short) and (short == long or (len(short) >= LEAST_PART and long.endswith(short)))
+
+
+def may_take_number(session: Session, account: Account, number: str) -> bool:
+    """Whether a report with this number, which no account has, may be of the account: it has no
+    number, or one like it that was typed and that no report of the institution's states."""
+    if account.external_account_no is None:
+        return True
+    if not like_number(account.external_account_no, number):
+        return False
+    return not any(
+        (i.summary_json or {}).get("external_account_no") == account.external_account_no
+        and not (i.parser_version or "").startswith(MANUAL_PREFIX)
+        for i in session.scalars(
+            select(Import).where(
+                Import.account_id == account.id, Import.status != ImportStatus.DISCARDED
+            )
+        )
+    )
 
 
 def other_product(session: Session, account_id: int, account_name: str | None) -> bool:

@@ -4,6 +4,7 @@ new account"). Invented data."""
 # ruff: noqa: F811  (fixtures imported from test_connector and test_auth)
 from __future__ import annotations
 
+from threading import Thread
 from typing import Any, get_args
 
 import pytest
@@ -13,8 +14,11 @@ from tik.accounts import alike
 from tik.connector.new_accounts import INSTITUTIONS, At
 from tik.db.base import Base
 from tik.db.enums import Institution, Role
+from tik.db.models import Account
+from tik.ingest.account_match import may_take_number
 from tik.ingest.staging import ACCOUNT_DEFAULTS
 
+from ..synthetic.make_synthetic import EXC_ACCOUNT
 from .connector import Assistant
 from .test_auth import db, error, fake, hosted  # noqa: F401 (fixtures)
 from .test_connector import OTHER, a, b, documents, pid, share  # noqa: F401 (fixtures)
@@ -22,6 +26,7 @@ from .test_connector_homes import refusal as refused
 from .test_connector_homes import said, send
 from .test_connector_rows import NUMBER, account, get, paid, prepared, ready  # noqa: F401
 from .test_connector_rows import stage as stage_rows
+from .test_imports import staged, upload
 from .test_proposals import approve, shown, statuses
 
 pytestmark = pytest.mark.postgres  # access control and locks
@@ -280,6 +285,84 @@ def test_the_files_that_ask_which_account_they_are_of_list_it(ready: Assistant) 
         m.setattr("tik.accounts.mark_previews_due", lambda *_, **how: marked.append(how))
         approve(a, *shown(a))
     assert marked == [{"accountless": True}]
+
+
+REPORTS = ("excellence_transactions.xlsx", "excellence_holdings.xlsx")
+
+
+def spelled(number: str | None, how: str) -> str | None:
+    assert number is not None
+    return {"none": None, "exact": number, "spaced": f"{number[:3]} {number[3:]}",
+            "marked": f"{number[:3]}\u200f{number[3:]}", "longer": f"12-{number}"}[how]  # fmt: skip
+
+
+@pytest.mark.parametrize("how", ["none", "exact", "spaced", "marked", "longer"])
+def test_a_report_added_later_is_of_the_proposed_account(ready: Assistant, how: str) -> None:
+    a, client = ready, ready.browser.client
+    number = spelled(EXC_ACCOUNT, how)
+    propose(a, BROKER, **({} if number is None else {"number": number}))
+    approve(a, *shown(a))
+    [made] = accounts(a)
+    assert stage_rows(a, made["id"], paid())[0]["account"]["id"] == made["id"]
+    files = [staged(f) for f in upload(client, *REPORTS).values()]
+    if how in ("exact", "marked"):
+        assert [f["account_id"] for f in files] == [made["id"]] * 2
+    else:
+        for f in files:  # asked, and no second account was made
+            q = f["preview"]["account_question"]
+            assert f["account_id"] is None and q["decision"] == "choose" and q["may_create"]
+            assert [c["account_id"] for c in q["candidates"]] == [made["id"]]
+        url = f"/api/imports/{files[0]['id']}"
+        assert client.patch(url, json={"account_id": made["id"]}).status_code == 200
+        # The other one's number is the account's now.
+        q = client.get(f"/api/imports/{files[1]['id']}").json()["preview"]["account_question"]
+        assert (q["decision"], q["suggested_account_id"]) == ("confirm", made["id"])
+    [now] = accounts(a)
+    assert (now["id"], now["external_account_no"]) == (made["id"], EXC_ACCOUNT)
+
+
+def test_a_number_that_a_report_states_is_never_replaced(ready: Assistant) -> None:
+    """Two accounts whose numbers look alike, each from its own report, stay two."""
+    client = ready.browser.client
+    out = staged(upload(client, REPORTS[0])[REPORTS[0]])
+    with db(client).sessions() as s:
+        own = s.get_one(Account, out["account_id"])
+        assert not may_take_number(s, own, f"12-{EXC_ACCOUNT}")
+        own.external_account_no = f"9-{EXC_ACCOUNT}"  # typed, as no report states it
+        assert may_take_number(s, own, EXC_ACCOUNT) and not may_take_number(s, own, "5")
+
+
+@pytest.mark.postgres_only
+def test_the_apps_own_route_waits_for_an_approval_in_flight(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tik.api.routes import proposals as routes
+
+    a = ready
+    propose(a, number="77")
+    record, own, waited = routes._record, [], []
+    body = {"institution": "spark", "display_name": "Typed", "account_kind": "gemel",
+            "external_account_no": "77"}  # fmt: skip
+
+    def in_flight(*args: Any) -> None:
+        record(*args)
+        thread = Thread(
+            target=lambda: own.append(a.browser.client.post("/api/accounts", json=body))
+        )
+        thread.start()
+        thread.join(1)
+        waited.append(thread)
+        assert thread.is_alive()
+
+    monkeypatch.setattr(routes, "_record", in_flight)
+    assert len(approve(a, *shown(a))["approved"]) == 1
+    waited[0].join(30)
+    error(own[0], 409, "account_number_taken")
+
+
+def test_a_kraken_account_is_said_to_take_no_rows(ready: Assistant) -> None:
+    text = propose(ready, BROKER | {"institution": "kraken"})[1]
+    assert "takes no rows" in text and "for its rows" not in text
 
 
 def test_it_knows_every_institution_an_account_can_be_at() -> None:
