@@ -30,14 +30,14 @@ from tik.reconcile.typed_rows import TYPED_PARSER
 from tik.reconcile.unreported import UNREPORTED_PARSER
 
 ALIKE_DAYS = 10  # a document and a report can date one movement this far apart
-ONE_OFF_DAYS = 45  # a bill and the manager's statement that lists it can be a month apart
+RARE_DAYS = 45  # a bill and the manager's statement that lists it can be a month apart
 CENT = Decimal("0.01")
-# What a property's money went to that doesn't come again every month
-# (docs/plan/05-parsers/07-manual-history.md, "A property's rent and costs").
-ONE_OFF = {
-    PropertyItem.REPAIR, PropertyItem.INSURANCE, PropertyItem.PROPERTY_TAX,
-    PropertyItem.ACCOUNTING, PropertyItem.OTHER_COST, PropertyItem.IMPROVEMENT,
-    PropertyItem.PURCHASE_COSTS, PropertyItem.PURCHASE_PAYMENT, PropertyItem.DEPOSIT,
+# The rows of a property that seldom come every month. Insurance and other costs aren't here,
+# though manual history calls them one-off: they are often paid in equal monthly amounts (#408).
+RARE = {
+    PropertyItem.REPAIR, PropertyItem.PROPERTY_TAX, PropertyItem.ACCOUNTING,
+    PropertyItem.IMPROVEMENT, PropertyItem.PURCHASE_COSTS, PropertyItem.PURCHASE_PAYMENT,
+    PropertyItem.DEPOSIT,
 }  # fmt: skip
 
 Row = Transaction | StagedTransaction | ParsedTransaction
@@ -210,15 +210,12 @@ def _comes_in(row: Row) -> bool:
 
 
 def _alike_of_home(row: Row, other: Row, apart: int, one_document: bool) -> bool:
-    """A property's rows: two one-off ones may be further apart, as two documents can state one; a
-    document that lists the same amount twice, a month apart, has two. A monthly fee comes again and
-    again, so it never looks like another."""
-    items = {row.property_item, other.property_item}
-    if PropertyItem.MANAGEMENT_FEE in items:
-        return False
-    far = items <= ONE_OFF and not one_document
+    """A property's rows: two of the `RARE` kinds may be further apart, as two documents can state
+    one; a document that lists the same amount twice, a month apart, has two. What often comes every
+    month (rent, a manager's fee, insurance) is the same only when days apart."""
+    far = {row.property_item, other.property_item} <= RARE and not one_document
     return (
-        apart <= (ONE_OFF_DAYS if far else ALIKE_DAYS)
+        apart <= (RARE_DAYS if far else ALIKE_DAYS)
         and _comes_in(row) is _comes_in(other)
         and abs(row.amount_ccy) == abs(other.amount_ccy)
     )
@@ -274,7 +271,7 @@ def _saved(
         return []
     days = [t.value_date for t in rows]
     is_home = account.account_kind is AccountKind.PROPERTY
-    near = timedelta(days=ONE_OFF_DAYS if is_home else ALIKE_DAYS)
+    near = timedelta(days=RARE_DAYS if is_home else ALIKE_DAYS)
     found = session.execute(
         select(Transaction, Import, Security.name)
         .join(Import, Import.id == Transaction.import_id)
