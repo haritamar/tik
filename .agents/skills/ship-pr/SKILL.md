@@ -211,9 +211,9 @@ file. Read the coverage of the touched files only (`missing_lines` and `missing_
 `backend/coverage.json`; the frontend's table): some tests don't reach the gates, so
 `--cov-fail-under=0` turns the backend's off, and vitest's threshold errors don't count here.
 
-The whole suite runs locally in two cases only: on a rebased head (step 6), and on the final commit
-when GitHub Actions can't run (`just test`, `just e2e` and the rest of AGENTS.md's list). Postgres is
-apart: CI runs only the marked tests there, so a change to how tik uses the database also gets one
+The whole suite runs locally in one case only: on the final commit when GitHub Actions can't run
+(`just test`, `just e2e` and the rest of AGENTS.md's list). A rebased head gets step 6's shorter
+checks. Postgres is apart: CI runs only the marked tests there, so a change to how tik uses the database also gets one
 `just test-pg` from the lead (AGENTS.md, "Tests").
 
 ## 4. Commit, push, open the PR
@@ -352,8 +352,12 @@ variables don't last from one command to the next), then `git fetch -q && git re
   (`TIK_DATA_DIR=$(mktemp -d) uv run alembic heads`, `... upgrade head`, `... check`), check
   there is one head and no diff;
 - resolve locale and plan (`docs/plan/`) conflicts by keeping both sides' entries;
-- run the full suite on the rebased head ("Run the full suite once" in AGENTS.md means this
-  commit), `git push --force-with-lease`, and wait for CI on the new head (a background watch);
+- run step 3's checks on the rebased head: lint, types, and the tests of the modules this branch
+  touched and of those where `main` changed the same code (`git diff --name-only <base> origin/main`
+  lists what `main` changed). Not the whole suite: CI runs it on this same commit (AGENTS.md, "Run the
+  full suite once");
+- `git push --force-with-lease`, and wait for CI on the new head (a background watch): nothing
+  merges before its `ci-ok` is green;
 - if resolving conflicts changed code (not only regenerated files), the reviewer re-reviews
   the resolution: `git range-diff <base>..<old head> origin/main..HEAD`, or the conflict hunks.
 
