@@ -17145,7 +17145,7 @@
           "code": {
             "type": "string",
             "title": "Code",
-            "description": "why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), same_property (the portfolio has one with its name or address, and `another` wasn't said), same_account (the same of an account's name or number), or what the question's own route answers"
+            "description": "why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), value_changed (the saved value it corrects was changed or deleted), same_property (the portfolio has one with its name or address, and `another` wasn't said), same_account (the same of an account's name or number), or what the question's own route answers"
           }
         },
         "type": "object",
@@ -19784,6 +19784,16 @@
               }
             ]
           },
+          "value_correction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueCorrectionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "new_account": {
             "anyOf": [
               {
@@ -19814,7 +19824,7 @@
           "answer": {
             "type": "string",
             "title": "Answer",
-            "description": "none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · new_account · of a waiting file: account, new, period, date, dates"
+            "description": "none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · correct_value · new_account · of a waiting file: account, new, period, date, dates"
           },
           "account_id": {
             "anyOf": [
@@ -24716,6 +24726,39 @@
         ],
         "title": "ValueBasis",
         "description": "What a day's value rests on."
+      },
+      "ValueCorrectionOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "now": {
+            "$ref": "#/components/schemas/HomeValueOut"
+          },
+          "proposed": {
+            "$ref": "#/components/schemas/HomeValueOut",
+            "description": "the whole value as it would be"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "name",
+          "currency",
+          "now",
+          "proposed"
+        ],
+        "title": "ValueCorrectionOut",
+        "description": "Nor this: a property's saved value that the assistant suggests correcting."
       },
       "View": {
         "type": "string",

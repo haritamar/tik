@@ -224,7 +224,7 @@ FIELDS = {
 }
 
 
-def _home(session: Session, who: Caller, account_id: int) -> Property:
+def the_property(session: Session, who: Caller, account_id: int) -> Property:
     account = session.get(Account, account_id) if 0 < account_id < 2**31 else None
     if account is None or account.portfolio_id != who.portfolio_id:
         raise ToolError(
@@ -267,7 +267,7 @@ def propose_property_details(
         raise _refused("say at least one detail to change")
 
     def make(session: Session, names: Names) -> tuple[Ready, AccountRef, list[AccountRef]]:
-        details = _home(session, who, account_id)
+        details = the_property(session, who, account_id)
         about = names.account(account_id)
         if "name" in wanted:
             name_to_type(names, wanted["name"], about.name, by_hand=BY_HAND)

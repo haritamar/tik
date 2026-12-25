@@ -258,7 +258,9 @@
       "same_account": "You already have an account with this name or number. Say whether this is another one.",
       "changed_since": "This changed again since, or was already undone. The list has been refreshed.",
       "change_not_found": "This change is no longer listed. The list has been refreshed.",
-      "no_rows_to_remove": "There are no rows to remove any more. The list has been refreshed."
+      "no_rows_to_remove": "There are no rows to remove any more. The list has been refreshed.",
+      "value_changed": "This value was changed or deleted since the correction was suggested, so nothing was applied.",
+      "typed_payments_above_price": "The payments of the price that were typed in the property's form come to more than this price. Correct or remove them there first."
     },
     "upload": {
       "unrecognized_file": "tik doesn't recognise this file. Is it a report from a supported institution?",
@@ -1108,7 +1110,10 @@
         "file_date": "the holdings in the file count as of this day. The file still waits for you to save it.",
         "file_row_dates": "these rows get these days instead of an estimate. The file still waits for you to save it.",
         "file_property": "the file belongs to this property. It still waits for you to check what changes and save it.",
-        "file_account_number": "the file belongs to this account, which gets the number {{number}}, and later reports with it go there. The file still waits for you to check what changes and save it."
+        "file_account_number": "the file belongs to this account, which gets the number {{number}}, and later reports with it go there. The file still waits for you to check what changes and save it.",
+        "correct_value": "the saved value changes to the corrected one, and the property's value and returns are worked out again.",
+        "correct_value_same": "nothing changes: the property already has this value.",
+        "correct_value_no_purchase": "The property then has no purchase, so the costs of buying and the payments of the price that were typed in its form are deleted."
       },
       "home": {
         "add": "add it as a new property",
@@ -1134,7 +1139,11 @@
           "address": "{{name}}, which you already have, seems to be at the same address.",
           "both": "You already have {{name}}, with the same name and what seems to be the same address."
         },
-        "another": "This is another property. If it is the same one, decline the suggestion."
+        "another": "This is another property. If it is the same one, decline the suggestion.",
+        "correct": "correct this value",
+        "valueQuestion": "A saved value of {{name}}",
+        "valueNow": "Now:",
+        "valueProposed": "Corrected:"
       },
       "account": {
         "add": "add it as a new account",
@@ -3437,7 +3446,7 @@
     "permissions": {
       "read": {
         "label": "See what it needs to prepare data",
-        "line": "Your accounts' names and institutions, property addresses and whether each has a mortgage, what's missing, and tik's open questions. These can name some of your investments and show the amounts, units and dates they ask about."
+        "line": "Your accounts' names and institutions, property addresses, whether each has a mortgage and the days and kinds of its saved values, what's missing, and tik's open questions. These can name some of your investments and show the amounts, units and dates they ask about."
       },
       "details": {
         "label": "See this portfolio's balances, returns and transactions",
@@ -3447,7 +3456,7 @@
       },
       "prepare": {
         "label": "Prepare transactions, accounts, properties, property values, answers, tags and security data for approval",
-        "line": "It puts transactions, new accounts, new properties, changes to a property's details and property values that it read from your documents, answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
+        "line": "It puts transactions, new accounts, new properties, changes to a property's details and saved values, and new property values that it read from your documents, answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
       },
       "settings": {
         "label": "Rename accounts and set how often their reports are expected",

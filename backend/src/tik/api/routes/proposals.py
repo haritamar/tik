@@ -4,7 +4,8 @@ signed in to the app. The connector's token opens none of these routes.
 
 Approving records the answer through the function the question's own route uses, so whatever that
 route checks is checked here too, and the answer is the approver's. A property or an account is
-added, and a property's details are changed, through the functions behind the app's own routes."""
+added, and a property's details or a value of it are changed, through the functions behind the
+app's own routes."""
 
 from __future__ import annotations
 
@@ -79,13 +80,16 @@ from tik.importers.base import ParseError
 from tik.ingest import same_fund
 from tik.ingest.errors import ImportError_
 from tik.ingest.merge_securities import MergeConflictError
+from tik.ingest.queue import mark_previews_due
 from tik.properties import (
     CURRENCIES,
     PropertyError,
+    Value,
     add_property,
     after_added,
     index_of,
     set_details,
+    set_value,
 )
 from tik.proposals import Asked, Kind, State
 from tik.reconcile.closed import ClosedError, answer_closed
@@ -213,13 +217,23 @@ class HomeDetailsOut(Out):
     changes: list[DetailChangeOut]
 
 
+class ValueCorrectionOut(Out):
+    """Nor this: a property's saved value that the assistant suggests correcting."""
+
+    account_id: int
+    name: str
+    currency: str
+    now: HomeValueOut
+    proposed: HomeValueOut = Field(description="the whole value as it would be")
+
+
 class ProposedAnswerOut(Out):
     answer: str = Field(
         description="none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, "
         "elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a "
         "security's kind · types (a file's actions) · tags · new_property · "
-        "details (a property's) · new_account · of a waiting file: account, new, period, date, "
-        "dates"
+        "details (a property's) · correct_value · new_account · of a waiting file: "
+        "account, new, period, date, dates"
     )
     account_id: int | None = Field(
         None, description="arrival: where the units arrived. account: whose the file is"
@@ -261,6 +275,7 @@ class ProposalOut(Out):
     tags: TagsAskedOut | None = None
     new_property: NewHomeOut | None = None
     details: HomeDetailsOut | None = None
+    value_correction: ValueCorrectionOut | None = None
     new_account: NewAccountOut | None = None
 
 
@@ -281,7 +296,8 @@ class NotApprovedOut(Out):
     id: int
     code: str = Field(
         description="why: proposal_gone (it ended, or was decided on), proposal_changed (its "
-        "question reads otherwise than was shown), same_property (the portfolio has one with "
+        "question reads otherwise than was shown), value_changed (the saved value it corrects "
+        "was changed or deleted), same_property (the portfolio has one with "
         "its name or address, and `another` wasn't said), same_account (the same of an account's "
         "name or number), or what the question's own route answers"
     )
@@ -292,14 +308,27 @@ class ApprovedOut(Out):
     not_approved: list[NotApprovedOut]
 
 
+def _value(v: Value) -> HomeValueOut:
+    return HomeValueOut(date=v.day, month_only=v.month_only, amount=v.amount, kind=v.kind)
+
+
+def _correction(session: Session, p: Proposal) -> ValueCorrectionOut:
+    found = proposals.correction_now(session, p)
+    assert found is not None  # `state` found it
+    account = session.get_one(Account, found.value.account_id)
+    return ValueCorrectionOut(
+        account_id=account.id, name=account.display_name, currency=account.base_currency,
+        now=_value(found.now), proposed=_value(found.proposed),
+    )  # fmt: skip
+
+
 def _new_home(session: Session, p: Proposal) -> NewHomeOut:
     home = proposals.new_home(p)
-    v = home.first
     return NewHomeOut(
         name=home.name, country=home.country, currency=CURRENCIES[home.country],
         occupancy=home.occupancy, city=home.city, street=home.street, area_sqm=home.area_sqm,
         has_mortgage=home.has_mortgage,
-        first_value=HomeValueOut(date=v.day, month_only=v.month_only, amount=v.amount, kind=v.kind),
+        first_value=_value(home.first),
         alike=[AlikePropertyOut.model_validate(a) for a in proposals.alike_now(session, p)],
     )  # fmt: skip
 
@@ -336,6 +365,8 @@ def _question(session: Session, p: Proposal, q: Asked | None) -> dict[str, Any]:
         return {"new_property": _new_home(session, p)}
     if kind is Kind.DETAILS:
         return {"details": _details(session, p)}
+    if kind is Kind.VALUE:
+        return {"value_correction": _correction(session, p)}
     if kind is Kind.ACCOUNT:
         return {"new_account": _new_account(session, p)}
     if q is None:
@@ -421,7 +452,7 @@ def list_proposals(
 # questions), and joining two entries last, as it changes which security the others are about. Whose
 # a file is comes before what else it asks, and before new accounts, which it could be of.
 ORDER = (Kind.QUIET, Kind.SPLIT, Kind.TRANSFER, Kind.TRACK, Kind.CLOSED, Kind.SECURITY,
-         Kind.TAGS, Kind.DETAILS, Kind.FILE_ACCOUNT, Kind.FILE_PERIOD, Kind.FILE_DATE,
+         Kind.TAGS, Kind.VALUE, Kind.DETAILS, Kind.FILE_ACCOUNT, Kind.FILE_PERIOD, Kind.FILE_DATE,
          Kind.FILE_ROW_DATES, Kind.HOME, Kind.ACCOUNT, Kind.ACTIONS, Kind.FUND)  # fmt: skip
 
 
@@ -436,6 +467,16 @@ def _add_home(session: Session, portfolio: Portfolio, p: Proposal) -> None:
     after_added(session, details)
     # For the assistant, which goes on with its rows and values (`list_prepared`).
     p.answer = p.answer | {"account": details.account_id}
+
+
+def _correct_value(session: Session, p: Proposal) -> None:
+    found = proposals.correction_now(session, p)
+    assert found is not None  # `state` found it, under the same lock
+    details = session.get_one(Property, found.value.account_id)
+    set_value(session, details, found.proposed, local_today(), found.value)
+    # As its form does: the property's first day may move, and its waiting files go by it.
+    account = session.get_one(Account, details.account_id)
+    mark_previews_due(session, account.portfolio_id, accounts=[account.id])
 
 
 def _add_account(session: Session, portfolio: Portfolio, p: Proposal) -> None:
@@ -492,6 +533,9 @@ def _record(
     if kind is Kind.DETAILS:
         details = session.get_one(Property, proposals.home_of(p))
         set_details(session, details, proposals.as_details(p.answer["details"]))
+        return
+    if kind is Kind.VALUE:
+        _correct_value(session, p)
         return
     if kind is Kind.ACCOUNT:
         _add_account(session, portfolio, p)
@@ -564,6 +608,11 @@ def _refusal(record: Callable[[], None]) -> str | None:
     return None
 
 
+def _gone(session: Session, portfolio_id: int, proposal_id: int) -> str:
+    changed = proposals.value_changed(session, portfolio_id, proposal_id)
+    return "value_changed" if changed else "proposal_gone"
+
+
 class _Refused(Exception):
     pass
 
@@ -595,7 +644,7 @@ def approve_proposals(
     with uncached(session):  # what is checked is what the lock holds
         found = {p.id: p for p in proposals.waiting_for(session, portfolio.id)}
         chosen = {c.id: c for c in body.proposals}
-        refused |= dict.fromkeys(chosen.keys() - found.keys(), "proposal_gone")
+        refused |= {i: _gone(session, portfolio.id, i) for i in chosen.keys() - found.keys()}
         asked = proposals.by_subject(proposals.asked_now(session, settings, portfolio.id))
         order = sorted(
             chosen.keys() & found.keys(),
@@ -624,7 +673,7 @@ def approve_proposals(
             state = proposals.state(session, p, asked, held, now)
             q = asked.get(p.subject)
             if state is State.GONE:
-                refused[id_] = "proposal_gone"
+                refused[id_] = _gone(session, portfolio.id, id_)
                 continue
             if state is State.READING or proposals.token(session, p, q) != chosen[id_].seen:
                 refused[id_] = "proposal_changed"

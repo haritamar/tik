@@ -1,8 +1,9 @@
 """Answers that a person's assistant proposed to tik's questions, tags for a security, a new
-property or an existing one's details, and a new account (docs/plan/21-connector-for-ai-
-assistants.md, "Proposed answers", "A new property and its details" and "A new account"): what each
-is about, whether it still fits, and storing them. `tik.connector.proposing`,
-`tik.connector.homes` and `tik.connector.new_accounts` take them from an assistant;
+property, an existing one's details or a correction to its saved value, and a new account
+(docs/plan/21-connector-for-ai-assistants.md, "Proposed answers" and the sections after it): what
+each is about, whether it still fits, and storing them. `tik.connector.proposing`,
+`tik.connector.homes`, `tik.connector.value_corrections` and `tik.connector.new_accounts` take them
+from an assistant;
 `tik.api.routes.proposals` shows them on Data and applies those that a manager approves. A proposal
 counts nowhere until then.
 
@@ -39,6 +40,7 @@ from tik.db.models import (
     Import,
     PortfolioTag,
     Property,
+    PropertyValue,
     Proposal,
     SecurityTag,
     Transaction,
@@ -92,6 +94,7 @@ class Kind(StrEnum):
     TAGS = "tags"  # no question: tags the assistant suggests
     HOME = "home"  # nor these: a new property,
     DETAILS = "details"  # what to change in one,
+    VALUE = "value"  # a correction to a value it has,
     ACCOUNT = "account"  # and a new account
 
 
@@ -168,6 +171,10 @@ def home_subject(name: str) -> str:
 
 def details_subject(account_id: int) -> str:
     return f"{Kind.DETAILS}:{account_id}"
+
+
+def value_subject(account_id: int, value_id: int) -> str:
+    return f"{Kind.VALUE}:{account_id}:{value_id}"
 
 
 def account_subject(institution: Institution, name: str) -> str:
@@ -470,6 +477,69 @@ def changes_now(session: Session, p: Proposal) -> list[Change]:
     return changes_to(session, account.id, as_details(p.answer["details"]))
 
 
+def as_saved(v: PropertyValue) -> Value:
+    return Value(v.date, v.amount, v.kind, v.month_only)
+
+
+def value_digest(v: PropertyValue) -> str:
+    """The value as it was when the correction was sent: one to another value than that isn't
+    applied. Its id alone could come to be a later value's."""
+    return _hash([v.account_id, v.id, v.date, v.month_only, v.kind, f"{v.amount.normalize():f}"])
+
+
+@dataclass(frozen=True)
+class Correction:
+    """A property's saved value, and as it is proposed."""
+
+    value: PropertyValue
+    now: Value
+    proposed: Value
+
+
+def corrected_value(p: Proposal) -> tuple[int, int]:
+    """The property, and its value that a correction is about."""
+    _, account_id, value_id = p.subject.split(":")
+    return int(account_id), int(value_id)
+
+
+def correction_now(session: Session, p: Proposal) -> Correction | None:
+    """None once the value was changed or deleted."""
+    account_id, value_id = corrected_value(p)
+    account, value = session.get(Account, account_id), session.get(PropertyValue, value_id)
+    if account is None or account.portfolio_id != p.portfolio_id:
+        return None
+    if value is None or value.account_id != account_id or value_digest(value) != p.asked:
+        return None
+    a, now = p.answer["value"], as_saved(value)
+    return Correction(value, now, Value(
+        day=date.fromisoformat(a["date"]) if "date" in a else now.day,
+        amount=Decimal(a["amount"]) if "amount" in a else now.amount,
+        kind=PropertyValueKind(a["kind"]) if "kind" in a else now.kind,
+        month_only=a.get("month_only", now.month_only),
+    ))  # fmt: skip
+
+
+def end_changed_corrections(session: Session, portfolio_id: int) -> None:
+    """A person changed or deleted a property's value: a correction to it ends, and doesn't come
+    back with the value."""
+    now = datetime.now(UTC)
+    for p in waiting_for(session, portfolio_id):
+        if kind_of(p.subject) is Kind.VALUE and correction_now(session, p) is None:
+            end(p, now)
+
+
+def value_changed(session: Session, portfolio_id: int, proposal_id: int) -> bool:
+    """Whether it was a correction that ended because its value is no longer what it was."""
+    p = session.get(Proposal, proposal_id)
+    return (
+        p is not None
+        and p.portfolio_id == portfolio_id
+        and p.status in (ProposalStatus.WAITING, ProposalStatus.ENDED)
+        and kind_of(p.subject) is Kind.VALUE
+        and correction_now(session, p) is None
+    )
+
+
 def state(
     session: Session, p: Proposal, asked: dict[str, Asked], held: set[int], now: datetime
 ) -> State:
@@ -485,6 +555,9 @@ def state(
         return State.OPEN
     if kind_of(p.subject) is Kind.DETAILS:  # one that changed since is shown as it is now
         return State.OPEN if changes_now(session, p) else State.GONE
+    if kind_of(p.subject) is Kind.VALUE:
+        # Also when it is what is saved already: `list_prepared` would tell the amount otherwise.
+        return State.GONE if correction_now(session, p) is None else State.OPEN
     q = asked.get(p.subject)
     if q is None:
         return State.GONE
@@ -541,6 +614,9 @@ def token(session: Session, p: Proposal, q: Asked | None) -> str:
     elif kind_of(p.subject) is Kind.DETAILS:
         shown = [session.get_one(Account, home_of(p)).display_name,
                  [astuple(c) for c in changes_now(session, p)]]  # fmt: skip
+    elif kind_of(p.subject) is Kind.VALUE and (found := correction_now(session, p)) is not None:
+        shown = [session.get_one(Account, corrected_value(p)[0]).display_name,
+                 astuple(found.now), astuple(found.proposed)]  # fmt: skip
     return _hash([said, shown])
 
 
@@ -572,7 +648,13 @@ def answered(session: Session, portfolio_id: int, subject: str) -> None:
 def forget_property(session: Session, portfolio_id: int, account_id: int) -> None:
     """A property was deleted: what was proposed for it ends, and the proposal that made it no
     longer names it, as another account can get its id."""
-    answered(session, portfolio_id, details_subject(account_id))
+    now = datetime.now(UTC)
+    for p in waiting_for(session, portfolio_id):
+        kind = kind_of(p.subject)
+        if (kind is Kind.DETAILS and home_of(p) == account_id) or (
+            kind is Kind.VALUE and corrected_value(p)[0] == account_id
+        ):
+            end(p, now)
     made = select(Proposal).where(
         Proposal.portfolio_id == portfolio_id,
         Proposal.status == ProposalStatus.APPROVED,

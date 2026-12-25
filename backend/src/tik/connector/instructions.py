@@ -282,6 +282,9 @@ TEXTS: dict[About, Instructions] = {
             "An appraisal can state several figures, such as the value of the land, or a value "
             "for a quick sale: send only the market value as it is.",
             "Where it was read, in `source_text`, and what the document is, in `source`.",
+            "For a value that is saved with a wrong day, kind or amount: only what is wrong, with "
+            "the value's id from list_accounts, why, and which document shows it. A purchase or "
+            "another value that tik doesn't have is a new value, never a correction to another.",
         ],
         ask=[
             "Which property it is, when the document doesn't say.",
@@ -294,11 +297,17 @@ TEXTS: dict[About, Instructions] = {
             "That no value is on a day that hasn't come, or before the purchase.",
             "That the property has one purchase: a second one is refused.",
             "Whether the property has a value of the same kind and day. It is never replaced: the "
-            "person leaves yours out, or corrects theirs in tik.",
+            "person leaves yours out. When theirs is wrong, suggest a correction to it.",
+            "A correction is checked as the property's own form checks it. When a purchase becomes "
+            "another kind, the costs of buying and the payments of the price that were typed in "
+            "that form go with it.",
         ],
-        how="Send them with stage_property_values. They wait on Data in tik until the person "
-        "checks and saves them; after that the person changes or removes them in the property's "
-        "own form. What similar homes sold for is sent as comparable_sales: an average of it isn't "
+        how="Send new ones with stage_property_values. They wait on Data in tik until the person "
+        "checks and saves them. To correct a saved one, send propose_value_correction: Data shows "
+        "it beside the value as it is, until someone who manages the portfolio approves or "
+        "declines it. If the value changes or is deleted meanwhile, the suggestion ends. The "
+        "person can also change a value in the property's own form, and only they delete one. "
+        "What similar homes sold for is sent as comparable_sales: an average of it isn't "
         "an appraisal.",
     ),
     "comparable_sales": Instructions(
@@ -424,7 +433,8 @@ def get_instructions(
             "document. accounts: an account that no report makes. "
             "properties: a new property, or its address, size, use and mortgage. "
             "property_rows: a property's rent, costs and managers' statements. "
-            "property_values: what a property was worth on a day. comparable_sales: what "
+            "property_values: what a property was worth on a day, or a saved value that is wrong. "
+            "comparable_sales: what "
             "similar homes near it sold for. answers: tik's open questions. "
             "security_facts: a security's ticker, price, fee or class"
         ),

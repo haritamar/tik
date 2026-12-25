@@ -44,6 +44,7 @@ BUILT: dict[str, str] = {
     "setFundDetails": "suggest_security_facts",
     "setClassification": "suggest_security_facts",
     "addPropertyValue": "stage_property_values",
+    "updatePropertyValue": "propose_value_correction",
     "saveComparableSales": "stage_comparable_sales",
     "createProperty": "propose_property",
     "createAccount": "propose_account",
@@ -62,7 +63,6 @@ class Issue(NamedTuple):
 
 MORTGAGE = Issue(419, "stage_mortgage")
 FILE = Issue(421)  # the original file, whatever its kind
-CORRECT_VALUE = Issue(425)
 SMALL_ANSWERS = Issue(426)
 FEEDBACK = Issue(427)  # asks whether there should be one
 FETCH_OR_PORTFOLIO = Issue(430)  # asks the same
@@ -73,7 +73,6 @@ PLANNED: dict[str, Issue] = {
     "createUploadUrl": FILE,
     "stageFromBucket": FILE,
     "commitPriceFile": FILE,
-    "updatePropertyValue": CORRECT_VALUE,
     "renameTag": SMALL_ANSWERS,
     "updatePortfolio": SMALL_ANSWERS,
     "checkPropertyAddress": SMALL_ANSWERS,

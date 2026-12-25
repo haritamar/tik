@@ -37,6 +37,7 @@ from tik.connector.settings import update_account
 from tik.connector.suggesting import suggest_security_facts
 from tik.connector.summary import get_summary
 from tik.connector.transactions import list_transactions
+from tik.connector.value_corrections import propose_value_correction
 from tik.connector.values import stage_property_values
 from tik.connector.view import ROWS_URI
 from tik.db.enums import ErrorKind
@@ -73,8 +74,9 @@ TOOLS: list[ConnectorTool] = [
         "list_accounts",
         "List accounts and properties",
         "The portfolio's accounts and properties: names, kinds, institutions, the days their data "
-        "covers, the days a row may be added on, and a property's address. It has no balances or "
-        "returns, and account numbers only if the person allowed full details.",
+        "covers, the days a row may be added on, a property's address, and the days and kinds of "
+        "its saved values. It has no balances or returns, and account numbers and the amounts of "
+        "those values only if the person allowed full details.",
         Permission.READ,
         list_accounts,
     ),
@@ -173,7 +175,8 @@ TOOLS: list[ConnectorTool] = [
         "person checks and approves them there. First call get_instructions about "
         "property_values, and list_accounts for the property's id. Never send an estimate of "
         "your own or a guess: leave an unclear field empty and name it in `unclear`. What similar "
-        "homes sold for goes with stage_comparable_sales. A value never replaces one that tik has. "
+        "homes sold for goes with stage_comparable_sales. A value never replaces one that tik has: "
+        "propose_value_correction suggests a correction to a saved one. "
         "tik answers with what the person will be asked; tell them, with the link. To correct "
         "values that still wait, send them all again with `replaces`.",
         Permission.PREPARE,
@@ -225,6 +228,19 @@ TOOLS: list[ConnectorTool] = [
         "worth goes with stage_property_values, and its rent and costs with stage_rows.",
         Permission.PREPARE,
         propose_property_details,
+    ),
+    ConnectorTool(
+        "propose_value_correction",
+        "Propose a correction to a property's saved value",
+        "Puts a correction to one saved value of a property (its day, kind or amount) on Data in "
+        "tik, beside the value as it is now. It changes only once someone who manages the "
+        "portfolio approves it there. First call list_accounts for the property's id and the "
+        "value's, and get_instructions about property_values. Send only what a document shows to "
+        "be wrong, and all of it in one call: a later one replaces the one that waits. Never send "
+        "a guess or an estimate of your own. A value of another day or kind that tik doesn't have "
+        "goes with stage_property_values.",
+        Permission.PREPARE,
+        propose_value_correction,
     ),
     ConnectorTool(
         "propose_account",
