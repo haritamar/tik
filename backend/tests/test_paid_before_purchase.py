@@ -48,8 +48,10 @@ def days(client: TestClient, home: int) -> list[tuple[str, str, str | None]]:
     return [(r["value_date"], r["amount_ccy"], r["counts_on"]) for r in rows]
 
 
-def notes(client: TestClient, *rows: str) -> tuple[dict[str, Any], dict[str, Any], int]:
-    imp = staged(upload(client, **{"h.csv": rows_file(*rows, covers=COVERS)})["h.csv"])
+def notes(
+    client: TestClient, *rows: str, covers: str = COVERS
+) -> tuple[dict[str, Any], dict[str, Any], int]:
+    imp = staged(upload(client, **{"h.csv": rows_file(*rows, covers=covers)})["h.csv"])
     said = imp["preview"]
     return (
         {n["code"]: n["params"] for n in said["conflicts"]},
@@ -125,6 +127,36 @@ def test_a_file_says_which_rows_count_on_the_purchase_day(client: TestClient) ->
     assert said["property_paid_early"] == {"start": "2023-01-01", "rows": "7, 8"}
     assert said["property_paid_long_before"] == {"start": "2023-01-01", "rows": "8"}
     assert commit(client, imp).status_code == 200
+
+
+def test_a_day_too_far_back_is_refused_as_in_the_form(client: TestClient) -> None:
+    add(client, first_value=BOUGHT)
+    refused, said, _ = notes(client, "31/12/1985,purchase_costs,owner,ILS,1,,",
+                             "01/01/1975,purchase_payment,owner,ILS,1,,",
+                             covers="01/01/1970,31/12/2024")  # fmt: skip
+    assert refused["property_paid_too_early"] == {"earliest": "1986-01-01", "rows": "7, 8"}
+    assert "property_paid_early" not in said
+
+
+def test_the_mortgages_payment_from_before_is_the_loans_from_the_purchase_day(
+    client: TestClient,
+) -> None:
+    """In another currency too: the figures are those of the same payments on the purchase day."""
+
+    def bought(name: str, day: str) -> int:
+        payments = [{"date": day, "amount": "300000"},
+                    {"date": day, "amount": "700000", "paid_by": "mortgage"}]  # fmt: skip
+        made = add(client, name=name, country="US", first_value=BOUGHT, payments=payments)
+        return int(made["account_id"])
+
+    early, on_day = bought("Early", "2022-11-01"), bought("On", "2023-01-01")
+    with database(client).sessions() as session:
+        for day, rate in ((date(2022, 11, 1), "3"), (date(2023, 1, 1), "4")):
+            session.add(FxRate(date=day, currency="USD", rate_to_ils=D(rate), source=FxSource.BOI))
+        session.commit()
+    assert figures(client, early) == figures(client, on_day)
+    returns = {r["account_id"]: r["mwr"] for r in get(client, "returns")["all_time"]}
+    assert returns[early] == returns[on_day]
 
 
 def test_other_rows_from_before_are_still_refused(client: TestClient) -> None:

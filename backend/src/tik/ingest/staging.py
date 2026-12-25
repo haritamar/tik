@@ -27,7 +27,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from tik.access import lock_portfolio
-from tik.analytics.property_value import FOR_PURCHASE, cash_moved, load_home
+from tik.analytics.property_value import FOR_PURCHASE, Home, cash_moved, load_home
 from tik.config import Settings
 from tik.db.backup import backup_database
 from tik.db.enums import (
@@ -117,6 +117,7 @@ from tik.ingest.queue import mark_previews_due, release_raw
 from tik.ingest.raw_store import raw_store, sha256_hex
 from tik.ingest.window_replace import Diff, Keyed, diff, in_window
 from tik.notes import Note
+from tik.properties import EARLIEST
 from tik.reconcile.chains import Step
 from tik.reconcile.freshness import local_today
 from tik.reconcile.quiet import MAX_DAYS
@@ -1207,6 +1208,8 @@ class ImportService(Matching):
                         currency=account.base_currency,
                     )
                 )
+        if home.has_purchase:
+            out += self._paid_too_early(home, result)
         early = [
             r
             for r in result.transactions
@@ -1226,6 +1229,29 @@ class ImportService(Matching):
             )
         return out
 
+    @staticmethod
+    def _paid_too_early(home: Home, result: ParseResult) -> list[Note]:
+        """What was paid for the purchase on a day no property there can have, as its form refuses
+        it: a misread year, or a price in an older currency."""
+        first = EARLIEST[home.country]
+        found = [
+            str(r.file_row_index)
+            for r in result.transactions
+            if r.property_item in FOR_PURCHASE and r.value_date < first
+        ]
+        if not found:
+            return []
+        rows = ", ".join(found)
+        return [
+            Note(
+                "property_paid_too_early",
+                f"row(s) {rows} are from before {first:%d/%m/%Y}, too far back for a property: "
+                "correct their day, or remove them",
+                earliest=first,
+                rows=rows,
+            )
+        ]
+
     def _paid_early(self, account: Account, result: ParseResult) -> list[Note]:
         """That what was paid for the purchase before its day counts on that day (#458), and which
         of it is so long before that its year may be wrong."""
@@ -1235,7 +1261,8 @@ class ImportService(Matching):
         early = [
             r
             for r in result.transactions
-            if r.property_item in FOR_PURCHASE and r.value_date < home.start
+            if r.property_item in FOR_PURCHASE
+            and EARLIEST[home.country] <= r.value_date < home.start
         ]
         long_before = [r for r in early if home.start - r.value_date > LONG_BEFORE]
 

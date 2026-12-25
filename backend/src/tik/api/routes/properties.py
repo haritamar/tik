@@ -376,8 +376,7 @@ def update_property(
     try:
         costs = None if body.costs is None else _costs(body.costs)
         payments = None if body.payments is None else _payments(body.payments)
-        # The old ones' days don't hold back a purchase day moved with them, nor do the old
-        # payments a lower price.
+        # The old payments don't hold back a lower price given with new ones.
         if costs is not None:
             replace_costs(session, details.account_id, [])
         if payments is not None:
