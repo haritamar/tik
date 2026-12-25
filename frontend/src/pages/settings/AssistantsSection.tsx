@@ -238,9 +238,6 @@ export function AssistantsSection() {
       ) : (
         <Status connections={list} />
       )}
-      <Text fz={14} c={token("muted")}>
-        {t("settings.assistants.note")}
-      </Text>
       <AssistantSteps address={address} />
       {list.length > 0 && (
         <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>

@@ -130,6 +130,9 @@ export function AssistantSteps({ address }: { address: string }) {
   const command = `claude mcp add --transport http --scope user tik ${address}`;
   return (
     <>
+      <Text fz={14} c={token("muted")}>
+        {t(viewer ? "settings.assistants.noteViewer" : "settings.assistants.note")}
+      </Text>
       <Stack gap={6}>
         <span style={{ fontSize: 14, fontWeight: 500 }}>{t("settings.assistants.address")}</span>
         <CopyLine code text={address} what={t("settings.assistants.address")} />

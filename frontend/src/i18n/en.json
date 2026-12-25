@@ -1910,7 +1910,7 @@
           "connect": "Press Connect next to tik.",
           "use": "In a chat, press the plus button, then Connectors, and check that tik is on. Then ask for something from the examples below.",
           "phone": "On a phone, add it at claude.ai in the browser if the app has no place for it. Once added, it works in the app too, with the same account.",
-          "team": "On a Team or Enterprise plan, an owner first adds the address in the organization's settings. Then each person presses Connect.",
+          "team": "On a Team or Enterprise plan, an owner (or on Enterprise, someone they allow) first adds the address in the organization's settings. Then each person presses Connect.",
           "help": "Claude's help page"
         },
         "claudeCode": {
@@ -1926,7 +1926,7 @@
           "open": "In ChatGPT on the web, open Plugins, press the plus button and choose “Add custom MCP server”.",
           "add": "Name it tik, paste the address above under Connection and, if it asks how to sign in, choose OAuth. Then confirm and create it.",
           "use": "Start a new chat, type @ and choose tik. Then ask for something from the examples below.",
-          "plans": "It takes a Business, Enterprise or Edu plan, where an administrator adds it or lets you, and it works on the web only, not in the phone app.",
+          "plans": "ChatGPT's help page lists the Business, Enterprise and Edu plans for this, where an administrator adds it or lets you. It works on the web only, not in the phone app.",
           "help": "ChatGPT's help page"
         }
       },
@@ -1937,7 +1937,8 @@
         "missing": "What is missing in tik, and what should I do first?",
         "earned": "How much did I earn this year according to tik, and what added the most?",
         "earnedNeeds": "Needs “{{permission}}”."
-      }
+      },
+      "noteViewer": "An assistant such as Claude or ChatGPT can answer questions about a portfolio from tik. You choose the portfolio and what the assistant may see."
     }
   },
   "fund": {

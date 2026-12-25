@@ -208,6 +208,8 @@ describe("AI assistants in Settings", () => {
     fireEvent.click(await screen.findByRole("button", { name: a.steps.claude.name }));
     fireEvent.click(screen.getByRole("button", { name: a.steps.permissions }));
     expect(screen.getByText(a.steps.allowViewer)).toBeInTheDocument();
+    expect(screen.getByText(a.noteViewer)).toBeInTheDocument();
+    expect(screen.queryByText(a.note)).toBeNull();
     expect(screen.getByText(p.details.line)).toBeInTheDocument();
     expect(screen.getByText(a.try.earned)).toBeInTheDocument();
     expect(screen.queryByText(a.try.bills)).toBeNull();
