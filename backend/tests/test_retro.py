@@ -608,6 +608,7 @@ def test_why_ready_issues_waited() -> None:
         event("labeled", ago(hours=6), "in-progress"),
         event("closed", ago(hours=2)),
     )
+    # A folder that `check` refuses now (#434) still counts as what it was: an overlap.
     overlapping = history(issue(2, body=sections("`backend/src/tik/`, `docs/x.md`")), ready)
     depending = history(issue(3, body=sections("`a.py`", "#1")), ready)
     asking = history(

@@ -330,7 +330,7 @@ def why_waits(
     """As `orchestrate.choose` decides at one moment: a key of WAITS, and the paths that overlap.
     With the issue's text as it is now: GitHub's API doesn't tell what it said then."""
     issue = history.issue
-    if orc.check(issue):
+    if orc.check(issue, width=False):
         return "check", set()
     if any(is_open.get(n, False) for n in issue.depends_on if n != issue.number):
         return "depends", set()

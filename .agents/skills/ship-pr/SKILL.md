@@ -57,16 +57,16 @@ old#123
 ```
 
 "Touches" lists, as backticked paths, the files the change will edit, so the orchestrator can run
-issues that don't overlap side by side. Name a folder only when the change really spans it or adds
-files whose names aren't known yet: a folder covers, and blocks, everything under it. Plan,
-locale and generated files (`docs/plan/`, `docs/PLAN.md`, `he.json`, `en.json`, `openapi.json`,
-`schema.d.ts`) are optional: their conflicts are quick to resolve, so they never block. Nor do the
-files that changes mostly add to: `backend/src/tik/db/models.py`, `backend/src/tik/api/schemas.py`
-and `backend/alembic/versions/` (what a migration names), by these full paths only.
+issues that don't overlap side by side. A folder blocks everything under it: name a narrow one, and
+only when the change spans it or adds files with names not known yet (`check`, below, refuses the
+widest). Plan, locale and generated files (`docs/plan/`, `docs/PLAN.md`, `he.json`, `en.json`,
+`openapi.json`, `schema.d.ts`) are optional and never block. Nor do, by these full paths only,
+`backend/src/tik/db/models.py`, `backend/src/tik/api/schemas.py` and `backend/alembic/versions/`
+(what a migration names).
 "Depends on" lists only the issues that must merge first, else `Nothing.`; anything
 softer ("coordinate with #N", "after #N would be nicer") goes under "Pointers". After
-`gh issue create`, run `python3 scripts/orchestrate.py check N`: it exits 1 with what the
-orchestrator can't read.
+`gh issue create`, run `python3 scripts/orchestrate.py check N`: it exits 1 with what has to
+change.
 
 A small follow-up needs only "What and why" (with the `file:line` and the failure scenario of
 a review finding) and "Done when". No names, account numbers, amounts or dates taken from real reports in an issue (the dates of

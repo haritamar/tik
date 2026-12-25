@@ -23,11 +23,12 @@ Claude's usage limit stopped (its transcript's last reply says so) leaves its is
 instead, and nothing starts until the limit has reset (#432).
 
 Before choosing, `run` checks each ready issue (`check`, old#562): a "Touches" section of backticked
-paths, and a "Depends on" of issue numbers or "Nothing". An issue that fails gets one fixer: a short
-session on a cheaper model, in this checkout (no worktree, no branch), that edits only those two
-sections and says on the issue what it changed. One fixer runs per pass, and none once --max-issues
-workers have started. If the issue still fails, it is labelled
-`needs-maintainer` with the reasons and taken off the queue; a second fixer never starts for it.
+paths, none of them a very wide folder (`WIDE`, #434), and a "Depends on" of issue numbers or
+"Nothing". An issue that fails gets one fixer: a short session on a cheaper model, in this checkout
+(no worktree, no branch), that edits only those two sections and says on the issue what it changed.
+One fixer runs per pass, and none once --max-issues workers have started. If the issue still fails,
+it is labelled `needs-maintainer` with the reasons and taken off the queue; a second fixer never
+starts for it.
 `check N` runs the same check on one issue (exit 1 with the reasons).
 
 Each pass also asks whether a retro is due (#215, `retro_due`): a session, outside the worker slots
@@ -61,6 +62,7 @@ import contextlib
 import fcntl
 import json
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -317,16 +319,45 @@ def overlap(a: frozenset[str] | None, b: frozenset[str] | None) -> bool:
     )
 
 
-def check(issue: Issue) -> list[str]:
+# Folders so wide that naming one holds back most other work (#434). `check` refuses them, and any
+# folder above one; the files and the narrower folders under them pass.
+WIDE = frozenset(
+    {
+        "backend/src/tik/api",
+        "backend/src/tik/analytics",
+        "backend/src/tik/ingest",
+        "backend/tests",
+        "backend/tests/api",
+        "frontend/src",
+        "frontend/src/pages",
+    }
+)
+
+
+def too_wide(path: str) -> bool:
+    """Whether a path is one of the `WIDE` folders or a folder above one, however it is written
+    (`backend/tests`, `./backend/tests/`, `backend/tests/**`, `.` for the whole repository)."""
+    folder = posixpath.normpath(path.strip().lower().rstrip("*./").lstrip("/"))
+    return folder == "." or any(f"{wide}/".startswith(f"{folder}/") for wide in WIDE)
+
+
+def check(issue: Issue, *, width: bool = True) -> list[str]:
     """What keeps a ready issue from being scheduled well, if anything (old#562): no Touches (it
-    would run alone), Touches in prose (it would overlap everything), or a Depends on with more
-    than issue (or PR) numbers (prose there reads as a hard dependency)."""
+    would run alone), Touches in prose (it would overlap everything), a very wide folder there (it
+    would hold back most others, #434), or a Depends on with more than issue (or PR) numbers (prose
+    there reads as a hard dependency). Without `width`, a wide folder passes: the retro replays
+    waits from before the check refused them, which the overlap caused."""
     reasons = []
     touches = section(issue.body, "Touches")
     if touches is None:
         reasons.append("no `## Touches` section")
     elif not re.search(r"`[^`\n]+`", touches):
         reasons.append("`## Touches` names no backticked path")
+    elif width and (wide := [f"`{p}`" for p in re.findall(r"`([^`\n]+)`", touches) if too_wide(p)]):
+        reasons.append(
+            f"`## Touches` names too wide a folder ({', '.join(dict.fromkeys(wide))}):"
+            " name the files or a narrower folder"
+        )
     depends = section(issue.body, "Depends on")
     if depends is not None:
         rest = re.sub(r"#\d+|\b(?:nothing|and|pr)\b|[\s,.;:*()-]", "", depends, flags=re.IGNORECASE)
@@ -570,8 +601,11 @@ it. Its check found: {"; ".join(reasons)}.
    - `## Touches`: the backticked paths of the files the change will edit, comma-separated, e.g.
      `scripts/orchestrate.py`, `backend/src/tik/api/deps.py`. Name a folder only when the change
      really spans it or adds files whose names aren't known yet: it blocks other work on
-     everything under it. Plan, locale and generated files (docs/plan/, he.json, en.json,
-     openapi.json, schema.d.ts) are optional: they don't block other work, and neither do
+     everything under it. The check refuses these folders and any above them:
+     {", ".join(f"{p}/" for p in sorted(WIDE))}.
+     Name the files there instead, also the likely path of a new one. Plan, locale and generated
+     files (docs/plan/, he.json, en.json, openapi.json, schema.d.ts) are optional: they don't
+     block other work, and neither do
      {", ".join(sorted(ADDITIVE))}. Prose there is dropped. If the section is missing, add it
      before `## Depends on` (or at the end).
    - `## Depends on`: only issue numbers that must merge first (`old#12, old#34`), else `Nothing.`
