@@ -131,13 +131,11 @@ def test_a_cost_must_fit_the_purchase(client: TestClient) -> None:
     def costs(*given: dict[str, str]) -> Any:
         return client.patch(url, json={"costs": list(given)})
 
-    error(costs({"amount": "5", "date": "2022-12-31"}), 422, "cost_before_purchase")
+    error(costs({"amount": "5", "date": "1985-12-31"}), 422, "too_early")
     error(costs({"amount": "5", "date": "2999-01-01"}), 422, "future_date")
     error(costs({"amount": "0"}), 422, "bad_costs")
     error(costs({"amount": "5", "kind": "tip"}), 422, "invalid_request")
     error(costs(*[{"amount": "1"}] * 51), 422, "invalid_request")
-    # The purchase day can't pass a dated cost, unless the cost moves with it in the same request.
-    error(client.patch(url, json={"first_value": first("2023-08-01")}), 409, "rows_before")
     both = {"first_value": first("2023-08-01"), "costs": [{"amount": "5", "date": "2023-08-02"}]}
     assert client.patch(url, json=both).status_code == 200
     assert typed(client, home) == [("2023-08-02", "5", None)]
@@ -273,15 +271,16 @@ def test_a_cost_the_purchase_moved_past_counts_on_the_purchase_day(client: TestC
     moved = client.patch(url, json={"first_value": first("2023-03-01")})
     assert moved.status_code == 200, moved.text
     assert [(c["amount"], c["date"]) for c in moved.json()["costs"]] == [
-        ("5", None), ("7", "2023-03-01")]  # fmt: skip
+        ("5", "2023-02-01"), ("7", "2023-03-01")]  # fmt: skip
     assert typed(client, home) == []  # the file's still count instead
     without_the_costs(client)
-    assert typed(client, home) == [("2023-03-01", "5", "lawyer"), ("2023-03-01", "7", None)]
-    assert figures(client, home)["purchase_costs"] == "12"
+    assert typed(client, home) == [("2023-02-01", "5", "lawyer"), ("2023-03-01", "7", None)]
+    found = figures(client, home)
+    assert (found["purchase_costs"], found["periods"][0]["put_in"]) == ("12", "1000012.00")
     value(client, home, "2024-01-01", "1100000")
-    # Now they count, so the one that has a day holds the purchase back again.
-    error(client.patch(url, json={"first_value": first("2023-04-01")}), 409, "rows_before")
-    # Moved back, the purchase leaves the first its own day again.
+    # Nor do they hold it back once they count: what is before the purchase counts on its day.
+    assert client.patch(url, json={"first_value": first("2023-04-01")}).status_code == 200
+    assert figures(client, home)["periods"][0]["put_in"] == "1000012.00"
     assert client.patch(url, json={"first_value": first("2023-01-01")}).status_code == 200
     assert typed(client, home) == [("2023-02-01", "5", "lawyer"), ("2023-03-01", "7", None)]
 

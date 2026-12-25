@@ -101,7 +101,6 @@ from tik.reconcile.typed_rows import (
     Cost,
     Payment,
     costs_of,
-    day_of,
     payments_of,
     purchase_day,
     replace_costs,
@@ -182,9 +181,9 @@ def _out(session: Session, details: Property) -> PropertyOut:
         currency=account.base_currency, city=details.city, street=details.street,
         area_sqm=details.area_sqm, occupancy=details.occupancy,
         has_mortgage=details.has_mortgage, index_series=details.index_series,
-        costs=[PurchaseCostOut(id=c.id, amount=c.amount, date=day_of(c, bought), kind=c.kind)
+        costs=[PurchaseCostOut(id=c.id, amount=c.amount, date=c.date, kind=c.kind)
                for c in costs_of(session, account.id)],
-        payments=[PurchasePaymentOut(id=p.id, date=day_of(p, bought) or bought, amount=p.amount,
+        payments=[PurchasePaymentOut(id=p.id, date=p.date or bought, amount=p.amount,
                                      paid_by=p.paid_by or PaidBy.OWNER)
                   for p in payments_of(session, account.id) if bought is not None],
         payments_in_rows=stated_by_file(session, account.id, PropertyItem.PURCHASE_PAYMENT),
@@ -326,7 +325,7 @@ def create_property(
     """Add a property, starting at its purchase or at a value known on a day. Errors (422):
     unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
     unknown_index, bad_amount, bad_area, bad_costs, bad_link, costs_without_purchase,
-    bad_payment, payments_without_purchase, payment_before_purchase, payments_above_price,
+    bad_payment, payments_without_purchase, payments_above_price,
     future_date, too_early, before_purchase (the current value)."""
     try:
         details = add_property(
@@ -361,7 +360,7 @@ def update_property(
     leaves that value in place; a start that is no purchase drops the purchase costs. Errors:
     unknown_city, unknown_index, bad_area, bad_costs, bad_link (not an address's page on
     nadlan.gov.il, or not in Israel), costs_without_purchase, bad_payment,
-    payments_without_purchase, payment_before_purchase, payments_above_price (also when the price
+    payments_without_purchase, payments_above_price (also when the price
     is lowered below them), typed_payments_above_price (the price is lowered below those typed
     while a file's count instead: send them corrected too), occupancy_required, and a value's
     (422); rows_before, value_exists (409)."""

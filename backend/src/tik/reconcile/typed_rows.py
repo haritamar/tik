@@ -5,9 +5,10 @@ the payments of its price (#397), as typed in its form, one per payment (docs/pl
 What was typed is kept in `property_rows`, which nothing but the form changes. Each row counts
 through a transaction tik derives from it, in an import of its own with no raw file
 (`TYPED_PARSER`, one of `DERIVED_PARSERS`), so that Transactions lists it and every figure counts
-it like a row of a file. Those transactions are made afresh whenever what they rest on changes:
-the rows, the purchase day (where an undated cost counts), a file saved on the property, and a
-rebuild, which deletes every derived import.
+it like a row of a file. One from before the purchase keeps its day here, and counts on the
+purchase day (`property_value.counted`). Those transactions are made afresh whenever what they rest
+on changes: the rows, the purchase day (where an undated cost counts), a file saved on the property,
+and a rebuild, which deletes every derived import.
 
 A file's rows of the costs of buying count instead of the typed ones: while the property has one,
 the typed rows have no transaction, so nothing counts twice. Their own rows stay, and count again
@@ -155,14 +156,6 @@ def stated_by_file(
     return found is not None
 
 
-def day_of(row: PropertyRow, bought: date | None) -> date | None:
-    """The day a typed cost or payment counts on; None is the purchase day, wherever that is moved
-    to. So is a day before the purchase, which was moved past it while a file stated the costs (or
-    the payments; the form doesn't show the typed ones then): it would count in no figure. The day
-    stays stored, and counts again if the purchase is moved back."""
-    return None if row.date is None or (bought is not None and row.date < bought) else row.date
-
-
 def _wanted(session: Session, account: Account) -> list[dict[str, Any]]:
     """The transactions the property's typed rows count through, as their fields."""
     bought = purchase_day(session, account.id)
@@ -174,7 +167,7 @@ def _wanted(session: Session, account: Account) -> list[dict[str, Any]]:
     return _costs(account, costs, bought) + [
         {
             "fingerprint": hashlib.sha256(f"typed-property-row-{r.id}".encode()).hexdigest(),
-            "value_date": day_of(r, bought) or bought,
+            "value_date": r.date or bought,
             "type": TransactionType.CASH_DEPOSIT,
             "raw_action": TYPED_PAYMENT,
             "currency": account.base_currency,
@@ -194,7 +187,7 @@ def _costs(account: Account, rows: list[PropertyRow], bought: date) -> list[dict
     return [
         {
             "fingerprint": hashlib.sha256(f"typed-property-row-{r.id}".encode()).hexdigest(),
-            "value_date": day_of(r, bought) or bought,
+            "value_date": r.date or bought,
             "type": TransactionType.CASH_DEPOSIT,
             "raw_action": TYPED_ACTION,
             "currency": account.base_currency,
@@ -204,7 +197,7 @@ def _costs(account: Account, rows: list[PropertyRow], bought: date) -> list[dict
             "raw_json": {
                 "row": r.id,
                 "kind": None if r.kind is None else r.kind.value,
-                "undated": day_of(r, bought) is None,
+                "undated": r.date is None,
             },
         }
         for r in rows

@@ -139,6 +139,7 @@ function Details({ row, ctx, wide }: { row: Transaction; ctx: ListContext; wide:
   if (row.file_name !== null) add("file", <Raw text={row.file_name} />);
   if (row.trade_date && row.trade_date !== row.value_date)
     add("tradeDate", <bdi>{formatDate(row.trade_date)}</bdi>);
+  if (row.counts_on) add("countsOn", <bdi>{formatDate(row.counts_on)}</bdi>);
   if (row.price !== null)
     add(
       "price",

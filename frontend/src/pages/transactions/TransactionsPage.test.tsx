@@ -321,6 +321,24 @@ describe("the Transactions page", () => {
     expect(within(table).getByRole("button", { name: "Typed" })).toBeInTheDocument();
   });
 
+  it("says on which day a cost from before the purchase counts", async () => {
+    state.accounts.push(account(3, { display_name: "Flat", account_kind: "property" }));
+    state.page = () =>
+      txPage([
+        tx(1, {
+          account_id: 3,
+          type: "CASH_DEPOSIT",
+          property_item: "purchase_costs",
+          counts_on: "2026-04-01",
+        }),
+      ]);
+    renderPage();
+    const table = await screen.findByRole("table");
+    fireEvent.click(await within(table).findByRole("button", { name: /Open details/ }));
+    expect(await screen.findByText("Paid before the purchase; counts on")).toBeInTheDocument();
+    expect(screen.getByText("01/04/2026")).toBeInTheDocument();
+  });
+
   it("says who paid a payment of the price", async () => {
     state.accounts.push(account(3, { display_name: "Flat", account_kind: "property" }));
     state.page = () =>

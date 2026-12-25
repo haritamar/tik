@@ -39,7 +39,8 @@ def _file(name: str, home: str, start: date, today: date, rows: list[Row]) -> De
     write = csv.writer(out, lineterminator="\n").writerow
     write([TITLE, 1])
     write(["property", home])
-    write(["covers", f"{start:%d/%m/%Y}", f"{today:%d/%m/%Y}"])
+    first = min([start, *(r[0] for r in rows)])
+    write(["covers", f"{first:%d/%m/%Y}", f"{today:%d/%m/%Y}"])
     write([])
     write(PROPERTY_COLUMNS)
     for day, item, through, amount, source in sorted(rows, key=lambda r: r[0]):
@@ -99,7 +100,9 @@ def homes(demo: Demo, clock: Clock) -> None:
     today = clock.today
     start = home_since(today)
     lived: list[Row] = [
-        (start, Item.PURCHASE_COSTS, OWNER, D(38500), "חשבון עורך דין ומס רכישה"),
+        # Paid before the contract was signed: it counts on the purchase day.
+        (start - timedelta(days=12), Item.PURCHASE_COSTS, OWNER, D(2500), "חשבון בדק בית"),
+        (start, Item.PURCHASE_COSTS, OWNER, D(36000), "חשבון עורך דין ומס רכישה"),
         (start + timedelta(days=95), Item.OTHER_COST, OWNER, D(640), "חשבון ועד הבית"),
     ]
     start = flat_since(today)

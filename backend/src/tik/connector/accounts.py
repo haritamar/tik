@@ -106,7 +106,10 @@ class AccountAbout(BaseModel):
     cash_in_account: bool = Field(
         description="false: its cash is outside it, so it takes no deposit or withdrawal rows"
     )
-    row_days: list[RowDays] = Field(description="empty: no row can be added")
+    row_days: list[RowDays] = Field(
+        description="empty: no row can be added. A bought property's purchase_costs and "
+        "purchase_payment may also be from before its first day"
+    )
     property: PropertyAbout | None
 
 

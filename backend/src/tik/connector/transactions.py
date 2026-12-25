@@ -90,6 +90,10 @@ class Row(BaseModel):
         None, description="of a payment of a property's price: the owner, or the mortgage (then "
         "it is no money of the owner's put in)"
     )  # fmt: skip
+    counts_on: date | None = Field(
+        None, description="of a cost of buying or a payment of the price from before the purchase: "
+        "the purchase day, on which every figure counts it"
+    )  # fmt: skip
     file_name: str | None
     notes: str | None
 
@@ -173,6 +177,8 @@ def _row_text(r: Row) -> str:
     elif r.typed:
         kind = f" ({words(r.cost_kind).lower()})" if r.cost_kind is not None else ""
         said.append(f"a cost of buying typed in the property's form{kind}")
+    if r.counts_on is not None:
+        said.append(f"paid before the purchase, and counts on its day, {day(r.counts_on)}")
     if r.file_name:
         said.append(f"from the file {r.file_name}")
     if r.notes:

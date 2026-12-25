@@ -15,9 +15,10 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { todayIso } from "../../analytics/dates";
+import { daysBetween } from "../../analytics/range";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { subtractDecimals, sumDecimals } from "../../lib/decimal";
-import { formatMoney } from "../../lib/format";
+import { formatDate, formatMoney } from "../../lib/format";
 import { token } from "../../theme/theme";
 import { ActionButton, errorCode, Note } from "../dataPage/ui";
 import {
@@ -219,9 +220,6 @@ export function PropertyForm({
     paid_by: p.paid_by,
   }));
   const changedPayments = JSON.stringify(typedPayments) !== JSON.stringify(storedPayments);
-  // The purchase may move past typed payments that a file's replace, while they stay as they are.
-  const isEarly = (p: PaymentLine) =>
-    (!paymentsInFile || changedPayments) && p.date !== "" && date !== "" && p.date < date;
   const priceOk = amountOf(price);
   // What of the price the payments leave to pay the seller (exact decimals, not floats).
   const toPay = priceOk !== null && listed.length > 0 ? subtractDecimals(priceOk, paid) : null;
@@ -235,14 +233,28 @@ export function PropertyForm({
     sqm: sqm.trim() !== "" && amountOf(sqm) === null,
     costs: asksCosts && costs.some((c) => !isBlankCost(c) && amountOf(c.amount) === null),
     costDates: asksCosts && costs.some((c) => c.date !== "" && !isDay(c.date)),
-    costsEarly: asksCosts && costs.some((c) => c.date !== "" && date !== "" && c.date < date),
     payments: listed.some((p) => amountOf(p.amount) === null),
     paymentDates: listed.some((p) => !isDay(p.date)),
-    paymentsEarly: listed.some(isEarly),
     paymentsAbove: aboveTheDay,
     current: current.trim() !== "" && amountOf(current) === null,
     currentDate: current.trim() !== "" && !isDay(currentDate),
   };
+  // What was paid before the purchase counts on its day. So long before it, the year may be wrong:
+  // the form asks once, and saves when asked to again with the same days.
+  const savedDays = new Set([...(property?.costs ?? []), ...storedPayments].map((x) => x.date));
+  const longBefore = [
+    ...(asksCosts ? costs.map((c) => c.date) : []),
+    ...listed.map((p) => p.date),
+  ].filter(
+    (day) =>
+      isDay(day) &&
+      isDay(date) &&
+      daysBetween(day, date) > 365 &&
+      !(date === start?.date && savedDays.has(day)),
+  );
+  const longBeforeKey = [date, ...longBefore].join();
+  const [askedLongBefore, setAskedLongBefore] = useState("");
+  const asksLongBefore = longBefore.length > 0 && askedLongBefore === longBeforeKey;
   const wrong = (field: keyof typeof needed, text: string): ReactNode =>
     tried && needed[field] ? text : undefined;
   const amountText = t("realEstate.form.required.amount");
@@ -251,6 +263,10 @@ export function PropertyForm({
   function submit() {
     setTried(true);
     if (Object.values(needed).some(Boolean) || use === null || from === null) return;
+    if (longBefore.length > 0 && !asksLongBefore) {
+      setAskedLongBefore(longBeforeKey);
+      return;
+    }
     const kind =
       from === "bought"
         ? ("purchase" as const)
@@ -502,13 +518,7 @@ export function PropertyForm({
                         onChange={(e) => {
                           changePayment(p.key, { date: e.currentTarget.value });
                         }}
-                        error={
-                          tried && !isBlankPayment(p) && !isDay(p.date)
-                            ? dateText
-                            : tried && isEarly(p)
-                              ? t("realEstate.form.paymentBeforePurchase")
-                              : undefined
-                        }
+                        error={tried && !isBlankPayment(p) && !isDay(p.date) ? dateText : undefined}
                         style={{ flex: "1 1 150px" }}
                       />
                       <TextInput
@@ -629,13 +639,7 @@ export function PropertyForm({
                       onChange={(e) => {
                         changeCost(c.key, { date: e.currentTarget.value });
                       }}
-                      error={
-                        tried && c.date !== "" && !isDay(c.date)
-                          ? dateText
-                          : tried && c.date !== "" && date !== "" && c.date < date
-                            ? t("realEstate.form.costBeforePurchase")
-                            : undefined
-                      }
+                      error={tried && c.date !== "" && !isDay(c.date) ? dateText : undefined}
                       style={{ flex: "1 1 150px" }}
                     />
                     <NativeSelect
@@ -800,9 +804,19 @@ export function PropertyForm({
             </Box>
           )}
           {national && <Note tone="soft">{t("realEstate.form.nationalChosen")}</Note>}
+          {asksLongBefore && (
+            <Note tone="warn" role="alert">
+              {t("realEstate.form.longBefore", {
+                days: [...new Set(longBefore)]
+                  .sort()
+                  .map((d) => formatDate(d))
+                  .join(", "),
+              })}
+            </Note>
+          )}
           <Group gap={8}>
             <ActionButton primary type="submit" loading={save.isPending}>
-              {t("realEstate.form.save")}
+              {t(asksLongBefore ? "realEstate.form.saveAnyway" : "realEstate.form.save")}
             </ActionButton>
             <ActionButton onClick={onClose}>{t("realEstate.form.cancel")}</ActionButton>
           </Group>

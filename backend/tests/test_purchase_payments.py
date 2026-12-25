@@ -95,7 +95,7 @@ def test_payments_short_of_the_price_leave_the_rest_owed(client: TestClient) -> 
 @pytest.mark.parametrize(
     ("payments", "code"),
     [
-        ([paid("2022-12-31", "1000")], "payment_before_purchase"),
+        ([paid("1985-12-31", "1000")], "too_early"),
         ([paid("2023-01-01", "600000"), paid("2023-02-01", "400001")], "payments_above_price"),
         ([paid("2099-01-01", "1000")], "future_date"),
         ([paid("2023-01-01", "0")], "bad_payment"),
@@ -118,8 +118,6 @@ def test_the_price_and_its_day_hold_their_payments(client: TestClient) -> None:
     url = f"/api/properties/{home}"
     lower = client.patch(url, json={"first_value": {**BOUGHT, "amount": "900000"}})
     error(lower, 422, "payments_above_price")
-    later = client.patch(url, json={"first_value": {**BOUGHT, "date": "2023-03-01"}})
-    error(later, 409, "rows_before")
     moved = client.patch(url, json={"first_value": {**BOUGHT, "amount": "900000"},
                                     "payments": THREE[:2]})  # fmt: skip
     assert moved.status_code == 200, moved.text
@@ -224,7 +222,7 @@ def test_typed_payments_fit_the_purchase_when_a_file_stops_stating_them(client: 
     imp = staged(upload(client, **{"h.csv": without})["h.csv"])
     assert commit(client, imp["id"], confirm_removals=True).status_code == 200
     assert [p["date"] for p in listed(client)["payments"]] == [
-        "2023-03-01", "2023-07-02", "2024-01-01"]  # fmt: skip
+        "2023-01-01", "2023-07-02", "2024-01-01"]  # fmt: skip
     assert [equity(client, d) for d in ("2023-03-01", "2023-07-02", "2024-01-01")] == [
         200000, 500000, 1000000]  # fmt: skip
     value(client, home, "2024-12-31", "1100000")  # nothing holds a later value back
@@ -275,7 +273,8 @@ def test_a_rebuild_keeps_typed_payments_the_purchase_moved_past(client: TestClie
 
     def found() -> Any:
         rows = get_rows(client, property_item="purchase_payment", order="asc")
-        return [(r["value_date"], r["amount_ccy"], r["paid_by"], r["external"]) for r in rows]
+        return [(r["counts_on"] or r["value_date"], r["amount_ccy"], r["paid_by"], r["external"])
+                for r in rows]  # fmt: skip
 
     on_day = [("2023-03-01", "400000", "owner", True), ("2023-03-01", "600000", "mortgage", False)]
     assert found() == on_day
