@@ -138,8 +138,8 @@ def test_choose_avoids_overlapping_touches_with_claimed_and_newly_started() -> N
     claimed = [issue(1, "`backend/src/tik/db/`")]
     ready = [
         issue(2, "`backend/src/tik/db/seed.py`"),  # under a claimed path
-        issue(3, "`frontend/`"),
-        issue(4, "`frontend/src/pages/Home.tsx`"),  # under one started in this round
+        issue(3, "`frontend/e2e/`"),
+        issue(4, "`frontend/e2e/demo.spec.ts`"),  # under one started in this round
         issue(5, "`docs/plan/12-user-interface.md`"),
     ]
     plan = orc.choose(ready, claimed, never_closed, slots=4)
@@ -2039,12 +2039,12 @@ def test_ignored_paths_never_overlap() -> None:
 def test_issues_that_share_only_additive_files_start_together() -> None:
     models, schemas = "`backend/src/tik/db/models.py`", "`backend/src/tik/api/schemas.py`"
     shared = f"{models}, {schemas}, `backend/alembic/versions/`"
-    claimed = [issue(1, f"{shared}, `backend/src/tik/api/deps.py`")]
+    claimed = [issue(1, f"{shared}, `backend/src/tik/api/deps.py`, `backend/src/tik/db/seed.py`")]
     ready = [
         issue(2, f"{shared}, `a.py`"),
         issue(3, f"{shared}, `backend/alembic/versions/0a_x.py`, `b.py`"),
         issue(4, f"{shared}, `backend/src/tik/api/deps.py`"),  # a shared logic file
-        issue(5, f"{models}, `backend/src/tik/api/`"),  # the folder holds deps.py too
+        issue(5, f"{schemas}, `backend/src/tik/db/`"),  # the folder holds seed.py too
     ]
     plan = orc.choose(ready, claimed, never_closed, slots=4)
     assert [i.number for i in plan.start] == [2, 3]
@@ -2104,6 +2104,67 @@ def test_an_additive_file_is_not_held_back_by_the_folder_above_it() -> None:
 )
 def test_check(touches: str | None, depends: str, reasons: list[str]) -> None:
     assert orc.check(issue(1, touches, depends)) == reasons
+
+
+WIDE = [
+    "backend/src/tik/api",
+    "backend/src/tik/analytics",
+    "backend/src/tik/ingest",
+    "backend/tests",
+    "backend/tests/api",
+    "frontend/src",
+    "frontend/src/pages",
+]
+ABOVE_WIDE = ["backend/src/tik", "backend/src", "backend", "frontend"]
+
+
+@pytest.mark.parametrize("end", ["", "/", "/*", "/**"])
+@pytest.mark.parametrize("folder", [*WIDE, *ABOVE_WIDE, "./backend/tests", "Backend/Tests"])
+def test_check_refuses_a_wide_folder_and_those_above_it(folder: str, end: str) -> None:
+    assert orc.check(issue(1, f"`scripts/x.py`, `{folder}{end}`")) == [
+        f"`## Touches` names too wide a folder (`{folder}{end}`):"
+        " name the files or a narrower folder"
+    ]
+
+
+@pytest.mark.parametrize("root", [".", "./", "/", "*", "**"])
+def test_check_refuses_the_whole_repository(root: str) -> None:
+    assert len(orc.check(issue(1, f"`{root}`"))) == 1
+
+
+def test_check_names_each_wide_folder_once() -> None:
+    touches = "`backend/tests/`, `scripts/`, `frontend/src/`, and `backend/tests/` again"
+    assert orc.check(issue(1, touches)) == [
+        "`## Touches` names too wide a folder (`backend/tests/`, `frontend/src/`):"
+        " name the files or a narrower folder"
+    ]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        *(f"{folder}/x.py" for folder in WIDE),
+        "backend/src/tik/api/routes/",
+        "backend/src/tik/api_keys/",  # only begins like a wide one
+        "backend/src/tik/db/",
+        "backend/tests/importers/",
+        "backend/alembic/versions/",
+        "frontend/src/pages/data/",
+        "frontend/src/components/",
+        "frontend/e2e/",
+        "docs/",
+        "scripts/",
+    ],
+)
+def test_check_accepts_files_and_narrower_folders(path: str) -> None:
+    assert orc.check(issue(1, f"`{path}`")) == []
+
+
+def test_a_fixer_is_told_which_folders_are_refused() -> None:
+    wide = issue(1, "`backend/tests/`")
+    prompt = orc.fixer_prompt(wide, orc.check(wide))
+    assert "names too wide a folder (`backend/tests/`)" in prompt
+    assert all(f"{folder}/" in prompt for folder in WIDE)
 
 
 def test_check_accepts_an_issue_without_depends_on() -> None:
