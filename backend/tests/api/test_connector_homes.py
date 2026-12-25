@@ -20,6 +20,7 @@ from tik.connector import proposing
 from tik.db.base import Base
 from tik.db.enums import AccountKind, AddressCheck, CashModel, Institution, ProposalStatus, Role
 from tik.db.models import Account, Connection, Portfolio, Property, Proposal
+from tik.marketdata.house_index import DISTRICTS, NATIONAL
 from tik.properties import alike
 
 from .connector import Assistant
@@ -30,6 +31,7 @@ from .test_connector_rows import stage as stage_rows
 from .test_connector_values import stage as stage_values
 from .test_connector_values import value
 from .test_properties import add as add_home
+from .test_properties import index as index_points
 from .test_proposals import approve, shown, statuses
 
 pytestmark = pytest.mark.postgres  # access control, locks and raw SQL
@@ -113,7 +115,7 @@ def test_from_an_empty_portfolio_to_the_property_with_its_rows_and_values(
     assert p["new_property"] == {
         "name": "Flat", "country": "IL", "currency": "ILS", "occupancy": "rented",
         "city": "Haifa", "street": "Example 12", "area_sqm": "82.5", "has_mortgage": True,
-        "alike": [], "first_value": {
+        "house_price_index": None, "nadlan_url": None, "alike": [], "first_value": {
             "date": "2025-01-05", "month_only": False, "amount": "900000", "kind": "purchase",
         },
     }  # fmt: skip
@@ -171,7 +173,7 @@ def test_in_the_united_states_with_a_month_and_nothing_else_known(ready: Assista
         a, country="US", currency="USD", use="lived_in", month_only=True,
         first_value_kind="known_value", date="2025-03-20", city="Springfield",
     )  # fmt: skip
-    assert "mortgage isn't said" in text
+    assert "mortgage isn't said" in text and "stays flat" in text
     [p] = shown(a)
     assert p["new_property"]["has_mortgage"] is None
     assert approve(a, p)["not_approved"] == []
@@ -310,7 +312,7 @@ def test_details_are_shown_beside_those_now_and_changed_as_in_the_form(
         {"field": "city", "now": "Haifa", "proposed": "Jerusalem"},
         {"field": "street", "now": None, "proposed": "Example 1"},
         {"field": "has_mortgage", "now": None, "proposed": "false"},
-    ]}  # fmt: skip
+    ], "house_price_index": None}  # fmt: skip
     assert approve(a, p)["not_approved"] == []
     [now] = homes_of(a)
     assert (now["name"], now["occupancy"], now["city"], now["street"], now["has_mortgage"]) == (
@@ -406,6 +408,163 @@ def test_details_whose_property_is_gone_have_ended(ready: Assistant) -> None:
         assert proposals.changes_now(s, p) == []
         p.subject = proposals.details_subject(999)
         assert proposals.changes_now(s, p) == []
+
+
+# --- its house-price index, and the link to its sales ---------------------------------------------
+
+AUSTIN, AUSTIN_SERIES = "Austin-Round Rock-San Marcos, TX", "fhfa:12420"
+ABROAD = {"country": "US", "currency": "USD", "city": "Austin, TX", "first_value_kind": "purchase"}
+PAGE = "https://www.nadlan.gov.il/?view=address&id=123&page=deals"
+
+
+def about(a: Assistant) -> dict[str, Any]:
+    [listed] = said(a, "list_accounts")[0]["accounts"]
+    found: dict[str, Any] = listed["property"]
+    return found
+
+
+def test_a_home_abroad_follows_its_areas_index_once_approved(ready: Assistant) -> None:
+    a = ready
+    index_points(a.browser.client, AUSTIN_SERIES, _2024_12_31="100", _2025_12_31="110")
+    why = refusal(a, **ABROAD, house_price_index="Austin, TX")
+    assert f"- {AUSTIN}" in why and "Dallas" not in why and statuses(a) == []
+    _, text = propose(a, **ABROAD, house_price_index=f" {AUSTIN.lower()} ")
+    assert "stays flat" not in text
+    [p] = shown(a)
+    assert p["new_property"]["house_price_index"] == AUSTIN
+    assert approve(a, p)["not_approved"] == []
+    [home] = homes_of(a)
+    assert home["index_series"] == AUSTIN_SERIES
+    assert home["estimate"]["basis"] == "area_index"
+    assert D(home["estimate"]["value"]) > D("900000")
+    assert about(a)["house_price_index"] == AUSTIN
+    assert f"house-price index: {AUSTIN}" in said(a, "list_accounts")[1]
+
+
+def test_an_existing_home_gets_its_areas_index(ready: Assistant) -> None:
+    a = ready
+    home = add_home(a.browser.client, name="Home", country="US", city="Austin, TX")
+    assert about(a)["house_price_index"] is None
+    assert "no house-price index, so its value stays flat" in said(a, "list_accounts")[1]
+    text = change(a, home["account_id"], house_price_index=AUSTIN)[1]
+    assert "its house-price index" in text
+    [p] = shown(a)
+    assert p["details"]["changes"] == [
+        {"field": "index_series", "now": None, "proposed": AUSTIN}]  # fmt: skip
+    assert p["details"]["house_price_index"] == AUSTIN
+    assert approve(a, p)["not_approved"] == []
+    assert homes_of(a)[0]["index_series"] == AUSTIN_SERIES
+    again = {"account_id": home["account_id"], "house_price_index": AUSTIN}
+    assert "already" in refusal(a, "propose_property_details", **again)
+    assert prepared(a)[0]["what"].endswith("its house-price index")
+
+
+def test_an_area_that_isnt_listed_any_more_isnt_approved(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = ready
+    propose(a, **ABROAD, house_price_index=AUSTIN)
+    [p] = shown(a)
+    monkeypatch.setattr("tik.properties.is_published", lambda *_: False)
+    assert send(a, p)["not_approved"] == [{"id": p["id"], "code": "unknown_index"}]
+    assert homes_of(a) == [] and statuses(a) == ["waiting"]
+
+
+@pytest.mark.parametrize(
+    ("over", "why"),
+    [
+        (ABROAD | {"house_price_index": "Nowhere"}, "the state's two letters"),
+        (ABROAD | {"house_price_index": "Nowhere, TX"}, "- Dallas-Plano-Irving, TX (MSAD)"),
+        (ABROAD | {"house_price_index": "national"}, "no metropolitan area"),
+        (ABROAD | {"house_price_index": AUSTIN_SERIES}, "no metropolitan area"),
+        ({"city": "Haifa", "house_price_index": AUSTIN}, "the city chooses"),
+        ({"city": "Haifa", "house_price_index": "national"}, "only for a town that tik doesn't"),
+        ({"house_price_index": "national"}, "send the city"),
+        ({"city": "Nowhere"}, "send `national`"),
+        (ABROAD | {"sales_link": PAGE}, "only for a property in Israel"),
+        ({"sales_link": "https://www.nadlan.gov.il/?view=street&id=1"}, "an address's page"),
+        ({"sales_link": "https://nadlan.gov.il.example.com/?view=address&id=1"}, "address's page"),
+        ({"sales_link": "Example 12, Haifa"}, "an address's page"),
+    ],
+)
+def test_an_index_or_a_link_that_is_refused(
+    ready: Assistant, over: dict[str, Any], why: str
+) -> None:
+    a = ready
+    assert why in refusal(a, **over)
+    country = over.get("country", "IL")
+    city = {"city": "Austin, TX"} if country == "US" else {}
+    home = add_home(a.browser.client, name="Home", country=country, **city)["account_id"]
+    fields = {k: v for k, v in over.items() if k in ("city", "house_price_index", "sales_link")}
+    assert why in refusal(a, "propose_property_details", account_id=home, **fields)
+    assert statuses(a) == []
+
+
+def test_the_national_index_for_a_town_tik_doesnt_know(ready: Assistant) -> None:
+    a = ready
+    propose(a, city="Nowhere", house_price_index="National")
+    [p] = shown(a)
+    assert p["new_property"]["house_price_index"] == "national"
+    assert approve(a, p)["not_approved"] == []
+    [home] = homes_of(a)
+    assert (home["index_series"], home["city"]) == (NATIONAL, "Nowhere")
+    to = home["account_id"]
+    assert "already" in refusal(
+        a, "propose_property_details", account_id=to, house_price_index="national"
+    )
+    # Another such town: it keeps the index, which isn't listed as a change.
+    change(a, to, city="Elsewhere", house_price_index="national")
+    [p] = shown(a)
+    assert [c["field"] for c in p["details"]["changes"]] == ["city"]
+    assert p["details"]["house_price_index"] == "national"
+    assert approve(a, p)["not_approved"] == []
+    [home] = homes_of(a)
+    assert (home["index_series"], home["city"]) == (NATIONAL, "Elsewhere")
+
+
+def test_from_a_districts_index_to_the_national_one(ready: Assistant) -> None:
+    a = ready
+    home = add_home(a.browser.client, name="Home", city="Haifa")
+    assert home["index_series"] == DISTRICTS[3] and about(a)["house_price_index"] == "district"
+    change(a, home["account_id"], city="Nowhere", house_price_index="national")
+    [p] = shown(a)
+    assert p["details"]["changes"][-1] == {
+        "field": "index_series", "now": "district", "proposed": "national"}  # fmt: skip
+    assert approve(a, p)["not_approved"] == []
+    assert homes_of(a)[0]["index_series"] == NATIONAL
+
+
+def test_the_link_the_person_gave_is_kept_by_its_number(ready: Assistant) -> None:
+    a = ready
+    propose(a, sales_link="https://www.nadlan.gov.il/?view=address&id=123&page=rent&x=secret")
+    [p] = shown(a)
+    assert p["new_property"]["nadlan_url"] == PAGE
+    with db(a.browser.client).sessions() as s:
+        [sent] = s.scalars(select(Proposal))
+        assert "secret" not in str(sent.answer)
+    approve(a, p)
+    [home] = homes_of(a)
+    assert home["nadlan_url"] == PAGE and about(a)["sales_link"] == PAGE
+    text = change(a, home["account_id"], sales_link=PAGE.replace("123", "456"))[1]
+    assert "the link to the sales at its address" in text
+    [p] = shown(a)
+    assert p["details"]["changes"] == [
+        {"field": "nadlan_page", "now": PAGE, "proposed": PAGE.replace("123", "456")}]  # fmt: skip
+    assert p["details"]["house_price_index"] is None
+    assert approve(a, p)["not_approved"] == []
+    assert homes_of(a)[0]["nadlan_url"] == PAGE.replace("123", "456")
+
+
+def test_a_property_proposed_before_tik_took_an_index_is_still_added(ready: Assistant) -> None:
+    a = ready
+    propose(a, city="Haifa")
+    with db(a.browser.client).sessions.begin() as s:
+        [sent] = s.scalars(select(Proposal))
+        old = {k: v for k, v in sent.answer["property"].items()
+               if k not in ("index_series", "nadlan_page")}  # fmt: skip
+        sent.answer = sent.answer | {"property": old}
+    approve(a, *shown(a))
+    assert homes_of(a)[0]["index_series"] == DISTRICTS[3]
 
 
 # --- who may -----------------------------------------------------------------------------------

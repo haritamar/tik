@@ -5717,6 +5717,8 @@ describe("suggested answers", () => {
     street: "Example 12",
     area_sqm: "82.5",
     has_mortgage: null,
+    house_price_index: null,
+    nadlan_url: null,
     alike: [],
   };
   const home = (id: number, over: Partial<typeof HOME> = {}) =>
@@ -5909,7 +5911,13 @@ describe("suggested answers", () => {
       { field: "area_sqm", now: "80", proposed: "82.5" },
       { field: "has_mortgage", now: null, proposed: "false" },
     ];
-    const details = { account_id: 7, name: "Home", country: "IL", changes };
+    const details = {
+      account_id: 7,
+      name: "Home",
+      country: "IL",
+      changes,
+      house_price_index: null,
+    };
     const answer = { answer: "details", types: [], tags: [] };
     state.proposals = [
       proposal(5, { details, answer }),
@@ -5987,6 +5995,68 @@ describe("suggested answers", () => {
     if (box) fireEvent.click(box);
     fireEvent.click(found.getByRole("button", { name: p.approveChosen }));
     expect(await screen.findByRole("alert")).toHaveTextContent(en.data.errors.value_changed);
+  });
+
+  const PAGE = "https://www.nadlan.gov.il/?view=address&id=123&page=deals";
+
+  it("shows the house-price index and the link that a new property would have", async () => {
+    state.proposals = [
+      home(5, { country: "US", currency: "USD", house_price_index: "Springfield, MO" }),
+      home(6, { city: "Nowhere", house_price_index: "national", nadlan_url: PAGE }),
+    ];
+    renderPage();
+    const text = (await panel()).textContent.replace(/[\u2066-\u2069]/g, "");
+    for (const words of [
+      `${p.home.fields.index_series} Springfield, MO`,
+      `${p.home.fields.index_series} ${p.home.indices.national}`,
+      `${p.home.fields.nadlan_page} ${PAGE}`,
+      p.effects.new_property_index,
+    ])
+      expect(text).toContain(words);
+    expect(text).not.toContain(p.effects.new_property_no_index);
+    expect(within(await panel()).getByRole("link", { name: /nadlan/ })).toHaveAttribute(
+      "href",
+      PAGE,
+    );
+  });
+
+  it("shows a house-price index and a link beside those the property has now", async () => {
+    const details = (
+      id: number,
+      country: string,
+      house_price_index: string | null,
+      changes: NonNullable<Proposal["details"]>["changes"],
+    ) =>
+      proposal(id, {
+        details: { account_id: id, name: "Home", country, changes, house_price_index },
+        answer: { answer: "details", types: [], tags: [] },
+      });
+    state.proposals = [
+      details(5, "US", "Springfield, MO", [
+        { field: "index_series", now: null, proposed: "Springfield, MO" },
+      ]),
+      details(6, "IL", "national", [
+        { field: "city", now: "Haifa", proposed: "Nowhere" },
+        { field: "index_series", now: "district", proposed: "national" },
+      ]),
+      details(7, "IL", null, [{ field: "nadlan_page", now: null, proposed: PAGE }]),
+    ];
+    renderPage();
+    const text = (await panel()).textContent.replace(/[\u2066-\u2069]/g, "");
+    const { indices, none } = p.home;
+    for (const words of [
+      `Springfield, MO (now: ${none.index_series})`,
+      `${indices.national} (now: ${indices.district})`,
+      `${PAGE} (now: ${none.nadlan_page})`,
+      p.effects.details_index.replace("{{index}}", "Springfield, MO"),
+      p.effects.details_index.replace("{{index}}", indices.national),
+    ])
+      expect(text).toContain(words);
+    expect(text).not.toContain(p.effects.details_city);
+    expect(within(await panel()).getByRole("link", { name: /nadlan/ })).toHaveAttribute(
+      "href",
+      PAGE,
+    );
   });
 
   it("shows the types suggested for a file's actions", async () => {

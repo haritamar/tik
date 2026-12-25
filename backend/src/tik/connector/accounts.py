@@ -28,6 +28,7 @@ from tik.db.enums import (
 )
 from tik.db.models import Account, Import, Portfolio, Property, PropertyValue
 from tik.importers.manual import MANUAL_PREFIX
+from tik.marketdata.house_places import index_name
 from tik.properties import nadlan_url, values_of
 from tik.reconcile.coverage import ONE_DAY, Window, segments
 from tik.reconcile.freshness import local_today
@@ -74,6 +75,11 @@ class PropertyAbout(BaseModel):
     area_sqm: Money | None
     occupancy: Occupancy
     has_mortgage: bool | None = Field(description="null: the person didn't say")
+    house_price_index: str | None = Field(
+        description="what carries its value between the days it is known: a metropolitan area in "
+        "the United States; in Israel `district` (its town's) or `national`. null: none, so its "
+        "value stays flat"
+    )
     sales_link: str | None = Field(
         description="the page of sales at its address on nadlan.gov.il, for the person to open and "
         "look at themselves: never open or read it for them"
@@ -190,6 +196,8 @@ def _about(
             country=details.country, city=details.city, street=details.street,
             area_sqm=details.area_sqm, occupancy=details.occupancy,
             has_mortgage=details.has_mortgage,
+            house_price_index=None if details.index_series is None
+            else index_name(details.index_series),
             sales_link=nadlan_url(details.nadlan_page),
             values=[saved_value(names, v) for v in values_of(session, account.id)],
         ),
@@ -215,6 +223,11 @@ def _text(a: AccountAbout, number_left_out: bool) -> str:
         area = f"{p.area_sqm:f} m²" if p.area_sqm is not None else "area not known"
         said.append(f"address {where}; {area}; {_words(p.occupancy)}")
         said.append(MORTGAGE[p.has_mortgage])
+        said.append(
+            "no house-price index, so its value stays flat"
+            if p.house_price_index is None
+            else f"house-price index: {p.house_price_index}"
+        )
         said.append(
             f"known from {day(a.covered[0].start)} on" if a.covered else "it has no value yet"
         )

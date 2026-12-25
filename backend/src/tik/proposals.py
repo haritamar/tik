@@ -372,13 +372,16 @@ class NewHome:
     street: str | None = None
     area_sqm: Decimal | None = None
     has_mortgage: bool | None = None
+    index_series: str | None = None  # None: its city's
+    nadlan_page: str | None = None
 
     def stored(self) -> Answer:
         v = self.first
         return {"answer": "new_property", "property": {
             "name": self.name, "country": self.country, "occupancy": self.occupancy.value,
             "city": self.city, "street": self.street, "area_sqm": _plain(self.area_sqm),
-            "has_mortgage": self.has_mortgage, "date": v.day.isoformat(),
+            "has_mortgage": self.has_mortgage, "index_series": self.index_series,
+            "nadlan_page": self.nadlan_page, "date": v.day.isoformat(),
             "month_only": v.month_only, "amount": _plain(v.amount), "kind": v.kind.value,
         }}  # fmt: skip
 
@@ -396,6 +399,8 @@ def new_home(p: Proposal) -> NewHome:
         city=a["city"], street=a["street"],
         area_sqm=None if a["area_sqm"] is None else Decimal(a["area_sqm"]),
         has_mortgage=a["has_mortgage"],
+        # Not in one that was sent before tik took them.
+        index_series=a.get("index_series"), nadlan_page=a.get("nadlan_page"),
     )  # fmt: skip
 
 

@@ -312,16 +312,18 @@ def after_added(session: Session, details: Property) -> None:
     mark_previews_due(session, account.portfolio_id, accountless=True)
 
 
-# What `set_details` changes, by the names the form gives them.
+# What `set_details` changes, by the names the form gives them. It takes `nadlan_page` too, which
+# the form gives as a link.
 DETAILS = frozenset(
     {"name", "occupancy", "city", "street", "area_sqm", "has_mortgage", "index_series"}
 )
 
 
 def set_details(session: Session, details: Property, changes: Mapping[str, Any]) -> None:
-    """Change those of a property's `DETAILS` that are given; None clears one that may be empty (a
-    name of None stays as it is). A new city moves an Israeli property to that city's index, unless
-    `index_series` is given too. Its address is looked up again when it changed."""
+    """Change those of a property's `DETAILS`, and its `nadlan_page`, that are given; None clears
+    one that may be empty (a name of None stays as it is). A new city moves an Israeli
+    property to that city's index, unless `index_series` is given too. Its address is
+    looked up again when it changed."""
     account = session.get_one(Account, details.account_id)
     if "occupancy" in changes and changes["occupancy"] is None:
         raise PropertyError("occupancy_required", "say whether it is rented or lived in")
@@ -335,7 +337,7 @@ def set_details(session: Session, details: Property, changes: Mapping[str, Any])
     if changes.keys() & {"area_sqm", "index_series", "city"}:  # what waiting sales go by
         mark_previews_due(session, account.portfolio_id, accounts=[account.id])
     address = (details.street, details.city)
-    for field in ("occupancy", "city", "street", "has_mortgage"):
+    for field in ("occupancy", "city", "street", "has_mortgage", "nadlan_page"):
         if field in changes:
             setattr(details, field, changes[field])
     if (details.street, details.city) != address:

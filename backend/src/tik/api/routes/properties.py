@@ -398,7 +398,7 @@ def update_property(
         if fields.get("area_sqm") is not None:
             fields["area_sqm"] = Decimal(fields["area_sqm"])
         if "nadlan_link" in given:
-            details.nadlan_page = _page(details.country, body.nadlan_link)
+            fields["nadlan_page"] = _page(details.country, body.nadlan_link)
         set_details(session, details, fields)
     except PropertyError as e:
         raise _refused(e) from e

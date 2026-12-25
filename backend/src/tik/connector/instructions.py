@@ -181,6 +181,10 @@ TEXTS: dict[About, Instructions] = {
             "Where known, also the city, the street with the house number, the size in square "
             "metres, and whether it has a mortgage. In Israel the city chooses the house-price "
             "index that carries its value.",
+            "In the United States also the metropolitan area, as `house_price_index`: its "
+            "house-price index carries the value, which otherwise stays flat. Give the city and "
+            "the state, such as `Austin, TX`, and tik answers with the names it lists. In Israel "
+            "send `national` there, only for a town that tik says it doesn't know.",
             "What a document says of a property that is in tik, with propose_property_details: "
             "only the details that differ, all of them in one call.",
             "Why, in the person's language, and which document says it, in `source`.",
@@ -191,12 +195,20 @@ TEXTS: dict[About, Instructions] = {
             "Whether it has a mortgage, when no document says it. If they don't answer, leave it "
             "out.",
             "Whether it is a property tik already has, when the name or the address is alike.",
+            "Which metropolitan area it is in, when the address doesn't tell you which of those "
+            "tik lists it is.",
+            "For a property in Israel, if they want tik to keep it: the link to the address's page "
+            "on nadlan.gov.il, for `sales_link`. They open the site, find the address and copy "
+            "the link themselves. Never open, read or search that website yourself, in a browser "
+            "neither, and never make up a link.",
             "The price in shekels in Israel, or in dollars in the United States, when the document "
             "states another currency. Never convert one yourself.",
             "Any day or figure that is unclear, before you send it.",
         ],
         checks=[
-            "That tik knows the town, for a property in Israel.",
+            "That tik knows the town, for a property in Israel, or the metropolitan area.",
+            "That a link is to an address's page on nadlan.gov.il. tik keeps only its number, and "
+            "never opens it.",
             "That the day has come, and that the price and the size are possible.",
             "Whether the portfolio has a property with the same name or address: the person then "
             "says that it is another one, or declines yours.",
@@ -207,8 +219,7 @@ TEXTS: dict[About, Instructions] = {
         "it. After a new property is approved, list_prepared gives its id: then send its rent, its "
         "costs of buying and the payments of its price (property_rows), and other values "
         "(property_values). To correct one that waits, send it again: a new property under the "
-        "same name. A metropolitan area's index in the United States, and a link to its page of "
-        "sales, the person adds in the property's own form. Removing a property or a detail is "
+        "same name. Removing a property or a detail is "
         "done only in tik.",
     ),
     "property_rows": Instructions(
@@ -431,7 +442,8 @@ def get_instructions(
         Field(
             description="reports: an institution's own files. rows: movements read from another "
             "document. accounts: an account that no report makes. "
-            "properties: a new property, or its address, size, use and mortgage. "
+            "properties: a new property, or its address, size, use, mortgage and house-price "
+            "index. "
             "property_rows: a property's rent, costs and managers' statements. "
             "property_values: what a property was worth on a day, or a saved value that is wrong. "
             "comparable_sales: what "

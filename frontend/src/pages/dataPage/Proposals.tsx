@@ -6,6 +6,7 @@ import { useSecurityName } from "../../analytics/securityNames";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatMonth, formatNumber } from "../../lib/format";
 import { token } from "../../theme/theme";
+import { NadlanLink } from "../realEstate/NadlanLink";
 import {
   type Account,
   type Chosen,
@@ -200,9 +201,19 @@ function useValueText(): (value: HomeValue, currency: string) => string {
     });
 }
 
+/** A house-price index as it is named here: an American area by its own name. */
+function useIndexText(): (index: string) => string {
+  const { t } = useTranslation();
+  return (index) =>
+    index === "national" || index === "district"
+      ? t(`data.proposals.home.indices.${index}`)
+      : isolate(index);
+}
+
 /** What a new property would be, as its form has it. */
 function NewHome({ home }: { home: NonNullable<Proposal["new_property"]> }) {
   const { t } = useTranslation();
+  const indexText = useIndexText();
   const valueText = useValueText();
   const area =
     home.area_sqm === null ? null : t("data.proposals.home.sqm", { area: isolate(home.area_sqm) });
@@ -226,6 +237,16 @@ function NewHome({ home }: { home: NonNullable<Proposal["new_property"]> }) {
       <Line label={t("data.proposals.home.start")}>
         {valueText(home.first_value, home.currency)}
       </Line>
+      {home.house_price_index !== null && (
+        <Line label={t("data.proposals.home.fields.index_series")}>
+          {indexText(home.house_price_index)}
+        </Line>
+      )}
+      {home.nadlan_url !== null && (
+        <Line label={t("data.proposals.home.fields.nadlan_page")}>
+          {isolate(home.nadlan_url)} <NadlanLink url={home.nadlan_url} />
+        </Line>
+      )}
     </>
   );
 }
@@ -249,9 +270,16 @@ function NewAccount({ account }: { account: NonNullable<Proposal["new_account"]>
 /** Each detail as it is suggested, beside what it is now. */
 function HomeChanges({ details }: { details: NonNullable<Proposal["details"]> }) {
   const { t } = useTranslation();
+  const indexText = useIndexText();
   type Field = (typeof details.changes)[number]["field"];
   const worded = (field: Field, value: string | null) => {
-    if (value === null) return t("data.proposals.home.unknown");
+    if (value === null)
+      return t(
+        field === "index_series" || field === "nadlan_page"
+          ? `data.proposals.home.none.${field}`
+          : "data.proposals.home.unknown",
+      );
+    if (field === "index_series") return indexText(value);
     if (field === "occupancy") return t(`realEstate.use.${value}`);
     if (field === "has_mortgage")
       return t(`realEstate.form.mortgages.${value === "true" ? "yes" : "no"}`);
@@ -263,7 +291,8 @@ function HomeChanges({ details }: { details: NonNullable<Proposal["details"]> })
       {t("data.proposals.home.instead", {
         proposed: worded(field, proposed),
         now: worded(field, now),
-      })}
+      })}{" "}
+      {field === "nadlan_page" && <NadlanLink url={proposed} />}
     </Line>
   ));
 }
@@ -289,9 +318,11 @@ function effectOf(p: Proposal): string {
   if (p.file?.number != null && p.answer.answer === "account") return "file_account_number";
   if (p.file) return `file_${p.file.asks}`;
   if (p.new_property) {
-    const { country, city } = p.new_property;
+    const { country, city, house_price_index } = p.new_property;
+    if (house_price_index !== null) return "new_property_index";
     return city !== null && country === "IL" ? "new_property" : "new_property_no_index";
   }
+  if (p.details && p.details.house_price_index !== null) return "details_index";
   if (p.details?.country === "IL" && p.details.changes.some((c) => c.field === "city"))
     return "details_city";
   if (p.value_correction) {
@@ -329,6 +360,7 @@ function What({
 }) {
   const { t } = useTranslation();
   const answerText = useAnswerText(lookups);
+  const indexText = useIndexText();
   const who = p.mine
     ? t("data.proposals.mine")
     : p.sender === null
@@ -352,7 +384,10 @@ function What({
       <Line label={t("data.proposals.effect")}>
         {[effectOf(p), ...alsoOf(p)]
           .map((key) =>
-            t(`data.proposals.effects.${key}`, { number: isolate(p.file?.number ?? "") }),
+            t(`data.proposals.effects.${key}`, {
+              number: isolate(p.file?.number ?? ""),
+              index: indexText(p.details?.house_price_index ?? ""),
+            }),
           )
           .join(" ")}
       </Line>

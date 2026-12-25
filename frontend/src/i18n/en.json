@@ -1099,10 +1099,12 @@
         "types": "tik reads these actions this way, in this file and in future ones. The file still waits for you to save it.",
         "tags": "the tags are added to those the security has. They change no figure.",
         "new_property": "the property is added, and its value follows the house-price index of its city.",
+        "new_property_index": "the property is added, and its value follows this house-price index.",
         "new_property_no_index": "the property is added, and its value stays flat until you choose a house-price index in its details.",
         "new_account": "an empty account is added. It counts in your figures only once it has data, which waits for your approval too.",
         "details": "the property's details change to these.",
         "details_city": "the property's details change to these, and its value follows the new city's house-price index.",
+        "details_index": "the property's details change to these, and its value follows this house-price index: {{index}}.",
         "details_lived_in": "It then counts in your total value, and no longer in the returns.",
         "details_rented": "It then counts in the returns too.",
         "file_account": "the file belongs to this account. It still waits for you to check what changes and save it.",
@@ -1132,7 +1134,9 @@
           "city": "City:",
           "street": "Street and house number:",
           "area_sqm": "Size:",
-          "has_mortgage": "Mortgage:"
+          "has_mortgage": "Mortgage:",
+          "index_series": "House-price index:",
+          "nadlan_page": "Page on nadlan.gov.il:"
         },
         "alike": {
           "name": "You already have a property called {{name}}.",
@@ -1143,7 +1147,15 @@
         "correct": "correct this value",
         "valueQuestion": "A saved value of {{name}}",
         "valueNow": "Now:",
-        "valueProposed": "Corrected:"
+        "valueProposed": "Corrected:",
+        "indices": {
+          "national": "the national index",
+          "district": "the index of its city's district"
+        },
+        "none": {
+          "index_series": "none, so its value stays flat",
+          "nadlan_page": "no link"
+        }
       },
       "account": {
         "add": "add it as a new account",
