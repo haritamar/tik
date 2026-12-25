@@ -212,7 +212,6 @@ def challenge(resp: Any) -> dict[str, str]:
 def server_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name, value in {
         "TIK_MODE": "server",
-        "TIK_CONNECTOR": "1",
         "TIK_PUBLIC_URL": SITE,
     }.items():
         monkeypatch.setenv(name, value)

@@ -55,9 +55,11 @@ TIK_HOSTING_NOTE_EN, TIK_HOSTING_NOTE_HE   a sentence or two for the public priv
                    text, at most 300 characters each; a page in the other language shows the one
                    that is set. Default: none.
 
-TIK_CONNECTOR      "1", on a server only: people may connect their AI assistant to tik, at
-                   <TIK_PUBLIC_URL>/api/connector/mcp (docs/plan/21-connector-for-ai-assistants.md).
-                   Anywhere else, or unset, the connector's addresses answer 404. Default: off.
+TIK_CONNECTOR      "0" (or "false", "no", "off") turns off the connector, through which people may
+                   connect their AI assistant to tik, at <TIK_PUBLIC_URL>/api/connector/mcp
+                   (docs/plan/21-connector-for-ai-assistants.md): its addresses then answer 404.
+                   Default: on, on a server with sign-in and an https address. Anywhere else it is
+                   off, whatever this says.
 
 Local mode:
 TIK_ALLOWED_HOSTS  comma-separated host names (no port, no `*`) the app answers to besides
@@ -216,6 +218,7 @@ def get_hosting_note(auth: AuthConfig, env: Mapping[str, str] | None = None) -> 
 
 
 _ON = {"1", "true", "yes", "on"}
+_OFF = {"0", "false", "no", "off"}
 
 
 def is_server(env: Mapping[str, str] | None = None) -> bool:
@@ -232,10 +235,14 @@ def is_server(env: Mapping[str, str] | None = None) -> bool:
 
 
 def connector_enabled(auth: AuthConfig, env: Mapping[str, str] | None = None) -> bool:
-    """Whether AI assistants may be connected: TIK_CONNECTOR=1, on a server with sign-in."""
+    """Whether AI assistants may be connected: on a server with sign-in and an https address, unless
+    TIK_CONNECTOR turns it off. A value tik doesn't know is a ConfigError, never silently on or
+    off."""
     env = os.environ if env is None else env
-    asked = (env.get("TIK_CONNECTOR") or "").strip().lower() in _ON
-    return asked and auth.sign_in and is_server(env) and auth.secure_cookies
+    value = (env.get("TIK_CONNECTOR") or "").strip().lower()
+    if value and value not in _ON | _OFF:
+        raise ConfigError(f"TIK_CONNECTOR must be '1' (on) or '0' (off), not {value!r}")
+    return value not in _OFF and auth.sign_in and is_server(env) and auth.secure_cookies
 
 
 def is_loopback(host: str) -> bool:
@@ -444,9 +451,6 @@ def sqlite_url(path: Path) -> str:
 
 def is_source_checkout(root: Path = REPO_ROOT) -> bool:
     return (root / "backend" / "pyproject.toml").is_file()
-
-
-_OFF = {"0", "false", "no", "off"}
 
 
 def get_settings() -> Settings:
