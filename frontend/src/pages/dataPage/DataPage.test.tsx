@@ -5571,6 +5571,142 @@ describe("suggested answers", () => {
     expect(await screen.findAllByRole("article")).not.toHaveLength(0);
   });
 
+  // What a waiting file asks (#424): on its own card.
+  type FileAsked = NonNullable<Proposal["file"]>;
+  const ofFile = (
+    id: number,
+    asks: FileAsked["asks"],
+    over: Partial<Proposal["answer"]>,
+    file: Partial<FileAsked> = {},
+  ) =>
+    proposal(id, {
+      file: {
+        import_id: 1,
+        file_name: "report.xlsx",
+        institution: "spark",
+        report_kind: "transactions",
+        asks,
+        of_property: false,
+        number: null,
+        ...file,
+      },
+      answer: { answer: asks, types: [], tags: [], ...over },
+    });
+  const waitingFile = (over: Partial<Import> = {}) =>
+    staged(
+      { institution: "spark", account_id: null, period_source: "suggested", ...over },
+      {
+        ready: false,
+        blockers: ["assign an account"],
+        account_question: {
+          decision: "create",
+          suggested_account_id: null,
+          candidates: [],
+          needs_kind: true,
+          may_create: true,
+          default_name: "Spark",
+          number: null,
+        },
+        estimated_rows: [
+          {
+            file_row_index: 1,
+            raw_action: "Moved",
+            amount: "1200",
+            within_from: "2026-01-01",
+            within_to: "2026-03-31",
+            estimated_date: "2026-02-15",
+            basis: "mid-period",
+          },
+        ],
+      },
+    );
+  const NEW = ofFile(6, "account", { answer: "new", name: "Savings", account_kind: "gemel" });
+  const PERIOD = ofFile(7, "period", { start: "2026-01-01", end: "2026-04-30" });
+
+  it("shows what a file asks beside each step of its card, and approves one there", async () => {
+    state.imports = [waitingFile()];
+    state.quiet = [];
+    state.unmatched = [];
+    const day = { raw_action: "Moved", amount: "1200", day: "2026-02-03" };
+    state.proposals = [NEW, PERIOD, ofFile(8, "row_dates", { answer: "dates", row_days: [day] })];
+    state.writes["POST /api/proposals/approve"] = () => {
+      state.proposals = state.proposals.filter((x) => x.id !== 6);
+      state.imports = [waitingFile({ account_id: 1 })];
+      return [200, { approved: [6], not_approved: [] }];
+    };
+    renderPage();
+    const found = within(await screen.findByRole("article", { name: "report.xlsx" }));
+    const said = (await found.findAllByText(/Your assistant suggests:/)).map((e) => e.textContent);
+    expect(said).toHaveLength(3);
+    expect(said[0]).toMatch(/a new account, .*Savings.* \(.+\)/);
+    expect(said[1]).toMatch(/from .*01\/01\/2026.* to .*30\/04\/2026/);
+    expect(said[2]).toMatch(/Moved.*1,200\.00.*03\/02\/2026/);
+    expect(found.getByText(new RegExp(p.effects.file_period))).toBeInTheDocument();
+    // The card's own form stays, for another answer.
+    expect(found.getByRole("button", { name: s.import.createAccount })).toBeInTheDocument();
+    fireEvent.click(found.getAllByRole("button", { name: p.approve })[0] as HTMLElement);
+    await waitFor(() => {
+      expect(writes("POST")[0]?.body).toEqual({
+        proposals: [{ id: 6, seen: "seen-6", another: false }],
+      });
+    });
+    await waitFor(() => {
+      expect(found.getAllByText(/Your assistant suggests:/)).toHaveLength(2);
+    });
+    // All of them are in the list too, each with its question.
+    const list = within(await panel());
+    expect(list.getAllByRole("checkbox")).toHaveLength(2);
+    expect(list.getByText(/Which period does the file .*report\.xlsx.* cover\?/)).toBeVisible();
+  });
+
+  it("says on the file's card why one wasn't approved, and declines one", async () => {
+    state.imports = [
+      waitingFile({ report_kind: "holdings", as_of: "2026-03-31", as_of_source: "file" }),
+    ];
+    state.proposals = [ofFile(9, "date", { day: "2026-03-30" })];
+    state.writes["POST /api/proposals/approve"] = () => [
+      200,
+      { approved: [], not_approved: [{ id: 9, code: "future_date" }] },
+    ];
+    state.writes["POST /api/proposals/9/decline"] = () => {
+      state.proposals = [];
+      return [204, null];
+    };
+    renderPage();
+    const found = within(await screen.findByRole("article", { name: "report.xlsx" }));
+    expect(await found.findByText(/Your assistant suggests:/)).toHaveTextContent("30/03/2026");
+    expect(screen.queryByRole("region", { name: p.title })).toBeNull(); // one alone
+    fireEvent.click(found.getByRole("button", { name: p.approve }));
+    expect(await found.findByRole("alert")).toHaveTextContent(s.errors.future_date);
+    fireEvent.click(found.getByRole("button", { name: /^Decline the suggestion/ }));
+    await waitFor(() => {
+      expect(found.queryByText(/Your assistant suggests:/)).toBeNull();
+    });
+  });
+
+  it("says that the account gets the file's number, and calls a mortgage's a property", async () => {
+    const account = { answer: "account", account_id: 1 };
+    state.proposals = [
+      ofFile(6, "account", account, { number: "12-345" }),
+      ofFile(7, "account", account, { of_property: true }),
+    ];
+    renderPage();
+    const list = within(await panel());
+    expect(list.getByText(/gets the number .*12-345/)).toBeInTheDocument();
+    expect(list.getByText(/Which property is the file .*report\.xlsx.* for\?/)).toBeVisible();
+    expect(list.getByText(new RegExp(p.effects.file_property))).toBeInTheDocument();
+  });
+
+  it.each([
+    [{ answer: "account", account_id: 1 }, "Broker"],
+    [{ answer: "new", name: "Plain" }, "a new account"],
+  ])("lists one alone where its file's card is a closed line: %o", async (answer, words) => {
+    state.imports = [1, 2, 3, 4].map((id) => waitingFile({ id, file_name: `${String(id)}.xlsx` }));
+    state.proposals = [ofFile(6, "account", answer)];
+    renderPage();
+    expect(within(await panel()).getByText(/Your assistant suggests:/)).toHaveTextContent(words);
+  });
+
   const HOME: NonNullable<Proposal["new_property"]> = {
     name: "Beach flat",
     country: "IL",

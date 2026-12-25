@@ -12,15 +12,18 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik import suggestions
 from tik.config import Settings
-from tik.db.enums import ImportStatus
+from tik.db.enums import ImportStatus, ReportKind
 from tik.db.models import Import, Portfolio, Transaction
+from tik.importers.added_values import BATCH_VERSIONS
 from tik.ingest import claims, same_fund
 from tik.ingest.staging import held_files, staged_since
 from tik.reconcile.kind_questions import shared_open
@@ -38,6 +41,7 @@ if TYPE_CHECKING:
         TrackLinkOut,
         UnmatchedOut,
     )
+    from tik.api.schemas import AccountQuestionOut, EstimatedRowOut
     from tik.reconcile.health import AccountHealth
 
     type About = (
@@ -207,6 +211,100 @@ def action_files(session: Session, portfolio_id: int) -> list[Import]:
 
 def action_key(import_id: int) -> str:
     return f"labels:{import_id}"
+
+
+class FileAsks(StrEnum):
+    """What the card of a waiting file asks, besides its actions' types."""
+
+    ACCOUNT = "account"
+    PERIOD = "period"
+    DATE = "date"  # the day a holdings report is of
+    ROW_DATES = "row_dates"  # of rows it gives only a period for: tik uses an estimate meanwhile
+
+
+@dataclass(frozen=True)
+class FileQuestion:
+    imp: Import
+    asks: FileAsks
+    # ACCOUNT: as the file's preview has it. None: that preview isn't there to read.
+    account: AccountQuestionOut | None = None
+    rows: tuple[EstimatedRowOut, ...] = ()  # ROW_DATES
+
+    @property
+    def key(self) -> str:
+        i = self.imp.id
+        return {
+            FileAsks.ACCOUNT: f"file_account:{i}",
+            FileAsks.PERIOD: f"file_period:{i}",
+            FileAsks.DATE: f"file_date:{i}",
+            FileAsks.ROW_DATES: f"file_row_dates:{i}",
+        }[self.asks]
+
+    @property
+    def reading(self) -> bool:
+        """The file's preview is being made again: what it asks may be old."""
+        unread = self.asks is FileAsks.ACCOUNT and self.account is None
+        return self.imp.preview_due is not None or unread
+
+    @property
+    def accounts(self) -> list[int]:
+        """Those the file may be of, the one tik thinks it is included."""
+        q = self.account
+        if q is None:
+            return []
+        found = [c.account_id for c in q.candidates]
+        if q.suggested_account_id is not None and q.suggested_account_id not in found:
+            found.append(q.suggested_account_id)
+        return found
+
+
+def file_questions(
+    session: Session, portfolio_id: int, import_id: int | None = None
+) -> list[FileQuestion]:
+    """What the cards of the portfolio's staged files ask (as `importFlow.ts` has it), and the rows
+    dated by an estimate; `action_files` has their actions. Not of one being saved, nor of what an
+    assistant prepared, which names its own account and days."""
+    staged = select(Import).where(
+        Import.portfolio_id == portfolio_id,
+        Import.status == ImportStatus.STAGED,
+        Import.commit_run_id.is_(None),
+    )
+    if import_id is not None:
+        staged = staged.where(Import.id == import_id)
+    out: list[FileQuestion] = []
+    for imp in session.scalars(staged.order_by(Import.id)):
+        if imp.parser_version not in BATCH_VERSIONS:
+            out += _asked_of(imp)
+    return out
+
+
+def _asked_of(imp: Import) -> list[FileQuestion]:
+    from tik.api.schemas import AccountQuestionOut, EstimatedRowOut  # as in `questions`
+
+    preview, summary = imp.preview_json or {}, imp.summary_json or {}
+    out = []
+    try:
+        asked = preview.get("account_question")
+        account = None if asked is None else AccountQuestionOut.model_validate(asked)
+        rows = tuple(EstimatedRowOut.model_validate(r) for r in preview.get("estimated_rows") or [])
+    except ValidationError:  # an older release's: it is made again
+        preview, account, rows = {}, None, ()
+    # A preview that couldn't be made says nothing of the account, and asks nothing.
+    if imp.account_id is None and (account is not None or not preview):
+        out.append(FileQuestion(imp, FileAsks.ACCOUNT, account=account))
+    if imp.report_kind is ReportKind.HOLDINGS:
+        if imp.as_of is None or summary.get("as_of_source") == "file":
+            out.append(FileQuestion(imp, FileAsks.DATE))
+    elif imp.report_kind is ReportKind.TRANSACTIONS and (
+        imp.period_from is None
+        or imp.period_to is None
+        or summary.get("period_source") == "suggested"
+        or any(c["code"] == "rows_outside_period" for c in preview.get("conflicts") or [])
+    ):
+        out.append(FileQuestion(imp, FileAsks.PERIOD))
+    if rows:
+        out.append(FileQuestion(imp, FileAsks.ROW_DATES, rows=rows))
+    return out
 
 
 def files(session: Session, portfolio_id: int, now: datetime) -> list[Waiting]:

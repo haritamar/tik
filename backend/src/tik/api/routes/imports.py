@@ -107,6 +107,7 @@ from tik.marketdata import maya, pension_tracks
 from tik.reconcile.price_gaps import price_gaps
 from tik.reconcile.track_estimate import DERIVED_PARSERS, derive_all_track_estimates
 from tik.text import clean_file_name
+from tik.waiting import FileAsks
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["imports"])
@@ -920,6 +921,75 @@ def remove_added_rows(
     return Response(status_code=204)
 
 
+def check_period(session: Session, imp: Import, end: date) -> None:
+    if imp.report_kind is not ReportKind.TRANSACTIONS:
+        raise ApiError(422, "not_for_this_report", "only a transactions file has a period")
+    # Not in the future, unless the file itself has later rows (a trade settling in two
+    # days, say): the suggested period reaches its last row.
+    last_row = session.scalar(
+        select(func.max(StagedTransaction.value_date)).where(StagedTransaction.import_id == imp.id)
+    )
+    if end > max(previews.today(), last_row or date.min):
+        raise ApiError(422, "future_date", "the period ends after today and the file")
+
+
+def check_as_of(imp: Import, day: date) -> None:
+    if imp.report_kind is not ReportKind.HOLDINGS:
+        raise ApiError(422, "not_for_this_report", "only a holdings file has a date")
+    if day > previews.today():
+        raise ApiError(422, "future_date", "the holdings date is in the future")
+
+
+def _apply(
+    session: Session, service: ImportService, portfolio: Portfolio, imp: Import, body: ImportPatch
+) -> None:
+    """The answers about a file: what `update_import` and an approved proposal record."""
+    if body.mappings:
+        service.update(imp.id, mappings=[(m.raw_action, m.description, m.type)
+                                         for m in body.mappings])  # fmt: skip
+    if body.account_id is not None:
+        chosen = session.get(Account, body.account_id)
+        if chosen is None or chosen.portfolio_id != portfolio.id:
+            raise not_found("account", body.account_id)
+        service.update(imp.id, account_id=chosen.id)
+        # An account made for this file and no longer its own goes, as on discard.
+        created = (imp.summary_json or {}).get(CREATED_ACCOUNT)
+        if created is not None and created != chosen.id:
+            drop_created_account(session, imp)
+            summary = dict(imp.summary_json or {})
+            summary.pop(CREATED_ACCOUNT)
+            imp.summary_json = summary
+    if body.new_account is not None:
+        if imp.account_id is not None:
+            raise ApiError(409, "account_set", "the import already has an account")
+        new = body.new_account
+        create_account(service, imp, new.display_name, new.account_kind, new.account_number)
+    if body.period is not None:
+        check_period(session, imp, body.period.end)
+        service.update(imp.id, period=(body.period.start, body.period.end))
+    if body.as_of is not None:
+        check_as_of(imp, body.as_of)
+        service.update(imp.id, as_of=body.as_of)
+        imp.summary_json = {**(imp.summary_json or {}), "as_of_source": "user"}
+    if body.row_dates:
+        service.update(imp.id, row_dates={r.file_row_index: r.date for r in body.row_dates})
+
+
+def _end_proposals(session: Session, imp: Import, body: ImportPatch) -> None:
+    """The person answered themselves: what was proposed for the same questions ends."""
+    settled = [proposals.actions_subject(imp.id)] if body.mappings else []
+    for asks, given in {
+        FileAsks.ACCOUNT: body.account_id is not None or body.new_account is not None,
+        FileAsks.PERIOD: body.period is not None,
+        FileAsks.DATE: body.as_of is not None,
+        FileAsks.ROW_DATES: bool(body.row_dates),
+    }.items():
+        if given:
+            settled.append(proposals.file_subject(imp.id, asks))
+    for subject in settled:
+        proposals.answered(session, imp.portfolio_id, subject)
+
+
 @router.patch(
     "/imports/{import_id}",
     dependencies=[NoRebuild],
@@ -945,49 +1015,8 @@ def update_import(
         raise ApiError(422, "account_conflict", "give account_id or new_account, not both")
     service = _service(session, settings, portfolio, user)
     try:
-        if body.mappings:
-            service.update(imp.id, mappings=[(m.raw_action, m.description, m.type)
-                                             for m in body.mappings])  # fmt: skip
-            proposals.answered(session, portfolio.id, proposals.actions_subject(imp.id))
-        if body.account_id is not None:
-            chosen = session.get(Account, body.account_id)
-            if chosen is None or chosen.portfolio_id != portfolio.id:
-                raise not_found("account", body.account_id)
-            service.update(imp.id, account_id=chosen.id)
-            # An account made for this file and no longer its own goes, as on discard.
-            created = (imp.summary_json or {}).get(CREATED_ACCOUNT)
-            if created is not None and created != chosen.id:
-                drop_created_account(session, imp)
-                summary = dict(imp.summary_json or {})
-                summary.pop(CREATED_ACCOUNT)
-                imp.summary_json = summary
-        if body.new_account is not None:
-            if imp.account_id is not None:
-                raise ApiError(409, "account_set", "the import already has an account")
-            new = body.new_account
-            create_account(service, imp, new.display_name, new.account_kind, new.account_number)
-        if body.period is not None:
-            if imp.report_kind is not ReportKind.TRANSACTIONS:
-                raise ApiError(422, "not_for_this_report", "only a transactions file has a period")
-            # Not in the future, unless the file itself has later rows (a trade settling in two
-            # days, say): the suggested period reaches its last row.
-            last_row = session.scalar(
-                select(func.max(StagedTransaction.value_date)).where(
-                    StagedTransaction.import_id == imp.id
-                )
-            )
-            if body.period.end > max(previews.today(), last_row or date.min):
-                raise ApiError(422, "future_date", "the period ends after today and the file")
-            service.update(imp.id, period=(body.period.start, body.period.end))
-        if body.as_of is not None:
-            if imp.report_kind is not ReportKind.HOLDINGS:
-                raise ApiError(422, "not_for_this_report", "only a holdings file has a date")
-            if body.as_of > previews.today():
-                raise ApiError(422, "future_date", "the holdings date is in the future")
-            service.update(imp.id, as_of=body.as_of)
-            imp.summary_json = {**(imp.summary_json or {}), "as_of_source": "user"}
-        if body.row_dates:
-            service.update(imp.id, row_dates={r.file_row_index: r.date for r in body.row_dates})
+        _apply(session, service, portfolio, imp, body)
+        _end_proposals(session, imp, body)
     except ImportError_ as e:
         session.rollback()
         raise ApiError(422, FileCode.IMPORT_ERROR, str(e)) from None
@@ -1021,6 +1050,17 @@ def answer_actions(
     imp = _staged(session, portfolio, import_id)
     service = _service(session, settings, portfolio, user)
     service.update(imp.id, mappings=types)
+    store_preview_on(imp, build_preview(service, imp), by=user.id)
+
+
+def answer_file(
+    session: Session, settings: Settings, portfolio: Portfolio, user: User, import_id: int,
+    answer: ImportPatch,
+) -> None:  # fmt: skip
+    """The same for its account, its period, its day and its rows' dates."""
+    imp = _staged(session, portfolio, import_id)
+    service = _service(session, settings, portfolio, user)
+    _apply(session, service, portfolio, imp, answer)
     store_preview_on(imp, build_preview(service, imp), by=user.id)
 
 

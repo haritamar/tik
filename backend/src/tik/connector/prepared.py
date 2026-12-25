@@ -6,7 +6,7 @@ prepare other data add to it."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
 from mcp_types import CallToolResult
@@ -126,6 +126,26 @@ def _batches(session: Session, who: Caller) -> list[Prepared]:
     ]
 
 
+def _answer(names: Names, said: dict[str, Any]) -> str:
+    def on(value: str) -> str:
+        return day(date.fromisoformat(value))
+
+    if "types" in said:
+        return ", ".join(t["type"] for t in said["types"])
+    match said["answer"]:  # those about a waiting file
+        case "account":
+            return called(names.account(i)) if names.has(i := said["account"]) else f"account {i}"
+        case "new":
+            return names.note(f'a new account, "{said["name"]}"')
+        case "period":
+            return f"{on(said['start'])} to {on(said['end'])}"
+        case "date":
+            return on(said["day"])
+        case "dates":
+            return ", ".join(f"row {r['row']} on {on(r['day'])}" for r in said["rows"])
+    return str(said["answer"])
+
+
 def _what(names: Names, p: Proposal) -> str:
     said: dict[str, Any] = p.answer
     if "property" in said:
@@ -138,9 +158,9 @@ def _what(names: Names, p: Proposal) -> str:
         return f"details of property {proposals.home_of(p)}: {fields}"
     if "tags" in said:
         return f"tags for security {proposals.tagged_security(p)}: {', '.join(said['tags'])}"
-    words = ", ".join(t["type"] for t in said["types"]) if "types" in said else said["answer"]
+    words = _answer(names, said)
     for field in ("account", "track"):
-        if field in said:
+        if field in said and said["answer"] != "account":
             words += f" ({field} {said[field]})"
     return f"an answer to question [{p.question}]: {words}"
 

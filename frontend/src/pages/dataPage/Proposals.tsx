@@ -4,9 +4,18 @@ import { useTranslation } from "react-i18next";
 
 import { useSecurityName } from "../../analytics/securityNames";
 import { useLanguage } from "../../i18n/LanguageProvider";
-import { formatDate, formatMoney, formatMonth } from "../../lib/format";
+import { formatDate, formatMoney, formatMonth, formatNumber } from "../../lib/format";
 import { token } from "../../theme/theme";
-import type { Chosen, Import, Proposal } from "./dataApi";
+import {
+  type Account,
+  type Chosen,
+  type Import,
+  type Proposal,
+  useApproveProposals,
+  useDeclineProposal,
+  usePortfolioScope,
+  useProposals,
+} from "./dataApi";
 import { SecurityLink } from "./Notice";
 import {
   accountName,
@@ -19,7 +28,7 @@ import {
   questionItems,
   rawLabel,
 } from "./Questions";
-import { ActionButton, Note, Panel, SectionTitle } from "./ui";
+import { ActionButton, ErrorNote, Note, Panel, SectionTitle } from "./ui";
 
 // What members' assistants suggest (docs/plan/21-connector-for-ai-assistants.md, "Proposed
 // answers", "A new property and its details" and "A new account"): on the question's own card, and all
@@ -41,9 +50,10 @@ export interface Decide {
   declining: number | null;
 }
 
-/** No question of tik's, so no card shows it: tags, a new property or account, or a property's
- * details. */
-const isApart = (p: Proposal) => Boolean(p.tags ?? p.new_property ?? p.details ?? p.new_account);
+/** None of the question cards shows it: tags, a new property or account or a property's details,
+ * which are no question of tik's, and what a waiting file asks, which its own card shows. */
+const isApart = (p: Proposal) =>
+  Boolean(p.tags ?? p.new_property ?? p.details ?? p.new_account ?? p.file);
 
 /** The question a suggestion answers, with the id of its card. */
 export function itemOf(p: Proposal, staged: Import[]): QuestionItem | null {
@@ -102,6 +112,29 @@ export function toAnswer(p: Proposal): Answer | null {
 /** The suggested answer, in the words of the card's own buttons. */
 function useAnswerText(lookups: Lookups): (p: Proposal) => string {
   const { t, i18n } = useTranslation();
+  const { language } = useLanguage();
+  const ofFile = ({ answer: a }: Proposal): string => {
+    const on = (day: string | null | undefined) => isolate(formatDate(day ?? ""));
+    if (a.answer === "account") return isolate(accountName(lookups, a.account_id ?? null));
+    if (a.answer === "new") {
+      const name = isolate(a.name ?? "");
+      return a.account_kind
+        ? t("data.proposals.file.newOfKind", { name, kind: t(`data.kinds.${a.account_kind}`) })
+        : t("data.proposals.file.new", { name });
+    }
+    if (a.answer === "period")
+      return t("data.proposals.file.period", { from: on(a.start), to: on(a.end) });
+    if (a.answer === "date") return on(a.day);
+    return (a.row_days ?? [])
+      .map((r) =>
+        t("data.proposals.file.row", {
+          action: isolate(r.raw_action),
+          amount: isolate(formatNumber(r.amount, language, 2)),
+          day: on(r.day),
+        }),
+      )
+      .join(" · ");
+  };
   return (p) => {
     const { answer, track_id, account_id, types, tags } = p.answer;
     if (p.tags) {
@@ -111,6 +144,7 @@ function useAnswerText(lookups: Lookups): (p: Proposal) => string {
     if (p.new_property) return t("data.proposals.home.add");
     if (p.details) return t("data.proposals.home.change");
     if (p.new_account) return t("data.proposals.account.add");
+    if (p.file) return ofFile(p);
     if (p.actions)
       return types
         .map((a) => {
@@ -227,6 +261,9 @@ function HomeChanges({ details }: { details: NonNullable<Proposal["details"]> })
 /** What approving it does, as a key of `data.proposals.effects`. */
 function effectOf(p: Proposal): string {
   if (p.security_kind) return "kind";
+  if (p.file?.of_property) return "file_property";
+  if (p.file?.number != null && p.answer.answer === "account") return "file_account_number";
+  if (p.file) return `file_${p.file.asks}`;
   if (p.new_property) {
     const { country, city } = p.new_property;
     return city !== null && country === "IL" ? "new_property" : "new_property_no_index";
@@ -274,7 +311,11 @@ function What({
         <bdi>{p.source}</bdi>
       </Line>
       <Line label={t("data.proposals.effect")}>
-        {[effectOf(p), ...usesOf(p)].map((key) => t(`data.proposals.effects.${key}`)).join(" ")}
+        {[effectOf(p), ...usesOf(p)]
+          .map((key) =>
+            t(`data.proposals.effects.${key}`, { number: isolate(p.file?.number ?? "") }),
+          )
+          .join(" ")}
       </Line>
     </Stack>
   );
@@ -343,6 +384,61 @@ export function Suggestion({
   );
 }
 
+/** On the card of a file that waits, beside what it asks. */
+export function FileSuggestion({
+  importId,
+  asks,
+  accounts,
+}: {
+  importId: number;
+  asks: NonNullable<Proposal["file"]>["asks"];
+  accounts: Map<number, Account>;
+}) {
+  const { t } = useTranslation();
+  const { canManage } = usePortfolioScope();
+  const proposals = useProposals();
+  const approve = useApproveProposals();
+  const decline = useDeclineProposal();
+  const found = proposals.data?.find((p) => p.file?.import_id === importId && p.file.asks === asks);
+  const why = approve.data?.not_approved[0]?.code;
+  const lookups: Lookups = {
+    accounts,
+    securities: new Map(),
+    health: new Map(),
+    tracks: new Map(),
+  };
+  return (
+    <>
+      {found && (
+        <Suggestion
+          proposal={found}
+          lookups={lookups}
+          decide={
+            canManage
+              ? {
+                  approve: (chosen) => {
+                    approve.mutate(chosen);
+                  },
+                  decline: (p) => {
+                    decline.mutate(p.id);
+                  },
+                  approving: approve.isPending ? approve.variables.map((p) => p.id) : [],
+                  declining: decline.isPending ? decline.variables : null,
+                }
+              : null
+          }
+        />
+      )}
+      {why !== undefined && (
+        <Note tone="warn" role="alert">
+          {t(`data.errors.${why}`, { defaultValue: t("data.errors.question_closed") })}
+        </Note>
+      )}
+      <ErrorNote error={approve.error ?? decline.error} />
+    </>
+  );
+}
+
 /** Those of the portfolio's that a new property or account may be, each as a key of the wording. */
 function alikeOf(p: Proposal): { id: number; key: string; name: string; number: string }[] {
   const by = (named: boolean, other: boolean, word: string) =>
@@ -405,7 +501,7 @@ export function SuggestedAnswers({
     .filter((p) => ticked.has(p.seen) && !isTaken(p) && (!asksIfSame(p) || others.has(p.seen)))
     .map((p): Chosen => ({ ...p, another: others.has(p.seen) }));
   const asks = ({
-    proposal: { tags, new_property, details, new_account },
+    proposal: { tags, new_property, details, new_account, file },
     item,
   }: Waiting): ReactNode =>
     item
@@ -416,13 +512,17 @@ export function SuggestedAnswers({
           ? t("data.proposals.home.detailsQuestion", { name: isolate(details.name) })
           : new_account
             ? t("data.proposals.account.question", { name: isolate(new_account.name) })
-            : tags && (
-                <SecurityLink id={tags.security_id}>
-                  {t("data.proposals.tagsQuestion", {
-                    security: isolate(nameOf(tags.security_id, tags.security_name)),
-                  })}
-                </SecurityLink>
-              );
+            : file
+              ? t(`data.proposals.file.questions.${file.of_property ? "property" : file.asks}`, {
+                  file: isolate(file.file_name),
+                })
+              : tags && (
+                  <SecurityLink id={tags.security_id}>
+                    {t("data.proposals.tagsQuestion", {
+                      security: isolate(nameOf(tags.security_id, tags.security_name)),
+                    })}
+                  </SecurityLink>
+                );
   return (
     <>
       {refused.length > 0 && (

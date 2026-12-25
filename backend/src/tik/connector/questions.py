@@ -5,6 +5,7 @@ badge (`tik.waiting`), with the answers each takes and what they do. What only a
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from mcp_types import CallToolResult
@@ -31,14 +32,17 @@ from tik.connector.names import (
     listed,
     named,
 )
-from tik.db.enums import Role, SecurityKind, TransactionType
+from tik.db.enums import ReportKind, Role, SecurityKind, TransactionType
 from tik.db.models import Import, Security, Transaction
+from tik.importers.base import is_mortgage
+from tik.importers.kraken import LOCAL_TZ
+from tik.ingest.assign import DEFAULT_NAMES
 from tik.reconcile.kind_questions import ANSWERS
-from tik.waiting import TransferOut
+from tik.waiting import FileAsks, FileQuestion, TransferOut
 
 Kind = Literal[
     "quiet_days", "split_or_trade", "transfer", "pension_track", "closed_account", "same_fund",
-    "what_security", "unknown_action",
+    "what_security", "file_account", "file_period", "file_date", "file_row_dates", "unknown_action",
 ]  # fmt: skip
 
 
@@ -54,6 +58,17 @@ class ReportAction(BaseModel):
     description: str | None
 
 
+class UndatedRow(BaseModel):
+    """A row of a report that gives only the days it is between."""
+
+    row: int = Field(description="names it in propose_answers")
+    action: str = Field(description="the report's word for it")
+    amount: Decimal
+    start: date
+    end: date
+    estimate: date = Field(description="the day tik uses until it is answered")
+
+
 class Question(BaseModel):
     id: str = Field(description="stays the same while the question is open")
     kind: Kind
@@ -67,6 +82,7 @@ class Question(BaseModel):
     actions: list[ReportAction] = Field(
         default=[], description="unknown_action: each is answered by itself"
     )
+    rows: list[UndatedRow] = Field(default=[], description="file_row_dates: some may be answered")
 
 
 class Questions(ToolAnswer):
@@ -322,6 +338,116 @@ def question_of_file(imp: Import, names: Names) -> Question:
     )  # fmt: skip
 
 
+def _waiting_file(imp: Import, names: Names) -> str:
+    """A file that waits, as a person may know it. Its name can hold an account's number."""
+    kind = (
+        "mortgage file"
+        if is_mortgage(imp.parser_version)
+        else "holdings report"
+        if imp.report_kind is ReportKind.HOLDINGS
+        else "file of transactions"
+    )
+    at = None if imp.institution is None else DEFAULT_NAMES.get(imp.institution)
+    called_ = f', "{imp.file_name}",' if names.details else ""
+    added = day(imp.imported_at.astimezone(LOCAL_TZ).date())
+    return f"{kind}{f' from {at}' if at else ''}{called_} added to tik on {added}"
+
+
+_FILE_WAITS = "Until it is answered the file waits, and nothing in it is counted."
+
+
+def _file_account(q: FileQuestion, names: Names) -> Question:
+    file, asked = _waiting_file(q.imp, names), q.account
+    fits = [names.account(i) for i in q.accounts if names.has(i)]
+    answers = [option(f"account:{a.id}", f"It is of {called(a)}.") for a in fits]
+    why = [_FILE_WAITS]
+    if asked is None:
+        why = ["tik is still reading the file again."]
+    elif asked.may_create:
+        needs = (
+            "its kind, which the file doesn't say, and " if asked.needs_kind else ""
+        ) + "a short name if the person wants one"
+        answers.append(option(
+            "new", "None of the accounts in tik: one is made for this file. Send `new_account` "
+            f"with {needs}. Without a name it is called "
+            f'"{names.report_text(asked.default_name)}".'
+        ))  # fmt: skip
+    elif not fits:
+        why.append("The portfolio has no property yet that the file can be of: the person adds "
+                   "it first, or approves one you send with propose_property.")  # fmt: skip
+    if asked is not None and asked.suggested_account_id is not None:
+        why += [f"It looks like {called(a)}." for a in fits if a.id == asked.suggested_account_id]
+    if asked is not None and asked.number is not None and names.details:
+        why.append(f"The file is of account number {asked.number}, which the account gets.")
+    what = "account" if asked is None or asked.may_create else "property"
+    return Question(
+        id=q.key, kind="file_account", question=f"Which {what} is the {file} of?",
+        why=" ".join(why), answers=answers, accounts=fits, securities=[],
+        start=q.imp.period_from, end=q.imp.period_to,
+    )  # fmt: skip
+
+
+def question_of_waiting(q: FileQuestion, names: Names) -> Question:
+    """What else a waiting file asks."""
+    imp, file = q.imp, _waiting_file(q.imp, names)
+    if q.asks is FileAsks.ACCOUNT:
+        return _file_account(q, names)
+    accounts = [] if imp.account_id is None else [names.account(imp.account_id)]
+    whose = f" It is of {called(accounts[0])}." if accounts else ""
+    if q.asks is FileAsks.PERIOD:
+        start, end = imp.period_from, imp.period_to
+        now = (
+            f"tik suggests {day(start)} to {day(end)}, which nobody confirmed."
+            if start is not None and end is not None
+            and (imp.summary_json or {}).get("period_source") == "suggested"
+            else f"The period it has, {day(start)} to {day(end)}, leaves some of its rows out."
+            if start is not None and end is not None
+            else ""
+        )  # fmt: skip
+        return Question(
+            id=q.key, kind="file_period", question=f"Which days does the {file} cover?{whose}",
+            why=" ".join(filter(None, [now, _FILE_WAITS])),
+            answers=[option("period", "Send its first and last day as `start` and `end`: those it "
+                            "was exported for, not only those with a transaction. The file then "
+                            "counts as complete for all of them, and takes the place of what is "
+                            "saved for them.")],
+            accounts=accounts, securities=[], start=start, end=end,
+        )  # fmt: skip
+    if q.asks is FileAsks.DATE:
+        now = (
+            "" if imp.as_of is None
+            else f"It doesn't say, and tik took the file's own date, {day(imp.as_of)}."
+        )  # fmt: skip
+        return Question(
+            id=q.key, kind="file_date", question=f"Which day is the {file} of?{whose}",
+            why=" ".join(filter(None, [now, _FILE_WAITS])),
+            answers=[option("date", "Send it as `day`: the day whose holdings it lists.")],
+            accounts=accounts, securities=[], start=imp.as_of, end=imp.as_of,
+        )  # fmt: skip
+    rows = [
+        UndatedRow(
+            row=r.file_row_index, action=names.report_text(r.raw_action), amount=r.amount,
+            start=r.within_from, end=r.within_to, estimate=r.estimated_date,
+        )
+        for r in q.rows
+    ]  # fmt: skip
+    listed_ = "; ".join(
+        f'row {r.row}, "{r.action}", {r.amount}, between {day(r.start)} and {day(r.end)} '
+        f"(tik uses {day(r.estimate)})"
+        for r in rows
+    )
+    return Question(
+        id=q.key, kind="file_row_dates",
+        question=f"On which day was each of these rows of the {file}? {listed_}.{whose}",
+        why="The report gives only the days they are between, so tik uses an estimate, and says "
+        "so. The file can be saved without an answer.",
+        answers=[option("dates", "Send `row_dates`: the `row` and the `day` of each one that a "
+                        "document gives.")],
+        accounts=accounts, securities=[], start=min(r.start for r in rows),
+        end=max(r.end for r in rows), rows=rows,
+    )  # fmt: skip
+
+
 def question_for(
     key: str, about: waiting.About | None, names: Names, session: Session
 ) -> Question:  # fmt: skip
@@ -357,6 +483,10 @@ def list_open_questions() -> Annotated[CallToolResult, Questions]:
         found = Questions(
             questions=[
                 *(question_for(w.key, w.about, names, session) for w in asked),
+                *(
+                    question_of_waiting(q, names)
+                    for q in waiting.file_questions(session, who.portfolio_id)
+                ),
                 *(
                     question_of_file(imp, names)
                     for imp in waiting.action_files(session, who.portfolio_id)

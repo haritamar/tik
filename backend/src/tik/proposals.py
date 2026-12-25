@@ -47,7 +47,7 @@ from tik.properties import Alike, Value, alike, name_key
 from tik.reconcile.kind_questions import ANSWERS
 from tik.reconcile.transfers import row_key
 from tik.text import normalize_text
-from tik.waiting import TransferOut
+from tik.waiting import FileAsks, FileQuestion, TransferOut
 
 if TYPE_CHECKING:
     from tik.api.analytics_schemas import (
@@ -62,7 +62,7 @@ if TYPE_CHECKING:
 
     type About = (
         QuietOut | SplitQuestionOut | TrackLinkOut | ClosedOut | SameFundOut | KindQuestionOut
-        | TransferOut | Import
+        | TransferOut | Import | FileQuestion
     )  # fmt: skip
 
 MOST_WAITING = 50  # per portfolio
@@ -85,10 +85,22 @@ class Kind(StrEnum):
     FUND = "fund"
     SECURITY = "kind"
     ACTIONS = "labels"
+    FILE_ACCOUNT = "file_account"  # what else a waiting file asks
+    FILE_PERIOD = "file_period"
+    FILE_DATE = "file_date"
+    FILE_ROW_DATES = "file_row_dates"
     TAGS = "tags"  # no question: tags the assistant suggests
     HOME = "home"  # nor these: a new property,
     DETAILS = "details"  # what to change in one,
     ACCOUNT = "account"  # and a new account
+
+
+OF_A_FILE = {
+    FileAsks.ACCOUNT: Kind.FILE_ACCOUNT,
+    FileAsks.PERIOD: Kind.FILE_PERIOD,
+    FileAsks.DATE: Kind.FILE_DATE,
+    FileAsks.ROW_DATES: Kind.FILE_ROW_DATES,
+}
 
 
 @dataclass(frozen=True)
@@ -138,6 +150,10 @@ def security_subject(security_id: int) -> str:
 
 def actions_subject(import_id: int) -> str:
     return f"{Kind.ACTIONS}:{import_id}"
+
+
+def file_subject(import_id: int, asks: FileAsks) -> str:
+    return f"{OF_A_FILE[asks]}:{import_id}"
 
 
 def tags_subject(security_id: int) -> str:
@@ -257,11 +273,39 @@ def _actions(imp: Import) -> Asked:
     )  # fmt: skip
 
 
+def _of_file(session: Session, q: FileQuestion) -> Asked:
+    """What a file asks stays the same while its other questions are answered: what tik suggests (a
+    period that follows the account's saved data, say) isn't in it."""
+    reads: list[object] = []
+    if q.asks is FileAsks.ACCOUNT and q.account is not None:
+        # With their names: an id can come to be another account's.
+        known = [(i, session.get(Account, i)) for i in q.accounts]
+        reads = [[[i, a.display_name] for i, a in known if a is not None],
+                 q.account.may_create, q.account.needs_kind]  # fmt: skip
+    elif q.asks is FileAsks.ROW_DATES:
+        reads = [[r.file_row_index, r.raw_action, f"{r.amount.normalize():f}", str(r.within_from),
+                  str(r.within_to)] for r in q.rows]  # fmt: skip
+    subject = file_subject(q.imp.id, q.asks)
+    shown = [q.imp.file_name, reads, None if q.account is None else q.account.number]
+    return Asked(q.key, subject, _hash([subject, reads]), shown, q, reading=q.reading)
+
+
+def file_now(session: Session, portfolio_id: int, subject: str) -> dict[str, Asked]:
+    """The question about one file as it is asked now, by its subject (empty: it isn't asked): an
+    answer about another file can change it, by making an account."""
+    import_id = int(subject.partition(":")[2])
+    found = by_subject(
+        _of_file(session, q) for q in waiting.file_questions(session, portfolio_id, import_id)
+    )
+    return {subject: found[subject]} if subject in found else {}
+
+
 def asked_now(session: Session, settings: Settings, portfolio_id: int) -> list[Asked]:
     """The questions Data asks a manager of the portfolio who isn't an admin: one about a security
     that others hold too isn't here, and nothing says why."""
     return [
         *(_asked(session, w) for w in waiting.questions(session, settings, portfolio_id)),
+        *(_of_file(session, q) for q in waiting.file_questions(session, portfolio_id)),
         *(_actions(imp) for imp in waiting.action_files(session, portfolio_id)),
     ]
 
@@ -444,7 +488,7 @@ def state(
     q = asked.get(p.subject)
     if q is None:
         return State.GONE
-    if kind_of(p.subject) is Kind.ACTIONS:
+    if kind_of(p.subject) in (Kind.ACTIONS, *OF_A_FILE.values()):
         if q.reading:
             return State.READING
         return State.OPEN if q.digest == p.asked else State.GONE

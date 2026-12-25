@@ -14390,6 +14390,81 @@
         ],
         "title": "FetchSourceOut"
       },
+      "FileAskedOut": {
+        "properties": {
+          "import_id": {
+            "type": "integer",
+            "title": "Import Id"
+          },
+          "file_name": {
+            "type": "string",
+            "title": "File Name"
+          },
+          "institution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Institution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "report_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "asks": {
+            "$ref": "#/components/schemas/FileAsks"
+          },
+          "of_property": {
+            "type": "boolean",
+            "title": "Of Property",
+            "description": "account: it is a mortgage's file, of a property"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "account: the number the file states, which the account chosen gets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "import_id",
+          "file_name",
+          "institution",
+          "report_kind",
+          "asks",
+          "of_property",
+          "number"
+        ],
+        "title": "FileAskedOut",
+        "description": "What else a file that waits asks. `answer` has an account (or a new one's `name` and\n`account_kind`), a period (`start` and `end`), a `day` or `row_days`."
+      },
+      "FileAsks": {
+        "type": "string",
+        "enum": [
+          "account",
+          "period",
+          "date",
+          "row_dates"
+        ],
+        "title": "FileAsks",
+        "description": "What the card of a waiting file asks, besides its actions' types."
+      },
       "Fix": {
         "type": "string",
         "enum": [
@@ -19669,6 +19744,16 @@
               }
             ]
           },
+          "file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileAskedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tags": {
             "anyOf": [
               {
@@ -19729,7 +19814,7 @@
           "answer": {
             "type": "string",
             "title": "Answer",
-            "description": "none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · new_account"
+            "description": "none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · new_account · of a waiting file: account, new, period, date, dates"
           },
           "account_id": {
             "anyOf": [
@@ -19741,7 +19826,83 @@
               }
             ],
             "title": "Account Id",
-            "description": "arrival: where the units arrived"
+            "description": "arrival: where the units arrived. account: whose the file is"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "new: the account's name"
+          },
+          "account_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "new: null where there is one kind"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start",
+            "description": "period"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day",
+            "description": "date: the day the holdings are of"
+          },
+          "row_days": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RowDayOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Days",
+            "description": "dates: of the rows it names"
           },
           "track_id": {
             "anyOf": [
@@ -20719,6 +20880,30 @@
           "date"
         ],
         "title": "RowDateIn"
+      },
+      "RowDayOut": {
+        "properties": {
+          "raw_action": {
+            "type": "string",
+            "title": "Raw Action"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          }
+        },
+        "type": "object",
+        "required": [
+          "raw_action",
+          "amount",
+          "day"
+        ],
+        "title": "RowDayOut"
       },
       "RowOut": {
         "properties": {

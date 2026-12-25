@@ -28,6 +28,7 @@ import {
 } from "./dataApi";
 import { type FailureDetails, FileFailure } from "./FileFailure";
 import { ImportCard, type Prepared } from "./ImportCard";
+import { OPEN_CARDS } from "./importFlow";
 import { failureDetail, PriceFileCard, priceFilesOf } from "./PriceFile";
 import { SalesFileCard, salesFilesOf, type SalesUpload } from "./SalesFile";
 import { TrackFileCard, trackFilesOf } from "./TrackFile";
@@ -35,9 +36,6 @@ import { ActionButton, errorCode, Note, Panel, revealLinked, SectionTitle, STAGE
 
 // Add reports: a dropzone and a file button, then each staged file's steps. Staged files are
 // listed from the API, so a file left half-way (or held for an answer) is picked up again here.
-
-/** With more files than this waiting, each is one line that opens. */
-const OPEN_CARDS = 3;
 
 export const ACCEPTED = ".xls,.xlsx,.csv,.zip,.pdf,.xml";
 

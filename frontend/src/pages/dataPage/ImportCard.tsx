@@ -37,6 +37,7 @@ import {
   type Step,
 } from "./importFlow";
 import { type NoteData, NoteText } from "./Notice";
+import { FileSuggestion } from "./Proposals";
 import { actionQuestionId, isolate } from "./Questions";
 import { ActionButton, errorCode, ErrorNote, importCardId, Note } from "./ui";
 
@@ -644,6 +645,9 @@ export function ImportCard({
           imp.period_to &&
           `${formatDate(imp.period_from)}–${formatDate(imp.period_to)}`;
 
+  /** What an assistant suggests for a step of a file; what one prepared asks nothing of these. */
+  const suggested = (asks: "account" | "period" | "date" | "row_dates") =>
+    prepared === null && <FileSuggestion importId={imp.id} asks={asks} accounts={byId} />;
   const content: Record<Step["id"], ReactNode> = {
     source: (
       <Text fz={14} c={token("muted")}>
@@ -656,7 +660,10 @@ export function ImportCard({
           {account?.display_name}
         </Text>
       ) : canManage ? (
-        <AccountStep imp={imp} accounts={byId} />
+        <>
+          {suggested("account")}
+          <AccountStep imp={imp} accounts={byId} />
+        </>
       ) : null,
     dates:
       step("dates")?.state === "done" ? (
@@ -675,6 +682,7 @@ export function ImportCard({
               <NoteText note={outside} />
             </Note>
           )}
+          {suggested(imp.report_kind === "holdings" ? "date" : "period")}
           {canManage && (
             <DatesStep
               key={`${imp.period_from ?? ""}${imp.period_to ?? ""}${imp.as_of ?? ""}`}
@@ -708,44 +716,48 @@ export function ImportCard({
           )}
         </Text>
       ),
-    preview:
-      step("preview")?.state === "done" ? (
-        <PreviewStep
-          imp={imp}
-          conflicts={flow.conflicts}
-          batch={
-            added !== null ? (
-              <AddedPreview
-                imp={imp}
-                added={added}
-                canManage={canManage}
-                loading={single.isPending}
-                failed={single.isError}
-              />
-            ) : values !== null ? (
-              <ValuesPreview
-                importId={imp.id}
-                batch={values}
-                currency={account?.base_currency ?? "ILS"}
-                canManage={canManage}
-              />
-            ) : sales !== null ? (
-              <SalesPreview
-                importId={imp.id}
-                batch={sales}
-                name={account?.display_name ?? ""}
-                canManage={canManage}
-              />
-            ) : (
-              mortgage !== null && <MortgagePreview document={mortgage} />
-            )
-          }
-        />
-      ) : (
-        <Text fz={14} c={token("muted")}>
-          {t("data.import.previewWaits")}
-        </Text>
-      ),
+    preview: (
+      <>
+        {(imp.preview?.estimated_rows.length ?? 0) > 0 && suggested("row_dates")}
+        {step("preview")?.state === "done" ? (
+          <PreviewStep
+            imp={imp}
+            conflicts={flow.conflicts}
+            batch={
+              added !== null ? (
+                <AddedPreview
+                  imp={imp}
+                  added={added}
+                  canManage={canManage}
+                  loading={single.isPending}
+                  failed={single.isError}
+                />
+              ) : values !== null ? (
+                <ValuesPreview
+                  importId={imp.id}
+                  batch={values}
+                  currency={account?.base_currency ?? "ILS"}
+                  canManage={canManage}
+                />
+              ) : sales !== null ? (
+                <SalesPreview
+                  importId={imp.id}
+                  batch={sales}
+                  name={account?.display_name ?? ""}
+                  canManage={canManage}
+                />
+              ) : (
+                mortgage !== null && <MortgagePreview document={mortgage} />
+              )
+            }
+          />
+        ) : (
+          <Text fz={14} c={token("muted")}>
+            {t("data.import.previewWaits")}
+          </Text>
+        )}
+      </>
+    ),
     removals: imp.preview?.diff && (
       <Checkbox
         checked={removalsOk}

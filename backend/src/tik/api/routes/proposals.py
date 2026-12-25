@@ -9,6 +9,7 @@ added, and a property's details are changed, through the functions behind the ap
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
@@ -49,7 +50,17 @@ from tik.api.figures_cache import uncached
 from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
 from tik.api.routes import datahealth, imports, tags
-from tik.api.schemas import Id, In, Money, Out, UnknownActionOut
+from tik.api.schemas import (
+    Id,
+    ImportPatch,
+    In,
+    Money,
+    NewAccountIn,
+    Out,
+    PeriodIn,
+    RowDateIn,
+    UnknownActionOut,
+)
 from tik.config import Settings
 from tik.db.backup import backup_database
 from tik.db.enums import (
@@ -58,6 +69,7 @@ from tik.db.enums import (
     Occupancy,
     PropertyValueKind,
     ProposalStatus,
+    ReportKind,
     SecurityKind,
     TransactionType,
     TransferOutcome,
@@ -83,7 +95,7 @@ from tik.reconcile.kind_questions import KindClosedError, answer_kind
 from tik.reconcile.quiet import confirm_quiet
 from tik.reconcile.track_link import TrackLinkError, answer_track
 from tik.reconcile.transfers import DepositError, healths_of, set_outcome
-from tik.waiting import TransferOut
+from tik.waiting import FileAsks, FileQuestion, TransferOut
 
 router = APIRouter(prefix="/proposals", tags=["proposals"])
 
@@ -93,6 +105,21 @@ class ActionsAskedOut(Out):
 
     import_id: int
     actions: list[UnknownActionOut]
+
+
+class FileAskedOut(Out):
+    """What else a file that waits asks. `answer` has an account (or a new one's `name` and
+    `account_kind`), a period (`start` and `end`), a `day` or `row_days`."""
+
+    import_id: int
+    file_name: str
+    institution: Institution | None
+    report_kind: ReportKind | None
+    asks: FileAsks
+    of_property: bool = Field(description="account: it is a mortgage's file, of a property")
+    number: str | None = Field(
+        description="account: the number the file states, which the account chosen gets"
+    )
 
 
 class TagsAskedOut(Out):
@@ -106,6 +133,12 @@ class ActionTypeOut(Out):
     raw_action: str
     description: str | None
     type: TransactionType
+
+
+class RowDayOut(Out):
+    raw_action: str
+    amount: Money
+    day: date
 
 
 class HomeValueOut(Out):
@@ -185,9 +218,18 @@ class ProposedAnswerOut(Out):
         description="none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, "
         "elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a "
         "security's kind · types (a file's actions) · tags · new_property · "
-        "details (a property's) · new_account"
+        "details (a property's) · new_account · of a waiting file: account, new, period, date, "
+        "dates"
     )
-    account_id: int | None = Field(None, description="arrival: where the units arrived")
+    account_id: int | None = Field(
+        None, description="arrival: where the units arrived. account: whose the file is"
+    )
+    name: str | None = Field(None, description="new: the account's name")
+    account_kind: AccountKind | None = Field(None, description="new: null where there is one kind")
+    start: date | None = Field(None, description="period")
+    end: date | None = None
+    day: date | None = Field(None, description="date: the day the holdings are of")
+    row_days: list[RowDayOut] | None = Field(None, description="dates: of the rows it names")
     track_id: int | None = None
     types: list[ActionTypeOut] = Field(default=[], description="one for each of the actions")
     tags: list[str] = Field(default=[], description="added to the security's own")
@@ -215,6 +257,7 @@ class ProposalOut(Out):
     same_fund: SameFundOut | None = None
     security_kind: KindQuestionOut | None = None
     actions: ActionsAskedOut | None = None
+    file: FileAskedOut | None = None
     tags: TagsAskedOut | None = None
     new_property: NewHomeOut | None = None
     details: HomeDetailsOut | None = None
@@ -315,6 +358,14 @@ def _question(session: Session, p: Proposal, q: Asked | None) -> dict[str, Any]:
     if isinstance(about, Import):
         actions = [UnknownActionOut(**a) for a in proposals.unknown_actions(about)]
         return {"actions": ActionsAskedOut(import_id=about.id, actions=actions)}
+    if isinstance(about, FileQuestion):
+        imp = about.imp
+        return {"file": FileAskedOut(
+            import_id=imp.id, file_name=imp.file_name, institution=imp.institution,
+            report_kind=imp.report_kind, asks=about.asks,
+            of_property=about.account is not None and not about.account.may_create,
+            number=None if about.account is None else about.account.number,
+        )}  # fmt: skip
     fields = {
         Kind.QUIET: "quiet", Kind.SPLIT: "split", Kind.TRACK: "track", Kind.CLOSED: "closed",
         Kind.FUND: "same_fund", Kind.SECURITY: "security_kind",
@@ -322,8 +373,17 @@ def _question(session: Session, p: Proposal, q: Asked | None) -> dict[str, Any]:
     return {fields[proposals.kind_of(p.subject)]: about}
 
 
-def _answer(p: Proposal) -> ProposedAnswerOut:
+def _answer(p: Proposal, q: Asked | None) -> ProposedAnswerOut:
     a = p.answer
+    about = None if q is None else q.about
+    if isinstance(about, FileQuestion):
+        rows = {r.file_row_index: r for r in about.rows}
+        return ProposedAnswerOut(
+            answer=a["answer"], account_id=a.get("account"), name=a.get("name"),
+            account_kind=a.get("kind"), start=a.get("start"), end=a.get("end"), day=a.get("day"),
+            row_days=[RowDayOut(raw_action=rows[r["row"]].raw_action, amount=rows[r["row"]].amount,
+                                day=r["day"]) for r in a["rows"]] if "rows" in a else None,
+        )  # fmt: skip
     return ProposedAnswerOut(
         answer=a["answer"], account_id=a.get("account"), track_id=a.get("track"),
         types=[ActionTypeOut(**t) for t in a.get("types", [])], tags=a.get("tags", []),
@@ -351,16 +411,18 @@ def list_proposals(
             id=p.id, seen=proposals.token(session, p, q),
             mine=sender is not None and sender.id == user_id,
             sender=None if sender is None else sender.name or sender.email,
-            reason=p.reason, source=p.source, created_at=p.created_at, answer=_answer(p),
+            reason=p.reason, source=p.source, created_at=p.created_at, answer=_answer(p, q),
             **_question(session, p, q),
         ))  # fmt: skip
     return out
 
 
 # Those that say more about the accounts come first (quiet days before transfers, as in the CLI's
-# questions), and joining two entries last, as it changes which security the others are about.
+# questions), and joining two entries last, as it changes which security the others are about. Whose
+# a file is comes before what else it asks, and before new accounts, which it could be of.
 ORDER = (Kind.QUIET, Kind.SPLIT, Kind.TRANSFER, Kind.TRACK, Kind.CLOSED, Kind.SECURITY,
-         Kind.TAGS, Kind.DETAILS, Kind.HOME, Kind.ACCOUNT, Kind.ACTIONS, Kind.FUND)  # fmt: skip
+         Kind.TAGS, Kind.DETAILS, Kind.FILE_ACCOUNT, Kind.FILE_PERIOD, Kind.FILE_DATE,
+         Kind.FILE_ROW_DATES, Kind.HOME, Kind.ACCOUNT, Kind.ACTIONS, Kind.FUND)  # fmt: skip
 
 
 def _add_home(session: Session, portfolio: Portfolio, p: Proposal) -> None:
@@ -396,6 +458,25 @@ def _asks_if_same(session: Session, p: Proposal) -> str | None:
         if found and not any(a.taken for a in found):
             return "same_account"
     return None
+
+
+def _file_answer(p: Proposal) -> ImportPatch:
+    """As the person's own answer on the file's card."""
+    a = p.answer
+    match a["answer"]:
+        case "account":
+            return ImportPatch(account_id=a["account"])
+        case "new":
+            kind = None if a["kind"] is None else AccountKind(a["kind"])
+            return ImportPatch(new_account=NewAccountIn(display_name=a["name"], account_kind=kind))
+        case "period":
+            start, end = date.fromisoformat(a["start"]), date.fromisoformat(a["end"])
+            return ImportPatch(period=PeriodIn(start=start, end=end))
+        case "date":
+            return ImportPatch(as_of=date.fromisoformat(a["day"]))
+    return ImportPatch(row_dates=[
+        RowDateIn(file_row_index=r["row"], date=date.fromisoformat(r["day"])) for r in a["rows"]
+    ])  # fmt: skip
 
 
 def _record(
@@ -453,6 +534,8 @@ def _record(
                          about.duplicate_id, answer == "same")  # fmt: skip
     elif isinstance(about, KindQuestionOut):
         answer_kind(session, portfolio.id, False, True, about.security_id, SecurityKind(answer))
+    elif isinstance(about, FileQuestion):
+        imports.answer_file(session, settings, portfolio, user, about.imp.id, _file_answer(p))
     else:
         imports.answer_actions(session, settings, portfolio, user, about.id, [
             (t["raw_action"], t["description"], TransactionType(t["type"]))
@@ -528,6 +611,15 @@ def approve_proposals(
                 if approved:  # an answer just recorded may change the question
                     asked.pop(p.subject, None)
                     asked |= proposals.transfer_now(session, portfolio.id, p.subject, healths)
+            elif kind in proposals.OF_A_FILE.values() and approved:
+                # An account made for another file, or anything else just recorded.
+                before = asked.pop(p.subject, None)
+                fresh = proposals.file_now(session, portfolio.id, p.subject)
+                if kind is not Kind.FILE_ACCOUNT and before is not None and not before.reading:
+                    # Its preview is due only because of those: they change whose it may be, never
+                    # its days. Recording this one makes the preview again.
+                    fresh = {s: replace(q, reading=False) for s, q in fresh.items()}
+                asked |= fresh
             held = portfolio_security_ids(session, portfolio.id)
             state = proposals.state(session, p, asked, held, now)
             q = asked.get(p.subject)
