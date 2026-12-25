@@ -154,8 +154,9 @@ The classes of defect earlier reviews found here, roughly most common first:
   - a new exemption that isn't truly of its kind, or a new kind in `ONLY_IN_TIK` that the plan
     doesn't list as decided by the maintainer. "The person does it" is no reason;
   - an entry that names an issue which is closed, or which doesn't build that tool;
-  - a new kind of document whose figures no tool takes, marked as only sent as a file: people have
-    the same document from institutions tik doesn't read;
+  - a new kind of document with figures that no tool takes, marked as only sent as a file with no
+    word on why that is enough: people have the same document from institutions tik doesn't read;
+  - an entry left on an issue that the PR closes: most issues name no tool, so the test can't tell;
   - a field or an answer added to a route that already has a tool, which the tool doesn't take.
 - A new tool, or a new kind of data in one, has its text in `get_instructions`
   (`backend/src/tik/connector/instructions.py`) where the assistant must know what to send, what to

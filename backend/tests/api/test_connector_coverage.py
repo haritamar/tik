@@ -1,8 +1,9 @@
 """The connector keeps up with the app (AGENTS.md, "Product principles"; docs/plan/21, "Tests that
 bind it"): every route that changes something, every kind of document tik reads and every question
 Data asks has a connector tool, an issue that builds one, or a reason for having none. A reason is
-one of `ONLY_IN_TIK`, which is the plan's list: "the person does it" isn't one. An entry that is no
-longer true fails too, and the PR that closes an issue named here moves its entries."""
+one of `ONLY_IN_TIK`, which is the plan's list: "the person does it" isn't one. An entry for what
+is gone fails too, and so does an issue's once the tool it names is built. Most issues name none, so
+the PR that closes one moves its entries, and its review checks that."""
 
 from __future__ import annotations
 
@@ -44,6 +45,7 @@ BUILT: dict[str, str] = {
     "addPropertyValue": "stage_property_values",
     "saveComparableSales": "stage_comparable_sales",
     "updateAccount": "update_account",  # what it may set: `OF_AN_ACCOUNT`
+    "undoAssistantChange": "update_account",  # its `undo`
 }
 
 
@@ -61,7 +63,8 @@ NEW_ACCOUNT = Issue(423)
 ABOUT_A_FILE = Issue(424)
 CORRECT_VALUE = Issue(425)
 SMALL_ANSWERS = Issue(426)
-FEEDBACK = Issue(427)
+FEEDBACK = Issue(427)  # asks whether there should be one
+FETCH_OR_PORTFOLIO = Issue(430)  # asks the same
 
 # operationId -> the issue that builds its tool.
 PLANNED: dict[str, Issue] = {
@@ -79,10 +82,12 @@ PLANNED: dict[str, Issue] = {
     "answerPropertyAddress": SMALL_ANSWERS,
     "dismissMortgageNotices": SMALL_ANSWERS,
     "createFeedback": FEEDBACK,
+    "fetchReport": FETCH_OR_PORTFOLIO,
+    "createPortfolio": FETCH_OR_PORTFOLIO,
 }
 
-# The only reasons for having no tool: what is done only in the app (docs/plan/21, "What each kind
-# of write does"). A new one is a decision of the maintainer's, written in the plan first.
+# The only reasons for having no tool: what is done only in the app (docs/plan/21, "The same as
+# the app"). A new one is a decision of the maintainer's, written in the plan first.
 APPROVING = "approving, declining or undoing: only a person does, in tik"
 ACCESS = "members and access, an assistant's own too"
 SIGN_IN = "the person's own sign-in: their profile, keys and devices"
@@ -114,7 +119,6 @@ EXEMPT: dict[str, str] = {
     "setDeviceKind": SIGN_IN,
     "getDeviceStatus": SIGN_IN,
     "removeDevice": SIGN_IN,
-    "createPortfolio": ACCESS,  # a connection is to one portfolio, which the person chose
     "updateMember": ACCESS,
     "removeMember": ACCESS,
     "inviteMember": ACCESS,
@@ -129,7 +133,6 @@ EXEMPT: dict[str, str] = {
     "declineToConnect": ACCESS,
     "updateConnection": ACCESS,
     "disconnect": ACCESS,
-    "fetchReport": AUTO_SAVE,  # what it fetches is saved at once when it only adds rows
     "deleteFeedback": DELETING,
     "declineKeptFile": DELETING,
     "discardImport": DELETING,
@@ -140,7 +143,6 @@ EXEMPT: dict[str, str] = {
     "answerAddedRows": APPROVING,  # what tik asks about what an assistant itself sent
     "approveProposals": APPROVING,
     "declineProposal": APPROVING,
-    "undoAssistantChange": APPROVING,
     "removeSecuritySplit": APPROVING,
     "clearFundDetails": APPROVING,
     "undoQuiet": APPROVING,
@@ -155,9 +157,10 @@ EXEMPT: dict[str, str] = {
 
 # Every kind of document tik reads (a parser's class, or a `kind` of `StagedFileOut` that has no
 # parser) -> the tool that takes what it says, the issue that builds one, or one of `ONLY_IN_TIK`.
-# All files come through one route, so only this asks about a new kind. For one that holds what no
-# tool takes yet, sending the file isn't enough: people have the same document from institutions
-# tik doesn't read, so it needs a tool that takes its figures, as a mortgage's does.
+# All files come through one route, so only this asks about a new kind. When one holds figures that
+# no tool takes, ask whether sending the file is enough: people have the same document from
+# institutions tik doesn't read, which is why a mortgage's gets a tool of its own. For holdings and
+# pension balances tik takes only the institution's own file, from a person too.
 DOCUMENTS: dict[str, str | Issue] = {
     "ManualHistory": "stage_rows",
     "AddedRows": "stage_rows",
@@ -202,6 +205,7 @@ ASKED = {
     "listTrackFileSuggestions": "list_missing",
     "listProperties": "list_missing",  # what their mortgages ask for
 }
+# Why no tool lists it, in words: these routes only read, so the rule isn't about them.
 NOT_ASKED = {
     "getHealth": "whether the server runs",
     "listRebuildNotes": ADMIN,

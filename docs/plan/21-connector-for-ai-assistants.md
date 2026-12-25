@@ -18,17 +18,17 @@ A person adds tik to their AI assistant by its address, signs in once, and can t
 
 **Only in the app** (decided with the maintainer, 11/12/2026 and 19/12/2026):
 
-- approving, declining and undoing answers, also those about what an assistant sent;
-- members and access, an assistant's own too, and making a portfolio, since a connection is to one the person chose;
+- approving, declining and undoing answers, also those about what an assistant sent (a setting that an assistant changed at once, it can undo: "Settings changed directly");
+- members and access, an assistant's own too;
 - sign-in and keys, with the person's own profile and devices;
 - deleting and discarding;
 - rebuilds and other admin work;
 - an account's portfolio group;
-- saving fetched reports without asking, and so starting a fetch, as what it brings is saved at once when it only adds rows.
+- saving fetched reports without asking.
 
 Nothing else is a reason for having no tool. Another kind of exception is a decision of the maintainer's, written here first. A route that enters nothing (a form's preview, the app's own report of a crash) isn't one.
 
-**Not built yet:** a property's mortgage (#419), a new property and its details (#420), an original file (#421), an account that no file makes (#423), the questions about a waiting file: its account, period and dates (#424), a correction to a saved property value (#425), and a tag's new name, the portfolio's name, the check of an address and notices to stop suggesting (#426). Whether an assistant may prepare feedback is open (#427).
+**Not built yet:** a property's mortgage (#419), a new property and its details (#420), an original file (#421), an account that no file makes (#423), the questions about a waiting file: its account, period and dates (#424), a correction to a saved property value (#425), and a tag's new name, the portfolio's name, the check of an address and notices to stop suggesting (#426). Two questions are open: whether an assistant may prepare feedback (#427), and whether it may start a fetch or make a portfolio (#430).
 
 ### What each kind of write does
 
@@ -264,7 +264,7 @@ A security is shared by every portfolio, so only an admin changes it (old#150; d
 - **An admin's view** of a suggestion holds no person, portfolio, amount of theirs or reason.
 - **The view** holds what the text says, and no figure the answer leaves out (`tests/api/test_connector_view.py`). The built page is shown in both languages and themes in a frame that may load nothing, calls no tool and opens the right address (`e2e/stagedRowsView.spec.ts`). Both read one sample of an answer.
 - **OAuth:** a used or expired code, a wrong verifier, `plain` or no challenge, a redirect address not in the document, another `resource`, a missing one, a request of another person, a document that names another `client_id`, an old refresh token within and after the 60 seconds, two refreshes with one token at once (on Postgres: one live pair is left, and using the replaced one ends the connection), a removed member, and a document address that leads to a private network (`tests/api/test_connector.py`, `tests/test_connector_clients.py`).
-- **Coverage stays complete** (`tests/api/test_connector_coverage.py`): a test lists every route that changes something, every kind of document tik reads and every question Data asks. Each has a connector tool, the issue that builds one, or a reason, which must be one of the kinds under "The same as the app". Documents are listed apart, by parser, since every file comes through one route. An entry that is no longer true fails too, as with the demo's (docs/plan/20-demo-portfolio.md).
+- **Coverage stays complete** (`tests/api/test_connector_coverage.py`): a test lists every route that changes something, every kind of document tik reads and every question Data asks. Each route and document has a connector tool, the issue that builds or decides one, or a reason, which must be one of the kinds under "The same as the app"; a question has the tool that lists it, or why none does. Documents are listed apart, by parser, since every file comes through one route. An entry for what is gone fails too, as with the demo's (docs/plan/20-demo-portfolio.md), and so does an issue's once the tool it names is built; where it names none, the review checks it.
 - **Two assistants:** before a release that changes sign-in or tools, adding the connector and staging a batch is tried in at least two. Claude Code can be tried against a tik on one's own computer (`claude mcp add --transport http`, then `claude mcp login`), over https with a certificate it is told to trust; the assistants on the web need a deployed one.
 
 ### What assistants require
