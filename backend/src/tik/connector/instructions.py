@@ -219,9 +219,9 @@ TEXTS: dict[About, Instructions] = {
         ],
         how="It waits on Data in tik until someone who manages the portfolio approves or declines "
         "it. After a new property is approved, list_prepared gives its id: then send its rent, its "
-        "costs of buying and the payments of its price (property_rows), and other values "
-        "(property_values). To correct one that waits, send it again: a new property under the "
-        "same name. Removing a property or a detail is "
+        "costs of buying and the payments of its price (property_rows), other values "
+        "(property_values) and its mortgage's documents (mortgage). To correct one that waits, "
+        "send it again: a new property under the same name. Removing a property or a detail is "
         "done only in tik.",
     ),
     "property_rows": Instructions(

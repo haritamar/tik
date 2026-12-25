@@ -3468,8 +3468,8 @@
         "managers": "The portfolio's managers can see that you allowed this."
       },
       "prepare": {
-        "label": "Prepare transactions, accounts, properties, property values, answers, tags and security data for approval",
-        "line": "It puts transactions, new accounts, new properties, changes to a property's details and saved values, and new property values that it read from your documents, answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
+        "label": "Prepare transactions, accounts, properties, property values, mortgage documents, answers, tags and security data for approval",
+        "line": "It puts transactions, new accounts, new properties, changes to a property's details and saved values, and new property values and mortgage figures that it read from your documents, answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
       },
       "settings": {
         "label": "Rename accounts and set how often their reports are expected",

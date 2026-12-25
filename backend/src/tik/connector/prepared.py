@@ -59,9 +59,9 @@ class Prepared(BaseModel):
     what: str = Field(description="what was sent, in words")
     account: AccountRef | None = Field(
         None,
-        description="the account of rows, values, sales or a mortgage's document that were sent, or "
-        "the property or account that tik made once a person approved it: its id is for its rows "
-        "and values",
+        description="the account of rows, values, sales or a mortgage's document that were sent, "
+        "or the property or account that tik made once a person approved it: its id is for its "
+        "rows and values",
     )
     sent_at: datetime
     status: Status = Field(
