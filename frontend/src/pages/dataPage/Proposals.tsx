@@ -218,6 +218,12 @@ function effectOf(p: Proposal): string {
   return p.answer.answer;
 }
 
+/** A change of use changes the returns: said beside the rest. */
+const usesOf = (p: Proposal): string[] =>
+  (p.details?.changes ?? [])
+    .filter((c) => c.field === "occupancy")
+    .map((c) => (c.proposed === "lived_in" ? "details_lived_in" : "details_rented"));
+
 /** Who suggests what, why, where it was found, and what approving it does. */
 function What({
   proposal: p,
@@ -248,7 +254,9 @@ function What({
       <Line label={t("data.proposals.source")}>
         <bdi>{p.source}</bdi>
       </Line>
-      <Line label={t("data.proposals.effect")}>{t(`data.proposals.effects.${effectOf(p)}`)}</Line>
+      <Line label={t("data.proposals.effect")}>
+        {[effectOf(p), ...usesOf(p)].map((key) => t(`data.proposals.effects.${key}`)).join(" ")}
+      </Line>
     </Stack>
   );
 }

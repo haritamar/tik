@@ -1097,7 +1097,9 @@
         "new_property": "the property is added, and its value follows the house-price index of its city.",
         "new_property_no_index": "the property is added, and its value stays flat until you choose a house-price index in its details.",
         "details": "the property's details change to these.",
-        "details_city": "the property's details change to these, and its value follows the new city's house-price index."
+        "details_city": "the property's details change to these, and its value follows the new city's house-price index.",
+        "details_lived_in": "It then counts in your total value, and no longer in the returns.",
+        "details_rented": "It then counts in the returns too."
       },
       "home": {
         "add": "add it as a new property",
@@ -3398,7 +3400,7 @@
     "permissions": {
       "read": {
         "label": "See what it needs to prepare data",
-        "line": "Your accounts' names and institutions, property addresses, what's missing, and tik's open questions. These can name some of your investments and show the amounts, units and dates they ask about."
+        "line": "Your accounts' names and institutions, property addresses and whether each has a mortgage, what's missing, and tik's open questions. These can name some of your investments and show the amounts, units and dates they ask about."
       },
       "details": {
         "label": "See this portfolio's balances, returns and transactions",
@@ -3407,8 +3409,8 @@
         "managers": "The portfolio's managers can see that you allowed this."
       },
       "prepare": {
-        "label": "Prepare transactions, property values, answers, tags and security data for approval",
-        "line": "It puts transactions and property values that it read from your documents, answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
+        "label": "Prepare transactions, properties, property values, answers, tags and security data for approval",
+        "line": "It puts transactions, new properties, changes to a property's details and property values that it read from your documents, answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
       },
       "settings": {
         "label": "Rename accounts and set how often their reports are expected",

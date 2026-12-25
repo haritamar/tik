@@ -5,6 +5,7 @@ new property and its details"). Invented data."""
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from decimal import Decimal as D
 from typing import Any
 
@@ -13,10 +14,12 @@ from sqlalchemy import select, update
 
 from tik import proposals
 from tik.api.guard import rebuild_active
+from tik.api.routes import properties as property_routes
+from tik.api.routes import proposals as proposal_routes
 from tik.connector import homes
 from tik.db.base import Base
-from tik.db.enums import AccountKind, AddressCheck, CashModel, Institution, Role
-from tik.db.models import Account, Connection, Property, Proposal
+from tik.db.enums import AccountKind, AddressCheck, CashModel, Institution, ProposalStatus, Role
+from tik.db.models import Account, Connection, Portfolio, Property, Proposal
 from tik.properties import alike
 
 from .connector import Assistant
@@ -488,11 +491,66 @@ def test_a_name_that_could_be_a_number_is_refused_without_full_details(a: Assist
     assert "account numbers" in refusal(
         a, "propose_property_details", account_id=home, name="Flat 123456"
     )
+    assert "whole name" in refusal(
+        a, "propose_property_details", account_id=home, name="Flat ••• Haifa"
+    )
+    assert "whole name" in refusal(a, name="Flat •••")
     _, text = propose(a, street="Example 123456")
     text += str(prepared(a))
     assert "123456" not in text
     a.connect(pid(b), "prepare", "details")
     propose(a, name="Flat 123456")
+
+
+def test_with_an_account_number_of_letters_the_person_adds_the_property(a: Assistant) -> None:
+    b = a.browser
+    with db(b.client).sessions.begin() as s:
+        s.add(Account(
+            portfolio_id=pid(b), institution=Institution.MANUAL, display_name="Bank",
+            account_kind=AccountKind.BROKERAGE, cash_model=CashModel.INSIDE,
+            base_currency="ILS", external_account_no="savings",
+        ))  # fmt: skip
+    a.connect(pid(b), "prepare")
+    assert "don't try others" in refusal(a)
+
+
+def test_one_approved_while_the_list_is_read_is_listed(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, real = ready, proposals.asked_now
+    propose(a)
+    [p] = shown(a)
+
+    def meanwhile(*args: Any) -> Any:
+        found = real(*args)
+        monkeypatch.setattr(proposals, "asked_now", real)
+        with db(a.browser.client).sessions.begin() as s:  # as approving it does
+            sent = s.get_one(Proposal, p["id"])
+            proposal_routes._add_home(s, s.get_one(Portfolio, sent.portfolio_id), sent)
+            proposals.decide(sent, ProposalStatus.APPROVED, None, datetime.now(UTC))
+        return found
+
+    monkeypatch.setattr(proposals, "asked_now", meanwhile)
+    assert {x["id"] for x in prepared(a)} == {f"proposal:{p['id']}"}
+    assert [x["status"] for x in prepared(a)] == ["accepted"]
+
+
+def test_the_form_reads_the_property_again_once_it_has_the_lock(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An approval that came first isn't taken for what the form saw before it."""
+    client, real = ready.browser.client, property_routes.hold
+    home = add_home(client, name="Home", city="Haifa")["account_id"]
+
+    def after_an_approval(session: Any, details: Property) -> None:
+        real(session, details)
+        session.execute(
+            update(Property).values(city="Jerusalem").execution_options(synchronize_session=False)
+        )
+
+    monkeypatch.setattr(property_routes, "hold", after_an_approval)
+    now = client.patch(f"/api/properties/{home}", json={"city": "Haifa"}).json()
+    assert now["city"] == "Haifa"
 
 
 def test_the_form_still_changes_details_as_before(a: Assistant) -> None:

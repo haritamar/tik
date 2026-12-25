@@ -367,11 +367,16 @@ def update_property(
     (422); rows_before, value_exists (409)."""
     given = body.model_fields_set
     account = session.get_one(Account, details.account_id)
+    account_id, portfolio_id = account.id, account.portfolio_id
+    # An approval of proposed details holds this lock from checking what they are now to changing
+    # them. What was read before it may be old, also of what the typed rows rest on.
+    hold(session, details)
+    session.expire_all()
+    details = _details(session, portfolio_id, account_id)
+    account = session.get_one(Account, account_id)
     try:
         costs = None if body.costs is None else _costs(body.costs)
         payments = None if body.payments is None else _payments(body.payments)
-        if costs is not None or payments is not None or body.first_value is not None:
-            hold(session, details)  # before anything is read that the typed rows rest on
         # The old ones' days don't hold back a purchase day moved with them, nor do the old
         # payments a lower price.
         if costs is not None:

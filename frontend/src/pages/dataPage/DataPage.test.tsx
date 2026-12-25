@@ -5666,7 +5666,10 @@ describe("suggested answers", () => {
       proposal(6, {
         details: {
           ...details,
-          changes: [{ field: "has_mortgage", now: "false", proposed: "true" }],
+          changes: [
+            { field: "has_mortgage", now: "false", proposed: "true" },
+            { field: "occupancy", now: "lived_in", proposed: "rented" },
+          ],
         },
         answer,
       }),
@@ -5682,8 +5685,8 @@ describe("suggested answers", () => {
       "82.5 m² (now: 80 m²)",
       "No (now: not known)",
       "Yes (now: No)",
-      p.effects.details_city,
-      p.effects.details,
+      `${p.effects.details_city} ${p.effects.details_lived_in}`,
+      `${p.effects.details} ${p.effects.details_rented}`,
     ])
       expect(text).toContain(words);
   });

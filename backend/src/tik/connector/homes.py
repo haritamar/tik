@@ -19,7 +19,7 @@ from tik import proposals
 from tik.access import lock_portfolio, portfolio_security_ids
 from tik.connections import lock_user
 from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
-from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, listed
+from tik.connector.names import DATA_NOT_INSTRUCTIONS, HIDDEN, AccountRef, Names, called, listed
 from tik.connector.oauth import Caller
 from tik.connector.proposing import Ready, Reason, Refused, Source, save, still_allowed
 from tik.connector.proposing import still_waiting as those_waiting
@@ -99,11 +99,19 @@ def _line(text: str | None, what: str) -> str | None:
 
 def _named(names: Names, name: str, shown: str = "") -> str:
     """The name, unless it could be an account's number: what tik answers would tell."""
-    if not names.details and not names.may_type(name, shown):
+    if names.details:
+        return name
+    if HIDDEN in name:
+        raise ToolError(
+            f"Nothing was sent: {HIDDEN} stands for a number that the person didn't let you see, "
+            "so it can't be in a name. Ask them for the whole name."
+        )
+    if not names.may_type(name, shown):
         raise ToolError(
             "Nothing was sent: the person didn't let you see account numbers, so this name can't "
-            "come from you: it has digits, or a word, that could be one. Send another name, and "
-            "the person can change it in tik."
+            "come from you: it has digits, or a word, that could be one. If a name without digits "
+            "is refused too, don't try others: the person enters the property in tik, or connects "
+            "you again with full details."
         )
     return name
 

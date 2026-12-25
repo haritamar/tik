@@ -161,8 +161,11 @@ def _proposals(session: Session, who: Caller) -> list[tuple[Proposal, Status]]:
 
 
 def _proposed(session: Session, who: Caller) -> list[Prepared]:
+    found = _proposals(
+        session, who
+    )  # first: it takes a while, and a property may be made meanwhile
     names, out = Names(session, who), []
-    for p, status in _proposals(session, who):
+    for p, status in found:
         made = p.answer.get("account") if "property" in p.answer else None
         if "property" in p.answer and status == "accepted" and made is None:
             status = "removed"
