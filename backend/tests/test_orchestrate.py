@@ -26,6 +26,7 @@ def load_script() -> ModuleType:
 
 
 orc = load_script()
+HOUR = timedelta(hours=1)
 
 
 @pytest.fixture(autouse=True)
@@ -543,6 +544,194 @@ def test_a_stopped_workers_issue_waits_for_the_maintainer(
         assert "PR" not in said and "#" not in said
     else:
         assert f" Its PR #{named} is still open." in said and said.count("#") == 1
+
+
+# --- The usage limit (#432) ------------------------------------------------------------------
+
+
+def said(text: str, ago: timedelta = timedelta(), **more: Any) -> dict[str, Any]:
+    content = [{"type": "text", "text": text}]
+    return {"type": "assistant", "timestamp": now(ago), "message": {"content": content}} | more
+
+
+def limit(ago: timedelta, resets_in: timedelta, **more: Any) -> dict[str, Any]:
+    """The error Claude Code writes in place of a reply once the usage limit is reached."""
+    resets = int((datetime.now(UTC) + resets_in).timestamp())
+    error = {
+        "isApiErrorMessage": True,
+        "error": "rate_limit",
+        "apiErrorStatus": 429,
+        "quotaLimits": {"status": "rejected", "resetsAt": resets, "rateLimitType": "five_hour"},
+    }
+    return said("You've hit your 5-hour limit", ago, **(error | more))
+
+
+@pytest.fixture
+def transcripts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Writes a session's transcript and gives the session its id."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+
+    def write(entry: dict[str, Any], *lines: dict[str, Any] | str) -> dict[str, Any]:
+        name = f"{entry['id']}-full"
+        folder = tmp_path / "projects" / orc.folder_name(Path(entry["cwd"]))
+        folder.mkdir(parents=True, exist_ok=True)
+        text = "\n".join(line if isinstance(line, str) else json.dumps(line) for line in lines)
+        (folder / f"{name}.jsonl").write_text(text + "\n", encoding="utf-8")
+        return entry | {"sessionId": name}
+
+    return write
+
+
+MINUTE = timedelta(minutes=1)
+STOPPED: dict[str, Any] = {"state": "blocked", "status": "idle"}  # as such a worker is listed
+
+
+@pytest.mark.parametrize("pulls", [[], [pull_from(900, "owner/tik")]])
+def test_a_worker_stopped_by_the_usage_limit_leaves_its_issue_ready(
+    transcripts: Any, pulls: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    gh = FakeGh([raw(7, "in-progress", "ready", body=body("`a`"))], {7: [claim(1)]})
+    gh.pulls[7] = pulls
+    # More entries follow the message, and a notification may (a background task that ended).
+    after = [{"type": "user", "timestamp": now()}, {"type": "cost-state"}, "not JSON", "[]"]
+    stopped = transcripts(session(7, **STOPPED), said("Working"), limit(MINUTE, HOUR), *after)
+    claude = FakeClaude(stopped)
+    runner = runner_with(gh, claude)
+    work_on(runner, 7)
+    look_twice(runner)
+    path = "repos/{owner}/{repo}/issues/7"
+    assert runner.workers == {} and claude.stopped() == ["s7"]
+    changed = [(p, a) for p, a in gh.writes() if "/labels" in p]
+    assert changed == [(f"{path}/labels/in-progress", ("-X", "DELETE"))]
+    comment = gh.comments[7][-1]["body"]
+    assert comment.startswith("Released: Claude's usage limit stopped the headless worker.")
+    assert "needs-maintainer" not in comment
+    assert ("Its PR #900 is still open" in comment) == bool(pulls)
+    out = capsys.readouterr().out
+    assert "#7 stopped at Claude's usage limit, released, still ready" in out
+    assert out.count("nothing starts before") == 1  # said once, not at each look
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        [said("Done.")],
+        [limit(MINUTE, HOUR), said("Going on.")],  # someone attached and went on with it
+        [limit(MINUTE, HOUR), said("Overloaded", isApiErrorMessage=True, error="server_error")],
+        [limit(MINUTE, HOUR, quotaLimits=None)],  # a passing 429
+        [limit(MINUTE, HOUR, quotaLimits={"status": "rejected"})],
+        [limit(MINUTE, HOUR, quotaLimits={"status": "allowed", "resetsAt": 4_000_000_000})],
+        [limit(MINUTE, HOUR, quotaLimits={"status": "rejected", "resetsAt": 4_000_000_000_000})],
+        [limit(MINUTE, HOUR, isApiErrorMessage=False)],
+        [limit(MINUTE, HOUR, isSidechain=True)],
+        [limit(MINUTE, -HOUR)],  # no reset to wait for
+        [],
+        None,  # no transcript
+    ],
+)
+def test_any_other_stop_still_goes_to_the_maintainer(
+    transcripts: Any, last: list[dict[str, Any]] | None
+) -> None:
+    gh = FakeGh([raw(7, "in-progress", "ready")], {7: [claim(1)]})
+    stopped = session(7, **STOPPED)
+    runner = runner_with(
+        gh, FakeClaude(stopped if last is None else transcripts(stopped, said("Hello"), *last))
+    )
+    work_on(runner, 7)
+    look_twice(runner)
+    assert runner.workers == {} and runner.paused is None
+    assert any(a == ("-f", "labels[]=needs-maintainer") for _, a in gh.writes())
+    assert "without closing the issue or asking" in gh.comments[7][-1]["body"]
+
+
+def test_a_limited_worker_whose_issue_is_off_the_queue_goes_to_the_maintainer(
+    transcripts: Any,
+) -> None:
+    gh = FakeGh([raw(7, "in-progress")], {7: [claim(1)]})
+    runner = runner_with(gh, FakeClaude(transcripts(session(7, **STOPPED), limit(MINUTE, HOUR))))
+    work_on(runner, 7)
+    look_twice(runner)
+    assert any(a == ("-f", "labels[]=needs-maintainer") for _, a in gh.writes())
+
+
+def test_nothing_starts_before_the_limit_has_reset(
+    transcripts: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A run started after the workers stopped knows it too: their sessions stay listed. It waits,
+    without --watch as well, and starts no fixer nor retro meanwhile."""
+    gh = FakeGh([raw(2, "ready", body=body("`a`")), raw(3, "ready", body="No Touches")], {})
+    monkeypatch.setattr(orc, "retro_due", lambda gh, now: (True, "due"))
+    ended = session(7, "stopped", pid=None, ago=HOUR)
+    claude = FakeClaude(transcripts(ended, limit(HOUR, HOUR)))
+    runner = runner_with(gh, claude)
+    begun: list[int] = []
+    looks = 0
+
+    def start(i: Any) -> None:
+        begun.append(i.number)
+        gh.issues.clear()
+
+    def sleep(_: float) -> None:
+        nonlocal looks
+        looks += 1
+        assert begun == []
+        if looks == 2:  # it has reset, but only just
+            transcripts(ended, limit(HOUR, -MINUTE))
+        elif looks == 3:
+            transcripts(ended, limit(HOUR, -2 * MINUTE))
+            gh.issues.pop()
+            monkeypatch.setattr(orc, "retro_due", lambda gh, now: (False, "not due"))
+
+    monkeypatch.setattr(runner, "start", start)
+    monkeypatch.setattr(orc.time, "sleep", sleep)
+    assert runner.run() == 0
+    assert begun == [2] and looks == 3
+    assert all(call[0] == "agents" for call in claude.calls)  # no fixer, no retro
+    out = capsys.readouterr().out
+    assert "nothing starts before" in out and "workers may start again" in out
+
+
+@pytest.mark.parametrize(("later", "paused"), [(4, True), (6, False)])
+def test_an_answer_well_after_the_limits_message_lifts_it(
+    transcripts: Any, later: int, paused: bool
+) -> None:
+    """More usage was bought, say, and someone went on with one of the stopped workers."""
+    gh = FakeGh([raw(8, "in-progress")], {})
+    claude = FakeClaude(
+        transcripts(session(7, "stopped", pid=None), limit(10 * MINUTE, HOUR)),
+        transcripts(session(8), said("Going on.", (10 - later) * MINUTE)),
+    )
+    runner = runner_with(gh, claude)
+    assert runner.look()
+    assert (runner.paused is not None) == paused
+
+
+def test_the_latest_reset_counts(transcripts: Any) -> None:
+    claude = FakeClaude(
+        transcripts(session(7, "stopped", pid=None), limit(2 * MINUTE, 48 * HOUR)),
+        transcripts(session(8, "stopped", pid=None), limit(MINUTE, HOUR)),
+    )
+    runner = runner_with(FakeGh([], {}), claude)
+    assert runner.look()
+    assert runner.paused > datetime.now(UTC) + 47 * HOUR
+
+
+def test_a_dry_run_shows_the_limit(transcripts: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    gh = FakeGh([raw(2, "ready", body=body("`a`"))], {})
+    claude = FakeClaude(transcripts(session(7, "stopped", pid=None), limit(MINUTE, HOUR)))
+    assert runner_with(gh, claude, dry_run=True).run() == 0
+    out = capsys.readouterr().out
+    assert out.count("nothing starts before") == 1 and "start  #2" in out
+
+
+def test_only_a_long_transcripts_end_is_read(
+    transcripts: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(orc, "TAIL", 1000)
+    entry = transcripts(session(7, **STOPPED), said("x" * 5000), limit(MINUTE, HOUR))
+    assert orc.last_reply(orc.Session.from_json(entry)).resets is not None
+    entry = transcripts(session(7, **STOPPED), limit(MINUTE, HOUR), said("x" * 5000))
+    assert orc.last_reply(orc.Session.from_json(entry)) is None
 
 
 def test_stale_claims_do_not_block(capsys: pytest.CaptureFixture[str]) -> None:
@@ -1152,9 +1341,6 @@ def test_a_failed_github_call_is_tried_again(monkeypatch: pytest.MonkeyPatch) ->
 
 def ours(ago: timedelta) -> dict[str, Any]:
     return claim(1, f"Claimed: branch issue-7, worktree ../tik-issue-7 {orc.HEADLESS}.", ago)
-
-
-HOUR = timedelta(hours=1)
 
 
 @pytest.mark.parametrize(

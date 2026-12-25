@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import statistics
 import subprocess
@@ -249,20 +248,10 @@ def read_transcript(path: Path, full_name: str) -> Transcript | None:
     return Transcript(path, entries, pr_cost.first_prompt(lines))
 
 
-def transcripts_root() -> Path:
-    config = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(config) / "projects" if config else pr_cost.TRANSCRIPTS
-
-
-def folder_name(path: Path) -> str:
-    """The folder Claude Code keeps a directory's transcripts in."""
-    return re.sub(r"[^a-zA-Z0-9]", "-", str(path))
-
-
 def read_work(root: Path, number: int, full_name: str, since: datetime) -> Work | None:
     """The sessions `orchestrate.py` started on an issue, active after `since`."""
     work = Work(number)
-    for path in sorted((root / folder_name(orc.worktree_of(number))).glob("*.jsonl")):
+    for path in sorted((root / orc.folder_name(orc.worktree_of(number))).glob("*.jsonl")):
         agents = sorted((path.with_suffix("") / "subagents").rglob("*.jsonl"))
         touched = max(p.stat().st_mtime for p in (path, *agents))
         if touched < since.timestamp():
@@ -290,7 +279,7 @@ def read_work(root: Path, number: int, full_name: str, since: datetime) -> Work 
 
 
 def all_work(root: Path, full_name: str, since: datetime) -> dict[int, Work]:
-    prefix = folder_name(orc.worktree_of(0)).removesuffix("0")
+    prefix = orc.folder_name(orc.worktree_of(0)).removesuffix("0")
     found = {}
     for folder in sorted(root.glob(f"{prefix}*")):
         number = folder.name.removeprefix(prefix)
@@ -494,7 +483,7 @@ def collect(
     ]
     histories = [History.build(r, e) for r, e in zip(alive, events, strict=True) if e is not None]
     unread = sum(e is None for e in events)
-    work = all_work(root or transcripts_root(), full_name, since)
+    work = all_work(root or orc.transcripts_root(), full_name, since)
 
     period = until - since
     numbers: dict[str, float | None] = {
@@ -689,7 +678,7 @@ def steps(found: Transcript) -> Iterator[tuple[datetime, timedelta, str]]:
 def show_session(number: int, gh: Gh = orc.gh_api, root: Path | None = None) -> int:
     repo = gh(R)
     since = orc.stamp(repo["created_at"])
-    work = read_work(root or transcripts_root(), number, repo["full_name"], since)
+    work = read_work(root or orc.transcripts_root(), number, repo["full_name"], since)
     if work is None:
         print(f"no transcript of a headless worker on #{number} is left on this machine")
         return 1

@@ -467,7 +467,7 @@ def brief(number: int) -> str:
 
 
 def folder(root: Path, number: int) -> Path:
-    return root / retro.folder_name(orc.worktree_of(number))
+    return root / orc.folder_name(orc.worktree_of(number))
 
 
 def worker(root: Path, number: int, *minutes: float, name: str = "s1") -> Path:
@@ -581,9 +581,9 @@ def test_the_session_command_shows_slow_steps_but_no_command_or_result(
 
 def test_the_transcripts_are_the_ones_of_the_setup_in_use(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/setup")
-    assert retro.transcripts_root() == Path("/setup/projects")
+    assert orc.transcripts_root() == Path("/setup/projects")
     monkeypatch.delenv("CLAUDE_CONFIG_DIR")
-    assert retro.transcripts_root() == retro.pr_cost.TRANSCRIPTS
+    assert orc.transcripts_root() == retro.pr_cost.TRANSCRIPTS
 
 
 # --- Issues over time -----------------------------------------------------------------------
