@@ -26,7 +26,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.db.enums import PropertyItem
-from tik.db.models import LoanYear, Transaction
+from tik.db.models import Import, LoanNotice, LoanYear, Transaction
+from tik.importers.base import PREPARED_MORTGAGE
 
 ZERO = Decimal(0)
 CENT = Decimal("0.01")
@@ -52,6 +53,7 @@ class LoanOfYear:
     linked: bool
     repaid_early: bool = False  # it paid a fee for repaying early
     payments: Mapping[date, Decimal] = field(default_factory=dict)
+    prepared: bool = False  # read by an assistant, not from the bank's own file
 
     @property
     def first_month(self) -> int | None:
@@ -93,6 +95,7 @@ class Mortgage:
     # them when positive. 0 when they agree, or no payment says the loan paid it.
     for_purchase: Decimal = ZERO
     gap: Decimal = ZERO
+    prepared: bool = False  # some of the statements it is worked out from are an assistant's
 
     def owed(self, day: date) -> Decimal:
         """What is owed at the end of a day; before the first statement, what it opens with."""
@@ -310,6 +313,7 @@ def mortgage_of(
         moves=tuple(sorted(later.items())), lowered=lowered, as_of=year_end(run[-1]),
         missing=tuple(y for y in range(min(by_year), max(by_year)) if y not in by_year),
         for_purchase=lent, gap=gap,
+        prepared=any(loan.prepared for year in run for loan in by_year[year]),
     )  # fmt: skip
 
 
@@ -320,7 +324,11 @@ def loan_of(row: Transaction) -> str:
 
 def load_statements(session: Session, account_id: int) -> list[LoanOfYear]:
     """The loans of a property, from its imported statements."""
-    stored = session.scalars(select(LoanYear).where(LoanYear.account_id == account_id)).all()
+    stored = session.execute(
+        select(LoanYear, Import.parser_version)
+        .join(Import, Import.id == LoanYear.import_id)
+        .where(LoanYear.account_id == account_id)
+    ).all()
     if not stored:
         return []
     payments: dict[tuple[str, int], dict[date, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
@@ -341,6 +349,22 @@ def load_statements(session: Session, account_id: int) -> list[LoanOfYear]:
                 repaid_early=bool(s.early_repayment_fees),
                 linked=bool(s.principal_indexation or s.interest_indexation or s.owed_indexation),
                 payments=payments[s.number, s.year],
+                prepared=version == PREPARED_MORTGAGE,
             )
-            for s in stored
+            for s, version in stored
         ]  # fmt: skip
+
+
+def prepared_years(session: Session, account_id: int) -> set[int]:
+    """The years whose statement, or some of whose notices, an assistant prepared."""
+    years = session.scalars(
+        select(LoanYear.year)
+        .join(Import, Import.id == LoanYear.import_id)
+        .where(LoanYear.account_id == account_id, Import.parser_version == PREPARED_MORTGAGE)
+    )
+    months = session.scalars(
+        select(LoanNotice.month)
+        .join(Import, Import.id == LoanNotice.import_id)
+        .where(LoanNotice.account_id == account_id, Import.parser_version == PREPARED_MORTGAGE)
+    )
+    return {*years, *(month.year for month in months)}

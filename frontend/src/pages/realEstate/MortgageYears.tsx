@@ -80,6 +80,11 @@ function MortgageYear({ property, year: y }: { property: Property; year: Year })
                   })
                 : t("realEstate.mortgage.noStatement")}
             </Text>
+            {y.prepared && (
+              <Text fz={13} c={token("muted")}>
+                {t("realEstate.mortgage.prepared")}
+              </Text>
+            )}
             <table
               aria-label={t("realEstate.mortgage.monthsOf", {
                 name: property.name,

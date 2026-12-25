@@ -13,14 +13,21 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from tik.db.enums import ImportStatus, TransactionType
-from tik.db.models import Account, Import, ImportSecurity, Transaction
+from tik.db.models import (
+    Account,
+    Import,
+    ImportSecurity,
+    LoanNotice,
+    LoanYear,
+    Transaction,
+)
 from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.added_values import PROPERTY_VERSIONS
-from tik.importers.base import ParsedTransaction, ParseResult
+from tik.importers.base import PREPARED_MORTGAGE, ParsedTransaction, ParseResult
 from tik.importers.manual import unpaired_conversions
 from tik.ingest import added_rows, added_sales, claims
 from tik.ingest.added_checks import BatchCheck, action_of, source_of
@@ -37,7 +44,14 @@ from tik.ingest.added_rows import (
 )
 from tik.ingest.errors import ImportError_
 from tik.ingest.queue import mark_previews_due
-from tik.ingest.staging import ImportService, PreviewChangedError
+from tik.ingest.staging import (
+    MORTGAGE_DROPPED,
+    ImportService,
+    PreviewChangedError,
+    loan_said,
+    notice_said,
+    said_of_mortgage,
+)
 
 
 class Answer(StrEnum):
@@ -164,6 +178,34 @@ class SavedBatch:
     rows: int
     first: date
     last: date
+    mortgage: bool = False  # a mortgage's document: the rows are its payments, none of a notice
+
+
+REMOVABLE = (ADDED_VERSION, PREPARED_MORTGAGE)
+
+
+def _says_something(what: type[LoanYear] | type[LoanNotice]) -> ColumnElement[bool]:
+    return select(what.id).where(what.import_id == Import.id).exists()
+
+
+def _saved_mortgages(session: Session, portfolio_id: int) -> list[SavedBatch]:
+    """The mortgages' documents of which something is still there."""
+    found = session.execute(
+        select(Import, Account)
+        .join(Account, Account.id == Import.account_id)
+        .where(
+            Import.portfolio_id == portfolio_id,
+            Import.status == ImportStatus.COMMITTED,
+            Import.parser_version == PREPARED_MORTGAGE,
+            or_(_says_something(LoanYear), _says_something(LoanNotice)),
+        )
+    )
+    out = []
+    for imp, account in found:
+        assert imp.period_from is not None and imp.period_to is not None
+        out.append(SavedBatch(imp, account, source_of(imp), len(_rows_of(session, imp)),
+                              imp.period_from, imp.period_to, mortgage=True))  # fmt: skip
+    return out
 
 
 def saved_batches(session: Session, portfolio_id: int) -> list[SavedBatch]:
@@ -186,7 +228,10 @@ def saved_batches(session: Session, portfolio_id: int) -> list[SavedBatch]:
         .group_by(Import.id, Account.id)
         .order_by(Import.id.desc())
     )
-    return [SavedBatch(i, a, source_of(i), n, first, last) for i, a, n, first, last in found]
+    rows = [SavedBatch(i, a, source_of(i), n, first, last) for i, a, n, first, last in found]
+    return sorted(
+        [*rows, *_saved_mortgages(session, portfolio_id)], key=lambda b: b.imp.id, reverse=True
+    )
 
 
 @dataclass(frozen=True)
@@ -296,7 +341,9 @@ def _kind(
 
 
 def removal(service: ImportService, imp: Import) -> Removal:
-    """What removing the rows of a saved batch does."""
+    """What removing the rows of a saved batch does, or what a mortgage's document says."""
+    if imp.parser_version == PREPARED_MORTGAGE:
+        return _mortgage_removal(service, imp)
     _of_batch(imp)
     rows = _rows_of(service.session, imp)
     if imp.status is not ImportStatus.COMMITTED or not rows:
@@ -336,6 +383,9 @@ def remove(
         raise ImportError_("two of those rows are the same movement: only one can be added")
     _check_halves(service, added)
     session = service.session
+    if imp.parser_version == PREPARED_MORTGAGE:
+        _remove_mortgage(service, imp)
+        return
     keys = {t.file_row_index: t.fingerprint for t in _rows_of(session, imp)}
     service.backup()
     for row in _rows_of(session, imp):
@@ -364,6 +414,61 @@ def remove(
     session.flush()
     assert imp.account_id is not None
     added_rows.end_unneeded(session, imp.account_id)
+    mark_previews_due(
+        session, service.portfolio_id, accounts=[imp.account_id], accountless=True,
+        other_accounts=True,
+    )  # fmt: skip
+
+
+def _mortgage_removal(service: ImportService, imp: Import) -> Removal:
+    there = service.session.scalar(
+        select(Import.id).where(
+            Import.id == imp.id, or_(_says_something(LoanYear), _says_something(LoanNotice))
+        )
+    )
+    if imp.status is not ImportStatus.COMMITTED or there is None:
+        raise ImportError_("nothing of it is there to remove")
+    assert imp.period_from is not None and imp.period_to is not None
+    return Removal(
+        rows=len(_rows_of(service.session, imp)), first=imp.period_from, last=imp.period_to,
+        period=None, needed_by=(), left_elsewhere=(),
+    )  # fmt: skip
+
+
+def _remove_mortgage(service: ImportService, imp: Import) -> None:
+    """Delete what a mortgage's document says, with its payments. An earlier one that it replaced
+    doesn't come back, now or in a rebuild."""
+    session = service.session
+    assert imp.account_id is not None
+    years = session.scalars(select(LoanYear).where(LoanYear.import_id == imp.id))
+    months = session.scalars(select(LoanNotice).where(LoanNotice.import_id == imp.id))
+    # Only what is still of this one: a later document may have replaced the rest.
+    said = {loan_said(y.number, y.year) for y in years}
+    said |= {notice_said(n.bank_account, n.month) for n in months}
+    service.backup()
+    for row in _rows_of(session, imp):
+        service.remove_row(row)
+    for what in (LoanYear, LoanNotice):
+        session.execute(delete(what).where(what.import_id == imp.id))
+    claims.forget_import(session, imp.id)
+    imp.summary_json = {**(imp.summary_json or {}), ENDED: REMOVED}
+    imp.status = ImportStatus.DISCARDED
+    session.flush()
+    for other in session.scalars(
+        select(Import).where(
+            Import.account_id == imp.account_id,
+            Import.status == ImportStatus.COMMITTED,
+            Import.parser_version == PREPARED_MORTGAGE,
+        )
+    ).all():
+        if again := said & set(said_of_mortgage(service.read_again(other))):
+            before = (other.summary_json or {}).get(MORTGAGE_DROPPED) or []
+            other.summary_json = {
+                **(other.summary_json or {}),
+                MORTGAGE_DROPPED: sorted({*before, *again}),
+            }
+    service.derive()
+    session.flush()
     mark_previews_due(
         session, service.portfolio_id, accounts=[imp.account_id], accountless=True,
         other_accounts=True,

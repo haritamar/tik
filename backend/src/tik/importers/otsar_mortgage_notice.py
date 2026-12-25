@@ -112,21 +112,28 @@ class OtsarMortgageNotice:
         for total in (r for r in rows if r.says(INTEREST_TOTAL)):
             if amount(total) != interest:
                 raise ParseError("the housing loans' interest differs from its own table's total")
-        if not interest and not fees:
-            # Kept, it would say that the month's mortgage cost nothing.
-            raise UnreadReportError(
-                FileCode.NOTICE_WITHOUT_MORTGAGE,
-                "this notice has no interest or fees on a mortgage, so there is nothing to keep",
-            )
         result = ParseResult(self.institution, self.report_kind, VERSION)
         result.preclassified = True
-        result.notice = LoanNotice(first, numbers[0], interest, fees)
-        result.period_from = first
-        result.period_to = first.replace(day=monthrange(first.year, first.month)[1])
+        add_notice(result, LoanNotice(first, numbers[0], interest, fees))
         return result
 
     def finalize(self, result: ParseResult) -> None:
         return None
+
+
+def month_of(first: date) -> tuple[date, date]:
+    return first, first.replace(day=monthrange(first.year, first.month)[1])
+
+
+def add_notice(result: ParseResult, notice: LoanNotice) -> None:
+    if not notice.interest and not notice.fees:
+        # Kept, it would say that the month's mortgage cost nothing.
+        raise UnreadReportError(
+            FileCode.NOTICE_WITHOUT_MORTGAGE,
+            "this notice has no interest or fees on a mortgage, so there is nothing to keep",
+        )
+    result.notice = notice
+    result.period_from, result.period_to = month_of(notice.month)
 
 
 VOCABULARY: frozenset[str] = vocabulary(

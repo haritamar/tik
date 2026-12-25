@@ -33,6 +33,7 @@ export function mortgageParts(
     if (returns && !p.lived_in && (p.equity.startsWith("-") || !NONZERO.test(p.equity)))
       out.push(t(p.equity.startsWith("-") ? "property.noRateNegative" : "property.noRateFinanced"));
   }
+  if (p.mortgage_prepared) out.push(t("property.mortgagePrepared"));
   if (p.mortgage_known_from !== null)
     out.push(t("property.mortgageFrom", { day: formatDate(p.mortgage_known_from) }));
   if (p.mortgage_missing_years.length > 0)

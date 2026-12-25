@@ -2,6 +2,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { components } from "../../api/schema";
+import en from "../../i18n/en.json";
 import { FLAT, renderWithProviders } from "../../testing/fakeApi";
 import { MortgageYears } from "./MortgageYears";
 
@@ -18,6 +19,7 @@ const month = (n: number, interest: string | null, basis: Basis, paid: string | 
 const YEAR: Year = {
   year: 2023,
   statement: true,
+  prepared: false,
   months: [month(1, "500", "notice"), month(2, null, "unknown"), month(3, null, "unknown")],
   paid: "4500",
   principal: "3000",
@@ -31,7 +33,7 @@ const YEAR: Year = {
 
 const show = (year: Year) => {
   renderWithProviders(<MortgageYears property={FLAT} years={[year]} />);
-  fireEvent.click(screen.getByRole("button", { name: /^2023/ }));
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${String(year.year)}`) }));
   return screen.getAllByRole("row").map((r) => r.textContent);
 };
 
@@ -52,6 +54,13 @@ describe("what a mortgage cost by year", () => {
     expect(screen.getByText(/^Principal/)).toHaveTextContent(
       "Principal: ₪3,000. Interest: ₪1,490. Indexation of the interest: ₪20. Fees: ₪10.",
     );
+  });
+
+  it("says when an assistant prepared some of the year's documents", () => {
+    show(YEAR);
+    expect(screen.queryByText(en.realEstate.mortgage.prepared)).toBeNull();
+    show({ ...YEAR, year: 2024, prepared: true });
+    expect(screen.getByText(en.realEstate.mortgage.prepared)).toBeInTheDocument();
   });
 
   it("says which month was worked out", () => {

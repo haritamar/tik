@@ -25,6 +25,7 @@ from tik.db.models import Import, Proposal
 from tik.importers.added_sales import VERSION as SALES_VERSION
 from tik.importers.added_values import BATCH_VERSIONS
 from tik.importers.added_values import VERSION as VALUES_VERSION
+from tik.importers.base import PREPARED_MORTGAGE
 from tik.importers.kraken import LOCAL_TZ
 from tik.ingest import added_rows, added_values
 from tik.ingest.added_checks import source_of
@@ -42,7 +43,11 @@ STATUS: dict[ProposalStatus, Status] = {
 }
 
 
-WHAT = {VALUES_VERSION: "values", SALES_VERSION: "sales of similar homes"}  # else rows
+WHAT = {  # else rows
+    VALUES_VERSION: "values",
+    SALES_VERSION: "sales of similar homes",
+    PREPARED_MORTGAGE: "a mortgage document",
+}
 
 
 class Prepared(BaseModel):

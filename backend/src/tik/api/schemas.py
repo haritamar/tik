@@ -1264,6 +1264,38 @@ class AddedSalesOut(BaseModel):
     agreed: list[str] = Field(description="the `key` of each check that was answered")
 
 
+class AddedFigureOut(BaseModel):
+    """A figure of a mortgage's document, as the assistant read it."""
+
+    name: str = Field(
+        description="of a loan's year: month_1 to month_12, paid, principal, "
+        "principal_indexation, interest, interest_indexation, other_payments, "
+        "early_repayment_fees, late_interest, parts, owed_principal, owed_indexation, "
+        "owed_arrears, owed_late_interest and owed; of a notice: interest, fees, interest_total"
+    )
+    amount: Money | None = Field(description="null: it couldn't be read")
+    source_text: str | None = Field(description="the words of the document it was read from")
+    unclear: bool = Field(description="it couldn't be read with confidence")
+
+
+class AddedLoanOut(BaseModel):
+    number: str
+    figures: list[AddedFigureOut]
+
+
+class AddedMortgageOut(BaseModel):
+    """What a mortgage's document that an assistant prepared says: a yearly statement (`year` and
+    `loans`) or a monthly notice (`month`, `bank_account` and `figures`)."""
+
+    assistant: str | None = Field(description="the name the assistant gave itself")
+    source: str = Field(description="what the document is")
+    year: int | None
+    loans: list[AddedLoanOut]
+    month: date | None = Field(description="its first day")
+    bank_account: str | None
+    figures: list[AddedFigureOut]
+
+
 class PreviewOut(BaseModel):
     account_question: AccountQuestionOut | None
     unknown_actions: list[UnknownActionOut]
@@ -1287,6 +1319,9 @@ class PreviewOut(BaseModel):
     )
     sales: AddedSalesOut | None = Field(
         default=None, description="similar homes' sales that an assistant prepared"
+    )
+    mortgage: AddedMortgageOut | None = Field(
+        default=None, description="a mortgage's document that an assistant prepared"
     )
 
 
@@ -1368,6 +1403,9 @@ class SavedBatchOut(BaseModel):
     rows: int
     first: date
     last: date
+    mortgage: bool = Field(
+        False, description="a mortgage's document: its rows are the payments, none of a notice"
+    )
 
 
 class NeedsPeriodOut(BaseModel):

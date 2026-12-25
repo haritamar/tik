@@ -185,6 +185,7 @@ DOCUMENTS: dict[str, str | Issue] = {
     "ClalPolicyQuarterly": FILE,
     "OtsarMortgageYearly": MORTGAGE,
     "OtsarMortgageNotice": MORTGAGE,
+    "AddedMortgage": MORTGAGE,
     "prices": FILE,
     "sales": FILE,
     "tracks": ADMIN,

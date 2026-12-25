@@ -18,6 +18,9 @@ from tik.api.errors import ApiError, ErrorOut
 from tik.api.schemas import (
     AccountQuestionOut,
     AddedBatchOut,
+    AddedFigureOut,
+    AddedLoanOut,
+    AddedMortgageOut,
     AddedRowOut,
     AddedSaleOut,
     AddedSalesOut,
@@ -46,7 +49,7 @@ from tik.db.models import ErrorLog, Import, ImportRun
 from tik.errorlog import classify_import_failure, record_error, release_file
 from tik.file_codes import FileCode
 from tik.importers.added_values import BATCH_VERSIONS
-from tik.importers.base import ParseError, ReportFile, UnreadReportError
+from tik.importers.base import ParseError, ReportFile, StatedFigure, UnreadReportError
 from tik.importers.detect import SpreadsheetTooLargeError, UnrecognizedFormatError
 from tik.importers.kraken import LOCAL_TZ
 from tik.importers.manual import CORRECTION_ACTION
@@ -302,6 +305,31 @@ def _sales(imp: Import, preview: Preview) -> AddedSalesOut | None:
     )  # fmt: skip
 
 
+def _mortgage(imp: Import, preview: Preview) -> AddedMortgageOut | None:
+    """What a mortgage's document that an assistant prepared says."""
+    said = preview.mortgage
+    if said is None:
+        return None
+
+    def figures(of: tuple[StatedFigure, ...]) -> list[AddedFigureOut]:
+        return [
+            AddedFigureOut(
+                name=f.name, amount=f.amount, source_text=f.source_text, unclear=f.unclear
+            )
+            for f in of
+        ]
+
+    return AddedMortgageOut(
+        assistant=(imp.summary_json or {}).get(added_rows.ASSISTANT),
+        source=said.source,
+        year=said.year,
+        loans=[AddedLoanOut(number=n, figures=figures(of)) for n, of in said.loans],
+        month=said.month,
+        bank_account=said.bank_account,
+        figures=figures(said.figures),
+    )
+
+
 def build_preview(
     service: ImportService, imp: Import, preview: Preview | None = None
 ) -> PreviewOut:
@@ -348,6 +376,7 @@ def build_preview(
         added=_added(imp, preview),
         values=_values(imp, preview),
         sales=_sales(imp, preview),
+        mortgage=_mortgage(imp, preview),
     )
 
 
