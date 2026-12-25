@@ -243,7 +243,8 @@ def _row_dates(q: FileQuestion, sent: list[RowDay]) -> Answer:
     return {"answer": "dates", "rows": [{"row": r.row, "day": r.day.isoformat()} for r in given]}
 
 
-# The fields of an answer that only one question takes.
+# The fields of an answer that only one question takes: an unknown action's, then a waiting file's.
+OF_ACTIONS = {"types"}
 FIELDS = {
     FileAsks.ACCOUNT: {"new_account"},
     FileAsks.PERIOD: {"start", "end"},
@@ -254,10 +255,13 @@ FIELDS = {
 
 def _only_its_fields(q: Asked, sent: ProposedAnswer) -> None:
     """What another question takes is never dropped silently: the answer may be meant for it."""
-    takes = FIELDS[q.about.asks] if isinstance(q.about, FileQuestion) else set()
-    if sent.answer.startswith("account:"):
-        takes = set()
-    extra = [f for of in FIELDS.values() for f in sorted(of) if getattr(sent, f) and f not in takes]
+    takes: set[str] = set()
+    if isinstance(q.about, Import):
+        takes = OF_ACTIONS
+    elif isinstance(q.about, FileQuestion) and not sent.answer.startswith("account:"):
+        takes = FIELDS[q.about.asks]
+    every = (OF_ACTIONS, *FIELDS.values())
+    extra = [f for of in every for f in sorted(of) if getattr(sent, f) and f not in takes]
     if extra:
         raise Refused(f"This answer doesn't take `{'`, `'.join(extra)}`. Send it without.")
 
