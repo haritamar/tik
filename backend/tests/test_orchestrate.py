@@ -594,6 +594,9 @@ def test_a_worker_stopped_by_the_usage_limit_leaves_its_issue_ready(
     gh.pulls[7] = pulls
     # More entries follow the message, and a notification may (a background task that ended).
     after = [{"type": "user", "timestamp": now()}, {"type": "cost-state"}, "not JSON", "[]"]
+    filler = said("No response requested.")
+    filler["message"]["model"] = "<synthetic>"
+    after.append(filler)
     stopped = transcripts(session(7, **STOPPED), said("Working"), limit(MINUTE, HOUR), *after)
     claude = FakeClaude(stopped)
     runner = runner_with(gh, claude)
@@ -642,6 +645,18 @@ def test_any_other_stop_still_goes_to_the_maintainer(
     assert runner.workers == {} and runner.paused is None
     assert any(a == ("-f", "labels[]=needs-maintainer") for _, a in gh.writes())
     assert "without closing the issue or asking" in gh.comments[7][-1]["body"]
+
+
+def test_an_overdue_worker_at_the_limit_leaves_its_issue_ready(transcripts: Any) -> None:
+    """A background command can keep it listed as busy after the limit stopped it."""
+    gh = FakeGh([raw(7, "in-progress", "ready")], {7: [claim(1)]})
+    claude = FakeClaude(transcripts(session(7), limit(MINUTE, HOUR)))
+    runner = runner_with(gh, claude)
+    runner.looked = True
+    work_on(runner, 7, 9 * HOUR)
+    assert runner.look()
+    assert claude.stopped() == ["s7"] and runner.workers == {}
+    assert gh.comments[7][-1]["body"].startswith("Released: Claude's usage limit stopped")
 
 
 def test_a_limited_worker_whose_issue_is_off_the_queue_goes_to_the_maintainer(
@@ -722,6 +737,7 @@ def test_a_dry_run_shows_the_limit(transcripts: Any, capsys: pytest.CaptureFixtu
     assert runner_with(gh, claude, dry_run=True).run() == 0
     out = capsys.readouterr().out
     assert out.count("nothing starts before") == 1 and "start  #2" in out
+    assert gh.writes() == [] and claude.stopped() == []
 
 
 def test_only_a_long_transcripts_end_is_read(

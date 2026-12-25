@@ -697,10 +697,13 @@ def last_reply(session: Session) -> Reply | None:
             entry = json.loads(line)
             if entry["type"] != "assistant" or entry.get("isSidechain"):
                 continue
+            failed = bool(entry.get("isApiErrorMessage"))
+            if not failed and entry["message"].get("model") == "<synthetic>":
+                continue  # a filler Claude Code wrote ("No response requested."), not an answer
             said = stamp(entry["timestamp"])
         except (ValueError, KeyError, TypeError, AttributeError):
             continue  # another kind of entry, or a line cut by TAIL or still being written
-        return Reply(said, not entry.get("isApiErrorMessage"), limit_reset(entry, said))
+        return Reply(said, not failed, limit_reset(entry, said))
     return None
 
 
@@ -1400,12 +1403,14 @@ class Runner:
         now = datetime.now(UTC)
         for number, worker in list(self.workers.items()):
             session = by_id.get(worker.session)
+            limited = worker.session in self.limited
             if session is not None and session.live:
                 worker.ended_looks, worker.ended_since = 0, None
                 overdue = now - worker.started > timedelta(hours=self.args.max_hours)
                 if overdue and worker.claim is not None:
                     if self.stop(number, session):
-                        self.finish(number, worker, f"over {self.args.max_hours:g} hours")
+                        how = f"over {self.args.max_hours:g} hours"
+                        self.finish(number, worker, how, limited=limited)
                     continue
                 blocked = session.needs_input
                 if blocked and not worker.told_blocked:
@@ -1427,7 +1432,6 @@ class Runner:
                 and not self.may_go_on(number, worker, session, now)
                 and (session is None or self.stop(number, session))
             ):
-                limited = worker.session in self.limited
                 self.finish(number, worker, how_ended(session), limited=limited)
 
     def may_go_on(
