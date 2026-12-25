@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -47,7 +47,8 @@ from tik.db.models import (
 from tik.importers.added_values import BATCH_VERSIONS
 from tik.ingest.queue import mark_previews_due, release_raw
 from tik.ingest.raw_store import raw_store
-from tik.marketdata.house_places import is_published, series_of_town
+from tik.marketdata.geocode import ask
+from tik.marketdata.house_places import is_published, same_town, series_of_town
 from tik.reconcile.typed_rows import (
     TYPED_ACTIONS,
     TYPED_PARSER,
@@ -61,6 +62,7 @@ from tik.reconcile.typed_rows import (
     stated_by_file,
     sync_property,
 )
+from tik.text import normalize_text
 
 log = logging.getLogger(__name__)
 
@@ -300,6 +302,97 @@ def add_property(
                               kind=first.kind, month_only=first.month_only))  # fmt: skip
     session.flush()
     return details
+
+
+def after_added(session: Session, details: Property) -> None:
+    """What a new property starts: the lookup of its address, and the previews of the files that
+    ask which account they are of, as there is one more to choose from."""
+    ask(details)
+    account = session.get_one(Account, details.account_id)
+    mark_previews_due(session, account.portfolio_id, accountless=True)
+
+
+# What `set_details` changes, by the names the form gives them.
+DETAILS = frozenset(
+    {"name", "occupancy", "city", "street", "area_sqm", "has_mortgage", "index_series"}
+)
+
+
+def set_details(session: Session, details: Property, changes: Mapping[str, Any]) -> None:
+    """Change those of a property's `DETAILS` that are given; None clears one that may be empty (a
+    name of None stays as it is). A new city moves an Israeli property to that city's index, unless
+    `index_series` is given too. Its address is looked up again when it changed."""
+    account = session.get_one(Account, details.account_id)
+    if "occupancy" in changes and changes["occupancy"] is None:
+        raise PropertyError("occupancy_required", "say whether it is rented or lived in")
+    if "index_series" in changes:
+        details.index_series = check_index(details.country, changes["index_series"])
+    elif "city" in changes and changes["city"] != details.city and details.country == "IL":
+        details.index_series = index_of(details.country, changes["city"])
+    if "area_sqm" in changes:
+        area = changes["area_sqm"]
+        details.area_sqm = None if area is None else check_area(area)
+    if changes.keys() & {"area_sqm", "index_series", "city"}:  # what waiting sales go by
+        mark_previews_due(session, account.portfolio_id, accounts=[account.id])
+    address = (details.street, details.city)
+    for field in ("occupancy", "city", "street", "has_mortgage"):
+        if field in changes:
+            setattr(details, field, changes[field])
+    if (details.street, details.city) != address:
+        ask(details)
+    name = changes.get("name")
+    if name is not None and name != account.display_name:
+        account.display_name = name
+        # The files that list its name, or say that a loan is on it too.
+        mark_previews_due(session, account.portfolio_id, accountless=True, other_accounts=True)
+
+
+@dataclass(frozen=True)
+class Alike:
+    """A property of the portfolio's that a new one may be."""
+
+    account_id: int
+    name: str
+    same_name: bool
+    same_address: bool
+
+
+def _words(text: str | None) -> set[str]:
+    return set(re.findall(r"\w+", normalize_text(text or "").casefold()))
+
+
+def _same_address(p: Property, country: str, city: str | None, street: str | None) -> bool:
+    """Whether two addresses can be one: all the words of one street and house number are in the
+    other's (which may add a flat, or the word for street), and no two different cities are said."""
+    mine, theirs = _words(street), _words(p.street)
+    if p.country != country or not mine or not theirs or not (mine <= theirs or theirs <= mine):
+        return False
+    if city is None or p.city is None:
+        return True
+    return _words(city) == _words(p.city) or (country == "IL" and same_town(city, p.city))
+
+
+def alike(
+    session: Session, portfolio_id: int, *, name: str, country: str, city: str | None,
+    street: str | None,
+) -> list[Alike]:  # fmt: skip
+    """The portfolio's properties with the same name or the same address."""
+    found = []
+    for p, account in session.execute(
+        select(Property, Account)
+        .join(Account, Account.id == Property.account_id)
+        .where(Account.portfolio_id == portfolio_id)
+        .order_by(Account.id)
+    ):
+        named = name_key(account.display_name) == name_key(name)
+        there = _same_address(p, country, city, street)
+        if named or there:
+            found.append(Alike(account.id, account.display_name, named, there))
+    return found
+
+
+def name_key(name: str) -> str:
+    return normalize_text(name).casefold()
 
 
 def values_of(session: Session, account_id: int) -> list[PropertyValue]:

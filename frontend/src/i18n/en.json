@@ -254,6 +254,7 @@
       "not_offered": "One of the things you ticked isn't available in this portfolio. Reload the page and try again.",
       "proposal_gone": "This suggestion ended: its question was answered, changed or is no longer asked.",
       "proposal_changed": "The question or the suggestion changed since you saw it. Read it again before you approve.",
+      "same_property": "You already have a property with this name or address. Say whether this is another one.",
       "changed_since": "This changed again since, or was already undone. The list has been refreshed.",
       "change_not_found": "This change is no longer listed. The list has been refreshed.",
       "no_rows_to_remove": "There are no rows to remove any more. The list has been refreshed."
@@ -1057,7 +1058,7 @@
       "alsoSuggested": "The same value was also suggested, and is stated here:"
     },
     "proposals": {
-      "title": "Answers your assistant suggests",
+      "title": "What your assistant suggests",
       "note": "Nothing here counts until you approve it. Check each reason, and where it was found.",
       "mine": "Your assistant suggests:",
       "theirs": "{{name}}'s assistant suggests:",
@@ -1092,7 +1093,37 @@
         "different": "tik keeps them apart and doesn't ask again.",
         "kind": "tik counts the security as this kind.",
         "types": "tik reads these actions this way, in this file and in future ones. The file still waits for you to save it.",
-        "tags": "the tags are added to those the security has. They change no figure."
+        "tags": "the tags are added to those the security has. They change no figure.",
+        "new_property": "the property is added, and its value follows the house-price index of its city.",
+        "new_property_no_index": "the property is added, and its value stays flat until you choose a house-price index in its details.",
+        "details": "the property's details change to these.",
+        "details_city": "the property's details change to these, and its value follows the new city's house-price index."
+      },
+      "home": {
+        "add": "add it as a new property",
+        "change": "change these details",
+        "question": "A new property: {{name}}",
+        "detailsQuestion": "Details of {{name}}",
+        "where": "Where:",
+        "start": "Starts from:",
+        "valueOn": "{{kind}}, {{amount}}, {{day}}",
+        "sqm": "{{area}} m²",
+        "unknown": "not known",
+        "instead": "{{proposed}} (now: {{now}})",
+        "fields": {
+          "name": "Name:",
+          "occupancy": "Use:",
+          "city": "City:",
+          "street": "Street and house number:",
+          "area_sqm": "Size:",
+          "has_mortgage": "Mortgage:"
+        },
+        "alike": {
+          "name": "You already have a property called {{name}}.",
+          "address": "{{name}}, which you already have, seems to be at the same address.",
+          "both": "You already have {{name}}, with the same name and what seems to be the same address."
+        },
+        "another": "This is another property. If it is the same one, decline the suggestion."
       }
     },
     "suggested": {

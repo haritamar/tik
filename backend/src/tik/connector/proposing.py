@@ -78,12 +78,12 @@ class AllProposed(ToolAnswer):
     approved_at: str = Field(description="the page in tik where the person approves them")
 
 
-class _Refused(Exception):
+class Refused(Exception):
     """One proposal can't be taken; the others still are."""
 
 
 @dataclass(frozen=True)
-class _Ready:
+class Ready:
     subject: str
     digest: str
     question: str | None
@@ -107,26 +107,26 @@ def _types(q: Asked, sent: ProposedAnswer) -> Answer:
     assert isinstance(q.about, Import)
     actions = proposals.unknown_actions(q.about)
     if not actions:
-        raise _Refused("tik is reading that file again. Try in a minute.")
+        raise Refused("tik is reading that file again. Try in a minute.")
     if len(sent.types) != len(actions):
-        raise _Refused(
+        raise Refused(
             f"The file has {len(actions)} unknown actions: send `types` with an answer for each, "
             "in the order list_open_questions gives them."
         )
     known = {t.value for t in questions.TYPES}
     wrong = [t for t in sent.types if t not in known]
     if wrong:
-        raise _Refused(f"Not an answer: {wrong[0]}. It takes: {', '.join(sorted(known))}.")
+        raise Refused(f"Not an answer: {wrong[0]}. It takes: {', '.join(sorted(known))}.")
     return {"answer": "types", "types": [a | {"type": t} for a, t in zip(
         actions, sent.types, strict=True)]}  # fmt: skip
 
 
 def _ready(
     session: Session, names: Names, asked: dict[str, Asked], sent: ProposedAnswer
-) -> _Ready:  # fmt: skip
+) -> Ready:  # fmt: skip
     q = asked.get(sent.question_id)
     if q is None:
-        raise _Refused(
+        raise Refused(
             "tik doesn't ask this now: it was answered, or never was one of its questions. Call "
             "list_open_questions again."
         )
@@ -139,36 +139,36 @@ def _ready(
         option = next((o for o in asks.answers if o.answer == sent.answer), None)
         if option is None:
             takes = ", ".join(o.answer for o in asks.answers)
-            raise _Refused(f"Not an answer to this question. It takes: {takes}.")
+            raise Refused(f"Not an answer to this question. It takes: {takes}.")
         if sent.answer == "some":
-            raise _Refused(
+            raise Refused(
                 "That records nothing, so there is nothing to approve: tell the person, who adds "
                 "the file that shows them."
             )
         stored, said, means = _stable(session, q, sent.answer), asks.question, option.means
     if q.subject is None or (not isinstance(q.about, Import) and stored not in q.offers):
-        raise _Refused(
+        raise Refused(
             "tik can't tell this movement from another one just like it: tell the person, who "
             "answers it on Data."
         )
-    return _Ready(q.subject, q.digest, q.key, stored, f"{said} Your answer: {means}")
+    return Ready(q.subject, q.digest, q.key, stored, f"{said} Your answer: {means}")
 
 
-def _ready_tags(session: Session, who: Caller, held: set[int], sent: ProposedTags) -> _Ready:
+def _ready_tags(session: Session, who: Caller, held: set[int], sent: ProposedTags) -> Ready:
     # The API's own rules for a tag's name.
     from tik.api.errors import ApiError
     from tik.api.routes.tags import tag_names
 
     if sent.security_id not in held:
-        raise _Refused("The portfolio doesn't hold a security with this id.")
+        raise Refused("The portfolio doesn't hold a security with this id.")
     try:
         wanted = tag_names(sent.tags)
     except ApiError as e:
-        raise _Refused(f"{e.message[0].upper()}{e.message[1:]}.") from None
+        raise Refused(f"{e.message[0].upper()}{e.message[1:]}.") from None
     if not wanted.keys() - proposals.tags_of(session, who.portfolio_id, sent.security_id):
-        raise _Refused("The security has these tags already.")
+        raise Refused("The security has these tags already.")
     tags = list(wanted.values())
-    return _Ready(
+    return Ready(
         proposals.tags_subject(sent.security_id), "", None, {"answer": "tags", "tags": tags},
         f"Tags to add: {', '.join(tags)}.",
     )  # fmt: skip
@@ -186,29 +186,44 @@ def still_allowed(
         raise ToolError("This person can view this portfolio but not change it.")
 
 
-def _save(
-    session: Session, who: Caller, waiting: dict[str, Proposal], r: _Ready,
-    sent: ProposedAnswer | ProposedTags, now: datetime,
+def still_waiting(
+    session: Session, who: Caller, by_subject: dict[str, Asked], held: set[int], now: datetime
+) -> dict[str, Proposal]:
+    """The portfolio's that wait, by subject, once those that no longer fit are ended."""
+    waiting = {}
+    for p in proposals.waiting_for(session, who.portfolio_id):
+        # One sent since `by_subject` was read may be about something newer.
+        if p.created_at < now and proposals.state(session, p, by_subject, held, now) is State.GONE:
+            proposals.end(p, now)
+        else:
+            waiting[p.subject] = p
+    session.flush()
+    return waiting
+
+
+def save(
+    session: Session, who: Caller, waiting: dict[str, Proposal], r: Ready, *, reason: str,
+    source: str, now: datetime,
 ) -> Proposal:  # fmt: skip
     """`waiting`: the portfolio's, by subject; kept up to date."""
-    reason, source = normalize_text(sent.reason), normalize_text(sent.source)
+    reason, source = normalize_text(reason), normalize_text(source)
     if not reason or not source:
-        raise _Refused("Say why, and where you found it.")
+        raise Refused("Say why, and where you found it.")
     before = waiting.get(r.subject)
     if before is not None:
         if before.created_at == now:
-            raise _Refused("You sent another answer to the same question in this call.")
+            raise Refused("You sent another answer to the same question in this call.")
         if before.user_id != who.user_id:
-            raise _Refused(
-                "An answer that another member's assistant sent waits for this one: a manager "
-                "decides on it first."
+            raise Refused(
+                "What another member's assistant sent about this waits: a manager decides on it "
+                "first."
             )
         if (before.answer, before.reason, before.source) == (r.answer, reason, source):
             return before  # sent twice
         proposals.end(before, now)
         session.flush()  # one waits per question
     elif len(waiting) >= MOST_WAITING:
-        raise _Refused(
+        raise Refused(
             f"{MOST_WAITING} already wait, the most there can be: the person decides on some first."
         )
     sent_now = Proposal(
@@ -237,7 +252,7 @@ def propose_answers(
     who, now = caller(), datetime.now(UTC)
     if not answers and not tags:
         raise ToolError("Send at least one answer or one security's tags.")
-    found: list[tuple[str, ProposedAnswer | ProposedTags, _Ready | str]] = []
+    found: list[tuple[str, ProposedAnswer | ProposedTags, Ready | str]] = []
     with sessions()() as session:
         if rebuild_active(session):
             raise ToolError("tik is rebuilding from the person's files. Try again later.")
@@ -250,40 +265,32 @@ def propose_answers(
         for a in answers:
             try:
                 found.append((a.question_id, a, _ready(session, names, by_key, a)))
-            except _Refused as e:
+            except Refused as e:
                 found.append((a.question_id, a, str(e)))
         for t in tags:
             about = f"security {t.security_id}"
             try:
                 found.append((about, t, _ready_tags(session, who, held, t)))
-            except _Refused as e:
+            except Refused as e:
                 found.append((about, t, str(e)))
 
         lock_portfolio(session, session.get_one(Portfolio, who.portfolio_id))
         lock_user(session, who.user_id)
         session.expire_all()
         still_allowed(session, who)
-        waiting = {}
-        for p in proposals.waiting_for(session, who.portfolio_id):
-            # One sent since `asked` was read may be about something newer.
-            if (
-                p.created_at < now
-                and proposals.state(session, p, by_subject, held, now) is State.GONE
-            ):
-                proposals.end(p, now)
-            else:
-                waiting[p.subject] = p
-        session.flush()
+        waiting = still_waiting(session, who, by_subject, held, now)
         results = []
         for about, sent, ready in found:
             try:
                 if isinstance(ready, str):
-                    raise _Refused(ready)
-                saved = _save(session, who, waiting, ready, sent, now)
+                    raise Refused(ready)
+                saved = save(
+                    session, who, waiting, ready, reason=sent.reason, source=sent.source, now=now
+                )
                 results.append(Proposed(
                     about=about, status="waiting", id=f"proposal:{saved.id}", says=ready.says
                 ))  # fmt: skip
-            except _Refused as e:
+            except Refused as e:
                 results.append(Proposed(about=about, status="refused", id=None, says=str(e)))
         proposals.forget_old_ended(session, who.portfolio_id)
         session.commit()

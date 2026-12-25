@@ -42,6 +42,7 @@ import {
   type Answered,
   type Arrival,
   type CashPair,
+  type Chosen,
   type ClosedQuestion,
   type Import,
   type Pair,
@@ -2733,7 +2734,7 @@ export function QuestionsSection() {
     item: itemOf(proposal, staged.imports),
   }));
   const decide = {
-    approve: (chosen: Proposal[]) => {
+    approve: (chosen: Chosen[]) => {
       approve.mutate(chosen, {
         onSuccess: ({ approved, not_approved }) => {
           for (const { proposal, item } of waiting) {

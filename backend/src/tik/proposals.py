@@ -1,6 +1,7 @@
-"""Answers that a person's assistant proposed to tik's questions, and tags for a security
-(docs/plan/21-connector-for-ai-assistants.md, "Proposed answers"): what each is about, whether it
-still fits, and storing them. `tik.connector.proposing` takes them from an assistant;
+"""Answers that a person's assistant proposed to tik's questions, tags for a security, and a new
+property or an existing one's details (docs/plan/21-connector-for-ai-assistants.md, "Proposed
+answers" and "A new property and its details"): what each is about, whether it still fits, and
+storing them. `tik.connector.proposing` and `tik.connector.homes` take them from an assistant;
 `tik.api.routes.proposals` shows them on Data and applies those that a manager approves. A proposal
 counts nowhere until then.
 
@@ -13,8 +14,9 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from dataclasses import astuple, dataclass
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -23,8 +25,17 @@ from sqlalchemy.orm import Session
 
 from tik import waiting
 from tik.config import Settings
-from tik.db.enums import ProposalStatus, TransferOutcome
-from tik.db.models import Import, PortfolioTag, Proposal, SecurityTag, Transaction
+from tik.db.enums import Occupancy, PropertyValueKind, ProposalStatus, TransferOutcome
+from tik.db.models import (
+    Account,
+    Import,
+    PortfolioTag,
+    Property,
+    Proposal,
+    SecurityTag,
+    Transaction,
+)
+from tik.properties import Alike, Value, alike, name_key
 from tik.reconcile.kind_questions import ANSWERS
 from tik.reconcile.transfers import row_key
 from tik.text import normalize_text
@@ -67,6 +78,8 @@ class Kind(StrEnum):
     SECURITY = "kind"
     ACTIONS = "labels"
     TAGS = "tags"  # no question: tags the assistant suggests
+    HOME = "home"  # nor these: a new property,
+    DETAILS = "details"  # and what to change in one
 
 
 @dataclass(frozen=True)
@@ -120,6 +133,16 @@ def actions_subject(import_id: int) -> str:
 
 def tags_subject(security_id: int) -> str:
     return f"{Kind.TAGS}:{security_id}"
+
+
+def home_subject(name: str) -> str:
+    """A new property, by its name: sent again under the same name, it replaces the one that
+    waits."""
+    return f"{Kind.HOME}:{_hash(name_key(name))}"
+
+
+def details_subject(account_id: int) -> str:
+    return f"{Kind.DETAILS}:{account_id}"
 
 
 def kind_of(subject: str) -> Kind:
@@ -272,6 +295,95 @@ def tagged_security(p: Proposal) -> int:
     return int(p.subject.partition(":")[2])
 
 
+@dataclass(frozen=True)
+class NewHome:
+    """A proposed property, as `tik.properties.add_property` takes it."""
+
+    name: str
+    country: str
+    occupancy: Occupancy
+    first: Value
+    city: str | None = None
+    street: str | None = None
+    area_sqm: Decimal | None = None
+    has_mortgage: bool | None = None
+
+    def stored(self) -> Answer:
+        v = self.first
+        return {"answer": "new_property", "property": {
+            "name": self.name, "country": self.country, "occupancy": self.occupancy.value,
+            "city": self.city, "street": self.street, "area_sqm": _plain(self.area_sqm),
+            "has_mortgage": self.has_mortgage, "date": v.day.isoformat(),
+            "month_only": v.month_only, "amount": _plain(v.amount), "kind": v.kind.value,
+        }}  # fmt: skip
+
+
+def _plain(value: Decimal | None) -> str | None:
+    return None if value is None else f"{value:f}"
+
+
+def new_home(p: Proposal) -> NewHome:
+    a = p.answer["property"]
+    first = Value(date.fromisoformat(a["date"]), Decimal(a["amount"]),
+                  PropertyValueKind(a["kind"]), a["month_only"])  # fmt: skip
+    return NewHome(
+        name=a["name"], country=a["country"], occupancy=Occupancy(a["occupancy"]), first=first,
+        city=a["city"], street=a["street"],
+        area_sqm=None if a["area_sqm"] is None else Decimal(a["area_sqm"]),
+        has_mortgage=a["has_mortgage"],
+    )  # fmt: skip
+
+
+def alike_now(session: Session, p: Proposal) -> list[Alike]:
+    """The portfolio's properties that the proposed one may be: the approver says it is another."""
+    home = new_home(p)
+    return alike(session, p.portfolio_id, name=home.name, country=home.country, city=home.city,
+                 street=home.street)  # fmt: skip
+
+
+type Detail = str | bool | Decimal | None
+
+
+@dataclass(frozen=True)
+class Change:
+    """A property's detail, as it is now and as it is proposed."""
+
+    field: str
+    now: Detail
+    proposed: Detail
+
+
+def as_details(stored: Answer) -> dict[str, Any]:
+    """Proposed details as `tik.properties.set_details` takes them."""
+    read = {"area_sqm": Decimal, "occupancy": Occupancy}
+    return {field: read.get(field, lambda v: v)(value) for field, value in stored.items()}
+
+
+def changes_to(session: Session, account_id: int, wanted: dict[str, Any]) -> list[Change]:
+    """Which of these details differ from the property's own now."""
+    details, account = session.get_one(Property, account_id), session.get_one(Account, account_id)
+    found = []
+    for field, value in wanted.items():
+        now = account.display_name if field == "name" else getattr(details, field)
+        if now != value:
+            found.append(Change(field, now, value))
+    return found
+
+
+def home_of(p: Proposal) -> int:
+    return int(p.subject.partition(":")[2])
+
+
+def changes_now(session: Session, p: Proposal) -> list[Change]:
+    """What approving the proposed details would change: nothing once the property is gone."""
+    account = session.get(Account, home_of(p))
+    if account is None or account.portfolio_id != p.portfolio_id:
+        return []
+    if session.get(Property, account.id) is None:
+        return []
+    return changes_to(session, account.id, as_details(p.answer["details"]))
+
+
 def state(
     session: Session, p: Proposal, asked: dict[str, Asked], held: set[int], now: datetime
 ) -> State:
@@ -283,6 +395,10 @@ def state(
         wanted = {normalize_text(name).casefold() for name in p.answer["tags"]}
         have = tags_of(session, p.portfolio_id, security_id)
         return State.OPEN if security_id in held and wanted - have else State.GONE
+    if kind_of(p.subject) is Kind.HOME:
+        return State.OPEN
+    if kind_of(p.subject) is Kind.DETAILS:  # one that changed since is shown as it is now
+        return State.OPEN if changes_now(session, p) else State.GONE
     q = asked.get(p.subject)
     if q is None:
         return State.GONE
@@ -327,10 +443,17 @@ def waiting_for(session: Session, portfolio_id: int) -> list[Proposal]:
     )
 
 
-def token(p: Proposal, q: Asked | None) -> str:
-    """What a person is shown: the proposal, and everything its question says."""
+def token(session: Session, p: Proposal, q: Asked | None) -> str:
+    """What a person is shown: the proposal, and everything its question says, or what the property
+    it is about is like now."""
     said = [p.id, p.subject, p.answer, p.reason, p.source, p.created_at.isoformat()]
-    return _hash([said, None if q is None else q.shown])
+    shown = None if q is None else q.shown
+    if kind_of(p.subject) is Kind.HOME:
+        shown = [astuple(a) for a in alike_now(session, p)]
+    elif kind_of(p.subject) is Kind.DETAILS:
+        shown = [session.get_one(Account, home_of(p)).display_name,
+                 [astuple(c) for c in changes_now(session, p)]]  # fmt: skip
+    return _hash([said, shown])
 
 
 # --- changing them -------------------------------------------------------------------------------
@@ -356,6 +479,20 @@ def answered(session: Session, portfolio_id: int, subject: str) -> None:
         )
         .values(status=ProposalStatus.ENDED, decided_at=datetime.now(UTC))
     )
+
+
+def forget_property(session: Session, portfolio_id: int, account_id: int) -> None:
+    """A property was deleted: what was proposed for it ends, and the proposal that made it no
+    longer names it, as another account can get its id."""
+    answered(session, portfolio_id, details_subject(account_id))
+    made = select(Proposal).where(
+        Proposal.portfolio_id == portfolio_id,
+        Proposal.status == ProposalStatus.APPROVED,
+        Proposal.subject.startswith(f"{Kind.HOME}:"),
+    )
+    for p in session.scalars(made):
+        if p.answer.get("account") == account_id:
+            p.answer = p.answer | {"account": None}
 
 
 def forget_old_ended(session: Session, portfolio_id: int) -> None:

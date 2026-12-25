@@ -65,9 +65,11 @@ PREPARE = [
     "stage_property_values",
     "stage_comparable_sales",
     "propose_answers",
+    "propose_property",
+    "propose_property_details",
     "suggest_security_facts",
 ]  # `test_connector_rows.py`, `test_connector_values.py`, `test_connector_sales.py`,
-# `test_proposals.py` and `test_suggestions.py`
+# `test_connector_homes.py`, `test_proposals.py` and `test_suggestions.py`
 SETTINGS = ["update_account"]  # `test_account_changes.py`
 
 
@@ -454,7 +456,7 @@ def test_the_days_a_row_may_be_added_on(a: Assistant, monkeypatch: pytest.Monkey
     assert days("Flat") == [("2023-05-01", "2026-12-01", "property")]
     assert by_name["Flat"]["property"] == {
         "country": "IL", "city": "Haifa", "street": "5 Invented St", "area_sqm": "71.5",
-        "occupancy": "rented", "sales_link": None,
+        "occupancy": "rented", "has_mortgage": None, "sales_link": None,
     }  # fmt: skip
     assert by_name["Flat"]["covered"] == [{"start": "2023-05-01", "end": "2026-12-01"}]
     assert by_name["Broker"]["covered"][0] == {"start": "2022-01-01", "end": "2022-12-31"}

@@ -253,16 +253,22 @@ export function useProposals() {
   });
 }
 
+/** A suggestion to approve. `another`: the person said that a new property is another one than those
+ * of the portfolio's with its name or address. */
+export type Chosen = Proposal & { another?: boolean };
+
 /** Approve the chosen ones as they are shown; the answer says which couldn't be, and why. */
 export function useApproveProposals() {
   const { portfolioId } = usePortfolioScope();
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: async (chosen: Proposal[]) =>
+    mutationFn: async (chosen: Chosen[]) =>
       unwrap(
         await api.POST("/api/proposals/approve", {
           ...forPortfolio(portfolioId),
-          body: { proposals: chosen.map(({ id, seen }) => ({ id, seen })) },
+          body: {
+            proposals: chosen.map(({ id, seen, another = false }) => ({ id, seen, another })),
+          },
         }),
       ),
     onSettled: refresh,

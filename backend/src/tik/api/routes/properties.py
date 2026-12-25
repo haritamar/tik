@@ -7,13 +7,14 @@ from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 from functools import partial
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from tik import proposals
 from tik.access import lock_portfolio
 from tik.analytics.comparable_sales import Part, Sale
 from tik.analytics.loan_interest import InterestBasis, LoanInterest, last_due
@@ -72,11 +73,12 @@ from tik.marketdata.geocode import ask
 from tik.marketdata.house_index import FHFA, ISRAELI, NATIONAL
 from tik.marketdata.house_places import places, series_of_town
 from tik.properties import (
+    DETAILS,
     PropertyError,
     Value,
     add_property,
+    after_added,
     check_area,
-    check_index,
     compare_sales,
     delete_property,
     delete_value,
@@ -88,6 +90,7 @@ from tik.properties import (
     rows_of,
     save_sales,
     set_costs,
+    set_details,
     set_payments,
     set_start,
     set_value,
@@ -340,8 +343,7 @@ def create_property(
             set_value(session, details, _given(body.current_value), local_today())
     except PropertyError as e:
         raise _refused(e) from e
-    ask(details)
-    mark_previews_due(session, portfolio.id, accountless=True)  # one more to choose from
+    after_added(session, details)
     _save(session)
     preview_again()
     return _out(session, details)
@@ -386,35 +388,17 @@ def update_property(
         if payments is not None:
             set_payments(session, details, payments, local_today())
             mark_previews_due(session, account.portfolio_id, accounts=[account.id])
-        if "index_series" in given:
-            details.index_series = check_index(details.country, body.index_series)
-        elif "city" in given and body.city != details.city and details.country == "IL":
-            details.index_series = index_of(details.country, body.city)
-        if "area_sqm" in given:
-            details.area_sqm = _area(body.area_sqm)
+        fields: dict[str, Any] = {f: getattr(body, f) for f in given & DETAILS}
+        if fields.get("area_sqm") is not None:
+            fields["area_sqm"] = Decimal(fields["area_sqm"])
         if "nadlan_link" in given:
             details.nadlan_page = _page(details.country, body.nadlan_link)
-        if given & {"area_sqm", "index_series", "city"}:  # what waiting sales are compared by
-            mark_previews_due(session, account.portfolio_id, accounts=[account.id])
+        set_details(session, details, fields)
     except PropertyError as e:
         raise _refused(e) from e
     except IntegrityError as e:  # the same value came in from another request
         session.rollback()
         raise ApiError(409, "property_changed", "it changed at the same time: try again") from e
-    if "occupancy" in given:
-        if body.occupancy is None:
-            raise ApiError(422, "occupancy_required", "say whether it is rented or lived in")
-        details.occupancy = body.occupancy
-    address = (details.street, details.city)
-    for field in ("city", "street", "has_mortgage"):
-        if field in given:
-            setattr(details, field, getattr(body, field))
-    if (details.street, details.city) != address:
-        ask(details)
-    if body.name is not None and body.name != account.display_name:
-        account.display_name = body.name
-        # The files that list its name, or say that a loan is on it too.
-        mark_previews_due(session, account.portfolio_id, accountless=True, other_accounts=True)
     _save(session)
     preview_again()
     return _out(session, details)
@@ -445,6 +429,7 @@ def remove_property(
     details = _details(session, portfolio.id, account_id)
     try:
         raw_files = delete_property(session, settings, details, rows=rows)
+        proposals.forget_property(session, portfolio.id, account_id)
     except PropertyError as e:
         session.rollback()
         raise _refused(e) from e

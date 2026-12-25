@@ -10793,6 +10793,34 @@
         "title": "AlikeOut",
         "description": "A movement that a row of a batch may be the same as."
       },
+      "AlikePropertyOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "same_name": {
+            "type": "boolean",
+            "title": "Same Name"
+          },
+          "same_address": {
+            "type": "boolean",
+            "title": "Same Address"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "name",
+          "same_name",
+          "same_address"
+        ],
+        "title": "AlikePropertyOut"
+      },
       "AllocationOut": {
         "properties": {
           "day": {
@@ -11222,6 +11250,12 @@
             "maxLength": 64,
             "title": "Seen",
             "description": "`seen` of the proposal as shown"
+          },
+          "another": {
+            "type": "boolean",
+            "title": "Another",
+            "description": "a new property is another one than those in its `alike`",
+            "default": false
           }
         },
         "type": "object",
@@ -13422,6 +13456,45 @@
         ],
         "title": "DataVersionOut"
       },
+      "DetailChangeOut": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "name",
+              "occupancy",
+              "city",
+              "street",
+              "area_sqm",
+              "has_mortgage"
+            ],
+            "title": "Field"
+          },
+          "now": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Now",
+            "description": "null: not known. A yes or no is true or false"
+          },
+          "proposed": {
+            "type": "string",
+            "title": "Proposed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "now",
+          "proposed"
+        ],
+        "title": "DetailChangeOut"
+      },
       "DeviceAddressIn": {
         "properties": {
           "address": {
@@ -15096,6 +15169,66 @@
         ],
         "title": "HoldingOut"
       },
+      "HomeDetailsOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "country": {
+            "type": "string",
+            "title": "Country"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/DetailChangeOut"
+            },
+            "type": "array",
+            "title": "Changes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "name",
+          "country",
+          "changes"
+        ],
+        "title": "HomeDetailsOut",
+        "description": "Nor this: details of a property that the assistant suggests changing."
+      },
+      "HomeValueOut": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "month_only": {
+            "type": "boolean",
+            "title": "Month Only"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PropertyValueKind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "month_only",
+          "amount",
+          "kind"
+        ],
+        "title": "HomeValueOut"
+      },
       "HostingNoteOut": {
         "properties": {
           "en": {
@@ -16735,6 +16868,96 @@
         "type": "object",
         "title": "NewAccountIn"
       },
+      "NewHomeOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "country": {
+            "type": "string",
+            "title": "Country"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "occupancy": {
+            "$ref": "#/components/schemas/Occupancy"
+          },
+          "first_value": {
+            "$ref": "#/components/schemas/HomeValueOut"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Street"
+          },
+          "area_sqm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Sqm"
+          },
+          "has_mortgage": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Mortgage",
+            "description": "null: not said"
+          },
+          "alike": {
+            "items": {
+              "$ref": "#/components/schemas/AlikePropertyOut"
+            },
+            "type": "array",
+            "title": "Alike",
+            "description": "the portfolio's properties with its name or address: ask whether it is another"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "country",
+          "currency",
+          "occupancy",
+          "first_value",
+          "city",
+          "street",
+          "area_sqm",
+          "has_mortgage",
+          "alike"
+        ],
+        "title": "NewHomeOut",
+        "description": "No question of tik's: a property the assistant suggests adding."
+      },
       "NotApprovedOut": {
         "properties": {
           "id": {
@@ -16744,7 +16967,7 @@
           "code": {
             "type": "string",
             "title": "Code",
-            "description": "why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), or what the question's own route answers"
+            "description": "why: proposal_gone (it ended, or was decided on), proposal_changed (its question reads otherwise than was shown), same_property (the portfolio has one with its name or address, and `another` wasn't said), or what the question's own route answers"
           }
         },
         "type": "object",
@@ -19352,6 +19575,26 @@
                 "type": "null"
               }
             ]
+          },
+          "new_property": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewHomeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HomeDetailsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -19373,7 +19616,7 @@
           "answer": {
             "type": "string",
             "title": "Answer",
-            "description": "none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags"
+            "description": "none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's)"
           },
           "account_id": {
             "anyOf": [

@@ -1,0 +1,512 @@
+"""An assistant proposes a property, or details of one, and a person approves it (docs/plan/21, "A
+new property and its details"). Invented data."""
+
+# ruff: noqa: F811  (fixtures imported from test_connector and test_auth)
+from __future__ import annotations
+
+import json
+from decimal import Decimal as D
+from typing import Any
+
+import pytest
+from sqlalchemy import select, update
+
+from tik import proposals
+from tik.api.guard import rebuild_active
+from tik.connector import homes
+from tik.db.base import Base
+from tik.db.enums import AccountKind, AddressCheck, CashModel, Institution, Role
+from tik.db.models import Account, Connection, Property, Proposal
+from tik.properties import alike
+
+from .connector import Assistant
+from .test_auth import db, error, fake, hosted  # noqa: F401 (fixtures)
+from .test_connector import OTHER, a, b, documents, pid, share  # noqa: F401 (fixtures)
+from .test_connector_rows import get, of_home, prepared, ready  # noqa: F401
+from .test_connector_rows import stage as stage_rows
+from .test_connector_values import stage as stage_values
+from .test_connector_values import value
+from .test_properties import add as add_home
+from .test_proposals import approve, shown, statuses
+
+pytestmark = pytest.mark.postgres  # access control, locks and raw SQL
+
+WHY = {"reason": "The contract says so.", "source": "The purchase contract"}
+FLAT = {
+    "name": "Flat", "country": "IL", "use": "rented", "first_value_kind": "purchase",
+    "date": "2025-01-05", "amount": "900000", "currency": "ILS", **WHY,
+}  # fmt: skip
+WHERE = {"city": "Haifa", "street": "Example 12", "area_sqm": "82.5", "has_mortgage": True}
+
+
+def said(a: Assistant, tool: str, **arguments: Any) -> tuple[dict[str, Any], str]:
+    resp = a.call(tool, **arguments)
+    assert resp.status_code == 200, resp.text
+    found = resp.json()["result"]
+    assert found["isError"] is False, found
+    return found["structuredContent"], found["content"][0]["text"]
+
+
+def propose(a: Assistant, **over: Any) -> tuple[dict[str, Any], str]:
+    return said(a, "propose_property", **FLAT | over)
+
+
+def change(a: Assistant, home: int, **details: Any) -> tuple[dict[str, Any], str]:
+    return said(a, "propose_property_details", account_id=home, **WHY | details)
+
+
+def refusal(a: Assistant, tool: str = "propose_property", **arguments: Any) -> str:
+    given = (FLAT if tool == "propose_property" else WHY) | arguments
+    body = a.call(tool, **given).json()
+    if "error" in body:
+        return json.dumps(body["error"])
+    assert body["result"]["isError"] is True, body
+    return str(body["result"]["content"][0]["text"])
+
+
+@pytest.fixture
+def looked_up(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str | None, str | None]]:
+    """The addresses sent to be looked up: the worker clears them at once, as lookups are off."""
+    found: list[tuple[str | None, str | None]] = []
+
+    def ask(details: Property) -> bool:
+        found.append((details.street, details.city))
+        return True
+
+    monkeypatch.setattr("tik.properties.ask", ask)
+    return found
+
+
+def homes_of(a: Assistant) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = get(a, "/api/properties")
+    return found
+
+
+def send(a: Assistant, p: dict[str, Any], **over: Any) -> dict[str, Any]:
+    body = {"proposals": [{"id": p["id"], "seen": p["seen"], **over}]}
+    resp = a.browser.client.post("/api/proposals/approve", json=body)
+    assert resp.status_code == 200, resp.text
+    found: dict[str, Any] = resp.json()
+    return found
+
+
+# --- a new property ------------------------------------------------------------------------------
+
+
+def test_from_an_empty_portfolio_to_the_property_with_its_rows_and_values(
+    ready: Assistant, looked_up: list[Any]
+) -> None:
+    a = ready
+    data, text = propose(a, **WHERE)
+    assert (data["status"], data["property"], data["maybe_the_same"]) == ("waiting", None, [])
+    assert "nothing was changed" in text and data["approved_at"] in text and data["id"] in text
+    assert homes_of(a) == []
+    [waits] = prepared(a)
+    assert (waits["id"], waits["status"], waits["account"]) == (data["id"], "waiting", None)
+
+    [p] = shown(a)
+    assert p["mine"] is True and p["source"] == WHY["source"]
+    assert p["answer"]["answer"] == "new_property"
+    assert p["new_property"] == {
+        "name": "Flat", "country": "IL", "currency": "ILS", "occupancy": "rented",
+        "city": "Haifa", "street": "Example 12", "area_sqm": "82.5", "has_mortgage": True,
+        "alike": [], "first_value": {
+            "date": "2025-01-05", "month_only": False, "amount": "900000", "kind": "purchase",
+        },
+    }  # fmt: skip
+    assert approve(a, p) == {"approved": [p["id"]], "not_approved": []}
+    [home] = homes_of(a)
+    typed = add_home(a.browser.client, name="Typed", city="Haifa", first_value={
+        "date": "2025-01-05", "amount": "900000", "kind": "purchase"})  # fmt: skip
+    assert home["index_series"] == typed["index_series"] is not None
+    assert (home["name"], home["street"], home["area_sqm"], home["has_mortgage"]) == (
+        "Flat", "Example 12", "82.5", True)  # fmt: skip
+    assert [(v["kind"], v["amount"]) for v in home["values"]] == [("purchase", "900000")]
+    assert looked_up[0] == ("Example 12", "Haifa")
+
+    [made] = prepared(a)
+    assert made["status"] == "accepted"
+    assert made["account"] == {"id": home["account_id"], "name": "Flat"}
+    to = made["account"]["id"]
+    assert (
+        stage_rows(a, to, of_home("purchase_costs", "5000", "2025-01-05"), covers=None)[0][
+            "account"
+        ]
+        == (made["account"])
+    )
+    assert stage_values(a, to, value())[0]["status"] == "waiting"
+
+
+def test_proposing_changes_only_the_proposals(ready: Assistant) -> None:
+    a = ready
+    home = add_home(a.browser.client, name="Home")["account_id"]
+
+    def stored() -> dict[str, list[str]]:
+        skip = {
+            "proposals",
+            "analytics_cache",
+            "connections",
+            "connector_tokens",
+            "users",
+            "properties",
+        }  # fmt: skip  (the worker settles an address whenever it gets to it)
+        with db(a.browser.client).sessions() as s:
+            return {t.name: sorted(map(repr, s.execute(select(t)).all()))
+                    for t in Base.metadata.sorted_tables if t.name not in skip}  # fmt: skip
+
+    before = stored()
+    propose(a)
+    change(a, home, area_sqm="70", name="Renamed")
+    assert stored() == before and len(shown(a)) == 2
+    [listed] = homes_of(a)
+    assert (listed["area_sqm"], listed["name"]) == (None, "Home")
+
+
+def test_in_the_united_states_with_a_month_and_nothing_else_known(ready: Assistant) -> None:
+    a = ready
+    _, text = propose(
+        a, country="US", currency="USD", use="lived_in", month_only=True,
+        first_value_kind="known_value", date="2025-03-20", city="Springfield",
+    )  # fmt: skip
+    assert "mortgage isn't said" in text
+    [p] = shown(a)
+    assert p["new_property"]["has_mortgage"] is None
+    assert approve(a, p)["not_approved"] == []
+    [home] = homes_of(a)
+    assert (home["currency"], home["index_series"], home["occupancy"]) == ("USD", None, "lived_in")
+    [first] = home["values"]
+    assert (first["date"], first["month_only"], first["kind"]) == (
+        "2025-03-01", True, "known_value")  # fmt: skip
+
+
+def test_the_same_twice_waits_once_and_a_corrected_one_replaces_it(ready: Assistant) -> None:
+    a = ready
+    first = propose(a)[0]
+    assert propose(a)[0] == first and statuses(a) == ["waiting"]
+    second = propose(a, name=" FLAT ", amount="950000")[0]
+    assert second["id"] != first["id"] and statuses(a) == ["ended", "waiting"]
+    [p] = shown(a)
+    assert p["new_property"]["first_value"]["amount"] == "950000"
+    propose(a, name="Another")
+    assert len(shown(a)) == 2
+
+
+def test_sent_again_after_it_was_approved_it_is_asked_about(ready: Assistant) -> None:
+    a = ready
+    propose(a)
+    approve(a, *shown(a))
+    data, text = propose(a)
+    [home] = homes_of(a)
+    assert data["maybe_the_same"] == [{"id": home["account_id"], "name": "Flat"}]
+    assert "Ask the person whether it is the same one" in text
+    [p] = shown(a)
+    assert p["new_property"]["alike"] == [{
+        "account_id": home["account_id"], "name": "Flat", "same_name": True, "same_address": False,
+    }]  # fmt: skip
+    assert send(a, p)["not_approved"] == [{"id": p["id"], "code": "same_property"}]
+    assert len(homes_of(a)) == 1 and statuses(a) == ["approved", "waiting"]
+    assert send(a, p, another=True)["approved"] == [p["id"]]
+    assert len(homes_of(a)) == 2
+
+
+def test_two_of_one_address_approved_together_add_one_and_ask_about_the_other(
+    ready: Assistant,
+) -> None:
+    a = ready
+    propose(a, **WHERE)
+    propose(a, **WHERE | {"name": "Haifa flat", "street": "12 example"})
+    first, second = shown(a)
+    done = approve(a, first, second)
+    assert done["approved"] == [first["id"]]
+    assert done["not_approved"] == [{"id": second["id"], "code": "proposal_changed"}]
+    [p] = shown(a)
+    [same] = p["new_property"]["alike"]
+    assert (same["same_name"], same["same_address"]) == (False, True)
+
+
+@pytest.mark.parametrize(
+    ("country", "city", "street", "same"),
+    [
+        ("IL", "Tel Aviv", "Example 12", True),  # another spelling of the town
+        ("IL", None, "example  12", True),  # its city isn't said
+        ("IL", "Tel Aviv-Yafo", "Example St. 12, flat 3", True),
+        ("IL", "Tel Aviv-Yafo", "Example 14", False),
+        ("IL", "Haifa", "Example 12", False),
+        ("IL", "Tel Aviv-Yafo", None, False),
+        ("US", "Tel Aviv-Yafo", "Example 12", False),
+    ],
+)
+def test_which_addresses_are_alike(
+    a: Assistant, country: str, city: str | None, street: str | None, same: bool
+) -> None:
+    add_home(a.browser.client, name="Home", city="Tel Aviv-Yafo", street="Example 12")
+    with db(a.browser.client).sessions() as s:
+        found = alike(s, pid(a.browser), name="Flat", country=country, city=city, street=street)
+        assert [x.same_address for x in found] == ([True] if same else [])
+        assert alike(s, 999, name="Home", country="IL", city=city, street="Example 12") == []
+
+
+@pytest.mark.parametrize(
+    ("over", "why"),
+    [
+        ({"currency": "USD"}, "Never convert"),
+        ({"date": "2025-02-30"}, "no such day"),
+        ({"date": "2999-01-01"}, "after today"),
+        ({"date": "1980-01-01"}, "before 1986"),
+        ({"amount": "0"}, "positive amount"),
+        ({"amount": "-5"}, "amount"),
+        ({"area_sqm": "0"}, "square metres"),
+        ({"city": "Nowhere"}, "doesn't know this town"),
+        ({"name": "   "}, "name is empty"),
+        ({"street": " "}, "street is empty"),
+        ({"reason": " "}, "Say why"),
+        ({"use": "holiday"}, "use"),
+        ({"country": "FR"}, "country"),
+    ],
+)
+def test_what_the_form_refuses_is_refused(ready: Assistant, over: dict[str, Any], why: str) -> None:
+    assert why in refusal(ready, **over)
+    assert statuses(ready) == []
+
+
+@pytest.mark.parametrize("left_out", ["use", "amount", "date", "first_value_kind", "source"])
+def test_what_is_needed_is_asked_for(ready: Assistant, left_out: str) -> None:
+    body = ready.call("propose_property", **{k: v for k, v in FLAT.items() if k != left_out}).json()
+    assert left_out in json.dumps(body) and statuses(ready) == []
+
+
+def test_one_that_cant_be_added_any_more_stays_and_says_why(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = ready
+    propose(a, city="Haifa")
+    [p] = shown(a)
+    monkeypatch.setattr("tik.properties.series_of_town", lambda _: None)
+    assert send(a, p)["not_approved"] == [{"id": p["id"], "code": "unknown_city"}]
+    assert homes_of(a) == [] and statuses(a) == ["waiting"]
+
+
+# --- details ---------------------------------------------------------------------------------
+
+
+def test_details_are_shown_beside_those_now_and_changed_as_in_the_form(
+    ready: Assistant, looked_up: list[Any]
+) -> None:
+    a = ready
+    home = add_home(a.browser.client, name="Home", city="Haifa", area_sqm="80")
+    to = home["account_id"]
+    data, text = change(a, to, name="Our flat", city="Jerusalem", street="Example 1",
+                        area_sqm="80.00", use="lived_in", has_mortgage=False)  # fmt: skip
+    assert data["property"] == {"id": to, "name": "Home"} and "its city" in text
+    assert "its size" not in text  # it is that already
+    [p] = shown(a)
+    assert p["answer"]["answer"] == "details"
+    assert p["details"] == {"account_id": to, "name": "Home", "country": "IL", "changes": [
+        {"field": "name", "now": "Home", "proposed": "Our flat"},
+        {"field": "occupancy", "now": "rented", "proposed": "lived_in"},
+        {"field": "city", "now": "Haifa", "proposed": "Jerusalem"},
+        {"field": "street", "now": None, "proposed": "Example 1"},
+        {"field": "has_mortgage", "now": None, "proposed": "false"},
+    ]}  # fmt: skip
+    assert approve(a, p)["not_approved"] == []
+    [now] = homes_of(a)
+    assert (now["name"], now["occupancy"], now["city"], now["street"], now["has_mortgage"]) == (
+        "Our flat", "lived_in", "Jerusalem", "Example 1", False)  # fmt: skip
+    assert now["index_series"] not in (None, home["index_series"])  # the new city's
+    assert looked_up[-1] == ("Example 1", "Jerusalem")
+    assert now["area_sqm"] == "80" and now["values"] == home["values"]
+    [listed] = said(a, "list_accounts")[0]["accounts"]
+    assert listed["property"]["has_mortgage"] is False
+    assert [x["what"] for x in prepared(a)] == [
+        f"details of property {to}: its name, whether it is rented or lived in, its city, its "
+        "street, whether it has a mortgage"]  # fmt: skip
+
+
+def test_a_detail_changed_meanwhile_is_asked_again(ready: Assistant) -> None:
+    a, client = ready, ready.browser.client
+    to = add_home(client, name="Home", area_sqm="80")["account_id"]
+    change(a, to, area_sqm="82.5")
+    [before] = shown(a)
+    client.patch(f"/api/properties/{to}", json={"area_sqm": "81"})
+    assert send(a, before)["not_approved"] == [{"id": before["id"], "code": "proposal_changed"}]
+    [again] = shown(a)
+    assert again["details"]["changes"] == [
+        {"field": "area_sqm", "now": "81", "proposed": "82.5"}]  # fmt: skip
+    client.patch(f"/api/properties/{to}", json={"area_sqm": "82.5"})
+    assert shown(a) == [] and prepared(a)[0]["status"] == "ended"  # nothing is left to change
+    assert send(a, again)["not_approved"] == [{"id": again["id"], "code": "proposal_gone"}]
+
+
+def test_later_details_replace_those_that_wait(ready: Assistant) -> None:
+    a = ready
+    to = add_home(a.browser.client, name="Home")["account_id"]
+    first = change(a, to, area_sqm="70")[0]
+    assert change(a, to, area_sqm="70")[0] == first
+    change(a, to, has_mortgage=True)
+    assert statuses(a) == ["ended", "waiting"]
+    assert [c["field"] for c in shown(a)[0]["details"]["changes"]] == ["has_mortgage"]
+
+
+def test_details_that_are_refused(ready: Assistant) -> None:
+    a = ready
+    home = add_home(a.browser.client, name="Home", area_sqm="80")["account_id"]
+    with db(a.browser.client).sessions.begin() as s:
+        bank = Account(portfolio_id=pid(a.browser), institution=Institution.MANUAL,
+                       account_kind=AccountKind.BROKERAGE, cash_model=CashModel.INSIDE,
+                       display_name="Bank", base_currency="ILS")  # fmt: skip
+        s.add(bank)
+        s.flush()
+        account = bank.id
+
+    def no(to: int, **details: Any) -> str:
+        return refusal(a, "propose_property_details", account_id=to, **details)
+
+    assert "at least one detail" in no(home)
+    assert "already" in no(home, area_sqm="80")
+    assert "doesn't know this town" in no(home, city="Nowhere")
+    assert "square metres" in no(home, area_sqm="0")
+    assert "only a property" in no(account, area_sqm="80")
+    assert no(999, area_sqm="80") == no(2**40, area_sqm="80").replace(str(2**40), "999")
+    assert statuses(a) == []
+
+
+def test_a_deleted_property_ends_its_details_and_its_id_isnt_given_any_more(
+    ready: Assistant,
+) -> None:
+    a, client = ready, ready.browser.client
+    propose(a)
+    approve(a, *shown(a))
+    to = homes_of(a)[0]["account_id"]
+    change(a, to, area_sqm="70")
+    [p] = shown(a)
+    assert client.delete(f"/api/properties/{to}").status_code == 204
+    assert shown(a) == []
+    assert send(a, p)["not_approved"] == [{"id": p["id"], "code": "proposal_gone"}]
+    # On SQLite the next account can get the same id.
+    add_home(client, name="Another")
+    assert shown(a) == []
+    assert [(x["status"], x["account"]) for x in prepared(a)] == [
+        ("ended", None),
+        ("removed", None),
+    ]
+    assert "no property" in refusal(a, "propose_property_details", account_id=9999, area_sqm="7")
+
+
+def test_details_whose_property_is_gone_have_ended(ready: Assistant) -> None:
+    a = ready
+    to = add_home(a.browser.client, name="Home")["account_id"]
+    change(a, to, area_sqm="70")
+    with db(a.browser.client).sessions() as s:
+        [p] = s.scalars(select(Proposal))
+        s.delete(s.get_one(Property, to))
+        s.flush()
+        assert proposals.changes_now(s, p) == []
+        p.subject = proposals.details_subject(999)
+        assert proposals.changes_now(s, p) == []
+
+
+# --- who may -----------------------------------------------------------------------------------
+
+
+def test_it_needs_the_permission_and_a_manager(a: Assistant) -> None:
+    b = a.browser
+    home = add_home(b.client, name="Home")["account_id"]
+    a.connect(pid(b), "details")
+    calls = {"propose_property": FLAT,
+             "propose_property_details": {"account_id": home, "area_sqm": "70", **WHY}}  # fmt: skip
+    for tool, arguments in calls.items():
+        assert a.call(tool, **arguments).status_code == 403
+    share(b, OTHER, Role.VIEW)
+    b.enter(OTHER)
+    viewer = Assistant(b)
+    viewer.connect(pid(b))
+    for tool, arguments in calls.items():
+        resp = viewer.call(tool, **arguments)
+        assert resp.status_code == 403 or resp.json()["result"]["isError"] is True
+    assert statuses(a) == []
+
+
+@pytest.mark.parametrize("ends", ["permission", "rebuild"])
+def test_what_ends_meanwhile_stops_it(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    a, real = ready, homes.lock_portfolio
+
+    def meanwhile(session: Any, portfolio: Any) -> None:
+        real(session, portfolio)
+        session.execute(update(Connection).values(allowed="read"))
+
+    if ends == "permission":
+        monkeypatch.setattr(homes, "lock_portfolio", meanwhile)
+        assert "hasn't allowed" in refusal(a)
+    else:
+        assert rebuild_active is not None
+        monkeypatch.setattr("tik.api.guard.rebuild_active", lambda _: True)
+        assert "rebuilding" in refusal(a)
+    assert statuses(a) == []
+
+
+def test_another_portfolios_property_is_as_one_that_isnt_there(ready: Assistant) -> None:
+    a, b = ready, ready.browser
+    first, second = pid(b), b.portfolio("Second")
+    there = {"X-Tik-Portfolio": str(second)}
+    body = {"name": "Flat", "country": "IL", "occupancy": "rented", "city": "Haifa",
+            "street": "Example 12",
+            "first_value": {"date": "2025-01-05", "amount": "1", "kind": "purchase"}}  # fmt: skip
+    theirs = b.client.post("/api/properties", json=body, headers=there).json()["account_id"]
+    assert "no property" in refusal(a, "propose_property_details", account_id=theirs, area_sqm="70")
+    assert propose(a, **WHERE)[0]["maybe_the_same"] == []  # nor is one like it told
+    [p] = shown(a, first)
+    assert p["new_property"]["alike"] == [] and shown(a, second) == []
+    chosen = {"proposals": [{"id": p["id"], "seen": p["seen"]}]}
+    done = b.client.post("/api/proposals/approve", json=chosen, headers=there).json()
+    assert done["not_approved"] == [{"id": p["id"], "code": "proposal_gone"}]
+
+
+def test_another_members_waits_for_a_manager(ready: Assistant) -> None:
+    a, b = ready, ready.browser
+    propose(a)
+    share(b, OTHER, Role.MANAGE)
+    b.enter(OTHER)
+    other = Assistant(b)
+    other.connect(pid(b), "prepare")
+    assert "another member" in refusal(other, amount="5")
+    assert prepared(other) == []
+
+
+def test_a_name_that_could_be_a_number_is_refused_without_full_details(a: Assistant) -> None:
+    b = a.browser
+    with db(b.client).sessions.begin() as s:
+        s.add(Account(
+            portfolio_id=pid(b), institution=Institution.MANUAL, display_name="Bank",
+            account_kind=AccountKind.BROKERAGE, cash_model=CashModel.INSIDE,
+            base_currency="ILS", external_account_no="55-123456",
+        ))  # fmt: skip
+    home = add_home(b.client, name="Home")["account_id"]
+    a.connect(pid(b), "prepare")
+    assert "account numbers" in refusal(a, name="Flat 123456")
+    assert "account numbers" in refusal(
+        a, "propose_property_details", account_id=home, name="Flat 123456"
+    )
+    _, text = propose(a, street="Example 123456")
+    text += str(prepared(a))
+    assert "123456" not in text
+    a.connect(pid(b), "prepare", "details")
+    propose(a, name="Flat 123456")
+
+
+def test_the_form_still_changes_details_as_before(a: Assistant) -> None:
+    client = a.browser.client
+    home = add_home(client, name="Home", city="Haifa", street="Example 1", area_sqm="80")
+    url = f"/api/properties/{home['account_id']}"
+    with db(client).sessions.begin() as s:
+        details = s.get_one(Property, home["account_id"])
+        details.address_check, details.matched_address = AddressCheck.CONFIRMED, "Example 1"
+        details.latitude = details.longitude = 1.0
+    same = client.patch(url, json={"city": "Haifa", "name": None, "occupancy": "lived_in"}).json()
+    assert same["location"]["check"] == "confirmed" and same["name"] == "Home"
+    cleared = client.patch(url, json={"city": None, "area_sqm": None}).json()
+    assert cleared["index_series"] is None and cleared["area_sqm"] is None
+    assert cleared["location"]["check"] is None
+    with db(client).sessions() as s:
+        assert s.get_one(Property, home["account_id"]).area_sqm != D("80")

@@ -18,6 +18,7 @@ from tik.importers.manual import CURRENCIES
 About = Literal[
     "reports",
     "rows",
+    "properties",
     "property_rows",
     "property_values",
     "comparable_sales",
@@ -130,6 +131,46 @@ TEXTS: dict[About, Instructions] = {
         "beside its source, answers what tik asks, can leave rows out, and saves them. They can't "
         "change a row there: to correct one, send the whole batch again with `replaces`, before "
         "the person has answered anything about it.",
+    ),
+    "properties": Instructions(
+        about="properties",
+        send=[
+            "A property that list_accounts doesn't list, with propose_property: a short name, the "
+            "country, whether it is rented or lived in, and what it starts from.",
+            "What it starts from: the purchase, with its day and price as the contract states "
+            "them, without the costs of buying. When the purchase isn't known, a value of a day.",
+            "Where known, also the city, the street with the house number, the size in square "
+            "metres, and whether it has a mortgage. In Israel the city chooses the house-price "
+            "index that carries its value.",
+            "What a document says of a property that is in tik, with propose_property_details: "
+            "only the details that differ, all of them in one call.",
+            "Why, in the person's language, and which document says it, in `source`.",
+        ],
+        ask=[
+            "Whether it is rented out or lived in, when they didn't say. It decides whether the "
+            "property has a return, so never guess it.",
+            "Whether it has a mortgage, when no document says it. If they don't answer, leave it "
+            "out.",
+            "Whether it is a property tik already has, when the name or the address is alike.",
+            "The price in shekels in Israel, or in dollars in the United States, when the document "
+            "states another currency. Never convert one yourself.",
+            "Any day or figure that is unclear, before you send it.",
+        ],
+        checks=[
+            "That tik knows the town, for a property in Israel.",
+            "That the day has come, and that the price and the size are possible.",
+            "Whether the portfolio has a property with the same name or address: the person then "
+            "says that it is another one, or declines yours.",
+            "When a person approves details: that the property still reads as it was shown to "
+            "them.",
+        ],
+        how="It waits on Data in tik until someone who manages the portfolio approves or declines "
+        "it. After a new property is approved, list_prepared gives its id: then send its rent, its "
+        "costs of buying and the payments of its price (property_rows), and other values "
+        "(property_values). To correct one that waits, send it again: a new property under the "
+        "same name. A metropolitan area's index in the United States, and a link to its page of "
+        "sales, the person adds in the property's own form. Removing a property or a detail is "
+        "done only in tik.",
     ),
     "property_rows": Instructions(
         about="property_rows",
@@ -252,8 +293,8 @@ TEXTS: dict[About, Instructions] = {
             "automated access.",
             "The same goes for any other website whose terms forbid collecting data from it: the "
             "person opens it.",
-            "For the property's own size, when list_accounts has none: they enter it in the "
-            "property's details in tik.",
+            "For the property's own size, when list_accounts has none: send it with "
+            "propose_property_details.",
             "Any date, size, price or share that is unclear, before you send it. If it stays "
             "unclear, leave it empty and name it in `unclear`: that sale then can't count.",
         ],
@@ -330,7 +371,8 @@ def get_instructions(
         About,
         Field(
             description="reports: an institution's own files. rows: movements read from another "
-            "document. property_rows: a property's rent, costs and managers' statements. "
+            "document. properties: a new property, or its address, size, use and mortgage. "
+            "property_rows: a property's rent, costs and managers' statements. "
             "property_values: what a property was worth on a day. comparable_sales: what "
             "similar homes near it sold for. answers: tik's open questions. "
             "security_facts: a security's ticker, price, fee or class"
