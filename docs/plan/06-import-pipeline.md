@@ -73,7 +73,7 @@ sha1(account_id | value_date | security_key | type | raw_action | round(quantity
 **Window replacement (transactions):** the new import is the source of truth for its account and \[period\_from, period\_to\].
 
 - **added:** a fingerprint not in the window.
-- **removed:** an existing fingerprint in the window that the import lacks. Each stored row matches one of the file's at most: equal payments of two loans, saved from a file of each, share a fingerprint.
+- **removed:** an existing fingerprint in the window that the import lacks. Each stored row matches one of the file's at most: equal payments of two loans, saved from a file of each, share a fingerprint. A row of the same content that only counts at another place among equal ones is that same row, not a change.
 - **changed:** a removed+added pair with the same value\_date, security\_key and type but a different amount or quantity. Shown as a change.
 - **unchanged:** the rest.
 - **commit:** delete the account's rows in the window and insert the new ones. Rows outside the window are untouched.

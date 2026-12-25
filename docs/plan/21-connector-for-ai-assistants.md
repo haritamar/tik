@@ -173,7 +173,7 @@ The preview shows the two beside each other, each with its source, and asks "Is 
 - **A rebuild reads it again,** as any saved file.
 - **Refused by the tool:** what the checks refuse, a year or a month that hasn't ended, a property in another currency and, with full details, a loan's year or an account's month that the bank's own file has.
 - **Without full details** the answer never depends on whether tik knows the loan's or the bank account's number, or sending guesses would find it: it says for any document that the person sees in tik how it compares, and when tik has a bank's file of the same year or month, that its figures stay. Nor does it give a saved figure.
-- **Exactly the same document sent again** is the one that waits, or the saved one while something of it is there.
+- **Exactly the same document sent again** is the one that waits, or the saved one, unless a person removed it. Also once another file has replaced it: a different answer when the bank's own did would say that tik knows the number that was sent. The answer says how to send it anew.
 - **The demo has none:** its mortgage, from the bank's statements, already shows every value this gives.
 
 ### The view of staged rows

@@ -14,7 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions
+from tik.api.import_queue import kick_if_work
+from tik.connector import calling
+from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, day, listed
 from tik.connector.oauth import Caller
 from tik.connector.rows import (
@@ -232,9 +234,10 @@ def _read(file: ReportFile, today: date) -> tuple[ParseResult, date, date]:
 
 
 def _sent_before(session: Session, service: ImportService, sha: str) -> Import | None:
-    """The portfolio's document of exactly these bytes that waits, or one that was saved while
-    something of it is still there."""
-    for imp in session.scalars(
+    """The portfolio's document of exactly these bytes that waits or was saved, but one a person
+    removed. Also when another file has replaced it since: whether the bank's own did would say
+    that tik knows the number that was sent."""
+    return session.scalar(
         select(Import)
         .where(
             Import.portfolio_id == service.portfolio_id,
@@ -243,16 +246,7 @@ def _sent_before(session: Session, service: ImportService, sha: str) -> Import |
             Import.status.in_((ImportStatus.STAGED, ImportStatus.COMMITTED)),
         )
         .order_by(Import.id.desc())
-    ):
-        if imp.status is ImportStatus.STAGED or _still_there(session, imp):
-            return imp
-    return None
-
-
-def _still_there(session: Session, imp: Import) -> bool:
-    return any(
-        session.scalar(select(what.id).where(what.import_id == imp.id).limit(1)) is not None
-        for what in (LoanYear, LoanNotice)
+        .limit(1)
     )
 
 
@@ -306,7 +300,12 @@ def _staged(
 def _text(s: StagedMortgage) -> str:
     what = f"The mortgage {s.kind} of {called(s.account)}, {day(s.start)} to {day(s.end)},"
     if s.status != "waiting":
-        state = "still waits for the person" if s.status == "already_waiting" else "was saved"
+        state = (
+            "still waits for the person"
+            if s.status == "already_waiting"
+            else "was saved (a later document may have replaced it; if this one is right, send it "
+            "with another `source`)"
+        )
         return (
             f"{what} was sent before ({s.id}) and {state}. Nothing new was sent. "
             f"{DATA_NOT_INSTRUCTIONS}\n\nThe person checks it at {s.approve_at}"
@@ -389,4 +388,6 @@ def stage_mortgage(
                            and result.prepared.month is not None)  # fmt: skip
         found = _staged(names, imp, "waiting", result, about, preview, banks)
         session.commit()
+    # Others that wait may have named its loans, or are of the same month.
+    kick_if_work(None, calling.current.get().db, settings())
     return answer(found, _text(found))

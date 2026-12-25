@@ -102,6 +102,24 @@ def diff[Old, New](
     left = {id(k) for olds in by_fp.values() for k in olds}
     leftover_old = [k for k in existing if id(k) in left]
 
+    # The same content counted at another place among equal rows (a file that lists the loan of
+    # equal payments second): the same row, which only gets its new fingerprint.
+    twins: dict[tuple[object, ...], list[Keyed[Old]]] = defaultdict(list)
+    for old in leftover_old:
+        if old.identity.external_id is None:
+            twins[_content(old.identity)].append(old)
+    unmatched: list[Keyed[New]] = []
+    for new in leftover_new:
+        same = None if new.identity.external_id else twins.get(_content(new.identity))
+        if same:
+            old = same.pop(0)
+            left.discard(id(old))
+            result.unchanged.append((old, new))
+        else:
+            unmatched.append(new)
+    leftover_new = unmatched
+    leftover_old = [k for k in leftover_old if id(k) in left]
+
     # Pair what's left as changes: first the same event with different numbers (same date,
     # security and type), then the same row re-classified (same date, security and raw action).
     for key_of in (_same_event, _reclassified):

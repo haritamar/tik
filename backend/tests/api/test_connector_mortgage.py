@@ -189,10 +189,37 @@ def test_the_same_document_twice_is_one(ready: Assistant) -> None:
     assert prepared(a)[0]["status"] == "removed"
     second, _ = stage(a, home, yearly())
     assert second["status"] == "waiting"
-    save(a, second)
-    # Once the bank's own file took its place it is what tik has already.
-    bank(a, home, mortgage_yearly_pdf([loan()], 2023))
-    assert stage(a, home, yearly())[0]["status"] == "waiting"
+
+
+@pytest.mark.parametrize("theirs", [NUMBER, "98-7654321-09"])
+def test_sent_again_it_does_not_say_whether_the_bank_has_the_number(
+    ready: Assistant, theirs: str
+) -> None:
+    a, home = ready, flat(ready)
+    account = {NUMBER: "123456"}.get(theirs, "987654")
+    for sent, own in (
+        (yearly(), mortgage_yearly_pdf([loan(number=theirs)], 2023)),
+        (monthly(), mortgage_notice_pdf(1, 2023, D(500), D(4), account=account)),
+    ):
+        first, _ = stage(a, home, sent)
+        save(a, first)
+        bank(a, home, own)
+        again, text = stage(a, home, sent)
+        assert (again["status"], again["id"], again["notes"]) == ("already_saved", first["id"], [])
+        assert "another `source`" in text
+        assert stage(a, home, sent, source="read again")[0]["status"] == "waiting"
+
+
+def test_documents_sent_one_after_another_all_get_their_preview(ready: Assistant) -> None:
+    a, home = ready, flat(ready)
+    for year in (2022, 2023, 2024):
+        stage(a, home, yearly(year=year))
+    stage(a, home, monthly())
+    stage(a, home, monthly("501"))
+    previews_made()
+    waiting = get(a, "/api/imports/pending")
+    assert len(waiting["imports"]) == 5
+    assert [i["preview_outdated"] for i in waiting["imports"]] == [False] * 5
 
 
 def test_the_banks_own_file_stays(a: Assistant) -> None:

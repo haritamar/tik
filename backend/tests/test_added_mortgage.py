@@ -699,8 +699,13 @@ def test_equal_payments_of_two_loans_count_once(client: TestClient, banks: bool)
                 Counter(t.raw_description or "" for t in session.scalars(select(Transaction)))
             )
 
-    for loans in ([first], [second], [first, second]):
-        add_(*loans)
+    add_(first)
+    add_(second)
+    both = (from_bank(client, home, pdf(first, second)) if banks
+            else prepare(client, home, statement(first, second)))  # fmt: skip
+    # Nothing of them goes, so nothing is asked: they are the same payments.
+    assert commit(client, both["id"], seen=both["preview"]["token"]).status_code == 200
+    previews_made()
     each_once = {first.number: 12, second.number: 12}
     assert by_loan() == each_once
     add_(loan("1"))  # one of them alone again leaves the other's
