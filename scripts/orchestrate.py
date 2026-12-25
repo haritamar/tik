@@ -18,7 +18,9 @@ it again and it picks up the ones it left (old#351). A worker that
 must ask the maintainer posts a question block on the issue (ship-pr, "Asking from a headless
 session"), labels it `needs-maintainer`, releases the claim and exits. A worker that ends any other
 way without closing the issue, or runs past --max-hours, has its claim released, `ready`
-removed, so it isn't retried, and `needs-maintainer` added, so it isn't forgotten (#332).
+removed, so it isn't retried, and `needs-maintainer` added, so it isn't forgotten (#332). One that
+Claude's usage limit stopped (its transcript's last reply says so) leaves its issue `ready`
+instead, and nothing starts until the limit has reset (#432).
 
 Before choosing, `run` checks each ready issue (`check`, old#562): a "Touches" section of backticked
 paths, and a "Depends on" of issue numbers or "Nothing". An issue that fails gets one fixer: a short
@@ -92,6 +94,11 @@ LONG_GRACE = timedelta(minutes=75)
 MAX_STARTS = 3  # tries to start an issue's worker in one run
 CLAIM_LIFE = timedelta(days=2)  # ship-pr, step 0: a claim with no activity for longer may be taken
 MAX_WAITING = 3  # workers waiting for CI beyond --max-workers (old#582)
+LIMIT_SLACK = timedelta(minutes=2)  # after the usage limit's reset, before a worker starts (#432)
+# An ordinary answer in any worker's session this long after the limit's message lifts it early
+# (more usage was bought, say). Sooner, the answer may have been under way when the limit hit.
+LIMIT_LIFTED = timedelta(minutes=5)
+TAIL = 1_000_000  # bytes read from a transcript's end: its last reply is there
 PENDING = "pending"  # when a review not yet submitted was posted
 FOLLOW_UP = "follow-up"
 RETRO = "retro"  # the label of a retro's issue, and its session's name (#215)
@@ -622,6 +629,7 @@ class Session:
     status: str
     started: datetime
     has_process: bool
+    transcript: str = ""  # its full id, which names its transcript
 
     @classmethod
     def from_json(cls, raw: dict[str, Any]) -> Session:
@@ -633,6 +641,7 @@ class Session:
             status=raw.get("status") or "",
             started=datetime.fromtimestamp(raw["startedAt"] / 1000, UTC),
             has_process=raw.get("pid") is not None,
+            transcript=raw.get("sessionId") or "",
         )
 
     @property
@@ -651,6 +660,68 @@ class Session:
     @property
     def grace(self) -> timedelta:
         return LONG_GRACE if self.state == "working" else GRACE
+
+
+@dataclass(frozen=True)
+class Reply:
+    """The last reply in a session's transcript."""
+
+    said: datetime
+    ordinary: bool  # Claude's own words, not an error Claude Code wrote in their place
+    resets: datetime | None  # when it says that the usage limit was reached: when that resets
+
+
+def transcripts_root() -> Path:
+    config = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(config) if config else Path.home() / ".claude") / "projects"
+
+
+def folder_name(path: Path) -> str:
+    """The folder Claude Code keeps a directory's transcripts in."""
+    return re.sub(r"[^a-zA-Z0-9]", "-", str(path))
+
+
+def last_reply(session: Session) -> Reply | None:
+    """The session's last reply, or None when its transcript can't be read."""
+    if not re.fullmatch(r"[\w-]+", session.transcript):
+        return None
+    folder = transcripts_root() / folder_name(Path(session.cwd).resolve())
+    try:
+        with (folder / f"{session.transcript}.jsonl").open("rb") as file:
+            file.seek(max(file.seek(0, os.SEEK_END) - TAIL, 0))
+            lines = file.read().splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+            if entry["type"] != "assistant" or entry.get("isSidechain"):
+                continue
+            failed = bool(entry.get("isApiErrorMessage"))
+            if not failed and entry["message"].get("model") == "<synthetic>":
+                continue  # a filler Claude Code wrote ("No response requested."), not an answer
+            said = stamp(entry["timestamp"])
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue  # another kind of entry, or a line cut by TAIL or still being written
+        return Reply(said, not failed, limit_reset(entry, said))
+    return None
+
+
+def limit_reset(entry: dict[str, Any], said: datetime) -> datetime | None:
+    """When the usage limit resets, if this reply is Claude Code's error saying that it was reached
+    (#432). None for anything else, a passing 429 or an error without a coming reset included:
+    those say nothing about when a worker could go on. Claude Code doesn't document these fields;
+    without them a stopped worker is handled like any other."""
+    quota = entry.get("quotaLimits")
+    if not (entry.get("isApiErrorMessage") and entry.get("error") == "rate_limit"):
+        return None
+    if not isinstance(quota, dict) or quota.get("status") != "rejected":
+        return None
+    try:
+        resets = datetime.fromtimestamp(quota["resetsAt"], UTC)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return None
+    return resets if resets > said else None
 
 
 class ClaudeError(OSError):
@@ -767,6 +838,8 @@ class Runner:
         self.warned: set[int] = set()  # claimed issues by outsiders, already said
         self.unfixed = 0  # issues left for a fixer in a later pass (one fixer per pass)
         self.listed: list[Session] = []  # the sessions at the last look
+        self.limited: set[str] = set()  # sessions stopped by the usage limit (#432)
+        self.paused: datetime | None = None  # until then nothing starts: the limit is reached
         self.retro: str | None = None  # the running retro session's id (#215)
         self.retro_tried: datetime | None = None  # the last try, unless it posted its issue
         self.retro_idle: datetime | None = None  # when it was first seen idle
@@ -814,9 +887,9 @@ class Runner:
         """Give a ready issue that fails `check` one fixer, and label the ones still failing after
         it `needs-maintainer` (old#562). A fixer is a short foreground session: it takes no worker
         slot. At most one runs per pass, so with several broken issues the workers are still
-        looked at and started between fixers (old#580); the rest wait in `unfixed`, and none starts
-        once --max-issues workers have. Whether anything changed on GitHub (a dry run only notes,
-        in `fixes`, what it would do)."""
+        looked at and started between fixers (old#580). The rest wait in `unfixed`, as all do while
+        the usage limit holds; none starts once --max-issues workers have. Whether anything changed
+        on GitHub (a dry run only notes, in `fixes`, what it would do)."""
         self.fixes = []
         self.unfixed = 0
         changed = fixed = False
@@ -834,7 +907,7 @@ class Runner:
             if not tried:
                 if self.spent():
                     continue  # no worker could start on it in this run
-                if fixed:
+                if fixed or self.paused:
                     self.unfixed += 1
                     continue
                 changed = fixed = True
@@ -1292,17 +1365,52 @@ class Runner:
         if self.retro is not None:
             say(f"the retro keeps running ({self.command} attach {self.retro})")
 
+    def check_limit(self, sessions: list[Session]) -> None:
+        """Note which workers Claude's usage limit stopped and until when nothing may start (#432).
+        Read afresh from the transcripts at each look, so a restarted orchestrator knows it too:
+        ended sessions stay listed."""
+        replies = {s.id: last_reply(s) for s in newest_by_issue(sessions).values()}
+        known = [reply for reply in replies.values() if reply is not None]
+        self.limited = {i for i, reply in replies.items() if reply is not None and reply.resets}
+        answered = max((reply.said for reply in known if reply.ordinary), default=None)
+        until = max(
+            (
+                reply.resets + LIMIT_SLACK
+                for reply in known
+                if reply.resets is not None
+                and (answered is None or answered - reply.said <= LIMIT_LIFTED)
+            ),
+            default=None,
+        )
+        was = self.paused
+        self.paused = until if until is not None and until > datetime.now(UTC) else None
+        if self.paused == was or self.args.dry_run:
+            return
+        if self.paused is None:
+            say("Claude's usage limit no longer holds: workers may start again")
+        else:
+            say(f"\a{self.pause_text()}")
+
+    def pause_text(self) -> str:
+        assert self.paused is not None
+        return (
+            "Claude's usage limit is reached: nothing starts before"
+            f" {self.paused.astimezone():%d/%m %H:%M}"
+        )
+
     def reap(self, sessions: list[Session]) -> None:
         by_id = {session.id: session for session in sessions}
         now = datetime.now(UTC)
         for number, worker in list(self.workers.items()):
             session = by_id.get(worker.session)
+            limited = worker.session in self.limited
             if session is not None and session.live:
                 worker.ended_looks, worker.ended_since = 0, None
                 overdue = now - worker.started > timedelta(hours=self.args.max_hours)
                 if overdue and worker.claim is not None:
                     if self.stop(number, session):
-                        self.finish(number, worker, f"over {self.args.max_hours:g} hours")
+                        how = f"over {self.args.max_hours:g} hours"
+                        self.finish(number, worker, how, limited=limited)
                     continue
                 blocked = session.needs_input
                 if blocked and not worker.told_blocked:
@@ -1324,7 +1432,7 @@ class Runner:
                 and not self.may_go_on(number, worker, session, now)
                 and (session is None or self.stop(number, session))
             ):
-                self.finish(number, worker, how_ended(session))
+                self.finish(number, worker, how_ended(session), limited=limited)
 
     def may_go_on(
         self, number: int, worker: Worker, session: Session | None, now: datetime
@@ -1350,7 +1458,8 @@ class Runner:
             return False
         return True
 
-    def finish(self, number: int, worker: Worker, how: str) -> None:
+    def finish(self, number: int, worker: Worker, how: str, *, limited: bool = False) -> None:
+        """Settle the issue of a worker that ended; `limited`: Claude's usage limit stopped it."""
         path = f"repos/{{owner}}/{{repo}}/issues/{number}"
         raw = self.gh(path)
         state = Issue.from_api(raw)
@@ -1391,6 +1500,19 @@ class Runner:
             outcome = "asked a question, already answered"
             if CLAIMED in state.labels or claims:
                 self.release_quietly(number, "waiting on the question above.", unready=False)
+        elif limited and READY in state.labels:
+            # Nothing is wrong with the issue: it stays in the queue (#432).
+            pull = self.open_pull(number)
+            left = f" Its PR #{pull} is still open: go on with it." if pull is not None else ""
+            released = self.release_quietly(
+                number,
+                f"Claude's usage limit stopped the headless worker.{left} The issue stays"
+                f" `{READY}`: a new worker starts on it once the limit has reset."
+                f" Its conversation is session {worker.session} on the maintainer's machine.",
+                unready=False,
+            )
+            result = f"released, still {READY}" if released else "not released"
+            outcome = f"stopped at Claude's usage limit, {result}"
         else:
             # Stopped without merging or asking (a `Part of` PR, out of time, an error):
             # off the queue, so the next run doesn't start it again, and to the maintainer, so
@@ -1418,6 +1540,8 @@ class Runner:
                 return
             if self.retro_tried is not None and now - self.retro_tried < RETRO_AGAIN:
                 return
+            if self.paused:
+                return  # it would stop at the usage limit, and count as failed for a day
             due, why = retro_due(self.gh, now)
             if due:
                 self.launch_retro(why, now)
@@ -1525,6 +1649,8 @@ class Runner:
             self.looked = True
             if not self.args.dry_run:
                 self.settle_unsure()
+            self.check_limit(sessions)
+            if not self.args.dry_run:
                 self.reap(sessions)
             self.check_ci(sessions)
         except (OSError, subprocess.CalledProcessError) as error:
@@ -1552,6 +1678,8 @@ class Runner:
             if self.args.dry_run:
                 show_fixes(self.fixes)
                 self.show_workers()
+                if self.paused:
+                    print(f"limit  {self.pause_text()}")
                 show_plan(plan)
                 self.show_retro()
                 return 0
@@ -1564,6 +1692,8 @@ class Runner:
             self.say_waits(plan)
             given_up = len(self.failed)
             for issue in plan.start:
+                if self.paused:
+                    break  # the usage limit: they start once it has reset
                 if self.unsure:
                     break  # claude isn't answering: look again before starting more
                 self.start(issue)
@@ -1576,7 +1706,8 @@ class Runner:
                 or any(i.number in self.failed_starts for i in plan.start)
                 or self.unfixed > 0  # one fixer per pass: the next pass runs the next one
             )
-            busy = ours or self.unsure or retry or self.retro is not None
+            held = self.paused is not None and bool(plan.start)
+            busy = ours or self.unsure or retry or held or self.retro is not None
             if not busy and not self.args.watch:
                 if not plan.start:
                     say("nothing left to start" + ("" if self.started else ": " + summary(plan)))
