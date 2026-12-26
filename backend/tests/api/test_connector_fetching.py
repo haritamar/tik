@@ -5,7 +5,7 @@ brings always waits for a person. No network: the fetch itself is replaced. Inve
 from __future__ import annotations
 
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -372,6 +372,28 @@ def test_a_newer_report_with_other_bytes_ends_the_one_that_waits(
     bring("20250831", "theirs")
     assert by_person(a, "ibkr")["import_id"] == latest(a).id
     assert {p["status"] for p in sent_list(a)} == {"replaced"}
+
+
+def test_a_report_whose_first_day_moves_ends_the_one_that_waits(
+    connected: tuple[Assistant, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One of the last 365 days: the day it no longer has is in what is saved, or it stays."""
+    a, _ = connected
+    client = a.browser.client
+    assert client.put("/api/me/keys/ibkr", json=IBKR).status_code == 200
+    fake_fetch(monkeypatch, (NAME, REPORT))
+    first = by_person(a, "ibkr")
+    assert client.post(f"/api/imports/{first['import_id']}/commit", json={}).status_code == 200
+    [to] = [x["id"] for x in get(a, "/api/accounts") if x["institution"] == "ibkr"]
+    for start, end in (("20250601", "20250731"), ("20250602", "20250801")):
+        fake_fetch(monkeypatch, (f"ibkr-flex-{end}.xml", ibkr_until(end, start=start)))
+        fetch(a, to)
+    assert [p["status"] for p in sent_list(a)] == ["waiting", "replaced"]
+    with db(client).sessions.begin() as s:  # as if what is saved began later
+        s.get_one(Import, first["import_id"]).period_from = date(2025, 6, 20)
+    fake_fetch(monkeypatch, ("ibkr-flex-x.xml", ibkr_until("20250802", start="20250603")))
+    fetch(a, to)
+    assert [p["status"] for p in sent_list(a)] == ["waiting", "waiting", "replaced"]
 
 
 def test_two_fetches_of_one_report_are_listed_once(connected: tuple[Assistant, int]) -> None:
