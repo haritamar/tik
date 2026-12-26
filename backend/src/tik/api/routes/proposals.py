@@ -10,6 +10,7 @@ app's own routes."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -50,7 +51,7 @@ from tik.api.errors import ApiError, not_found
 from tik.api.figures_cache import uncached
 from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
-from tik.api.routes import datahealth, imports, tags
+from tik.api.routes import datahealth, imports, portfolios, properties, tags
 from tik.api.schemas import (
     AlikeOut,
     Id,
@@ -60,6 +61,7 @@ from tik.api.schemas import (
     NewAccountIn,
     Out,
     PeriodIn,
+    PortfolioPatch,
     RowDateIn,
     UnknownActionOut,
 )
@@ -77,6 +79,7 @@ from tik.db.enums import (
     TransferOutcome,
 )
 from tik.db.models import Account, Import, Portfolio, Property, Proposal, Security, User
+from tik.db.session import Database
 from tik.importers.base import ParseError
 from tik.ingest import same_fund
 from tik.ingest.errors import ImportError_
@@ -103,7 +106,7 @@ from tik.reconcile.kind_questions import KindClosedError, answer_kind
 from tik.reconcile.quiet import confirm_quiet
 from tik.reconcile.track_link import TrackLinkError, answer_track
 from tik.reconcile.transfers import DepositError, healths_of, set_outcome
-from tik.waiting import FileAsks, FileQuestion, TransferOut
+from tik.waiting import AddressQuestion, FileAsks, FileQuestion, TransferOut
 
 router = APIRouter(prefix="/proposals", tags=["proposals"])
 
@@ -144,6 +147,44 @@ class TagsAskedOut(Out):
 
     security_id: int
     security_name: str
+
+
+class AddressAskedOut(Out):
+    """Whether the address that was found is the property's, or whether to look it up."""
+
+    account_id: int
+    name: str
+    address: str = Field(description="as the property has it")
+    matched: str | None = Field(description="what was found for it. null: it isn't looked up")
+
+
+class TagNameOut(Out):
+    """No question of tik's: another name for one of the portfolio's tags."""
+
+    tag_id: int
+    now: str
+    proposed: str
+
+
+class PortfolioChangeOut(Out):
+    field: Literal["name", "language"]
+    now: str
+    proposed: str
+
+
+class PortfolioAskedOut(Out):
+    """Nor this: the portfolio's own name or language."""
+
+    name: str
+    changes: list[PortfolioChangeOut]
+
+
+class NoticesAskedOut(Out):
+    """Nor this: missing mortgage notices that tik would stop suggesting."""
+
+    account_id: int
+    name: str
+    months: list[date] = Field(description="the first day of each")
 
 
 class ActionTypeOut(Out):
@@ -262,7 +303,8 @@ class ProposedAnswerOut(Out):
         "elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a "
         "security's kind · types (a file's actions) · tags · new_property · "
         "details (a property's) · correct_value · new_account · of a waiting file: "
-        "account, new, period, date, dates, same, different (row_same)"
+        "account, new, period, date, dates, same, different (row_same) · of a property's "
+        "address: yes, no, look_up · tag_name · portfolio · notices"
     )
     account_id: int | None = Field(
         None, description="arrival: where the units arrived. account: whose the file is"
@@ -306,6 +348,10 @@ class ProposalOut(Out):
     details: HomeDetailsOut | None = None
     value_correction: ValueCorrectionOut | None = None
     new_account: NewAccountOut | None = None
+    address: AddressAskedOut | None = None
+    tag_name: TagNameOut | None = None
+    portfolio: PortfolioAskedOut | None = None
+    notices: NoticesAskedOut | None = None
 
 
 class ApproveProposalIn(In):
@@ -406,6 +452,22 @@ def _question(session: Session, p: Proposal, q: Asked | None) -> dict[str, Any]:
         return {"value_correction": _correction(session, p)}
     if kind is Kind.ACCOUNT:
         return {"new_account": _new_account(session, p)}
+    if kind is Kind.TAG_NAME:
+        tag = proposals.renamed_tag(session, p)
+        assert tag is not None  # `state` found it
+        return {"tag_name": TagNameOut(tag_id=tag.id, now=tag.name,
+                                       proposed=p.answer["tag_name"])}  # fmt: skip
+    if kind is Kind.PORTFOLIO:
+        return {"portfolio": PortfolioAskedOut(
+            name=session.get_one(Portfolio, p.portfolio_id).name,
+            changes=[PortfolioChangeOut.model_validate(
+                {"field": c.field, "now": c.now, "proposed": c.proposed}
+            ) for c in proposals.portfolio_changes(session, p)],
+        )}  # fmt: skip
+    if kind is Kind.NOTICES:
+        account = session.get_one(Account, proposals.home_of(p))
+        return {"notices": NoticesAskedOut(account_id=account.id, name=account.display_name,
+                                           months=proposals.notices_now(session, p))}  # fmt: skip
     if q is None:
         security_id = proposals.tagged_security(p)
         name = session.get_one(Security, security_id).name
@@ -426,6 +488,11 @@ def _question(session: Session, p: Proposal, q: Asked | None) -> dict[str, Any]:
     if isinstance(about, Import):
         actions = [UnknownActionOut(**a) for a in proposals.unknown_actions(about)]
         return {"actions": ActionsAskedOut(import_id=about.id, actions=actions)}
+    if isinstance(about, AddressQuestion):
+        return {"address": AddressAskedOut(
+            account_id=about.account_id, name=about.name,
+            address=f"{about.street}, {about.city}", matched=about.matched,
+        )}  # fmt: skip
     if isinstance(about, FileQuestion):
         imp = about.imp
         return {"file": FileAskedOut(
@@ -490,11 +557,28 @@ def list_proposals(
 
 # Those that say more about the accounts come first (quiet days before transfers, as in the CLI's
 # questions), and joining two entries last, as it changes which security the others are about. Whose
-# a file is comes before what else it asks, and before new accounts, which it could be of.
+# a file is comes before what else it asks, and before new accounts, which it could be of. Tags are
+# added before one gets another name, as they are named by the old one (those named by the new one:
+# `_in_order`), and an address is answered before another one takes its place.
 ORDER = (Kind.QUIET, Kind.SPLIT, Kind.TRANSFER, Kind.TRACK, Kind.CLOSED, Kind.SECURITY,
-         Kind.TAGS, Kind.VALUE, Kind.DETAILS, Kind.FILE_ACCOUNT, Kind.FILE_PERIOD, Kind.FILE_DATE,
-         Kind.FILE_ROW_DATES, Kind.FILE_ROW_SAME, Kind.HOME, Kind.ACCOUNT, Kind.ACTIONS,
-         Kind.FUND)  # fmt: skip
+         Kind.TAGS, Kind.TAG_NAME, Kind.PORTFOLIO, Kind.NOTICES, Kind.ADDRESS, Kind.VALUE,
+         Kind.DETAILS, Kind.FILE_ACCOUNT, Kind.FILE_PERIOD, Kind.FILE_DATE, Kind.FILE_ROW_DATES,
+         Kind.FILE_ROW_SAME, Kind.HOME, Kind.ACCOUNT, Kind.ACTIONS, Kind.FUND)  # fmt: skip
+
+
+def _in_order(chosen: list[Proposal]) -> list[Proposal]:
+    """The order to record them in. Tags named by a name that one of the others gives a tag come
+    after it: before it they would make another tag of that name, and the tag couldn't have it."""
+    renames = [p for p in chosen if proposals.kind_of(p.subject) is Kind.TAG_NAME]
+    given = tags.tag_names([p.answer["tag_name"] for p in renames]).keys()
+
+    def place(p: Proposal) -> tuple[int, bool, int]:
+        kind = proposals.kind_of(p.subject)
+        if kind is Kind.TAGS and given & tags.tag_names(p.answer["tags"]).keys():
+            return ORDER.index(Kind.TAG_NAME), True, p.id
+        return ORDER.index(kind), False, p.id
+
+    return sorted(chosen, key=place)
 
 
 def _add_home(session: Session, portfolio: Portfolio, p: Proposal) -> None:
@@ -563,6 +647,36 @@ def _file_answer(p: Proposal) -> ImportPatch:
     ])  # fmt: skip
 
 
+def _rename_tag(session: Session, portfolio: Portfolio, p: Proposal) -> None:
+    tag = proposals.renamed_tag(session, p)
+    assert tag is not None  # `state` found it, under the same lock
+    tag.name, tag.name_key = tags.new_name(session, portfolio, tag, p.answer["tag_name"])
+    session.flush()
+
+
+def _change_portfolio(session: Session, portfolio: Portfolio, user: User, p: Proposal) -> None:
+    wanted = {"name": None, "language": None} | p.answer["portfolio"]
+    body = PortfolioPatch(name=wanted["name"], locale=wanted["language"])
+    portfolios.set_portfolio(session, user, portfolio, body)
+
+
+def _stop_suggesting(session: Session, p: Proposal) -> None:
+    details = session.get_one(Property, proposals.home_of(p))
+    details.notices_dismissed_to = proposals.notices_now(session, p)[-1]
+
+
+def _answer_address(
+    session: Session, settings: Settings, about: AddressQuestion, answer: str
+) -> None:
+    details = session.get_one(Property, about.account_id)
+    if about.matched is None:
+        properties.look_up_address(settings, details)
+        return
+    if not properties.settle_address(session, details, about.matched, answer == "yes"):
+        raise properties.address_changed()
+    session.refresh(details)
+
+
 def _record(
     session: Session, settings: Settings, portfolio: Portfolio, user: User, p: Proposal,
     q: Asked | None, healths: dict[int, AccountHealth],
@@ -582,6 +696,15 @@ def _record(
         return
     if kind is Kind.ACCOUNT:
         _add_account(session, portfolio, p)
+        return
+    if kind is Kind.TAG_NAME:
+        _rename_tag(session, portfolio, p)
+        return
+    if kind is Kind.PORTFOLIO:
+        _change_portfolio(session, portfolio, user, p)
+        return
+    if kind is Kind.NOTICES:
+        _stop_suggesting(session, p)
         return
     if q is None:
         tags.add_tags(session, portfolio, proposals.tagged_security(p), p.answer["tags"])
@@ -621,6 +744,8 @@ def _record(
                          about.duplicate_id, answer == "same")  # fmt: skip
     elif isinstance(about, KindQuestionOut):
         answer_kind(session, portfolio.id, False, True, about.security_id, SecurityKind(answer))
+    elif isinstance(about, AddressQuestion):
+        _answer_address(session, settings, about, answer)
     elif isinstance(about, FileQuestion) and about.pair is not None:
         imports.answer_file_row(session, settings, portfolio, user, about.imp.id,
                                 about.pair.row.number, about.pair.other.key, p)  # fmt: skip
@@ -678,6 +803,21 @@ def approve_proposals(
     """Record the chosen answers, each if its question is still open and reads as it was shown.
     One that doesn't, or that can't be recorded any more, is left as it is and listed; the others
     are recorded all the same."""
+    ids = {c.id for c in body.proposals}
+    names = any(
+        p.id in ids and proposals.kind_of(p.subject) is Kind.PORTFOLIO
+        for p in proposals.waiting_for(session, portfolio.id)
+    )
+    # A portfolio's name is checked and kept under one lock until the commit, taken before the
+    # portfolio's own as the route that renames one does.
+    with portfolios.names_lock(session) if names else nullcontext():
+        return _approve(body, session, portfolio, settings, user, db, tasks)
+
+
+def _approve(
+    body: ApproveProposalsIn, session: Session, portfolio: Portfolio, settings: Settings,
+    user: User, db: Database, tasks: BackgroundTasks,
+) -> ApprovedOut:  # fmt: skip
     lock_portfolio(session, portfolio)
     session.expire_all()
     if not still_manages(session, user, portfolio):
@@ -694,12 +834,8 @@ def approve_proposals(
         chosen = {c.id: c for c in body.proposals}
         refused |= {i: _gone(session, portfolio.id, i) for i in chosen.keys() - found.keys()}
         asked = proposals.by_subject(proposals.asked_now(session, settings, portfolio.id))
-        order = sorted(
-            chosen.keys() & found.keys(),
-            key=lambda i: (ORDER.index(proposals.kind_of(found[i].subject)), i),
-        )
-        for id_ in order:
-            p = found[id_]
+        for p in _in_order([found[i] for i in chosen.keys() & found.keys()]):
+            id_ = p.id
             kind = proposals.kind_of(p.subject)
             if kind is Kind.TRANSFER:
                 # After the quiet days and splits (ORDER), which change it.

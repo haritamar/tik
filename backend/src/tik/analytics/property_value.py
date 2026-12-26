@@ -442,6 +442,20 @@ def trying(session: Session, account_id: int, value: Entered) -> Iterator[None]:
         del session.info[TRIED]
 
 
+def missing_notices(session: Session, details: Property, today: date) -> list[date]:
+    """The months whose mortgage notice tik suggests adding: not those the person said to stop
+    suggesting."""
+    home = load_home(session, session.get_one(Account, details.account_id))
+    if home is None or home.interest is None:
+        return []
+    return suggested_notices(home.interest, details.notices_dismissed_to, today)
+
+
+def suggested_notices(interest: LoanInterest, dismissed_to: date | None, today: date) -> list[date]:
+    found = interest.missing(today)
+    return [m for m in found if dismissed_to is None or m > dismissed_to]
+
+
 def load_home(session: Session, account: Account, rows: Iterable[Transaction] = ()) -> Home | None:
     """The property an account is, with the renovations among its `rows`; None for any other
     account, and for a property with no value yet."""

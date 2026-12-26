@@ -10,6 +10,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from tik.access import lock_portfolio
 from tik.api.deps import PortfolioDep, SessionDep, WritablePortfolioDep, WritableSessionDep
 from tik.api.errors import ApiError, not_found
 from tik.api.guard import NoRebuild
@@ -124,6 +125,16 @@ def add_tags(session: Session, portfolio: Portfolio, security_id: int, names: li
     session.flush()
 
 
+def new_name(
+    session: Session, portfolio: Portfolio, tag: PortfolioTag, given: str
+) -> tuple[str, str]:
+    """The name `given` to the tag, as kept, and its key. Errors: as `rename_tag`."""
+    name, key = _clean(given)
+    if _taken(session, portfolio, key, ignore=tag.id):
+        raise ApiError(409, "tag_exists", "the portfolio already has a tag with this name")
+    return name, key
+
+
 @router.get("/tags", operation_id="listTags")
 def list_tags(session: SessionDep, portfolio: PortfolioDep) -> list[TagOut]:
     """The portfolio's tags by name, each with the securities it labels."""
@@ -144,11 +155,10 @@ def rename_tag(
     tag_id: Id, body: TagIn, session: WritableSessionDep, portfolio: WritablePortfolioDep
 ) -> TagOut:
     """Rename a tag. Errors: bad_tag_name, tag_exists (409)."""
+    lock_portfolio(session, portfolio)  # as an approval of a proposed name does
+    session.expire_all()
     tag = _tag(session, portfolio, tag_id)
-    name, key = _clean(body.name)
-    if _taken(session, portfolio, key, ignore=tag.id):
-        raise ApiError(409, "tag_exists", "the portfolio already has a tag with this name")
-    tag.name, tag.name_key = name, key
+    tag.name, tag.name_key = new_name(session, portfolio, tag, body.name)
     _save(session)
     return next(t for t in _tags(session, portfolio) if t.id == tag_id)
 
@@ -158,6 +168,8 @@ def rename_tag(
 )
 def delete_tag(tag_id: Id, session: WritableSessionDep, portfolio: WritablePortfolioDep) -> None:
     """Delete a tag and take it off its securities."""
+    lock_portfolio(session, portfolio)  # an approval may be giving it another name
+    session.expire_all()
     tag = _tag(session, portfolio, tag_id)
     session.execute(delete(SecurityTag).where(SecurityTag.portfolio_tag_id == tag.id))
     session.delete(tag)

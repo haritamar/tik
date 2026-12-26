@@ -22,7 +22,13 @@ from tik.analytics.loan_interest import InterestBasis, LoanInterest, last_due
 from tik.analytics.loans import prepared_years
 from tik.analytics.market import Market
 from tik.analytics.property_returns import Figures, Standing, property_figures, try_value
-from tik.analytics.property_value import FOR_PURCHASE, PropertyEstimate, load_home
+from tik.analytics.property_value import (
+    FOR_PURCHASE,
+    PropertyEstimate,
+    load_home,
+    missing_notices,
+    suggested_notices,
+)
 from tik.analytics.returns import Return
 from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
 from tik.api.deps import (
@@ -70,6 +76,7 @@ from tik.api.property_schemas import (
 )
 from tik.api.routes.analytics import summary_figures
 from tik.api.schemas import MAX_ID, ComparisonOut, Id
+from tik.config import Settings
 from tik.db.enums import AddressCheck, PaidBy, PropertyItem, SentKind, SentStatus
 from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
 from tik.file_codes import FileCode
@@ -218,11 +225,6 @@ def _out(session: Session, details: Property) -> PropertyOut:
     )  # fmt: skip
 
 
-def _missing(interest: LoanInterest, dismissed_to: date | None) -> list[date]:
-    found = interest.missing(local_today())
-    return [m for m in found if dismissed_to is None or m > dismissed_to]
-
-
 def _mortgage(interest: LoanInterest, dismissed_to: date | None, prepared: set[int]) -> MortgageOut:
     years = [
         MortgageYearOut(
@@ -236,7 +238,8 @@ def _mortgage(interest: LoanInterest, dismissed_to: date | None, prepared: set[i
         )
         for y in reversed(interest.years(last_due(local_today())))
     ]  # fmt: skip
-    return MortgageOut(years=years, missing_notices=_missing(interest, dismissed_to))
+    missing = suggested_notices(interest, dismissed_to, local_today())
+    return MortgageOut(years=years, missing_notices=missing)
 
 
 def _given(body: PropertyValueIn) -> Value:
@@ -520,6 +523,50 @@ def remove_property(
     release_files(session, settings, raw_files)
 
 
+def look_up_address(settings: Settings, details: Property) -> bool:
+    """Whether it will be: an address already looked up isn't asked for again. Errors: as
+    `check_address`."""
+    if not settings.address_lookup:
+        raise ApiError(409, "address_lookup_off", "looking addresses up is turned off")
+    if details.address_check not in (None, AddressCheck.FAILED):
+        return False
+    if not ask(details):
+        raise ApiError(422, "address_incomplete", "the address needs a street and a city")
+    return True
+
+
+def settle_address(session: Session, details: Property, matched: str, correct: bool) -> bool:
+    """Whether `matched` was still what is suggested for this address, and is answered now. One
+    statement that looks and writes: an edit of the address may come in at any moment."""
+    values: dict[str, object] = {"address_check": AddressCheck.CONFIRMED}
+    if not correct:
+        values = {"address_check": AddressCheck.NOT_FOUND, "matched_address": None,
+                  "latitude": None, "longitude": None}  # fmt: skip
+    done = session.scalar(
+        update(Property)
+        .where(
+            Property.account_id == details.account_id,
+            Property.address_check == AddressCheck.SUGGESTED,
+            Property.matched_address == matched,
+            Property.street.is_not_distinct_from(details.street),
+            Property.city.is_not_distinct_from(details.city),
+        )
+        .values(**values)
+        .returning(Property.account_id)
+        .execution_options(synchronize_session=False)
+    )
+    return done is not None
+
+
+def address_changed() -> ApiError:
+    return ApiError(409, "address_changed", "the address or its check changed: look again")
+
+
+def _address_answered(session: Session, details: Property) -> None:
+    portfolio_id = session.get_one(Account, details.account_id).portfolio_id
+    proposals.answered(session, portfolio_id, proposals.address_subject(details.account_id))
+
+
 @router.post(
     "/properties/{account_id}/address",
     dependencies=[NoRebuild],
@@ -535,10 +582,8 @@ def check_address(
     """Have the address looked up, if it wasn't or the lookup failed; an address already looked up
     isn't asked for again. Errors: address_incomplete (422: it needs a street and a city),
     address_lookup_off (409: TIK_ADDRESS_LOOKUP=0)."""
-    if not settings.address_lookup:
-        raise ApiError(409, "address_lookup_off", "looking addresses up is turned off")
-    if details.address_check in (None, AddressCheck.FAILED) and not ask(details):
-        raise ApiError(422, "address_incomplete", "the address needs a street and a city")
+    if look_up_address(settings, details):
+        _address_answered(session, details)
     _save(session)
     preview_again()
     return _out(session, details)
@@ -554,27 +599,10 @@ def answer_address(
 ) -> PropertyOut:
     """Whether the suggested address is the property's. Error: address_changed (409: this isn't
     what is suggested now)."""
-    values: dict[str, object] = {"address_check": AddressCheck.CONFIRMED}
-    if not body.correct:
-        values = {"address_check": AddressCheck.NOT_FOUND, "matched_address": None,
-                  "latitude": None, "longitude": None}  # fmt: skip
-    # One statement that looks and writes: an edit of the address may come in at any moment.
-    done = session.scalar(
-        update(Property)
-        .where(
-            Property.account_id == details.account_id,
-            Property.address_check == AddressCheck.SUGGESTED,
-            Property.matched_address == body.matched,
-            Property.street.is_not_distinct_from(details.street),
-            Property.city.is_not_distinct_from(details.city),
-        )
-        .values(**values)
-        .returning(Property.account_id)
-        .execution_options(synchronize_session=False)
-    )
-    if done is None:
+    if not settle_address(session, details, body.matched, body.correct):
         session.rollback()
-        raise ApiError(409, "address_changed", "the address or its check changed: look again")
+        raise address_changed()
+    _address_answered(session, details)
     _save(session)
     session.refresh(details)
     return _out(session, details)
@@ -763,13 +791,16 @@ def save_comparable_sales(
     dependencies=[NoRebuild],
     operation_id="dismissMortgageNotices",
 )
-def dismiss_notices(session: WritableSessionDep, details: WritablePropertyDep) -> PropertyOut:
+def dismiss_notices(
+    account_id: Id, session: WritableSessionDep, portfolio: WritablePortfolioDep
+) -> PropertyOut:
     """Stop suggesting the mortgage notices that are missing now (the bank may not offer old ones
     any more). A later month that is missing is suggested again."""
-    home = load_home(session, session.get_one(Account, details.account_id))
-    if home is not None and home.interest is not None:
-        missing = _missing(home.interest, details.notices_dismissed_to)
-        if missing:
-            details.notices_dismissed_to = missing[-1]
-            _save(session)
+    lock_portfolio(session, portfolio)  # as an approval of an assistant's suggestion does
+    session.expire_all()
+    details = _details(session, portfolio.id, account_id)
+    missing = missing_notices(session, details, local_today())
+    if missing:
+        details.notices_dismissed_to = missing[-1]
+        _save(session)
     return _out(session, details)

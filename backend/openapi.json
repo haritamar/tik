@@ -11228,6 +11228,44 @@
         ],
         "title": "AddressAnswerIn"
       },
+      "AddressAskedOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "address": {
+            "type": "string",
+            "title": "Address",
+            "description": "as the property has it"
+          },
+          "matched": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched",
+            "description": "what was found for it. null: it isn't looked up"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "name",
+          "address",
+          "matched"
+        ],
+        "title": "AddressAskedOut",
+        "description": "Whether the address that was found is the property's, or whether to look it up."
+      },
       "AddressCheck": {
         "type": "string",
         "enum": [
@@ -17878,6 +17916,35 @@
         "title": "NoteOut",
         "description": "A message the UI translates: `code` names it, `params` fill it in (dates as ISO strings,\nmoney and quantities as decimal strings, a security as `security_id` and `security_name`).\n`text` is the English wording, for a code the UI doesn't know."
       },
+      "NoticesAskedOut": {
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "months": {
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "type": "array",
+            "title": "Months",
+            "description": "the first day of each"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "name",
+          "months"
+        ],
+        "title": "NoticesAskedOut",
+        "description": "Nor this: missing mortgage notices that tik would stop suggesting."
+      },
       "NotificationKind": {
         "type": "string",
         "enum": [
@@ -18475,6 +18542,55 @@
           "gain"
         ],
         "title": "PointOut"
+      },
+      "PortfolioAskedOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/PortfolioChangeOut"
+            },
+            "type": "array",
+            "title": "Changes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "changes"
+        ],
+        "title": "PortfolioAskedOut",
+        "description": "Nor this: the portfolio's own name or language."
+      },
+      "PortfolioChangeOut": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "name",
+              "language"
+            ],
+            "title": "Field"
+          },
+          "now": {
+            "type": "string",
+            "title": "Now"
+          },
+          "proposed": {
+            "type": "string",
+            "title": "Proposed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "now",
+          "proposed"
+        ],
+        "title": "PortfolioChangeOut"
       },
       "PortfolioGroup": {
         "type": "string",
@@ -20771,6 +20887,46 @@
                 "type": "null"
               }
             ]
+          },
+          "address": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AddressAskedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tag_name": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TagNameOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "portfolio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PortfolioAskedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoticesAskedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -20792,7 +20948,7 @@
           "answer": {
             "type": "string",
             "title": "Answer",
-            "description": "none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · correct_value · new_account · of a waiting file: account, new, period, date, dates, same, different (row_same)"
+            "description": "none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · correct_value · new_account · of a waiting file: account, new, period, date, dates, same, different (row_same) · of a property's address: yes, no, look_up · tag_name · portfolio · notices"
           },
           "account_id": {
             "anyOf": [
@@ -24596,6 +24752,30 @@
           "name"
         ],
         "title": "TagIn"
+      },
+      "TagNameOut": {
+        "properties": {
+          "tag_id": {
+            "type": "integer",
+            "title": "Tag Id"
+          },
+          "now": {
+            "type": "string",
+            "title": "Now"
+          },
+          "proposed": {
+            "type": "string",
+            "title": "Proposed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tag_id",
+          "now",
+          "proposed"
+        ],
+        "title": "TagNameOut",
+        "description": "No question of tik's: another name for one of the portfolio's tags."
       },
       "TagOut": {
         "properties": {

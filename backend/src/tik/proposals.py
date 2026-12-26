@@ -1,5 +1,6 @@
-"""Answers that a person's assistant proposed to tik's questions, tags for a security, a new
-property, an existing one's details or a correction to its saved value, and a new account
+"""Answers that a person's assistant proposed to tik's questions, tags for a security, a tag's or
+the portfolio's new name, mortgage notices to stop suggesting, a new property, an existing one's
+details or a correction to its saved value, and a new account
 (docs/plan/21-connector-for-ai-assistants.md, "Proposed answers" and the sections after it): what
 each is about, whether it still fits, and storing them. `tik.connector.proposing`,
 `tik.connector.homes`, `tik.connector.value_corrections` and `tik.connector.new_accounts` take them
@@ -26,6 +27,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from tik import accounts, waiting
+from tik.analytics.property_value import missing_notices
 from tik.config import Settings
 from tik.db.enums import (
     AccountKind,
@@ -38,6 +40,7 @@ from tik.db.enums import (
 from tik.db.models import (
     Account,
     Import,
+    Portfolio,
     PortfolioTag,
     Property,
     PropertyValue,
@@ -46,10 +49,11 @@ from tik.db.models import (
     Transaction,
 )
 from tik.properties import Alike, Value, alike, name_key
+from tik.reconcile.freshness import local_today
 from tik.reconcile.kind_questions import ANSWERS
 from tik.reconcile.transfers import row_key
 from tik.text import normalize_text
-from tik.waiting import AlikePair, FileAsks, FileQuestion, TransferOut
+from tik.waiting import AddressQuestion, AlikePair, FileAsks, FileQuestion, TransferOut
 
 if TYPE_CHECKING:
     from tik.api.analytics_schemas import (
@@ -64,7 +68,7 @@ if TYPE_CHECKING:
 
     type About = (
         QuietOut | SplitQuestionOut | TrackLinkOut | ClosedOut | SameFundOut | KindQuestionOut
-        | TransferOut | Import | FileQuestion
+        | TransferOut | Import | FileQuestion | AddressQuestion
     )  # fmt: skip
 
 MOST_WAITING = 50  # per portfolio
@@ -92,8 +96,12 @@ class Kind(StrEnum):
     FILE_DATE = "file_date"
     FILE_ROW_DATES = "file_row_dates"
     FILE_ROW_SAME = "file_row_same"
+    ADDRESS = "address"  # whether the address found is a property's, or to have it looked up
     TAGS = "tags"  # no question: tags the assistant suggests
-    HOME = "home"  # nor these: a new property,
+    TAG_NAME = "tag_name"  # nor these: another name for a tag,
+    PORTFOLIO = "portfolio"  # for the portfolio, or its language,
+    NOTICES = "notices"  # a mortgage's notices to stop suggesting,
+    HOME = "home"  # a new property,
     DETAILS = "details"  # what to change in one,
     VALUE = "value"  # a correction to a value it has,
     ACCOUNT = "account"  # and a new account
@@ -164,6 +172,22 @@ def file_subject(import_id: int, asks: FileAsks) -> str:
 def row_subject(import_id: int, number: int, other: str) -> str:
     """Whether a manual file's row is the added row that has the fingerprint `other`."""
     return f"{file_subject(import_id, FileAsks.ROW_SAME)}:{number}:{other}"
+
+
+def address_subject(account_id: int) -> str:
+    return f"{Kind.ADDRESS}:{account_id}"
+
+
+def notices_subject(account_id: int) -> str:
+    return f"{Kind.NOTICES}:{account_id}"
+
+
+def tag_name_subject(tag_id: int) -> str:
+    return f"{Kind.TAG_NAME}:{tag_id}"
+
+
+def portfolio_subject(portfolio_id: int) -> str:
+    return f"{Kind.PORTFOLIO}:{portfolio_id}"
 
 
 def tags_subject(security_id: int) -> str:
@@ -319,6 +343,16 @@ def _of_file(session: Session, q: FileQuestion) -> Asked:
     return Asked(q.key, subject, _hash([subject, reads]), shown, q, reading=q.reading)
 
 
+def _of_address(q: AddressQuestion) -> Asked:
+    subject = address_subject(q.account_id)
+    offers: tuple[Answer, ...] = ({"answer": "look_up"},)
+    if q.matched is not None:
+        offers = ({"answer": "yes"}, {"answer": "no"})
+    return Asked(
+        q.key, subject, _hash([subject, q.street, q.city, q.matched]), astuple(q), q, offers
+    )  # fmt: skip
+
+
 def file_now(session: Session, portfolio_id: int, subject: str) -> dict[str, Asked]:
     """The question about one file as it is asked now, by its subject (empty: it isn't asked): an
     answer about another file can change it, by making an account."""
@@ -336,6 +370,7 @@ def asked_now(session: Session, settings: Settings, portfolio_id: int) -> list[A
         *(_asked(session, w) for w in waiting.questions(session, settings, portfolio_id)),
         *(_of_file(session, q) for q in waiting.file_questions(session, portfolio_id)),
         *(_actions(imp) for imp in waiting.action_files(session, portfolio_id)),
+        *(_of_address(q) for q in waiting.address_questions(session, settings, portfolio_id)),
     ]
 
 
@@ -379,7 +414,7 @@ def tags_of(session: Session, portfolio_id: int, security_id: int) -> set[str]:
 
 
 def tagged_security(p: Proposal) -> int:
-    return int(p.subject.partition(":")[2])
+    return _about_id(p)
 
 
 @dataclass(frozen=True)
@@ -461,6 +496,30 @@ def accounts_alike_now(session: Session, p: Proposal) -> list[accounts.Alike]:
                           number=new.number)  # fmt: skip
 
 
+def tag_digest(tag: PortfolioTag) -> str:
+    """Which tag it is, whatever its name: its id alone could come to be a later tag's."""
+    return _hash([tag.id, tag.created_at.isoformat()])
+
+
+def renamed_tag(session: Session, p: Proposal) -> PortfolioTag | None:
+    """The tag that a new name is proposed for; None once it was deleted."""
+    tag = session.get(PortfolioTag, _about_id(p))
+    if tag is None or tag.portfolio_id != p.portfolio_id or tag_digest(tag) != p.asked:
+        return None
+    return tag
+
+
+def notices_now(session: Session, p: Proposal) -> list[date]:
+    """The months to stop suggesting: of those it was about, the ones still missing. A month that
+    came to be missing since isn't among them, and goes on being suggested."""
+    account = session.get(Account, home_of(p))
+    details = session.get(Property, home_of(p))
+    if account is None or details is None or account.portfolio_id != p.portfolio_id:
+        return []
+    through = date.fromisoformat(p.answer["through"])
+    return [m for m in missing_notices(session, details, local_today()) if m <= through]
+
+
 type Detail = str | bool | Decimal | None
 
 
@@ -490,8 +549,20 @@ def changes_to(session: Session, account_id: int, wanted: dict[str, Any]) -> lis
     return found
 
 
-def home_of(p: Proposal) -> int:
+def portfolio_changes(session: Session, p: Proposal) -> list[Change]:
+    """What of the portfolio itself approving would change."""
+    portfolio = session.get_one(Portfolio, p.portfolio_id)
+    now = {"name": portfolio.name, "language": portfolio.locale.value}
+    wanted: dict[str, str] = p.answer["portfolio"]
+    return [Change(f, now[f], value) for f, value in wanted.items() if now[f] != value]
+
+
+def _about_id(p: Proposal) -> int:
     return int(p.subject.partition(":")[2])
+
+
+def home_of(p: Proposal) -> int:
+    return _about_id(p)
 
 
 def changes_now(session: Session, p: Proposal) -> list[Change]:
@@ -578,6 +649,13 @@ def state(
         wanted = {normalize_text(name).casefold() for name in p.answer["tags"]}
         have = tags_of(session, p.portfolio_id, security_id)
         return State.OPEN if security_id in held and wanted - have else State.GONE
+    if kind_of(p.subject) is Kind.TAG_NAME:  # renamed since: shown with the name it has now
+        tag = renamed_tag(session, p)
+        return State.GONE if tag is None or tag.name == p.answer["tag_name"] else State.OPEN
+    if kind_of(p.subject) is Kind.PORTFOLIO:
+        return State.OPEN if portfolio_changes(session, p) else State.GONE
+    if kind_of(p.subject) is Kind.NOTICES:
+        return State.OPEN if notices_now(session, p) else State.GONE
     if kind_of(p.subject) in (Kind.HOME, Kind.ACCOUNT):
         return State.OPEN
     if kind_of(p.subject) is Kind.DETAILS:  # one that changed since is shown as it is now
@@ -638,6 +716,12 @@ def token(session: Session, p: Proposal, q: Asked | None) -> str:
         shown = [astuple(a) for a in alike_now(session, p)]
     elif kind_of(p.subject) is Kind.ACCOUNT:
         shown = [astuple(a) for a in accounts_alike_now(session, p)]
+    elif kind_of(p.subject) is Kind.TAG_NAME and (tag := renamed_tag(session, p)) is not None:
+        shown = [tag.name]
+    elif kind_of(p.subject) is Kind.PORTFOLIO:
+        shown = [astuple(c) for c in portfolio_changes(session, p)]
+    elif kind_of(p.subject) is Kind.NOTICES:
+        shown = [session.get_one(Account, home_of(p)).display_name, notices_now(session, p)]
     elif kind_of(p.subject) is Kind.DETAILS:
         shown = [session.get_one(Account, home_of(p)).display_name,
                  [astuple(c) for c in changes_now(session, p)]]  # fmt: skip
@@ -694,7 +778,8 @@ def forget_property(session: Session, portfolio_id: int, account_id: int) -> Non
     now = datetime.now(UTC)
     for p in waiting_for(session, portfolio_id):
         kind = kind_of(p.subject)
-        if (kind is Kind.DETAILS and home_of(p) == account_id) or (
+        of_one = kind in (Kind.DETAILS, Kind.ADDRESS, Kind.NOTICES)
+        if (of_one and home_of(p) == account_id) or (
             kind is Kind.VALUE and corrected_value(p)[0] == account_id
         ):
             end(p, now)

@@ -31,27 +31,35 @@ export function monthRuns(months: readonly string[]): [string, string][] {
   return runs;
 }
 
-function MissingNotices({ property }: { property: Property }) {
+/** Months in words, each run of them as one range. */
+export function useMonthsText(): (months: readonly string[]) => string {
   const { t } = useTranslation();
   const { language } = useLanguage();
-  const { canManage } = usePortfolioScope();
-  const dismiss = useDismissMortgageNotices(property.account_id);
-  const missing = property.mortgage?.missing_notices ?? [];
-  if (!canManage || missing.length === 0) return null;
   const month = (iso: string) =>
     new Intl.DateTimeFormat(language, { month: "long", year: "numeric", timeZone: "UTC" }).format(
       new Date(`${iso.slice(0, 7)}-01T00:00:00Z`),
     );
-  const runs = monthRuns(missing);
-  const pieces = runs
-    .slice(0, MOST_SHOWN)
-    .map(([from, to]) =>
-      from === to ? month(from) : t("data.mortgage.range", { from: month(from), to: month(to) }),
+  return (months) => {
+    const runs = monthRuns(months);
+    const pieces = runs
+      .slice(0, MOST_SHOWN)
+      .map(([from, to]) =>
+        from === to ? month(from) : t("data.mortgage.range", { from: month(from), to: month(to) }),
+      );
+    const rest = runs.length - pieces.length;
+    return new Intl.ListFormat(language, { type: "conjunction" }).format(
+      rest > 0 ? [...pieces, t("data.mortgage.more", { count: rest })] : pieces,
     );
-  const rest = runs.length - pieces.length;
-  const months = new Intl.ListFormat(language, { type: "conjunction" }).format(
-    rest > 0 ? [...pieces, t("data.mortgage.more", { count: rest })] : pieces,
-  );
+  };
+}
+
+function MissingNotices({ property }: { property: Property }) {
+  const { t } = useTranslation();
+  const monthsText = useMonthsText();
+  const { canManage } = usePortfolioScope();
+  const dismiss = useDismissMortgageNotices(property.account_id);
+  const missing = property.mortgage?.missing_notices ?? [];
+  if (!canManage || missing.length === 0) return null;
   return (
     <Box
       component="article"
@@ -66,7 +74,7 @@ function MissingNotices({ property }: { property: Property }) {
     >
       <Stack gap={10}>
         <Text fz={15} lh={1.5}>
-          {t("data.mortgage.missing", { name: property.name, months })}
+          {t("data.mortgage.missing", { name: property.name, months: monthsText(missing) })}
         </Text>
         <Text fz={14} c={token("muted")} lh={1.5}>
           {t("data.mortgage.how")}

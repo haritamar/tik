@@ -359,7 +359,9 @@ def _mortgages(session: Session, portfolio: Portfolio, names: Names) -> Iterator
                 f"{day(start)} to {day(end)}, so tik can't show each month's interest then.",
                 "Only a suggestion, nothing waits on it: the bank's notice of each of those "
                 f"months, added on Data. {OF_ANY_BANK} Without them, a year's interest is known "
-                "only from the bank's yearly statement, once that is in.",
+                "only from the bank's yearly statement, once that is in. When they "
+                "can't be had, as when the bank keeps no old ones, propose_answers suggests to "
+                "stop asking for them.",
                 account, start=start, end=end,
             )  # fmt: skip
         for y in p.mortgage.years:

@@ -3537,6 +3537,26 @@ export interface components {
       correct: boolean;
     };
     /**
+     * AddressAskedOut
+     * @description Whether the address that was found is the property's, or whether to look it up.
+     */
+    AddressAskedOut: {
+      /** Account Id */
+      account_id: number;
+      /** Name */
+      name: string;
+      /**
+       * Address
+       * @description as the property has it
+       */
+      address: string;
+      /**
+       * Matched
+       * @description what was found for it. null: it isn't looked up
+       */
+      matched: string | null;
+    };
+    /**
      * AddressCheck
      * @description How far the lookup of a property's address got (`tik.marketdata.geocode`). None: it wasn't
      *     looked up.
@@ -6441,6 +6461,21 @@ export interface components {
       text: string;
     };
     /**
+     * NoticesAskedOut
+     * @description Nor this: missing mortgage notices that tik would stop suggesting.
+     */
+    NoticesAskedOut: {
+      /** Account Id */
+      account_id: number;
+      /** Name */
+      name: string;
+      /**
+       * Months
+       * @description the first day of each
+       */
+      months: string[];
+    };
+    /**
      * NotificationKind
      * @description What a user may be told on a device, each with a switch (old#357, old#360; `tik.notify`).
      * @enum {string}
@@ -6711,6 +6746,28 @@ export interface components {
        * @description value - contributions
        */
       gain: string;
+    };
+    /**
+     * PortfolioAskedOut
+     * @description Nor this: the portfolio's own name or language.
+     */
+    PortfolioAskedOut: {
+      /** Name */
+      name: string;
+      /** Changes */
+      changes: components["schemas"]["PortfolioChangeOut"][];
+    };
+    /** PortfolioChangeOut */
+    PortfolioChangeOut: {
+      /**
+       * Field
+       * @enum {string}
+       */
+      field: "name" | "language";
+      /** Now */
+      now: string;
+      /** Proposed */
+      proposed: string;
     };
     /**
      * PortfolioGroup
@@ -7711,12 +7768,16 @@ export interface components {
       details?: components["schemas"]["HomeDetailsOut"] | null;
       value_correction?: components["schemas"]["ValueCorrectionOut"] | null;
       new_account?: components["schemas"]["NewAccountOut"] | null;
+      address?: components["schemas"]["AddressAskedOut"] | null;
+      tag_name?: components["schemas"]["TagNameOut"] | null;
+      portfolio?: components["schemas"]["PortfolioAskedOut"] | null;
+      notices?: components["schemas"]["NoticesAskedOut"] | null;
     };
     /** ProposedAnswerOut */
     ProposedAnswerOut: {
       /**
        * Answer
-       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · correct_value · new_account · of a waiting file: account, new, period, date, dates, same, different (row_same)
+       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · correct_value · new_account · of a waiting file: account, new, period, date, dates, same, different (row_same) · of a property's address: yes, no, look_up · tag_name · portfolio · notices
        */
       answer: string;
       /**
@@ -9435,6 +9496,18 @@ export interface components {
     TagIn: {
       /** Name */
       name: string;
+    };
+    /**
+     * TagNameOut
+     * @description No question of tik's: another name for one of the portfolio's tags.
+     */
+    TagNameOut: {
+      /** Tag Id */
+      tag_id: number;
+      /** Now */
+      now: string;
+      /** Proposed */
+      proposed: string;
     };
     /** TagOut */
     TagOut: {

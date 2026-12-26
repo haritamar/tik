@@ -39,12 +39,12 @@ from tik.importers.base import is_mortgage
 from tik.importers.kraken import LOCAL_TZ
 from tik.ingest.assign import DEFAULT_NAMES
 from tik.reconcile.kind_questions import ANSWERS
-from tik.waiting import AlikePair, FileAsks, FileQuestion, TransferOut
+from tik.waiting import AddressQuestion, AlikePair, FileAsks, FileQuestion, TransferOut
 
 Kind = Literal[
     "quiet_days", "split_or_trade", "transfer", "pension_track", "closed_account", "same_fund",
     "what_security", "file_account", "file_period", "file_date", "file_row_dates",
-    "file_row_same", "unknown_action",
+    "file_row_same", "unknown_action", "property_address",
 ]  # fmt: skip
 
 
@@ -521,10 +521,42 @@ def question_of_waiting(q: FileQuestion, names: Names) -> Question:
     )  # fmt: skip
 
 
+def _address(q: AddressQuestion, names: Names) -> Question:
+    account = names.account(q.account_id)
+    typed = f"{q.street}, {q.city}"
+    waits = "Only the map in the property's details waits for it. No figure does."
+    if q.matched is not None:
+        asks = (
+            f"The address of {called(account)} is written in tik as {typed}. The map service found "
+            f"{q.matched}. Is that the property's address?"
+        )
+        why = f"The two read differently, so tik asks before it shows the place. {waits}"
+        answers = [
+            option("yes", "It is. The property's details then show it on a map."),
+            option("no", "It isn't. There is then no map until the address is corrected, which "
+                   "propose_property_details can suggest."),
+        ]  # fmt: skip
+    else:
+        asks = f"Should tik look up the address of {called(account)}, {typed}, on a map?"
+        why = (
+            "The last lookup didn't work, and nothing tries again by itself."
+            if q.failed
+            else "It hasn't been looked up."
+        ) + f" {waits}"
+        answers = [option("look_up", "Look it up. When what is found reads differently, tik asks "
+                          "whether it is the property's address.")]  # fmt: skip
+    return Question(
+        id=q.key, kind="property_address", question=asks, why=why, answers=answers,
+        accounts=[account], securities=[], start=None, end=None,
+    )  # fmt: skip
+
+
 def question_for(
-    key: str, about: waiting.About | None, names: Names, session: Session
+    key: str, about: waiting.About | AddressQuestion | None, names: Names, session: Session
 ) -> Question:  # fmt: skip
-    """One of `waiting.questions`, as an assistant reads it."""
+    """One of `waiting.questions` or `address_questions`, as an assistant reads it."""
+    if isinstance(about, AddressQuestion):
+        return _address(about, names)
     if isinstance(about, QuietOut):
         found = _quiet(about, names)
     elif isinstance(about, SplitQuestionOut):
@@ -563,6 +595,11 @@ def list_open_questions() -> Annotated[CallToolResult, Questions]:
                 *(
                     question_of_file(imp, names)
                     for imp in waiting.action_files(session, who.portfolio_id)
+                ),
+                *(
+                    _address(q, names)
+                    for q in waiting.address_questions(session, settings(), who.portfolio_id)
+                    if names.has(q.account_id)
                 ),
             ],
             more_row_pairs=max(0, len(pairs) - MAX_PAIRS),
