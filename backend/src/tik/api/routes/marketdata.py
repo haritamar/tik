@@ -37,6 +37,8 @@ from tik.db.session import Database
 from tik.ingest import queue
 from tik.marketdata.failure import MISMATCH, reason_of_text
 from tik.marketdata.refresh import (
+    MOST_WITHOUT_EXPOSURE,
+    NO_EXPOSURE,
     SEPARATE,
     _describe,
     label,
@@ -217,7 +219,17 @@ def _job_out(
     """The job, with only the lines about the portfolio's securities (`mine`) and those caused by
     its own rows: a refresh covers every portfolio's, and each portfolio sees only their own."""
     result = with_current_prices(job.result_json or {}, mine, newest)
-    shown: list[str] = list(result.get("general", []))
+    # That most funds had no exposure figures is said only to a portfolio with such a fund: it says
+    # nothing to the others, and would show them that someone holds funds.
+    affected = any(
+        r["code"] == NO_EXPOSURE and r["security_id"] in mine for r in result.get("results", [])
+    )
+    hidden = {
+        r["text"]
+        for r in result.get("results", [])
+        if r["code"] == MOST_WITHOUT_EXPOSURE and not affected
+    }
+    shown: list[str] = [line for line in result.get("general", []) if line not in hidden]
     for security_id, text in result.get("securities", []):
         security = securities.get(security_id) if security_id in mine else None
         if security is None:  # not said, not even counted: it would show others hold more
@@ -237,6 +249,8 @@ def _job_out(
             params=with_reason(found["code"], found["params"], found["text"], True)))  # fmt: skip
     for found in result.get("results", []):
         security = None
+        if found["code"] == MOST_WITHOUT_EXPOSURE and not affected:
+            continue
         if found["security_id"] is not None:
             security = securities.get(found["security_id"])
             if found["security_id"] not in mine or security is None:

@@ -19,10 +19,21 @@ FUND_URL = "https://www.funder.co.il/fund/{number}"
 GRAPH_VAR = "var fundGraphData = "
 HOLDINGS_VAR = "var fundHoldingItemsData = "
 # The labels of the exposure lines among the holdings (as % of net assets, on the last trading
-# day), all in the group "other". Bonds: the positive exposure (the negative one is a hedge).
-EQUITY_LABEL = "שעור חשיפה למניות ביום המסחר האחרון"
-FX_LABEL = 'שעור חשיפה למט"ח ביום המסחר האחרון'
-BOND_LABEL = "חשיפה חיובית לאגח ביום מסחר אחרון"
+# day), all in the group "other". Funder's pages have two versions of each; matched exactly.
+# Bonds: the positive exposure (the negative one is a hedge).
+EQUITY_LABELS = ("שעור חשיפה למניות ביום המסחר האחרון", "חשיפה למניות ביום המסחר האחרון")
+FX_LABELS = ('שעור חשיפה למט"ח ביום המסחר האחרון', 'חשיפה למט"ח ביום המסחר האחרון')
+BOND_LABELS = ("חשיפה חיובית לאגח ביום מסחר אחרון", 'חשיפה חיובית לאג"ח ביום המסחר האחרון')
+# Each label's figure: the field of `Exposure` it gives.
+FIGURES = {
+    label: figure
+    for figure, labels in (
+        ("equity_pct", EQUITY_LABELS),
+        ("fx_pct", FX_LABELS),
+        ("bond_pct", BOND_LABELS),
+    )
+    for label in labels
+}
 CURRENCY = "ILA"  # agorot, as Yahoo would say; calibration against the reports checks it
 
 
@@ -86,7 +97,8 @@ def _percent(raw: object) -> Decimal:
 
 def parse_exposure(html: str) -> Exposure | None:
     """The fund's share, FX and bond exposure from the holdings JSON, or None when the page has
-    no such block, it is malformed, or none of the three lines is in it."""
+    no such block, it is malformed, none of the three lines is in it, or one is in it twice (under
+    either of its labels)."""
     start = html.find(HOLDINGS_VAR)
     if start < 0:
         return None
@@ -95,13 +107,13 @@ def parse_exposure(html: str) -> Exposure | None:
         data, _ = json.JSONDecoder().raw_decode(html, start + len(HOLDINGS_VAR))
         for group in data:
             for item in group["holdingItemsList"]:
-                name = item["aName"]
-                if name in (EQUITY_LABEL, FX_LABEL, BOND_LABEL):
-                    if name in found:
-                        return None  # two figures for one line: don't guess
-                    found[name] = _percent(item["perc"])
+                figure = FIGURES.get(item["aName"])
+                if figure is not None:
+                    if figure in found:
+                        return None  # two lines for one figure: don't guess
+                    found[figure] = _percent(item["perc"])
     except (KeyError, TypeError, ValueError, InvalidOperation):
         return None
     if not found:
         return None
-    return Exposure(found.get(EQUITY_LABEL), found.get(FX_LABEL), found.get(BOND_LABEL))
+    return Exposure(found.get("equity_pct"), found.get("fx_pct"), found.get("bond_pct"))

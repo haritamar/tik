@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import urllib.error
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal as D
 from email.message import Message
 
@@ -14,14 +14,22 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.fund_metadata import Basis, FundFacts
-from tik.db.enums import FetchStatus, PriceSource, PriceUnit, SecurityKind
-from tik.db.models import FundExposure, MarketdataFetch, Price
+from tik.api.routes.marketdata import job_out
+from tik.db.enums import (
+    FetchStatus,
+    JobKind,
+    JobStatus,
+    PriceSource,
+    PriceUnit,
+    SecurityKind,
+)
+from tik.db.models import FundExposure, Job, MarketdataFetch, Price
 from tik.marketdata import fund_catalog
 from tik.marketdata.fund_catalog import FundEntry
 from tik.marketdata.funder import (
-    BOND_LABEL,
-    EQUITY_LABEL,
-    FX_LABEL,
+    BOND_LABELS,
+    EQUITY_LABELS,
+    FX_LABELS,
     Exposure,
     FunderError,
     fund_url,
@@ -29,17 +37,22 @@ from tik.marketdata.funder import (
     parse_fund_page,
 )
 from tik.marketdata.kinds import derived_kind, priced_as_a_fund
-from tik.marketdata.refresh import RefreshReport, refresh_prices
+from tik.marketdata.refresh import RefreshReport, fund_outcomes, refresh_prices
 
 from .test_prices import TODAY, History, holding, security
 
 
-def holdings(equity: str | None = "98.5", fx: str | None = "12", bond: str | None = "3.25") -> str:
-    """The holdings block: groups of items, the exposure lines among those of the group "other"."""
+def holdings(
+    equity: str | None = "98.5", fx: str | None = "12", bond: str | None = "3.25", version: int = 0
+) -> str:
+    """The holdings block: groups of items, the exposure lines among those of the group "other",
+    under the labels' first or second version."""
     other = [{"aName": "invented holding", "perc": "40"}, {"aName": "x", "perc": "-1"}]
-    for label, value in ((EQUITY_LABEL, equity), (FX_LABEL, fx), (BOND_LABEL, bond)):
+    for labels, value in ((EQUITY_LABELS, equity), (FX_LABELS, fx), (BOND_LABELS, bond)):
         if value is not None:
-            other.append({"aName": label, "perc": value})
+            other.append({"aName": labels[version], "perc": value})
+    other += [{"aName": 'חשיפה שלילית לאג"ח ביום המסחר האחרון', "perc": "-7"},
+              {"aName": "חשיפה לסיכון אשראי - צד שלישי", "perc": "8"}]  # fmt: skip
     groups = [{"title": "other", "holdingItemsList": other},
               {"title": "deposits", "holdingItemsList": [{"aName": "d", "perc": "5"}]}]  # fmt: skip
     return f"var fundHoldingItemsData = {json.dumps(groups, ensure_ascii=False)};\n"
@@ -197,6 +210,33 @@ def raising(answer: str | Exception) -> Callable[[str], str]:
     return get
 
 
+def both_labels(labels: tuple[str, str]) -> str:
+    """A page with one figure under both of its labels."""
+    items = [{"aName": label, "perc": "50"} for label in labels]
+    groups = [{"title": "other", "holdingItemsList": items}]
+    return f"var fundHoldingItemsData = {json.dumps(groups, ensure_ascii=False)};\n"
+
+
+def test_the_labels_are_funders() -> None:
+    """As its pages spell them: a typo here would lose the figure without a failure."""
+    assert EQUITY_LABELS == (
+        "שעור חשיפה למניות ביום המסחר האחרון",
+        "חשיפה למניות ביום המסחר האחרון",
+    )
+    assert FX_LABELS == (
+        'שעור חשיפה למט"ח ביום המסחר האחרון',
+        'חשיפה למט"ח ביום המסחר האחרון',
+    )
+    assert BOND_LABELS == (
+        "חשיפה חיובית לאגח ביום מסחר אחרון",
+        'חשיפה חיובית לאג"ח ביום המסחר האחרון',
+    )
+
+
+def test_parse_exposure_under_the_other_labels() -> None:
+    assert parse_exposure(page([], holdings(version=1))) == Exposure(D("98.5"), D("12"), D("3.25"))
+
+
 def test_parse_exposure() -> None:
     assert parse_exposure(page([])) == Exposure(D("98.5"), D("12"), D("3.25"))
     assert parse_exposure(page([], holdings(bond=None))) == Exposure(D("98.5"), D("12"), None)
@@ -217,7 +257,10 @@ def test_parse_exposure() -> None:
         holdings("abc"),
         holdings("NaN"),
         holdings("1.0000000000001"),
-        holdings().replace(BOND_LABEL, EQUITY_LABEL),  # two figures for one line
+        holdings().replace(BOND_LABELS[0], EQUITY_LABELS[0]),  # two lines for one figure
+        both_labels(EQUITY_LABELS),
+        both_labels(FX_LABELS),
+        both_labels(BOND_LABELS),
     ],
 )
 def test_parse_exposure_none(block: str) -> None:
@@ -309,3 +352,50 @@ def test_without_any_stored_figure_the_band_is_used(
     _refresh(session, page([{"c": "2025-03-06", "p": 101.25}], ""))
     got = FundFacts(session).equity(fund_id, TODAY)
     assert got is not None and (got.pct, got.basis, got.estimated) == (D(20), Basis.BAND, True)
+
+
+@pytest.mark.parametrize(("without", "of", "said"), [(2, 3, True), (1, 2, False), (1, 1, False)])
+def test_most_funds_without_figures_is_said_once(
+    session: Session, without: int, of: int, said: bool
+) -> None:
+    """Exactly half is not most, and one fund alone has its own line."""
+    numbers = [f"510000{i}" for i in range(of)]
+    ids = []
+    for number in numbers:
+        fund = security(tase_number=number, name=f"Fund {number}", ticker="FUNDER")
+        holding(session, fund, date(2025, 3, 8), "101.30")
+        ids.append(fund.id)
+    bad = {fund_url(n) for n in numbers[:without]}
+
+    def get(url: str) -> str:
+        return page([{"c": "2025-03-06", "p": 101.25}], "" if url in bad else None)
+
+    report = RefreshReport()
+    refresh_prices(session, History({}), TODAY, report, get)
+    assert not report.failed
+    code = "funder_most_no_exposure"
+    assert [(i, lv) for i, lv, n in report.results if n.code == code] == (
+        [(None, "warning")] if said else [])  # fmt: skip
+    text = "Funder: most funds' pages have no exposure figures tik can read"
+    assert sum(line.startswith(text) for line in fund_outcomes(session, report)) == said
+
+    stored = {
+        "general": report.general,
+        "securities": report.securities,
+        "results": [
+            {"security_id": i, "level": level, "code": n.code, "params": n.params, "text": str(n)}
+            for i, level, n in report.results
+        ],
+    }
+    job = Job(kind=JobKind.MARKETDATA_REFRESH, status=JobStatus.SUCCEEDED,
+              created_at=datetime.now(UTC), result_json=stored)  # fmt: skip
+    session.add(job)
+    session.flush()
+
+    def shown(mine: set[int]) -> tuple[bool, bool]:
+        out = job_out(session, job, mine, 1)
+        return any(r.code == code for r in out.results), any(x.startswith(text) for x in out.lines)
+
+    assert shown({ids[0]}) == (said, said)  # a fund without figures is theirs
+    assert shown({ids[-1]} if of > without else set()) == (False, False)
+    assert shown(set()) == (False, False)
