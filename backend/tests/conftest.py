@@ -26,6 +26,8 @@ from tik.db.session import make_engine, sqlite_path
 
 from .fake_storage import FakeBucket, FakeBuckets
 
+pytest_plugins = ["tests.parts"]  # `--part=N/M`
+
 
 @event.listens_for(Engine, "connect")
 def _no_fsync(dbapi_connection: Any, _record: Any) -> None:
