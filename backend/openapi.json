@@ -16081,7 +16081,7 @@
                 "type": "null"
               }
             ],
-            "description": "the assistant that sent this file; null: a person added it, tik fetched it, or it is a batch that an assistant prepared"
+            "description": "the assistant that sent this file or asked tik to fetch it; null: a person added it, tik fetched it otherwise, or it is a batch that an assistant prepared"
           }
         },
         "type": "object",
@@ -22947,14 +22947,20 @@
             ],
             "title": "Assistant",
             "description": "what it calls itself"
+          },
+          "fetched": {
+            "type": "boolean",
+            "title": "Fetched",
+            "description": "tik fetched the report itself, because the assistant asked"
           }
         },
         "type": "object",
         "required": [
-          "assistant"
+          "assistant",
+          "fetched"
         ],
         "title": "SentByOut",
-        "description": "The assistant that sent an original file."
+        "description": "The assistant that sent an original file, or asked tik to fetch a report."
       },
       "SentFileOut": {
         "properties": {

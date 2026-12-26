@@ -1,8 +1,9 @@
 """`list_prepared`: what a person's assistants sent for this portfolio, and where it stands: the
 rows, the property values and the similar homes' sales they sent (`tik.connector.rows`,
 `tik.connector.values`, `tik.connector.sales`), the original files (`tik.sent_files`), the
-answers, properties and accounts they proposed (`tik.proposals`) and the shared data they suggested
-(`tik.suggestions`). The tools that prepare other data add to it."""
+reports they asked tik to fetch (`tik.connector.fetching`), the answers, properties and accounts
+they proposed (`tik.proposals`) and the shared data they suggested (`tik.suggestions`). The tools
+that prepare other data add to it."""
 
 from __future__ import annotations
 
@@ -16,7 +17,9 @@ from sqlalchemy.orm import Session
 
 from tik import proposals, suggestions
 from tik.access import portfolio_security_ids
+from tik.api.routes.marketdata import is_live
 from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
+from tik.connector.fetching import fetch_id, fetches_of, institution_of
 from tik.connector.homes import FIELDS
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, day, listed
 from tik.connector.new_accounts import INSTITUTIONS
@@ -24,7 +27,7 @@ from tik.connector.oauth import Caller
 from tik.connector.rows import batch_id
 from tik.connector.suggesting import in_words
 from tik.connector.value_corrections import FIELDS as VALUE_FIELDS
-from tik.db.enums import ImportStatus, ProposalStatus, ReportKind, SentKind, SentStatus
+from tik.db.enums import ImportStatus, JobStatus, ProposalStatus, ReportKind, SentKind, SentStatus
 from tik.db.models import ConnectorFile, Import, Proposal
 from tik.file_codes import FileCode
 from tik.importers.added_sales import VERSION as SALES_VERSION
@@ -85,11 +88,12 @@ class Prepared(BaseModel):
         "removed: rows, a document or a new property that were saved, and that the person removed "
         "later. "
         "ended: another answer replaced it, its question was answered otherwise, changed or went "
-        "away, 30 days passed, or tik has the suggested value from elsewhere. "
-        "reading: tik has the file and hasn't read it yet: ask again in a minute. failed: tik "
-        "couldn't take the file, and `says` has why"
+        "away, 30 days passed, or tik has the suggested value from elsewhere; a fetch that brought "
+        "nothing new. "
+        "reading: tik has the file and hasn't read it yet, or is fetching a report: ask again in a "
+        "minute. failed: tik couldn't take the file or fetch the report, and `says` has why"
     )
-    says: str | None = Field(None, description="of a file: what tik made of it")
+    says: str | None = Field(None, description="of a file or a fetch: what tik made of it")
     can_replace: bool = Field(
         False,
         description="rows, values, sales or a document this assistant may still send again "
@@ -248,6 +252,61 @@ def _files(session: Session, who: Caller) -> list[Prepared]:
     return out
 
 
+# Why a fetch failed, by its job's code: never the error's own words.
+IN_SETTINGS = "the person looks at them in Settings in tik"
+FETCH_FAILED = {
+    "keys_missing": f"the person's saved keys are gone: {IN_SETTINGS}",
+    "keys_unreadable": f"tik can't read the person's saved keys: {IN_SETTINGS}",
+    "token_expired": f"the token the person saved has expired: {IN_SETTINGS}",
+    "token_ip": "the token the person saved doesn't allow tik's address: they change it at the "
+    "institution",
+    "token_invalid": f"the institution doesn't know the token the person saved: {IN_SETTINGS}",
+    "fetch_refused": "the institution refused the connection, which doesn't have to mean that the "
+    "keys expired. Try later, or the person downloads the report there",
+    "stage_failed": "tik couldn't read what the institution sent",
+}
+COULDNT_FETCH = "it didn't get through. The person can try in tik, or you can later"
+
+
+def _fetches(session: Session, who: Caller) -> list[Prepared]:
+    names, out, settled = Names(session, who), [], 0
+    told: set[int] = set()  # several fetches can have found one report: the newest says it
+    for job in fetches_of(session, who):
+        result = job.result_json or {}
+        import_id = result.get("import_id")
+        if import_id in told:
+            continue
+        if import_id is not None:
+            told.add(import_id)
+        imp = None if import_id is None else session.get(Import, import_id)
+        says: str | None
+        status: Status
+        if job.status in (JobStatus.PENDING, JobStatus.RUNNING):
+            status, says = ("reading", None) if is_live(job) else ("failed", COULDNT_FETCH)
+        elif job.status is JobStatus.FAILED:
+            status, says = "failed", FETCH_FAILED.get(result.get("code", ""), COULDNT_FETCH)
+        elif import_id is None:
+            status, says = "ended", "nothing new: tik has this same report already"
+        elif imp is None:
+            status, says = "removed", None
+        else:
+            status = _file_status(imp)
+            says = _made_of(session, imp, status)
+        if status not in ("waiting", "reading"):
+            settled += 1
+            if settled > SETTLED:
+                continue
+        out.append(Prepared(
+            id=fetch_id(job),
+            what=f"a report for tik to fetch from {INSTITUTIONS[institution_of(job)]}",
+            account=names.account(imp.account_id)
+            if imp is not None and imp.account_id is not None and names.has(imp.account_id)
+            else None,  # made since the names were read
+            sent_at=job.created_at, status=status, says=says,
+        ))  # fmt: skip
+    return out
+
+
 def _answer(names: Names, said: dict[str, Any]) -> str:
     def on(value: str) -> str:
         return day(date.fromisoformat(value))
@@ -357,6 +416,7 @@ def list_prepared() -> Annotated[CallToolResult, AllPrepared]:
     with sessions()() as session:
         found = _batches(session, who)
         found += _files(session, who)
+        found += _fetches(session, who)
         found += _proposed(session, who)
         found += _suggestions(session, who)
         found.sort(key=lambda f: f.status != "waiting")  # what waits first, in the same order

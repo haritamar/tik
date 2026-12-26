@@ -21,12 +21,22 @@ import { ActionButton, errorCode, Note } from "./ui";
 // file"). They make no import, so they wait in a list of their own; opened, each is the card that
 // the same file gets when the person adds it. A report that one sent is in the list of files.
 
-/** Who sent a file, under its name. */
-export function SentBy({ assistant }: { assistant: string | null }) {
+/** Who sent a file, or asked tik to fetch it, under its name. */
+export function SentBy({
+  assistant,
+  fetched = false,
+}: {
+  assistant: string | null;
+  fetched?: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <span style={{ fontSize: 13, color: token("muted"), overflowWrap: "anywhere" }}>
-      {assistant === null ? t("data.sent.byAnon") : <Said>{t("data.sent.by", { assistant })}</Said>}
+      {assistant === null ? (
+        t(fetched ? "data.sent.fetchedForAnon" : "data.sent.byAnon")
+      ) : (
+        <Said>{t(fetched ? "data.sent.fetchedFor" : "data.sent.by", { assistant })}</Said>
+      )}
     </span>
   );
 }

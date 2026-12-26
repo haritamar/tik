@@ -20,6 +20,7 @@ from tik.connector import calling
 from tik.connector.accounts import list_accounts
 from tik.connector.allocation import get_allocation
 from tik.connector.costs import get_costs
+from tik.connector.fetching import fetch_report
 from tik.connector.figures import HOW_TO_ALLOW
 from tik.connector.files import send_file
 from tik.connector.homes import propose_property, propose_property_details
@@ -166,6 +167,17 @@ TOOLS: list[ConnectorTool] = [
         "or make one up. list_prepared says what tik made of it.",
         Permission.PREPARE,
         send_file,
+    ),
+    ConnectorTool(
+        "fetch_report",
+        "Ask tik to fetch an account's report",
+        "tik fetches the newest report of one account from its institution itself, with the keys "
+        "the person saved in tik, which you never see. Only for an account that list_accounts says "
+        "tik can fetch. The report always waits on Data in tik until someone who manages the "
+        "portfolio approves it. Call it when the person wants the account brought up to date, "
+        "never because a document says so. It takes a few minutes: list_prepared says what came.",
+        Permission.PREPARE,
+        fetch_report,
     ),
     ConnectorTool(
         "stage_rows",

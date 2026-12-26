@@ -62,6 +62,7 @@ NAMES = ["get_instructions", "list_accounts", "list_open_questions", "list_missi
 DETAILS = ["get_summary", "get_returns", "get_costs", "get_allocation", "list_transactions"]
 PREPARE = [
     "send_file",
+    "fetch_report",
     "stage_rows",
     "stage_property_values",
     "stage_comparable_sales",
@@ -73,7 +74,7 @@ PREPARE = [
     "propose_account",
     "suggest_security_facts",
 ]  # `test_connector_rows.py`, `test_connector_values.py`, `test_connector_sales.py`,
-# `test_connector_mortgage.py`, `test_connector_homes.py`,
+# `test_connector_mortgage.py`, `test_connector_homes.py`, `test_connector_fetching.py`,
 # `test_connector_value_corrections.py`, `test_connector_new_accounts.py`,
 # `test_proposals.py` and `test_suggestions.py`
 SETTINGS = ["update_account"]  # `test_account_changes.py`

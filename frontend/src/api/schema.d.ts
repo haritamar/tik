@@ -5711,7 +5711,7 @@ export interface components {
        * @description staged and waiting in a run of files approved together: the worker saves it next (it can't be changed, saved or discarded meanwhile: 409 `import_in_run`)
        */
       in_run: boolean;
-      /** @description the assistant that sent this file; null: a person added it, tik fetched it, or it is a batch that an assistant prepared */
+      /** @description the assistant that sent this file or asked tik to fetch it; null: a person added it, tik fetched it otherwise, or it is a batch that an assistant prepared */
       sent_by: components["schemas"]["SentByOut"] | null;
     };
     /** ImportPatch */
@@ -8693,7 +8693,7 @@ export interface components {
     };
     /**
      * SentByOut
-     * @description The assistant that sent an original file.
+     * @description The assistant that sent an original file, or asked tik to fetch a report.
      */
     SentByOut: {
       /**
@@ -8701,6 +8701,11 @@ export interface components {
        * @description what it calls itself
        */
       assistant: string | null;
+      /**
+       * Fetched
+       * @description tik fetched the report itself, because the assistant asked
+       */
+      fetched: boolean;
     };
     /**
      * SentFileOut

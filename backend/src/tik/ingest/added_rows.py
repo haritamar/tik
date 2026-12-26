@@ -49,7 +49,9 @@ TOTALS_CONFIRMED, REMOVED = "totals_confirmed", "removed"
 # person discarded it.
 ASSISTANT, ENDED = "assistant", "ended"
 # Of an original file that an assistant sent (`tik.sent_files`), with `ASSISTANT`: it is a report
-# like any other, but is previewed with nobody's rights as an admin, and says who sent it.
+# like any other, but is previewed with nobody's rights as an admin, and says who sent it. Also of a
+# report that tik fetched because an assistant asked (then with `staging.FETCHED`): it always waits
+# for a person (`ingest.fetch.auto_saves`).
 SENT = "sent"
 
 

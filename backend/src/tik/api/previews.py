@@ -62,6 +62,7 @@ from tik.ingest.fingerprint import RowIdentity
 from tik.ingest.raw_store import UNREADABLE_DAYS, sha256_hex, unreadable_store
 from tik.ingest.runs import not_ready
 from tik.ingest.staging import (
+    FETCHED,
     AlreadyImportedError,
     AlreadyWaitingError,
     ImportError_,
@@ -478,7 +479,9 @@ def import_out(
         preview_outdated=preview_outdated(imp, stored) if preview is None else False,
         error=failure_of(imp),
         in_run=imp.commit_run_id is not None,
-        sent_by=SentByOut(assistant=summary.get(added_rows.ASSISTANT))
+        sent_by=SentByOut(
+            assistant=summary.get(added_rows.ASSISTANT), fetched=bool(summary.get(FETCHED))
+        )
         if added_rows.is_sent(imp)
         else None,
     )

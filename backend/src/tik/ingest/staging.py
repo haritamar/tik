@@ -120,6 +120,7 @@ from tik.ingest.window_replace import Diff, Keyed, diff, in_window
 from tik.notes import Note
 from tik.properties import EARLIEST
 from tik.reconcile.chains import Step
+from tik.reconcile.coverage import Window, segments
 from tik.reconcile.freshness import local_today
 from tik.reconcile.quiet import MAX_DAYS
 from tik.reconcile.track_estimate import TRACK_ACTIONS, derive_track_estimates
@@ -980,6 +981,7 @@ class ImportService(Matching):
             with contextlib.suppress(ImportError_):  # being saved: the new copy extends it then
                 self.discard(waiting.id)
                 replaces = waiting
+                self._say_ended(waiting, "replaced")
         done = self.session.scalar(
             select(Import)
             .where(
@@ -3777,6 +3779,53 @@ class ImportService(Matching):
             # A batch sent later may have left a row out as one of this one's.
             mark_previews_due(self.session, self.portfolio_id, accounts=[imp.account_id])
 
+    def _say_ended(self, imp: Import, why: str) -> None:
+        """Keep why a discarded import ended, when no person discarded it: what the assistant that
+        sent it, or asked for the fetch that found it, is told of it."""
+        summary = self._summary(imp)
+        if (
+            imp.parser_version in BATCH_VERSIONS
+            or added_rows.is_sent(imp)
+            or summary.get(FETCHED) is not None
+        ):
+            imp.summary_json = {**summary, added_rows.ENDED: why}
+
+    def end_older_asked(self, imp: Import) -> None:
+        """End the reports that assistants had tik fetch and that still wait, now that a fetch with
+        the same keys brought `imp`, of the same account, when `imp` and the account's saved reports
+        have all their days. (Interactive Brokers writes the time into a report, so its bytes always
+        differ, and a report of the last 365 days starts a day later each day.)"""
+        mine = self._summary(imp)
+        if imp.account_id is None or imp.period_from is None or imp.period_to is None:
+            return
+        others = self.session.scalars(
+            select(Import).where(
+                Import.portfolio_id == self.portfolio_id,
+                Import.account_id == imp.account_id,
+                Import.institution == imp.institution,
+                Import.status.in_((ImportStatus.STAGED, ImportStatus.COMMITTED)),
+                Import.id != imp.id,
+                Import.period_from.is_not(None),
+                Import.period_to.is_not(None),
+            )
+        ).all()
+        saved = [w for i in others if i.status is ImportStatus.COMMITTED and (w := self._period(i))]
+        known = segments(Window(*days) for days in [*saved, (imp.period_from, imp.period_to)])
+        for old in others:
+            days, said = self._period(old), self._summary(old)
+            if (
+                old.status is ImportStatus.STAGED
+                and days is not None
+                and any(w.start <= days[0] and days[1] <= w.end for w in known)
+                and added_rows.is_sent(old)
+                and said.get(FETCHED) is not None
+                and all(said.get(key) == mine.get(key) for key in (FETCHED, FETCHED_BY))
+                and CREATED_ACCOUNT not in said  # the account would lose the file that made it
+            ):
+                with contextlib.suppress(ImportError_):  # saved, discarded or approved meanwhile
+                    self.discard(old.id)
+                    self._say_ended(old, "replaced")
+
     def discard_unread(self, imp_id: int) -> bool:
         """Discard a file nothing has staged: queued (no worker has it) or failed (only a notice),
         and let go of its raw copy if no other import needs it. False when it is neither any
@@ -3827,9 +3876,7 @@ class ImportService(Matching):
                     self.discard(imp.id)
                 except ImportError_:  # saved or discarded meanwhile
                     continue
-                # What the assistant is told of it.
-                if imp.parser_version in BATCH_VERSIONS or added_rows.is_sent(imp):
-                    imp.summary_json = {**self._summary(imp), added_rows.ENDED: "stale"}
+                self._say_ended(imp, "stale")
                 stale.append(imp.id)
         failed = self.session.scalars(
             select(Import).where(

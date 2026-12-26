@@ -111,7 +111,7 @@ def test_a_report_waits_on_data_like_an_upload(ready: Assistant) -> None:
     [imp] = imports(a)
     assert imp.status is ImportStatus.STAGED and imp.file_name == "holdings.xlsx"
     shown = get(a, f"/api/imports/{imp.id}")
-    assert shown["sent_by"] == {"assistant": "Helper"}
+    assert shown["sent_by"] == {"assistant": "Helper", "fetched": False}
     [mine] = prepared(a)
     assert (mine["id"], mine["status"]) == (found["id"], "waiting")
     assert "holdings.xlsx" in mine["what"] and "holdings, of" in mine["says"]

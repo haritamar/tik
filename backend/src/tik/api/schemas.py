@@ -1352,9 +1352,10 @@ class PreviewOut(BaseModel):
 
 
 class SentByOut(BaseModel):
-    """The assistant that sent an original file."""
+    """The assistant that sent an original file, or asked tik to fetch a report."""
 
     assistant: str | None = Field(description="what it calls itself")
+    fetched: bool = Field(description="tik fetched the report itself, because the assistant asked")
 
 
 class ImportOut(BaseModel):
@@ -1393,8 +1394,8 @@ class ImportOut(BaseModel):
         "next (it can't be changed, saved or discarded meanwhile: 409 `import_in_run`)"
     )
     sent_by: SentByOut | None = Field(
-        description="the assistant that sent this file; null: a person added it, tik fetched it, "
-        "or it is a batch that an assistant prepared"
+        description="the assistant that sent this file or asked tik to fetch it; null: a person "
+        "added it, tik fetched it otherwise, or it is a batch that an assistant prepared"
     )
 
 

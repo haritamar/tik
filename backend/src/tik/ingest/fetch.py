@@ -17,10 +17,11 @@ from tik.access import lock_portfolio, role_in
 from tik.config import REPO_ROOT
 from tik.db.enums import ImportStatus, Institution, Role
 from tik.db.models import Account, Import, Portfolio, User
+from tik.ingest.added_rows import is_sent
 from tik.ingest.kraken_api import read_env
 from tik.ingest.runs import not_ready
 from tik.ingest.staging import FETCHED, FETCHED_BY, ImportService, Preview
-from tik.user_keys import stored
+from tik.user_keys import stored, uses_stored_keys
 
 SOURCES = ("kraken", "ibkr")
 # The environment variables each source needs: names only, safe to show.
@@ -78,8 +79,11 @@ def has_api(institution: Institution) -> bool:
 def auto_saves(session: Session, imp: Import, user_id: int | None = None) -> bool:
     """Whether a staged file may be saved without a click: a report tik fetched (with this user's
     keys, hosted), for an account whose switch is on and that such a report was saved into
-    before. So never an upload, nor an account's first connection, which picks the account."""
+    before. So never an upload, nor an account's first connection, which picks the account, nor
+    one that an assistant asked for, whoever fetches the same report again."""
     summary = imp.summary_json or {}
+    if is_sent(imp):
+        return False
     if imp.institution is None or summary.get(FETCHED) != imp.institution.value:
         return False
     if summary.get(FETCHED_BY) != user_id or imp.account_id is None:
@@ -127,6 +131,17 @@ def may_fetch_hosted(session: Session, user: User, portfolio_id: int, source: st
     return role_in(session, user, portfolio_id) is Role.MANAGE and source in stored(
         session, user.id
     )
+
+
+def can_fetch(session: Session, account: Account, user: User | None) -> bool:
+    """Whether the user may fetch the account's report again. Hosted: only with their own keys, into
+    a portfolio they manage, and an account their keys fetched (another manager's fetch is theirs
+    to repeat)."""
+    if user is not None and uses_stored_keys(user):
+        return fetchable(session, account.id, account.institution, user.id) and may_fetch_hosted(
+            session, user, account.portfolio_id, account.institution.value
+        )
+    return fetchable(session, account.id, account.institution)
 
 
 # Failures the UI words itself, by the broker's code. IBKR's own reason comes before
