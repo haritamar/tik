@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal as D
 from typing import Any
@@ -793,7 +794,7 @@ def test_removing_one_of_two_spellings_of_a_loan_leaves_the_other(client: TestCl
     save(client, first)
     second = prepare(client, home, statement(loan("2")))
     save(client, second)
-    otherwise = "12-345678901"  # NUMBER without its last dash
+    otherwise = OTHERWISE
     respell_saved_loan(client, first, otherwise)
     both = [(otherwise, 2023, PREPARED_MORTGAGE), (NUMBER, 2023, PREPARED_MORTGAGE)]
     assert of_mortgage(client) == sorted(both)
@@ -830,6 +831,108 @@ def test_the_bank_may_spell_one_loan_in_two_ways(client: TestClient) -> None:
     save(client, from_bank(client, home, pdf()))
     imp = prepare(client, home, statement(loan(number="1234567 8901")))
     assert codes(imp, "conflicts") == ["prepared_loan_in_bank_file"]
+
+
+OTHERWISE = "12-345678901"  # NUMBER without its last dash
+
+
+def bank_spells_it_in_two_ways(client: TestClient, home: int) -> None:
+    """The bank's own files of 2021 and 2022, which write the end of one loan's number otherwise."""
+    save(client, from_bank(client, home, pdf(loan("612000"), year=2021)))
+    second = from_bank(client, home, pdf(loan("600000"), year=2022))
+    save(client, second)
+    with database(client).sessions() as session:
+        of_2022 = LoanYear.import_id == second["id"]
+        session.scalars(select(LoanYear).where(of_2022)).one().number = OTHERWISE
+        for paid in session.scalars(
+            select(Transaction).where(Transaction.import_id == second["id"])
+        ):
+            paid.raw_description = OTHERWISE
+            paid.raw_json = {**(paid.raw_json or {}), "loan": OTHERWISE}
+        session.commit()
+
+
+def prepared_loans(client: TestClient) -> tuple[list[tuple[str, int]], Counter[str | None]]:
+    """The prepared loans' years, and how many prepared payments each number has."""
+    with database(client).sessions() as session:
+        paid = session.scalars(
+            select(Transaction.raw_description)
+            .join(Import, Import.id == Transaction.import_id)
+            .where(Import.parser_version == PREPARED_MORTGAGE)
+        ).all()
+    years = [(n, y) for n, y, version in of_mortgage(client) if version == PREPARED_MORTGAGE]
+    return years, Counter(paid)
+
+
+@pytest.mark.parametrize("third", [NUMBER, "1234567 8901"])
+def test_a_second_statement_replaces_the_first_in_any_spelling(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, third: str
+) -> None:
+    home = flat(client)
+    bank_spells_it_in_two_ways(client, home)
+    save(client, prepare(client, home, statement(loan("1", OTHERWISE))))
+    again = prepare(client, home, statement(loan(number=third)))
+    assert "prepared_loan_replaced" in codes(again)
+    assert "mortgage_loan_beside" not in codes(again)
+    save(client, again)
+    replaced = ([(third, 2023)], {third: 12})
+    assert prepared_loans(client) == replaced and owed(client) == -588000
+    remove(client, again["id"])
+    assert prepared_loans(client) == ([], {})
+    assert owed(client) == -600000  # as the bank's last statement says
+    # The replaced one doesn't come back, and the bank's years stay.
+    respelled_when_read(monkeypatch)
+    before = figures_now(client)
+    assert main(["rebuild", "--yes"]) == 0
+    assert prepared_loans(client) == ([], {}) and figures_now(client) == before
+
+
+def test_a_rebuild_replaces_it_in_any_spelling_too(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = flat(client)
+    bank_spells_it_in_two_ways(client, home)
+    for one in (loan("1", OTHERWISE), loan("2"), loan("7", "12-3456789-02")):
+        save(client, prepare(client, home, statement(one)))
+    # Another number is another loan.
+    two = ([(NUMBER, 2023), ("12-3456789-02", 2023)], {NUMBER: 12, "12-3456789-02": 12})
+    assert prepared_loans(client) == two and owed(client) == -9
+    respelled_when_read(monkeypatch)
+    before = (of_mortgage(client), figures_now(client))
+    assert main(["rebuild", "--yes"]) == 0
+    assert prepared_loans(client) == two
+    assert (of_mortgage(client), figures_now(client)) == before
+
+
+def respelled_when_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bank's file of 2022 gives its number as `bank_spells_it_in_two_ways` saved it."""
+    read = ImportService._parse
+
+    def parse(self: ImportService, imp: Import, *, dated: bool = True) -> ParseResult:
+        result = read(self, imp, dated=dated)
+        if result.parser_version == YEARLY and result.loans[0].year == 2022:
+            result.loans = [replace(x, number=OTHERWISE) for x in result.loans]
+            for row in result.transactions:
+                row.raw_description = row.raw["loan"] = OTHERWISE
+        return result
+
+    monkeypatch.setattr(ImportService, "_parse", parse)
+
+
+def test_two_of_one_year_saved_before_do_not_stop_the_banks_file(client: TestClient) -> None:
+    """Both were kept before the second replaced the first in any spelling."""
+    home = flat(client)
+    first = prepare(client, home, statement(loan("1", MISREAD)))
+    save(client, first)
+    save(client, prepare(client, home, statement(loan("2"))))
+    respell_saved_loan(client, first, OTHERWISE)
+    save(client, from_bank(client, home, pdf(loan("576000"), year=2024)))
+    both = sorted([(OTHERWISE, 2023), (NUMBER, 2023)])
+    assert prepared_loans(client)[0] == both
+    # The bank's statement of that year replaces the two.
+    save(client, from_bank(client, home, pdf()))
+    assert of_mortgage(client) == [(NUMBER, 2023, YEARLY), (NUMBER, 2024, YEARLY)]
+    assert len(get_rows(client, property_item="mortgage_payment", limit="100")) == 24
 
 
 def test_only_a_manager_of_the_portfolio_removes_one(client: TestClient) -> None:

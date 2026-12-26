@@ -3341,6 +3341,10 @@ class ImportService(Matching):
         """Keep what a statement says of each loan's year, or a notice of its month, in place of
         what an earlier file said of the same."""
         assert imp.account_id is not None
+        # A prepared year goes also when its loan's number is only written otherwise, as its
+        # payments did (`_diff`): the bank itself may write one loan in two ways.
+        years, _ = self._saved_mortgage(imp.account_id, result, prepared=True)
+        self.session.execute(delete(LoanYear).where(LoanYear.id.in_({y.id for y in years})))
         if result.prepared is None:
             self._name_prepared(imp.account_id, result)
         for loan in result.loans:
@@ -3370,13 +3374,18 @@ class ImportService(Matching):
         """The bank's own spelling of a loan's number, also on the prepared years of that loan."""
         keys = Counter(loan_key(x.number) for x in result.loans)
         official = {k: x.number for x in result.loans if keys[k := loan_key(x.number)] == 1}
-        for stored in self.session.scalars(
+        prepared = self.session.scalars(
             select(LoanYear)
             .join(Import, Import.id == LoanYear.import_id)
             .where(LoanYear.account_id == account_id, Import.parser_version == PREPARED_MORTGAGE)
-        ).all():
-            number = official.get(loan_key(stored.number), stored.number)
-            if number == stored.number:
+        ).all()
+        # Two of one loan's year were saved before the second replaced the first (#477): they
+        # keep their spellings until a rebuild, since a year can't have the same number twice.
+        of_year = Counter((loan_key(y.number), y.year) for y in prepared)
+        for stored in prepared:
+            key = loan_key(stored.number)
+            number = official.get(key, stored.number)
+            if number == stored.number or of_year[key, stored.year] > 1:
                 continue
             for row in self.session.scalars(
                 select(Transaction).where(
