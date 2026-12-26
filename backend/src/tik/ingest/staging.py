@@ -1110,7 +1110,7 @@ class ImportService(Matching):
         the same loans, or of the same bank account, with those an earlier answer put on the same
         property as this one."""
         before = imp.account_id
-        keys = set(self._summary(imp).get(MORTGAGE_KEYS) or [])
+        keys = _plain_keys(self._summary(imp).get(MORTGAGE_KEYS))
         for other in self.session.scalars(
             select(Import).where(
                 Import.portfolio_id == self.portfolio_id,
@@ -1121,7 +1121,7 @@ class ImportService(Matching):
                 Import.status == ImportStatus.STAGED,
             )
         ).all():
-            if keys & set(self._summary(other).get(MORTGAGE_KEYS) or []):
+            if keys & _plain_keys(self._summary(other).get(MORTGAGE_KEYS)):
                 try:
                     result = self._parse(other)
                 except (ParseError, OSError):  # its own trouble, said when it is looked at
@@ -1836,12 +1836,13 @@ class ImportService(Matching):
         self, account_id: int, notice: NoticeRead, *of: ColumnElement[bool]
     ) -> list[LoanNotice]:
         """What is saved of the notice's bank account and month, also when the account's number is
-        only written otherwise. Several only when saved before the two were known to be one."""
+        only written otherwise. Several only when saved before the two were known to be one: the
+        one that counts (`load_home`) first."""
         saved = self.session.scalars(
             select(LoanNotice)
             .join(Import, Import.id == LoanNotice.import_id)
             .where(LoanNotice.account_id == account_id, LoanNotice.month == notice.month, *of)
-            .order_by(LoanNotice.id)
+            .order_by(Import.parser_version == PREPARED_MORTGAGE, LoanNotice.id.desc())
         )
         key = bank_account_key(notice.bank_account)
         return [n for n in saved if bank_account_key(n.bank_account) == key]
@@ -3479,9 +3480,11 @@ class ImportService(Matching):
         found = {
             bank_account_key(old.bank_account): old.interest
             for old in self.session.scalars(
-                select(LoanNotice).where(
-                    LoanNotice.account_id == account.id, LoanNotice.month == notice.month
-                )
+                select(LoanNotice)
+                .join(Import, Import.id == LoanNotice.import_id)
+                .where(LoanNotice.account_id == account.id, LoanNotice.month == notice.month)
+                # Of one account's two, the one that counts last, as in `load_home`.
+                .order_by((Import.parser_version == PREPARED_MORTGAGE).desc(), LoanNotice.id)
             )
         }
         for other in self._waiting_mortgage_files():

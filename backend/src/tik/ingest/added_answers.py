@@ -435,16 +435,22 @@ def _mortgage_removal(service: ImportService, imp: Import) -> Removal:
     )  # fmt: skip
 
 
+def _still_says(session: Session, imp: Import) -> set[str]:
+    """What of a mortgage's document is still there, as `said_of_mortgage` says it."""
+    years = session.scalars(select(LoanYear).where(LoanYear.import_id == imp.id))
+    months = session.scalars(select(LoanNotice).where(LoanNotice.import_id == imp.id))
+    return {loan_said(y.number, y.year) for y in years} | {
+        notice_said(n.bank_account, n.month) for n in months
+    }
+
+
 def _remove_mortgage(service: ImportService, imp: Import) -> None:
     """Delete what a mortgage's document says, with its payments. An earlier one that it replaced
     doesn't come back, now or in a rebuild."""
     session = service.session
     assert imp.account_id is not None
-    years = session.scalars(select(LoanYear).where(LoanYear.import_id == imp.id))
-    months = session.scalars(select(LoanNotice).where(LoanNotice.import_id == imp.id))
     # Only what is still of this one: a later document may have replaced the rest.
-    said = {loan_said(y.number, y.year) for y in years}
-    said |= {notice_said(n.bank_account, n.month) for n in months}
+    said = _still_says(session, imp)
     service.backup()
     for row in _rows_of(session, imp):
         service.remove_row(row)
@@ -461,7 +467,10 @@ def _remove_mortgage(service: ImportService, imp: Import) -> None:
             Import.parser_version == PREPARED_MORTGAGE,
         )
     ).all():
-        if again := said & set(said_of_mortgage(service.read_again(other))):
+        # What is still of the other was never replaced: one bank account's notice saved twice,
+        # before its two spellings were known to be one.
+        replaced = said - _still_says(session, other)
+        if again := replaced & set(said_of_mortgage(service.read_again(other))):
             before = (other.summary_json or {}).get(MORTGAGE_DROPPED) or []
             other.summary_json = {
                 **(other.summary_json or {}),

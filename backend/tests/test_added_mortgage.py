@@ -461,29 +461,67 @@ def test_an_account_with_or_without_its_leading_zeros_is_one(
     assert of_mortgage(client) == stored and figures_now(client) == before
 
 
-def test_a_rebuild_leaves_out_a_notice_the_bank_has_by_another_spelling(
-    client: TestClient,
-) -> None:
-    """Both saved, the prepared one last, before the two were known to be of one account."""
+def as_saved_before(client: TestClient, imp: dict[str, Any], account: str) -> None:
+    """Rewrite a saved notice's account, as if saved when its spellings were two accounts."""
+    with database(client).sessions() as session:
+        row = session.get_one(Import, imp["id"])
+        service = ImportService(session, get_settings(), row.portfolio_id)
+        data = edited(service.raw.get(row.raw_path), "notice", "bank_account", to=account)
+        row.raw_path = service.raw.put(data, ".json")
+        saved = session.scalars(select(LoanNotice).where(LoanNotice.import_id == row.id)).one()
+        saved.bank_account = account
+        session.commit()
+
+
+@pytest.mark.postgres
+def test_two_notices_of_one_account_saved_before_count_once(client: TestClient) -> None:
+    """The bank's, then the prepared one, each of its own account as it was then."""
     home = flat(client)
-    save(client, prepare(client, home, notice(account="0777777")))
     bank = mortgage_notice_pdf(1, 2023, D(510), D(0), account="123456")
     save(client, from_bank(client, home, bank))
+    mine = prepare(client, home, notice(account="0777777"))
+    save(client, mine)
     assert counted(client) == 1010  # two accounts add up
-    with database(client).sessions() as session:
-        prepared = session.scalars(
-            select(Import).where(Import.parser_version == PREPARED_MORTGAGE)
-        ).one()
-        service = ImportService(session, get_settings(), prepared.portfolio_id)
-        again = edited(notice(account="0123456"), "account", to=home)
-        prepared.raw_path = service.raw.put(again, ".json")
-        row = session.scalars(select(LoanNotice).where(LoanNotice.import_id == prepared.id)).one()
-        row.bank_account = "0123456"
-        prepared.summary_json = {**(prepared.summary_json or {}), "committed_seq": 10**6}
-        session.commit()
+    as_saved_before(client, mine, "0123456")
     assert counted(client) == 510  # the bank's own, already before a rebuild
+    # Previews name the one that counts: beside another account's, and in place of the same one's.
+    other = prepare(client, home, notice(interest="7", account="888888"))
+    [added] = [n for n in other["preview"]["warnings"] if n["code"] == "mortgage_notice_added"]
+    assert D(added["params"]["amount"]) == 510
+    again = mortgage_notice_pdf(1, 2023, D(520), D(0), account="00123456")
+    imp = from_bank(client, home, again)
+    [old] = [n for n in imp["preview"]["warnings"] if n["code"] == "mortgage_notice_replaced"]
+    assert D(old["params"]["amount"]) == 510
     assert main(["rebuild", "--yes"]) == 0
     assert of_mortgage(client) == [("123456", 1, NOTICE)] and counted(client) == 510
+
+
+def test_removing_one_of_two_saved_before_leaves_the_other(client: TestClient) -> None:
+    home = flat(client)
+    first = prepare(client, home, notice(interest="1", account="0777777"))
+    second = prepare(client, home, notice(interest="2"))
+    save(client, first)
+    save(client, second)
+    as_saved_before(client, first, "0123456")
+    remove(client, second["id"])
+    left = [("0123456", 1, PREPARED_MORTGAGE)]
+    assert of_mortgage(client) == left and counted(client) == 1
+    assert main(["rebuild", "--yes"]) == 0
+    assert of_mortgage(client) == left and counted(client) == 1
+
+
+def test_an_answer_settles_the_accounts_other_spelling(client: TestClient) -> None:
+    home = flat(client)
+    flat(client, "Other")
+    files = {
+        f"n{n}.pdf": mortgage_notice_pdf(n, 2023, D(500), D(0), account=account)
+        for n, account in ((1, "0123456"), (2, "123456"))
+    }
+    one, two = (staged(x) for x in upload(client, **files).values())
+    assert one["account_id"] is None and two["account_id"] is None
+    done = client.patch(f"/api/imports/{one['id']}", json={"account_id": home})
+    assert done.status_code == 200, done.text
+    assert shown(client, two["id"])["account_id"] == home
 
 
 def test_removing_a_notice_brings_back_none_of_another_spelling(client: TestClient) -> None:
