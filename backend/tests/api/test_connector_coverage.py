@@ -150,6 +150,7 @@ EXEMPT: dict[str, str] = {
     "undoTrackLink": APPROVING,
     "undoClosed": APPROVING,
     "previewComparableSales": NOTHING_ENTERED,
+    "tryPropertyValue": NOTHING_ENTERED,  # what a value would change, saved nowhere
     "readSalesFile": NOTHING_ENTERED,  # fills that form; the file itself is in `DOCUMENTS`
     "reportClientCrash": NOTHING_ENTERED,
 }

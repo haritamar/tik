@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_validator
 
 from tik.analytics.comparable_sales import Sale
 from tik.analytics.loan_interest import InterestBasis
@@ -502,3 +502,63 @@ class PropertiesFiguresOut(Out):
     )
     left_out: list[int] = Field(description="account ids with no exchange rate")
     properties: list[PropertyFiguresOut]
+
+
+class PropertyTrialIn(In):
+    """Another value to try for a property: an amount and its day, or how far below the market it
+    was bought."""
+
+    day: date | None = Field(None, description="with `amount`; from its first day to today")
+    amount: Amount | None = Field(None, description="in the property's currency")
+    below_market: Amount | None = Field(
+        None,
+        description="instead of those: by what percentage the price was below the market on the "
+        "purchase day, such as 7.5; the value that day is price / (1 - it)",
+    )
+
+    @model_validator(mode="after")
+    def one_way(self) -> Self:
+        given = (self.day is not None, self.amount is not None, self.below_market is not None)
+        if given not in ((True, True, False), (False, False, True)):
+            raise ValueError("give a day and an amount, or below_market alone")
+        return self
+
+
+class TrialFiguresOut(Out):
+    value: Money = Field(description="estimated, today, in the property's currency")
+    equity: Money | None = Field(description="less what is owed on it; null while that isn't known")
+    xirr: ReturnOut | None = Field(
+        description="since its start, in its currency; null for a home its owner lives in, and "
+        "when it can't be worked out"
+    )
+    net_worth: Money | None = Field(
+        description="the whole portfolio's, in shekels; null when the property isn't in it (no "
+        "exchange rate)"
+    )
+
+
+class TrialDifferenceOut(Out):
+    value: Money
+    equity: Money | None
+    xirr: float | None = Field(description="between the two rates; null without both")
+    net_worth: Money | None
+
+
+class TrialPointOut(Out):
+    day: date
+    now: Money
+    trial: Money
+
+
+class PropertyTrialOut(Out):
+    end: date
+    day: date = Field(description="the tried value's day")
+    amount: Money = Field(description="the tried value")
+    gain_on_day: Money | None = Field(
+        description="for a value on the purchase day: less the price paid, so a gain (or loss) of "
+        "that day and not of the market since; null on another day"
+    )
+    now: TrialFiguresOut
+    trial: TrialFiguresOut
+    difference: TrialDifferenceOut = Field(description="trial - now")
+    points: list[TrialPointOut] = Field(description="its value since its start, by month")

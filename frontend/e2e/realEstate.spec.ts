@@ -60,6 +60,29 @@ test("a property is added, valued and shown by year", async ({ page }, info) => 
   await page.keyboard.press("Escape");
   await expect(bought).toContainText("+10.0%");
 
+  // A trial of another value: shown beside today's figures, and saved nowhere.
+  await card
+    .getByRole("button", { name: s.actions.tryOf.replace("{{name}}", "Example Street 1") })
+    .click();
+  const trial = page.getByRole("dialog");
+  await trial.getByRole("radio", { name: s.trial.byBelow }).check();
+  await trial.getByLabel(s.trial.below).fill("20");
+  await trial.getByRole("button", { name: s.trial.show }).click();
+  await expect(trial.locator('[data-fb="trial-gain"]')).toContainText("250,000");
+  await trial.getByRole("radio", { name: s.trial.byValue }).check();
+  await trial.getByLabel(s.values.amount.replace("{{currency}}", "₪")).fill("1355000");
+  await trial.getByRole("button", { name: s.trial.show }).click();
+  const value = trial.getByRole("row", { name: s.trial.value });
+  await expect(value).toContainText("1,155,000");
+  await expect(value).toContainText("200,000");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(trial.locator('[data-fb="trial-chart"] path').first()).toBeAttached();
+  expect(await trial.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.keyboard.press("Escape");
+  await expect(trial).toBeHidden();
+  await expect(card.getByText(/₪/).first()).toContainText("1,155,000");
+
   // An estimate from sales: the size first, then three sales, one asked about.
   await card
     .getByRole("button", { name: s.actions.editOf.replace("{{name}}", "Example Street 1") })

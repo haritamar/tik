@@ -21,12 +21,21 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from tik.analytics.flows import AccountData
-from tik.analytics.known import settle
+from tik.analytics.flows import DAY, AccountData
+from tik.analytics.known import has_begun, settle, since
 from tik.analytics.market import Market, MarketError
 from tik.analytics.periods import period_return
-from tik.analytics.property_value import INTO_PROPERTY, ZERO, Home, PropertyEstimate, first_value
+from tik.analytics.property_value import (
+    INTO_PROPERTY,
+    ZERO,
+    Entered,
+    Home,
+    PropertyEstimate,
+    first_value,
+    trying,
+)
 from tik.analytics.returns import Return
+from tik.analytics.series import Freq, series_dates
 from tik.db.enums import PropertyItem
 from tik.db.models import Account, Transaction
 from tik.reconcile.typed_rows import is_typed
@@ -264,3 +273,58 @@ def property_figures(account: Account, market: Market, end: date) -> Figures | N
         to_seller_ils=to_seller_ils,
         cash_on_cash=_cash_on_cash(d, home, periods, end),
     )
+
+
+@dataclass(frozen=True)
+class Standing:
+    """What a trial compares (#514), in the property's own currency but `counted`."""
+
+    value: Decimal
+    equity: Decimal | None  # None while what it owes isn't known
+    xirr: Return | None  # since its start; None when lived in
+    counted: Decimal | None  # in shekels, in net worth; None when it isn't in it
+
+
+@dataclass(frozen=True)
+class Trial:
+    """A property as it is and as it would be with another value."""
+
+    now: Standing
+    tried: Standing
+    gain: Decimal | None  # a value tried on the purchase day, less the price paid
+    points: list[tuple[date, Decimal, Decimal]]  # the two values since its start
+
+
+def _standing(account: Account, market: Market, end: date) -> tuple[Home, Standing]:
+    home = AccountData.load(market.session, account).home
+    assert home is not None
+    estimate = PropertyEstimate.of(account.id, home, end)
+    assert estimate is not None
+    value, owed = estimate.estimate.value, estimate.owed
+    # As in the summary's total (`report.portfolio_report`).
+    d = settle(market.session, account, market, end, SHEKEL)
+    counted: Decimal | None = None
+    if isinstance(d, AccountData) and has_begun(d, end):
+        counted = since(d, market, end, SHEKEL).value(end)
+    return home, Standing(
+        value=value,
+        equity=None if owed is None else value - owed,
+        xirr=_xirr(account, home, market, end, home.currency),
+        counted=counted,
+    )
+
+
+def try_value(account: Account, market: Market, end: date, value: Entered) -> Trial:
+    """What the property's figures by `end` would be with `value`, which is dated from its first
+    day to `end`. Nothing is saved."""
+    home, now = _standing(account, market, end)
+    with trying(market.session, account.id, value):
+        other, tried = _standing(account, market, end)
+    days = {home.start, *series_dates(home.start, end, Freq.MONTH), value.day}
+    if value.day > home.start:
+        days.add(value.day - DAY)  # so that the step shows on its day
+    paid = home.price if value.day == home.start else None
+    return Trial(
+        now, tried, gain=None if paid is None else value.amount - paid,
+        points=[(day, home.value(day), other.value(day)) for day in sorted(days)],
+    )  # fmt: skip

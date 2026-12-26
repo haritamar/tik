@@ -26,11 +26,12 @@ import {
   usePropertyFigures,
 } from "./realEstateApi";
 import { SalesDialog } from "./SalesDialog";
+import { TrialDialog } from "./TrialDialog";
 import { ValuesDialog } from "./ValuesDialog";
 
 type Dialog =
   | { kind: "add" }
-  | { kind: "edit" | "values"; id: number }
+  | { kind: "edit" | "values" | "trial"; id: number }
   | { kind: "sales"; id: number; value: PropertyValue | null }
   | null;
 
@@ -201,6 +202,9 @@ function RealEstateContent() {
               onSales={() => {
                 setDialog({ kind: "sales", id: p.account_id, value: null });
               }}
+              onTry={() => {
+                setDialog({ kind: "trial", id: p.account_id });
+              }}
             />
           ))}
         </>
@@ -221,6 +225,9 @@ function RealEstateContent() {
           }}
           onClose={close}
         />
+      )}
+      {dialog?.kind === "trial" && chosen && (
+        <TrialDialog property={chosen} today={figures.data.end} onClose={close} />
       )}
       {dialog?.kind === "sales" && chosen && (
         <SalesDialog

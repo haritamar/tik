@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from tik.access import lock_portfolio
 from tik.analytics.comparable_sales import ROUNDING, Comparison, Sale, compare
-from tik.analytics.property_value import FOR_PURCHASE, first_day, load_home
+from tik.analytics.property_value import CENT, FOR_PURCHASE, Entered, Home, first_day, load_home
 from tik.config import Settings
 from tik.db.backup import backup_database
 from tik.db.enums import (
@@ -260,6 +260,31 @@ def checked_value(country: str, value: Value, today: date) -> Value:
     if value.day < EARLIEST[country]:
         raise PropertyError("too_early", f"a value can't be dated before {EARLIEST[country]}")
     return value
+
+
+def tried_value(
+    details: Property, home: Home, end: date, day: date | None, amount: Decimal | None,
+    below_market: Decimal | None,
+) -> Entered:  # fmt: skip
+    """The value to try (#514): an amount on a day, or the market's on the purchase day, by how far
+    below it (in percent) the price was."""
+    if home.start > end:
+        raise PropertyError("not_started", "the property starts after today")
+    if below_market is not None:
+        if home.price is None:
+            raise PropertyError("no_purchase", "without a price there is nothing to compare")
+        if not 0 < below_market < 100:
+            raise PropertyError("bad_percentage", "a percentage above 0 and below 100")
+        day, amount = home.start, (home.price / (1 - below_market / 100)).quantize(CENT)
+    assert day is not None and amount is not None
+    if day < home.start:
+        raise PropertyError(
+            "before_start", "a value can't be tried before the property's first day"
+        )
+    value = checked_value(
+        details.country, Value(day, amount, PropertyValueKind.KNOWN_VALUE), end
+    )  # fmt: skip
+    return Entered(value.day, value.amount, value.kind)
 
 
 def add_property(

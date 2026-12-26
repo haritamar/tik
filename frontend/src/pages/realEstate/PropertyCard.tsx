@@ -129,6 +129,7 @@ export function PropertyCard({
   onEdit,
   onValue,
   onSales,
+  onTry,
 }: {
   property: Property;
   figures: PropertyFigures | undefined;
@@ -137,6 +138,7 @@ export function PropertyCard({
   onEdit: () => void;
   onValue: () => void;
   onSales: () => void;
+  onTry: () => void;
 }) {
   const { t } = useTranslation();
   const { language } = useLanguage();
@@ -177,14 +179,29 @@ export function PropertyCard({
             {t(`realEstate.use.${property.occupancy}`)}
           </Text>
         </Stack>
-        {canManage && open && (
+        {open && (canManage || figures) && (
           <Group gap={8}>
-            <ActionButton onClick={onValue} aria-label={t("realEstate.actions.valueOf", { name })}>
-              {t("realEstate.actions.value")}
-            </ActionButton>
-            <ActionButton onClick={onEdit} aria-label={t("realEstate.actions.editOf", { name })}>
-              {t("realEstate.actions.edit")}
-            </ActionButton>
+            {canManage && (
+              <>
+                <ActionButton
+                  onClick={onValue}
+                  aria-label={t("realEstate.actions.valueOf", { name })}
+                >
+                  {t("realEstate.actions.value")}
+                </ActionButton>
+                <ActionButton
+                  onClick={onEdit}
+                  aria-label={t("realEstate.actions.editOf", { name })}
+                >
+                  {t("realEstate.actions.edit")}
+                </ActionButton>
+              </>
+            )}
+            {figures && ( // saves nothing, so a viewer may too
+              <ActionButton onClick={onTry} aria-label={t("realEstate.actions.tryOf", { name })}>
+                {t("realEstate.actions.try")}
+              </ActionButton>
+            )}
           </Group>
         )}
       </Group>

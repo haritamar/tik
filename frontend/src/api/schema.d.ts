@@ -2365,6 +2365,29 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/properties/{account_id}/trial": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Try Property Value
+     * @description What another value would make of the property's figures and of net worth, beside what they
+     *     are. Saves nothing, so every member may ask. A POST, to keep the amount out of the address.
+     *     Errors (422): bad_amount, future_date, before_start (its purchase, or first known value),
+     *     bad_percentage, no_purchase (a percentage needs the price), not_started.
+     */
+    post: operations["tryPropertyValue"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/properties/places": {
     parameters: {
       query?: never;
@@ -7514,6 +7537,61 @@ export interface components {
        */
       income_tax: string | null;
     };
+    /**
+     * PropertyTrialIn
+     * @description Another value to try for a property: an amount and its day, or how far below the market it
+     *     was bought.
+     */
+    PropertyTrialIn: {
+      /**
+       * Day
+       * @description with `amount`; from its first day to today
+       */
+      day?: string | null;
+      /**
+       * Amount
+       * @description in the property's currency
+       */
+      amount?: string | null;
+      /**
+       * Below Market
+       * @description instead of those: by what percentage the price was below the market on the purchase day, such as 7.5; the value that day is price / (1 - it)
+       */
+      below_market?: string | null;
+    };
+    /** PropertyTrialOut */
+    PropertyTrialOut: {
+      /**
+       * End
+       * Format: date
+       */
+      end: string;
+      /**
+       * Day
+       * Format: date
+       * @description the tried value's day
+       */
+      day: string;
+      /**
+       * Amount
+       * @description the tried value
+       */
+      amount: string;
+      /**
+       * Gain On Day
+       * @description for a value on the purchase day: less the price paid, so a gain (or loss) of that day and not of the market since; null on another day
+       */
+      gain_on_day: string | null;
+      now: components["schemas"]["TrialFiguresOut"];
+      trial: components["schemas"]["TrialFiguresOut"];
+      /** @description trial - now */
+      difference: components["schemas"]["TrialDifferenceOut"];
+      /**
+       * Points
+       * @description its value since its start, by month
+       */
+      points: components["schemas"]["TrialPointOut"][];
+    };
     /** PropertyValueIn */
     PropertyValueIn: {
       /**
@@ -9809,6 +9887,52 @@ export interface components {
        * @description the portfolio's answers, to change one
        */
       answered: components["schemas"]["AnswerOut"][];
+    };
+    /** TrialDifferenceOut */
+    TrialDifferenceOut: {
+      /** Value */
+      value: string;
+      /** Equity */
+      equity: string | null;
+      /**
+       * Xirr
+       * @description between the two rates; null without both
+       */
+      xirr: number | null;
+      /** Net Worth */
+      net_worth: string | null;
+    };
+    /** TrialFiguresOut */
+    TrialFiguresOut: {
+      /**
+       * Value
+       * @description estimated, today, in the property's currency
+       */
+      value: string;
+      /**
+       * Equity
+       * @description less what is owed on it; null while that isn't known
+       */
+      equity: string | null;
+      /** @description since its start, in its currency; null for a home its owner lives in, and when it can't be worked out */
+      xirr: components["schemas"]["ReturnOut"] | null;
+      /**
+       * Net Worth
+       * @description the whole portfolio's, in shekels; null when the property isn't in it (no exchange rate)
+       */
+      net_worth: string | null;
+    };
+    /** TrialPointOut */
+    TrialPointOut: {
+      /**
+       * Day
+       * Format: date
+       */
+      day: string;
+      /** Now */
+      now: string;
+      /** Trial */
+      trial: string;
     };
     /** UnknownActionOut */
     UnknownActionOut: {
@@ -14510,6 +14634,44 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PropertiesFiguresOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  tryPropertyValue: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        account_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PropertyTrialIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PropertyTrialOut"];
         };
       };
       /** @description Client Error */

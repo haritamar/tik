@@ -77,13 +77,13 @@ type Mortgage = "unknown" | "yes" | "no";
 const CURRENCY: Record<Country, string> = { IL: "ILS", US: "USD" };
 
 /** What went wrong with a change to a property, in words. */
-export function ChangeError({ error }: { error: unknown }) {
+export function ChangeError({ error, fallback }: { error: unknown; fallback?: string }) {
   const { t } = useTranslation();
   if (!error) return null;
   return (
     <Note tone="loss" role="alert">
       {t(`realEstate.form.errors.${errorCode(error)}`, {
-        defaultValue: t("realEstate.form.failed"),
+        defaultValue: fallback ?? t("realEstate.form.failed"),
       })}
     </Note>
   );
