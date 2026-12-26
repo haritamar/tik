@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from starlette.requests import ClientDisconnect, Request
 
 from tik import sent_files
@@ -267,9 +268,56 @@ def test_nothing_is_taken_during_a_rebuild(
     ready: Assistant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     address = ask(ready)["address"]
-    monkeypatch.setattr("tik.api.guard.rebuild_active", lambda session: True)
-    error(post(ready, address), 409, "rebuild_running")
-    monkeypatch.undo()
+    with monkeypatch.context() as during:
+        during.setattr("tik.api.guard.rebuild_active", lambda session: True)
+        error(post(ready, address), 409, "rebuild_running")
+    assert post(ready, address).status_code == 201  # the address wasn't used up
+
+
+def rebuild_begins_meanwhile(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing runs when the address is used, and a rebuild does once the file is there."""
+    real = Request.stream
+
+    async def stream(self: Request) -> AsyncIterator[bytes]:
+        async for part in real(self):
+            yield part
+        monkeypatch.setattr(route, "rebuild_active", lambda session: True)
+
+    monkeypatch.setattr(Request, "stream", stream)
+
+
+def test_a_rebuild_that_begins_while_the_file_is_on_its_way(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sent_files, "MOST", 1)
+    address = ask(ready)["address"]
+    assert "already wait" in refusal(ready)
+    with monkeypatch.context() as during:
+        rebuild_begins_meanwhile(during)
+        refused = post(ready, address)
+    error(refused, 409, "rebuild_running")
+    assert "call send_file again for a new address" in refused.json()["message"]
+    assert imports(ready) == []
+    [place] = places(ready)
+    assert place.status is SentStatus.REFUSED and place.settled_at is not None
+    error(post(ready, address), 404, "address_not_open")
+    send(ready)  # its place was given back at once
+
+
+def test_a_rebuild_that_holds_the_database_gets_the_same_answer(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On SQLite nothing is written while a rebuild runs: the place ends by its time."""
+
+    def locked(sent: ConnectorFile, now: datetime) -> None:
+        raise OperationalError("UPDATE", {}, Exception("database is locked"))
+
+    address = ask(ready)["address"]
+    with monkeypatch.context() as during:
+        rebuild_begins_meanwhile(during)
+        during.setattr(sent_files, "refuse", locked)
+        error(post(ready, address), 409, "rebuild_running")
+    assert places(ready)[0].status is SentStatus.ADDRESS
 
 
 def test_a_transactions_report_is_told_by_its_period(ready: Assistant) -> None:
