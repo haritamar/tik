@@ -161,6 +161,81 @@ def test_tags_by_the_new_name_are_added_after_the_rename(ready: Assistant) -> No
     assert (only["name"], only["security_ids"]) == ("Big tech", [security])
 
 
+def test_tags_that_the_rename_already_gave_are_approved(ready: Assistant) -> None:
+    a, client = ready, ready.browser.client
+    security = made(a).securities["one"]
+    of = tag(a, "Tech")
+    assert client.put(f"/api/securities/{security}/tags", json={"tag_ids": [of]}).is_success
+    send(a, **named("Tech", "Big tech"), tags=[{
+        "security_id": security, "tags": ["Big tech"], **WHY}])  # fmt: skip
+    done = approve(a, *shown(a))
+    assert len(done["approved"]) == 2 and done["not_approved"] == []
+    assert statuses(a) == ["approved", "approved"]
+    [only] = client.get("/api/tags").json()
+    assert (only["name"], only["security_ids"]) == ("Big tech", [security])
+
+
+def test_tags_the_security_got_meanwhile_are_still_gone(ready: Assistant) -> None:
+    """A rename beside them doesn't make them approved: they had ended before it."""
+    a, client = ready, ready.browser.client
+    security = made(a).securities["one"]
+    tag(a, "Tech")
+    send(a, **named("Tech", "Big tech"), tags=[{
+        "security_id": security, "tags": ["Goal"], **WHY}])  # fmt: skip
+    both = shown(a)
+    ids = [tag(a, "Goal")]
+    assert client.put(f"/api/securities/{security}/tags", json={"tag_ids": ids}).is_success
+    done = approve(a, *both)
+    assert len(done["approved"]) == 1
+    assert [n["code"] for n in done["not_approved"]] == ["proposal_gone"]
+
+
+@pytest.mark.parametrize("has_it", [False, True])
+def test_a_tag_by_its_old_and_new_name_is_one(ready: Assistant, has_it: bool) -> None:
+    a, client = ready, ready.browser.client
+    security = made(a).securities["one"]
+    of = tag(a, "Tech")
+    if has_it:
+        client.put(f"/api/securities/{security}/tags", json={"tag_ids": [of]})
+    send(a, **named("Tech", "Big tech"), tags=[{
+        "security_id": security, "tags": ["tech", "Big tech", "Goal"], **WHY}])  # fmt: skip
+    assert approve(a, *shown(a))["not_approved"] == []
+    found = {t["name"]: t["security_ids"] for t in client.get("/api/tags").json()}
+    assert found == {"Big tech": [security], "Goal": [security]}
+
+
+def test_a_refused_rename_leaves_the_old_name_to_its_tag(ready: Assistant) -> None:
+    a, client = ready, ready.browser.client
+    security = made(a).securities["one"]
+    tag(a, "Tech")
+    send(a, **named("Tech", "Big tech"), tags=[{
+        "security_id": security, "tags": ["Tech", "Big tech"], **WHY}])  # fmt: skip
+    tag(a, "Big tech")  # the person made one meanwhile
+    done = approve(a, *shown(a))
+    assert len(done["approved"]) == 1
+    assert [n["code"] for n in done["not_approved"]] == ["tag_exists"]
+    found = {t["name"]: t["security_ids"] for t in client.get("/api/tags").json()}
+    assert found == {"Big tech": [security], "Tech": [security]}
+
+
+def test_an_old_name_that_another_tag_takes_is_that_tags(ready: Assistant) -> None:
+    a, client = ready, ready.browser.client
+    security = made(a).securities["one"]
+    tag(a, "Tech")
+    tag(a, "Goal")
+    waits(a, **named("Tech", "Chips"))
+    waits(a, **named("Goal", "Later"))
+    # A name that is still taken is refused when it is sent, so what waits is changed instead.
+    with db(client).sessions.begin() as s:
+        p = s.scalars(select(Proposal).order_by(Proposal.id.desc())).first()
+        assert p is not None
+        p.answer = p.answer | {"tag_name": "Tech"}
+    waits(a, tags=[{"security_id": security, "tags": ["Tech"], **WHY}])
+    assert approve(a, *shown(a))["not_approved"] == []
+    found = {t["name"]: t["security_ids"] for t in client.get("/api/tags").json()}
+    assert found == {"Chips": [], "Tech": [security]}
+
+
 @pytest.mark.postgres_only
 @pytest.mark.parametrize("route", ["rename", "delete", "notices"])
 def test_the_persons_own_change_waits_for_an_approval_in_flight(
