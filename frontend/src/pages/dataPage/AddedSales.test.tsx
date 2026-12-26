@@ -132,7 +132,7 @@ describe("the card of similar homes' sales an assistant prepared", () => {
     );
     expect(importFlow(waits).canCommit).toBe(false);
     open(waits);
-    expect(screen.getByText(/something to check about sales 5/)).toBeInTheDocument();
+    expect(screen.getAllByText(/something to check about sales 5/)).toHaveLength(2);
     expect(screen.getByRole("button", { name: en.data.import.confirm })).toBeDisabled();
     const asked = within(screen.getByRole("group", { name: w.ask }));
     const same = asked.getByRole("checkbox", { name: /^Sale 3 has the same day.*sale 2/ });

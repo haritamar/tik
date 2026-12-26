@@ -30,6 +30,8 @@ import {
 } from "./dataApi";
 import {
   importFlow,
+  namedRows,
+  type Need,
   outsidePeriod,
   type Standing,
   standing,
@@ -39,7 +41,16 @@ import {
 import { type NoteData, NoteText } from "./Notice";
 import { FileSuggestion } from "./Proposals";
 import { actionQuestionId, isolate } from "./Questions";
-import { ActionButton, errorCode, ErrorNote, importCardId, Note } from "./ui";
+import {
+  ActionButton,
+  cardPartId,
+  errorCode,
+  ErrorNote,
+  importCardId,
+  JumpLink,
+  jumpTarget,
+  Note,
+} from "./ui";
 
 // One staged file, step by step (Import pipeline): its source, account, period or holdings
 // date, unknown actions, the preview, removals, then Confirm or Cancel. Everything shown is
@@ -397,25 +408,111 @@ function PreviewStep({
           {t("data.import.estimated", { count: preview.estimated_rows.length })}
         </Note>
       )}
-      {[...preview.warnings, ...conflicts].map((w) => (
+      {preview.warnings.map((w) => (
         <Note key={`${w.code}:${JSON.stringify(w.params)}`} tone="warn">
           <span aria-hidden="true">! </span>
           <NoteText note={w} />
         </Note>
+      ))}
+      {conflicts.map((c, i) => (
+        <Box
+          key={`${c.code}:${JSON.stringify(c.params)}`}
+          {...jumpTarget(cardPartId(imp.id, `conflict-${String(i)}`))}
+          role="group"
+          aria-labelledby={cardPartId(imp.id, `conflict-${String(i)}`)} // named by its own words
+        >
+          <Note tone="warn">
+            <span aria-hidden="true">! </span>
+            <NoteText note={c} />
+          </Note>
+        </Box>
       ))}
       {batch}
     </Stack>
   );
 }
 
-function StepRow({ step, title, children }: { step: Step; title: string; children?: ReactNode }) {
+/** Where one thing that stops the card from being saved is settled, the best place first. A
+ * conflict: the part that asks, or the first row it names, or else where the card says it (a
+ * file's rows aren't listed). Of `several`, the conflicts are said beside each other. */
+function needTargets(imp: Import, need: Need, several: boolean): [string, ...string[]] {
+  if (need.kind === "step") {
+    const step = cardPartId(imp.id, `step-${need.step.id}`);
+    return need.step.id === "actions" ? [actionQuestionId(imp.id), step] : [step];
+  }
+  const own = cardPartId(imp.id, `conflict-${String(need.index)}`);
+  if (several) return [own];
+  if (need.note.code === "added_totals_differ") return [cardPartId(imp.id, "totals"), own];
+  if (need.note.code === "sales_unanswered") return [cardPartId(imp.id, "asks"), own];
+  const [row] = namedRows(need.note);
+  return row === undefined ? [own] : [cardPartId(imp.id, `row-${String(row)}`), own];
+}
+
+/** Beside a disabled "Confirm and save": the one thing that stops it, or how many do, with a link
+ * to it (to the first). The card can be many screens long, and what stops it is above the rows. */
+function StillNeeded({ imp, needs }: { imp: Import; needs: Need[] }) {
+  const { t } = useTranslation();
+  const [first] = needs;
+  if (!first) return null;
+  const several = needs.length > 1;
+  const stepWords = ({ id }: Step) => {
+    if (id === "account")
+      return t(
+        imp.preview?.account_question?.may_create === false
+          ? "data.import.needed.property"
+          : "data.import.needed.account",
+      );
+    if (id === "dates")
+      return t(
+        imp.report_kind === "holdings" ? "data.import.needed.asOf" : "data.import.needed.period",
+      );
+    return t(id === "actions" ? "data.import.needed.actions" : "data.import.needed.removals");
+  };
+  return (
+    <Text
+      component="div"
+      fz={13}
+      c={token("muted")}
+      role="group"
+      aria-label={t("data.import.needed.label")}
+    >
+      {several ? (
+        t("data.import.needed.several", { count: needs.length })
+      ) : first.kind === "step" ? (
+        stepWords(first.step)
+      ) : (
+        <NoteText note={first.note} />
+      )}{" "}
+      <JumpLink
+        to={needTargets(imp, first, several)}
+        block={first.kind === "step" && first.step.id === "actions" ? "center" : "start"}
+      >
+        {t(several ? "data.import.needed.toFirst" : "data.import.needed.to")}
+      </JumpLink>
+    </Text>
+  );
+}
+
+function StepRow({
+  importId,
+  step,
+  title,
+  children,
+}: {
+  importId: number;
+  step: Step;
+  title: string;
+  children?: ReactNode;
+}) {
+  const target = jumpTarget(cardPartId(importId, `step-${step.id}`));
   const { t } = useTranslation();
   const mark = step.state === "done" ? "✓" : step.state === "ask" ? "!" : "·";
   const color = step.state === "done" ? "gain" : step.state === "ask" ? "warn" : "muted";
   return (
     <li
+      {...target}
       aria-current={step.state === "ask" ? "step" : undefined}
-      style={{ display: "flex", gap: 10, alignItems: "flex-start" }}
+      style={{ ...target.style, display: "flex", gap: 10, alignItems: "flex-start" }}
     >
       <span
         aria-hidden="true"
@@ -701,18 +798,9 @@ export function ImportCard({
         <Text fz={14}>
           {t("data.import.actionsHeld", { count: unknown.length })}{" "}
           {firstUnknown && (
-            <a
-              href={`#${actionQuestionId(imp.id)}`}
-              onClick={(e) => {
-                e.preventDefault();
-                const card = document.getElementById(actionQuestionId(imp.id));
-                card?.scrollIntoView({ behavior: "smooth", block: "center" });
-                card?.focus();
-              }}
-              style={{ color: token("link") }}
-            >
+            <JumpLink to={[actionQuestionId(imp.id)]} block="center">
               {t("data.freshness.toQuestion")}
-            </a>
+            </JumpLink>
           )}
         </Text>
       ),
@@ -844,6 +932,7 @@ export function ImportCard({
                 .map((s) => (
                   <StepRow
                     key={s.id}
+                    importId={imp.id}
                     step={s}
                     title={t(
                       s.id === "dates"
@@ -913,11 +1002,7 @@ export function ImportCard({
                       {t("data.import.cancel")}
                     </ActionButton>
                   </Buttons>
-                  {!flow.canCommit && flow.current && (
-                    <Text fz={13} c={token("muted")}>
-                      {t("data.import.stillNeeded")}
-                    </Text>
-                  )}
+                  <StillNeeded imp={imp} needs={flow.needs} />
                   <ErrorNote error={commit.error} />
                   {errorCode(commit.error) === "replaced_since_staged" && (
                     <Buttons>

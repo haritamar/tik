@@ -8,7 +8,7 @@ import { token } from "../../theme/theme";
 import { SalesResult } from "../realEstate/SalesDialog";
 import { Figure, FromDocument, Pill, Said } from "./addedParts";
 import { type AddedSale, type AddedSales, useAnswerAdded } from "./dataApi";
-import { ActionButton, ErrorNote } from "./ui";
+import { ActionButton, cardPartId, ErrorNote, jumpTarget } from "./ui";
 
 // The preview of similar homes' sales that an assistant prepared (docs/plan/21-connector-for-ai-
 // assistants.md, "Comparable sales"): each beside the words it was read from, then the estimate tik
@@ -16,12 +16,14 @@ import { ActionButton, ErrorNote } from "./ui";
 // untrusted, as in `AddedBatch.tsx`.
 
 function SaleView({
+  importId,
   sale: s,
   currency,
   canManage,
   answering,
   onAnswer,
 }: {
+  importId: number;
   sale: AddedSale;
   currency: string;
   canManage: boolean;
@@ -32,6 +34,7 @@ function SaleView({
   const { language } = useLanguage();
   const unclear = new Set(s.unclear);
   const out = s.left_out;
+  const target = jumpTarget(cardPartId(importId, `row-${String(s.number)}`));
   const number = { number: s.number };
   // What the estimate is made of always shows, the rest where the source said it.
   const figures: [Parameters<typeof label>[0], ReactNode, boolean][] = [
@@ -55,6 +58,7 @@ function SaleView({
     unclear.has({ day: "date", area: "area_sqm" }[field] ?? field);
   return (
     <li
+      {...target}
       aria-label={t("data.addedSales.sale", number)}
       style={{
         background: token("soft"),
@@ -64,6 +68,7 @@ function SaleView({
         display: "flex",
         flexDirection: "column",
         gap: 8,
+        ...target.style,
         border: `1px solid ${token(out ? "line" : "soft")}`,
       }}
     >
@@ -138,6 +143,7 @@ export function SalesPreview({
         {batch.sales.map((s) => (
           <SaleView
             key={s.number}
+            importId={importId}
             sale={s}
             currency={batch.currency}
             canManage={canManage}
@@ -156,6 +162,7 @@ export function SalesPreview({
           numbers={batch.counted}
           agreed={new Set(batch.agreed)}
           prepared
+          asks={jumpTarget(cardPartId(importId, "asks"))}
           disabled={answer.isPending}
           onAgree={
             canManage

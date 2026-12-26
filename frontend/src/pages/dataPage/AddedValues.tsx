@@ -6,7 +6,7 @@ import { formatDate, formatMoney, formatMonth } from "../../lib/format";
 import { token } from "../../theme/theme";
 import { Figure, FromDocument, Pill } from "./addedParts";
 import { type AddedValue, type AddedValues, useAnswerAdded } from "./dataApi";
-import { ActionButton, ErrorNote, Note } from "./ui";
+import { ActionButton, cardPartId, ErrorNote, jumpTarget, Note } from "./ui";
 
 // The preview of a property's values that an assistant prepared (docs/plan/21-connector-for-ai-
 // assistants.md, "A property's values"): each beside the words it was read from, and the one of
@@ -14,12 +14,14 @@ import { ActionButton, ErrorNote, Note } from "./ui";
 // as in `AddedBatch.tsx`.
 
 function ValueView({
+  importId,
   value: v,
   currency,
   canManage,
   answering,
   onAnswer,
 }: {
+  importId: number;
   value: AddedValue;
   /** The property's own. */
   currency: string;
@@ -33,9 +35,11 @@ function ValueView({
   const money = (amount: string, of: string) =>
     formatMoney(amount, of, language, { amount: "single" });
   const out = v.left_out;
+  const target = jumpTarget(cardPartId(importId, `row-${String(v.number)}`));
   const number = { number: v.number };
   return (
     <li
+      {...target}
       aria-label={t("data.addedValues.value", number)}
       style={{
         background: token("soft"),
@@ -45,6 +49,7 @@ function ValueView({
         display: "flex",
         flexDirection: "column",
         gap: 8,
+        ...target.style,
         border: `1px solid ${token(out ? "line" : "soft")}`,
       }}
     >
@@ -142,6 +147,7 @@ export function ValuesPreview({
         {batch.values.map((v) => (
           <ValueView
             key={v.number}
+            importId={importId}
             value={v}
             currency={currency}
             canManage={canManage}

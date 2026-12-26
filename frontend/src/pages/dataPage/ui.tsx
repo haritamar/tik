@@ -139,6 +139,45 @@ export function importCardId(importId: number): string {
   return `import-${String(importId)}`;
 }
 
+/** The id of a part of a staged import's card, so a link in the card can move to it. */
+export function cardPartId(
+  importId: number,
+  part: `${"step" | "row" | "conflict"}-${string}` | "totals" | "asks",
+): string {
+  return `${importCardId(importId)}-${part}`;
+}
+
+/** What makes an element one a `JumpLink` can move to: its top stays clear of the page's header. */
+export function jumpTarget(id: string) {
+  return { id, tabIndex: -1, style: { scrollMarginTop: 88 } } as const;
+}
+
+/** A link that moves to, and focuses, the first of these elements (by id) that is on the page. */
+export function JumpLink({
+  to,
+  block = "start",
+  children,
+}: {
+  to: readonly [string, ...string[]];
+  block?: "start" | "center";
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={`#${to[0]}`}
+      onClick={(e) => {
+        e.preventDefault(); // the address after # is the app's page
+        const target = to.map((id) => document.getElementById(id)).find((el) => el !== null);
+        target?.scrollIntoView({ behavior: "smooth", block });
+        target?.focus({ preventScroll: true });
+      }}
+      style={{ color: token("link") }}
+    >
+      {children}
+    </a>
+  );
+}
+
 /** Scrolls to a staged import's card and focuses it, once it has been drawn. */
 export function revealImport(importId: number, tries = 40): void {
   // A retry can outlive the page (or a test's document): then there is nothing to reveal.
