@@ -72,7 +72,7 @@ function refusal(error: unknown, t: TFunction, nameOf: SecurityNamer): ReactNode
       const name = nameOf(details.security_id, String(details.name));
       return t(`data.prices.invalid.${reason}`, { name });
     }
-    if (reason === "no_match" || reason === "which_security") {
+    if (reason === "no_match" || reason === "which_security" || reason === "saved_elsewhere") {
       return t(`data.prices.invalid.${reason}`);
     }
     if (reason === "mismatch" && typeof day === "string" && typeof source === "string") {

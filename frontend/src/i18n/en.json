@@ -881,6 +881,7 @@
         "no_match": "Its prices agree with none of your bonds, by the prices your reports state.",
         "which_security": "tik can't tell any more which of your bonds it is for. Add the file again to say which.",
         "other_security": "This file was already saved as the prices of {{name}}.",
+        "saved_elsewhere": "This file was already saved in tik as the prices of another security, so it can't be saved for this one.",
         "other": "The file has a problem tik can't describe."
       },
       "chooseDates": "In Maya, choose dates from {{from}} to {{to}}.",
@@ -2740,7 +2741,7 @@
     "no_ticker": "No price source is set for this security. Set one in its details.",
     "default_ticker_unknown": "Yahoo Finance has no prices for this security's default ticker. Set another one in its details.",
     "price_file_fees_skipped": "The fees in the price file you added for <security>{{security_name}}</security> aren't all numbers (line {{line}}), so tik left the file's fees out. Its prices were used as usual.",
-    "price_file_unchecked": "No report of yours states the price of <security>{{security_name}}</security> on this file's days, so tik can't check that the file is for it. The file calls it “{{title}}”: save it only if that is the same bond.",
+    "price_file_unchecked": "tik has no price of <security>{{security_name}}</security> from your reports to check this file against, so it can't tell whether the file is for it. The file calls it “{{title}}”: save it only if that is the same bond.",
     "pension_no_track_data": "{{account}}: tik doesn't have the list of investment tracks.",
     "pension_track_missing": "{{account}}: its track isn't in the list of tracks tik has. A newer file may include it.",
     "pension_no_track_mix": "{{account}}: tik doesn't have the asset mix of its track.",

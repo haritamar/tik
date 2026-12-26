@@ -152,8 +152,13 @@ def history_url(number: str, start: date, end: date) -> str:
 
 
 def takes_file(security: Security) -> bool:
-    """Whether TASE's site has a price history tik reads for it: a bond with a TASE number."""
-    return security.kind is SecurityKind.BOND and tase_number(security) is not None
+    """Whether TASE's site has a price history tik reads for it: a shekel bond with a TASE
+    number. One whose currency isn't known may be a foreign one, with a number of its broker's."""
+    return (
+        security.kind is SecurityKind.BOND
+        and security.currency == CURRENCY
+        and tase_number(security) is not None
+    )
 
 
 def looks_like_tase_history(data: bytes) -> bool:
@@ -257,9 +262,9 @@ def parse(data: bytes) -> TaseFile:
 
 @dataclass
 class _Check:
-    """A file against one security. `by_reports`: the holdings reports whose price agrees. `stated`:
-    those that state the file's price to the digit (`EXACT`), which is what tells one bond from
-    another: many trade within `TOLERANCE` of each other."""
+    """A file against one security. `by_reports`: the holdings reports whose price agrees with one
+    of the file's own days. `stated`: those that state it to the digit (`EXACT`), which is what
+    tells one bond from another: many trade within `TOLERANCE` of each other."""
 
     compared: Comparison
     by_reports: int = 0
@@ -279,7 +284,9 @@ def _check(
     - A day already stored from such a file never changes.
     - A holdings report's price is TASE's closing price, of its own day or of up to
       `STALE_REPORT_DAYS` before it (the last one the bank had): it must equal one of those days'.
-      One dated on a day without trading counts for the last trading day before it.
+      One dated on a day without trading counts for the last trading day before it. One that has
+      the price of a day stored from an earlier file is no disagreement, but it says nothing for
+      this file: only its own days do.
     - Yahoo's close is a bond's last trade, not TASE's closing price, and for one that hardly
       trades they can be several percent apart: only a price further off than the refresh itself
       accepts (`BOND_TOLERANCE`) disagrees."""
@@ -292,7 +299,6 @@ def _check(
         for source, close, unit in known
         if source == PriceSource.TASE_FILE.value
     }
-    closes = {**ours, **prices}
     days = sorted(prices)
     wrong: dict[date, Mismatch] = {}
     agreeing: set[date] = set()
@@ -305,9 +311,13 @@ def _check(
                 if at is None or day > days[-1]:
                     continue  # the file has no day it could be the price of
                 other = in_major(close, unit)
-                ok = any(d in closes and _within(closes[d], other, TOLERANCE) for d in window)
-                by_reports += ok
-                stated += any(d in closes and abs(closes[d] / 100 - other) <= EXACT for d in window)
+                own = [prices[d] for d in window if d in prices]
+                if any(_within(price, other, TOLERANCE) for price in own):
+                    by_reports += 1
+                    stated += any(abs(price / 100 - other) <= EXACT for price in own)
+                    agreeing.add(at)
+                    continue
+                ok = any(d in ours and _within(ours[d], other, TOLERANCE) for d in window)
             elif day not in prices:
                 continue
             elif source == PriceSource.TASE_FILE.value:
@@ -316,10 +326,10 @@ def _check(
                 at, ok = day, _within(prices[day], in_major(close, unit), BOND_TOLERANCE)
             if not ok:
                 wrong.setdefault(at, Mismatch(at, prices[at], close, unit, source))
-            elif source != PriceSource.TASE_FILE.value and (
-                source == PriceSource.HOLDINGS_REPORT.value
-                or _within(prices[at], in_major(close, unit), TOLERANCE)
-            ):
+            elif source not in (
+                PriceSource.TASE_FILE.value,
+                PriceSource.HOLDINGS_REPORT.value,
+            ) and _within(prices[at], in_major(close, unit), TOLERANCE):
                 agreeing.add(at)
     new = {d for d in days if d not in ours and d not in wrong}
     already = sum(d in ours and d not in wrong for d in days)
@@ -343,6 +353,25 @@ def _named(security: Security, name: str) -> bool:
     }
 
 
+def _recorded(session: Session, sha256: str, portfolio_id: int) -> int | None:
+    """The security this portfolio saved the same file for."""
+    return session.scalar(
+        select(PriceFile.security_id).where(
+            PriceFile.sha256 == sha256, PriceFile.portfolio_id == portfolio_id
+        )
+    )
+
+
+def _saved_for_another(session: Session, security_id: int) -> TaseFileError:
+    name = session.get_one(Security, security_id).name
+    return TaseFileError(
+        f"this file was already saved as the prices of {name}",
+        "other_security",
+        security_id=security_id,
+        name=name,
+    )
+
+
 def find_security(
     session: Session, file: TaseFile, sha256: str, portfolio_id: int, chosen: int | None = None
 ) -> Security:
@@ -356,28 +385,16 @@ def find_security(
             "the portfolio holds no bond with a TASE number: import a report that holds it first",
             "no_bond",
         )
-    recorded = set(
-        session.scalars(
-            select(PriceFile.security_id).where(
-                PriceFile.sha256 == sha256, PriceFile.portfolio_id == portfolio_id
-            )
-        )
-    )
-    saved = [s for s in bonds if s.id in recorded]
+    recorded = _recorded(session, sha256, portfolio_id)
+    if chosen is not None and chosen not in {s.id for s in bonds}:
+        raise UnknownChoice(f"security {chosen} isn't a bond this portfolio holds", "no_bond")
+    if recorded is not None:
+        # Also one that is no candidate any more (its report was undone, say): it has the prices.
+        if recorded not in {s.id for s in bonds} or chosen not in (None, recorded):
+            raise _saved_for_another(session, recorded)
+        chosen = recorded
     if chosen is not None:
-        found = [s for s in bonds if s.id == chosen]
-        if not found:
-            raise UnknownChoice(f"security {chosen} isn't a bond this portfolio holds", "no_bond")
-        if saved and saved[0].id != chosen:
-            raise TaseFileError(
-                f"this file was already saved as the prices of {saved[0].name}",
-                "other_security",
-                security_id=saved[0].id,
-                name=saved[0].name,
-            )
-        return found[0]
-    if saved:
-        return saved[0]
+        return next(s for s in bonds if s.id == chosen)
     checks = {
         s.id: _check(session, s, portfolio_id, _shown(session, s, portfolio_id, file))
         for s in bonds
@@ -422,8 +439,8 @@ def preview(
         warnings.append(
             Note(
                 "price_file_unchecked",
-                f"{security.name}: no holdings report states its price on the file's days, so tik "
-                f"can't check that the file is this security's; its title says {file.name!r}",
+                f"{security.name}: tik has no price from a holdings report to check the file "
+                f"against, so it may be another security's; its title says {file.name!r}",
                 security_id=security.id,
                 security_name=security.name,
                 title=file.name,
@@ -465,11 +482,23 @@ def commit(
     mismatches = _check(session, security, portfolio_id, file.prices).compared.mismatches
     if mismatches:
         raise refused(TaseFileError, mismatches)
+    # One file is one bond's, so another portfolio's different answer means that one of the two is
+    # wrong. Whose, and which bond, stays private.
+    if session.scalar(
+        select(PriceFile.id).where(
+            PriceFile.sha256 == found.sha256, PriceFile.security_id != security.id
+        )
+    ):
+        raise TaseFileError(
+            "this file was already saved as the prices of another security", "saved_elsewhere"
+        )
     if backup:
         backup_database(session, settings, "maya")
     raw_store(settings).put(data, RAW_SUFFIX)
-    store_days(session, security, file)
+    # The record comes first: it is unique, so of two requests that save the file for two bonds one
+    # fails here, before it stores a day that no record would reproduce on a rebuild.
     record_price_file(session, found.sha256, portfolio_id, security.id)
+    store_days(session, security, file)
     session.flush()
     return found
 

@@ -858,7 +858,8 @@ def test_deleting_the_demo_while_a_build_fails_leaves_no_raw_file(
     old = build_demo(db.sessions, settings, TODAY).portfolio_id
     store = raw_store(settings)
     with db.sessions() as session:
-        [price_file] = [raw_key(sha) for sha in session.scalars(select(PriceFile.sha256))]
+        price_files = {raw_key(sha) for sha in session.scalars(select(PriceFile.sha256))}
+    assert len(price_files) == 2  # the fund's and the bond's
     made = store.list()
     [bills] = [name for name in made if name.endswith(".json")]  # it names the demo's own account
     kept = []
@@ -913,7 +914,7 @@ def test_deleting_the_demo_while_a_build_fails_leaves_no_raw_file(
     [both_looked] = seen
     assert len(deleted) == 1
     # These aren't made yet when the build fails, so only the demo named them.
-    assert set(made) - set(both_looked) == {price_file, bills}
+    assert set(made) - set(both_looked) == price_files | {bills}
     assert store.list() == kept
     with db.sessions() as session:
         assert session.scalar(select(func.count()).select_from(Portfolio)) == len(kept)

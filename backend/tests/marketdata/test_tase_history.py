@@ -3,12 +3,14 @@ prices, the commit and the CLI. Invented values."""
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tik.cli import main
@@ -59,6 +61,7 @@ def test_the_raw_close_is_read_never_the_adjusted_one() -> None:
     parsed = tase_history.parse(FILE)
     assert parsed.name == ms.TASE_BOND_NAME
     assert parsed.prices == ms.TASE_PRICES
+    assert tase_history.parse(FILE + b"\r\n").prices == ms.TASE_PRICES  # a blank last line
     assert (Path(ms.__file__).parent / "tase_bond_prices.csv").read_bytes() == FILE
 
 
@@ -77,6 +80,7 @@ def test_a_name_with_a_comma_and_a_quoted_or_missing_title_name() -> None:
         (b"\xff\xfe\xfa", "encoding"),
         (b"", "title"),
         (b"a,b\r\n", "title"),
+        (FILE + b"x" * 200_000, "unreadable"),
         (edited("מתאריך", "עד"), "range"),
         (edited("מתאריך 03/03", "מתאריך 33/03"), "range"),
         (edited("סוג האקס", "סוג"), "tase_header"),
@@ -142,6 +146,7 @@ def test_only_a_bond_of_the_portfolios_own_with_a_tase_number_is_a_candidate(
 ) -> None:
     fund = bond(session, "1199974", ms.TASE_BOND_NAME, kind=SecurityKind.MUTUAL_FUND)
     bond(session, "1199966", ms.TASE_BOND_NAME, currency="USD")  # a broker's own number
+    bond(session, "1199941", ms.TASE_BOND_NAME, currency=None)  # and this one's may be
     unheld = bond(session, "1199958", ms.TASE_BOND_NAME, held=False)
     with pytest.raises(NoBond):
         tase_history.preview(session, FILE, oid(session))
@@ -265,6 +270,79 @@ def test_a_file_saved_for_one_bond_isnt_saved_for_another(
     with pytest.raises(TaseFileError) as e:
         tase_history.commit(session, settings, FILE, oid(session), second.id)
     assert e.value.reason == "other_security" and tase_rows(session, second) == {}
+
+
+def test_an_earlier_files_days_are_no_evidence_for_the_next_file(
+    session: Session, settings: Settings
+) -> None:
+    """A Sunday report prints Thursday's price, which the first file stored: that says nothing of a
+    second file from Sunday on, which may be another bond's."""
+    first = bond(session, name=ms.TASE_BOND_NAME)
+    week = {d: p for d, p in ms.TASE_PRICES.items() if d <= THURSDAY}
+    tase_history.commit(session, settings, ms.tase_history_csv(prices=week), oid(session))
+    sunday = date(2024, 3, 10)
+    holding(session, first, sunday, "101.70")
+    wrong = {d: D("151") for d in ms.TASE_PRICES if d >= sunday}
+    file = ms.tase_history_csv("אחר", wrong)
+    alone = tase_history.preview(session, file, oid(session), first.id)
+    assert (alone.mismatches, alone.agreeing_days) == ([], 0)
+    assert [w.code for w in alone.warnings] == ["price_file_unchecked"]
+    bond(session, "1199974", "Another")
+    with pytest.raises(WhichBond):
+        tase_history.preview(session, file, oid(session))
+
+
+def test_a_file_saved_for_a_bond_no_longer_held_isnt_another_ones(
+    session: Session, settings: Settings
+) -> None:
+    first, second = bond(session), bond(session, "1199974", "Another")
+    tase_history.commit(session, settings, FILE, oid(session), first.id)
+    first.kind = SecurityKind.ETF  # no candidate any more, but its prices are stored
+    for chosen in (None, second.id):
+        with pytest.raises(TaseFileError) as e:
+            tase_history.commit(session, settings, FILE, oid(session), chosen)
+        assert (e.value.reason, e.value.params["security_id"]) == ("other_security", first.id)
+    assert tase_rows(session, second) == {}
+
+
+def test_two_portfolios_cant_save_one_file_for_two_bonds(
+    session: Session, settings: Settings
+) -> None:
+    first = bond(session)
+    tase_history.commit(session, settings, FILE, oid(session), first.id)
+    second = bond(session, "1199974", "Another", held=False)
+    late = held_by_another(session, second, date(2024, 3, 20))
+    with pytest.raises(TaseFileError) as e:
+        tase_history.commit(session, settings, FILE, late, second.id)
+    assert (e.value.reason, e.value.params) == ("saved_elsewhere", {})  # not whose, nor which
+    assert tase_rows(session, second) == {}
+
+
+@pytest.mark.postgres
+def test_two_requests_for_two_bonds_never_store_unrecorded_days(
+    session: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other request saves the file for another bond after this one looked."""
+    first, second = bond(session), bond(session, "1199974", "Another")
+    pid = oid(session)
+    session.commit()
+    monkeypatch.setattr(tase_history, "record_price_file", _loses_the_race(first.id))
+    with pytest.raises(IntegrityError):
+        tase_history.commit(session, settings, FILE, pid, second.id)
+    session.rollback()
+    assert tase_rows(session, session.get_one(Security, second.id)) == {}
+
+
+def _loses_the_race(winner: int) -> Callable[[Session, str, int, int], bool]:
+    def record(session: Session, sha256: str, portfolio_id: int, security_id: int) -> bool:
+        now = datetime.now(UTC)
+        for of in (winner, security_id):
+            session.add(PriceFile(sha256=sha256, portfolio_id=portfolio_id, security_id=of,
+                                  committed_at=now))  # fmt: skip
+        session.flush()
+        return True
+
+    return record
 
 
 # --- the CLI -------------------------------------------------------------------------------------

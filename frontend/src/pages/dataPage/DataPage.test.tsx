@@ -5047,7 +5047,7 @@ describe("a bond's price history from TASE's site", () => {
     const card = await screen.findByRole("article", { name: "Prices of Bond A" });
     expect(card).toHaveTextContent("Bond A (1199982), from the Tel Aviv Stock Exchange");
     expect(card).toHaveTextContent("The file calls it “אגח לדוגמה 0330”.");
-    expect(card).toHaveTextContent("tik can't check that the file is for it");
+    expect(card).toHaveTextContent("it can't tell whether the file is for it");
     expect(card).toHaveTextContent("dates from 09/01/2024 to 27/03/2024 on the exchange's site");
   });
 
