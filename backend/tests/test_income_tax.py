@@ -22,6 +22,7 @@ from tik.ingest.added_checks import RARE_DAYS, _alike
 from .api.test_properties import add, get
 from .api.test_property_figures import figures
 from .api.test_routes import database
+from .test_mortgage_figures import statement
 from .test_property_rows import BOUGHT, get_rows, save, value
 
 TAX, REFUND = PropertyItem.INCOME_TAX, PropertyItem.INCOME_TAX_REFUND
@@ -38,12 +39,12 @@ def client() -> Iterator[TestClient]:
 
 
 def pay(client: TestClient, home: int, item: PropertyItem, day: str, amount: int,
-        through: str = "owner") -> None:  # fmt: skip
+        through: str = "owner", portfolio: int = 1) -> None:  # fmt: skip
     """A row of tax: below zero when paid, above when given back."""
     paid = item is TAX
     with database(client).sessions() as session:
         name = f"{item}-{day}-{through}"
-        imp = Import(portfolio_id=1, account_id=home, institution="manual", file_name=name,
+        imp = Import(portfolio_id=portfolio, account_id=home, institution="manual", file_name=name,
                      file_sha256=name, raw_path="", imported_at=datetime.now(UTC),
                      status="committed")  # fmt: skip
         session.add(imp)
@@ -167,6 +168,19 @@ def test_the_propertys_own_figures_are_before_it(client: TestClient) -> None:
         return {**found, "periods": years, "income_tax": None, "xirr": None, "held": None}
 
     assert rest(after) == rest(before)
+
+
+def test_cash_on_cash_is_before_it(client: TestClient) -> None:
+    """100,000 of rent less 66,000 of payments is 34,000, with 9,000 of tax that year or without."""
+    home = add(client, first_value=BOUGHT)["account_id"]
+    save(client, "01/03/2023,rent,owner,ILS,100000,,")
+    statement(client, home, 2023, "550000", {"2023-07-15": "66000"},
+              principal="50000", interest="16000")  # fmt: skip
+    before = figures(client, home)["cash_on_cash"]
+    assert D(before["left"]) == 34000 and before["rate"] is not None
+    pay(client, home, TAX, "2023-08-01", 9000)
+    after = figures(client, home)
+    assert after["cash_on_cash"] == before and D(after["income_tax"]) == 9000
 
 
 def test_a_home_lived_in_shows_none(client: TestClient) -> None:

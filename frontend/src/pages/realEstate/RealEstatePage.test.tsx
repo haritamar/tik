@@ -230,6 +230,22 @@ describe("the Real estate page", () => {
       "Net rent of ₪36,000, less ₪30,000 of mortgage payments, left you ₪6,000. " +
         "That is 1.4% of the ₪430,000 of your own money in it.",
     );
+    expect(card).not.toHaveTextContent(/income tax/i);
+  });
+
+  it.each([
+    ["2025-01-01", true],
+    ["2024-01-01", false],
+  ])("says a year's cash is before its income tax: paid in %s", async (year, said) => {
+    const periods = MORTGAGED_FIGURES.periods.map((p) =>
+      p.start === year ? { ...p, income_tax: "3600" } : p,
+    );
+    serve([mortgaged()], [{ ...MORTGAGED_FIGURES, income_tax: "3600", periods }]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    const line = "of your own money in it. This is before the income tax.";
+    if (said) expect(card).toHaveTextContent(line);
+    else expect(card).not.toHaveTextContent(line);
   });
 
   it.each([

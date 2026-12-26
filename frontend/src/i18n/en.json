@@ -3449,6 +3449,7 @@
       "share": "That is <rate/> of the {{own}} of your own money in it.",
       "unknown": "Its share of your own money isn't shown, as the price or what was borrowed at the purchase isn't known.",
       "none": "It has no share of your own money, as the whole purchase was borrowed.",
+      "beforeTax": "This is before the income tax.",
       "explain": "The cash a year left you after the mortgage, out of your own money in the property: all that was put in by then, less what was borrowed at the purchase. Principal you repaid since doesn't change it. It is for the latest year with both a yearly statement and rent recorded, and a part of a year isn't turned into a yearly rate."
     }
   },
