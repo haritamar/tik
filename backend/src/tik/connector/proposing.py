@@ -602,7 +602,10 @@ def propose_answers(
     ] = [],  # noqa: B006
     portfolio: Annotated[
         ProposedPortfolio | None,
-        Field(description="a new name or language for the portfolio itself, when the person asks"),
+        Field(
+            description="a new name or language for the portfolio itself, when the person asks: "
+            "both in one call if both, as a later one replaces the one that waits"
+        ),
     ] = None,
     stop_suggesting_notices: Annotated[
         list[ProposedNotices],

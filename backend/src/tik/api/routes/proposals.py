@@ -558,12 +558,27 @@ def list_proposals(
 # Those that say more about the accounts come first (quiet days before transfers, as in the CLI's
 # questions), and joining two entries last, as it changes which security the others are about. Whose
 # a file is comes before what else it asks, and before new accounts, which it could be of. Tags are
-# added before one gets another name, as they are named by the old one, and an address is answered
-# before another one takes its place.
+# added before one gets another name, as they are named by the old one (those named by the new one:
+# `_in_order`), and an address is answered before another one takes its place.
 ORDER = (Kind.QUIET, Kind.SPLIT, Kind.TRANSFER, Kind.TRACK, Kind.CLOSED, Kind.SECURITY,
          Kind.TAGS, Kind.TAG_NAME, Kind.PORTFOLIO, Kind.NOTICES, Kind.ADDRESS, Kind.VALUE,
          Kind.DETAILS, Kind.FILE_ACCOUNT, Kind.FILE_PERIOD, Kind.FILE_DATE, Kind.FILE_ROW_DATES,
          Kind.FILE_ROW_SAME, Kind.HOME, Kind.ACCOUNT, Kind.ACTIONS, Kind.FUND)  # fmt: skip
+
+
+def _in_order(chosen: list[Proposal]) -> list[Proposal]:
+    """The order to record them in. Tags named by a name that one of the others gives a tag come
+    after it: before it they would make another tag of that name, and the tag couldn't have it."""
+    renames = [p for p in chosen if proposals.kind_of(p.subject) is Kind.TAG_NAME]
+    given = tags.tag_names([p.answer["tag_name"] for p in renames]).keys()
+
+    def place(p: Proposal) -> tuple[int, bool, int]:
+        kind = proposals.kind_of(p.subject)
+        if kind is Kind.TAGS and given & tags.tag_names(p.answer["tags"]).keys():
+            return ORDER.index(Kind.TAG_NAME), True, p.id
+        return ORDER.index(kind), False, p.id
+
+    return sorted(chosen, key=place)
 
 
 def _add_home(session: Session, portfolio: Portfolio, p: Proposal) -> None:
@@ -819,12 +834,8 @@ def _approve(
         chosen = {c.id: c for c in body.proposals}
         refused |= {i: _gone(session, portfolio.id, i) for i in chosen.keys() - found.keys()}
         asked = proposals.by_subject(proposals.asked_now(session, settings, portfolio.id))
-        order = sorted(
-            chosen.keys() & found.keys(),
-            key=lambda i: (ORDER.index(proposals.kind_of(found[i].subject)), i),
-        )
-        for id_ in order:
-            p = found[id_]
+        for p in _in_order([found[i] for i in chosen.keys() & found.keys()]):
+            id_ = p.id
             kind = proposals.kind_of(p.subject)
             if kind is Kind.TRANSFER:
                 # After the quiet days and splits (ORDER), which change it.

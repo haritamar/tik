@@ -168,6 +168,8 @@ def rename_tag(
 )
 def delete_tag(tag_id: Id, session: WritableSessionDep, portfolio: WritablePortfolioDep) -> None:
     """Delete a tag and take it off its securities."""
+    lock_portfolio(session, portfolio)  # an approval may be giving it another name
+    session.expire_all()
     tag = _tag(session, portfolio, tag_id)
     session.execute(delete(SecurityTag).where(SecurityTag.portfolio_tag_id == tag.id))
     session.delete(tag)

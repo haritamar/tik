@@ -5,12 +5,14 @@ address, and mortgage notices to stop suggesting, and a person approves them (do
 # ruff: noqa: F811  (fixtures imported from test_connector and test_auth)
 from __future__ import annotations
 
+from collections.abc import Callable
 from threading import Thread
 from typing import Any
 
 import pytest
 from sqlalchemy import select, update
 
+from tik.access import lock_portfolio
 from tik.api.routes import proposals as proposal_routes
 from tik.db.enums import AddressCheck, Locale, Role
 from tik.db.models import Account, Portfolio, PortfolioTag, Property, Proposal
@@ -145,6 +147,43 @@ def test_tags_are_added_before_one_is_renamed(ready: Assistant) -> None:
     assert approve(a, *shown(a))["not_approved"] == []
     [only] = client.get("/api/tags").json()
     assert (only["name"], only["security_ids"]) == ("Big tech", [security])
+
+
+def test_tags_by_the_new_name_are_added_after_the_rename(ready: Assistant) -> None:
+    """Before it they would make a second tag of that name, and the rename be refused."""
+    a, client = ready, ready.browser.client
+    security = made(a).securities["one"]
+    tag(a, "Tech")
+    send(a, **named("Tech", "Big tech"), tags=[{
+        "security_id": security, "tags": ["big tech"], **WHY}])  # fmt: skip
+    assert approve(a, *shown(a))["not_approved"] == []
+    [only] = client.get("/api/tags").json()
+    assert (only["name"], only["security_ids"]) == ("Big tech", [security])
+
+
+@pytest.mark.postgres_only
+@pytest.mark.parametrize("route", ["rename", "delete", "notices"])
+def test_the_persons_own_change_waits_for_an_approval_in_flight(
+    ready: Assistant, route: str
+) -> None:
+    """These routes take the lock that an approval holds until it commits."""
+    a, client = ready, ready.browser.client
+    of = tag(a, "Tech")
+    calls: dict[str, Callable[[], Any]] = {
+        "rename": lambda: client.patch(f"/api/tags/{of}", json={"name": "Chips"}),
+        "delete": lambda: client.delete(f"/api/tags/{of}"),
+        "notices": lambda: client.post(f"/api/properties/{home}/notices/dismiss"),
+    }
+    home = mortgaged(a, 5, 8) if route == "notices" else 0
+    own: list[Any] = []
+    thread = Thread(target=lambda: own.append(calls[route]()))
+    with db(client).sessions.begin() as s:
+        lock_portfolio(s, s.scalars(select(Portfolio)).one())
+        thread.start()
+        thread.join(1)
+        assert thread.is_alive()
+    thread.join(30)
+    assert own[0].status_code in (200, 204), own[0].text
 
 
 # --- the portfolio -------------------------------------------------------------------------------
