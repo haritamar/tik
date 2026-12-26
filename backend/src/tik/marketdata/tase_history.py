@@ -8,7 +8,8 @@ stored, kept in the raw store and stored as `PriceSource.TASE_FILE`. See
 docs/plan/08-market-data.md, "Prices".
 
 The file: UTF-8 with a BOM; a title with the security's name, a line with the range of dates, one
-header row, then a row a day, newest first. Dates are `DD/MM/YYYY`. Two closes: the adjusted one
+header row, then a row a day, newest first. A row can stop after `מספר עסקאות`, without the last
+five columns (`SHORT_ROW`). Dates are `DD/MM/YYYY`. Two closes: the adjusted one
 (`שער נעילה מתואם`) is lowered for every coupon and partial redemption paid since, which tik's
 transactions already record, so using it would count them twice. Only the raw close
 (`שער נעילה (באגורות)`, agorot per 1 shekel of face value) is read.
@@ -85,6 +86,9 @@ HEADER = (
     "אחוז החזקות הציבור למדד",
     "מועד עדכון ממ''מ אחרון",
 )
+
+# A row can leave the columns from this one on out, rather than empty; tik reads none of them.
+SHORT_ROW = HEADER.index("סוג האקס")
 
 
 def _label(cell: str) -> str:
@@ -207,7 +211,7 @@ def parse(data: bytes) -> TaseFile:
         if not any(cell.strip() for cell in row):
             continue  # a blank line (the file's last)
         with located(GridLocation(line - 1)):
-            if len(row) != len(_HEADER):
+            if len(row) not in (len(_HEADER), SHORT_ROW):
                 raise TaseFileError(
                     f"line {line}: {len(row)} columns, expected {len(_HEADER)}",
                     "columns",

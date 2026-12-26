@@ -64,6 +64,26 @@ def test_the_raw_close_is_read_never_the_adjusted_one() -> None:
     assert (Path(ms.__file__).parent / "tase_bond_prices.csv").read_bytes() == FILE
 
 
+def test_a_row_may_leave_out_the_last_five_columns() -> None:
+    rows = FILE.decode("utf-8-sig").split("\r\n")[3:-1]
+    assert [len(r.split(",")) for r in rows] == [19] * 7 + [14] * 3
+    assert tase_history.parse(FILE).prices == ms.TASE_PRICES
+    for short in (0, len(ms.TASE_DAYS)):
+        assert tase_history.parse(ms.tase_history_csv(short=short)).prices == ms.TASE_PRICES
+
+
+@pytest.mark.parametrize("count", [13, 15, 18, 20])
+@pytest.mark.parametrize("line", [4, 13])  # a full row, and a short one
+def test_a_row_of_any_other_length_is_refused(count: int, line: int) -> None:
+    lines = FILE.decode("utf-8-sig").split("\r\n")
+    cells = [*lines[line - 1].split(","), *[""] * 6][:count]
+    lines[line - 1] = ",".join(cells)
+    with pytest.raises(TaseFileError) as e:
+        tase_history.parse("\r\n".join(lines).encode("utf-8-sig"))
+    assert e.value.reason == "columns"
+    assert e.value.params == {"line": line, "count": count, "expected": 19}
+
+
 def test_a_name_with_a_comma_and_a_quoted_or_missing_title_name() -> None:
     title = f"{tase_history.TITLE} {ms.TASE_BOND_NAME}"
     assert tase_history.parse(edited(title, f"{title}, ב")).name == f"{ms.TASE_BOND_NAME}, ב"
