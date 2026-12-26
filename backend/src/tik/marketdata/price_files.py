@@ -150,11 +150,19 @@ def raw_key(sha256: str) -> str:
     return f"{sha256}{maya.RAW_SUFFIX}"
 
 
-def _ledger(session: Session) -> list[PriceFile]:
-    """One row per distinct file and security, oldest first."""
+def _ledger(
+    session: Session, security_id: int | None = None, without: int | None = None
+) -> list[PriceFile]:
+    """One row per distinct file and security, oldest first: of one security, if given, and as if
+    the record `without` weren't there."""
     seen: set[tuple[str, int]] = set()
     rows = []
-    for row in session.scalars(select(PriceFile).order_by(PriceFile.committed_at, PriceFile.id)):
+    query = select(PriceFile).order_by(PriceFile.committed_at, PriceFile.id)
+    if security_id is not None:
+        query = query.where(PriceFile.security_id == security_id)
+    if without is not None:
+        query = query.where(PriceFile.id != without)
+    for row in session.scalars(query):
         if (row.sha256, row.security_id) not in seen:
             seen.add((row.sha256, row.security_id))
             rows.append(row)
@@ -231,10 +239,12 @@ def saved_files(session: Session, portfolio_id: int) -> list[SavedPriceFile]:
 def take_back(session: Session, settings: Settings, sha256: str, portfolio_id: int) -> None:
     """Undo the saving of a file from TASE's site, which may have been matched to the wrong bond:
     its record goes, and its days, except those that another recorded file of the bond has too
-    (another portfolio's record of the same file included). So what stays stored is what a rebuild
-    stores again. The raw file is kept, as a preview's is. Raises `NotSavedError`, or
-    `PriceFileError` when this file or another of the bond's can't be read: which days go isn't
-    known then. Doesn't commit the session; after an error, roll it back."""
+    (another portfolio's record of the same file included), which get that file's price: after a
+    merge of two bonds their files can disagree (`merge_security` keeps the survivor's prices). So
+    what stays stored is what a rebuild stores again: the oldest record's. The raw file is kept, as
+    a preview's is. Raises `NotSavedError`, or `PriceFileError` when this file or another of the
+    bond's can't be read: which days go isn't known then. Doesn't commit the session; after an
+    error, roll it back."""
     from tik.ingest.claims import lock_securities  # (it imports this package)
 
     mine = select(PriceFile).where(
@@ -253,20 +263,20 @@ def take_back(session: Session, settings: Settings, sha256: str, portfolio_id: i
     file = _read(session, store, row)
     if file.source is not PriceSource.TASE_FILE:  # a fund's says its number: never the wrong one's
         raise NotSavedError(sha256)
-    days = set(file.prices)
-    others = select(PriceFile).where(PriceFile.security_id == security_id, PriceFile.id != row.id)
-    for other in session.scalars(others).all():
-        if other.sha256 == sha256:
-            days.clear()
-            break
-        kept = _read(session, store, other)
-        if kept.source is PriceSource.TASE_FILE:
-            days -= set(kept.prices)
+    kept: dict[date, Decimal] = {}
+    for other in _ledger(session, security_id, without=row.id):  # as `replay_price_files` does
+        theirs = _read(session, store, other)
+        if theirs.source is PriceSource.TASE_FILE:
+            kept = theirs.prices | kept
     stored = select(Price).where(
         Price.security_id == security_id, Price.source == PriceSource.TASE_FILE
     )
     for price in session.scalars(stored).all():
-        if price.date in days:
+        if price.date not in file.prices:
+            continue
+        if price.date in kept:
+            price.close = kept[price.date]
+        else:
             session.delete(price)
     session.execute(delete(PriceFile).where(PriceFile.id == row.id))
     session.flush()

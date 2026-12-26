@@ -15,6 +15,7 @@ from tik.cli import main
 from tik.config import Settings
 from tik.db.enums import PriceSource, PriceUnit, SecurityKind
 from tik.db.models import Portfolio, Price, PriceFile, Security
+from tik.ingest.merge_securities import merge_security
 from tik.ingest.raw_store import LocalRawStore, RawStore, sha256_hex
 from tik.marketdata import price_files, tase_history
 from tik.marketdata.prices import load_table
@@ -467,6 +468,68 @@ def test_a_file_saved_while_another_is_taken_back_keeps_its_days(
     session.commit()
     assert tase_rows(session, session.get_one(Security, sec_id)) == more
     assert price_files.price_file_problems(session, settings) == []
+
+
+@pytest.mark.postgres
+def test_two_files_that_disagree_are_never_both_saved(
+    session: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another file of the bond is saved while this one, its checks done, is being saved."""
+    sec_id, pid = bond(session, name=ms.TASE_BOND_NAME).id, oid(session)
+    session.commit()
+    real = tase_history.raw_store
+
+    def other_first(settings: Settings) -> RawStore:
+        monkeypatch.setattr(tase_history, "raw_store", real)
+        with Session(session.get_bind()) as other:
+            tase_history.commit(other, settings, FILE, pid, backup=False)
+            other.commit()
+        return real(settings)
+
+    monkeypatch.setattr(tase_history, "raw_store", other_first)
+    wrong = {day: D("999") for day in [*ms.TASE_PRICES, date(2024, 3, 17)]}
+    with pytest.raises(TaseFileError) as e:
+        tase_history.commit(session, settings, ms.tase_history_csv(prices=wrong), pid, backup=False)
+    session.rollback()
+    assert (e.value.reason, e.value.params["count"]) == ("mismatch", 10)
+    assert tase_rows(session, session.get_one(Security, sec_id)) == ms.TASE_PRICES
+    assert len(session.scalars(select(PriceFile)).all()) == 1
+
+
+def test_after_a_merge_the_days_that_stay_get_the_other_files_prices(
+    session: Session, settings: Settings
+) -> None:
+    survivor, duplicate = bond(session), bond(session, "1199974", "Another", held=False)
+    holding(session, duplicate, date(2024, 1, 2), None)
+    wrong = ms.tase_history_csv(prices={d: D("151") for d in [*ms.TASE_PRICES, date(2024, 3, 17)]})
+    tase_history.commit(session, settings, wrong, oid(session), survivor.id)
+    tase_history.commit(session, settings, FILE, oid(session), duplicate.id)
+    merge_security(session, duplicate, survivor)
+    session.flush()
+    session.expire_all()
+    assert set(tase_rows(session, survivor).values()) == {D("151")}
+    price_files.take_back(session, settings, sha256_hex(wrong), oid(session))
+    assert tase_rows(session, survivor) == ms.TASE_PRICES
+    assert price_files.price_file_problems(session, settings) == []
+
+
+def test_two_requests_take_a_file_back_once(
+    session: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bond(session, name=ms.TASE_BOND_NAME)
+    pid, key = oid(session), sha256_hex(FILE)
+    tase_history.commit(session, settings, FILE, pid, backup=False)
+    session.commit()
+
+    def other_first(*_: object) -> None:
+        monkeypatch.setattr(price_files, "backup_database", lambda *_: None)
+        with Session(session.get_bind()) as other:
+            price_files.take_back(other, settings, key, pid)
+            other.commit()
+
+    monkeypatch.setattr(price_files, "backup_database", other_first)
+    with pytest.raises(price_files.NotSavedError):
+        price_files.take_back(session, settings, key, pid)
 
 
 # --- the CLI -------------------------------------------------------------------------------------

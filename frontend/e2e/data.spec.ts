@@ -279,6 +279,52 @@ test.describe("answers", () => {
   });
 });
 
+test("a bond's price file: say it is another bond's, save it, take it back", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "en-light", "imported once per run");
+  const s = en.data;
+  await openData(page, info, "en", "bond prices");
+  // Two bonds TASE lists, so tik knows them as bonds; the first has the name in the file's title.
+  const rows = [
+    "tik manual history,1",
+    "institution,otsar",
+    "covers,01/03/2024,31/03/2024",
+    "",
+    "date,action,security,name,quantity,price,currency,amount,fee,tax,note",
+    "03/03/2024,buy,1097708,אגח לדוגמה 0330,100,1.01,ILS,,,,",
+    "03/03/2024,buy,1105535,Second bond,100,1.01,ILS,,,,",
+  ];
+  await page.getByLabel(s.add.pick).setInputFiles({
+    name: "bonds.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(rows.join("\n")),
+  });
+  const report = page.getByRole("article", { name: "bonds.csv" });
+  await report.getByRole("button", { name: s.import.confirm }).click();
+  await expect(report).toBeHidden();
+
+  await page.getByLabel(s.add.pick).setInputFiles(`${SYNTHETIC}/tase_bond_prices.csv`);
+  await page.getByRole("button", { name: s.prices.tase.another }).click();
+  const question = page.getByRole("article", { name: s.prices.tase.which });
+  const bond = question.getByLabel(s.prices.tase.whichLabel);
+  await expect(bond).toHaveValue("");
+  const second = question.getByRole("option", { name: /1105535/ });
+  await bond.selectOption((await second.getAttribute("value")) ?? "");
+  await noSidewaysScroll(page);
+  await question.getByRole("button", { name: s.prices.tase.whichNext }).click();
+  await page.getByRole("button", { name: "Save 10 new days" }).click();
+
+  const saved = page.getByRole("region", { name: s.prices.savedFiles.title });
+  await expect(saved.getByText(/\(1105535\)/)).toBeVisible();
+  await saved.getByRole("button", { name: /^Take back the price file/ }).click();
+  await expect(saved.getByText("אגח לדוגמה 0330")).toBeVisible();
+  await noSidewaysScroll(page);
+  await saved.getByRole("button", { name: s.prices.savedFiles.yes }).click();
+  await expect(saved.getByRole("status")).toContainText(s.prices.savedFiles.done);
+  await expect(saved.getByText(/\(1105535\)/)).toBeHidden();
+});
+
 test.describe("pension track files", () => {
   // Track files are shared by every portfolio on a server and can't be removed, so a second
   // attempt would start without the card's steps: a retry could never pass.

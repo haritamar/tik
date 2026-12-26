@@ -920,7 +920,8 @@
         "confirm": "Take this file back? Its prices for {{name}} are deleted for everyone who uses tik, except days that another saved file also has. You can add the file again.",
         "yes": "Yes, take it back",
         "keep": "Keep it",
-        "done": "The file was taken back. To save it for the right bond, add it again."
+        "done": "The file was taken back. To save it for the right bond, add it again. If another portfolio also saved it, it has to be taken back there first.",
+        "noDetails": "The file's title and dates can't be shown now. You can still take it back."
       }
     },
     "tracks": {

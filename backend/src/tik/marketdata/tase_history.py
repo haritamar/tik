@@ -512,6 +512,12 @@ def commit(
     # One at a time per bond: a file taken back meanwhile (`price_files.take_back`) doesn't see this
     # one's record, and would delete days that this one takes for stored.
     lock_securities(session, security.id)
+    session.expire_all()
+    # And so the prices are checked again: another file of the bond may have been saved while this
+    # one waited, and the days they share would be skipped, not compared.
+    mismatches = _check(session, security, portfolio_id, file.prices).compared.mismatches
+    if mismatches:
+        raise refused(TaseFileError, mismatches)
     # The record comes first, then a look at what else is recorded for the file: another request may
     # have saved it since the checks above, and a day that no record reproduces stops a rebuild.
     # (Two requests that record at the same moment: the second fails on the unique row.)

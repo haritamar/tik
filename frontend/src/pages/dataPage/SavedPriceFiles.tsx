@@ -48,6 +48,12 @@ function SavedFile({ file, onTakenBack }: { file: SavedPriceFile; onTakenBack: (
       </Stack>
       {asking ? (
         <Stack gap={8} role="group" aria-label={label}>
+          {details.isPending && (
+            <Text fz={14} c={token("muted")} role="status">
+              {t("data.prices.reading")}
+            </Text>
+          )}
+          {details.isError && <Text fz={14}>{t("data.prices.savedFiles.noDetails")}</Text>}
           {details.data?.title && (
             <Text fz={14}>{t("data.prices.tase.fileTitle", { title: details.data.title })}</Text>
           )}
@@ -65,6 +71,7 @@ function SavedFile({ file, onTakenBack }: { file: SavedPriceFile; onTakenBack: (
             <ActionButton
               primary
               color="red"
+              disabled={details.isPending}
               loading={takeBack.isPending}
               onClick={() => {
                 takeBack.mutate(undefined, { onSuccess: onTakenBack });

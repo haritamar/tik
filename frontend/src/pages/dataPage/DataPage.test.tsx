@@ -5179,6 +5179,9 @@ describe("a bond's price history from TASE's site", () => {
     expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
     open();
     const yes = () => within(region).getByRole("button", { name: s.prices.savedFiles.yes });
+    await waitFor(() => {
+      expect(yes()).toBeEnabled();
+    });
     fireEvent.click(yes());
     expect(await within(region).findByRole("alert")).toHaveTextContent(
       s.errors.price_file_unreadable,
@@ -5188,6 +5191,23 @@ describe("a bond's price history from TASE's site", () => {
     await waitFor(() => {
       expect(within(region).queryByText("Bond A (1199982)")).not.toBeInTheDocument();
     });
+  });
+
+  it("can take a file back when its title and days can't be shown", async () => {
+    state.savedPriceFiles = [savedFile()];
+    state.writes[`GET /api/imports/prices/${key}`] = () => [
+      409,
+      { code: "price_file_refused", message: "x", details: { reason: "no_bond" } },
+    ];
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Take back the price file of Bond A" }),
+    );
+    const yes = screen.getByRole("button", { name: s.prices.savedFiles.yes });
+    expect(yes).toBeDisabled(); // until the person has seen what the file is
+    expect(screen.getByText(s.prices.reading)).toBeInTheDocument();
+    expect(await screen.findByText(s.prices.savedFiles.noDetails)).toBeInTheDocument();
+    expect(yes).toBeEnabled();
   });
 
   it("lists no saved files for someone who isn't an admin", async () => {
