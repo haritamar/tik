@@ -30,6 +30,7 @@ from tik.analytics.property_value import (
     load_home,
     loan_moves,
     paid_by_mortgage,
+    paid_on,
 )
 from tik.db.enums import CashModel, PropertyItem, TransactionType
 from tik.db.models import Account, Portfolio, Transaction, portfolio_accounts
@@ -116,6 +117,8 @@ class Flow:
     amount: Decimal  # portfolio's point of view: into the portfolio is negative
     kind: str  # "opening", "closing", or the transaction type
     account_id: int
+    # For money that counts on a later day than it moved (`property_value.counted`): the day it did.
+    paid: date | None = None
 
 
 @dataclass
@@ -337,7 +340,7 @@ def transaction_flows(
     With `security_id`, the flows in and out of that security instead of the account."""
 
     def money(amount: Decimal) -> Decimal:
-        return market.convert(amount, t.currency, t.value_date, currency)
+        return market.convert(amount, t.currency, paid_on(t), currency)
 
     out: list[Decimal] = []
     ids = only(security_id)
@@ -623,11 +626,13 @@ def scope_flows(
         flows.append(Flow(begin, -opening, "opening", account_id))
         outside = d.account.cash_model is CashModel.OUTSIDE
         for t in in_range[account_id]:
+            day = paid_on(t)
+            paid = None if day == t.value_date else day
             cancel = t.transfer_ref in cancelled or t.id in within
             for amount in transaction_flows(
                 outside, t, market, currency, view, cancel, security_id
             ):
-                flows.append(Flow(t.value_date, amount, t.type.value, account_id))
+                flows.append(Flow(t.value_date, amount, t.type.value, account_id, paid))
         closing = position_value(market, d.position(last), last, currency, security_id)
         flows.append(Flow(last, closing, "closing", account_id))
     return flows

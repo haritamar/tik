@@ -125,11 +125,11 @@ def transaction_out(
     crosses: GroupCrossingOut | None = None,
     bought: date | None = None,
 ) -> TransactionOut:
-    """`bought`: the day a property was bought, on which what was paid for it before counts, also
-    in shekels (`counted`)."""
+    """`bought`: the day a property was bought, on which what was paid for it before counts
+    (`counted`). In shekels it is at the rate of the day it was paid, as in every figure."""
     way = direction(t, account)
     as_counted = counted(t, bought)
-    flow = _flow(as_counted, account, market) if way else None
+    flow = _flow(t, account, market) if way else None
     stored = {
         name: getattr(t, name) for name in TransactionOut.model_fields if name not in _COMPUTED
     }
@@ -141,7 +141,7 @@ def transaction_out(
             "corrected": t.raw_action.startswith(CORRECTION_ACTION),
             "direction": way,
             "flow_ils": abs(flow) if flow is not None else None,
-            "amount_in_ils": _in_ils(as_counted, market),
+            "amount_in_ils": _in_ils(t, market),
             "paired": paired,
             "crosses_groups": crosses,
             "file_name": file_name,
@@ -450,7 +450,7 @@ def transactions_page(
     else:
         rows = session.scalars(statement).all()
         count = len(rows)
-        summed = totals([counted(t, bought.get(t.account_id)) for t in rows], accounts, market)
+        summed = totals(rows, accounts, market)
         if version != "static":
             _remember_totals(key, (count, summed))
         shown = list(rows[(page - 1) * page_size : page * page_size])

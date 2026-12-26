@@ -33,7 +33,7 @@ from tik.analytics.flows import (
 )
 from tik.analytics.known import has_begun, holdings_at, scale_of, since
 from tik.analytics.market import Market, MarketError
-from tik.analytics.returns import DAYS_PER_YEAR, Return, deflate, xirr
+from tik.analytics.returns import DAYS_PER_YEAR, Return, deflate, when_paid, xirr
 from tik.db.enums import SecurityKind
 from tik.db.models import Security
 from tik.notes import Note
@@ -229,13 +229,15 @@ def period_return(
     opening = min(f.day for f in flows if f.kind == "opening")
     # From the first money in (a security bought after T, an account empty at first).
     first = min((f.day for f in flows if f.amount and f.kind != "closing"), default=opening)
+    # A single year has no value to start from before the purchase, so it keeps the purchase day.
+    paid = flows if year else when_paid(flows, start)
     real_mwr = real_twr = None
     inflation = None
     no_real: Note | None = None
     try:
         inflation = float(market.inflation(first, end)) - 1
         if currency == "ILS":  # the Israeli CPI deflates shekels
-            real_mwr = xirr(deflate(flows, market, end), year)
+            real_mwr = xirr(deflate(paid, market, end), year)
             real_twr = twr(loaded, market, flows, currency, security_id, True, year)
     except MarketError as e:  # CPI doesn't cover the period
         no_real = e.note if currency == "ILS" else None
@@ -243,7 +245,7 @@ def period_return(
         start=first,
         end=end,
         partial=year and (first != date(first.year, 1, 1) or end != date(end.year, 12, 31)),
-        mwr=xirr(flows, year),
+        mwr=xirr(paid, year),
         twr=twr(loaded, market, flows, currency, security_id, cumulative=year),
         real_mwr=real_mwr,
         real_twr=real_twr,

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
@@ -30,6 +30,13 @@ class Return:
     # The whole period's return, never annualized: TWR's chained growth - 1, XIRR's rate
     # compounded over its days.
     cumulative: float | None = None
+
+
+def when_paid(flows: Iterable[Flow], start: date) -> list[Flow]:
+    """The flows on the days the money moved, for a money-weighted return: a cost of buying from
+    before the purchase counts on the purchase day everywhere else (#462). None is before the
+    period's `start`."""
+    return [f if f.paid is None else replace(f, day=max(f.paid, start)) for f in flows]
 
 
 def _by_day(flows: Iterable[Flow]) -> dict[date, Decimal]:

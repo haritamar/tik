@@ -56,7 +56,7 @@ from tik.analytics.market import (
 )
 from tik.analytics.periods import PeriodReturn, by_year, held_securities, period_return
 from tik.analytics.property_value import Estimate, PropertyEstimate, ValueBasis, property_estimates
-from tik.analytics.returns import Return, real_xirr, xirr
+from tik.analytics.returns import Return, real_xirr, when_paid, xirr
 from tik.analytics.risk import Moves, Risk, period_risk
 from tik.db.enums import PortfolioGroup, PropertyItem, PropertyValueKind
 from tik.db.models import Account, Import, Portfolio, Security, Transaction, portfolio_accounts
@@ -132,15 +132,16 @@ def _line(
         + [d.last_day(end) for d in scope if not d.history],
         default=None,
     ) or min(d.start for d in scope)
+    paid = when_paid(flows, date.min)
     real: Return | None = None
     no_real: Note | None = None
     if currency == "ILS" and flows:  # the Israeli CPI deflates shekels, not dollars
         try:
-            real = real_xirr(flows, market, end)
+            real = real_xirr(paid, market, end)
         except MarketError as e:
             no_real = e.note
     exact = exact_from(scope, date.min, end)
-    return Line(name, first, value, xirr(flows), real, exact_from=exact, no_real=no_real)
+    return Line(name, first, value, xirr(paid), real, exact_from=exact, no_real=no_real)
 
 
 def manual_history_note(session: Session, account: Account, end: date) -> str | None:

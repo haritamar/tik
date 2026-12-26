@@ -9353,7 +9353,7 @@ export interface components {
       paid_by?: components["schemas"]["PaidBy"] | null;
       /**
        * Counts On
-       * @description of a cost of buying or a payment of the price from before the purchase: the purchase day, on which every figure counts it, also in shekels here
+       * @description of a cost of buying or a payment of the price from before the purchase: the purchase day, on which figures count it, but for the money-weighted return since the start and the exchange rate, which go by the day it was paid
        */
       counts_on?: string | null;
       /**
