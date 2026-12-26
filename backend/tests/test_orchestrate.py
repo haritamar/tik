@@ -3127,7 +3127,7 @@ def test_a_dry_run_lists_claims_with_no_session(capsys: pytest.CaptureFixture[st
     runner, gh = claimed_by(claim(1, MINE, HOUR), dry_run=True)
     assert runner.run() == 0
     out = capsys.readouterr().out
-    assert "claim  #7 Issue 7: claimed from here, no session: would release it" in out
+    assert "claim  #7 Issue 7: claimed from here, no session: a run releases it" in out
     assert gh.writes() == []
 
 
@@ -3160,6 +3160,22 @@ def test_a_refused_release_does_not_keep_the_run_going() -> None:
     gh.fail.add("repos/{owner}/{repo}/issues/7/labels/in-progress")
     assert runner.run() == 0
     assert runner.failed == {7} and len(gh.comments[7]) == 1
+    tries = len([a for _, a in gh.calls if a == ("-X", "DELETE")])
+    for _ in range(3):
+        assert runner.look()
+    assert len([a for _, a in gh.calls if a == ("-X", "DELETE")]) == tries == 1
+
+
+def test_a_release_cut_short_still_names_the_work_left() -> None:
+    """Labelled `needs-maintainer`, then refused: the next run finishes it."""
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    gh.issues[0]["labels"] = [{"name": "in-progress"}, {"name": "needs-maintainer"}]
+    gh.pushes["issue-7"] = now(HOUR)
+    runner.look()
+    runner.look()
+    assert deleted(gh) == {"in-progress"}
+    last = gh.comments[7][-1]["body"]
+    assert "Its branch `issue-7` is on GitHub" in last and "label it `ready` again" in last
 
 
 def test_the_claim_carries_the_clones_id(monkeypatch: pytest.MonkeyPatch) -> None:

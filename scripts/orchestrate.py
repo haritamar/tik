@@ -888,6 +888,7 @@ class Runner:
         # Issues this clone claimed that have no session (#517): the issue, the claim's id and the
         # looks in a row that found none.
         self.workerless: dict[int, tuple[Issue, int, int]] = {}
+        self.refused: set[int] = set()  # those GitHub refused to release: not tried again
         self.looked = False  # the sessions were listed at least once
         self.unsure: dict[int, Issue] = {}  # claimed, and not known whether a worker started
         self.workers: dict[int, Worker] = {}
@@ -1439,7 +1440,9 @@ class Runner:
             return
         for issue in claimed:
             number = issue.number
-            if number in self.workers or number in self.unsure or has_session(number, sessions):
+            if number in self.workers or number in self.unsure or number in self.refused:
+                continue
+            if has_session(number, sessions):
                 continue
             seen = before.get(number)
             try:
@@ -1481,8 +1484,15 @@ class Runner:
         pull = self.find_pull(number)
         branch = self.has_branch(number)
         why = "the orchestrator found no worker session behind this claim."
+        if pull is not None:
+            why += f" Its PR #{pull} is still open, so work may have been cut short."
+        elif branch:
+            why += f" Its branch `issue-{number}` is on GitHub, so work may have been cut short."
+        retry = f" To retry, remove `{ASK}` and label it `{READY}` again."
         if issue.labels & {ASK, HOLD}:  # it already says what it waits for
             unready, ask = HOLD in issue.labels, False
+            if not issue.labels & {READY, HOLD}:  # a release cut short, say
+                why += retry
             result = "released"
         elif pull is None and not branch and READY in issue.labels:
             unready = ask = False
@@ -1490,17 +1500,13 @@ class Runner:
             result = f"released, still {READY}"
         else:
             unready = ask = True
-            if pull is not None:
-                why += f" Its PR #{pull} is still open, so work may have been cut short."
-            elif branch:
-                why += (
-                    f" Its branch `issue-{number}` is on GitHub, so work may have been cut short."
-                )
-            why += f" To retry, remove `{ASK}` and label it `{READY}` again."
+            why += retry
             result = f"released and labelled {ASK}"
+        del self.workerless[number]
         if self.release_quietly(number, why, unready=unready, ask=ask):
-            del self.workerless[number]
             say(f"\a#{number} was claimed with no worker session: {result}")
+        else:
+            self.refused.add(number)
 
     def interrupted(self) -> None:
         """After Ctrl-C: settle a launch it cut short, and say what keeps running."""
@@ -1866,7 +1872,7 @@ class Runner:
                 or self.unfixed > 0  # one fixer per pass: the next pass runs the next one
             )
             held = self.paused is not None and bool(plan.start)
-            # Claims about to be released; not one GitHub refused to release.
+            # Claims about to be released; not of an issue this run gave up on.
             settling = self.workerless.keys() - self.failed
             busy = ours or self.unsure or retry or held or settling or self.retro is not None
             if not busy and not self.args.watch:
@@ -1889,7 +1895,8 @@ class Runner:
         """A dry run's list of the claims a run would release (#517), if they stay like this."""
         for number, (issue, _, _) in sorted(self.workerless.items()):
             print(
-                f"claim  #{number} {issue.title}: claimed from here, no session: would release it"
+                f"claim  #{number} {issue.title}: claimed from here, no session: a run releases it"
+                f" if none shows up and it is over {NO_WORKER.total_seconds() / 60:g} minutes old"
             )
 
 
