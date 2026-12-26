@@ -98,17 +98,20 @@ def _in_town(city: str) -> Town | None:
     return _streets(streets) if streets else None
 
 
+@lru_cache(maxsize=256)  # the heads of one street share their words
+def _close(word: str, known: frozenset[str]) -> dict[str, float]:
+    """The known words this one may be, with how alike they are: itself where it is one."""
+    if word in known or word.isdigit():
+        return {word: 1.0}
+    close = get_close_matches(word, known, n=8, cutoff=CLOSE)
+    return {other: SequenceMatcher(None, word, other).ratio() for other in close}
+
+
 def _alike(words: frozenset[str], town: Town) -> list[str]:
     """The official names of the streets that have each of these words, or one close to it."""
-    options = {
-        w: {w: 1.0}
-        if w in town.words or w.isdigit()
-        else {
-            o: SequenceMatcher(None, w, o).ratio()
-            for o in get_close_matches(w, town.words, n=8, cutoff=CLOSE)
-        }
-        for w in words
-    }
+    options = {w: _close(w, town.words) for w in words}
+    if not all(options.values()):
+        return []
     found: dict[str, tuple[float, int]] = {}
     for official, theirs in town.names:
         likeness = [
@@ -157,7 +160,8 @@ def unlisted(city: str, street: str) -> tuple[str, ...] | None:
     # The name may also come after a number or a flat, or before the town's own name.
     first = [part for part in REST.split(street) if re.search("[א-ת]", part)][:1]
     typed = [_words(part) for part in heads + first]
-    typed += [words - _words(city) for words in typed]
+    here = _words(city) | _words(hebrew_name(city) or "")
+    typed += [words - here for words in typed]
     named = [words for words in typed if words - KINDS]
     if not named or any(words <= theirs for words in named for _, theirs in town.names):
         return None
