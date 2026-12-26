@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from tik.db.enums import PropertyItem
 from tik.db.models import Import, LoanNotice, LoanYear, Transaction
+from tik.importers.added_mortgage import loan_key
 from tik.importers.base import PREPARED_MORTGAGE
 
 ZERO = Decimal(0)
@@ -124,6 +125,24 @@ def _last_run(years: Iterable[int]) -> list[int]:
             break
         out.insert(0, year)
     return out
+
+
+def _continued(before: Sequence[LoanOfYear], after: Sequence[LoanOfYear]) -> dict[str, LoanOfYear]:
+    """Of the loans of a year (`after`), those that the year before has too: by their number, the
+    loan as it was then. A number written as it was then is the same loan. Else it is the one whose
+    number differs only in how it is written (`loan_key`), when each year has a single such loan
+    left: two on one statement are two loans."""
+    then = {loan.number: loan for loan in before}
+    same = {loan.number: then[loan.number] for loan in after if loan.number in then}
+    left: dict[str, tuple[list[LoanOfYear], list[LoanOfYear]]] = defaultdict(lambda: ([], []))
+    for side, loans in enumerate((before, after)):
+        for loan in loans:
+            if loan.number not in same:
+                left[loan_key(loan.number)][side].append(loan)
+    for old, new in left.values():
+        if len(old) == len(new) == 1:
+            same[new[0].number] = old[0]
+    return same
 
 
 def _drawn_on(loan: LoanOfYear) -> date:
@@ -233,7 +252,7 @@ def mortgage_of(
             lowered[loan.number, day] = part
             left -= part
 
-    previous: dict[str, LoanOfYear] = {}
+    previous: list[LoanOfYear] = []
     for year in run:
         loans = by_year[year]
         if year == run[0]:
@@ -253,18 +272,19 @@ def mortgage_of(
             # Each new loan and each payoff on its own day: what falls on one day is one move, so
             # a loan that replaces another of the same amount is none.
             event: dict[date, Decimal] = defaultdict(Decimal)
-            fresh = [loan for loan in loans if loan.number not in previous]
+            same = _continued(previous, loans)
+            fresh = [loan for loan in loans if loan.number not in same]
             drawn = sorted(_drawn_on(loan) for loan in fresh)
             # The day of what the statement gives no day for.
             undated = drawn[0] if drawn else date(year, 6, 30)
             for loan in fresh:
                 event[_drawn_on(loan)] += loan.principal_before
                 pay(loan, loan.principal_before)
-            listed = {loan.number for loan in loans}
-            begins = [_drawn_on(loan) for loan in by_year.get(year + 1, ())
-                      if loan.number not in listed]  # fmt: skip
+            following = by_year.get(year + 1, [])
+            running = _continued(loans, following)
+            begins = [_drawn_on(loan) for loan in following if loan.number not in running]
             for loan in loans:
-                if (old := previous.pop(loan.number, None)) is None:
+                if (old := same.get(loan.number)) is None:
                     continue
                 besides = loan.principal_before - old.owed_principal
                 if abs(besides) <= old.owed_principal * CHAIN_TOLERANCE:
@@ -279,11 +299,13 @@ def mortgage_of(
                 ended = not loan.owed and loan.payments
                 day = _paid_off_on(max(loan.payments), drawn, begins) if ended else undated
                 event[day] += besides
-            for old in previous.values():  # no longer listed
-                event[undated] -= old.owed
+            listed = {old.number for old in same.values()}
+            for old in previous:
+                if old.number not in listed:
+                    event[undated] -= old.owed
             for day, amount in event.items():
                 _move(day, amount, changes, moves)
-        previous = {loan.number: loan for loan in loans}
+        previous = loans
 
     gap = ZERO
     # Statements that begin after every such payment say nothing of its loan: nothing to pay out
