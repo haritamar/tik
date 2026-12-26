@@ -356,6 +356,8 @@ class ParseResult:
     # the link to the regulator's tracks is made from it (reconcile/track_link.py).
     track_name: str | None = None
     added: AddedBatch | None = None  # a batch prepared by an assistant (importers/added.py)
+    # The rows of a manual file that an answer left out, as `AddedBatch.left_out` of a batch.
+    left_out: list[ParsedTransaction] = field(default_factory=list)
     prepared: PreparedMortgage | None = None  # a mortgage's document an assistant read
 
 

@@ -881,7 +881,8 @@ def answer_added_rows(
 ) -> ImportOut:
     """Settle what a batch that an assistant prepared asks: rows, a property's values or
     similar sales to leave out, whether a row is a movement tik has, totals that don't agree, what
-    is asked about the sales. Returns the new preview.
+    is asked about the sales. And of a manual file, whether a row is one that a batch added.
+    Returns the new preview.
     409 `preview_changed` when what the answer is about isn't there any more."""
     lock_portfolio(session, portfolio)
     session.expire_all()
@@ -1193,8 +1194,10 @@ def commit_import(
     if batch is not None and (left := not_ready(imp, preview)) is not None:
         _refuse(session, service, user.id, imp, preview, *left)
     seen = (body and body.seen) or ""
-    # Rows of an assistant's are left out and kept on the page, maybe in another tab meanwhile.
-    shown = batch is not None or (preview.added and seen)
+    # Rows of an assistant's are left out and kept on the page, maybe in another tab meanwhile. So
+    # are a manual file's that look like them.
+    answered = preview.added or (preview.check is not None and preview.check.rows)
+    shown = batch is not None or (answered and seen)
     if shown and not preview.still_as_seen(seen):
         _refuse(session, service, user.id, imp, preview, "preview_changed",
                 "it no longer does what its preview said")  # fmt: skip

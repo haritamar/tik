@@ -1,8 +1,9 @@
 """What is checked of a batch of added rows while it waits: whether a row looks like a movement tik
 has or is about to have, and whether the totals its document states agree with its rows
-(docs/plan/21-connector-for-ai-assistants.md, "Staging rows"). Nothing is dropped here: a person
-answers, and the answers are kept on the import (`ingest/added_rows.py`). A saved batch is never
-checked again, so a rebuild asks nothing."""
+(docs/plan/21-connector-for-ai-assistants.md, "Staging rows"). A manual file is asked the first of
+these too, about the rows of saved batches (docs/plan/06-import-pipeline.md). Nothing is dropped
+here: a person answers, and the answers are kept on the import (`ingest/added_rows.py`). What was
+saved is never checked again, so a rebuild asks nothing."""
 
 from __future__ import annotations
 
@@ -103,6 +104,8 @@ class BatchCheck:
     rows: dict[int, RowCheck] = field(default_factory=dict)
     totals: tuple[TotalCheck, ...] = ()
     confirmed: str | None = None  # the digest of the differences a person has confirmed
+    # Of a manual file, whose preview lists no other rows: those in `rows`, as they are read.
+    of_file: dict[int, Alike] = field(default_factory=dict)
 
     @property
     def differences(self) -> list[TotalCheck]:
@@ -146,10 +149,7 @@ def check(session: Session, imp: Import, account: Account, result: ParseResult) 
     batch = result.added
     assert batch is not None
     given = added_rows.answers(imp)
-    same: dict[int, str] = {int(n): key for n, key in (given.get(added_rows.SAME) or {}).items()}
-    different: dict[int, list[str]] = {
-        int(n): keys for n, keys in (given.get(added_rows.DIFFERENT) or {}).items()
-    }
+    same, different = _answered(imp)
     out = set(given.get(added_rows.LEFT_OUT) or ())
     rows = sorted([*result.transactions, *batch.left_out], key=lambda t: t.file_row_index)
     asked = [t for t in rows if t.file_row_index not in out or t.file_row_index in same]
@@ -173,15 +173,9 @@ def check(session: Session, imp: Import, account: Account, result: ParseResult) 
             if _alike(row, other, one_document=a.where is Where.SAME_BATCH)
             and not _told_there(session, a, row.external_id)
         ]
-        answered = set(different.get(number) or ())
-        check_ = RowCheck(
-            number,
-            alike=tuple(a for a in others if a.key not in answered),
-            different=tuple(a for a in others if a.key in answered),
-        )
         if others:
-            found[number] = check_
-        own = _of_batch(row, imp, batch.source)
+            found[number] = _row_check(number, others, different)
+        own = _own(row, row.external_id, Where.SAME_BATCH, imp, batch.source)
         others_there.add(own, row)
         earlier.setdefault(own.key, own)
     counted = [t for t in rows if t.file_row_index not in out or t.file_row_index in same]
@@ -190,6 +184,59 @@ def check(session: Session, imp: Import, account: Account, result: ParseResult) 
         totals=tuple(_totals(result, counted)),
         confirmed=given.get(added_rows.TOTALS_CONFIRMED),
     )
+
+
+def _answered(imp: Import) -> tuple[dict[int, str], dict[int, list[str]]]:
+    """What a person said each row is the same as, and what it isn't."""
+    given = added_rows.answers(imp)
+    return (
+        {int(n): key for n, key in (given.get(added_rows.SAME) or {}).items()},
+        {int(n): keys for n, keys in (given.get(added_rows.DIFFERENT) or {}).items()},
+    )
+
+
+def _row_check(number: int, others: list[Alike], different: dict[int, list[str]]) -> RowCheck:
+    told = set(different.get(number) or ())
+    return RowCheck(
+        number,
+        alike=tuple(a for a in others if a.key not in told),
+        different=tuple(a for a in others if a.key in told),
+    )
+
+
+def check_file(
+    session: Session,
+    imp: Import,
+    account: Account,
+    left_out: Sequence[ParsedTransaction],
+    coming: Iterable[tuple[str, ParsedTransaction]],
+) -> BatchCheck:
+    """A manual file beside the account's added rows, which it doesn't replace. `coming`: the rows
+    it would add or change, with their fingerprints. One that is stored already, from an earlier
+    copy of the file, counts beside them as it is, so it isn't asked about again."""
+    same, different = _answered(imp)
+    rows = [*coming, *(("", row) for row in left_out)]
+    rows.sort(key=lambda r: r[1].file_row_index)
+    others_there = _Others(_saved(session, account, [row for _, row in rows], only_added=True))
+    named = _by_key(session, account, set(same.values()))
+    found: dict[int, RowCheck] = {}
+    of_file: dict[int, Alike] = {}
+    for fingerprint, row in rows:
+        number = row.file_row_index
+        if number in same:
+            target = named.get(same[number])
+            found[number] = RowCheck(number, same=target, same_gone=target is None)
+        else:
+            others = [
+                a
+                for a, other in others_there.near(row)
+                if _alike(row, other) and not _told_there(session, a, fingerprint)
+            ]
+            if not others:
+                continue
+            found[number] = _row_check(number, others, different)
+        of_file[number] = _own(row, fingerprint, Where.WAITING, imp, imp.file_name)
+    return BatchCheck(rows=found, of_file=of_file)
 
 
 # --- the same movement -----------------------------------------------------------------------
@@ -275,10 +322,10 @@ def source_of(imp: Import) -> str:
     return name.removesuffix(".json") if imp.parser_version in BATCH_VERSIONS else name
 
 
-def _of_batch(row: ParsedTransaction, imp: Import, source: str) -> Alike:
-    assert row.external_id is not None  # an added row's fingerprint
+def _own(row: ParsedTransaction, fingerprint: str, where: Where, imp: Import, source: str) -> Alike:
+    """A row of the import itself."""
     return Alike(
-        key=row.external_id, where=Where.SAME_BATCH, day=row.value_date, type=row.type,
+        key=fingerprint, where=where, day=row.value_date, type=row.type,
         raw_action=row.raw_action, currency=row.currency, amount=row.amount_ccy,
         quantity=row.quantity,
         security=(row.security.name or row.security.key) if row.security else None,
@@ -288,12 +335,17 @@ def _of_batch(row: ParsedTransaction, imp: Import, source: str) -> Alike:
 
 
 def _saved(
-    session: Session, account: Account, rows: Sequence[ParsedTransaction]
+    session: Session,
+    account: Account,
+    rows: Sequence[ParsedTransaction],
+    *,
+    only_added: bool = False,
 ) -> list[tuple[Alike, Row]]:
-    """The account's saved rows around the batch's days, from any source; not what tik worked out
-    itself for a report that gives no movements, which no document states. Nor what was typed in a
-    property's form: a file's costs of buying or payments of the price count instead of all of those
-    (`ImportService._typed_replaced` says so), so one left out as the same would count nowhere."""
+    """The account's saved rows around the rows' days, from any source, or `only_added`; not what
+    tik worked out itself for a report that gives no movements, which no document states. Nor what
+    was typed in a property's form: a file's costs of buying or payments of the price count instead
+    of all of those (`ImportService._typed_replaced` says so), so one left out as the same would
+    count nowhere."""
     if not rows:
         return []
     found = session.execute(
@@ -306,6 +358,7 @@ def _saved(
             Import.parser_version.is_distinct_from(UNREPORTED_PARSER),
             Import.parser_version.is_distinct_from(TRACK_PARSER),
             Import.parser_version.is_distinct_from(TYPED_PARSER),
+            *([Import.parser_version == ADDED_VERSION] if only_added else []),
         )
         .order_by(Transaction.value_date, Transaction.id)
     )

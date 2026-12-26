@@ -28,6 +28,7 @@ import {
   useImport,
   useUpdateImport,
 } from "./dataApi";
+import { FileRows } from "./FileRows";
 import {
   importFlow,
   namedRows,
@@ -360,7 +361,8 @@ function PreviewStep({
 }: {
   imp: Import;
   conflicts: NoteData[];
-  /** What an assistant prepared: its own preview (the rows, what is asked, the totals). */
+  /** What an assistant prepared: its own preview (the rows, what is asked, the totals). Of a
+   * manual file, its rows that look like ones that were added. */
   batch?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -834,8 +836,12 @@ export function ImportCard({
                   name={account?.display_name ?? ""}
                   canManage={canManage}
                 />
+              ) : mortgage !== null ? (
+                <MortgagePreview document={mortgage} />
               ) : (
-                mortgage !== null && <MortgagePreview document={mortgage} />
+                (imp.preview?.file_rows.length ?? 0) > 0 && (
+                  <FileRows imp={imp} rows={imp.preview?.file_rows ?? []} canManage={canManage} />
+                )
               )
             }
           />

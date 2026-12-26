@@ -136,7 +136,8 @@ EXEMPT: dict[str, str] = {
     "deleteTag": DELETING,
     "deletePropertyValue": DELETING,
     "deleteProperty": DELETING,
-    "answerAddedRows": APPROVING,  # what tik asks about what an assistant itself sent
+    # What tik asks about what an assistant itself sent. Of a manual file's rows: #487.
+    "answerAddedRows": APPROVING,
     "approveProposals": APPROVING,
     "declineProposal": APPROVING,
     "removeSecuritySplit": APPROVING,

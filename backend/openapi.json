@@ -2406,7 +2406,7 @@
           "imports"
         ],
         "summary": "Answer Added Rows",
-        "description": "Settle what a batch that an assistant prepared asks: rows, a property's values or\nsimilar sales to leave out, whether a row is a movement tik has, totals that don't agree, what\nis asked about the sales. Returns the new preview.\n409 `preview_changed` when what the answer is about isn't there any more.",
+        "description": "Settle what a batch that an assistant prepared asks: rows, a property's values or\nsimilar sales to leave out, whether a row is a movement tik has, totals that don't agree, what\nis asked about the sales. And of a manual file, whether a row is one that a batch added.\nReturns the new preview.\n409 `preview_changed` when what the answer is about isn't there any more.",
         "operationId": "answerAddedRows",
         "parameters": [
           {
@@ -9822,7 +9822,7 @@
               "different"
             ],
             "title": "Answer",
-            "description": "leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`. Of a property's values and of similar sales only the first two"
+            "description": "leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`. Of a property's values and of similar sales only the first two; of a manual file's rows not the first"
           },
           "other": {
             "anyOf": [
@@ -9844,7 +9844,7 @@
           "answer"
         ],
         "title": "AddedAnswerIn",
-        "description": "What a person says of rows of a batch that waits."
+        "description": "What a person says of rows of a batch, or of a manual file, that waits."
       },
       "AddedBatchOut": {
         "properties": {
@@ -14566,6 +14566,61 @@
         "title": "FileAsks",
         "description": "What the card of a waiting file asks, besides its actions' types."
       },
+      "FileRowOut": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "its row in the file: what the notes and the answers name"
+          },
+          "row": {
+            "$ref": "#/components/schemas/AlikeOut"
+          },
+          "alike": {
+            "items": {
+              "$ref": "#/components/schemas/AlikeOut"
+            },
+            "type": "array",
+            "title": "Alike",
+            "description": "what it may be the same as: to be answered"
+          },
+          "different": {
+            "items": {
+              "$ref": "#/components/schemas/AlikeOut"
+            },
+            "type": "array",
+            "title": "Different",
+            "description": "what a person said it isn't the same as"
+          },
+          "same_as": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AlikeOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what it was left out as the same as"
+          },
+          "same_gone": {
+            "type": "boolean",
+            "title": "Same Gone",
+            "description": "it was left out as the same as a movement that isn't there any more: to be kept"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "row",
+          "alike",
+          "different",
+          "same_as",
+          "same_gone"
+        ],
+        "title": "FileRowOut",
+        "description": "A row of a manual file that looks like one a saved batch added, and what was said of it."
+      },
       "Fix": {
         "type": "string",
         "enum": [
@@ -18096,6 +18151,15 @@
             "type": "string",
             "title": "Token",
             "description": "stands for what this preview says: `seen` in a batch commit"
+          },
+          "file_rows": {
+            "items": {
+              "$ref": "#/components/schemas/FileRowOut"
+            },
+            "type": "array",
+            "title": "File Rows",
+            "description": "of a manual file: its rows that look like ones a batch added",
+            "default": []
           },
           "added": {
             "anyOf": [

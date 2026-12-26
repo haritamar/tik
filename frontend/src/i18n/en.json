@@ -2770,6 +2770,8 @@
     "mortgage_notice_fees_replaced": "The fees on this notice, {{amount}}, replace the {{old_amount}} saved for {{month}}.",
     "mortgage_loan_elsewhere": "Loan {{loan}} is also on a statement of {{property_name}}, so both properties would owe it. Is this the right property?",
     "added_rows_alike": "Rows {{rows}} look like movements that tik already has, or that wait to be saved. Say for each whether it is the same one.",
+    "file_conversion_unpaired": "Only one of the two rows of the currency conversion on {{day}} is left out. Give both the same answer, or correct the file so that both rows match what tik has.",
+    "file_rows_same_gone": "Rows {{rows}} were left out as the same as a movement that isn't in tik any more. Keep them.",
     "added_rows_same_gone": "Rows {{rows}} were left out as the same as a movement that isn't in tik any more. Keep them, or leave them out.",
     "added_rows_same_waiting": "Rows {{rows}} were left out as the same as rows of “{{source}}”, which still waits. Save that one first.",
     "added_totals_differ_one": "A total that the document states doesn't agree with its rows. Check it, then confirm it, or ask the assistant to send the rows again.",

@@ -877,7 +877,8 @@ export interface paths {
      * Answer Added Rows
      * @description Settle what a batch that an assistant prepared asks: rows, a property's values or
      *     similar sales to leave out, whether a row is a movement tik has, totals that don't agree, what
-     *     is asked about the sales. Returns the new preview.
+     *     is asked about the sales. And of a manual file, whether a row is one that a batch added.
+     *     Returns the new preview.
      *     409 `preview_changed` when what the answer is about isn't there any more.
      */
     patch: operations["answerAddedRows"];
@@ -3039,14 +3040,14 @@ export interface components {
     };
     /**
      * AddedAnswerIn
-     * @description What a person says of rows of a batch that waits.
+     * @description What a person says of rows of a batch, or of a manual file, that waits.
      */
     AddedAnswerIn: {
       /** Rows */
       rows: number[];
       /**
        * Answer
-       * @description leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`. Of a property's values and of similar sales only the first two
+       * @description leave_out; reset: keep it, and ask again what was answered about it; same or different: of one row, beside the movement `other`. Of a property's values and of similar sales only the first two; of a manual file's rows not the first
        * @enum {string}
        */
       answer: "leave_out" | "reset" | "same" | "different";
@@ -5168,6 +5169,35 @@ export interface components {
      */
     FileAsks: "account" | "period" | "date" | "row_dates";
     /**
+     * FileRowOut
+     * @description A row of a manual file that looks like one a saved batch added, and what was said of it.
+     */
+    FileRowOut: {
+      /**
+       * Number
+       * @description its row in the file: what the notes and the answers name
+       */
+      number: number;
+      row: components["schemas"]["AlikeOut"];
+      /**
+       * Alike
+       * @description what it may be the same as: to be answered
+       */
+      alike: components["schemas"]["AlikeOut"][];
+      /**
+       * Different
+       * @description what a person said it isn't the same as
+       */
+      different: components["schemas"]["AlikeOut"][];
+      /** @description what it was left out as the same as */
+      same_as: components["schemas"]["AlikeOut"] | null;
+      /**
+       * Same Gone
+       * @description it was left out as the same as a movement that isn't there any more: to be kept
+       */
+      same_gone: boolean;
+    };
+    /**
      * Fix
      * @description What would bring the missing days back.
      * @enum {string}
@@ -6615,6 +6645,12 @@ export interface components {
        * @description stands for what this preview says: `seen` in a batch commit
        */
       token: string;
+      /**
+       * File Rows
+       * @description of a manual file: its rows that look like ones a batch added
+       * @default []
+       */
+      file_rows: components["schemas"]["FileRowOut"][];
       /** @description a batch of rows that an assistant prepared; null for a file */
       added?: components["schemas"]["AddedBatchOut"] | null;
       /** @description a batch of a property's values that an assistant prepared */
