@@ -9112,7 +9112,9 @@ export interface components {
       | "asset_class"
       | "region"
       | "style"
-      | "manager";
+      | "manager"
+      | "kind"
+      | "no_ticker";
     /**
      * SuggestionIn
      * @description A value for one shared fact, with a link to where it is stated.

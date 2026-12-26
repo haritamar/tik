@@ -1570,3 +1570,75 @@ def test_tase_file_migration_only_widens_the_price_sources() -> None:
     command.downgrade(cfg, "c7e1a4d8b326")
     assert sources() == ["maya_file"]
     engine.dispose()
+
+
+def test_ticker_answers_migration_only_widens_the_suggested_fields() -> None:
+    """The suggestions there are stay with their links and senders, and going back takes only the
+    new ones (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "c4e81f0a7b25")
+    engine = make_engine(settings.db_url)
+    now = "'2026-12-26 00:00:00'"
+
+    def suggest(field: str) -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO security_suggestions"
+                    " (security_id, field, value, status, created_at)"
+                    f" SELECT id, :field, 'x', 'waiting', {now} FROM securities"
+                ),
+                {"field": field},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO security_suggestion_links (suggestion_id, url, first_sent_at)"
+                    f" SELECT id, 'https://example.com', {now} FROM security_suggestions"
+                    " WHERE field = :field"
+                ),
+                {"field": field},
+            )
+            conn.execute(text(
+                "INSERT INTO security_suggestion_senders (suggestion_id, user_id, portfolio_id,"
+                " link_id, reason, sent_at, decline_shows_at)"
+                f" SELECT l.suggestion_id, u.id, p.id, l.id, 'r', {now}, {now}"
+                " FROM security_suggestion_links l JOIN security_suggestions s"
+                " ON s.id = l.suggestion_id AND s.field = :field, users u, portfolios p"
+                " WHERE u.email = 'a@example.com'"),
+                {"field": field})  # fmt: skip
+
+    def kept() -> tuple[list[str], int, int]:
+        with engine.connect() as conn:
+            fields = conn.scalars(text("SELECT field FROM security_suggestions ORDER BY id")).all()
+            links, senders = (
+                conn.scalar(text(f"SELECT count(*) FROM security_suggestion_{t}")) or 0
+                for t in ("links", "senders")
+            )
+        return list(fields), links, senders
+
+    with engine.begin() as conn:
+        for said in (
+            "INSERT INTO securities (tase_number, name, currency, price_unit, kind)"
+            " VALUES ('12345678', 'Bond', 'USD', 'major', 'etf')",
+            "INSERT INTO portfolios (name, locale) VALUES ('p', 'he')",
+            "INSERT INTO users (email, name, locale, is_local)"
+            " VALUES ('a@example.com', 'a', 'he', false)",
+        ):
+            conn.execute(text(said))
+    suggest("ticker")
+    for field in ("kind", "no_ticker"):
+        with pytest.raises(IntegrityError):
+            suggest(field)
+
+    command.upgrade(cfg, "f1d6a3b8c952")
+    assert kept() == (["ticker"], 1, 1)
+    suggest("kind")
+    suggest("no_ticker")
+    with pytest.raises(IntegrityError):
+        suggest("elsewhere")
+    assert kept() == (["ticker", "kind", "no_ticker"], 3, 3)
+
+    command.downgrade(cfg, "c4e81f0a7b25")
+    assert kept() == (["ticker"], 1, 1)
+    engine.dispose()

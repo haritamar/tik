@@ -4039,6 +4039,31 @@ describe("the Data page", () => {
         expect(ticker).toHaveTextContent(en.security.pricesGoUnlessSame);
       });
 
+      it("words the ticker question's other answers", async () => {
+        admin();
+        const kind = { field: "kind", stored: value("etf"), suggested: value("bond") } as const;
+        const none = { field: "no_ticker", stored: null, suggested: value("yes") } as const;
+        suggested = [
+          question(kind),
+          question({ ...none, id: 4 }),
+          question({ ...kind, id: 5, status: "accepted", links: [] }),
+          question({ ...none, id: 6, status: "accepted", links: [] }),
+        ];
+        asked();
+        renderPage();
+        const [bond, noTicker] = await screen.findAllByRole("article", { name: s.suggested.kind });
+        expect(plain(bond?.textContent ?? "")).toContain(
+          "Kind of Global Fund: Bond is suggested, and tik has ETF.",
+        );
+        expect(plain(noTicker?.textContent ?? "")).toContain(
+          "Someone suggests that Global Fund has no Yahoo ticker.",
+        );
+        fireEvent.click(await screen.findByRole("button", { name: "Your earlier answers (2)" }));
+        const list = plain(screen.getByRole("list", { name: s.answered.title }).textContent);
+        expect(list).toContain("Kind of Global Fund is now Bond");
+        expect(list).toContain("Yahoo ticker of Global Fund is now none");
+      });
+
       it("lists earlier answers, each of which can be changed back", async () => {
         admin();
         suggested = [

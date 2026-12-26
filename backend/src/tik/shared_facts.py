@@ -21,6 +21,7 @@ from tik.analytics.fund_metadata import FUND_KINDS, Figure, FundFacts
 from tik.db.enums import (
     AssetClass,
     CurrencySource,
+    KindSource,
     PriceSource,
     PriceUnit,
     Region,
@@ -48,6 +49,8 @@ from tik.marketdata.funder import FUNDER
 from tik.marketdata.prices import PRIORITY, PriceError, yahoo_ticker
 from tik.marketdata.tase import tase_number
 from tik.reconcile.freshness import local_today
+from tik.reconcile.fund_questions import asks_ticker
+from tik.reconcile.kind_questions import enter_kind
 
 FEE_MAX = Decimal(10)
 EXPOSURE_LIMIT = Decimal(300)
@@ -58,6 +61,11 @@ GUARANTEED = "guaranteed_bonds"  # bonds, marked guaranteed: one choice in the l
 
 F = SuggestionField
 ON_A_DAY = frozenset({F.PRICE, F.SPLIT})
+# The other answers to "What is NAME's ticker?" (#492): suggested only while it is asked.
+TICKER_ANSWERS = frozenset({F.KIND, F.NO_TICKER})
+# Not taken yet: the previous release can't load a suggestion of a field that it doesn't know, so
+# one release only reads them, and the next one takes them.
+NOT_YET = TICKER_ANSWERS
 # The manual entry's column; the fee is the whole yearly fee, in `ter_pct`.
 FUND_COLUMNS = {
     F.FEE: "ter_pct",
@@ -75,6 +83,8 @@ CHOICES: dict[SuggestionField, tuple[str, ...]] = {
     ),
     F.REGION: tuple(r.value for r in Region if r is not Region.UNCLASSIFIED),
     F.STYLE: tuple(s.value for s in Style if s is not Style.UNCLASSIFIED),
+    F.KIND: (SecurityKind.BOND.value,),
+    F.NO_TICKER: ("yes",),
 }
 
 
@@ -159,7 +169,7 @@ def _refusal(e: PriceError, code: str) -> FactError:
 
 
 def fields_of(security: Security) -> list[SuggestionField]:
-    """What may be suggested for the security as it is now."""
+    """What may be suggested for the security as it is now, but for `TICKER_ANSWERS`."""
     if security.kind is SecurityKind.CASH:
         return []
     found = [F.TICKER]
@@ -184,7 +194,12 @@ def check(
     unit: PriceUnit | None = None,
 ) -> Fact:
     """The value as typed, once the admin's form would take it."""
-    if field not in fields_of(security):
+    if field in NOT_YET:
+        raise FactError("not_yet", "tik doesn't take this suggestion yet")
+    if field in TICKER_ANSWERS:
+        if not asks_ticker(session, security):
+            raise FactError("ticker_not_asked", "tik doesn't ask for this security's ticker")
+    elif field not in fields_of(security):
         if field is F.CURRENCY:
             raise FactError("currency_known", "a report states the security's currency")
         if field is F.PRICE:
@@ -198,7 +213,12 @@ def check(
         code = value.strip()
         if code not in CHOICES[field]:
             raise FactError(
-                {F.ASSET_CLASS: "bad_class", F.REGION: "bad_region"}.get(field, "bad_style"),
+                {
+                    F.ASSET_CLASS: "bad_class",
+                    F.REGION: "bad_region",
+                    F.KIND: "bad_kind",
+                    F.NO_TICKER: "bad_ticker",
+                }.get(field, "bad_style"),
                 f"not one of: {', '.join(CHOICES[field])}",
             )
         return Fact(code)
@@ -260,6 +280,10 @@ class Today:
         if field is F.TICKER:
             ticker, _ = ticker_origin(self.session, security)
             return None if ticker is None else Fact(ticker)
+        if field is F.KIND:
+            return Fact(security.kind.value)
+        if field is F.NO_TICKER:
+            return Fact("yes") if security.no_ticker else None
         if field is F.CURRENCY:
             return None if security.currency is None else Fact(security.currency)
         if field is F.PRICE:
@@ -291,6 +315,8 @@ class Today:
 
     def changes(self, security: Security, field: SuggestionField, fact: Fact) -> bool:
         """Whether entering the value by hand is still possible and would change something."""
+        if field in TICKER_ANSWERS:  # each of them ends the question
+            return asks_ticker(self.session, security)
         if field not in fields_of(security):
             return False
         if field is F.PRICE and fact.currency != security.currency:
@@ -324,6 +350,10 @@ def entered(session: Session, security: Security, field: SuggestionField, fact: 
     """Whether the value is the one entered by hand now."""
     if field is F.TICKER:
         return security.ticker == fact.value
+    if field is F.KIND:
+        return (security.kind.value, security.kind_source) == (fact.value, KindSource.MANUAL)
+    if field is F.NO_TICKER:
+        return security.no_ticker
     if field is F.CURRENCY:
         return (security.currency, security.currency_source) == (fact.value, CurrencySource.MANUAL)
     if field is F.PRICE:
@@ -366,6 +396,12 @@ def enter(
     if field is F.TICKER:
         undo = {"ticker": security.ticker, "no_ticker": security.no_ticker}
         set_ticker(session, security, fact.value)
+    elif field is F.KIND:
+        kind_source = security.kind_source
+        undo = {"kind": security.kind.value, "source": kind_source and kind_source.value}
+        enter_kind(session, security, SecurityKind(fact.value))
+    elif field is F.NO_TICKER:
+        security.no_ticker = True
     elif field is F.CURRENCY:
         source = security.currency_source
         undo = {"currency": security.currency, "source": source and source.value}
@@ -439,6 +475,14 @@ def take_back(
     if field is F.TICKER:
         replace_ticker(session, security, lambda: setattr(security, "ticker", undo["ticker"]))
         security.no_ticker = undo["no_ticker"]
+    elif field is F.KIND:
+        source = undo["source"]
+        security.kind, security.kind_source = (
+            SecurityKind(undo["kind"]),
+            source and KindSource(source),
+        )
+    elif field is F.NO_TICKER:
+        security.no_ticker = False
     elif field is F.CURRENCY:
         source = undo["source"]
         security.currency = undo["currency"]

@@ -462,6 +462,9 @@ class SuggestionField(StrEnum):
     REGION = "region"
     STYLE = "style"
     MANAGER = "manager"
+    # The ticker question's other answers (#492). Read, and not sent before the next release.
+    KIND = "kind"  # that it is a bond
+    NO_TICKER = "no_ticker"
 
 
 class SuggestionStatus(StrEnum):

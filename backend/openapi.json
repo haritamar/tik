@@ -23801,7 +23801,9 @@
           "asset_class",
           "region",
           "style",
-          "manager"
+          "manager",
+          "kind",
+          "no_ticker"
         ],
         "title": "SuggestionField",
         "description": "A shared fact of a security that a person may suggest (#308; `tik.shared_facts`)."

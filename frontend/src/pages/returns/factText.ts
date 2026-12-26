@@ -31,6 +31,8 @@ export function useChoiceText() {
       if (code === "mixed") return t("suggestions.mixed");
       return t(`classification.class.${code}`, { defaultValue: code });
     }
+    if (field === "kind") return t(`security.kinds.${code}`, { defaultValue: code });
+    if (field === "no_ticker") return t("suggestions.noTicker");
     if (field === "region" || field === "style")
       return t(`classification.${field}.${code}`, { defaultValue: code });
     return code;

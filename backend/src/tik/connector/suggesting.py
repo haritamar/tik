@@ -6,7 +6,7 @@ to the suggestions' tables and nowhere else (`tik.suggestions`)."""
 from __future__ import annotations
 
 import datetime as dt
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult
@@ -23,7 +23,7 @@ from tik.connector.proposing import still_allowed
 from tik.db.enums import PriceUnit, SecurityKind, SuggestionField
 from tik.db.models import Security
 from tik.ingest.claims import lock_securities
-from tik.shared_facts import CHOICES, Fact, FactError, Today
+from tik.shared_facts import CHOICES, NOT_YET, Fact, FactError, Today
 from tik.suggestions import MOST_OPEN, REASON, NotTheirsError, NotWaitingError
 
 IDS = "suggestion:"  # and the number of the sender's own row
@@ -42,18 +42,30 @@ REFUSED = {
 }
 
 
+def _without_not_yet(schema: dict[str, Any]) -> None:
+    """Offer only the facts that are taken now."""
+    schema.pop("$ref", None)
+    schema["type"], schema["enum"] = (
+        "string",
+        [f.value for f in SuggestionField if f not in NOT_YET],
+    )
+
+
 class SuggestedFact(BaseModel):
     security_id: int
     fact: SuggestionField = Field(
+        json_schema_extra=_without_not_yet,
         description="ticker: on Yahoo Finance. currency. price: of one unit, on a day. split: new "
         "units for each old one (0.1 for a reverse split). fee: a fund's whole yearly fee in "
         "percent. equity, fx, bonds: a fund's exposure to stocks, to foreign currency and to bonds "
-        "in percent. asset_class, region, style, manager"
+        "in percent. asset_class, region, style, manager",
     )
     value: str = Field(
         min_length=1, max_length=100,
         description="a plain number with no sign of percent or currency, a code, or one of: "
-        + "; ".join(f"{f.value}: {', '.join(codes)}" for f, codes in CHOICES.items()),
+        + "; ".join(
+            f"{f.value}: {', '.join(codes)}" for f, codes in CHOICES.items() if f not in NOT_YET
+        ),
     )  # fmt: skip
     day: dt.date | None = Field(
         default=None, description="a price's day, or the first day of trading after a split"

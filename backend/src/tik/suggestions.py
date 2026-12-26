@@ -436,13 +436,17 @@ def _open(session: Session, security_id: int | None = None) -> list[Asked]:
     return out
 
 
+# What a report may say too, and a person suggest.
+BOTH = {
+    ClaimField.CURRENCY: SuggestionField.CURRENCY,
+    ClaimField.KIND: SuggestionField.KIND,
+}
+
+
 def _same(claim: SecurityClaim, asked: Asked) -> bool:
     """Whether a report says the same: one question, asked as the report's."""
-    return (
-        claim.field is ClaimField.CURRENCY
-        and asked.field is SuggestionField.CURRENCY
-        and (claim.security_id, claim.value) == (asked.security.id, asked.fact.value)
-    )
+    return BOTH.get(claim.field) is asked.field and (claim.security_id, claim.value) == (
+        asked.security.id, asked.fact.value)  # fmt: skip
 
 
 def open_suggestions(session: Session) -> list[Asked]:
@@ -457,11 +461,11 @@ def open_suggestions(session: Session) -> list[Asked]:
 def beside_claims(session: Session, said: Iterable[SecurityClaim]) -> dict[int, Asked]:
     """By claim, the open suggestion of the same value: its links show on the claim's card, and the
     answer settles both."""
-    currencies = [c for c in said if c.field is ClaimField.CURRENCY]
-    if not currencies:
+    either = [c for c in said if c.field in BOTH]
+    if not either:
         return {}
     found = _open(session)
-    return {c.id: a for c in currencies for a in found if _same(c, a)}
+    return {c.id: a for c in either for a in found if _same(c, a)}
 
 
 def _hold(session: Session, suggestion_id: int) -> SecuritySuggestion:
@@ -525,15 +529,17 @@ def settle_with_claim(
 def unsettle_with_claim(session: Session, claim: SecurityClaim) -> None:
     """The answer to what a report says was taken back, and so this one. (By its value too: an id
     may be given again.)"""
+    if claim.field not in BOTH:
+        return
     s = session.scalar(
         select(Suggestion).where(
             Suggestion.settled_by == claim.id,
             Suggestion.security_id == claim.security_id,
-            Suggestion.field == SuggestionField.CURRENCY,
+            Suggestion.field == BOTH[claim.field],
             Suggestion.value == claim.value,
         )
     )
-    if claim.field is ClaimField.CURRENCY and s is not None:
+    if s is not None:
         _unanswer(session, s)
 
 
@@ -650,7 +656,8 @@ def merge(session: Session, old: int, new: int) -> None:
     A value accepted for the duplicate alone, where the survivor's still waits or asks again: it
     stays accepted if tik uses it for the survivor, else its senders wait for the new answer too
     (or see that it ended, where it can't be entered any more). So everything else has moved
-    before this is called."""
+    before this is called. A kind accepted for the duplicate isn't the survivor's, so it waits again
+    where the survivor has another."""
     mine = {
         (s.field, s.value): s
         for s in session.scalars(select(Suggestion).where(Suggestion.security_id == new))
@@ -659,6 +666,14 @@ def merge(session: Session, old: int, new: int) -> None:
         same = mine.get((s.field, s.value))
         if same is None:
             s.security_id, s.replaced = new, None
+            if (
+                s.field is SuggestionField.KIND
+                and s.status is SuggestionStatus.ACCEPTED
+                and session.get_one(Security, new).kind.value != s.value
+            ):  # the survivor keeps its own kind, so this one is asked again
+                for sender in session.scalars(select(Sender).where(Sender.suggestion_id == s.id)):
+                    sender.accepted_at = None
+                _wait_again(s)
             continue
         kept = {k.url: k for k in session.scalars(select(Link).where(
             Link.suggestion_id == same.id))}  # fmt: skip

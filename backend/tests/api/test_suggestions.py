@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import delete, select, update
 
 from tik import shared_facts, suggestions
+from tik.connector.suggesting import SuggestedFact
 from tik.db.enums import (
     AccountKind,
     AssetClass,
@@ -24,6 +25,7 @@ from tik.db.enums import (
     CurrencySource,
     ImportStatus,
     Institution,
+    KindSource,
     PriceSource,
     PriceUnit,
     Region,
@@ -54,6 +56,7 @@ from tik.db.models import (
 from tik.ingest import claims
 from tik.ingest.merge_securities import merge_security
 from tik.marketdata.fund_catalog import managers
+from tik.reconcile.fund_questions import asks_ticker
 from tik.suggestions import MOST_OPEN
 
 from .connector import Assistant
@@ -699,7 +702,7 @@ def test_a_value_is_checked_as_the_admins_is(
 
 def test_what_can_be_suggested_depends_on_the_security(a: Assistant, fund: int) -> None:
     b = a.browser
-    everything = [f.value for f in SuggestionField]
+    everything = [f.value for f in SuggestionField if f not in shared_facts.TICKER_ANSWERS]
     found = details(b, fund)
     assert found["fields"] == everything and found["managers"] == list(managers())
     assert "guaranteed_bonds" in found["choices"]["asset_class"]
@@ -786,6 +789,182 @@ def test_nothing_is_sent_or_answered_during_a_rebuild(
     error(send(b, fund, value="3"), 409, "rebuild_running")
 
 
+# --- the ticker question's other answers (#492) ------------------------------------------------
+
+
+TICKER_ANSWERS = [("kind", "bond"), ("no_ticker", "yes")]
+
+
+@pytest.fixture
+def foreign(a: Assistant, monkeypatch: pytest.MonkeyPatch) -> int:
+    """A security bought abroad whose ticker tik asks for, once a release takes these answers."""
+    monkeypatch.setattr(shared_facts, "NOT_YET", frozenset())
+    sid = security(a.browser, "12345678", currency="USD", price_unit=PriceUnit.MAJOR)
+    hold(a.browser, pid(a.browser), sid)
+    return sid
+
+
+def asks(b: Browser, sid: int) -> bool:
+    """Whether Data asks for the security's ticker, for whoever is signed in."""
+    with db(b.client).sessions() as s:
+        return asks_ticker(s, s.get_one(Security, sid))
+
+
+@pytest.mark.parametrize(("field", "value"), TICKER_ANSWERS)
+def test_the_ticker_questions_answers_arent_taken_before_the_next_release(
+    a: Assistant, field: str, value: str
+) -> None:
+    """The release before this one can't load them (AGENTS.md, "Migrations")."""
+    b = a.browser
+    sid = security(b, "12345678", currency="USD", price_unit=PriceUnit.MAJOR)
+    hold(b, pid(b), sid)
+    assert asks(b, sid) and field not in details(b, sid)["fields"]
+    code(send(b, sid, field, value), "not_yet")
+    a.connect(pid(b), "prepare")
+    [refused] = suggest(a, {"security_id": sid, "fact": field, "value": value})
+    assert (refused["status"], refused["says"]) == (
+        "refused", "Tik doesn't take this suggestion yet.")  # fmt: skip
+    with db(b.client).sessions() as s:
+        assert s.scalars(select(SecuritySuggestion)).first() is None
+
+
+def test_an_assistant_is_offered_only_what_is_taken_now() -> None:
+    fact = SuggestedFact.model_json_schema()["properties"]["fact"]
+    assert fact["enum"] == [
+        f.value for f in SuggestionField if f not in shared_facts.TICKER_ANSWERS]  # fmt: skip
+
+
+def test_one_that_the_next_release_took_is_answered_here_after_a_rollback(
+    a: Assistant, foreign: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = a.browser
+    for field, value in TICKER_ANSWERS:
+        sent(b, foreign, field, value)
+    before = stored(b, foreign)
+    monkeypatch.setattr(shared_facts, "NOT_YET", shared_facts.TICKER_ANSWERS)
+    assert statuses(b, foreign) == ["waiting", "waiting"]
+    for q in asked(b):
+        assert decide(b, q, "accept").status_code == 204
+        assert not asks(b, foreign) and waiting(b) == []
+        assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
+        assert stored(b, foreign) == before
+
+
+@pytest.mark.parametrize(("field", "value"), TICKER_ANSWERS)
+def test_an_answer_accepted_for_a_duplicate_holds_only_where_the_survivor_has_it(
+    a: Assistant, foreign: int, field: str, value: str
+) -> None:
+    """The survivor takes over that there is no ticker, but keeps its own kind."""
+    b = a.browser
+    stays = security(b, "87654321", currency="USD", price_unit=PriceUnit.MAJOR)
+    sent(b, foreign, field, value)
+    decided(b, "accept")
+    merged(b, foreign, stays)
+    asked_again = field == "kind"
+    assert asks(b, stays) is asked_again
+    assert waiting(b) == ([field] if asked_again else [])
+    b.enter(MANAGER)
+    assert statuses(b, stays) == ["waiting" if asked_again else "accepted"]
+
+
+def test_a_kind_the_survivor_has_too_stays_accepted(a: Assistant, foreign: int) -> None:
+    b = a.browser
+    stays = security(b, "87654321", currency="USD", price_unit=PriceUnit.MAJOR,
+                     kind=SecurityKind.BOND, kind_source=KindSource.REPORT)  # fmt: skip
+    sent(b, foreign, "kind", "bond")
+    decided(b, "accept")
+    merged(b, foreign, stays)
+    assert waiting(b) == []
+    b.enter(MANAGER)
+    assert statuses(b, stays) == ["accepted"]
+
+
+@pytest.mark.parametrize(("field", "value"), TICKER_ANSWERS)
+def test_an_answer_to_the_ticker_question_ends_it_and_back(
+    a: Assistant, foreign: int, field: str, value: str
+) -> None:
+    b = a.browser
+    before = stored(b, foreign)
+    sent(b, foreign, field, value)
+    assert stored(b, foreign) == before and asks(b, foreign)
+    q = decided(b, "accept")
+    assert q["stored"] == (None if field == "no_ticker" else {
+        "value": "etf", "day": None, "unit": None, "currency": None})  # fmt: skip
+    assert not asks(b, foreign)
+    with db(b.client).sessions() as s:
+        sec = s.get_one(Security, foreign)
+        assert (sec.kind, sec.kind_source, sec.no_ticker) == (
+            (SecurityKind.BOND, KindSource.MANUAL, False) if field == "kind"
+            else (SecurityKind.ETF, None, True))  # fmt: skip
+    b.enter(MANAGER)
+    found = details(b, foreign)
+    assert [m["status"] for m in found["mine"]] == ["accepted"]
+    assert [(f["field"], f["value"]["value"]) for f in found["approved"]] == [(field, value)]
+    code(send(b, foreign, field, value), "ticker_not_asked")
+    b.enter(ADMIN)
+    assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
+    assert stored(b, foreign) == before and asks(b, foreign)
+    b.enter(MANAGER)
+    assert statuses(b, foreign) == ["waiting"]
+
+
+def test_an_answer_to_the_ticker_question_can_be_declined(a: Assistant, foreign: int) -> None:
+    b = a.browser
+    before = stored(b, foreign)
+    sent(b, foreign, "kind", "bond")
+    decided(b, "decline")
+    assert stored(b, foreign) == before and asks(b, foreign) and not waiting(b)
+
+
+def waiting(b: Browser) -> list[str]:
+    return [q["field"] for q in asked(b) if q["status"] == "waiting"]
+
+
+def test_answers_end_once_the_ticker_isnt_asked(a: Assistant, foreign: int) -> None:
+    """Whichever way: a ticker found since, another kind, or the other answer."""
+    b = a.browser
+    for field, value in TICKER_ANSWERS:
+        sent(b, foreign, field, value)
+    questions = asked(b)
+    assert [q["field"] for q in questions] == ["kind", "no_ticker"]
+    for closed in ({"found_ticker": "ABC"}, {"kind": SecurityKind.STOCK}):
+        with db(b.client).sessions.begin() as s:
+            was = {c: getattr(s.get_one(Security, foreign), c) for c in closed}
+            s.execute(update(Security).where(Security.id == foreign).values(closed))
+        assert waiting(b) == []
+        for q in questions:
+            error(decide(b, q, "accept"), 409, "question_closed")
+        b.enter(MANAGER)
+        assert statuses(b, foreign) == ["ended", "ended"]
+        with db(b.client).sessions.begin() as s:
+            s.execute(update(Security).where(Security.id == foreign).values(was))
+    b.enter(ADMIN)
+    assert decide(b, questions[1], "accept").status_code == 204
+    assert waiting(b) == []
+
+
+def test_an_answer_changed_again_since_isnt_taken_back(a: Assistant, foreign: int) -> None:
+    b = a.browser
+    sent(b, foreign, "kind", "bond")
+    q = decided(b, "accept")
+    with db(b.client).sessions.begin() as s:
+        s.execute(update(Security).where(Security.id == foreign).values(kind=SecurityKind.STOCK))
+    error(b.client.delete(f"{URL}/{q['id']}/answer"), 409, "cannot_undo")
+
+
+@pytest.mark.parametrize(("field", "value", "expected"), [
+    ("kind", "etf", "bad_kind"), ("no_ticker", "no", "bad_ticker")])  # fmt: skip
+def test_only_the_questions_own_answers_are_taken(
+    a: Assistant, foreign: int, field: str, value: str, expected: str
+) -> None:
+    code(send(a.browser, foreign, field, value), expected)
+
+
+def test_answers_need_the_ticker_question(a: Assistant, foreign: int, fund: int) -> None:
+    """A security of the exchange's own number is never asked for its ticker."""
+    code(send(a.browser, fund, "kind", "bond"), "ticker_not_asked")
+
+
 # --- the same as a report says ------------------------------------------------------------------
 
 
@@ -832,6 +1011,35 @@ def test_what_a_report_says_too_is_one_question(
     assert statuses(b, sid) == ["waiting"]
     [q] = [q for q in admin_claims(b) if q["status"] == "pending"]
     assert q["links"]
+
+
+@pytest.mark.parametrize("answer", ["accept", "keep"])
+def test_that_it_is_a_bond_which_a_report_says_too_is_one_question(
+    a: Assistant, foreign: int, answer: str
+) -> None:
+    b = a.browser
+    sent(b, foreign, "kind", "bond")
+    before = stored(b, foreign)
+    with db(b.client).sessions.begin() as s:
+        source = s.scalars(select(Import.id)).first()
+        assert source is not None
+        claims.record(s, foreign, ClaimField.KIND, "bond", source)
+    assert asked(b) == []
+    [q] = admin_claims(b)
+    assert [k["url"] for k in q["links"]] == [PAGE]
+    url = f"/api/admin/security-questions/{q['id']}"
+    body = {"answer": answer, "stored": "etf", "merges_with": None}
+    error(b.client.post(url, json=body), 409, "question_changed")  # no links shown
+    assert b.client.post(url, json={**body, "links": [PAGE]}).status_code == 204
+    assert b.client.get(URL).json() == []
+    earlier(b, timedelta(hours=48))
+    b.enter(MANAGER)
+    assert statuses(b, foreign) == ["accepted" if answer == "accept" else "declined"]
+    b.enter(ADMIN)
+    assert b.client.delete(f"{url}/answer").status_code == 204
+    assert stored(b, foreign) == before
+    b.enter(MANAGER)
+    assert statuses(b, foreign) == ["waiting"]
 
 
 def admin_claims(b: Browser) -> list[dict[str, Any]]:
