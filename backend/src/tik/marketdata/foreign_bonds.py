@@ -244,7 +244,8 @@ def _keep(
     from tik.ingest.claims import lock_securities  # it imports the refresh job
 
     lock_securities(session, security_id)
-    security = session.get(Security, security_id)
+    # (populated again: one deleted meanwhile may still be in memory)
+    security = session.get(Security, security_id, populate_existing=True)
     if security is None:
         return  # joined with another security meanwhile
     security.found_bond = True

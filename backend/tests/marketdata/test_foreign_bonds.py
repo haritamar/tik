@@ -14,11 +14,18 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from tik.db.enums import FetchStatus, KindSource, PriceUnit, SecurityKind
-from tik.db.models import Account, MarketdataFetch, Portfolio, Security
+from tik.db.models import (
+    Account,
+    HoldingsSnapshot,
+    MarketdataFetch,
+    Portfolio,
+    Security,
+    Transaction,
+)
 from tik.importers.base import SecurityRef
 from tik.marketdata import foreign_bonds
 from tik.marketdata.edit import set_ticker
@@ -222,8 +229,6 @@ def test_isins_go_ten_in_a_request(session: Session) -> None:
 
 def first_row(session: Session, security: Security) -> Any:
     """A holdings row like the security's first one, to give to another security."""
-    from tik.db.models import HoldingsSnapshot
-
     [like, *_] = session.scalars(
         select(HoldingsSnapshot).where(HoldingsSnapshot.security_id == security.id)
     )
@@ -424,9 +429,20 @@ def test_symbols_over_a_refreshs_share_wait_for_the_next(session: Session) -> No
 
 
 def test_a_security_joined_with_another_during_the_request_is_let_go(session: Session) -> None:
+    s = foreign(session, isin=CORPORATE)
+    security_id = s.id
+
+    def merged(path: str, body: Any) -> Any:
+        for model in (Transaction, HoldingsSnapshot):
+            session.execute(delete(model).where(model.security_id == security_id),
+                            execution_options={"synchronize_session": False})  # fmt: skip
+        session.execute(delete(Security).where(Security.id == security_id),
+                        execution_options={"synchronize_session": False})  # fmt: skip
+        return [{"data": [listing("Corp")]}]
+
     report = RefreshReport()
-    foreign_bonds._keep(session, 99999, report)
-    assert report.results == []
+    find_bonds(session, TODAY, report, Treasury(), merged)
+    assert report.results == [] and session.scalars(select(Security.id)).all() == []
 
 
 def test_an_error_for_one_isin_is_a_failure_of_that_one(session: Session) -> None:
