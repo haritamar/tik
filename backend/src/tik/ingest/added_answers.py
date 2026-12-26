@@ -121,7 +121,7 @@ def answer(
             raise ImportError_("take the row out of the file instead")
         check, numbers = _check(service, imp)
     if unknown := set(rows) - numbers:
-        raise ImportError_(f"the batch has no row {min(unknown)}")
+        raise ImportError_(f"there is no row {min(unknown)} to answer about")
     given = added_rows.answers(imp)
     left_out = set(given.get(LEFT_OUT) or ())
     same: dict[str, str] = dict(given.get(SAME) or {})
@@ -365,12 +365,10 @@ def _may_go(
     service: ImportService, removed: Import, imp: Import, result: ParseResult,
     row: ParsedTransaction, period_stays: bool,
 ) -> bool:  # fmt: skip
-    """Whether the row can be added on its day once `removed` is gone. A manual file's row is what
-    its file says, history or a correction, so only where that may be."""
-    kind = _kind(service, removed, imp, result, row.value_date, period_stays)
-    if kind is None or result.added is not None:
-        return kind is not None
-    return row.raw_action.startswith(added_rows.PREFIXES[kind])
+    """Whether the row can be added on its day once `removed` is gone."""
+    if result.added is None:  # a manual file covers its own days
+        return added_rows.takes_file_row(service.reports_for(imp, result), row)
+    return _kind(service, removed, imp, result, row.value_date, period_stays) is not None
 
 
 def removal(service: ImportService, imp: Import) -> Removal:

@@ -832,7 +832,34 @@ class ImportService(Matching):
         d = self._reread(done)
         if d is None or _replaced(done, d):
             return False
+        if self._lost_its_same(done):
+            return True
         return bool(d.added or d.removed or d.changed or d.refreshed)
+
+    def _lost_its_same(self, done: Import) -> bool:
+        """Whether a saved manual file left a row out as the same as an added one that is gone
+        since, with no report or later file for its day: then it can be imported again, to keep
+        the row."""
+        same = set((added_rows.answers(done).get(added_rows.SAME) or {}).values())
+        if done.parser_version not in added_rows.FILE_VERSIONS or not same:
+            return False
+        assert done.account_id is not None
+        there = set(
+            self.session.scalars(
+                select(Transaction.fingerprint).where(
+                    Transaction.account_id == done.account_id, Transaction.fingerprint.in_(same)
+                )
+            )
+        )
+        given: dict[str, str] = added_rows.answers(done)[added_rows.SAME]
+        result = self._parse(done)
+        reports = self._reports(done, result)
+        return any(
+            given[str(row.file_row_index)] not in there
+            and added_rows.takes_file_row(reports, row)
+            and done in added_rows.files_in_force(self.session, done.account_id, row.value_date)
+            for row in result.left_out
+        )
 
     def _restore_raw(self, done: Import, data: bytes) -> bool:
         """Put back the raw file of a committed import whose copy is missing from the raw store,
@@ -2358,7 +2385,15 @@ class ImportService(Matching):
                 )
             )
         if result.left_out:  # the parser has checked the file as it is written
-            preview.conflicts += self._half_conversions(result)
+            preview.conflicts += [
+                Note(
+                    "file_conversion_unpaired",
+                    f"{day:%d/%m/%Y}: only one of the conversion's two rows is left out: say the "
+                    "same of both, or correct the file so that both agree with what tik has",
+                    day=day,
+                )
+                for day in unpaired_conversions(result.transactions)
+            ]
         preview.warnings += self._twice(check)
 
     @staticmethod

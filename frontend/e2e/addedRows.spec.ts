@@ -16,6 +16,12 @@ test.use({ baseURL: origin(PORTS.seeded), viewport: { width: 390, height: 844 } 
 const SOURCE = "Insurance bill, email of 03/05 with a rather long description of its own";
 const PORTFOLIOS = { he: "Assistant rows he", en: "Assistant rows en" } as const;
 
+/** The account and the security of the seed's own file. */
+const FILE_OF = {
+  he: { number: "91001", security: "3333331" },
+  en: { number: "91002", security: "3333332" },
+} as const;
+
 async function noSidewaysScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 }
@@ -143,4 +149,36 @@ test("answer the questions about rows an assistant prepared, save them, then rem
   await expect(saved.getByRole("listitem").filter({ hasText: SOURCE })).toHaveCount(0);
   await expect(saved.getByText("Water bill, scanned")).toBeVisible();
   await noSidewaysScroll(page);
+
+  // A file of the person's own that lists what the water bill's batch added, a day later: it asks
+  // whether the two are the same one, and that row is then left out.
+  const file = page.getByRole("article", { name: "more.csv" });
+  await page.getByLabel(s.add.pick).setInputFiles({
+    name: "more.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      [
+        "tik manual history,1",
+        "institution,otsar",
+        `account number,${FILE_OF[language].number}`,
+        "covers,01/01/2025,31/03/2025",
+        "",
+        "date,action,security,name,quantity,price,currency,amount,fee,tax,note",
+        `10/02/2025,buy,${FILE_OF[language].security},Invented ETF,10,15,ILS,,,,`,
+        `21/02/2025,buy,${FILE_OF[language].security},Invented ETF,2,17,ILS,,,,`,
+      ].join("\n"),
+    ),
+  });
+  const asked = file.getByRole("list", { name: a.rowsTitle }).getByRole("listitem");
+  await expect(asked).toHaveCount(1);
+  await expect(asked.getByText("Water bill, scanned")).toBeVisible();
+  const saveFile = file.getByRole("button", { name: s.import.confirm });
+  await expect(saveFile).toBeDisabled();
+  await noSidewaysScroll(page);
+  await asked.getByRole("button", { name: a.yesSame }).click();
+  await expect(asked.getByText(a.rowLeftOut, { exact: true })).toBeVisible();
+  await expect(asked.getByRole("button", { name: a.changeAnswer })).toBeVisible();
+  await noSidewaysScroll(page);
+  await saveFile.click();
+  await expect(file).toBeHidden();
 });

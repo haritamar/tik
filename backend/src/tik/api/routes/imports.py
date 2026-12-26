@@ -1131,8 +1131,10 @@ def commit_import(
     if batch is not None and (left := not_ready(imp, preview)) is not None:
         _refuse(session, service, user.id, imp, preview, *left)
     seen = (body and body.seen) or ""
-    # Rows of an assistant's are left out and kept on the page, maybe in another tab meanwhile.
-    shown = batch is not None or (preview.added and seen)
+    # Rows of an assistant's are left out and kept on the page, maybe in another tab meanwhile. So
+    # are a manual file's that look like them.
+    answered = preview.added or (preview.check is not None and preview.check.rows)
+    shown = batch is not None or (answered and seen)
     if shown and not preview.still_as_seen(seen):
         _refuse(session, service, user.id, imp, preview, "preview_changed",
                 "it no longer does what its preview said")  # fmt: skip

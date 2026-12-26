@@ -17,7 +17,7 @@ from tik.db.enums import AccountKind, ImportStatus, ReportKind
 from tik.db.models import Account, Import, Transaction
 from tik.importers.added import ID_PREFIX
 from tik.importers.added import VERSION as ADDED_VERSION
-from tik.importers.base import is_mortgage
+from tik.importers.base import ParsedTransaction, is_mortgage
 from tik.importers.manual import (
     CORRECTION_ACTION,
     CORRECTION_VERSION,
@@ -90,6 +90,20 @@ class Reports:
         if any(first <= day <= last for first, last in self.manual):
             return Kind.HISTORY
         return Refusal.NEEDS_COVERS
+
+
+def takes_file_row(reports: Reports, row: ParsedTransaction) -> bool:
+    """Whether a row of a saved manual file may be in the account on its day, by what the preview
+    asks of such a file. A correction isn't refused after the latest report or between two, as a
+    batch's row is."""
+    if not row.raw_action.startswith(CORRECTION_ACTION):
+        return reports.decide(row.value_date) is Kind.HISTORY
+    start = reports.official_start
+    return (
+        start is not None
+        and row.value_date >= start
+        and reports.decide(row.value_date) is not Refusal.IN_REPORT
+    )
 
 
 def reports_of(session: Session, account: Account, covers: tuple[date, date] | None) -> Reports:

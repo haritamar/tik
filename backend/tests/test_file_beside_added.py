@@ -26,7 +26,12 @@ from tik.ingest.added_answers import Answer, answer, removal, remove
 from tik.ingest.added_checks import Where
 from tik.ingest.added_rows import ADDED
 from tik.ingest.cli_import import Options, run
-from tik.ingest.staging import ImportError_, ImportService, PreviewChangedError
+from tik.ingest.staging import (
+    AlreadyImportedError,
+    ImportError_,
+    ImportService,
+    PreviewChangedError,
+)
 
 from .api.test_routes import database, error
 from .test_added import deposit, rebuilt, stored
@@ -271,7 +276,7 @@ def test_a_conversion_is_left_out_whole(svc: ImportService, session: Session) ->
     out, into = numbers(svc, imp)
     say(svc, imp, out, Answer.SAME)
     say(svc, imp, into, Answer.DIFFERENT)
-    assert conflicts(svc, imp) == ["added_conversion_unpaired"]
+    assert conflicts(svc, imp) == ["file_conversion_unpaired"]
     say_same = check(svc, imp).rows[into].different[0].key
     answer(svc, imp, [into], Answer.SAME, say_same)
     svc.commit(imp.id)
@@ -349,6 +354,78 @@ def test_a_history_row_isnt_added_back_inside_a_report(
     assert [r.may_add for r in removal(svc, batch).left_elsewhere] == [False]
 
 
+@pytest.mark.parametrize("day", ["30/06/2025", "02/07/2025"])
+def test_a_correction_after_the_latest_report_is_added_back(
+    day: str, svc: ImportService, session: Session, settings: Settings
+) -> None:
+    """A corrections file may have such a row, though a batch may not."""
+    account = official_otsar(svc)
+    batch = send(svc, account, one("fee", "7", "2025-06-30"), covers=None)
+    for other in check(svc, batch).rows[1].alike if check(svc, batch).rows else ():
+        answer(svc, batch, [1], Answer.DIFFERENT, other.key)
+    svc.commit(batch.id)
+    before = amounts(session)
+    imp = svc.stage(correction([f"{day},fee,,,,,ILS,7,,,"]))
+    svc.update(imp.id, account_id=account.id)
+    [number] = numbers(svc, imp)
+    say(svc, imp, number, Answer.SAME)
+    svc.commit(imp.id)
+    shown = removal(svc, batch)
+    assert [r.may_add for r in shown.left_elsewhere] == [True]
+    remove(svc, batch, shown.token, [(imp.id, number)])
+    assert amounts(session) == before
+    rows = stored(session)
+    rebuilt(session, settings)
+    assert stored(session) == rows
+
+
+def test_a_file_whose_row_was_lost_can_be_imported_again(
+    svc: ImportService, session: Session, settings: Settings
+) -> None:
+    batch = repair_added(svc, flat(svc, session))
+    file = home_file(REPAIR, "20/06/2025,repair,owner,ILS,90,,")
+    imp = svc.stage(file)
+    say(svc, imp, numbers(svc, imp)[0], Answer.SAME)
+    svc.commit(imp.id)
+    with pytest.raises(AlreadyImportedError):
+        svc.stage(file)
+    remove(svc, batch, removal(svc, batch).token)  # and not added back
+    assert amounts(session) == [-90]
+    again = svc.stage(file)
+    assert conflicts(svc, again) == ["file_rows_same_gone"]
+    answer(svc, again, list(check(svc, again).rows), Answer.RESET)
+    svc.commit(again.id)
+    assert amounts(session) == [-500, -90]
+    with pytest.raises(AlreadyImportedError):
+        svc.stage(file)
+    before = stored(session)
+    rebuilt(session, settings)
+    assert stored(session) == before
+
+
+def test_an_answer_in_another_tab_is_seen_before_saving(settings: Settings) -> None:
+    with TestClient(create_app()) as client:
+        client.post("/api/portfolios", json={"name": "Dana"})
+        with database(client).sessions() as s:
+            portfolio = s.scalars(select(Portfolio)).one()
+            svc = ImportService(s, settings, portfolio.id, today=date(2026, 11, 1))
+            repair_added(svc, flat(svc, s))
+            imp = svc.stage(home_file(REPAIR))
+            imp_id, number = imp.id, numbers(svc, imp)[0]
+            key = check(svc, imp).rows[number].alike[0].key
+            s.commit()
+        url = f"/api/imports/{imp_id}"
+
+        def said(how: str) -> str:
+            body = {"answers": [{"rows": [number], "answer": how, "other": key}]}
+            token: str = client.patch(f"{url}/added", json=body).json()["preview"]["token"]
+            return token
+
+        first, second = said("different"), said("same")
+        error(client.post(f"{url}/commit", json={"seen": first}), 409, "preview_changed")
+        assert client.post(f"{url}/commit", json={"seen": second}).status_code == 200
+
+
 def test_through_the_api(settings: Settings) -> None:
     with TestClient(create_app()) as client:
         client.post("/api/portfolios", json={"name": "Dana"})
@@ -396,3 +473,32 @@ def test_in_the_terminal(
         assert any(line.startswith("skipped: ") and "already added" in line for line in out)
     if answers:
         assert isinstance(ask, Script) and 'added from "added"' in ask.questions[0]
+
+
+def test_the_terminal_says_which_units_and_keeps_a_lost_row(
+    tmp_path: Path, svc: ImportService, session: Session, settings: Settings
+) -> None:
+    account = broker(svc, session)
+    buy = one("buy", "", "2025-06-10", security="2222222", name="ETF", quantity="3", price="15")
+    del buy["amount"]
+    batch = send(svc, account, buy)
+    svc.commit(batch.id)
+    session.commit()
+    path = tmp_path / "m.csv"
+    path.write_bytes(
+        manual(["11/06/2025,buy,3333333,Other,9,5,ILS,,,,"], "excellence", covers=Y2025).data
+    )
+    out, write = lines()
+    ask = Script(["y", "y"])
+    options = Options("Portfolio", account_id=account.id)
+    assert run([path], options, settings, ask, write) == 1
+    assert "Other 9 units -45 ILS" in ask.questions[0]
+    assert "ETF 3 units -45 ILS" in ask.questions[0]
+    session.expire_all()
+    remove(svc, batch, removal(svc, batch).token)
+    session.commit()
+    assert amounts(session) == []
+    assert run([path], options, settings, Script(["y"]), write) == 1
+    assert any("now kept" in line for line in out)
+    session.expire_all()
+    assert amounts(session) == [-45]

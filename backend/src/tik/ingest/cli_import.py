@@ -150,7 +150,7 @@ def _one(service: ImportService, file: ReportFile, options: Options, ask: Ask, o
         if preview.account_id is None or options.account_id is not None:
             _assign_account(service, imp.id, service.preview(imp.id), options, ask, out)
         _set_dates(service, imp.id, service.preview(imp.id), options, ask, out, file)
-        _ask_alike(service, imp, options, ask)
+        _ask_alike(service, imp, options, ask, out)
         preview = service.preview(imp.id)
         if preview.blockers:
             raise Stop("; ".join(preview.blockers))
@@ -377,11 +377,17 @@ def _set_dates(
         service.update(imp_id, as_of=as_of)
 
 
-def _ask_alike(service: ImportService, imp: Import, options: Options, ask: Ask) -> None:
+def _ask_alike(service: ImportService, imp: Import, options: Options, ask: Ask, out: Out) -> None:
     """Whether each row of a manual file that looks like one an assistant's batch added is the same
-    movement, a pair at a time: an answer can settle or change the next."""
+    movement, a pair at a time: an answer can settle or change the next. One left out before (the
+    file is imported again) as the same as a row that is gone since is kept: nothing else has it."""
     while True:
         check = service.preview(imp.id).check or BatchCheck()
+        if gone := [number for number, row in check.rows.items() if row.same_gone]:
+            added_answers.answer(service, imp, gone, Answer.RESET)
+            rows = ", ".join(map(str, gone))
+            out(f"row(s) {rows}: left out before as the same as a row that is gone, now kept")
+            continue
         asked = [(number, row.alike[0]) for number, row in check.rows.items() if row.alike]
         if not asked:
             return
@@ -400,7 +406,9 @@ def _ask_alike(service: ImportService, imp: Import, options: Options, ask: Ask) 
 
 
 def _movement(of: Alike) -> str:
-    return f"{of.day:%d/%m/%Y} {of.raw_action} {of.amount} {of.currency}"
+    units = None if of.quantity is None else f"{of.quantity:f} units"
+    said = [f"{of.day:%d/%m/%Y}", of.raw_action, of.security, units, f"{of.amount} {of.currency}"]
+    return " ".join(s for s in said if s)
 
 
 BASIS = {
