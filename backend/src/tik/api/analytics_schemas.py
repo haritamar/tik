@@ -177,8 +177,9 @@ class ReturnOut(BaseModel):
     cumulative: float | None = Field(
         default=None,
         description="The whole period's return, never annualized (equal to rate when not "
-        "annualized): TWR's chained growth, XIRR's rate compounded over its days. None when "
-        "there is no rate",
+        "annualized): TWR's chained growth, XIRR's rate compounded over its days (for a "
+        "property with money paid before its purchase, both from the purchase day, so not the "
+        "yearly rate's). None when there is no rate",
     )
 
 

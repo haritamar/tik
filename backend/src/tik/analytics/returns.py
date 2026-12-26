@@ -28,7 +28,7 @@ class Return:
     annualized: bool
     days: int
     # The whole period's return, never annualized: TWR's chained growth - 1, XIRR's rate
-    # compounded over its days.
+    # compounded over its days (`on_real_days`: that of the flows as they count).
     cumulative: float | None = None
 
 

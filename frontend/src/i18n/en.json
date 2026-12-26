@@ -1555,7 +1555,7 @@
     "twrHelp": "{{one}} invested on {{date}} and left in would be worth {{worth}} today. That's how your investments did, as if the portfolio were a fund with a unit price. Money added later earned only what came after its deposit.",
     "twrHelpReal": "{{one}} invested on {{date}} and left in would be worth {{worth}} today, in today's shekels. That's how your investments did, as if the portfolio were a fund with a unit price. Money added later earned only what came after its deposit.",
     "twrHelpInflation": "Compare it with inflation over the same period ({{inflation}}).",
-    "xirrHelp": "The yearly return on your actual money, including when you added or took it out. If you deposited a lot just before a drop, it is lower than TWR even with the same investments. Its total since the start is that yearly rate compounded over the period.",
+    "xirrHelp": "The yearly return on your actual money, including when you added or took it out. If you deposited a lot just before a drop, it is lower than TWR even with the same investments. Its total since the start is that yearly rate compounded over the period; for a property partly paid for before its purchase, the total counts that money from the purchase day.",
     "period": "Period",
     "since": "Since {{date}}, not annualized",
     "best": "Best year (XIRR)",

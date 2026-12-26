@@ -233,6 +233,8 @@ def test_it_is_converted_at_the_rate_of_the_day_it_was_paid(client: TestClient) 
     rates(client, d2022_01_01="3", d2023_01_01="4", d2024_01_01="4")
     assert xirrs(client, home, "2024-01-01") == {0.1}
     [part] = [p for p in get(client, "properties")["properties"] if p["account_id"] == home]
+    [today] = get(client, "returns")["all_time"]
+    assert part["xirr_ils"]["rate"] == today["mwr"]["rate"]
     assert part["periods"][0]["put_in"] == "1100000.00"
     # The year keeps the purchase day's rate: an older one would show as a jump that day.
     assert part["periods"][0]["total_ils"] == pytest.approx(1190750 / 1100000 - 1)
