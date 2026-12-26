@@ -55,7 +55,7 @@ NAMES_ADVISORY_KEY = 0x74696B6E  # "tikn"
 
 
 @contextmanager
-def _names_lock(session: Session) -> Iterator[None]:
+def names_lock(session: Session) -> Iterator[None]:
     with _names:
         if session.get_bind().dialect.name == "postgresql":
             session.execute(sql("SELECT pg_advisory_xact_lock(:key)"), {"key": NAMES_ADVISORY_KEY})
@@ -107,6 +107,16 @@ def _taken(name: str) -> ApiError:
     return ApiError(409, "portfolio_exists", f"a portfolio named {name!r} exists")
 
 
+def set_portfolio(session: Session, user: User, portfolio: Portfolio, body: PortfolioPatch) -> None:
+    """Under `names_lock`, held until the commit. Error: portfolio_exists (409)."""
+    if body.name is not None and body.name != portfolio.name:
+        if name_taken(session, user, body.name, besides=portfolio.id):
+            raise _taken(body.name)
+        portfolio.name = body.name
+    if body.locale is not None:
+        portfolio.locale = body.locale
+
+
 @router.get("/portfolios", operation_id="listPortfolios")
 def list_portfolios(session: SessionDep, user: UserDep) -> list[PortfolioOut]:
     """The portfolios the user can open, with their role (the switcher reads this): their own and
@@ -121,7 +131,7 @@ def list_portfolios(session: SessionDep, user: UserDep) -> list[PortfolioOut]:
 )
 def create_portfolio(body: PortfolioIn, session: WritableSessionDep, user: UserDep) -> PortfolioOut:
     """A new portfolio; its creator manages it."""
-    with _names_lock(session):
+    with names_lock(session):
         if name_taken(session, user, body.name):
             raise _taken(body.name)
         portfolio = access.create_portfolio(
@@ -144,13 +154,8 @@ def update_portfolio(
         raise not_found("portfolio", portfolio_id)
     if role is not Role.MANAGE:
         raise ApiError(403, "forbidden", "you can view this portfolio but not change it")
-    with _names_lock(session):
-        if body.name is not None and body.name != portfolio.name:
-            if name_taken(session, user, body.name, besides=portfolio.id):
-                raise _taken(body.name)
-            portfolio.name = body.name
-        if body.locale is not None:
-            portfolio.locale = body.locale
+    with names_lock(session):
+        set_portfolio(session, user, portfolio, body)
         session.commit()
     return portfolio_out(portfolio, role)
 

@@ -9,7 +9,14 @@ import { useEffect, useRef, useState } from "react";
 
 import { type Security, useSecurities } from "../../analytics/queries";
 import { api, ApiFailure, unwrap, unwrapEmpty } from "../../api/client";
-import { forPortfolio, importKey, MANY_FILES_KEY, pendingKey, portfolioKey } from "../../api/keys";
+import {
+  forPortfolio,
+  importKey,
+  MANY_FILES_KEY,
+  pendingKey,
+  portfolioKey,
+  PORTFOLIOS_KEY,
+} from "../../api/keys";
 import { type PendingImports, pendingImportsOptions, runActive } from "../../api/pendingImports";
 import type { components } from "../../api/schema";
 import { ME_KEY } from "../../i18n/UserLanguageProvider";
@@ -263,6 +270,7 @@ export type Chosen = Proposal & { another?: boolean };
 
 /** Approve the chosen ones as they are shown; the answer says which couldn't be, and why. */
 export function useApproveProposals() {
+  const client = useQueryClient();
   const { portfolioId } = usePortfolioScope();
   const refresh = useRefresh();
   return useMutation({
@@ -275,7 +283,11 @@ export function useApproveProposals() {
           },
         }),
       ),
-    onSettled: refresh,
+    onSettled: () => {
+      refresh();
+      // One can rename the portfolio, and the switcher's list isn't under its key.
+      void client.invalidateQueries({ queryKey: PORTFOLIOS_KEY });
+    },
   });
 }
 

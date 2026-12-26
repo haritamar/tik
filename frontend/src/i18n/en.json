@@ -261,7 +261,8 @@
       "change_not_found": "This change is no longer listed. The list has been refreshed.",
       "no_rows_to_remove": "There are no rows to remove any more. The list has been refreshed.",
       "value_changed": "This value was changed or deleted since the correction was suggested, so nothing was applied.",
-      "typed_payments_above_price": "The payments of the price that were typed in the property's form come to more than this price. Correct or remove them there first."
+      "typed_payments_above_price": "The payments of the price that were typed in the property's form come to more than this price. Correct or remove them there first.",
+      "tag_exists": "There is already a tag with this name."
     },
     "upload": {
       "unrecognized_file": "tik doesn't recognise this file. Is it a report from a supported institution?",
@@ -1182,7 +1183,14 @@
         "file_account_number": "the file belongs to this account, which gets the number {{number}}, and later reports with it go there. The file still waits for you to check what changes and save it.",
         "correct_value": "the saved value changes to the corrected one, and the property's value and returns are worked out again.",
         "correct_value_same": "nothing changes: the property already has this value.",
-        "correct_value_no_purchase": "The property then has no purchase, so the costs of buying and the payments of the price that were typed in its form are deleted."
+        "correct_value_no_purchase": "The property then has no purchase, so the costs of buying and the payments of the price that were typed in its form are deleted.",
+        "tag_name": "the tag gets this name, and stays on its securities. No figure changes.",
+        "portfolio_name": "everyone who can open the portfolio sees the new name.",
+        "portfolio_language": "The portfolio's own language changes. The language you read tik in stays.",
+        "notices": "tik stops suggesting to add these notices. One that's missing from a later month is suggested again.",
+        "address_yes": "the property's details show this place on a map.",
+        "address_no": "there is no map until you correct the address in the property's details.",
+        "address_look_up": "tik looks the address up. If what it finds reads differently, it asks you whether it's the right one."
       },
       "home": {
         "add": "add it as a new property",
@@ -1254,6 +1262,37 @@
         "added": "Saved in tik, from {{source}}:",
         "period": "from {{from}} to {{to}}",
         "row": "{{action}}, {{amount}}: {{day}}"
+      },
+      "tagName": {
+        "question": "The tag {{name}}",
+        "rename": "call it {{name}}"
+      },
+      "portfolio": {
+        "question": "The portfolio {{name}}",
+        "change": "change these",
+        "fields": {
+          "name": "Name:",
+          "language": "Language:"
+        },
+        "languages": {
+          "he": "Hebrew",
+          "en": "English"
+        }
+      },
+      "notices": {
+        "question": "Missing mortgage notices of {{name}}",
+        "stop": "stop suggesting to add them",
+        "months": "For:"
+      },
+      "address": {
+        "question": "The address of {{name}}",
+        "typed": "In its details:",
+        "found": "Found on the map:",
+        "answers": {
+          "yes": "yes, that is its address",
+          "no": "no, that isn't its address",
+          "look_up": "look it up"
+        }
       }
     },
     "suggested": {

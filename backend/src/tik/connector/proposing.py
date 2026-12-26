@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from functools import partial
 from typing import Annotated, Literal
 
 from mcp.server.mcpserver.exceptions import ToolError
@@ -17,10 +18,11 @@ from sqlalchemy.orm import Session
 
 from tik import proposals
 from tik.access import lock_portfolio, portfolio_security_ids, role_in
+from tik.analytics.property_value import missing_notices
 from tik.connections import lock_user
 from tik.connector import questions
 from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
-from tik.connector.names import DATA_NOT_INSTRUCTIONS, HIDDEN, Names, day, listed
+from tik.connector.names import DATA_NOT_INSTRUCTIONS, HIDDEN, Names, called, day, listed
 from tik.connector.oauth import Caller
 from tik.connector.permissions import Permission, parse
 from tik.db.enums import AccountKind, Role, TransactionType
@@ -28,6 +30,8 @@ from tik.db.models import (
     Connection,
     Import,
     Portfolio,
+    PortfolioTag,
+    Property,
     Proposal,
     StagedTransaction,
     Transaction,
@@ -35,6 +39,7 @@ from tik.db.models import (
 )
 from tik.ingest.assign import default_name
 from tik.proposals import MOST_WAITING, Answer, Asked, State
+from tik.reconcile.freshness import local_today
 from tik.reconcile.transfers import row_key
 from tik.text import normalize_text, one_line
 from tik.waiting import FileAsks, FileQuestion
@@ -103,8 +108,41 @@ class ProposedTags(BaseModel):
     source: Source
 
 
+class ProposedTagName(BaseModel):
+    tag: str = Field(
+        max_length=200, description="the tag's name in tik now, as the person gives it"
+    )
+    new_name: str = Field(max_length=200, description="its new name, up to 50 characters")
+    reason: Reason
+    source: Source
+
+
+class ProposedPortfolio(BaseModel):
+    name: str | None = Field(default=None, max_length=200, description="its new name")
+    language: Literal["he", "en"] | None = Field(
+        default=None,
+        description="the portfolio's own language. Not the one a person reads tik in, which each "
+        "chooses in tik",
+    )
+    reason: Reason
+    source: Source
+
+
+class ProposedNotices(BaseModel):
+    account_id: int = Field(description="the property, from list_missing")
+    reason: Reason
+    source: Source
+
+
+type Sent = (
+    ProposedAnswer | ProposedTags | ProposedTagName | ProposedPortfolio | ProposedNotices
+)  # fmt: skip
+
+
 class Proposed(BaseModel):
-    about: str = Field(description="the question's id, or the security")
+    about: str = Field(
+        description="the question's id, or the security, the tag, the portfolio or the property"
+    )
     status: Literal["waiting", "refused"] = Field(
         description="waiting: for a person, in tik. refused: nothing was sent"
     )
@@ -361,6 +399,84 @@ def _ready_tags(session: Session, who: Caller, held: set[int], sent: ProposedTag
     )  # fmt: skip
 
 
+def _ready_tag_name(
+    session: Session, portfolio: Portfolio, names: Names, sent: ProposedTagName
+) -> Ready:  # fmt: skip
+    from tik.api.errors import ApiError  # the API's own rules for a tag's name, as above
+    from tik.api.routes.tags import new_name
+
+    tag = session.scalars(
+        select(PortfolioTag).where(
+            PortfolioTag.portfolio_id == portfolio.id,
+            PortfolioTag.name_key == normalize_text(sent.tag).casefold(),
+        )
+    ).first()
+    if tag is None:
+        raise Refused(
+            "The portfolio has no tag with this name. Ask the person how it is called in tik; "
+            "get_allocation names the tags too, if they allowed full details."
+        )
+    try:
+        name, _ = new_name(session, portfolio, tag, sent.new_name)
+    except ApiError as e:
+        raise Refused(f"{e.message[0].upper()}{e.message[1:]}.") from None
+    if name == tag.name:
+        raise Refused("The tag has this name already.")
+    return Ready(
+        proposals.tag_name_subject(tag.id), proposals.tag_digest(tag), None,
+        {"answer": "tag_name", "tag_name": name, "was": tag.name},
+        f'{names.note(f'A new name for the tag "{tag.name}": "{name}"')}. It stays on its '
+        "securities.",
+    )  # fmt: skip
+
+
+def _ready_portfolio(portfolio: Portfolio, names: Names, sent: ProposedPortfolio) -> Ready:
+    if sent.name is None and sent.language is None:
+        raise Refused("Say its new name, its language, or both.")
+    wanted: dict[str, str] = {}
+    said = []
+    if sent.name is not None:
+        name = one_line(sent.name)
+        if not name:
+            raise Refused("The name is empty.")
+        # Whether another of the person's portfolios has it is theirs to hear, when they approve:
+        # this connection is to one portfolio, and says nothing of the others.
+        if name != portfolio.name:
+            wanted["name"] = name
+            said.append(names.note(f'its name, "{name}"'))
+    if sent.language is not None and sent.language != portfolio.locale.value:
+        wanted["language"] = sent.language
+        said.append(f"its language, {LANGUAGES[sent.language]}")
+    if not wanted:
+        raise Refused("The portfolio has these already.")
+    return Ready(
+        proposals.portfolio_subject(portfolio.id), "", None,
+        {"answer": "portfolio", "portfolio": wanted},
+        f"To change of the portfolio: {', and '.join(said)}.",
+    )  # fmt: skip
+
+
+LANGUAGES = {"he": "Hebrew", "en": "English"}
+
+
+def _ready_notices(session: Session, names: Names, sent: ProposedNotices) -> Ready:
+    details = session.get(Property, sent.account_id) if names.has(sent.account_id) else None
+    if details is None:
+        raise Refused("The portfolio has no property with this id. list_accounts lists them.")
+    months = missing_notices(session, details, local_today())
+    if not months:
+        raise Refused("tik suggests adding no mortgage notice of this property now.")
+    first, last = f"{months[0]:%m/%Y}", f"{months[-1]:%m/%Y}"
+    which = f"for {first}" if first == last else f"from {first} to {last}"
+    return Ready(
+        proposals.notices_subject(details.account_id), "", None,
+        {"answer": "notices", "through": months[-1].isoformat()},
+        f"To stop suggesting the monthly mortgage notices of "
+        f"{called(names.account(details.account_id))} that are missing {which}. One that comes to "
+        "be missing later is suggested again.",
+    )  # fmt: skip
+
+
 def still_allowed(
     session: Session, who: Caller, needs: Permission = Permission.PREPARE
 ) -> None:  # fmt: skip
@@ -480,13 +596,40 @@ def propose_answers(
         list[ProposedTags],
         Field(max_length=MOST_WAITING, description="the portfolio's own tags for securities"),
     ] = [],  # noqa: B006
+    tag_names: Annotated[
+        list[ProposedTagName],
+        Field(max_length=MOST_WAITING, description="new names for the portfolio's own tags"),
+    ] = [],  # noqa: B006
+    portfolio: Annotated[
+        ProposedPortfolio | None,
+        Field(description="a new name or language for the portfolio itself, when the person asks"),
+    ] = None,
+    stop_suggesting_notices: Annotated[
+        list[ProposedNotices],
+        Field(
+            max_length=MOST_WAITING,
+            description="properties whose monthly mortgage notices that list_missing names "
+            "(mortgage_notices) can't be had, such as when the bank doesn't keep them any more: "
+            "tik stops suggesting to add them",
+        ),
+    ] = [],  # noqa: B006
 ) -> Annotated[CallToolResult, AllProposed]:
     from tik.api.guard import rebuild_active  # the API imports the connector
 
     who, now = caller(), datetime.now(UTC)
-    if not answers and not tags:
-        raise ToolError("Send at least one answer or one security's tags.")
-    found: list[tuple[str, ProposedAnswer | ProposedTags, Ready | str]] = []
+    if not (answers or tags or tag_names or portfolio or stop_suggesting_notices):
+        raise ToolError(
+            "Send at least one answer, one security's tags, a tag's or the portfolio's new name, "
+            "or one property's notices to stop suggesting."
+        )
+    found: list[tuple[str, Sent, Ready | str]] = []
+
+    def check(about: str, sent: Sent, make: Callable[[], Ready]) -> None:
+        try:
+            found.append((about, sent, make()))
+        except Refused as e:
+            found.append((about, sent, str(e)))
+
     with sessions()() as session:
         if rebuild_active(session):
             raise ToolError("tik is rebuilding from the person's files. Try again later.")
@@ -496,19 +639,20 @@ def propose_answers(
         by_key, by_subject = {q.key: q for q in asked}, proposals.by_subject(asked)
         held = portfolio_security_ids(session, who.portfolio_id)
         names = Names(session, who)
+        own = session.get_one(Portfolio, who.portfolio_id)
         for a in answers:
-            try:
-                found.append((a.question_id, a, _ready(session, names, by_key, a)))
-            except Refused as e:
-                found.append((a.question_id, a, str(e)))
+            check(a.question_id, a, partial(_ready, session, names, by_key, a))
         for t in tags:
-            about = f"security {t.security_id}"
-            try:
-                found.append((about, t, _ready_tags(session, who, held, t)))
-            except Refused as e:
-                found.append((about, t, str(e)))
+            check(f"security {t.security_id}", t, partial(_ready_tags, session, who, held, t))
+        for n in tag_names:
+            check(f"tag {names.note(one_line(n.tag))}", n,
+                  partial(_ready_tag_name, session, own, names, n))  # fmt: skip
+        if portfolio is not None:
+            check("the portfolio", portfolio, partial(_ready_portfolio, own, names, portfolio))
+        for m in stop_suggesting_notices:
+            check(f"property {m.account_id}", m, partial(_ready_notices, session, names, m))
 
-        lock_portfolio(session, session.get_one(Portfolio, who.portfolio_id))
+        lock_portfolio(session, own)
         lock_user(session, who.user_id)
         session.expire_all()
         still_allowed(session, who)

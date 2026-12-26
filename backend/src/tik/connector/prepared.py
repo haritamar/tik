@@ -24,6 +24,7 @@ from tik.connector.homes import FIELDS
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, day, listed
 from tik.connector.new_accounts import INSTITUTIONS
 from tik.connector.oauth import Caller
+from tik.connector.proposing import LANGUAGES
 from tik.connector.rows import batch_id
 from tik.connector.suggesting import IDS, in_words
 from tik.connector.value_corrections import FIELDS as VALUE_FIELDS
@@ -340,8 +341,9 @@ def _what(names: Names, p: Proposal) -> str:
     if "property" in said:
         return names.note(f'a new property, "{said["property"]["name"]}"')
     if "new_account" in said:
-        new = proposals.new_account(p)
-        return names.note(f'a new account at {INSTITUTIONS[new.institution]}, "{new.name}"')
+        account = proposals.new_account(p)
+        at = INSTITUTIONS[account.institution]
+        return names.note(f'a new account at {at}, "{account.name}"')
     if "details" in said:
         fields = ", ".join(FIELDS[f] for f in said["details"])
         return f"details of property {proposals.home_of(p)}: {fields}"
@@ -351,6 +353,19 @@ def _what(names: Names, p: Proposal) -> str:
         return f"a correction to value {value} of property {home}: {fields}"
     if "tags" in said:
         return f"tags for security {proposals.tagged_security(p)}: {', '.join(said['tags'])}"
+    if "tag_name" in said:
+        return names.note(f'a new name for the tag "{said["was"]}": "{said["tag_name"]}"')
+    if "portfolio" in said:
+        wanted = said["portfolio"]
+        new = [names.note(f'its name, "{wanted["name"]}"')] if "name" in wanted else []
+        new += [f"its language, {LANGUAGES[wanted['language']]}"] if "language" in wanted else []
+        return f"for the portfolio, {', and '.join(new)}"
+    if "through" in said:
+        through = date.fromisoformat(said["through"])
+        return (
+            f"to stop suggesting the missing mortgage notices of property {proposals.home_of(p)}, "
+            f"up to {through:%m/%Y}"
+        )
     words = _answer(names, said)
     for field in ("account", "track"):
         if field in said and said["answer"] != "account":

@@ -457,6 +457,13 @@ TEXTS: dict[About, Instructions] = {
             "happened twice is two. Give both rows of a conversion the same answer.",
             "Tags for a security the portfolio holds, when the person asks for them: each is a "
             "short label of their own, such as a theme or a goal. They are added to those it has.",
+            "A new name for one of those tags (`tag_names`), or a new name or language for the "
+            "portfolio itself (`portfolio`), when the person asks for it.",
+            "Whether the address that tik found is the property's, when a document or the person "
+            "says it, and an address to look up again: list_open_questions asks both.",
+            "Missing mortgage notices to stop suggesting (`stop_suggesting_notices`), when the "
+            "bank or the person says that they can't be had. All that list_missing names for the "
+            "property are meant, and a later one is suggested again.",
         ],
         ask=[
             "What happened, when no document says. An answer changes the person's figures.",

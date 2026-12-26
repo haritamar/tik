@@ -6377,6 +6377,88 @@ describe("suggested answers", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(en.data.errors.value_changed);
   });
 
+  it("shows a new name for a tag and for the portfolio, and why one is refused", async () => {
+    state.proposals = [
+      proposal(5, {
+        tag_name: { tag_id: 3, now: "Tech", proposed: "Big tech" },
+        answer: { answer: "tag_name", types: [], tags: [] },
+      }),
+      proposal(6, {
+        portfolio: {
+          name: "Family",
+          changes: [
+            { field: "name", now: "Family", proposed: "Savings" },
+            { field: "language", now: "he", proposed: "en" },
+          ],
+        },
+        answer: { answer: "portfolio", types: [], tags: [] },
+      }),
+    ];
+    state.writes["POST /api/proposals/approve"] = () => {
+      state.proposals = [];
+      return [200, { approved: [6], not_approved: [{ id: 5, code: "tag_exists" }] }];
+    };
+    renderPage();
+    const found = within(await panel());
+    const text = (await panel()).textContent.replace(/[\u2066-\u2069]/g, "");
+    for (const words of [
+      "The tag Tech",
+      "call it Big tech",
+      p.effects.tag_name,
+      "The portfolio Family",
+      "Name: Savings (now: Family)",
+      "Language: English (now: Hebrew)",
+      `${p.effects.portfolio_name} ${p.effects.portfolio_language}`,
+    ])
+      expect(text).toContain(words);
+    for (const box of found.getAllByRole("checkbox")) {
+      expect(box).not.toBeChecked();
+      fireEvent.click(box);
+    }
+    fireEvent.click(found.getByRole("button", { name: p.approveChosen }));
+    const said = await screen.findByRole("alert");
+    expect(said).toHaveTextContent(en.data.errors.tag_exists);
+    expect(said).toHaveTextContent(/The tag .*Tech/);
+  });
+
+  it("shows an address to confirm or look up, and notices to stop suggesting", async () => {
+    const place = { account_id: 7, name: "Home", address: "Exampel 1, Haifa" };
+    const about = (id: number, answer: string, matched: string | null) =>
+      proposal(id, {
+        address: { ...place, matched },
+        answer: { answer, types: [], tags: [] },
+      });
+    state.proposals = [
+      about(5, "yes", "Example 1, Haifa"),
+      about(6, "no", "Example 1, Haifa"),
+      about(7, "look_up", null),
+      proposal(8, {
+        notices: { account_id: 7, name: "Home", months: ["2023-05-01", "2023-06-01"] },
+        answer: { answer: "notices", types: [], tags: [] },
+      }),
+    ];
+    renderPage();
+    const items = within(await panel())
+      .getAllByRole("listitem")
+      .map((item) => item.textContent.replace(/[\u2066-\u2069]/g, ""));
+    const [yes, no, lookUp, notices] = items;
+    for (const said of [yes, no, lookUp]) {
+      expect(said).toContain("The address of Home");
+      expect(said).toContain(`${p.address.typed} Exampel 1, Haifa`);
+    }
+    expect(yes).toContain(`${p.address.found} Example 1, Haifa`);
+    expect(yes).toContain(p.address.answers.yes);
+    expect(yes).toContain(p.effects.address_yes);
+    expect(no).toContain(p.address.answers.no);
+    expect(no).toContain(p.effects.address_no);
+    expect(lookUp).not.toContain(p.address.found);
+    expect(lookUp).toContain(p.address.answers.look_up);
+    expect(lookUp).toContain(p.effects.address_look_up);
+    expect(notices).toContain("Missing mortgage notices of Home");
+    expect(notices).toMatch(/For: May 2023.*June 2023/);
+    expect(notices).toContain(p.effects.notices);
+  });
+
   const PAGE = "https://www.nadlan.gov.il/?view=address&id=123&page=deals";
 
   it("shows the house-price index and the link that a new property would have", async () => {

@@ -22,8 +22,8 @@ from sqlalchemy.orm import Session
 
 from tik import sent_files, suggestions
 from tik.config import Settings
-from tik.db.enums import ImportStatus, ReportKind
-from tik.db.models import Import, Portfolio, Transaction
+from tik.db.enums import AddressCheck, ImportStatus, ReportKind
+from tik.db.models import Account, Import, Portfolio, Property, Transaction
 from tik.importers.added_values import BATCH_VERSIONS
 from tik.ingest import claims, same_fund
 from tik.ingest.staging import held_files, staged_since
@@ -325,6 +325,46 @@ def _asked_of(imp: Import) -> list[FileQuestion]:
         for row in beside
         for other in row.alike
     ]
+    return out
+
+
+@dataclass(frozen=True)
+class AddressQuestion:
+    """What a property's card asks of its address."""
+
+    account_id: int
+    name: str
+    street: str
+    city: str
+    matched: str | None  # what the lookup found, which reads otherwise. None: to be looked up
+    failed: bool = False  # it was looked up, and that didn't work
+
+    @property
+    def key(self) -> str:
+        return f"address:{self.account_id}"
+
+
+def address_questions(
+    session: Session, settings: Settings, portfolio_id: int
+) -> list[AddressQuestion]:
+    """Whether the address that was found is the property's, and one that isn't looked up, as the
+    cards on Real estate have them (`Location.tsx`). Not among `questions`: Data doesn't ask them,
+    and only the map waits for the answer."""
+    found = session.execute(
+        select(Property, Account.display_name)
+        .join(Account, Account.id == Property.account_id)
+        .where(Account.portfolio_id == portfolio_id)
+        .order_by(Property.account_id)
+    )
+    out = []
+    for p, name in found:
+        if not p.street or not p.city:
+            continue
+        if p.address_check is AddressCheck.SUGGESTED and p.matched_address is not None:
+            out.append(AddressQuestion(p.account_id, name, p.street, p.city, p.matched_address))
+        elif settings.address_lookup and p.address_check in (None, AddressCheck.FAILED):
+            failed = p.address_check is AddressCheck.FAILED
+            out.append(AddressQuestion(p.account_id, name, p.street, p.city, None, failed))
     return out
 
 

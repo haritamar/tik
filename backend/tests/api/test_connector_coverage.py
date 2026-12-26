@@ -43,6 +43,11 @@ BUILT: dict[str, str] = {
     "updateImport": "propose_answers",  # all it takes: `OF_A_FILE`
     "setSecurityTags": "propose_answers",
     "createTag": "propose_answers",
+    "renameTag": "propose_answers",
+    "updatePortfolio": "propose_answers",
+    "checkPropertyAddress": "propose_answers",
+    "answerPropertyAddress": "propose_answers",
+    "dismissMortgageNotices": "propose_answers",
     "suggestSecurityFact": "suggest_security_facts",
     "withdrawSuggestion": "withdraw_suggestion",
     "updateSecurity": "suggest_security_facts",
@@ -68,16 +73,10 @@ class Issue(NamedTuple):
     tool: str | None = None
 
 
-SMALL_ANSWERS = Issue(426)
 FEEDBACK = Issue(427)  # asks whether there should be one
 
 # operationId -> the issue that builds its tool.
 PLANNED: dict[str, Issue] = {
-    "renameTag": SMALL_ANSWERS,
-    "updatePortfolio": SMALL_ANSWERS,
-    "checkPropertyAddress": SMALL_ANSWERS,
-    "answerPropertyAddress": SMALL_ANSWERS,
-    "dismissMortgageNotices": SMALL_ANSWERS,
     "createFeedback": FEEDBACK,
 }
 
@@ -232,6 +231,7 @@ KEYS = {
     "file_row_dates": "file_row_dates",
     "file_row_same": "file_row_same",
     "labels": "unknown_action",
+    "address": "property_address",
 }
 
 # What the person is asked about a file that waits: field of `ImportPatch` -> the tool or the issue.
