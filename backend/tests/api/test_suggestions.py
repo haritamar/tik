@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import delete, select, update
 
 from tik import shared_facts, suggestions
+from tik.connector.suggesting import SuggestedFact
 from tik.db.enums import (
     AccountKind,
     AssetClass,
@@ -825,6 +826,57 @@ def test_the_ticker_questions_answers_arent_taken_before_the_next_release(
         "refused", "Tik doesn't take this suggestion yet.")  # fmt: skip
     with db(b.client).sessions() as s:
         assert s.scalars(select(SecuritySuggestion)).first() is None
+
+
+def test_an_assistant_is_offered_only_what_is_taken_now() -> None:
+    fact = SuggestedFact.model_json_schema()["properties"]["fact"]
+    assert fact["enum"] == [
+        f.value for f in SuggestionField if f not in shared_facts.TICKER_ANSWERS]  # fmt: skip
+
+
+def test_one_that_the_next_release_took_is_answered_here_after_a_rollback(
+    a: Assistant, foreign: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = a.browser
+    for field, value in TICKER_ANSWERS:
+        sent(b, foreign, field, value)
+    before = stored(b, foreign)
+    monkeypatch.setattr(shared_facts, "NOT_YET", shared_facts.TICKER_ANSWERS)
+    assert statuses(b, foreign) == ["waiting", "waiting"]
+    for q in asked(b):
+        assert decide(b, q, "accept").status_code == 204
+        assert not asks(b, foreign) and waiting(b) == []
+        assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
+        assert stored(b, foreign) == before
+
+
+@pytest.mark.parametrize(("field", "value"), TICKER_ANSWERS)
+def test_an_answer_accepted_for_a_duplicate_holds_only_where_the_survivor_has_it(
+    a: Assistant, foreign: int, field: str, value: str
+) -> None:
+    """The survivor takes over that there is no ticker, but keeps its own kind."""
+    b = a.browser
+    stays = security(b, "87654321", currency="USD", price_unit=PriceUnit.MAJOR)
+    sent(b, foreign, field, value)
+    decided(b, "accept")
+    merged(b, foreign, stays)
+    asked_again = field == "kind"
+    assert asks(b, stays) is asked_again
+    assert waiting(b) == ([field] if asked_again else [])
+    b.enter(MANAGER)
+    assert statuses(b, stays) == ["waiting" if asked_again else "accepted"]
+
+
+def test_a_kind_the_survivor_has_too_stays_accepted(a: Assistant, foreign: int) -> None:
+    b = a.browser
+    stays = security(b, "87654321", currency="USD", price_unit=PriceUnit.MAJOR,
+                     kind=SecurityKind.BOND, kind_source=KindSource.REPORT)  # fmt: skip
+    sent(b, foreign, "kind", "bond")
+    decided(b, "accept")
+    merged(b, foreign, stays)
+    assert waiting(b) == []
+    b.enter(MANAGER)
+    assert statuses(b, stays) == ["accepted"]
 
 
 @pytest.mark.parametrize(("field", "value"), TICKER_ANSWERS)

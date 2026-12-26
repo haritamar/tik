@@ -656,7 +656,8 @@ def merge(session: Session, old: int, new: int) -> None:
     A value accepted for the duplicate alone, where the survivor's still waits or asks again: it
     stays accepted if tik uses it for the survivor, else its senders wait for the new answer too
     (or see that it ended, where it can't be entered any more). So everything else has moved
-    before this is called."""
+    before this is called. A kind accepted for the duplicate isn't the survivor's, so it waits again
+    where the survivor has another."""
     mine = {
         (s.field, s.value): s
         for s in session.scalars(select(Suggestion).where(Suggestion.security_id == new))
@@ -665,6 +666,14 @@ def merge(session: Session, old: int, new: int) -> None:
         same = mine.get((s.field, s.value))
         if same is None:
             s.security_id, s.replaced = new, None
+            if (
+                s.field is SuggestionField.KIND
+                and s.status is SuggestionStatus.ACCEPTED
+                and session.get_one(Security, new).kind.value != s.value
+            ):  # the survivor keeps its own kind, so this one is asked again
+                for sender in session.scalars(select(Sender).where(Sender.suggestion_id == s.id)):
+                    sender.accepted_at = None
+                _wait_again(s)
             continue
         kept = {k.url: k for k in session.scalars(select(Link).where(
             Link.suggestion_id == same.id))}  # fmt: skip

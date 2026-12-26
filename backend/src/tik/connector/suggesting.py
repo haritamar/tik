@@ -6,7 +6,7 @@ to the suggestions' tables and nowhere else (`tik.suggestions`)."""
 from __future__ import annotations
 
 import datetime as dt
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult
@@ -42,13 +42,23 @@ REFUSED = {
 }
 
 
+def _without_not_yet(schema: dict[str, Any]) -> None:
+    """Offer only the facts that are taken now."""
+    schema.pop("$ref", None)
+    schema["type"], schema["enum"] = (
+        "string",
+        [f.value for f in SuggestionField if f not in NOT_YET],
+    )
+
+
 class SuggestedFact(BaseModel):
     security_id: int
     fact: SuggestionField = Field(
+        json_schema_extra=_without_not_yet,
         description="ticker: on Yahoo Finance. currency. price: of one unit, on a day. split: new "
         "units for each old one (0.1 for a reverse split). fee: a fund's whole yearly fee in "
         "percent. equity, fx, bonds: a fund's exposure to stocks, to foreign currency and to bonds "
-        "in percent. asset_class, region, style, manager"
+        "in percent. asset_class, region, style, manager",
     )
     value: str = Field(
         min_length=1, max_length=100,
