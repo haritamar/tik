@@ -555,3 +555,19 @@ def test_only_an_admin_says_that_a_foreign_security_is_a_bond(client: TestClient
         with pytest.raises(KindClosedError):
             answer_kind(session, pid, False, True, sid, SecurityKind.BOND)
         answer_kind(session, pid, True, False, sid, SecurityKind.BOND)
+
+
+def test_an_admin_corrects_a_bond_that_the_refresh_found(client: TestClient) -> None:
+    """#494: it counts as answered, so nothing is open."""
+    sid = add(client, "12345678", SecurityKind.BOND, currency="USD")
+    with database(client).sessions() as session:
+        security = session.get_one(Security, sid)
+        security.found_bond, security.kind_source = True, KindSource.CATALOG
+        session.commit()
+    [q] = client.get("/api/health/kinds").json()
+    assert (q["security_id"], q["answer"], q["found"]) == (sid, "bond", True)
+    assert client.get("/api/health/open-counts").json()["questions"] == 0
+    body = {"security_id": sid, "kind": "stock", "replaces": "bond"}
+    assert client.post("/api/health/kinds", json=body).status_code == 204
+    [q] = client.get("/api/health/kinds").json()
+    assert (q["answer"], q["found"]) == ("stock", False)

@@ -23,7 +23,16 @@ from typing import Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from tik.db.enums import ClaimField, ClaimStatus, CurrencySource, FeeSource, PriceUnit, SplitSource
+from tik.db.enums import (
+    ClaimField,
+    ClaimStatus,
+    CurrencySource,
+    FeeSource,
+    KindSource,
+    PriceUnit,
+    SecurityKind,
+    SplitSource,
+)
 from tik.db.models import (
     FundExposure,
     FundFee,
@@ -50,6 +59,7 @@ from tik.marketdata.edit import forget_prices, has_fetched_prices
 from tik.marketdata.refresh import SEPARATE
 from tik.marketdata.report_tickers import default_ticker
 from tik.marketdata.stated_isin import AN_ISIN
+from tik.marketdata.tase import tase_number
 from tik.marketdata.yahoo_mix import MARK as MIX_MARK
 from tik.marketdata.yahoo_ter import MARK
 
@@ -485,6 +495,16 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
     # A ticker answers the question the "no ticker" answer settled (as `set_ticker` keeps it).
     survivor.no_ticker = (survivor.no_ticker or duplicate.no_ticker) and survivor.ticker is None
     survivor.found_bond = survivor.found_bond or duplicate.found_bond
+    if (
+        survivor.found_bond
+        and duplicate.kind_source is KindSource.MANUAL
+        and tase_number(survivor) is None
+        and (
+            survivor.kind_source is KindSource.CATALOG
+            or (survivor.kind_source is None and survivor.kind is SecurityKind.ETF)
+        )
+    ):  # else the next refresh would take back what an admin said that it is (#494)
+        survivor.kind, survivor.kind_source = duplicate.kind, KindSource.MANUAL
     survivor.cusip = survivor.cusip or duplicate.cusip
     if survivor.currency is None:
         survivor.currency = duplicate.currency

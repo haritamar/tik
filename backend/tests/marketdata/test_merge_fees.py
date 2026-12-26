@@ -7,10 +7,11 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from decimal import Decimal as D
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.db.enums import FeeSource, FetchStatus, PriceUnit, SecurityKind
+from tik.db.enums import FeeSource, FetchStatus, KindSource, PriceUnit, SecurityKind
 from tik.db.models import (
     FundExposure,
     FundFee,
@@ -20,6 +21,7 @@ from tik.db.models import (
     Security,
 )
 from tik.ingest.merge_securities import merge_security
+from tik.marketdata.kinds import reclassify_all
 from tik.marketdata.yahoo_ter import MARK
 
 DAY = date(2025, 6, 10)
@@ -261,3 +263,26 @@ def test_a_bond_that_was_looked_up_stays_one(session: Session) -> None:
     dupe.found_bond, dupe.cusip = True, "912797ZZ9"
     merge_security(session, dupe, keep)
     assert (keep.found_bond, keep.cusip) == (True, "912797ZZ9")
+
+
+@pytest.mark.parametrize("found_first", [True, False])
+def test_a_corrected_bond_stays_corrected(session: Session, found_first: bool) -> None:
+    """#494: whichever entry was looked up, else the kind rule would make it a bond again."""
+    keep, dupe = pair(session)
+    if found_first:
+        keep.found_bond, keep.kind, keep.kind_source = True, SecurityKind.BOND, KindSource.CATALOG
+    else:
+        dupe.found_bond = True
+    dupe.kind, dupe.kind_source = SecurityKind.MUTUAL_FUND, KindSource.MANUAL
+    merge_security(session, dupe, keep)
+    assert not reclassify_all(session)
+    assert (keep.kind, keep.kind_source) == (SecurityKind.MUTUAL_FUND, KindSource.MANUAL)
+
+
+def test_the_survivors_own_answer_wins(session: Session) -> None:
+    keep, dupe = pair(session)
+    dupe.found_bond = True
+    keep.kind_source = dupe.kind_source = KindSource.MANUAL
+    dupe.kind = SecurityKind.STOCK
+    merge_security(session, dupe, keep)
+    assert (keep.kind, keep.kind_source) == (SecurityKind.ETF, KindSource.MANUAL)

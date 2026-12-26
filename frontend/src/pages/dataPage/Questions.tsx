@@ -2085,12 +2085,14 @@ function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind
   // Bought abroad: answered first in the ticker question (FundFees.tsx), and changed here (#38).
   const foreign = question.note.code === "what_kind_foreign";
   const security = isolate(nameOf(said.security_id, String(said.security_name ?? "")));
-  // One that several portfolios hold is an administrator's, whatever their role here.
-  const decides = canManage || question.shared;
   const given = answer?.type === "confirmed" ? answer.securityKind : undefined;
   // After a refusal, the answer that someone else gave meanwhile, read again: not this card's.
   const { questions, answered } = useKindQuestions();
   const latest = answered.find((q) => q.security_id === question.security_id);
+  // Nobody's answer yet: the refresh found that it is a bond, for an administrator to correct (#494).
+  const found = (latest ?? question).found;
+  // That one, and one that several portfolios hold, are an administrator's, whatever their role here.
+  const decides = canManage || question.shared || found;
   const current = (
     save.isError && latest ? latest.answer : (given ?? question.answer)
   ) as SecurityKindAnswer | null;
@@ -2179,7 +2181,13 @@ function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind
       kind={t("data.whatKind.kind")}
       question={<NoteText note={question.note} />}
       why={[
-        t(foreign ? "data.whatKind.whyForeign" : "data.whatKind.why"),
+        t(
+          found
+            ? "data.whatKind.whyFound"
+            : foreign
+              ? "data.whatKind.whyForeign"
+              : "data.whatKind.why",
+        ),
         ...(question.shared ? [t("data.whatKind.shared")] : []),
       ].join(" ")}
       open={isOpen(answer)}
@@ -2314,7 +2322,7 @@ function EarlierAnswers({
     ...kindAnswers.map((q) => ({
       key: kindQuestionId(q.security_id),
       kind: "whatKind" as const,
-      shared: q.shared,
+      shared: q.shared || q.found,
       extra:
         q.answer === "mutual_fund" && q.holdings ? (
           <FundHoldingsLine
@@ -2323,7 +2331,7 @@ function EarlierAnswers({
             title={isolate(nameOf(q.security_id, String(q.note.params.security_name ?? "")))}
           />
         ) : undefined,
-      text: t("data.whatKind.done", {
+      text: t(q.found ? "data.whatKind.found" : "data.whatKind.done", {
         security: isolate(nameOf(q.security_id, String(q.note.params.security_name ?? ""))),
         kind: t(`security.kinds.${String(q.answer)}`),
       }),

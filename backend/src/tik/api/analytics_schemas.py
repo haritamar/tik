@@ -1010,13 +1010,15 @@ class KindQuestionOut(BaseModel):
     an admin is asked, in any portfolio, and the answer changes it for everyone; the note has no
     `security_id` where this portfolio doesn't hold it. `holdings`: for one this portfolio holds
     that was answered "mutual fund", what tik knows it holds (not a question: nothing waits on
-    it); else null."""
+    it); else null. `found`: `answer` is nobody's, the refresh found that a foreign security is a
+    bond; listed for an admin only, who can correct it whatever their role."""
 
     security_id: int
     shared: bool
     answer: SecurityKind | None
     note: NoteOut
     holdings: FundHoldingsOut | None = None
+    found: bool = False
 
 
 class TrackFileSuggestionOut(BaseModel):

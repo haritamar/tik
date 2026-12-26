@@ -1937,6 +1937,7 @@ describe("the Data page", () => {
     const unknown = (over: Partial<Kind> = {}): Kind => ({
       security_id: 41,
       shared: false,
+      found: false,
       answer: null,
       note: {
         code: "what_kind",
@@ -2002,6 +2003,36 @@ describe("the Data page", () => {
       expect(card).toHaveTextContent("What is Foreign paper?");
       expect(card).toHaveTextContent(s.whatKind.whyForeign);
       expect(card).not.toHaveTextContent(s.whatKind.why);
+    });
+
+    it("lists a bond the refresh found, for an administrator to correct (#494)", async () => {
+      state.portfolios = [{ id: 1, name: "Mine", locale: "en", role: "view" }];
+      const note = {
+        code: "what_kind_foreign",
+        params: { security_id: 41, security_name: "Foreign paper" },
+        text: "What is Foreign paper?",
+      };
+      state.kinds = [unknown({ answer: "bond", found: true, note })];
+      state.writes["POST /api/health/kinds"] = () => {
+        state.kinds = [unknown({ answer: "stock", note })];
+        return [204, null];
+      };
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: /earlier answer/i }));
+      const list = screen.getByRole("list", { name: s.answered.title });
+      expect(list).toHaveTextContent(/tik looked up .*Foreign paper.* and found that it is a bond/);
+      expect(list).not.toHaveTextContent("Recorded");
+      expect(screen.queryByRole("article", { name: s.whatKind.kind })).toBeNull();
+      fireEvent.click(within(list).getByRole("button", { name: s.questions.changeAnswer }));
+      const card = await kindCard();
+      expect(card).toHaveTextContent(s.whatKind.whyFound);
+      fireEvent.click(within(card).getByRole("button", { name: "Share" }));
+      expect(await within(card).findByText(/Recorded: .*Foreign paper.*Share/)).toBeInTheDocument();
+      expect(writes("POST")[0]?.body).toEqual({
+        security_id: 41,
+        kind: "stock",
+        replaces: "bond",
+      });
     });
 
     it("answers money market with its own kind", async () => {

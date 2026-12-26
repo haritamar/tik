@@ -40,7 +40,12 @@ from tik.marketdata.refresh import (
 )
 from tik.reconcile.early_reports import early_cuts
 from tik.reconcile.fund_questions import ticker_questions
-from tik.reconcile.kind_questions import answer_kind, kind_questions
+from tik.reconcile.kind_questions import (
+    KindClosedError,
+    answer_kind,
+    kind_questions,
+    shared_open,
+)
 
 from ..test_claims import Desk, desk  # noqa: F401
 from .test_found_tickers import DAYS, TODAY, foreign
@@ -494,3 +499,47 @@ def test_one_only_in_early_statements_is_asked_and_its_answer_listed(desk: Desk)
     assert bond.id not in {q.security_id for q in ticker_questions(desk.session, first, TODAY)}
     [listed] = kind_questions(desk.session, first, True)
     assert (listed.security_id, listed.answer, listed.here) == (bond.id, K.BOND, True)
+
+
+def test_an_admin_can_correct_a_bond_that_was_found(session: Session) -> None:
+    """#494: listed as settled, for an admin only, whatever their role; the answer stays."""
+    s = foreign(session, isin=None, symbol=FLOATER)
+    figi = OpenFigi({}, {FLOATER: {"Corp": 2}})
+    run(session, figi)
+    assert kind(session, s) == FOUND
+    [pid] = session.scalars(select(Portfolio.id)).all()
+    assert kind_questions(session, pid, False) == []
+    [q] = kind_questions(session, pid, True)
+    assert (q.security_id, q.answer, q.found, q.shared) == (s.id, K.BOND, True, False)
+    assert q.note.code == "what_kind_foreign"
+    assert shared_open(session) == [] and asks(session) == []
+    for admin, replaces in ((False, K.BOND), (True, None)):
+        with pytest.raises(KindClosedError):
+            answer_kind(session, pid, admin, True, s.id, K.ETF, replaces)
+    answer_kind(session, pid, True, False, s.id, K.ETF, K.BOND)
+    session.commit()
+    corrected = (K.ETF, KindSource.MANUAL)
+    assert not reclassify_all(session)
+    assert run(session, figi, today=TODAY + timedelta(days=40)) == []
+    assert kind(session, s) == corrected
+    [q] = kind_questions(session, pid, False)  # an answer now, which a manager may change too
+    assert (q.answer, q.found) == (K.ETF, False)
+    assert asks(session) == [s.name]  # a fund with no ticker, as any
+
+
+def test_a_found_bond_can_be_confirmed(session: Session) -> None:
+    s = foreign(session, isin=TREASURY)
+    run(session, OpenFigi())
+    [pid] = session.scalars(select(Portfolio.id)).all()
+    answer_kind(session, pid, True, True, s.id, K.BOND, K.BOND)
+    assert kind(session, s) == (K.BOND, KindSource.MANUAL)
+    assert [q.found for q in kind_questions(session, pid, True)] == [False]
+
+
+def test_a_found_bond_that_only_another_portfolio_holds_is_not_listed(session: Session) -> None:
+    foreign(session, isin=TREASURY)
+    run(session, OpenFigi())
+    other = Portfolio(name="Other")
+    session.add(other)
+    session.flush()
+    assert kind_questions(session, other.id, True) == []

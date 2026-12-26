@@ -1507,7 +1507,8 @@ export interface paths {
      * @description The portfolio's securities with a TASE number that is in none of TASE's lists and that no
      *     source prices (a bond that matured, say): what is each? Then the answers given, which can be
      *     changed. One that several portfolios hold is listed for an admin only, in any portfolio, by its
-     *     name and number.
+     *     name and number. An admin also gets the foreign bonds that the refresh found (`found`), which
+     *     count as answered.
      */
     get: operations["listKindQuestions"];
     put?: never;
@@ -1515,8 +1516,9 @@ export interface paths {
      * Answer Kind Question
      * @description Say what the security is, or change that answer (`replaces`: the one shown). The portfolio's
      *     own is for its managers; one that several hold is for an admin, whatever their role here and
-     *     whether or not this portfolio has it. One that isn't asked any more, or was answered otherwise
-     *     meanwhile, answers `question_closed`: nothing is written.
+     *     whether or not this portfolio has it, and so is a bond that the refresh found. One
+     *     that isn't asked any more, or was answered otherwise meanwhile, answers `question_closed`:
+     *     nothing is written.
      */
     post: operations["answerKindQuestion"];
     delete?: never;
@@ -5873,7 +5875,8 @@ export interface components {
      *     an admin is asked, in any portfolio, and the answer changes it for everyone; the note has no
      *     `security_id` where this portfolio doesn't hold it. `holdings`: for one this portfolio holds
      *     that was answered "mutual fund", what tik knows it holds (not a question: nothing waits on
-     *     it); else null.
+     *     it); else null. `found`: `answer` is nobody's, the refresh found that a foreign security is a
+     *     bond; listed for an admin only, who can correct it whatever their role.
      */
     KindQuestionOut: {
       /** Security Id */
@@ -5883,6 +5886,11 @@ export interface components {
       answer: components["schemas"]["SecurityKind"] | null;
       note: components["schemas"]["NoteOut"];
       holdings?: components["schemas"]["FundHoldingsOut"] | null;
+      /**
+       * Found
+       * @default false
+       */
+      found: boolean;
     };
     /**
      * LeftElsewhereOut

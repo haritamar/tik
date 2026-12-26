@@ -106,6 +106,7 @@ def test_one_others_hold_is_asked_of_an_admin_in_any_portfolio(
     (q,) = client.get(URL, headers=head(other)).json()
     assert q == {
         "security_id": sid, "shared": True, "answer": None, "holdings": None,
+        "found": False,
         "note": {"code": "what_kind", "text": "What is Old paper (security number 1111111)?",
                  "params": {"security_name": "Old paper", "number": "1111111"}},
     }  # fmt: skip
