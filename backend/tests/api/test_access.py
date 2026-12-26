@@ -187,7 +187,9 @@ def test_a_viewer_is_refused_on_every_change(
             ("/api/marketdata/refresh", "/api/admin/", "/api/people")
         ) or (
             template.startswith("/api/securities/")
-            and not template.endswith(("/tags", "/suggestions"))  # shared data
+            and not template.endswith(  # shared data
+                ("/tags", "/suggestions", "/suggestions/{suggestion_id}")
+            )
         )
         assert resp.json()["code"] == ("admin_only" if admin_only else "forbidden")
         if admin_only:  # refused before any portfolio is looked at: the answer says nothing of it
