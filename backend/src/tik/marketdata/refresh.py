@@ -794,22 +794,30 @@ def most_without_exposure(
     results: Iterable[tuple[int | None, str, Mapping[str, object]]],
 ) -> Note | None:
     """A note when most of the funds priced from Funder in these results (security id, code,
-    parameters) have no exposure figures: Funder has probably changed its labels. One fund alone
-    has its own line. The API asks it of one portfolio's results, so that it says nothing of the
-    funds others hold."""
+    parameters) have no exposure figures, or else when most have no share figure (none at all, or
+    only others): Funder has probably changed its labels. A fund with no shares doesn't count, as
+    its page says 0. One fund alone has its own line. The API asks it of one portfolio's results,
+    so that it says nothing of the funds others hold."""
     without: set[int] = set()
+    without_shares: set[int] = set()
     funds: set[int] = set()
     for security_id, code, params in results:
         if security_id is None:
             continue
         if code == "funder_no_exposure":
             without.add(security_id)
+        elif code == "funder_no_share_exposure":
+            without_shares.add(security_id)
         elif code == "prices_new" and params.get("provider") == PROVIDERS[PriceSource.FUNDER]:
             funds.add(security_id)
-    funds |= without
-    if len(funds) < 2 or len(without) * 2 <= len(funds):
+    without_shares |= without
+    funds |= without_shares
+    if len(funds) < 2 or len(without_shares) * 2 <= len(funds):
         return None
-    return Note("funder_most_no_exposure", "Funder: most funds' pages have no exposure figures "
+    if len(without) * 2 > len(funds):
+        return Note("funder_most_no_exposure", "Funder: most funds' pages have no exposure figures "
+                    "tik can read; Funder may have changed them")  # fmt: skip
+    return Note("funder_most_no_share_exposure", "Funder: most funds' pages have no share exposure "
                 "tik can read; Funder may have changed them")  # fmt: skip
 
 
@@ -866,6 +874,8 @@ def fund_outcomes(session: Session, report: RefreshReport) -> list[str]:
             add(sid, "absent", "Funder doesn't have it")
         elif note.code == "funder_no_exposure":
             add(sid, "extra", "no exposure figures on its page")
+        elif note.code == "funder_no_share_exposure":
+            add(sid, "extra", "no share exposure on its page")
     for _pid, sid, _level, note in report.scoped:  # one portfolio's rows reject its prices
         if note.code == "prices_failed":
             add(sid, "failed", "failed: its prices don't match the reports")
@@ -909,12 +919,16 @@ def _store_exposure(
     session: Session, security: Security, html: str, today: date, report: RefreshReport
 ) -> None:
     """The fund's exposure from the page already fetched, dated `today` (Israel's day). Never
-    fails the refresh: a page without it is listed. A day's first row is kept."""
+    fails the refresh: a page without it, or without the share figure, is listed. A day's first
+    row is kept."""
     exposure = funder.parse_exposure(html)
     if exposure is None:
         report.about(security, Note("funder_no_exposure", "Funder's page has no exposure figures "
                                     "for this fund"))  # fmt: skip
         return
+    if exposure.equity_pct is None:  # a fund with no shares says 0
+        report.about(security, Note("funder_no_share_exposure", "Funder's page has no share "
+                                    "exposure for this fund"))  # fmt: skip
     # The fund's new prices are pending: see `_commit`.
     with session.no_autoflush:
         known = session.get(FundExposure, (security.id, today))

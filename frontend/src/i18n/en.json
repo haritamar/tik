@@ -2756,6 +2756,8 @@
     "fx_new_one": "{{count}} new day of {{currency}} exchange rates.",
     "fx_new_other": "{{count}} new days of {{currency}} exchange rates.",
     "funder_no_exposure": "We couldn't read this fund's exposure (shares, foreign currency) from Funder's page. Prices were saved.",
+    "funder_no_share_exposure": "We couldn't read this fund's share exposure from Funder's page. Its other figures and its prices were saved.",
+    "funder_most_no_share_exposure": "We couldn't read the share exposure of most of your funds from Funder's pages, so Funder may have changed them. Until this is fixed, a fund shows its last known share exposure, an estimate or none. Prices aren't affected.",
     "funder_most_no_exposure": "We couldn't read the exposure (shares, foreign currency) of most of your funds from Funder's pages, so Funder may have changed them. Until this is fixed, a fund shows its last known exposure, an estimate or none. Prices aren't affected.",
     "prices_failed": "Couldn't fetch prices from {{provider}}. What was stored is unchanged.",
     "prices_new_one": "{{count}} new price from {{provider}}.",
