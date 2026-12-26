@@ -6,12 +6,12 @@ import logging
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import Column, engine_from_config, pool
 from sqlalchemy.schema import SchemaItem
 
 from tik.config import get_settings
 from tik.db import models
-from tik.db.base import RETIRED_TABLES
+from tik.db.base import RETIRED_COLUMNS, RETIRED_TABLES
 from tik.db.session import sqlite_path
 
 config = context.config
@@ -34,9 +34,11 @@ if db_file is not None:
 
 
 def include_object(
-    _item: SchemaItem, name: str | None, type_: str, _reflected: bool, _compare_to: object
+    item: SchemaItem, name: str | None, type_: str, _reflected: bool, _compare_to: object
 ) -> bool:
-    """Autogenerate leaves a retired table alone (it is in the database, not in the models)."""
+    """Autogenerate leaves a retired table or column alone (in the database, not in the models)."""
+    if isinstance(item, Column):
+        return f"{item.table.name}.{item.name}" not in RETIRED_COLUMNS
     return not (type_ == "table" and name in RETIRED_TABLES)
 
 

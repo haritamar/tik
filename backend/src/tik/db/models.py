@@ -855,8 +855,6 @@ class SecurityClaim(Base):
         str_enum(CurrencySource, "currency_source")
     )
     replaced_unit: Mapped[PriceUnit | None] = mapped_column(str_enum(PriceUnit, "replaced_unit"))
-    # Unused: nothing reads or writes it any more. #313 drops it, a release later.
-    newest_security: Mapped[int | None] = mapped_column(Integer)
     # A kind accepted together with a currency the same report states (#61): that currency's
     # claim, whose undoing takes the kind back too. An id to compare with, not a reference.
     settled_by: Mapped[int | None] = mapped_column(Integer)

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from tik.config import Settings, get_settings
 from tik.db import lock
-from tik.db.base import RETIRED_TABLES
+from tik.db.base import RETIRED_COLUMNS, RETIRED_TABLES
 from tik.db.enums import AccountKind, CashModel, Institution, MappingCondition, TransactionType
 from tik.db.migrate import (
     ReadOnlyError,
@@ -48,6 +48,19 @@ def test_upgrade_head_matches_models() -> None:
     # A retired table stays until a later release drops it (the previous one still uses it).
     assert tables == set(Base.metadata.tables) | RETIRED_TABLES
     assert not RETIRED_TABLES & set(Base.metadata.tables)
+    # The same for a retired column, which rows of this release don't name.
+    mapped = {f"{t.name}.{c.name}" for t in Base.metadata.tables.values() for c in t.columns}
+    assert not RETIRED_COLUMNS & mapped
+    stored = {
+        f"{table}.{c['name']}": c for table in tables for c in inspect(engine).get_columns(table)
+    }
+    assert set(stored) == mapped | RETIRED_COLUMNS | {
+        f"{table}.{c['name']}"
+        for table in RETIRED_TABLES
+        for c in inspect(engine).get_columns(table)
+    }
+    for name in RETIRED_COLUMNS:
+        assert stored[name]["nullable"] or stored[name]["default"] is not None, name
     engine.dispose()
 
 
