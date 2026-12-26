@@ -772,9 +772,9 @@ def test_removing_leaves_what_a_later_document_replaced(client: TestClient) -> N
     assert owed(client) == -2
 
 
-def loan_as_saved_before(client: TestClient, imp: dict[str, Any], number: str) -> None:
-    """Rewrite the number of a saved statement's one loan, as if saved when its spellings were two
-    loans."""
+def respell_saved_loan(client: TestClient, imp: dict[str, Any], number: str) -> None:
+    """Rewrite the number of a saved statement's one loan. tik itself doesn't save a year's loan in
+    two spellings with the rows of both: this makes that state by hand."""
     with database(client).sessions() as session:
         row = session.get_one(Import, imp["id"])
         service = ImportService(session, get_settings(), row.portfolio_id)
@@ -794,7 +794,7 @@ def test_removing_one_of_two_spellings_of_a_loan_leaves_the_other(client: TestCl
     second = prepare(client, home, statement(loan("2")))
     save(client, second)
     otherwise = "12-345678901"  # NUMBER without its last dash
-    loan_as_saved_before(client, first, otherwise)
+    respell_saved_loan(client, first, otherwise)
     both = [(otherwise, 2023, PREPARED_MORTGAGE), (NUMBER, 2023, PREPARED_MORTGAGE)]
     assert of_mortgage(client) == sorted(both)
 
