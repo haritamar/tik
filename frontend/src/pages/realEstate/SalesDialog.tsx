@@ -7,7 +7,7 @@ import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatMonth } from "../../lib/format";
 import { Isolated } from "../../lib/Isolated";
 import { token } from "../../theme/theme";
-import { ActionButton, Note } from "../dataPage/ui";
+import { ActionButton, type jumpTarget, Note } from "../dataPage/ui";
 import { NadlanLink } from "./NadlanLink";
 import { ChangeError } from "./PropertyForm";
 import {
@@ -104,6 +104,7 @@ export function SalesResult({
   agreed,
   prepared = false,
   disabled = false,
+  asks = {},
   onAgree,
 }: {
   found: Comparison;
@@ -113,6 +114,8 @@ export function SalesResult({
   agreed: ReadonlySet<string>;
   prepared?: boolean;
   disabled?: boolean;
+  /** What makes the group of questions one a link can move to. */
+  asks?: Partial<ReturnType<typeof jumpTarget>>;
   onAgree: ((key: string, yes: boolean) => void) | null;
 }) {
   const { t } = useTranslation();
@@ -188,7 +191,7 @@ export function SalesResult({
           </Note>
         ))}
       {asked.length > 0 && (
-        <Stack gap={8} role="group" aria-label={ask}>
+        <Stack gap={8} role="group" aria-label={ask} {...asks}>
           <Text fz={14} fw={600}>
             {ask}
           </Text>

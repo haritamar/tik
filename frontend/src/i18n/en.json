@@ -408,7 +408,7 @@
       "needed": {
         "label": "What is still needed before saving",
         "account": "First choose the account.",
-        "property": "First choose the property.",
+        "property": "First add or choose the property.",
         "period": "First confirm the period.",
         "asOf": "First confirm the holdings date.",
         "actions": "First answer what tik asks about the actions it doesn't know.",

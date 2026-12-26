@@ -471,7 +471,12 @@ function Totals({
         ? { icon: "✗", text: t("data.added.totalsDiffer"), tone: "warn" as const }
         : { icon: "✓", text: t("data.added.totalsAgree"), tone: "gain" as const };
   return (
-    <Stack gap={8} {...jumpTarget(cardPartId(importId, "totals"))}>
+    <Stack
+      gap={8}
+      role="group"
+      aria-label={t("data.added.totalsTitle")}
+      {...jumpTarget(cardPartId(importId, "totals"))}
+    >
       <Text fz={14} fw={600}>
         {t("data.added.totalsTitle")}
       </Text>

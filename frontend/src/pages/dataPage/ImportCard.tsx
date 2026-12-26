@@ -418,6 +418,8 @@ function PreviewStep({
         <Box
           key={`${c.code}:${JSON.stringify(c.params)}`}
           {...jumpTarget(cardPartId(imp.id, `conflict-${String(i)}`))}
+          role="group"
+          aria-labelledby={cardPartId(imp.id, `conflict-${String(i)}`)} // named by its own words
         >
           <Note tone="warn">
             <span aria-hidden="true">! </span>

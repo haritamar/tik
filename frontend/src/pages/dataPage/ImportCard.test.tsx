@@ -162,10 +162,24 @@ describe("beside a disabled Confirm and save", () => {
         blockedBy(conflict("added_totals_differ", { count: 1 })),
       ),
     );
-    expect(within(await follow()).getByRole("table")).toBeInTheDocument();
+    expect(await follow()).toBe(screen.getByRole("group", { name: en.data.added.totalsTitle }));
     cleanup();
-    open(stagedSales([{}, {}, {}], {}, blockedBy(conflict("sales_unanswered", { rows: "1" }))));
-    expect(within(await follow()).getByRole("status")).toBeInTheDocument();
+    const sales = stagedSales(
+      [{}, {}, {}],
+      {},
+      blockedBy(conflict("sales_unanswered", { rows: "1" })),
+    );
+    sales.preview?.sales?.comparison?.checks.push({
+      key: "area:0",
+      code: "area",
+      sale: 0,
+      other: null,
+      low: null,
+      high: null,
+      asks: true,
+    });
+    open(sales);
+    expect(await follow()).toBe(screen.getByRole("group", { name: en.data.addedSales.ask }));
     cleanup();
     open(stagedMortgage({}, blockedBy(conflict("prepared_mortgage_unclear"))));
     expect(await follow()).toHaveTextContent(en.notes.prepared_mortgage_unclear);

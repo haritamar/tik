@@ -155,28 +155,27 @@ export function SalesPreview({
         ))}
       </Box>
       {batch.comparison && (
-        <Box {...jumpTarget(cardPartId(importId, "asks"))}>
-          <SalesResult
-            found={batch.comparison}
-            property={{ currency: batch.currency, area_sqm: batch.area_sqm }}
-            sales={batch.counted.map((n) => ({ area_sqm: byNumber.get(n)?.area_sqm ?? "" }))}
-            numbers={batch.counted}
-            agreed={new Set(batch.agreed)}
-            prepared
-            disabled={answer.isPending}
-            onAgree={
-              canManage
-                ? (key, yes) => {
-                    const keys = batch.agreed.filter((k) => k !== key);
-                    answer.mutate({
-                      answers: [],
-                      agree: { of: batch.asked_of, keys: yes ? [...keys, key] : keys },
-                    });
-                  }
-                : null
-            }
-          />
-        </Box>
+        <SalesResult
+          found={batch.comparison}
+          property={{ currency: batch.currency, area_sqm: batch.area_sqm }}
+          sales={batch.counted.map((n) => ({ area_sqm: byNumber.get(n)?.area_sqm ?? "" }))}
+          numbers={batch.counted}
+          agreed={new Set(batch.agreed)}
+          prepared
+          asks={jumpTarget(cardPartId(importId, "asks"))}
+          disabled={answer.isPending}
+          onAgree={
+            canManage
+              ? (key, yes) => {
+                  const keys = batch.agreed.filter((k) => k !== key);
+                  answer.mutate({
+                    answers: [],
+                    agree: { of: batch.asked_of, keys: yes ? [...keys, key] : keys },
+                  });
+                }
+              : null
+          }
+        />
       )}
       <ErrorNote error={answer.error} />
       <Text fz={13} c={token("muted")}>

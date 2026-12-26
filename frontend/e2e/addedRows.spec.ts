@@ -98,6 +98,10 @@ test("answer the questions about rows an assistant prepared, save them, then rem
   await expect(card.getByLabel(s.import.from)).toHaveCount(0);
   const save = card.getByRole("button", { name: s.import.confirm });
   await expect(save).toBeDisabled();
+  // Beside it: how many things stop it, and a link that moves to where they are said.
+  const needed = card.getByRole("group", { name: s.import.needed.label });
+  await needed.getByRole("link", { name: s.import.needed.toFirst }).click();
+  await expect(card.locator('[id$="-conflict-0"]')).toBeFocused();
   await noSidewaysScroll(page);
 
   // The row like the saved buy: the same one, so it is left out.
@@ -109,12 +113,16 @@ test("answer the questions about rows an assistant prepared, save them, then rem
     .click();
   await expect(row(2).getByText(a.rowLeftOut, { exact: true })).toBeVisible();
   await expect(save).toBeDisabled();
+  // Only the total is left: the link moves to it.
+  await needed.getByRole("link", { name: s.import.needed.to, exact: true }).click();
+  await expect(card.getByRole("group", { name: a.totalsTitle })).toBeFocused();
   // The total doesn't agree with the rows: confirm it.
   await card.getByRole("button", { name: a.confirmTotals }).click();
   await expect(card.getByText(a.totalsConfirmed)).toBeVisible();
   await noSidewaysScroll(page);
 
   await expect(save).toBeEnabled();
+  await expect(needed).toHaveCount(0);
   await save.click();
   await expect(card).toBeHidden();
   await expect(page.getByText(s.add.savedRows.replace("{{account}}", "Savings"))).toBeVisible();
