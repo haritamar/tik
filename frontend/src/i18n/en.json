@@ -2980,7 +2980,7 @@
         "title": "Sharing",
         "body": "Nothing is sold. A portfolio is visible only to the people it was shared with.",
         "address": "To show a property on a map, tik sends its street and city to OpenStreetMap, or in the United States to the Census Bureau. Your browser then loads the map's pictures from OpenStreetMap, which can see your internet address and the area shown. They are never told whose property it is or what it is worth.",
-        "securities": "To find prices and details of the securities in a portfolio, tik looks them up by their public identifiers (such as a ticker, an ISIN, a fund's number or a bond's maturity date) at Yahoo Finance, Funder, OpenFIGI and the US Treasury, and never sends them your name, accounts, portfolio or any amount.",
+        "securities": "To find prices and details of the securities in a portfolio, tik looks them up by their public identifiers (such as a ticker, an ISIN, a fund's number or a bond's maturity date) at Yahoo Finance, Funder, OpenFIGI and the US Treasury, and never tells them your name, which account or portfolio holds a security, or any amount.",
         "assistant": "If you connect an AI assistant to tik, what it reads here is sent to the company that runs it. You choose what it may read when you connect it, and can disconnect it in Settings."
       },
       "operator": {
