@@ -467,6 +467,58 @@ def test_a_file_tik_cant_place_is_asked_about(client: TestClient) -> None:
     assert other.json()["details"]["reason"] == "other_security"
 
 
+def test_a_file_tik_placed_can_be_another_bonds(client: TestClient) -> None:
+    named = add_bond(client, name=ms.TASE_BOND_NAME, price="98.5")
+    refused = upload(client, BOND_FILE)["prices"]  # by its name, though its report disagrees
+    assert refused["mismatches"] == 1 and refused["possible_securities"] == []
+    other = add_bond(client, "1199974", "Another")
+    p = upload(client, BOND_FILE)["prices"]
+    assert (p["security_id"], p["mismatches"]) == (named, 1)
+    assert p["possible_securities"] == [
+        {"security_id": other, "name": "Another", "tase_number": "1199974"}
+    ]
+    at = f"/api/imports/prices/{p['key']}"  # kept, so that it can be saved for the other one
+    shown = client.get(at, params={"security_id": other}).json()
+    assert (shown["security_id"], shown["possible_securities"]) == (other, [])
+    done = client.post(f"{at}/commit", params={"security_id": other})
+    assert done.status_code == 200 and bond_days(client) == {other: 10}
+
+
+@pytest.mark.postgres
+def test_an_admin_takes_back_a_saved_file(client: TestClient) -> None:
+    wrong = add_bond(client, name=ms.TASE_BOND_NAME)
+    right = add_bond(client, "1199974", "Another")
+    p = upload(client, BOND_FILE)["prices"]
+    assert (p["security_id"], len(p["possible_securities"])) == (wrong, 2)
+    assert client.get("/api/imports/prices").json() == []
+    at = f"/api/imports/prices/{p['key']}"
+    error(client.delete(at), 404, "price_file_not_found")  # not saved yet
+    assert client.post(f"{at}/commit").status_code == 200
+    (saved,) = client.get("/api/imports/prices").json()
+    assert saved.pop("saved_at") and saved == {
+        "key": p["key"], "security_id": wrong, "name": ms.TASE_BOND_NAME,
+        "tase_number": ms.TASE_BOND,
+    }  # fmt: skip
+    client.post("/api/portfolios", json={"name": "Second"})
+    second = {"X-Tik-Portfolio": "2"}
+    assert client.get("/api/imports/prices", headers=second).json() == []
+    error(client.delete(at, headers=second), 404, "price_file_not_found")
+    first = {"X-Tik-Portfolio": "1"}
+    assert client.delete(at, headers=first).status_code == 204
+    assert bond_days(client) == {} and client.get("/api/imports/prices", headers=first).json() == []
+    done = client.post(f"{at}/commit", params={"security_id": right}, headers=first)
+    assert done.status_code == 200 and bond_days(client) == {right: 10}
+
+
+def test_a_saved_file_that_cant_be_read_isnt_taken_back(client: TestClient) -> None:
+    sec_id = add_bond(client, name=ms.TASE_BOND_NAME)
+    at = f"/api/imports/prices/{upload(client, BOND_FILE)['prices']['key']}"
+    client.post(f"{at}/commit")
+    raw_store(get_settings()).delete(sha256_hex(BOND_FILE) + ".csv")
+    error(client.delete(at), 409, "price_file_unreadable")
+    assert bond_days(client) == {sec_id: 10}
+
+
 def test_bond_files_that_cant_be_used_say_why(client: TestClient) -> None:
     add_fund(client)
     no_bond = upload(client, BOND_FILE)["error"]

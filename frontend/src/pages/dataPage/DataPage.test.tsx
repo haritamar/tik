@@ -28,6 +28,7 @@ import type {
   Quiet,
   QuietPeriod,
   RebuildNote,
+  SavedPriceFile,
   SplitAnswer,
   SplitQuestion,
   TrackFile,
@@ -61,6 +62,7 @@ interface State {
   kinds: components["schemas"]["KindQuestionOut"][];
   securities: SecurityOut[];
   priceGaps: PriceGap[];
+  savedPriceFiles: SavedPriceFile[];
   missing: MissingData[];
   rebuildNotes: RebuildNote[];
   proposals: Proposal[];
@@ -191,6 +193,7 @@ function serve() {
           manual: null,
         },
         "/api/health/prices": state.priceGaps,
+        "/api/imports/prices": state.savedPriceFiles,
         "/api/health/missing": state.missing,
         "/api/health/rebuild": state.rebuildNotes,
         "/api/imports/fetch/sources": state.fetchSources,
@@ -261,6 +264,7 @@ beforeEach(() => {
     kinds: [],
     securities: [],
     priceGaps: [],
+    savedPriceFiles: [],
     missing: [],
     rebuildNotes: [],
     proposals: [],
@@ -5106,6 +5110,135 @@ describe("a bond's price history from TASE's site", () => {
     // Both previews and the save name the bond.
     expect(urls.filter((u) => u.includes(`${key}?security_id=6`))).toHaveLength(2);
     expect(urls.filter((u) => u.includes(`${key}/commit?security_id=6`))).toHaveLength(1);
+  });
+
+  const both = [
+    { security_id: 5, name: "Bond B", tase_number: "1199974" },
+    { security_id: 6, name: "Bond A", tase_number: "1199982" },
+  ];
+
+  it("asks which bond it is when the person says tik found the wrong one", async () => {
+    state.priceGaps = [bondGap()];
+    state.writes["POST /api/imports"] = () => pricesUpload(bondFile({ possible_securities: both }));
+    state.writes[`GET /api/imports/prices/${key}`] = () => [
+      200,
+      bondFile({ security_id: 5, name: "Bond B", possible_securities: both }),
+    ];
+    state.writes[`POST /api/imports/prices/${key}/commit`] = () => [
+      200,
+      bondFile({ security_id: 5, name: "Bond B" }),
+    ];
+    renderPage();
+    await add("Add the price history of Bond A");
+    const another = async (name: string) => {
+      const card = await screen.findByRole("article", { name: `Prices of ${name}` });
+      fireEvent.click(within(card).getByRole("button", { name: s.prices.tase.another }));
+      return screen.findByRole("article", { name: s.prices.tase.which });
+    };
+    let question = await another("Bond A");
+    expect(question).toHaveTextContent(s.prices.tase.anotherWhy);
+    expect(question).not.toHaveTextContent(s.prices.tase.whichWhy);
+    const select = () => within(question).getByLabelText("The bond");
+    expect(select()).toHaveValue(""); // never the one just said to be wrong
+    const show = () => {
+      fireEvent.change(select(), { target: { value: "5" } });
+      fireEvent.click(within(question).getByRole("button", { name: s.prices.tase.whichNext }));
+    };
+    show();
+    question = await another("Bond B"); // the answer can be changed too
+    expect(select()).toHaveValue("");
+    show();
+    const card = await screen.findByRole("article", { name: "Prices of Bond B" });
+    fireEvent.click(within(card).getByRole("button", { name: "Save 10 new days" }));
+    expect(await screen.findByText(/Saved 10 new days of Bond B/)).toBeInTheDocument();
+    const urls = vi.mocked(fetch).mock.calls.map(([request]) => (request as Request).url);
+    expect(urls.filter((u) => u.includes(`${key}/commit?security_id=5`))).toHaveLength(1);
+  });
+
+  it("doesn't offer another bond when there is none", async () => {
+    state.writes["POST /api/imports"] = () => pricesUpload(bondFile({ possible_securities: [] }));
+    renderPage();
+    await add(s.add.pick);
+    await screen.findByRole("article", { name: "Prices of Bond A" });
+    expect(screen.queryByRole("button", { name: s.prices.tase.another })).not.toBeInTheDocument();
+  });
+
+  const savedFile = () => ({
+    key,
+    security_id: 6,
+    name: "Bond A",
+    tase_number: "1199982",
+    saved_at: "2026-12-20T08:00:00Z",
+  });
+
+  it("takes a saved file back once the person has seen what goes", async () => {
+    state.savedPriceFiles = [savedFile()];
+    state.writes[`GET /api/imports/prices/${key}`] = () => [200, bondFile({ new_days: 0 })];
+    let fails = true;
+    state.writes[`DELETE /api/imports/prices/${key}`] = () => {
+      if (fails) {
+        fails = false;
+        return [409, { code: "price_file_unreadable", message: "x", details: {} }];
+      }
+      state.savedPriceFiles = [];
+      return [204, null];
+    };
+    renderPage();
+    const region = await screen.findByRole("region", { name: s.prices.savedFiles.title });
+    expect(region).toHaveTextContent("Bond A (1199982)");
+    expect(region).toHaveTextContent("Saved on 20/12/2026");
+    const open = () =>
+      fireEvent.click(
+        within(region).getByRole("button", { name: "Take back the price file of Bond A" }),
+      );
+    open();
+    expect(await within(region).findByText("The file calls it “אגח לדוגמה 0330”.")).toBeVisible();
+    expect(region).toHaveTextContent("10 days: 01/03/2024–14/03/2024.");
+    expect(region).toHaveTextContent("Its prices for Bond A are deleted for everyone");
+    fireEvent.click(within(region).getByRole("button", { name: s.prices.savedFiles.keep }));
+    expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
+    open();
+    const yes = () => within(region).getByRole("button", { name: s.prices.savedFiles.yes });
+    await waitFor(() => {
+      expect(yes()).toBeEnabled();
+    });
+    fireEvent.click(yes());
+    expect(await within(region).findByRole("alert")).toHaveTextContent(
+      s.errors.price_file_unreadable,
+    );
+    fireEvent.click(yes());
+    expect(await within(region).findByRole("status")).toHaveTextContent(s.prices.savedFiles.done);
+    await waitFor(() => {
+      expect(within(region).queryByText("Bond A (1199982)")).not.toBeInTheDocument();
+    });
+  });
+
+  it("can take a file back when its title and days can't be shown", async () => {
+    state.savedPriceFiles = [savedFile()];
+    state.writes[`GET /api/imports/prices/${key}`] = () => [
+      409,
+      { code: "price_file_refused", message: "x", details: { reason: "no_bond" } },
+    ];
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Take back the price file of Bond A" }),
+    );
+    const yes = screen.getByRole("button", { name: s.prices.savedFiles.yes });
+    expect(yes).toBeDisabled(); // until the person has seen what the file is
+    expect(screen.getByText(s.prices.reading)).toBeInTheDocument();
+    expect(await screen.findByText(s.prices.savedFiles.noDetails)).toBeInTheDocument();
+    expect(yes).toBeEnabled();
+  });
+
+  it("lists no saved files for someone who isn't an admin", async () => {
+    state.writes["GET /api/me"] = () => [200, NOT_ADMIN];
+    state.savedPriceFiles = [savedFile()];
+    state.priceGaps = [bondGap()];
+    renderPage();
+    await screen.findByRole("article", { name: "Bond A" });
+    await waitFor(() => {
+      expect(screen.queryByText(s.prices.savedFiles.title)).not.toBeInTheDocument();
+    });
   });
 
   it("chooses nothing for a file added with the reports, and can be dropped", async () => {

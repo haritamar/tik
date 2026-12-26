@@ -7,14 +7,15 @@ accepted. The raw store also holds previews that were never committed."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from tik import access
 from tik.config import Settings
+from tik.db.backup import backup_database
 from tik.db.enums import PriceSource, PriceUnit
 from tik.db.models import Import, Portfolio, Price, PriceFile, Security
 from tik.ingest.raw_store import RawStore, raw_store, sha256_hex
@@ -149,11 +150,19 @@ def raw_key(sha256: str) -> str:
     return f"{sha256}{maya.RAW_SUFFIX}"
 
 
-def _ledger(session: Session) -> list[PriceFile]:
-    """One row per distinct file and security, oldest first."""
+def _ledger(
+    session: Session, security_id: int | None = None, without: int | None = None
+) -> list[PriceFile]:
+    """One row per distinct file and security, oldest first: of one security, if given, and as if
+    the record `without` weren't there."""
     seen: set[tuple[str, int]] = set()
     rows = []
-    for row in session.scalars(select(PriceFile).order_by(PriceFile.committed_at, PriceFile.id)):
+    query = select(PriceFile).order_by(PriceFile.committed_at, PriceFile.id)
+    if security_id is not None:
+        query = query.where(PriceFile.security_id == security_id)
+    if without is not None:
+        query = query.where(PriceFile.id != without)
+    for row in session.scalars(query):
         if (row.sha256, row.security_id) not in seen:
             seen.add((row.sha256, row.security_id))
             rows.append(row)
@@ -198,6 +207,79 @@ def _read(session: Session, store: RawStore, row: PriceFile) -> _Recorded:
     if security is None or not ours:
         raise PriceFileError(f"price file {short} isn't for its recorded security")
     return _Recorded(security, source, prices, fees)
+
+
+class NotSavedError(LookupError):
+    """The portfolio has no saved file from TASE's site by that key."""
+
+
+@dataclass(frozen=True)
+class SavedPriceFile:
+    """A file from TASE's site that the portfolio saved, for the bond somebody or tik matched."""
+
+    sha256: str
+    security: Security
+    saved_at: datetime
+
+
+def saved_files(session: Session, portfolio_id: int) -> list[SavedPriceFile]:
+    """The files from TASE's site that the portfolio saved, newest first: those it can take back. A
+    record doesn't say which site its file is from, and reading each file could mean a download, so
+    they are told by the prices their security has: a fund's come from Maya, a bond's from TASE."""
+    priced = select(Price.security_id).where(Price.source == PriceSource.TASE_FILE)
+    rows = session.execute(
+        select(PriceFile, Security)
+        .join(Security, Security.id == PriceFile.security_id)
+        .where(PriceFile.portfolio_id == portfolio_id, PriceFile.security_id.in_(priced))
+        .order_by(PriceFile.committed_at.desc(), PriceFile.id.desc())
+    )
+    return [SavedPriceFile(r.sha256, s, r.committed_at) for r, s in rows]
+
+
+def take_back(session: Session, settings: Settings, sha256: str, portfolio_id: int) -> None:
+    """Undo the saving of a file from TASE's site, which may have been matched to the wrong bond:
+    its record goes, and its days, except those that another recorded file of the bond has too
+    (another portfolio's record of the same file included), which get that file's price: after a
+    merge of two bonds their files can disagree (`merge_security` keeps the survivor's prices). So
+    what stays stored is what a rebuild stores again: the oldest record's. The raw file is kept, as
+    a preview's is. Raises `NotSavedError`, or `PriceFileError` when this file or another of the
+    bond's can't be read: which days go isn't known then. Doesn't commit the session; after an
+    error, roll it back."""
+    from tik.ingest.claims import lock_securities  # (it imports this package)
+
+    mine = select(PriceFile).where(
+        PriceFile.sha256 == sha256, PriceFile.portfolio_id == portfolio_id
+    )
+    row = session.scalar(mine)
+    if row is None:
+        raise NotSavedError(sha256)
+    security_id = row.security_id
+    backup_database(session, settings, "maya")
+    lock_securities(session, security_id)  # no file of the bond is saved or taken back meanwhile
+    row = session.scalar(mine.execution_options(populate_existing=True))
+    if row is None or row.security_id != security_id:  # taken back, or merged, just now
+        raise NotSavedError(sha256)
+    store = raw_store(settings)
+    file = _read(session, store, row)
+    if file.source is not PriceSource.TASE_FILE:  # a fund's says its number: never the wrong one's
+        raise NotSavedError(sha256)
+    kept: dict[date, Decimal] = {}
+    for other in _ledger(session, security_id, without=row.id):  # as `replay_price_files` does
+        theirs = _read(session, store, other)
+        if theirs.source is PriceSource.TASE_FILE:
+            kept = theirs.prices | kept
+    stored = select(Price).where(
+        Price.security_id == security_id, Price.source == PriceSource.TASE_FILE
+    )
+    for price in session.scalars(stored).all():
+        if price.date not in file.prices:
+            continue
+        if price.date in kept:
+            price.close = kept[price.date]
+        else:
+            session.delete(price)
+    session.execute(delete(PriceFile).where(PriceFile.id == row.id))
+    session.flush()
 
 
 @dataclass(frozen=True)

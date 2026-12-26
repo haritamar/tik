@@ -417,6 +417,28 @@ def find_security(
     raise WhichBond(file, [Candidate(s.id, s.name, s.tase_number or "") for s in possible])
 
 
+def possible_securities(
+    session: Session, data: bytes, portfolio_id: int, found: PricePreview
+) -> list[Candidate]:
+    """The bonds a preview's file could be for, as `WhichBond` lists them: the portfolio's own that
+    its prices don't rule out. For the person who says that it isn't the one tik found. Empty when
+    there is no other, and for a file this portfolio saved: it is that bond's until it is taken
+    back (`price_files.take_back`)."""
+    if _recorded(session, found.sha256, portfolio_id) is not None:
+        return []
+    file = parse(data)
+    possible = [
+        s
+        for s in _candidates(session, portfolio_id)
+        if not _check(
+            session, s, portfolio_id, _shown(session, s, portfolio_id, file)
+        ).compared.mismatches
+    ]
+    if all(s.id == found.security_id for s in possible):
+        return []
+    return [Candidate(s.id, s.name, s.tase_number or "") for s in possible]
+
+
 def _shown(
     session: Session, security: Security, portfolio_id: int, file: TaseFile
 ) -> dict[date, Decimal]:
@@ -482,9 +504,22 @@ def commit(
     mismatches = _check(session, security, portfolio_id, file.prices).compared.mismatches
     if mismatches:
         raise refused(TaseFileError, mismatches)
+    from tik.ingest.claims import lock_securities  # (it imports this package)
+
     if backup:
         backup_database(session, settings, "maya")
     raw_store(settings).put(data, RAW_SUFFIX)
+    # One at a time per bond: a file taken back meanwhile (`price_files.take_back`) doesn't see this
+    # one's record, and would delete days that this one takes for stored.
+    lock_securities(session, security.id)
+    session.expire_all()
+    if session.get(Security, found.security_id) is None:  # merged into another bond just now
+        raise UnknownChoice(f"security {found.security_id} is gone", "no_bond")
+    # And so the prices are checked again: another file of the bond may have been saved while this
+    # one waited, and the days they share would be skipped, not compared.
+    mismatches = _check(session, security, portfolio_id, file.prices).compared.mismatches
+    if mismatches:
+        raise refused(TaseFileError, mismatches)
     # The record comes first, then a look at what else is recorded for the file: another request may
     # have saved it since the checks above, and a day that no record reproduces stops a rebuild.
     # (Two requests that record at the same moment: the second fails on the unique row.)

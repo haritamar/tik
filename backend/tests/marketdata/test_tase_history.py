@@ -15,13 +15,14 @@ from tik.cli import main
 from tik.config import Settings
 from tik.db.enums import PriceSource, PriceUnit, SecurityKind
 from tik.db.models import Portfolio, Price, PriceFile, Security
+from tik.ingest.merge_securities import merge_security
 from tik.ingest.raw_store import LocalRawStore, RawStore, sha256_hex
 from tik.marketdata import price_files, tase_history
 from tik.marketdata.prices import load_table
 from tik.marketdata.tase_history import NoBond, TaseFileError, UnknownChoice, WhichBond
 
 from ..synthetic import make_synthetic as ms
-from .test_maya import held_by_another, oid, stored
+from .test_maya import fund, held_by_another, oid, stored
 from .test_prices import holding, security
 
 FILE = ms.tase_history_csv()
@@ -342,6 +343,217 @@ def test_two_requests_for_two_bonds_never_store_unrecorded_days(
     assert len(tase_rows(session, session.get_one(Security, first))) == 10
     assert tase_rows(session, session.get_one(Security, second)) == {}
     assert price_files.price_file_problems(session, settings) == []
+
+
+# --- another bond, and taking a file back ---------------------------------------------------------
+
+
+def possible(session: Session, file: bytes = FILE) -> list[int]:
+    found = tase_history.preview(session, file, oid(session))
+    listed = tase_history.possible_securities(session, file, oid(session), found)
+    return [c.security_id for c in listed]
+
+
+def test_a_matched_file_lists_the_bonds_it_could_be_for(
+    session: Session, settings: Settings
+) -> None:
+    named = bond(session, name=ms.TASE_BOND_NAME)
+    assert possible(session) == []  # there is no other
+    denied = bond(session, "1199966", "Denied")
+    holding(session, denied, THURSDAY, "98.5")
+    assert possible(session) == []
+    other = bond(session, "1199974", "Another")
+    assert possible(session) == [named.id, other.id]
+    holding(session, named, THURSDAY, "98.5")  # named, but its report disagrees: only the other
+    assert possible(session) == [other.id]
+    tase_history.commit(session, settings, FILE, oid(session), other.id)
+    assert possible(session) == []  # saved: to be taken back first
+
+
+def test_a_file_taken_back_can_be_saved_for_the_right_bond(
+    session: Session, settings: Settings
+) -> None:
+    wrong, right = bond(session, name=ms.TASE_BOND_NAME), bond(session, "1199974", "Right")
+    stored(session, wrong, FIRST, PriceSource.MANUAL, "5")
+    tase_history.commit(session, settings, FILE, oid(session))
+    key = sha256_hex(FILE)
+    (saved,) = price_files.saved_files(session, oid(session))
+    assert (saved.sha256, saved.security.id) == (key, wrong.id)
+    price_files.take_back(session, settings, key, oid(session))
+    assert tase_rows(session, wrong) == {}
+    assert len(session.scalars(select(Price)).all()) == 1  # the manual price stays
+    assert price_files.saved_files(session, oid(session)) == []
+    assert price_files.price_file_problems(session, settings) == []
+    assert price_files.replay_price_files(session, settings) == 0
+    with pytest.raises(price_files.NotSavedError):
+        price_files.take_back(session, settings, key, oid(session))
+    tase_history.commit(session, settings, FILE, oid(session), right.id)
+    assert tase_rows(session, right) == ms.TASE_PRICES
+
+
+def test_days_another_saved_file_has_stay(session: Session, settings: Settings) -> None:
+    """What stays is what a rebuild stores again: nothing is unrecorded, and nothing is missing."""
+    sec = bond(session, name=ms.TASE_BOND_NAME)
+    week = {d: p for d, p in ms.TASE_PRICES.items() if d <= THURSDAY}
+    early = ms.tase_history_csv(prices=week)
+    tase_history.commit(session, settings, FILE, oid(session))
+    tase_history.commit(session, settings, early, oid(session))  # it stores no day of its own
+    price_files.take_back(session, settings, sha256_hex(FILE), oid(session))
+    assert tase_rows(session, sec) == week
+    assert price_files.price_file_problems(session, settings) == []
+    price_files.replay_price_files(session, settings)
+    assert tase_rows(session, sec) == week
+
+
+def test_the_same_file_saved_by_another_portfolio_keeps_every_day(
+    session: Session, settings: Settings
+) -> None:
+    sec = bond(session, name=ms.TASE_BOND_NAME)
+    theirs = held_by_another(session, sec, date(2024, 1, 1))
+    for portfolio in (oid(session), theirs):
+        tase_history.commit(session, settings, FILE, portfolio)
+    price_files.take_back(session, settings, sha256_hex(FILE), oid(session))
+    assert tase_rows(session, sec) == ms.TASE_PRICES
+    assert [r.portfolio_id for r in session.scalars(select(PriceFile))] == [theirs]
+    with pytest.raises(price_files.NotSavedError):  # never another portfolio's
+        price_files.take_back(session, settings, sha256_hex(FILE), oid(session))
+
+
+def test_nothing_goes_while_another_of_the_bonds_files_cant_be_read(
+    session: Session, settings: Settings
+) -> None:
+    sec = bond(session, name=ms.TASE_BOND_NAME)
+    more = ms.tase_history_csv(prices=ms.TASE_PRICES | {date(2024, 3, 17): D("102.4")})
+    for file in (FILE, more):
+        tase_history.commit(session, settings, file, oid(session))
+    LocalRawStore(settings.raw_store).delete(sha256_hex(more) + ".csv")
+    for file in (FILE, more):
+        with pytest.raises(price_files.PriceFileError):
+            price_files.take_back(session, settings, sha256_hex(file), oid(session))
+    assert len(tase_rows(session, sec)) == 11
+    assert len(session.scalars(select(PriceFile)).all()) == 2
+
+
+def test_a_funds_file_isnt_taken_back(session: Session, settings: Settings) -> None:
+    """Its file says the fund's number, so it is never another's."""
+    sec = fund(session)
+    price_files.commit(session, settings, ms.maya_prices_csv(), oid(session))
+    assert price_files.saved_files(session, oid(session)) == []
+    with pytest.raises(price_files.NotSavedError):
+        price_files.take_back(session, settings, sha256_hex(ms.maya_prices_csv()), oid(session))
+    assert session.scalars(select(Price).where(Price.security_id == sec.id)).first() is not None
+
+
+@pytest.mark.postgres
+def test_a_file_saved_while_another_is_taken_back_keeps_its_days(
+    session: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first file is taken back while the second, its checks done, is being saved."""
+    sec_id, pid = bond(session, name=ms.TASE_BOND_NAME).id, oid(session)
+    tase_history.commit(session, settings, FILE, pid, backup=False)
+    session.commit()
+    real = tase_history.raw_store
+    more = ms.TASE_PRICES | {date(2024, 3, 17): D("102.4")}
+
+    def taken_back_first(settings: Settings) -> RawStore:
+        monkeypatch.setattr(tase_history, "raw_store", real)
+        with Session(session.get_bind()) as other:
+            price_files.take_back(other, settings, sha256_hex(FILE), pid)
+            other.commit()
+        return real(settings)
+
+    monkeypatch.setattr(tase_history, "raw_store", taken_back_first)
+    file = ms.tase_history_csv(prices=more)
+    tase_history.commit(session, settings, file, pid, backup=False)
+    session.commit()
+    assert tase_rows(session, session.get_one(Security, sec_id)) == more
+    assert price_files.price_file_problems(session, settings) == []
+
+
+@pytest.mark.postgres
+def test_two_files_that_disagree_are_never_both_saved(
+    session: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another file of the bond is saved while this one, its checks done, is being saved."""
+    sec_id, pid = bond(session, name=ms.TASE_BOND_NAME).id, oid(session)
+    session.commit()
+    real = tase_history.raw_store
+
+    def other_first(settings: Settings) -> RawStore:
+        monkeypatch.setattr(tase_history, "raw_store", real)
+        with Session(session.get_bind()) as other:
+            tase_history.commit(other, settings, FILE, pid, backup=False)
+            other.commit()
+        return real(settings)
+
+    monkeypatch.setattr(tase_history, "raw_store", other_first)
+    wrong = {day: D("999") for day in [*ms.TASE_PRICES, date(2024, 3, 17)]}
+    with pytest.raises(TaseFileError) as e:
+        tase_history.commit(session, settings, ms.tase_history_csv(prices=wrong), pid, backup=False)
+    session.rollback()
+    assert (e.value.reason, e.value.params["count"]) == ("mismatch", 10)
+    assert tase_rows(session, session.get_one(Security, sec_id)) == ms.TASE_PRICES
+    assert len(session.scalars(select(PriceFile)).all()) == 1
+
+
+@pytest.mark.postgres
+def test_a_bond_merged_away_while_its_file_is_saved_is_unknown(
+    session: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    survivor, gone = bond(session).id, bond(session, "1199974", "Another", held=False).id
+    holding(session, session.get_one(Security, gone), date(2024, 1, 2), None)
+    pid = oid(session)
+    session.commit()
+    real = tase_history.raw_store
+
+    def merged_first(settings: Settings) -> RawStore:
+        monkeypatch.setattr(tase_history, "raw_store", real)
+        with Session(session.get_bind()) as other:
+            merge_security(other, other.get_one(Security, gone), other.get_one(Security, survivor))
+            other.commit()
+        return real(settings)
+
+    monkeypatch.setattr(tase_history, "raw_store", merged_first)
+    with pytest.raises(UnknownChoice):
+        tase_history.commit(session, settings, FILE, pid, gone, backup=False)
+    session.rollback()
+    assert session.scalars(select(PriceFile)).all() == []
+
+
+def test_after_a_merge_the_days_that_stay_get_the_other_files_prices(
+    session: Session, settings: Settings
+) -> None:
+    survivor, duplicate = bond(session), bond(session, "1199974", "Another", held=False)
+    holding(session, duplicate, date(2024, 1, 2), None)
+    wrong = ms.tase_history_csv(prices={d: D("151") for d in [*ms.TASE_PRICES, date(2024, 3, 17)]})
+    tase_history.commit(session, settings, wrong, oid(session), survivor.id)
+    tase_history.commit(session, settings, FILE, oid(session), duplicate.id)
+    merge_security(session, duplicate, survivor)
+    session.flush()
+    session.expire_all()
+    assert set(tase_rows(session, survivor).values()) == {D("151")}
+    price_files.take_back(session, settings, sha256_hex(wrong), oid(session))
+    assert tase_rows(session, survivor) == ms.TASE_PRICES
+    assert price_files.price_file_problems(session, settings) == []
+
+
+def test_two_requests_take_a_file_back_once(
+    session: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bond(session, name=ms.TASE_BOND_NAME)
+    pid, key = oid(session), sha256_hex(FILE)
+    tase_history.commit(session, settings, FILE, pid, backup=False)
+    session.commit()
+
+    def other_first(*_: object) -> None:
+        monkeypatch.setattr(price_files, "backup_database", lambda *_: None)
+        with Session(session.get_bind()) as other:
+            price_files.take_back(other, settings, key, pid)
+            other.commit()
+
+    monkeypatch.setattr(price_files, "backup_database", other_first)
+    with pytest.raises(price_files.NotSavedError):
+        price_files.take_back(session, settings, key, pid)
 
 
 # --- the CLI -------------------------------------------------------------------------------------

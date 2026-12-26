@@ -1528,7 +1528,119 @@
         }
       }
     },
+    "/api/imports/prices": {
+      "get": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "List Price Files",
+        "description": "The bonds' price files from TASE's site that this portfolio saved, newest first.",
+        "operationId": "listPriceFiles",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SavedPriceFileOut"
+                  },
+                  "title": "Response Listpricefiles"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
     "/api/imports/prices/{key}": {
+      "delete": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Take Back Price File",
+        "description": "Take back a bond's price file that this portfolio saved, say for the wrong bond: its days are\ndeleted, except those another saved file also has, and the file can be saved for another bond.\nPrices are shared by every portfolio, so only an admin may (403 `admin_only`). 409\n`price_file_unreadable` when this file, or another saved for the bond, can't be read.",
+        "operationId": "takeBackPriceFile",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      },
       "get": {
         "tags": [
           "imports"
@@ -18382,6 +18494,14 @@
             "type": "array",
             "title": "Warnings",
             "description": "what the file's prices are saved in spite of"
+          },
+          "possible_securities": {
+            "items": {
+              "$ref": "#/components/schemas/PriceFileSecurityOut"
+            },
+            "type": "array",
+            "title": "Possible Securities",
+            "description": "a bond's file doesn't say its number: the portfolio's bonds that its prices don't rule out, for the person to say that it is another one (`previewPriceFile`); empty when there is no other, and once the file is saved"
           }
         },
         "type": "object",
@@ -22062,6 +22182,49 @@
         ],
         "title": "SavedBatchOut",
         "description": "A saved batch of rows that an assistant prepared."
+      },
+      "SavedPriceFileOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "the file's id in the raw store"
+          },
+          "security_id": {
+            "type": "integer",
+            "title": "Security Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "tase_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tase Number"
+          },
+          "saved_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Saved At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "security_id",
+          "name",
+          "tase_number",
+          "saved_at"
+        ],
+        "title": "SavedPriceFileOut",
+        "description": "A bond's price history from TASE's site that this portfolio saved. An admin can take it back\n(`takeBackPriceFile`)."
       },
       "SecurityAnswerIn": {
         "properties": {

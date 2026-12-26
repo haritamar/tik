@@ -121,6 +121,7 @@ def test_writes_that_would_race_it_are_refused(client: TestClient, running_rebui
         client.post("/api/imports/1/commit", json={}, headers=HEADERS),
         client.delete("/api/imports/1", headers=HEADERS),
         client.post("/api/imports/prices/abc/commit", headers=HEADERS),
+        client.delete("/api/imports/prices/abc", headers=HEADERS),
         client.post("/api/imports/tracks/abc/commit", headers=HEADERS),
         client.post("/api/health/transfers/pairs", json={"out_id": 1, "in_id": 2}, headers=HEADERS),
         client.delete("/api/health/transfers/answers/1", headers=HEADERS),

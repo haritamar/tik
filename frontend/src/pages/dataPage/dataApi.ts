@@ -45,6 +45,7 @@ export type StagedFile = Schemas["StagedFileOut"];
 export type PriceFile = Schemas["PriceFileOut"];
 export type PriceChoice = Schemas["PriceFileChoiceOut"];
 export type TrackFile = Schemas["TrackFileOut"];
+export type SavedPriceFile = Schemas["SavedPriceFileOut"];
 export type PriceGap = Schemas["PriceGapOut"];
 export type MissingData = Schemas["MissingOut"];
 export type FundFeeQuestion = Schemas["FundFeeQuestionOut"];
@@ -542,6 +543,47 @@ export function usePreviewPriceFile(key: string) {
           },
         }),
       ),
+  });
+}
+
+/** The bonds' price files this portfolio saved, for who may take one back. */
+export function useSavedPriceFiles(enabled: boolean) {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: portfolioKey(portfolioId, "data", "price-files"),
+    enabled: enabled && portfolioId !== null,
+    queryFn: async () => unwrap(await api.GET("/api/imports/prices", forPortfolio(portfolioId))),
+  });
+}
+
+/** What a saved price file says of itself: its title and its days. */
+export function usePriceFileDetails(key: string, enabled: boolean) {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: portfolioKey(portfolioId, "data", "price-files", key),
+    enabled: enabled && portfolioId !== null,
+    queryFn: async () =>
+      unwrap(
+        await api.GET("/api/imports/prices/{key}", {
+          params: { ...forPortfolio(portfolioId).params, path: { key } },
+        }),
+      ),
+  });
+}
+
+/** Takes a saved price file back: its days go, and it can be saved for another bond. */
+export function useTakeBackPriceFile(key: string) {
+  const refresh = useRefresh();
+  const { portfolioId } = usePortfolioScope();
+  return useMutation({
+    mutationFn: async () => {
+      unwrapEmpty(
+        await api.DELETE("/api/imports/prices/{key}", {
+          params: { ...forPortfolio(portfolioId).params, path: { key } },
+        }),
+      );
+    },
+    onSuccess: refresh,
   });
 }
 

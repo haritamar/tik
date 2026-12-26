@@ -114,11 +114,14 @@ export function coverage(
 function PriceFileCard({
   file,
   gap: suggested,
+  onAnother,
   onClose,
 }: {
   file: PriceFile;
   /** The suggestion the file was added for, to warn when the file doesn't cover its days. */
   gap?: PriceGap | undefined;
+  /** The person says it is another bond's: asks which. */
+  onAnother: () => void;
   /** Takes the card away (dropped, or the saved message read). */
   onClose: () => void;
 }) {
@@ -243,6 +246,11 @@ function PriceFileCard({
               {t("data.prices.save", { count: file.new_days })}
             </ActionButton>
           )}
+          {(file.possible_securities ?? []).length > 0 && (
+            <ActionButton disabled={commit.isPending} onClick={onAnother}>
+              {t("data.prices.tase.another")}
+            </ActionButton>
+          )}
           <ActionButton onClick={onClose}>
             {refused || file.new_days === 0 ? t("data.prices.close") : t("data.prices.discard")}
           </ActionButton>
@@ -252,23 +260,54 @@ function PriceFileCard({
   );
 }
 
+/** The question which bond a file is for, when the person says it isn't the one tik found. */
+function choiceOf(file: PriceFile): PriceChoice {
+  return {
+    key: file.key,
+    title: file.title ?? "",
+    first: file.first,
+    last: file.last,
+    rows: file.rows,
+    securities: file.possible_securities ?? [],
+  };
+}
+
 /** Asks which of the portfolio's bonds a file is for, then shows its preview for that one. */
 function PriceChoiceCard({
   choice,
   gap,
+  notThis,
   onClose,
 }: {
   choice: PriceChoice;
   gap?: PriceGap | undefined;
+  /** The bond the person said it isn't. */
+  notThis?: number;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const nameOf = useSecurityName();
   const preview = usePreviewPriceFile(choice.key);
   // Added from a bond's own suggestion, it is most likely that bond's.
-  const suggested = choice.securities.find((s) => s.security_id === gap?.security_id);
+  const suggested = choice.securities.find(
+    (s) => s.security_id === gap?.security_id && s.security_id !== notThis,
+  );
   const [chosen, setChosen] = useState(suggested ? String(suggested.security_id) : "");
-  if (preview.data) return <PriceFileCard file={preview.data} gap={gap} onClose={onClose} />;
+  const [rejected, setRejected] = useState(notThis !== undefined);
+  if (preview.data) {
+    return (
+      <PriceFileCard
+        file={preview.data}
+        gap={gap}
+        onAnother={() => {
+          setChosen("");
+          setRejected(true);
+          preview.reset();
+        }}
+        onClose={onClose}
+      />
+    );
+  }
   return (
     <Box
       component="article"
@@ -286,7 +325,7 @@ function PriceChoiceCard({
             count: choice.rows,
           })}
         </Fact>
-        <Fact>{t("data.prices.tase.whichWhy")}</Fact>
+        <Fact>{t(`data.prices.tase.${rejected ? "anotherWhy" : "whichWhy"}`)}</Fact>
         <NativeSelect
           label={t("data.prices.tase.whichLabel")}
           value={chosen}
@@ -336,10 +375,18 @@ export function PriceUploadCard({
   /** Takes the card away (dropped, or the saved message read). */
   onClose: () => void;
 }) {
-  return "securities" in file ? (
-    <PriceChoiceCard choice={file} {...rest} />
-  ) : (
-    <PriceFileCard file={file} {...rest} />
+  const [another, setAnother] = useState(false);
+  if ("securities" in file) return <PriceChoiceCard choice={file} {...rest} />;
+  if (another)
+    return <PriceChoiceCard choice={choiceOf(file)} notThis={file.security_id} {...rest} />;
+  return (
+    <PriceFileCard
+      file={file}
+      onAnother={() => {
+        setAnother(true);
+      }}
+      {...rest}
+    />
   );
 }
 

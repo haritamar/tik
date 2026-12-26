@@ -1577,6 +1577,12 @@ class PriceMismatchOut(BaseModel):
     source: str = Field(description="a price source, or holdings_report")
 
 
+class PriceFileSecurityOut(BaseModel):
+    security_id: int
+    name: str
+    tase_number: str
+
+
 class PriceFileOut(BaseModel):
     """A price history downloaded by hand, a fund's from Maya or a bond's from TASE's site, checked
     against what's stored (nothing is written until it's committed). Prices are market data, shared
@@ -1610,12 +1616,23 @@ class PriceFileOut(BaseModel):
     warnings: list[NoteOut] = Field(
         default_factory=list, description="what the file's prices are saved in spite of"
     )
+    possible_securities: list[PriceFileSecurityOut] = Field(
+        default_factory=list,
+        description="a bond's file doesn't say its number: the portfolio's bonds that its prices "
+        "don't rule out, for the person to say that it is another one (`previewPriceFile`); empty "
+        "when there is no other, and once the file is saved",
+    )
 
 
-class PriceFileSecurityOut(BaseModel):
+class SavedPriceFileOut(BaseModel):
+    """A bond's price history from TASE's site that this portfolio saved. An admin can take it back
+    (`takeBackPriceFile`)."""
+
+    key: str = Field(description="the file's id in the raw store")
     security_id: int
     name: str
-    tase_number: str
+    tase_number: str | None
+    saved_at: datetime
 
 
 class PriceFileChoiceOut(BaseModel):
