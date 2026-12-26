@@ -40,6 +40,7 @@ from tik.marketdata.refresh import (
     SEPARATE,
     _describe,
     label,
+    most_without_exposure,
     newest_shared_prices,
     refresh,
     separate_note,
@@ -252,6 +253,17 @@ def _job_out(
             level=found["level"], code=found["code"], text=found["text"],
             params=with_reason(found["code"], found["params"], found["text"],
                                False)))  # fmt: skip
+    # Decided from the portfolio's own funds: counted over everyone's, it would tell of others'.
+    changed = most_without_exposure(
+        (r["security_id"], r["code"], r["params"])
+        for r in result.get("results", [])
+        if r["security_id"] in mine
+    )
+    if changed is not None:
+        shown.append(str(changed))
+        results.append(RefreshResultOut(
+            security_id=None, security_name=None, level="warning", code=changed.code,
+            text=str(changed), params=changed.params))  # fmt: skip
     status, error, code = job.status, job.error, result.get("code")
     if job.kind is JobKind.MARKETDATA_REFRESH and status is JobStatus.FAILED and code is None:
         if reported(job):

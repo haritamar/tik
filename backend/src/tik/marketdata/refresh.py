@@ -768,6 +768,9 @@ def refresh_prices(
             _commit(session, report)  # don't hold the write lock through the next fetch
             _refresh_other_listing(session, security, other, history, today, report)
         _commit(session, report)
+    changed = most_without_exposure((i, n.code, n.params) for i, _, n in report.results)
+    if changed is not None:  # about everyone's funds: for the CLI only, never kept with the job
+        report.lines.append(str(changed))
     # One line each for the CLI; per security for the API.
     if missing:
         report.lines.append(f"no ticker for {len(missing)} security(ies), set with `tik ticker`: "
@@ -785,6 +788,29 @@ def refresh_prices(
                                                   f"{t}: set one")  # fmt: skip
             report.securities.append((s.id, str(note)))
             report.results.append((s.id, WARNING, note))
+
+
+def most_without_exposure(
+    results: Iterable[tuple[int | None, str, Mapping[str, object]]],
+) -> Note | None:
+    """A note when most of the funds priced from Funder in these results (security id, code,
+    parameters) have no exposure figures: Funder has probably changed its labels. One fund alone
+    has its own line. The API asks it of one portfolio's results, so that it says nothing of the
+    funds others hold."""
+    without: set[int] = set()
+    funds: set[int] = set()
+    for security_id, code, params in results:
+        if security_id is None:
+            continue
+        if code == "funder_no_exposure":
+            without.add(security_id)
+        elif code == "prices_new" and params.get("provider") == PROVIDERS[PriceSource.FUNDER]:
+            funds.add(security_id)
+    funds |= without
+    if len(funds) < 2 or len(without) * 2 <= len(funds):
+        return None
+    return Note("funder_most_no_exposure", "Funder: most funds' pages have no exposure figures "
+                "tik can read; Funder may have changed them")  # fmt: skip
 
 
 def fund_outcomes(session: Session, report: RefreshReport) -> list[str]:
@@ -853,6 +879,9 @@ def fund_outcomes(session: Session, report: RefreshReport) -> list[str]:
             texts = [t for t in texts if t.startswith("failed")]
         lines.append(f"fund {number}: " + ", ".join(texts))
     lines += dict.fromkeys(general)
+    changed = most_without_exposure((i, n.code, n.params) for i, _, n in report.results)
+    if changed is not None:
+        lines.append(str(changed))
     updated, failed, absent = (
         sum(1 for sid in order if kinds.get(sid) == kind) for kind in ("new", "failed", "absent")
     )
