@@ -15,12 +15,13 @@ from sqlalchemy import select
 from tik.analytics.property_value import TRIED, Entered, trying
 from tik.api.figures_cache import cached
 from tik.api.main import create_app
-from tik.db.enums import PropertyValueKind
-from tik.db.models import Account, PropertyValue
+from tik.db.enums import PropertyValueKind, Role
+from tik.db.models import Account, Portfolio, PropertyValue
 from tik.marketdata.house_index import NATIONAL
 
 from ..test_mortgage_figures import statement
 from ..test_property_rows import save, value
+from .test_access import as_user
 from .test_properties import add, get, index
 from .test_property_figures import figures, first, rate
 from .test_routes import database, error
@@ -168,6 +169,17 @@ def test_a_mortgage_stays_as_it_is(client: TestClient) -> None:
     assert D(found["gain_on_day"]) == 100000
 
 
+def test_what_a_mortgage_owes_may_not_be_known_yet(client: TestClient) -> None:
+    """Its only statement is this year's, so it is in no figure before the year ends."""
+    home = add(client, has_mortgage=True)["account_id"]
+    year = date.today().year
+    statement(client, home, year, "780000", {f"{year}-05-01": "2000"}, principal="2000")
+    found = trial(client, home, "2023-01-01", "1100000")
+    for part in ("now", "trial", "difference"):
+        assert found[part]["equity"] is found[part]["net_worth"] is None
+    assert D(found["difference"]["value"]) == 100000
+
+
 def test_what_is_still_to_pay_the_seller_is_of_the_price(client: TestClient) -> None:
     paid = [{"date": "2023-01-01", "amount": "400000", "paid_by": "owner"}]
     home = add(client, payments=paid)["account_id"]
@@ -211,7 +223,8 @@ def test_a_property_abroad_is_in_its_currency_and_net_worth_in_shekels(client: T
         ({"day": "2024-01-01", "amount": "1.234"}, "bad_amount"),
         ({"below_market": "0"}, "bad_percentage"),
         ({"below_market": "100"}, "bad_percentage"),
-        ({"below_market": "99.99999999999"}, "bad_amount"),
+        ({"below_market": "7.555"}, "bad_percentage"),
+        ({"below_market": "99." + "9" * 28}, "bad_percentage"),
         ({"day": "2024-01-01"}, "invalid_request"),
         ({"day": "2024-01-01", "amount": "1", "below_market": "5"}, "invalid_request"),
         ({}, "invalid_request"),
@@ -227,6 +240,26 @@ def test_only_the_portfolios_own_property(client: TestClient) -> None:
     asked = client.post(f"/api/properties/{home}/trial", json={"below_market": "5"},
                         headers={"X-Tik-Portfolio": str(other)})  # fmt: skip
     error(asked, 404, "property_not_found")
+
+
+@pytest.mark.postgres
+def test_a_viewer_may_try_a_value_and_no_one_else(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = bought(client)
+    with database(client).sessions() as session:
+        account = session.get_one(Account, home)
+        portfolio, other = account.portfolio_id, Portfolio(name="Noa")
+        session.add(other)
+        session.commit()
+        elsewhere = other.id
+    as_user(client, monkeypatch, "noa@example.com", {portfolio: Role.VIEW})
+    assert D(trial(client, home, "2023-01-01", "1330000")["trial"]["value"]) == 1489600
+    as_user(client, monkeypatch, "dan@example.com", {elsewhere: Role.MANAGE})
+    error(ask(client, home, below_market="5"), 404, "property_not_found")
+    theirs = client.post(f"/api/properties/{home}/trial", json={"below_market": "5"},
+                         headers={"X-Tik-Portfolio": str(portfolio)})  # fmt: skip
+    error(theirs, 404, "portfolio_not_found")
 
 
 def test_a_property_that_starts_after_the_figures_end(

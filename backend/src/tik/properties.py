@@ -273,8 +273,10 @@ def tried_value(
     if below_market is not None:
         if home.price is None:
             raise PropertyError("no_purchase", "without a price there is nothing to compare")
-        if not 0 < below_market < 100:
-            raise PropertyError("bad_percentage", "a percentage above 0 and below 100")
+        if not 0 < below_market < 100 or below_market != round(below_market, 2):
+            raise PropertyError(
+                "bad_percentage", "a percentage above 0 and below 100, with at most two decimals"
+            )
         day, amount = home.start, (home.price / (1 - below_market / 100)).quantize(CENT)
     assert day is not None and amount is not None
     if day < home.start:

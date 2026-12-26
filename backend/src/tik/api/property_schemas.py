@@ -532,8 +532,8 @@ class TrialFiguresOut(Out):
         "when it can't be worked out"
     )
     net_worth: Money | None = Field(
-        description="the whole portfolio's, in shekels; null when the property isn't in it (no "
-        "exchange rate)"
+        description="the whole portfolio's, in shekels; null when the property isn't in it: no "
+        "exchange rate, or what it owes isn't known yet"
     )
 
 

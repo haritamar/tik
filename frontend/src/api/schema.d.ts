@@ -9918,7 +9918,7 @@ export interface components {
       xirr: components["schemas"]["ReturnOut"] | null;
       /**
        * Net Worth
-       * @description the whole portfolio's, in shekels; null when the property isn't in it (no exchange rate)
+       * @description the whole portfolio's, in shekels; null when the property isn't in it: no exchange rate, or what it owes isn't known yet
        */
       net_worth: string | null;
     };

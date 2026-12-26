@@ -134,8 +134,12 @@ function Figures({ property, found }: { property: Property; found: PropertyTrial
           <Said>{t("realEstate.trial.noXirr")}</Said>
         )
       )}
-      {trial.equity === null && <Said>{t("realEstate.trial.noEquity")}</Said>}
-      {trial.net_worth === null && <Said>{t("realEstate.trial.noNetWorth")}</Said>}
+      {/* While what it owes isn't known it isn't in net worth either; else only a rate is missing. */}
+      {trial.equity === null ? (
+        <Said>{t("realEstate.trial.noEquity")}</Said>
+      ) : (
+        trial.net_worth === null && <Said>{t("realEstate.trial.noNetWorth")}</Said>
+      )}
     </>
   );
 }

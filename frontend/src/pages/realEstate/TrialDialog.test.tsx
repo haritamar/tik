@@ -209,6 +209,21 @@ describe("trying another value", () => {
     expect(rowsOf(dialog).filter((r) => r === "———")).toHaveLength(3);
     expect(dialog).toHaveTextContent("can't be worked out from what is recorded");
     expect(dialog).toHaveTextContent("What is owed on it isn't known yet");
+    expect(dialog).not.toHaveTextContent("exchange rate");
+  });
+
+  it("says that a property without an exchange rate isn't in net worth", async () => {
+    const none = { net_worth: null };
+    serve({
+      ...FOUND,
+      now: { ...FOUND.now, ...none },
+      trial: { ...FOUND.trial, ...none },
+      difference: { ...FOUND.difference, ...none },
+    });
+    const dialog = await open();
+    type(/Value \(₪\)/, "1000000");
+    show();
+    await within(dialog).findByRole("table");
     expect(dialog).toHaveTextContent("because an exchange rate is missing");
   });
 

@@ -81,6 +81,8 @@ def change_routes(client: TestClient) -> list[tuple[str, str]]:
     # So is reporting a screen crash (type, path and route only).
     anyone |= {
         ("POST", "/api/feedback"),
+        # Saves nothing (test_property_trial.py: a viewer may, someone else may not).
+        ("POST", "/api/properties/{account_id}/trial"),
         ("DELETE", "/api/feedback/{feedback_id}"),
         ("POST", "/api/errors/client"),
         # A user's own API keys (only ever the caller's).

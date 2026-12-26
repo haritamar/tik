@@ -3428,7 +3428,7 @@
       "later": "Today's value rests on the one entered for {{date}}, which is after the day you tried, so it doesn't change.",
       "livedIn": "The rent this home saves you isn't recorded, so it has no XIRR.",
       "noXirr": "An XIRR that is missing here can't be worked out from what is recorded.",
-      "noEquity": "What is owed on it isn't known yet, so neither is your equity.",
+      "noEquity": "What is owed on it isn't known yet, so neither is your equity, and it isn't in your net worth.",
       "noNetWorth": "The property isn't in your net worth yet, because an exchange rate is missing.",
       "chart": "The value since the start",
       "chartLabel": "The property's value now and in the trial, over time"
