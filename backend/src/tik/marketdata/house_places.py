@@ -47,7 +47,7 @@ def _tidy(name: object) -> str:
     return re.sub(r"\s*-\s*", "-", " ".join(str(name or "").split()))
 
 
-def _key(name: str) -> str:
+def place_key(name: str) -> str:
     """A name as it is compared: its letters and digits, each once where two are often written
     (קריית and קרית), and one spelling for the English ones that vary (Petaẖ Tiqwa and Petah
     Tikva, H̱erẕliyya and Herzliya)."""
@@ -70,14 +70,14 @@ def _towns() -> dict[str, set[int]]:
     short: dict[str, set[int]] = {}
     for n, (he, en, _) in enumerate(places()["towns"]):
         for name in (he, en):
-            if key := _key(name):
+            if key := place_key(name):
                 whole.setdefault(key, set()).add(n)
             first, dash, _rest = name.partition("-")
-            if dash and len(key := _key(first)) > 2:
+            if dash and len(key := place_key(first)) > 2:
                 short.setdefault(key, set()).add(n)
     merged = short | whole  # a town's full name comes before another's first part
     for other, printed in ALSO_CALLED.items():
-        merged.setdefault(_key(other), merged[_key(printed)])
+        merged.setdefault(place_key(other), merged[place_key(printed)])
     return merged
 
 
@@ -91,16 +91,23 @@ def _districts() -> dict[str, int]:
 
 def same_town(a: str, b: str) -> bool:
     """Whether two names are of one Israeli town, in either language and any of its spellings."""
-    one, other = _key(a), _key(b)
+    one, other = place_key(a), place_key(b)
     if one == other:
         return bool(one)
     towns = _towns().get(one, set())
     return len(towns) == 1 and towns == _towns().get(other)
 
 
+def hebrew_name(town: str) -> str | None:
+    """The Hebrew name of the one Israeli town called this in either language; None when tik
+    doesn't know it, or it is more than one town's."""
+    found = _towns().get(place_key(town), set())
+    return places()["towns"][next(iter(found))][0] if len(found) == 1 else None
+
+
 def series_of_town(name: str) -> str | None:
     """The index of an Israeli town's district; None when tik doesn't know the town."""
-    district = _districts().get(_key(name))
+    district = _districts().get(place_key(name))
     return None if district is None else DISTRICTS.get(district, NATIONAL)
 
 
@@ -131,7 +138,7 @@ def area_series(name: str) -> str | None:
 def _cities_and_states(area: str) -> tuple[set[str], set[str]]:
     """What a name such as "Dallas-Plano-Irving, TX (MSAD)" is made of."""
     cities, _, states = area.partition(",")
-    return {_key(c) for c in re.split(r"[-/]", cities)} - {""}, set(
+    return {place_key(c) for c in re.split(r"[-/]", cities)} - {""}, set(
         re.findall(r"\b[A-Z]{2}\b", states.upper())
     )
 

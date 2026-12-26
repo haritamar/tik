@@ -108,7 +108,8 @@ def test_a_suggested_address_is_confirmed(client: TestClient) -> None:
     db = database(client)
     made = add(client, street="Exampel 1", city="Haifa")
     assert made["location"] == {
-        "check": "waiting", "matched": None, "latitude": None, "longitude": None}  # fmt: skip
+        "check": "waiting", "matched": None, "latitude": None, "longitude": None,
+        "street_unlisted": False, "similar_streets": []}  # fmt: skip
     with db.sessions() as session:
         assert has_work(session)
     waited: list[float] = []
@@ -151,8 +152,35 @@ def test_another_place_is_not_the_property(client: TestClient) -> None:
     said = {"matched": "Example Street 1, Acre", "correct": False}
     url = f"/api/properties/{made['account_id']}/address"
     assert client.put(url, json=said).json()["location"] == {
-        "check": "not_found", "matched": None, "latitude": None, "longitude": None}  # fmt: skip
+        "check": "not_found", "matched": None, "latitude": None, "longitude": None,
+        "street_unlisted": False, "similar_streets": []}  # fmt: skip
     assert client.post(url).json()["location"]["check"] == "not_found"  # not asked for again
+
+
+def test_an_unlisted_street_is_said_until_the_address_is_found(client: TestClient) -> None:
+    def said() -> tuple[bool, list[str]]:
+        at = home(client)["location"]
+        return at["street_unlisted"], at["similar_streets"]
+
+    made = add(client, street="דיזנגוב 1", city="Tel Aviv")  # a public name, misspelled
+    url = f"/api/properties/{made['account_id']}"
+    assert said() == (False, [])  # the lookup is on its way
+    look(database(client), osm("דיזנגוף", "תל אביב"))
+    assert said() == (False, [])  # it asks about its own match
+    no = {"matched": home(client)["location"]["matched"], "correct": False}
+    assert client.put(f"{url}/address", json=no).status_code == 200
+    unlisted, similar = said()
+    assert unlisted and similar[0] == "דיזנגוף 1"
+    # The one chosen is saved and looked up like any other change.
+    assert client.patch(url, json={"street": similar[0]}).json()["location"]["check"] == "waiting"
+    look(database(client), "[]")
+    assert home(client)["location"]["check"] == "not_found" and said() == (False, [])
+
+
+def test_an_american_street_is_not_checked_against_the_list(client: TestClient) -> None:
+    made = add(client, country="US", street="דיזנגוב 1", city="תל אביב")
+    look(database(client), census())
+    assert made["country"] == "US" and not home(client)["location"]["street_unlisted"]
 
 
 def test_a_failure_leaves_the_address_as_typed(

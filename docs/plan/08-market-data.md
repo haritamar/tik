@@ -106,6 +106,16 @@ Where a property is, for the map in its card (`marketdata/geocode.py`). It isn't
 - **Nominatim's rules** (https://operations.osmfoundation.org/policies/nominatim/, read 19/12/2026) allow a search that a person's action starts, with an identifying User-Agent, results kept, credit shown, no autocomplete, and a way to stop: `TIK_ADDRESS_LOOKUP=0`, with which no address is looked up, and the card's button says that it is turned off. Its robots.txt keeps crawlers off the search; this is use of the API as the policy describes.
 - **The outcome** is `properties.address_check`: `waiting`, `suggested` (the match reads differently: the user is asked "Did you mean ...?"), `confirmed` (said yes, or the match reads the same), `not_found` (no match, only the town matched, or said no), `failed` (no answer in 10 seconds, or one tik can't read; nothing retries it). The address as typed never changes; `matched_address`, `latitude` and `longitude` hold the match. An answer for an address edited meanwhile is dropped. Logs name only the type of an error.
 
+**The official street list (#34)**
+
+An offline check of an Israeli property's street (`marketdata/streets.py`), beside the lookup. It asks nobody.
+
+- **The list** is the Population Authority's, on data.gov.il: every town's streets with their other names (old names, spellings, shortened ones), in Hebrew only. It is committed as `streets.txt` (about 1.6 MB, a line for each town), without the other names that say nothing the comparison doesn't already know, and rebuilt by hand from two downloads (the `find-provider-data` skill).
+- **It advises and never blocks:** a new street may be missing. The address is saved as typed and the lookup still runs.
+- **When it speaks:** while the lookup hasn't found the address (not looked up, no match or a failure). A lookup in progress, its "Did you mean ...?" and a confirmed address come first. It is worked out as the property is read, not stored, so a newer list counts at once.
+- **What counts as listed:** the words typed, without the kind of street (רחוב, שדרות) and what follows the name (the house number, a comma, a flat), all being in one of the street's names, in any order and with doubled letters folded. It says nothing of a street that isn't in Hebrew, of a town tik doesn't know, or of one with no street names.
+- **What it offers** are up to three streets of that town with the same words or close ones, by their official names with the rest of the address as typed; a manager takes one with a click, which saves it and looks it up.
+
 **Consumer price index**
 
 - **Source:** Central Bureau of Statistics (CBS) API, free, no key. General CPI, code 120010.

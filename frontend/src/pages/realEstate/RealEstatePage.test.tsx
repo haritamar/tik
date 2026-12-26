@@ -799,6 +799,8 @@ describe("where a property is", () => {
       matched: check === "suggested" || check === "confirmed" ? "Sample Street 1, Haifa" : null,
       latitude: check === "confirmed" ? 32.5 : null,
       longitude: check === "confirmed" ? 35.25 : null,
+      street_unlisted: false,
+      similar_streets: [],
     },
     ...over,
   });
@@ -861,6 +863,38 @@ describe("where a property is", () => {
       expect(await screen.findByRole("dialog", { name: "Edit property" })).toBeInTheDocument();
     },
   );
+
+  const unlisted = (similar: string[]): Property => {
+    const home = at("not_found");
+    return {
+      ...home,
+      location: { ...home.location, street_unlisted: true, similar_streets: similar },
+    };
+  };
+
+  it("offers the listed streets that may have been meant, and saves the one chosen", async () => {
+    serve([unlisted(["הרצל 5", "הרצליה 5"])], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    const offered = await screen.findByRole("group", { name: "Did you mean:" });
+    expect(screen.getByText(/isn't in the town's official street list/)).toBeInTheDocument();
+    expect(within(offered).getAllByRole("button")).toHaveLength(2);
+    fireEvent.click(within(offered).getByRole("button", { name: "הרצל 5" }));
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { method: "PATCH", path: "/api/properties/5", body: { street: "הרצל 5" } },
+      ]);
+    });
+  });
+
+  it.each([
+    ["manage", []],
+    ["view", ["הרצל 5"]],
+  ] as const)("only says that a street isn't listed (%s)", async (role, similar) => {
+    serve([unlisted([...similar])], [FLAT_FIGURES], { role });
+    renderWithProviders(<RealEstatePage />);
+    expect(await screen.findByText(/isn't in the town's official street list/)).toBeInTheDocument();
+    expect(screen.queryByText("Did you mean:")).toBeNull();
+  });
 
   it("says that a lookup is under way, and offers a viewer nothing", async () => {
     serve([at("waiting"), at("suggested", { account_id: 6 })], [FLAT_FIGURES], { role: "view" });

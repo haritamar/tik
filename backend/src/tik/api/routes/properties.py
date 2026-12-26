@@ -80,6 +80,7 @@ from tik.ingest.sales_file import COUNTRY, match, read_sales
 from tik.marketdata.geocode import ask
 from tik.marketdata.house_index import FHFA, ISRAELI, NATIONAL
 from tik.marketdata.house_places import places, series_of_town
+from tik.marketdata.streets import unlisted
 from tik.properties import (
     DETAILS,
     PropertyError,
@@ -173,10 +174,16 @@ def _value(session: Session, details: Property, value_id: int) -> PropertyValue:
 
 def _location(details: Property) -> PropertyLocationOut:
     sure = details.address_check is AddressCheck.CONFIRMED
+    # A lookup that is on its way or found something is what the user hears of instead.
+    unanswered = details.address_check in (None, AddressCheck.NOT_FOUND, AddressCheck.FAILED)
+    similar = None
+    if unanswered and details.country == "IL" and details.city and details.street:
+        similar = unlisted(details.city, details.street)
     return PropertyLocationOut(
         check=details.address_check, matched=details.matched_address,
         latitude=details.latitude if sure else None,
         longitude=details.longitude if sure else None,
+        street_unlisted=similar is not None, similar_streets=similar or [],
     )  # fmt: skip
 
 

@@ -286,6 +286,14 @@ class PropertyLocationOut(Out):
     matched: str | None = Field(description="the address found; suggested: ask whether it is it")
     latitude: float | None = Field(description="only once the address is confirmed")
     longitude: float | None
+    street_unlisted: bool = Field(
+        description="the street isn't in the official list of its Israeli town's streets: advice, "
+        "as a new one may be missing there; only while the lookup hasn't found the address"
+    )
+    similar_streets: list[str] = Field(
+        description="with street_unlisted: what may have been meant, best first, each as the whole "
+        "street to save instead"
+    )
 
 
 class AddressAnswerIn(In):

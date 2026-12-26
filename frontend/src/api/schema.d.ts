@@ -7371,6 +7371,16 @@ export interface components {
       latitude: number | null;
       /** Longitude */
       longitude: number | null;
+      /**
+       * Street Unlisted
+       * @description the street isn't in the official list of its Israeli town's streets: advice, as a new one may be missing there; only while the lookup hasn't found the address
+       */
+      street_unlisted: boolean;
+      /**
+       * Similar Streets
+       * @description with street_unlisted: what may have been meant, best first, each as the whole street to save instead
+       */
+      similar_streets: string[];
     };
     /** PropertyOut */
     PropertyOut: {
