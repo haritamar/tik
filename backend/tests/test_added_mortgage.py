@@ -772,6 +772,45 @@ def test_removing_leaves_what_a_later_document_replaced(client: TestClient) -> N
     assert owed(client) == -2
 
 
+def loan_as_saved_before(client: TestClient, imp: dict[str, Any], number: str) -> None:
+    """Rewrite the number of a saved statement's one loan, as if saved when its spellings were two
+    loans."""
+    with database(client).sessions() as session:
+        row = session.get_one(Import, imp["id"])
+        service = ImportService(session, get_settings(), row.portfolio_id)
+        data = edited(service.raw.get(row.raw_path), *LOANS, 0, "number", to=number)
+        row.raw_path = service.raw.put(data, ".json")
+        session.scalars(select(LoanYear).where(LoanYear.import_id == row.id)).one().number = number
+        for paid in session.scalars(select(Transaction).where(Transaction.import_id == row.id)):
+            paid.raw_description = number
+            paid.raw_json = {**(paid.raw_json or {}), "loan": number}
+        session.commit()
+
+
+def test_removing_one_of_two_spellings_of_a_loan_leaves_the_other(client: TestClient) -> None:
+    home = flat(client)
+    first = prepare(client, home, statement(loan("1", MISREAD)))
+    save(client, first)
+    second = prepare(client, home, statement(loan("2")))
+    save(client, second)
+    otherwise = "12-345678901"  # NUMBER without its last dash
+    loan_as_saved_before(client, first, otherwise)
+    both = [(otherwise, 2023, PREPARED_MORTGAGE), (NUMBER, 2023, PREPARED_MORTGAGE)]
+    assert of_mortgage(client) == sorted(both)
+
+    def payments() -> list[str]:
+        rows = get_rows(client, property_item="mortgage_payment", limit="100")
+        return [r["raw_description"] for r in rows]
+
+    assert Counter(payments()) == {otherwise: 12, NUMBER: 12}
+    remove(client, second["id"])
+    assert of_mortgage(client) == both[:1] and owed(client) == -1
+    assert payments() == [otherwise] * 12
+    assert main(["rebuild", "--yes"]) == 0
+    assert of_mortgage(client) == both[:1] and owed(client) == -1
+    assert payments() == [otherwise] * 12
+
+
 @pytest.mark.parametrize("year", [2032, 9999])
 def test_days_that_have_not_come_cannot_be_saved(client: TestClient, year: int) -> None:
     home = flat(client)
