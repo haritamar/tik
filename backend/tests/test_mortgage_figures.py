@@ -254,6 +254,72 @@ def test_a_few_shekels_between_statements_are_no_flow() -> None:
     assert owed(m, "2023-12-31") == [48005]
 
 
+def without_numbers(m: Mortgage) -> tuple[Mortgage, list[tuple[date, D]]]:
+    """A mortgage, and what each day's payments lowered it by, however its loans are written."""
+    return replace(m, lowered={}), sorted((day, part) for (_, day), part in m.lowered.items())
+
+
+def test_a_loan_written_in_two_ways_is_one() -> None:
+    """600,000 of principal and 660,000 owed, then 588,000 and 646,800: no money moved."""
+
+    def years(*numbers: str) -> Mortgage:
+        first, second, third = numbers
+        return known(
+            loan(2022, "660000", "12000", linked="60000", number=first),
+            loan(2023, "646800", "12000", linked="58800", number=second),
+            loan(2024, "633600", "12000", linked="57600", number=third),
+        )
+
+    one = years("12-345-6", "12-345-6", "12-345-6")
+    assert one.moves == () and owed(one, "2022-12-31", "2023-12-31") == [660000, 646800]
+    for numbers in (("12-345-6", "12-3456", "12-3456"), ("12-345-6", "12 3456", "12-345-6")):
+        two = years(*numbers)
+        assert without_numbers(two) == without_numbers(one)
+        # Each payment is found by its own statement's spelling.
+        assert {(number, day.year) for number, day in two.lowered} == {
+            (number, 2022 + n) for n, number in enumerate(numbers)}  # fmt: skip
+
+
+def test_a_loan_written_otherwise_the_next_year_did_not_begin_then() -> None:
+    """One loan is paid off in December. The other goes on, so it didn't replace it."""
+
+    def years(number: str) -> Mortgage:
+        return known(
+            loan(2022, "512000", "12000"), loan(2022, "60000", "12000", number="2-1"),
+            loan(2023, "0", "12000"), loan(2023, "48000", "12000", number="2-1"),
+            loan(2024, "36000", "12000", number=number),
+        )  # fmt: skip
+
+    assert years("2-1").moves == ((date(2023, 12, 15), D(-500000)),)
+    assert without_numbers(years("21")) == without_numbers(years("2-1"))
+
+
+def test_two_loans_on_one_statement_are_two_however_alike_their_numbers() -> None:
+    """Their numbers differ only in where the dash is. The second is new in 2023."""
+    first = loan(2022, "60000", "12000", number="12-3")
+    second = loan(2023, "92000", "8000", range(5, 13), number="1-23")
+    m = known(first, second, loan(2023, "48000", "12000", number="12-3"))
+    assert m.moves == ((date(2023, 4, 15), D(100000)),)
+    assert owed(m, "2022-12-31", "2023-12-31") == [60000, 140000]
+    # Both go on, and then one is no longer listed.
+    m = known(
+        first, loan(2022, "100000", "8000", number="1-23"),
+        loan(2023, "92000", "8000", number="1-23"), loan(2023, "48000", "12000", number="12-3"),
+        loan(2024, "84000", "8000", number="1-23"),
+    )  # fmt: skip
+    assert m.moves == ((date(2024, 6, 30), D(-48000)),)
+    # Nothing says which of the two a third spelling is: none of them is taken for it.
+    m = known(first, loan(2022, "60000", "8000", number="1-23"),
+              loan(2023, "48000", "12000", number="123"))  # fmt: skip
+    assert m.moves == ((date(2023, 1, 1), D(-60000)),)
+
+
+def test_loans_whose_numbers_differ_are_two() -> None:
+    m = known(loan(2022, "60000", "12000", number="12-3"),
+              loan(2023, "90000", "10000", range(3, 13), number="12-4"))  # fmt: skip
+    assert m.moves == ((date(2023, 2, 15), D(40000)),)
+
+
 def test_a_year_without_a_statement_starts_the_figures_after_it() -> None:
     m = known(loan(2020, "95000", "5000", range(8, 13)), loan(2022, "75000", "10000"))
     assert (m.known_from, m.missing) == (date(2022, 1, 1), (2021,))
@@ -273,6 +339,7 @@ def client() -> Iterator[TestClient]:
 def statement(
     client: TestClient, home: int, year: int, owed: str, payments: dict[str, str], *,
     principal: str = "0", interest: str = "0", fees: str = "0", number: str = "12-1",
+    linked: str = "0",
 ) -> None:  # fmt: skip
     """A year's statement as it is stored."""
     with database(client).sessions() as session:
@@ -292,7 +359,8 @@ def statement(
         )  # fmt: skip
         session.add(LoanYear(
             account_id=home, import_id=imp.id, number=number, year=year, principal=D(principal),
-            interest=D(interest), other_payments=D(fees), owed_principal=D(owed), **named,
+            interest=D(interest), other_payments=D(fees), owed_principal=D(owed),
+            **named | {"owed_indexation": D(linked)},
         ))  # fmt: skip
         for n, (day, amount) in enumerate(payments.items(), 1):
             session.add(Transaction(
@@ -364,6 +432,25 @@ def test_net_worth_is_the_equity_and_the_loan_is_no_exposure(client: TestClient)
     assert D(get(client, "allocation", day="2023-07-14")["total"]) == 400000
     [listed] = client.get("/api/properties").json()
     assert D(listed["estimate"]["owed"]) == 550000
+
+
+def test_a_linked_loan_written_in_two_ways_returns_the_same(client: TestClient) -> None:
+    """Of two equal properties, the second one's loan loses a dash in its second year."""
+    found = []
+    for second in ("12-34-5", "12-345"):
+        home = add(client, first_value=BOUGHT)["account_id"]
+        value(client, home, "2024-12-31", "1100000")
+        statement(client, home, 2023, "600000", {"2023-07-15": "30000"}, linked="60000",
+                  principal="12000", interest="18000", number="12-34-5")  # fmt: skip
+        statement(client, home, 2024, "588000", {"2024-07-15": "30000"}, linked="58800",
+                  principal="12000", interest="18000", number=second)  # fmt: skip
+        total = get(client, "summary", end="2024-12-31")["total"]
+        found.append((total["value"], total["this_year"], rate(client)))
+        assert client.delete(f"/api/properties/{home}?rows=4").status_code == 204
+    assert found[0] == found[1]
+    value_, year, _ = found[0]
+    # The payment is all the money put in: 660,000 owed fell to 646,800 with it.
+    assert (D(value_), D(year["deposits"])) == (1100000 - 646800, 30000)
 
 
 def test_paying_the_loan_off_is_no_gain(client: TestClient) -> None:
