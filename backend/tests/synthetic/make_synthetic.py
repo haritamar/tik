@@ -1108,8 +1108,14 @@ def tase_history_csv(
     name: str = TASE_BOND_NAME,
     prices: dict[date, D] = TASE_PRICES,
     header: str = TASE_HISTORY_HEADER,
+    short: int = 3,
 ) -> bytes:
-    return feeds.tase_history_csv(name, prices, header)
+    """The oldest `short` rows leave the last five columns out, as TASE's site can."""
+    lines = feeds.tase_history_csv(name, prices, header).split(b"\r\n")
+    oldest = range(max(3, len(lines) - 1 - short), len(lines) - 1)  # the last line is empty
+    for i in oldest:
+        lines[i] = lines[i].removesuffix(b",,,,,")
+    return b"\r\n".join(lines)
 
 
 FUND_AS_OF = "27/11/2026 11:42"
