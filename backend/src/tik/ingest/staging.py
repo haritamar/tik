@@ -3793,8 +3793,10 @@ class ImportService(Matching):
     def end_older_asked(self, imp: Import) -> None:
         """End the reports that assistants had tik fetch and that still wait, now that a fetch with
         the same keys brought `imp`, of the same account, when `imp` and the account's saved reports
-        have all their days. (Interactive Brokers writes the time into a report, so its bytes always
-        differ, and a report of the last 365 days starts a day later each day.)"""
+        have all their days. Typed rows aren't a report, also where they cover a period: the waiting
+        report's official rows would replace them. (Interactive Brokers writes the time into a
+        report, so its bytes always differ, and a report of the last 365 days starts a day later
+        each day.)"""
         mine = self._summary(imp)
         if imp.account_id is None or imp.period_from is None or imp.period_to is None:
             return
@@ -3809,7 +3811,13 @@ class ImportService(Matching):
                 Import.period_to.is_not(None),
             )
         ).all()
-        saved = [w for i in others if i.status is ImportStatus.COMMITTED and (w := self._period(i))]
+        saved = [
+            days
+            for i in others
+            if i.status is ImportStatus.COMMITTED
+            and not (i.parser_version or "").startswith(MANUAL_PREFIX)
+            and (days := self._period(i))
+        ]
         known = segments(Window(*days) for days in [*saved, (imp.period_from, imp.period_to)])
         for old in others:
             days, said = self._period(old), self._summary(old)
