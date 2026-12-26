@@ -84,6 +84,7 @@ INFO, WARNING, FAILURE = "info", "warning", "failure"
 # The provider codes the UI names a source by (never a ticker).
 PROVIDERS = {PriceSource.YFINANCE: "yahoo", PriceSource.FUNDER: "funder",
              PriceSource.GSHEET: "google", PriceSource.MAYA_FILE: "maya_file",
+             PriceSource.TASE_FILE: "tase_file",
              PriceSource.OTHER_LISTING: "other_listing"}  # fmt: skip
 
 
@@ -622,16 +623,16 @@ def funder_number(session: Session, security: Security) -> str | None:
 
 
 def drop_other_funds_rows(session: Session, report: RefreshReport) -> None:
-    """Drop what Funder's page (prices and exposure) or a Maya file (prices and fees) gave to a
-    security whose number isn't TASE's: a broker's own number for a foreign security can equal an
-    Israeli fund's, so the rows are that fund's. Neither source is matched to one now
-    (`funder_number`, `maya.is_fund`), but rows stay from before that rule (old#567), or from
-    before the security's currency was known. A Maya file's record (`price_files`) goes too, or a
-    rebuild would store its rows again; the raw file is kept. Only when a report or a person says
-    the currency: one tik assumed may prove wrong, and Funder serves only about a year, so the
-    rows of a fund that turns out to be Israeli couldn't be fetched again. Doesn't commit."""
-    sources = (PriceSource.FUNDER, PriceSource.MAYA_FILE)
-    # Each table's rows that came from either source (`FundExposure` is only Funder's).
+    """Drop what Funder's page (prices and exposure), a Maya file (prices and fees) or a file from
+    TASE's site (prices) gave to a security whose number isn't TASE's: a broker's own number for a
+    foreign security can equal an Israeli security's, so the rows are that one's. No source is
+    matched to one now (`funder_number`, `maya.is_fund`), but rows stay from before that rule
+    (old#567), or from before the security's currency was known. A file's record (`price_files`)
+    goes too, or a rebuild would store its rows again; the raw file is kept. Only when a report or a
+    person says the currency: one tik assumed may prove wrong, and Funder serves only about a year,
+    so the rows of a fund that turns out to be Israeli couldn't be fetched again. Doesn't commit."""
+    sources = (PriceSource.FUNDER, PriceSource.MAYA_FILE, PriceSource.TASE_FILE)
+    # Each table's rows that came from these sources (`FundExposure` is only Funder's).
     theirs = (
         (Price, Price.security_id, Price.source.in_(sources)),
         (FundExposure, FundExposure.security_id, true()),

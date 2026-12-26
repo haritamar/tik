@@ -765,6 +765,7 @@
         "funder": "Funder",
         "google": "Google",
         "maya_file": "קובץ מאיה",
+        "tase_file": "קובץ מהבורסה",
         "other_listing": "אותה קרן בחו״ל",
         "other": "מקור אחר"
       },
@@ -885,7 +886,8 @@
         "funder": "Funder",
         "gsheet": "Google Sheets",
         "holdings_report": "דוח אחזקות",
-        "maya_file": "קובץ Maya קודם"
+        "maya_file": "קובץ Maya קודם",
+        "tase_file": "קובץ קודם מהבורסה"
       },
       "replaced_one": "יום אחד שהחזקתם בקרן, שעד עכשיו המחיר בו היה משוער או חסר, קיבל מחיר מדויק.",
       "replaced_two": "יומיים שהחזקתם בקרן, שעד עכשיו המחיר בהם היה משוער או חסר, קיבלו מחיר מדויק.",
@@ -2340,7 +2342,8 @@
       "transaction": "עסקה סמוכה (משוער)",
       "manual": "הוזן ידנית",
       "other_listing": "רישום אחר (משוער)",
-      "maya_file": "קובץ מחירים מ־Maya"
+      "maya_file": "קובץ מחירים מ־Maya",
+      "tase_file": "קובץ מחירים מהבורסה"
     },
     "changeTicker": "שינוי הסימול",
     "tickerLabel": "סימול חדש",

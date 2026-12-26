@@ -365,6 +365,7 @@ class PriceSource(StrEnum):
     MANUAL = "manual"
     OTHER_LISTING = "other_listing"  # the same fund listed abroad, converted (checked to track)
     MAYA_FILE = "maya_file"  # a fund's price history downloaded by hand from Maya (TASE)
+    TASE_FILE = "tase_file"  # a bond's closing prices downloaded by hand from TASE's site
 
 
 class SplitSource(StrEnum):

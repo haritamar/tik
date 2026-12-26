@@ -18398,7 +18398,8 @@
           "transaction",
           "manual",
           "other_listing",
-          "maya_file"
+          "maya_file",
+          "tase_file"
         ],
         "title": "PriceSource"
       },
