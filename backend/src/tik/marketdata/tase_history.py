@@ -513,6 +513,8 @@ def commit(
     # one's record, and would delete days that this one takes for stored.
     lock_securities(session, security.id)
     session.expire_all()
+    if session.get(Security, found.security_id) is None:  # merged into another bond just now
+        raise UnknownChoice(f"security {found.security_id} is gone", "no_bond")
     # And so the prices are checked again: another file of the bond may have been saved while this
     # one waited, and the days they share would be skipped, not compared.
     mismatches = _check(session, security, portfolio_id, file.prices).compared.mismatches

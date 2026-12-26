@@ -496,6 +496,30 @@ def test_two_files_that_disagree_are_never_both_saved(
     assert len(session.scalars(select(PriceFile)).all()) == 1
 
 
+@pytest.mark.postgres
+def test_a_bond_merged_away_while_its_file_is_saved_is_unknown(
+    session: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    survivor, gone = bond(session).id, bond(session, "1199974", "Another", held=False).id
+    holding(session, session.get_one(Security, gone), date(2024, 1, 2), None)
+    pid = oid(session)
+    session.commit()
+    real = tase_history.raw_store
+
+    def merged_first(settings: Settings) -> RawStore:
+        monkeypatch.setattr(tase_history, "raw_store", real)
+        with Session(session.get_bind()) as other:
+            merge_security(other, other.get_one(Security, gone), other.get_one(Security, survivor))
+            other.commit()
+        return real(settings)
+
+    monkeypatch.setattr(tase_history, "raw_store", merged_first)
+    with pytest.raises(UnknownChoice):
+        tase_history.commit(session, settings, FILE, pid, gone, backup=False)
+    session.rollback()
+    assert session.scalars(select(PriceFile)).all() == []
+
+
 def test_after_a_merge_the_days_that_stay_get_the_other_files_prices(
     session: Session, settings: Settings
 ) -> None:
