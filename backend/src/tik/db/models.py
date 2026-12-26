@@ -684,6 +684,11 @@ class Security(Base):
     # The user said it has no Yahoo ticker (old#565): Data's ticker question for it is settled.
     # Shared like the ticker; undone from its drawer, and cleared when a ticker is set.
     no_ticker: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # The refresh job found that this foreign security is a bond (#38, `foreign_bonds.py`): the kind
+    # rule makes it one, unless the user answered otherwise.
+    found_bond: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # A US Treasury bill's CUSIP, from the Treasury's auction records: its reports state no ISIN.
+    cusip: Mapped[str | None] = mapped_column(String(9))
 
 
 def _decode_name(security: Security, _: object, attrs: Iterable[str] | None = None) -> None:

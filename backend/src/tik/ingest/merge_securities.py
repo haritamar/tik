@@ -484,6 +484,8 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
     survivor.found_ticker = survivor.found_ticker or duplicate.found_ticker
     # A ticker answers the question the "no ticker" answer settled (as `set_ticker` keeps it).
     survivor.no_ticker = (survivor.no_ticker or duplicate.no_ticker) and survivor.ticker is None
+    survivor.found_bond = survivor.found_bond or duplicate.found_bond
+    survivor.cusip = survivor.cusip or duplicate.cusip
     if survivor.currency is None:
         survivor.currency = duplicate.currency
         survivor.currency_source = duplicate.currency_source

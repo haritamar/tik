@@ -1719,7 +1719,7 @@ def test_the_demo_leaves_what_real_reports_said(
     demo's trades and prices say nothing about a ticker real ones name."""
     from tik.db.models import HoldingsSnapshot, SecurityClaim
     from tik.ingest.claims import record
-    from tik.marketdata.found_tickers import _report_prices
+    from tik.marketdata.found_tickers import report_prices
     from tik.marketdata.report_tickers import report_ticker
 
     def ibkr(account_id: int, import_id: int, name: str, exchange: str) -> Transaction:
@@ -1749,7 +1749,7 @@ def test_the_demo_leaves_what_real_reports_said(
         )  # fmt: skip
         session.flush()
         assert report_ticker(session, fund) == "VT.L"  # nobody else names one
-        assert _report_prices(session, fund) == []
+        assert report_prices(session, fund) == []
         session.add(ibkr(ours.account_id, ours.id, "mine", "ARCA"))
         session.flush()
         assert report_ticker(session, fund) == "VT"

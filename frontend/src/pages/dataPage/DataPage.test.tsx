@@ -1980,6 +1980,26 @@ describe("the Data page", () => {
       });
     });
 
+    it("names no number for one bought abroad, whose answer can be changed (#38)", async () => {
+      state.kinds = [
+        unknown({
+          answer: "bond",
+          note: {
+            code: "what_kind_foreign",
+            params: { security_id: 41, security_name: "Foreign paper" },
+            text: "What is Foreign paper?",
+          },
+        }),
+      ];
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: /earlier answer/i }));
+      fireEvent.click(await screen.findByRole("button", { name: s.questions.changeAnswer }));
+      const card = await kindCard();
+      expect(card).toHaveTextContent("What is Foreign paper?");
+      expect(card).toHaveTextContent(s.whatKind.whyForeign);
+      expect(card).not.toHaveTextContent(s.whatKind.why);
+    });
+
     it("answers money market with its own kind", async () => {
       state.kinds = [unknown()];
       state.writes["POST /api/health/kinds"] = () => {

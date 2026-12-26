@@ -254,3 +254,10 @@ def test_a_no_ticker_answer_is_dropped_when_the_survivor_gets_a_ticker(session: 
     dupe.ticker = "VOO"
     merge_security(session, dupe, keep)
     assert keep.ticker == "VOO" and keep.no_ticker is False
+
+
+def test_a_bond_that_was_looked_up_stays_one(session: Session) -> None:
+    keep, dupe = pair(session)
+    dupe.found_bond, dupe.cusip = True, "912797ZZ9"
+    merge_security(session, dupe, keep)
+    assert (keep.found_bond, keep.cusip) == (True, "912797ZZ9")

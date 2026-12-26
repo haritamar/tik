@@ -7,7 +7,12 @@ import { api, unwrap } from "../../api/client";
 import { forPortfolio, portfolioKey } from "../../api/keys";
 import { useNotAdmin } from "../../auth/useMe";
 import { token } from "../../theme/theme";
-import { type FundFeeQuestion, useFundFeeQuestions, usePortfolioScope } from "./dataApi";
+import {
+  type FundFeeQuestion,
+  useAnswerKind,
+  useFundFeeQuestions,
+  usePortfolioScope,
+} from "./dataApi";
 import { NoteText, SecurityLink } from "./Notice";
 import { errorCode, Note } from "./ui";
 
@@ -15,11 +20,13 @@ import { errorCode, Note } from "./ui";
 // each: the name, the way to enter the fee, the lookup links: TASE or Maya for a number TASE
 // lists, Yahoo for a foreign security with a ticker, old#573). The answer is a manual entry in the
 // security's drawer (a manager's). The links are for the user to open: none is fetched. Not an open question: nothing waits on it, so it isn't in Data's count.
-// The ticker question can also be answered "it has no Yahoo ticker" (the administrator's, since
-// securities are shared, old#565); the drawer undoes it.
+// The ticker question can also be answered "it has no Yahoo ticker" or "it is a bond" (the
+// administrator's, since securities are shared, old#565, #38). The drawer undoes the first; the
+// second is then listed among Data's answered questions, where it can be changed.
 
-/** Answer that the security has no Yahoo ticker; the list is fetched again without it. */
-function NoTickerButton({ securityId }: { securityId: number }) {
+/** Answer that the security has no Yahoo ticker, or that it is a bond, which has none (#38); the
+ * list is fetched again without it. */
+function TickerAnswers({ securityId }: { securityId: number }) {
   const { t } = useTranslation();
   const { portfolioId } = usePortfolioScope();
   const client = useQueryClient();
@@ -35,25 +42,44 @@ function NoTickerButton({ securityId }: { securityId: number }) {
       void client.invalidateQueries({ queryKey: portfolioKey(portfolioId) });
     },
   });
+  const kind = useAnswerKind();
+  const busy = answer.isPending || kind.isPending;
+  const error = answer.error ?? kind.error;
+  const button = {
+    variant: "subtle",
+    size: "compact-md",
+    fz: 15,
+    fw: 400,
+    px: 0,
+    c: token("accent-text"),
+  } as const;
   return (
     <>
       <Button
-        variant="subtle"
-        size="compact-md"
-        fz={15}
-        fw={400}
-        px={0}
-        c={token("accent-text")}
+        {...button}
         loading={answer.isPending}
+        disabled={busy}
         onClick={() => {
+          kind.reset();
           answer.mutate();
         }}
       >
         {t("data.funds.noTicker")}
       </Button>
-      {answer.isError && (
+      <Button
+        {...button}
+        loading={kind.isPending}
+        disabled={busy}
+        onClick={() => {
+          answer.reset();
+          kind.mutate({ security_id: securityId, kind: "bond", replaces: null });
+        }}
+      >
+        {t("data.funds.isBond")}
+      </Button>
+      {error !== null && (
         <Note tone="loss" role="alert">
-          {t(`data.errors.${errorCode(answer.error)}`, {
+          {t(`data.errors.${errorCode(error)}`, {
             defaultValue: t("data.errors.unknown"),
           })}
         </Note>
@@ -89,7 +115,7 @@ function Question({ q, canAnswer }: { q: FundFeeQuestion; canAnswer: boolean }) 
             {q.ask_ticker ? t("data.funds.setTicker") : t("data.funds.enter")}
           </SecurityLink>
         </Text>
-        {q.ask_ticker && canAnswer && <NoTickerButton securityId={q.security_id} />}
+        {q.ask_ticker && canAnswer && <TickerAnswers securityId={q.security_id} />}
         {q.tase_url && q.tase_number && (
           <Anchor
             href={q.tase_url}
