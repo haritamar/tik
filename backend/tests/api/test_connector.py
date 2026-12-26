@@ -1180,7 +1180,7 @@ def test_a_connector_token_opens_no_route_of_the_app(b: Browser, email: str) -> 
     assert a.works()
 
 
-def test_only_the_three_addresses_skip_the_cross_site_check(a: Assistant) -> None:
+def test_only_the_assistants_addresses_skip_the_cross_site_check(a: Assistant) -> None:
     with a._alone() as client:
         for path in ("token", "revoke", "mcp"):
             resp = client.post(f"/api/connector/{path}", content="")

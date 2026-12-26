@@ -114,12 +114,15 @@ export function coverage(
 function PriceFileCard({
   file,
   gap: suggested,
+  waits = false,
   onAnother,
   onClose,
 }: {
   file: PriceFile;
   /** The suggestion the file was added for, to warn when the file doesn't cover its days. */
   gap?: PriceGap | undefined;
+  /** An assistant sent it, and it waits on tik: closing the card discards it, and says so. */
+  waits?: boolean;
   /** The person says it is another bond's: asks which. */
   onAnother: () => void;
   /** Takes the card away (dropped, or the saved message read). */
@@ -252,7 +255,9 @@ function PriceFileCard({
             </ActionButton>
           )}
           <ActionButton onClick={onClose}>
-            {refused || file.new_days === 0 ? t("data.prices.close") : t("data.prices.discard")}
+            {!waits && (refused || file.new_days === 0)
+              ? t("data.prices.close")
+              : t("data.prices.discard")}
           </ActionButton>
         </Box>
       </Stack>
@@ -276,11 +281,13 @@ function choiceOf(file: PriceFile): PriceChoice {
 function PriceChoiceCard({
   choice,
   gap,
+  waits = false,
   notThis,
   onClose,
 }: {
   choice: PriceChoice;
   gap?: PriceGap | undefined;
+  waits?: boolean;
   /** The bond the person said it isn't. */
   notThis?: number;
   onClose: () => void;
@@ -299,6 +306,7 @@ function PriceChoiceCard({
       <PriceFileCard
         file={preview.data}
         gap={gap}
+        waits={waits}
         onAnother={() => {
           setChosen("");
           setRejected(true);
@@ -370,6 +378,7 @@ export function PriceUploadCard({
   ...rest
 }: {
   file: PriceUpload;
+  waits?: boolean;
   /** The suggestion the file was added for, to warn when the file doesn't cover its days. */
   gap?: PriceGap | undefined;
   /** Takes the card away (dropped, or the saved message read). */

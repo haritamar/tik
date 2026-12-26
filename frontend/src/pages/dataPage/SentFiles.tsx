@@ -122,6 +122,7 @@ export function SentFiles() {
           <PriceUploadCard
             key={id}
             file={file}
+            waits
             onClose={() => {
               close(id);
             }}

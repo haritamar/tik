@@ -24,7 +24,7 @@ from tik.connector.oauth import Caller
 from tik.connector.rows import batch_id
 from tik.connector.suggesting import in_words
 from tik.connector.value_corrections import FIELDS as VALUE_FIELDS
-from tik.db.enums import ImportStatus, ProposalStatus, SentKind, SentStatus
+from tik.db.enums import ImportStatus, ProposalStatus, ReportKind, SentKind, SentStatus
 from tik.db.models import ConnectorFile, Import, Proposal
 from tik.file_codes import FileCode
 from tik.importers.added_sales import VERSION as SALES_VERSION
@@ -183,10 +183,11 @@ def _made_of(session: Session, imp: Import, status: Status) -> str | None:
         return None
     at = INSTITUTIONS.get(imp.institution, "your own records")
     said = f"{at}, {imp.report_kind.value}"
-    if imp.as_of is not None:
-        said += f", of {day(imp.as_of)}"
-    elif imp.period_from is not None and imp.period_to is not None:
+    # A transactions report can have the day it was made too.
+    if imp.period_from is not None and imp.period_to is not None:
         said += f", {day(imp.period_from)} to {day(imp.period_to)}"
+    elif imp.as_of is not None and imp.report_kind is ReportKind.HOLDINGS:
+        said += f", of {day(imp.as_of)}"
     if status != "waiting":
         return said
     asks = [ASKS[q.asks] for q in file_questions(session, imp.portfolio_id, imp.id)]

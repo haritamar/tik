@@ -7,6 +7,7 @@ import: they wait here until a manager saves or discards them."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Annotated, Literal, NamedTuple
 
@@ -14,6 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import Field
 from sqlalchemy.orm import Session
+from starlette.requests import ClientDisconnect
 
 from tik import sent_files
 from tik.access import lock_portfolio
@@ -26,7 +28,7 @@ from tik.api.deps import (
     WritableSessionDep,
 )
 from tik.api.errors import ApiError, not_found
-from tik.api.guard import NoRebuild
+from tik.api.guard import NoRebuild, no_rebuild
 from tik.api.import_queue import kick
 from tik.api.routes.connector import NO_STORE, AssistantDep
 from tik.api.routes.imports import stage_sent
@@ -40,6 +42,7 @@ from tik.db.enums import Role, SentKind, SentStatus
 from tik.db.models import ConnectorFile, Portfolio, User
 from tik.file_codes import FileCode
 from tik.ingest.raw_store import raw_store
+from tik.marketdata import price_files
 
 router = APIRouter(tags=["imports"])
 MB = 1024 * 1024
@@ -88,6 +91,9 @@ def _claim(
 ) -> Arriving:  # fmt: skip
     """Use the address up, before anything of the file is read. One that says it is too large is
     refused first, so that its address still takes another."""
+    # Not the `NoRebuild` dependency: its session would keep a database connection while the file
+    # arrives, and a few slow ones would leave none for anyone else.
+    no_rebuild(session)
     limit = sent_files.most_bytes(settings)
     now = datetime.now(UTC)
     sent = sent_files.at_address(session, secret, now)
@@ -98,16 +104,24 @@ def _claim(
         raise _too_large(limit)
     if not sent_files.use(session, sent, now):
         raise _not_open()
-    session.commit()
-    return Arriving(sent.id, limit)
+    arriving = Arriving(sent.id, limit)
+    session.commit()  # and reads nothing after it: the connection goes back
+    return arriving
 
 
 async def _body(request: Request, arriving: Annotated[Arriving, Depends(_claim)]) -> bytes:
+    """The file, which has as long to arrive as an address lasts: its place is kept no longer."""
     body = bytearray()
-    async for part in request.stream():
-        body += part
-        if len(body) > arriving.limit:
-            raise _too_large(arriving.limit)
+    try:
+        async with asyncio.timeout(sent_files.LASTS.total_seconds()):
+            async for part in request.stream():
+                body += part
+                if len(body) > arriving.limit:
+                    raise _too_large(arriving.limit)
+    except TimeoutError:
+        raise _not_open() from None
+    except ClientDisconnect:  # nobody is there to answer, and it is no error of tik's
+        raise ApiError(400, "upload_cut", "The file didn't arrive whole.") from None
     return bytes(body)
 
 
@@ -126,8 +140,7 @@ def _refused(code: str, why: str) -> ApiError:
     return ApiError(422, code, f"tik didn't take the file. {why} Nothing of it was kept.")
 
 
-@router.post(FILES_PATH.removeprefix("/api") + "/{secret}", include_in_schema=False,
-             dependencies=[NoRebuild])  # fmt: skip
+@router.post(FILES_PATH.removeprefix("/api") + "/{secret}", include_in_schema=False)
 def receive(
     arriving: Annotated[Arriving, Depends(_claim)],
     data: Annotated[bytes, Depends(_body)],
@@ -138,15 +151,16 @@ def receive(
     tasks: BackgroundTasks,
 ) -> JSONResponse:
     """The file itself. Everything is checked again under the locks that ending the connection or
-    the person's role takes. The answer is for the assistant: it says nothing that the portfolio
-    has."""
+    the person's role takes. The answer is for the assistant: it says nothing of what the
+    portfolio has, but that a file fits nothing in it."""
+    no_rebuild(session)
     sent = session.get_one(ConnectorFile, arriving.id)
     lock_portfolio(session, session.get_one(Portfolio, sent.portfolio_id))
     if sent.user_id is not None:
         lock_user(session, sent.user_id)
     session.expire_all()
     user = _may_send(session, auth, sent)
-    if user is None:
+    if user is None or sent.until <= datetime.now(UTC):
         raise _not_open()
     session.commit()  # its place is kept; reading the file takes locks of its own
     portfolio = session.get_one(Portfolio, sent.portfolio_id)
@@ -181,6 +195,12 @@ def _take(
     data: bytes,
 ) -> SentKind:  # fmt: skip
     """The file becomes what it would on Data; what Data would refuse at once is refused."""
+    if price_files.looks_like_price_file(data) and not settings.auth.is_admin(user.email):
+        raise _refused(
+            "admin_file",
+            "Prices are shared by everyone, so only tik's admin saves such a file. The person "
+            "can give it to them.",
+        )
     found = stage_sent(session, settings, portfolio, user, sent, data)
     if found is None:
         raise _refused(

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setCurrentPortfolio } from "../../api/client";
 import type { components } from "../../api/schema";
+import en from "../../i18n/en.json";
 import { FLAT, portfolioRoutes, renderWithProviders } from "../../testing/fakeApi";
 import { SentFiles } from "./SentFiles";
 
@@ -123,12 +124,12 @@ describe("files an assistant sent that make no import", () => {
       expect(screen.queryByRole("article")).not.toBeInTheDocument();
     });
     unmount();
-    const again = serve(PRICES, { prices: PRICE_FILE });
+    // With nothing new to save, an upload's card says "Close"; this one says what it does.
+    const again = serve(PRICES, { prices: { ...PRICE_FILE, new_days: 0, already_stored: 10 } });
     renderWithProviders(<SentFiles />);
     fireEvent.click(await screen.findByRole("button", { name: "Check the file" }));
     const card = within(await screen.findByRole("article", { name: /World ETF/ }));
-    const buttons = card.getAllByRole("button");
-    fireEvent.click(buttons[buttons.length - 1] as HTMLElement);
+    fireEvent.click(card.getByRole("button", { name: en.data.prices.discard }));
     await waitFor(() => {
       expect(again.map((s) => s.what)).toEqual(["DELETE /api/imports/sent/3"]);
     });

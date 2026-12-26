@@ -83,7 +83,8 @@ TEXTS: dict[About, Instructions] = {
         send=[
             "The institution's own file, exactly as it was downloaded or came by email, with "
             "send_file: every report of a broker, a pension fund or a bank that tik reads, "
-            "a fund's or a bond's old prices, and the Tax Authority's file of homes sold.",
+            "and the Tax Authority's file of homes sold. A fund's or a bond's old prices are taken "
+            "only from tik's admin, as they are shared.",
             "Never retype a report, change its file or make one that looks like it. A property's "
             "mortgage at a bank whose files tik doesn't read is the one exception: read mortgage "
             "for it.",

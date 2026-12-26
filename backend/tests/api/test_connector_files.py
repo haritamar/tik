@@ -4,11 +4,14 @@ the address, what it takes and refuses, and how each kind of file waits on Data.
 # ruff: noqa: F811  (fixtures imported from test_connector and test_auth)
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from sqlalchemy import select
+from starlette.requests import ClientDisconnect, Request
 
 from tik import sent_files
 from tik.api.routes import sent_files as route
@@ -23,7 +26,7 @@ from .test_auth import db, error, fake, hosted  # noqa: F401 (fixtures)
 from .test_connector import MANAGER, OTHER, a, b, back_in_time, documents, pid, share  # noqa: F401
 from .test_connector_rows import account, get, imports, prepared, ready, stage  # noqa: F401
 from .test_imports import SYNTHETIC
-from .test_people import ADMIN
+from .test_people import ADMIN, Browser
 from .test_price_files import hold
 from .test_properties import TAX_DEALS
 from .test_properties import add as add_home
@@ -33,6 +36,16 @@ pytestmark = pytest.mark.postgres  # access control, locks and the queue
 
 REPORT = (SYNTHETIC / "excellence_holdings.xlsx").read_bytes()
 PRICES = ms.maya_prices_csv()
+
+
+@pytest.fixture
+def boss(b: Browser, documents: Any) -> Assistant:
+    """As `ready`, for tik's admin, who alone saves prices."""
+    b.enter(ADMIN)
+    b.portfolio()
+    made = Assistant(b)
+    made.connect(pid(b), "prepare")
+    return made
 
 
 def ask(a: Assistant, name: str = "report.xlsx") -> dict[str, Any]:
@@ -205,6 +218,65 @@ def test_what_ends_while_the_file_is_on_its_way_stops_it(
     assert imports(a) == []
 
 
+def test_no_database_connection_is_held_while_a_file_arrives(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A few slow uploads would leave none for the rest of tik."""
+    address, held, real = ask(ready)["address"], [], Request.stream
+    pool: Any = db(ready.browser.client).engine.pool
+
+    async def slow(self: Request) -> AsyncIterator[bytes]:
+        async for part in real(self):
+            held.append(pool.checkedout())
+            yield part
+
+    monkeypatch.setattr(Request, "stream", slow)
+    assert post(ready, address).status_code == 201
+    assert held and set(held) == {0}
+
+
+def test_a_file_that_takes_too_long_is_refused(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def stalls(self: Request) -> AsyncIterator[bytes]:
+        await asyncio.sleep(30)
+        yield b"x"
+
+    address = ask(ready)["address"]
+    monkeypatch.setattr(sent_files, "LASTS", timedelta(milliseconds=50))
+    monkeypatch.setattr(Request, "stream", stalls)
+    error(post(ready, address), 404, "address_not_open")
+    assert imports(ready) == []
+
+
+def test_an_upload_that_is_cut_is_no_error_of_tiks(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def cut(self: Request) -> AsyncIterator[bytes]:
+        yield b"x"
+        raise ClientDisconnect
+
+    address = ask(ready)["address"]
+    monkeypatch.setattr(Request, "stream", cut)
+    error(post(ready, address), 400, "upload_cut")
+    with db(ready.browser.client).sessions() as s:
+        assert s.scalars(select(ErrorLog)).all() == []
+
+
+def test_nothing_is_taken_during_a_rebuild(
+    ready: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    address = ask(ready)["address"]
+    monkeypatch.setattr("tik.api.guard.rebuild_active", lambda session: True)
+    error(post(ready, address), 409, "rebuild_running")
+    monkeypatch.undo()
+
+
+def test_a_transactions_report_is_told_by_its_period(ready: Assistant) -> None:
+    send(ready, (SYNTHETIC / "otsar_transactions.xls").read_bytes(), "o.xls")
+    assert " to " in prepared(ready)[0]["says"]
+
+
 def test_only_who_may_prepare_gets_an_address(a: Assistant) -> None:
     a.connect(pid(a.browser))
     a.call("send_file", file_name="r.xlsx")
@@ -279,8 +351,8 @@ def test_fifty_files_wait_and_a_batch_is_still_taken(ready: Assistant) -> None:
 # --- the kinds that make no import ---------------------------------------------------------------
 
 
-def test_a_price_file_waits_until_it_is_saved(ready: Assistant) -> None:
-    a, client = ready, ready.browser.client
+def test_a_price_file_waits_until_it_is_saved(boss: Assistant) -> None:
+    a, client = boss, boss.browser.client
     fund(a)
     before = len(imports(a))
     sent = send(a, PRICES, "prices.csv")
@@ -293,23 +365,19 @@ def test_a_price_file_waits_until_it_is_saved(ready: Assistant) -> None:
     [mine] = prepared(a)
     assert (mine["id"], mine["status"]) == (sent["id"], "waiting")
     save = f"/api/imports/prices/{read['prices']['key']}/commit"
-    error(client.post(save), 403, "admin_only")
-    share(a.browser, ADMIN, Role.MANAGE)  # prices are shared data
-    a.browser.enter(ADMIN)
     assert client.post(save).status_code == 200
-    a.browser.enter(MANAGER)
     assert get(a, "/api/imports/sent") == [] and prepared(a)[0]["status"] == "saved"
     error(client.get(f"/api/imports/sent/{waits['id']}"), 404, "sent_file_not_found")
 
 
-def test_a_price_file_is_discarded(ready: Assistant) -> None:
-    fund(ready)
-    send(ready, PRICES, "prices.csv")
-    [waits] = get(ready, "/api/imports/sent")
+def test_a_price_file_is_discarded(boss: Assistant) -> None:
+    fund(boss)
+    send(boss, PRICES, "prices.csv")
+    [waits] = get(boss, "/api/imports/sent")
     url = f"/api/imports/sent/{waits['id']}"
-    assert ready.browser.client.delete(url).status_code == 204
-    error(ready.browser.client.delete(url), 404, "sent_file_not_found")
-    assert prepared(ready)[0]["status"] == "declined"
+    assert boss.browser.client.delete(url).status_code == 204
+    error(boss.browser.client.delete(url), 404, "sent_file_not_found")
+    assert prepared(boss)[0]["status"] == "declined"
 
 
 def test_a_list_of_homes_sold_waits_and_its_copy_goes(ready: Assistant) -> None:
@@ -336,17 +404,17 @@ def test_a_list_of_homes_sold_waits_and_its_copy_goes(ready: Assistant) -> None:
         store.get(path)
 
 
-def test_one_that_waits_too_long_ends(ready: Assistant) -> None:
-    fund(ready)
-    send(ready, PRICES, "prices.csv")
-    back_in_time(ready.browser, ConnectorFile.used_at, timedelta(days=31))
-    ask(ready)
-    assert get(ready, "/api/imports/sent") == [] and prepared(ready)[0]["status"] == "ended"
+def test_one_that_waits_too_long_ends(boss: Assistant) -> None:
+    fund(boss)
+    send(boss, PRICES, "prices.csv")
+    back_in_time(boss.browser, ConnectorFile.used_at, timedelta(days=31))
+    ask(boss)
+    assert get(boss, "/api/imports/sent") == [] and prepared(boss)[0]["status"] == "ended"
 
 
-def test_what_data_refuses_at_once_is_refused_and_nothing_kept(ready: Assistant) -> None:
+def test_what_data_refuses_at_once_is_refused_and_nothing_kept(boss: Assistant) -> None:
     def refused(data: bytes, code: str) -> str:
-        resp = post(ready, ask(ready)["address"], data)
+        resp = post(boss, ask(boss)["address"], data)
         error(resp, 422, code)
         assert "Nothing of it was kept" in resp.text
         return str(resp.text)
@@ -355,13 +423,19 @@ def test_what_data_refuses_at_once_is_refused_and_nothing_kept(ready: Assistant)
     assert "doesn't hold" in refused(PRICES, "maya_unknown_fund")
     assert "no property" in refused(TAX_DEALS, "sales_no_property")
     wrong = PRICES.replace(PRICES.splitlines()[-1], b"x")
-    said = post(ready, ask(ready)["address"], wrong)
+    said = post(boss, ask(boss)["address"], wrong)
     error(said, 422, "maya_invalid")
     assert "line" not in said.json()["message"]
-    assert {p.status for p in places(ready)} == {SentStatus.REFUSED}
-    with db(ready.browser.client).sessions() as s:
+    assert {p.status for p in places(boss)} == {SentStatus.REFUSED}
+    with db(boss.browser.client).sessions() as s:
         logged = s.scalars(select(ErrorLog).where(ErrorLog.kind == ErrorKind.PRICE_FILE_FAILED))
         assert all(e.file_sha256 is None for e in logged)
+    assert get(boss, "/api/imports/sent") == []
+
+
+def test_a_price_file_is_taken_only_from_the_admin(ready: Assistant) -> None:
+    fund(ready)
+    error(post(ready, ask(ready)["address"], PRICES), 422, "admin_file")
     assert get(ready, "/api/imports/sent") == []
 
 
@@ -377,11 +451,11 @@ def test_a_pension_track_file_is_the_admins(
 # --- who sees it ---------------------------------------------------------------------------------
 
 
-def test_only_the_portfolios_manager_opens_and_discards_it(ready: Assistant) -> None:
-    fund(ready)
-    send(ready, PRICES, "prices.csv")
-    [waits] = get(ready, "/api/imports/sent")
-    client = ready.browser.client
+def test_only_the_portfolios_manager_opens_and_discards_it(boss: Assistant) -> None:
+    fund(boss)
+    send(boss, PRICES, "prices.csv")
+    [waits] = get(boss, "/api/imports/sent")
+    client = boss.browser.client
     second = client.post("/api/portfolios", json={"name": "Second"}).json()["id"]
     headers = {"X-Tik-Portfolio": str(second)}
     url = f"/api/imports/sent/{waits['id']}"

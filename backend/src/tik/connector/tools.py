@@ -158,7 +158,7 @@ TOOLS: list[ConnectorTool] = [
         "send_file",
         "Send an original file for approval",
         "Gives an address to which your own tools send one file that tik reads itself, unchanged: "
-        "a broker's, a pension fund's or a bank's report, old prices, or the Tax Authority's file "
+        "a broker's, a pension fund's or a bank's report, or the Tax Authority's file "
         "of homes sold. The address takes one file, once, for a few minutes. It needs tools that "
         "run commands and reach tik's address; without them, the person adds the file in tik. "
         "Nothing is saved: the file waits in tik until the person checks and approves it there. "

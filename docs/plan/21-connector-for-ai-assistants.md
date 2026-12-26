@@ -37,7 +37,7 @@ Nothing else is a reason for having no tool. Another kind of exception is a deci
 | Read | accounts, open questions, missing data, securities without a price or a class | directly |
 | Read full details | value, holdings, returns, costs, allocation, transactions, account numbers | directly, only if the person allowed it |
 | Data | rows, a property's values, a mortgage's documents, comparable sales | staged; a manager confirms on Data |
-| An original file | any file Data takes, but a pension track file | sent as it is to a one-time address, and it waits on Data as if a person had added it; a manager confirms there |
+| An original file | any file Data takes, but shared data (pension tracks, and prices unless the person is the admin) | sent as it is to a one-time address, and it waits on Data as if a person had added it; a manager confirms there |
 | Answers that change numbers | transfer pairs, what happened to units, quiet periods, the portfolio's own tags | proposed with a reason and a source; a manager of the portfolio approves them together on Data |
 | A property | a new one, or an existing one's address, size, use, name, mortgage, house-price index and link to sales, or a correction to a value it has | proposed in the same way, for a manager to approve on Data |
 | An account | one that no file makes | proposed in the same way, for a manager to approve on Data |
@@ -200,6 +200,7 @@ In an assistant that shows views (MCP Apps, an extension of the protocol), the a
 
 - It takes one file, once, within 10 minutes, for the portfolio of the connection that asked for it. It is used up before the file is read, so of two requests at once one gets it. A request that says it is too large is refused first, and its address still takes another file.
 - It needs no token: whoever has the address may send one file, which can only wait on Data. The connection behind it must still be able to ask for it: not ended, allowed to prepare, its person still a manager, its portfolio the same. That is looked at when the request comes and again, under the locks that end a connection, once the file is there.
+- The file has 10 minutes to arrive, and no database connection is held meanwhile.
 - An address that was never given, was used, is past its time or whose permission ended gets the same answer (404, `address_not_open`).
 - The size is Data's, 50 MB, or what one request may hold on a server that says so (`direct_upload_max_bytes`): a larger file goes through the bucket on Data, whose addresses an assistant's tools may not reach, so the person adds it.
 - Its answer says whether tik has the file, and nothing of what the portfolio has; what tik made of it is in `list_prepared`, by the `id` that `send_file` gave.
@@ -210,7 +211,7 @@ In an assistant that shows views (MCP Apps, an extension of the protocol), the a
 
 - **A report** is an import like any other (`sent` in its summary, and the connection), read by the queue with nobody's admin rights. Data shows who sent it, and asks what it asks of any file: the person answers there, or the assistant with `propose_answers`. As with an upload, a numbered report that no account has gets a new account, which goes with it when it is discarded.
 - **A price file** (Maya's or TASE's) **and the Tax Authority's list of homes sold** make no import, so they wait on their own row (`GET /imports/sent`) and are read again when a person opens them, which shows the card of an upload. Saving the prices, or an estimate made from the sales, settles them. A list of sales is kept only while it waits.
-- **A pension track file** is refused, as it is the admin's to add.
+- **A pension track file** is refused, as it is the admin's to add, and so is a price file sent for anyone else, who couldn't save it.
 
 What Data refuses at once (a fund or bond the portfolio doesn't hold, no property in Israel, a file tik can't read) is refused at the address, and nothing of it is kept, not even for an error report, as nobody is there to decline that.
 
