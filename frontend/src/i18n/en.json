@@ -736,6 +736,7 @@
         "funder": "Funder",
         "google": "Google",
         "maya_file": "Maya file",
+        "tase_file": "TASE file",
         "other_listing": "The same fund abroad",
         "other": "Another source"
       },
@@ -846,7 +847,8 @@
         "funder": "Funder",
         "gsheet": "Google Sheets",
         "holdings_report": "a holdings report",
-        "maya_file": "an earlier Maya file"
+        "maya_file": "an earlier Maya file",
+        "tase_file": "an earlier TASE file"
       },
       "replaced_one": "One day you held it, estimated or with no price until now, has an exact price.",
       "replaced_other": "{{count}} days you held it, estimated or with no price until now, have exact prices.",
@@ -2263,7 +2265,8 @@
       "transaction": "a nearby trade (approximate)",
       "manual": "entered by hand",
       "other_listing": "another listing (approximate)",
-      "maya_file": "a Maya price file"
+      "maya_file": "a Maya price file",
+      "tase_file": "a TASE price file"
     },
     "changeTicker": "Change the ticker",
     "tickerLabel": "New ticker",

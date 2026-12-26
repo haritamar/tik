@@ -158,17 +158,19 @@ def in_major(price: Decimal, unit: PriceUnit) -> Decimal:
     return price / 100 if unit is PriceUnit.AGOROT else price
 
 
-# Same date: a manual price wins, then fetched closes (Funder, then Maya's file: the same TASE
-# data), then the report, then the same fund's listing abroad, then a nearby trade.
+# Same date: a manual price wins, then fetched closes (Funder, then the files from Maya and
+# from TASE's site: the same TASE data), then the report, then the same fund's listing abroad, then
+# a nearby trade.
 PRIORITY = {
     PriceSource.MANUAL: 0,
     PriceSource.YFINANCE: 1,
     PriceSource.FUNDER: 2,
     PriceSource.MAYA_FILE: 3,
-    PriceSource.GSHEET: 4,
-    PriceSource.HOLDINGS_REPORT: 5,
-    PriceSource.OTHER_LISTING: 6,
-    PriceSource.TRANSACTION: 7,
+    PriceSource.TASE_FILE: 4,
+    PriceSource.GSHEET: 5,
+    PriceSource.HOLDINGS_REPORT: 6,
+    PriceSource.OTHER_LISTING: 7,
+    PriceSource.TRANSACTION: 8,
 }
 ADJUSTED_SOURCES = (PriceSource.YFINANCE, PriceSource.OTHER_LISTING)
 MAX_STALE_DAYS = 10

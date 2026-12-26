@@ -347,6 +347,16 @@ def test_a_stored_maya_price_ranks_right_after_funder(session: Session) -> None:
     assert not quote.approximate
 
 
+def test_a_price_from_tases_site_ranks_after_the_fetched_ones(session: Session) -> None:
+    """A bond's file (#37) fills the days no source gave, and wins over a report's price."""
+    sec, day = fund(session), date(2024, 3, 6)
+    holding(session, sec, day, "12300")
+    stored(session, sec, day, PriceSource.TASE_FILE, "12345.67")
+    assert load_table(session, sec, oid(session)).best[day].source is PriceSource.TASE_FILE
+    stored(session, sec, day, PriceSource.YFINANCE, "12340")
+    assert load_table(session, sec, oid(session)).best[day].source is PriceSource.YFINANCE
+
+
 def test_a_previously_interpolated_day_is_now_exact(session: Session, settings: Settings) -> None:
     sec = fund(session)
     day = date(2024, 3, 8)

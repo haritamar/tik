@@ -143,6 +143,8 @@ def test_a_refresh_drops_another_funds_funder_rows(session: Session) -> None:
                           close=Decimal("101.25"), currency="ILS",
                           unit=PriceUnit.AGOROT))  # fmt: skip
         session.add(FundExposure(security_id=s.id, date=day, equity_exposure_pct=Decimal("40")))
+    session.add(Price(security_id=euro.id, date=day, source=PriceSource.TASE_FILE,
+                      close=Decimal("99.5"), currency="ILS", unit=PriceUnit.AGOROT))  # fmt: skip
     others = (PriceSource.MANUAL, PriceSource.YFINANCE)
     for s in (dollar, clean):
         for source in others:  # its own prices stay

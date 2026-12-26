@@ -1523,3 +1523,37 @@ def test_income_tax_migration_keeps_the_previous_release_working() -> None:
     command.downgrade(cfg, "d4a8e6c2f917")
     assert kept() == [old] * 3
     engine.dispose()
+
+
+def test_tase_file_migration_only_widens_the_price_sources() -> None:
+    """The rows there are stay as they were, and going back takes only the prices from TASE's files
+    (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "c7e1a4d8b326")
+    engine = make_engine(settings.db_url)
+    price = text(
+        "INSERT INTO prices (security_id, date, source, close, currency, unit)"
+        " SELECT id, '2024-03-14', :source, '101.5', 'ILS', 'agorot' FROM securities"
+    )
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO securities (tase_number, name, currency, price_unit, kind)"
+                          " VALUES ('1199990', 'Bond', 'ILS', 'agorot', 'bond')"))  # fmt: skip
+        conn.execute(price, {"source": "maya_file"})
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(price, {"source": "tase_file"})
+
+    def sources() -> list[str]:
+        with engine.connect() as conn:
+            return list(conn.scalars(text("SELECT source FROM prices ORDER BY source")).all())
+
+    command.upgrade(cfg, "a3c7e5f1b984")
+    with engine.begin() as conn:
+        conn.execute(price, {"source": "tase_file"})
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(price, {"source": "elsewhere"})
+    assert sources() == ["maya_file", "tase_file"]
+
+    command.downgrade(cfg, "c7e1a4d8b326")
+    assert sources() == ["maya_file"]
+    engine.dispose()

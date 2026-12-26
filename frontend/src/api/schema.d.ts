@@ -6796,7 +6796,8 @@ export interface components {
       | "transaction"
       | "manual"
       | "other_listing"
-      | "maya_file";
+      | "maya_file"
+      | "tase_file";
     /**
      * PriceUnit
      * @enum {string}
