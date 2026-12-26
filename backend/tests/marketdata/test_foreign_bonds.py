@@ -543,3 +543,21 @@ def test_a_found_bond_that_only_another_portfolio_holds_is_not_listed(session: S
     session.add(other)
     session.flush()
     assert kind_questions(session, other.id, True) == []
+
+
+def test_a_found_bond_that_several_hold_is_listed_for_an_admin_anywhere(desk: Desk) -> None:  # noqa: F811
+    ref = SecurityRef(key="60000001", name="Note", symbol=FLOATER, currency="USD",
+                      price_unit=PriceUnit.MAJOR)  # fmt: skip
+    for portfolio in (desk.first, desk.second):
+        desk.load(portfolio, ref)
+    run(desk.session, OpenFigi({}, {FLOATER: {"Corp": 2}}))
+    third = Portfolio(name="Third")
+    desk.session.add(third)
+    desk.session.flush()
+    [q] = kind_questions(desk.session, third.id, True)
+    assert (q.found, q.shared, q.here, q.answer) == (True, True, False, K.BOND)
+    assert q.note.params == {"security_name": "Note"}  # no id: its details don't open here
+    assert kind_questions(desk.session, desk.first.id, False) == []
+    answer_kind(desk.session, third.id, True, False, q.security_id, K.STOCK, K.BOND)
+    [q] = kind_questions(desk.session, third.id, True)
+    assert (q.found, q.answer) == (False, K.STOCK)

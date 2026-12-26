@@ -20,6 +20,7 @@ from tik.db.models import (
     PriceFile,
     Security,
 )
+from tik.ingest.claims import merged_kind
 from tik.ingest.merge_securities import merge_security
 from tik.marketdata.kinds import reclassify_all
 from tik.marketdata.yahoo_ter import MARK
@@ -265,24 +266,28 @@ def test_a_bond_that_was_looked_up_stays_one(session: Session) -> None:
     assert (keep.found_bond, keep.cusip) == (True, "912797ZZ9")
 
 
-@pytest.mark.parametrize("found_first", [True, False])
-def test_a_corrected_bond_stays_corrected(session: Session, found_first: bool) -> None:
-    """#494: whichever entry was looked up, else the kind rule would make it a bond again."""
+@pytest.mark.parametrize("currency", ["USD", None])
+@pytest.mark.parametrize("found", [True, False])
+def test_a_merge_gives_the_kind_it_says_also_of_a_corrected_bond(
+    session: Session, found: bool, currency: str | None
+) -> None:
+    """#494: the survivor keeps its kind, and the kind rule doesn't change it afterwards."""
     keep, dupe = pair(session)
-    if found_first:
+    keep.tase_number, keep.currency = "12345678", currency
+    if found:
         keep.found_bond, keep.kind, keep.kind_source = True, SecurityKind.BOND, KindSource.CATALOG
-    else:
-        dupe.found_bond = True
-    dupe.kind, dupe.kind_source = SecurityKind.MUTUAL_FUND, KindSource.MANUAL
+    dupe.found_bond = True
+    dupe.kind, dupe.kind_source = SecurityKind.STOCK, KindSource.MANUAL
+    said = merged_kind(keep, dupe)
     merge_security(session, dupe, keep)
     assert not reclassify_all(session)
-    assert (keep.kind, keep.kind_source) == (SecurityKind.MUTUAL_FUND, KindSource.MANUAL)
+    assert keep.kind is said is (SecurityKind.BOND if found else SecurityKind.ETF)
 
 
-def test_the_survivors_own_answer_wins(session: Session) -> None:
+def test_a_bond_that_was_confirmed_stays_one(session: Session) -> None:
     keep, dupe = pair(session)
     dupe.found_bond = True
-    keep.kind_source = dupe.kind_source = KindSource.MANUAL
-    dupe.kind = SecurityKind.STOCK
+    dupe.kind, dupe.kind_source = SecurityKind.BOND, KindSource.MANUAL
     merge_security(session, dupe, keep)
-    assert (keep.kind, keep.kind_source) == (SecurityKind.ETF, KindSource.MANUAL)
+    reclassify_all(session)
+    assert keep.kind is SecurityKind.BOND

@@ -59,7 +59,6 @@ from tik.marketdata.edit import forget_prices, has_fetched_prices
 from tik.marketdata.refresh import SEPARATE
 from tik.marketdata.report_tickers import default_ticker
 from tik.marketdata.stated_isin import AN_ISIN
-from tik.marketdata.tase import tase_number
 from tik.marketdata.yahoo_mix import MARK as MIX_MARK
 from tik.marketdata.yahoo_ter import MARK
 
@@ -494,17 +493,12 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
     survivor.found_ticker = survivor.found_ticker or duplicate.found_ticker
     # A ticker answers the question the "no ticker" answer settled (as `set_ticker` keeps it).
     survivor.no_ticker = (survivor.no_ticker or duplicate.no_ticker) and survivor.ticker is None
-    survivor.found_bond = survivor.found_bond or duplicate.found_bond
-    if (
-        survivor.found_bond
-        and duplicate.kind_source is KindSource.MANUAL
-        and tase_number(survivor) is None
-        and (
-            survivor.kind_source is KindSource.CATALOG
-            or (survivor.kind_source is None and survivor.kind is SecurityKind.ETF)
-        )
-    ):  # else the next refresh would take back what an admin said that it is (#494)
-        survivor.kind, survivor.kind_source = duplicate.kind, KindSource.MANUAL
+    # Not one that an admin said is something else (#494): the survivor keeps its kind, as the
+    # question about the merge says, and the kind rule would make it a bond.
+    corrected = duplicate.kind_source is KindSource.MANUAL and (
+        duplicate.kind is not SecurityKind.BOND
+    )
+    survivor.found_bond = survivor.found_bond or (duplicate.found_bond and not corrected)
     survivor.cusip = survivor.cusip or duplicate.cusip
     if survivor.currency is None:
         survivor.currency = duplicate.currency
