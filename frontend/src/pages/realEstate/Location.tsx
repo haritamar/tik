@@ -1,5 +1,5 @@
 import { Box, Group, Stack, Text } from "@mantine/core";
-import { lazy, type ReactNode, Suspense } from "react";
+import { lazy, type ReactNode, Suspense, useId } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { token } from "../../theme/theme";
@@ -26,6 +26,7 @@ export function Location({
   const check = useCheckAddress(property.account_id);
   const answer = useAnswerAddress(property.account_id);
   const save = useSaveProperty();
+  const similarId = useId();
   const { check: state, matched, latitude, longitude } = property.location;
 
   if (state === "confirmed" && latitude !== null && longitude !== null)
@@ -109,31 +110,31 @@ export function Location({
       data-fb="property-location"
       style={{ ...PLACE, background: token("soft"), borderRadius: 12, padding: "12px 14px" }}
     >
-      <Text fz={14} aria-live="polite">
-        {text}
-      </Text>
-      {canManage && action && <Group gap={8}>{action}</Group>}
-      {property.location.street_unlisted && (
-        <>
+      <Stack gap={8} aria-live="polite">
+        <Text fz={14}>{text}</Text>
+        {property.location.street_unlisted && (
           <Text fz={14}>{t("realEstate.location.unlisted")}</Text>
-          {canManage && similar.length > 0 && (
-            <Group gap={8} role="group" aria-label={t("realEstate.location.similar")}>
-              <Text fz={14}>{t("realEstate.location.similar")}</Text>
-              {similar.map((street) => (
-                <ActionButton
-                  key={street}
-                  loading={save.isPending && save.variables.body.street === street}
-                  disabled={save.isPending}
-                  onClick={() => {
-                    save.mutate({ id: property.account_id, body: { street } });
-                  }}
-                >
-                  <bdi dir="auto">{street}</bdi>
-                </ActionButton>
-              ))}
-            </Group>
-          )}
-        </>
+        )}
+      </Stack>
+      {canManage && action && <Group gap={8}>{action}</Group>}
+      {canManage && similar.length > 0 && (
+        <Group gap={8} role="group" aria-labelledby={similarId}>
+          <Text fz={14} id={similarId}>
+            {t("realEstate.location.similar")}
+          </Text>
+          {similar.map((street) => (
+            <ActionButton
+              key={street}
+              loading={save.isPending && save.variables.body.street === street}
+              disabled={save.isPending}
+              onClick={() => {
+                save.mutate({ id: property.account_id, body: { street } });
+              }}
+            >
+              <bdi dir="auto">{street}</bdi>
+            </ActionButton>
+          ))}
+        </Group>
       )}
       <ChangeError error={check.error ?? answer.error ?? save.error} />
     </Stack>

@@ -183,7 +183,7 @@ def _location(details: Property) -> PropertyLocationOut:
         check=details.address_check, matched=details.matched_address,
         latitude=details.latitude if sure else None,
         longitude=details.longitude if sure else None,
-        street_unlisted=similar is not None, similar_streets=similar or [],
+        street_unlisted=similar is not None, similar_streets=list(similar or ()),
     )  # fmt: skip
 
 

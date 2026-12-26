@@ -32,27 +32,17 @@ SYNONYMS = ["region_code", "region_name", "city_code", "city_name", "street_code
             "street_name_status", "official_code"]  # fmt: skip
 # Street, avenue, alley, road, square, neighbourhood: written or left out as one likes.
 KINDS = frozenset(
-    [
-        "רחוב",
-        "רח",
-        "שדרות",
-        "שדרת",
-        "שד",
-        "סמטת",
-        "סימטת",
-        "סמטה",
-        "סימטה",
-        "סמ",
-        "דרך",
-        "כיכר",
-        "ככר",
-        "שכונת",
-        "שכונה",
-        "שכ",
-    ]
+    ["רחוב", "ברחוב", "רח", "שדרות", "בשדרות", "שדרת", "שד", "סמטת", "סימטת", "סמטה", "סימטה",
+     "סמ", "דרך", "בדרך", "כיכר", "ככר", "שכונת", "שכונה", "שכ"]
+)  # fmt: skip
+# A corner, a flat, a floor, an entrance; and a number or a building, where a number follows (a
+# street's name can hold "house").
+UNIT = (
+    r"(?<!\S)(?:(?:פינת|דירה|קומה|כניסה)(?=\s)"
+    r"|(?:מספר|מס['\u05f3]?|בית|בני?ין)(?=\s*\d))"
 )
-# Where a street's name may end and the rest of the address begins.
-REST = re.compile(r"\d+|[,(]|(?<=\s)(?:פינת|דירה|קומה|כניסה|מספר)(?=\s)")
+# Where a street's name may end and the rest of the address begins: also at a last lone letter.
+REST = re.compile(rf"\d+|[,(]|{UNIT}|(?<=\s)[א-ת]['\u05f3]?(?=\s*(?:$|[,\d]))")
 SUGGESTED = 3
 CLOSE = 0.7  # how alike two words are for one to be suggested for the other
 AS_GOOD = 0.1  # how much less alike than the best one a suggestion may be
@@ -72,7 +62,9 @@ def _towns() -> dict[str, str]:
     short: dict[str, set[str]] = defaultdict(set)
     for line in PATH.read_text(encoding="utf-8").splitlines():
         name, _, streets = line.partition("\t")
-        whole[place_key(name)] = streets
+        key = place_key(name)
+        # Two towns written alike: nothing can be said of either.
+        whole[key] = "" if key in whole else streets
         first, dash, _rest = name.partition("-")
         if dash:
             short[place_key(first)].add(streets)
@@ -130,7 +122,29 @@ def _alike(words: frozenset[str], town: Town) -> list[str]:
     return sorted(good, key=lambda name: (found[name], name))[:SUGGESTED]
 
 
-def unlisted(city: str, street: str) -> list[str] | None:
+def _instead(street: str, heads: list[str], town: Town) -> list[str]:
+    """The listed streets like the longest of these heads that has any, each with what is typed
+    after that head, so that no part of a name is both in the name and after it."""
+    for n in reversed(range(len(heads))):
+        words = _words(heads[n])
+        if not words - KINDS or (n and words == _words(heads[n - 1])):
+            continue  # nothing to look for, or only a house number that repeats the street's
+        rest = street[len(heads[n]) :].strip()
+        after = {w for w in _words(rest) if not w.isdigit()}
+        found = [
+            name
+            for name in _alike(words, town)
+            if not after & (theirs := _words(name))
+            and all(w in words for w in theirs if w.isdigit())
+        ]
+        if found:
+            space = "" if not rest or rest.startswith(",") else " "
+            return [name + space + rest for name in found]
+    return []
+
+
+@lru_cache(maxsize=256)  # a page asks again each time it reads the property
+def unlisted(city: str, street: str) -> tuple[str, ...] | None:
     """None when there is nothing to say: the street is listed, it isn't written in Hebrew (the
     list is only in Hebrew), or its town isn't known or has no street names. Otherwise what may
     have been meant, best first and maybe nothing, each with the rest of the address as typed.
@@ -138,17 +152,18 @@ def unlisted(city: str, street: str) -> list[str] | None:
     A name that is part of a listed one ("Herzl" for "Herzl Binyamin Ze'ev") is listed."""
     if not re.search("[א-ת]", street) or (town := _in_town(city)) is None:
         return None
-    heads = [street[: m.start()] for m in REST.finditer(street)] + [street]
-    # A head with only the kind of street ("street" of "street 120") says nothing.
-    named = [(head, words) for head in heads if (words := _words(head)) - KINDS]
-    if not named or any(words <= theirs for _, words in named for _, theirs in town.names):
+    heads = [head for m in REST.finditer(street) if (head := street[: m.start()]).strip()]
+    heads.append(street)
+    # The name may also come after a number or a flat, or before the town's own name.
+    first = [part for part in REST.split(street) if re.search("[א-ת]", part)][:1]
+    typed = [_words(part) for part in heads + first]
+    typed += [words - _words(city) for words in typed]
+    named = [words for words in typed if words - KINDS]
+    if not named or any(words <= theirs for words in named for _, theirs in town.names):
         return None
-    head, words = named[0]
-    rest = street[len(head) :].strip()
-    return [
-        name + ("" if not rest or rest.startswith(",") else " ") + rest
-        for name in _alike(words, town)
-    ]
+    if re.match(UNIT, street.strip()):
+        return None  # a flat or a floor comes first: which part is the street isn't clear
+    return tuple(_instead(street, heads, town))
 
 
 def _rows(path: Path, titles: list[str]) -> list[list[str]]:

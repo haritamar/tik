@@ -12,10 +12,12 @@ from tik.marketdata.house_places import hebrew_name
 from tik.marketdata.streets import PLAIN, SYNONYMS, build, unlisted
 
 LIST = """\
-חיפה\tשד דוגמה\tז'קרנדה לבנה|הלבנה\tבן חרוב (הגדול)\tרח 120\tשקמה\tשיקמון
+חיפה\tשד דוגמה\tז'קרנדה לבנה|הלבנה\tבן חרוב (הגדול)\tרח 120\tשקמה\tשיקמון\tחטיבה 7
 באר שבע
 כוכב יאיר-צור יגאל\tאשחר
 מעלות-תרשיחא\tערבה
+צוקי ים\tערבה
+צוקים
 """
 
 
@@ -25,8 +27,10 @@ def listed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     path.write_text(LIST, encoding="utf-8")
     monkeypatch.setattr(streets, "PATH", path)
     streets._towns.cache_clear()
+    unlisted.cache_clear()
     yield
     streets._towns.cache_clear()
+    unlisted.cache_clear()
 
 
 @pytest.mark.usefixtures("listed")
@@ -37,6 +41,9 @@ def listed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         ("חיפה", "לבנה ז\u05f3קרנדה 3"), ("חיפה", "זקרנדה 3"), ("חיפה", "הלבנה 3"),
         ("חיפה", "בן-חרוב 7"), ("חיפה", "רחוב 120 8"), ("חיפה", "רח' 120"),
         ("חיפה", "שקמה פינת דוגמה"), ("חיפה", "שקמה דירה 4"),
+        ("חיפה", "שקמה מס' 5"), ("חיפה", "שקמה מס 5"), ("חיפה", "שקמה בית 5"),
+        ("חיפה", "שקמה בניין 2"), ("חיפה", "שקמה א"), ("חיפה", "5 שקמה"),
+        ("חיפה", "שקמה - חיפה"), ("חיפה", "ברחוב שקמה 5"), ("חיפה", "דירה 4, שקמה 5"),
         ("כוכב יאיר", "אשחר 1"), ("Kochav Yair", "אשחר 1"), ("מעלות", "ערבה"),
     ],
 )  # fmt: skip
@@ -52,6 +59,8 @@ def test_a_listed_street_needs_no_advice(city: str, street: str) -> None:
         ("באר שבע", "אין כזה 5"),  # a town with no street names
         ("עיר שאיננה", "אין כזה 5"),
         ("חיפה", "רחוב"),
+        ("חיפה", "דירה 4"),
+        ("צוקי ים", "אין כזה 5"),  # another town is written alike
     ],
 )
 def test_nothing_is_said_where_the_list_cannot_tell(city: str, street: str) -> None:
@@ -66,18 +75,23 @@ def test_nothing_is_said_where_the_list_cannot_tell(city: str, street: str) -> N
         ("רחוב זקרנדא 5א, דירה 2", ["ז'קרנדה לבנה 5א, דירה 2"]),
         ("בן חרוף", ["בן חרוב (הגדול)"]),
         ("שקמא, נווה", ["שקמה, נווה"]),
+        ("בן חרוף (הגדול) 5", ["בן חרוב (הגדול) 5"]),  # nothing of the name twice
+        ("בן חרוף (הגדול מאוד) 5", []),
+        ("חטבה 7", ["חטיבה 7"]),
+        ("חטבה 7 7, דירה 1", ["חטיבה 7 7, דירה 1"]),
+        ("חטבה 8", []),  # not that number, and not "7 8"
         ("רחוב 9999 3", []),
         ("אין כזה 5", []),
         ("דוגמה לבנה", []),  # each word is of another street
     ],
 )
 def test_an_unlisted_street_has_the_ones_like_it(street: str, similar: list[str]) -> None:
-    assert unlisted("חיפה", street) == similar
+    assert unlisted("חיפה", street) == tuple(similar)
 
 
 @pytest.mark.usefixtures("listed")
 def test_a_joined_town_is_known_by_its_first_part_only_when_no_other_has_it() -> None:
-    assert unlisted("כוכב יאיר", "אין כזה") == unlisted("מעלות-תרשיחא", "אין כזה") == []
+    assert unlisted("כוכב יאיר", "אין כזה") == unlisted("מעלות-תרשיחא", "אין כזה") == ()
 
 
 def test_the_hebrew_name_of_a_town() -> None:
