@@ -654,6 +654,13 @@ def _rename_tag(session: Session, portfolio: Portfolio, p: Proposal) -> None:
     session.flush()
 
 
+def _tags_renamed(p: Proposal, renamed: dict[str, str]) -> list[str]:
+    """The tags it names, one that was just given another name by that one: by its old name, it
+    would be made again."""
+    named = tags.tag_names(p.answer["tags"])
+    return [renamed.get(key, name) for key, name in named.items()]
+
+
 def _change_portfolio(session: Session, portfolio: Portfolio, user: User, p: Proposal) -> None:
     wanted = {"name": None, "language": None} | p.answer["portfolio"]
     body = PortfolioPatch(name=wanted["name"], locale=wanted["language"])
@@ -679,10 +686,11 @@ def _answer_address(
 
 def _record(
     session: Session, settings: Settings, portfolio: Portfolio, user: User, p: Proposal,
-    q: Asked | None, healths: dict[int, AccountHealth],
+    q: Asked | None, healths: dict[int, AccountHealth], renamed: dict[str, str],
 ) -> None:  # fmt: skip
     """The answer, as the approver's own. What an admin alone may answer is never among them.
-    `healths`: the accounts' health now, for an answer about a transfer."""
+    `healths`: the accounts' health now, for an answer about a transfer. `renamed`: the names that
+    tags were just given, by the key of the old one."""
     answer, kind = p.answer["answer"], proposals.kind_of(p.subject)
     if kind is Kind.HOME:
         _add_home(session, portfolio, p)
@@ -707,7 +715,7 @@ def _record(
         _stop_suggesting(session, p)
         return
     if q is None:
-        tags.add_tags(session, portfolio, proposals.tagged_security(p), p.answer["tags"])
+        tags.add_tags(session, portfolio, proposals.tagged_security(p), _tags_renamed(p, renamed))
         return
     about = q.about
     if isinstance(about, TransferOut):
@@ -829,11 +837,18 @@ def _approve(
     typed: list[tuple[Proposal, Import]] = []  # files whose actions were just given types
     # Every account's health, read once for all the transfers: it takes most of the time.
     healths: dict[int, AccountHealth] = {}
+    renamed: dict[str, str] = {}  # the names tags were just given, by the key of the old one
     with uncached(session):  # what is checked is what the lock holds
         found = {p.id: p for p in proposals.waiting_for(session, portfolio.id)}
         chosen = {c.id: c for c in body.proposals}
         refused |= {i: _gone(session, portfolio.id, i) for i in chosen.keys() - found.keys()}
         asked = proposals.by_subject(proposals.asked_now(session, settings, portfolio.id))
+        held = portfolio_security_ids(session, portfolio.id)
+        open_tags = {
+            i for i in chosen.keys() & found.keys()
+            if proposals.kind_of(found[i].subject) is Kind.TAGS
+            and proposals.state(session, found[i], asked, held, now) is State.OPEN
+        }  # fmt: skip
         for p in _in_order([found[i] for i in chosen.keys() & found.keys()]):
             id_ = p.id
             kind = proposals.kind_of(p.subject)
@@ -857,7 +872,9 @@ def _approve(
             held = portfolio_security_ids(session, portfolio.id)
             state = proposals.state(session, p, asked, held, now)
             q = asked.get(p.subject)
-            if state is State.GONE:
+            # A new name just given to a tag the security has can be all that its tags asked for:
+            # that is done, not gone.
+            if state is State.GONE and not (renamed and id_ in open_tags):
                 refused[id_] = _gone(session, portfolio.id, id_)
                 continue
             if state is State.READING or proposals.token(session, p, q) != chosen[id_].seen:
@@ -866,6 +883,8 @@ def _approve(
             if not chosen[id_].another and (same := _asks_if_same(session, p)) is not None:
                 refused[id_] = same
                 continue
+            renaming = proposals.renamed_tag(session, p) if kind is Kind.TAG_NAME else None
+            old_key = None if renaming is None else renaming.name_key
             about = None if q is None else q.about
             if isinstance(about, Import) and not proposals.types_agree(p, about, typed):
                 refused[id_] = "proposal_changed"
@@ -877,7 +896,7 @@ def _approve(
                 with session.begin_nested():
                     code = _refusal(
                         lambda p=p, q=q: _record(  # type: ignore[misc]
-                            session, settings, portfolio, user, p, q, healths
+                            session, settings, portfolio, user, p, q, healths, renamed
                         )
                     )
                     if code is not None:
@@ -887,6 +906,9 @@ def _approve(
             except _Refused:
                 continue  # nothing of it is kept
             approved.append(id_)
+            if renaming is not None and old_key is not None:
+                renamed[old_key] = renaming.name
+                renamed.pop(renaming.name_key, None)  # that name is this tag's now
             if kind is Kind.TRANSFER and p.answer["answer"] == "arrival":
                 receiver = session.get_one(Account, p.answer["account"])
                 healths[receiver.id] = account_health(session, receiver)

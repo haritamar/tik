@@ -261,7 +261,7 @@ What Data refuses at once (a fund or bond the portfolio doesn't hold, no propert
 - Approving stops only the months that were shown. One that comes to be missing after the suggestion was sent goes on being suggested.
 - A tag is kept by its id and when it was made, so a name for a deleted tag never goes to a later one. What waits about a property ends when it is deleted.
 - That another of the person's portfolios has the name is said only to the person, when they approve: the connection is to one portfolio, and hears nothing of the others.
-- Approved together, tags are added to securities before a tag gets another name (after it, when they go by the new one), and an address is answered before a new one takes its place.
+- Approved together, tags are added to securities before a tag gets another name (after it, when they go by the new one; the old name then means the same tag, and tags the new name already gave the security count as approved), and an address is answered before a new one takes its place.
 
 **Questions of a waiting file** (decided with the maintainer, 25/12/2026; #424, #487). Besides an unknown action's type, an assistant can answer what else the file's card asks (all that `ImportPatch` takes, and whether its rows were added already), since the email a file came with often says it:
 
