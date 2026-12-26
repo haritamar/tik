@@ -318,9 +318,10 @@ def test_a_rebuild_that_holds_the_database_gets_the_same_answer(
     address = ask(ready)["address"]
     with monkeypatch.context() as during:
         rebuild_begins_meanwhile(during)
-        during.setattr(sent_files, "refuse", locked)
+        during.setattr(sent_files, "give_back", locked)
         error(post(ready, address), 409, "rebuild_running")
-    assert places(ready)[0].status is SentStatus.ADDRESS
+    [place] = places(ready)
+    assert place.status is SentStatus.ADDRESS and place.until > datetime.now(UTC)
     assert prepared(ready) == []
 
 
