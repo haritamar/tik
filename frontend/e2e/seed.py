@@ -53,6 +53,17 @@ ADDED_SOURCE = "Insurance bill, email of 03/05 with a rather long description of
 VALUES_PORTFOLIOS = {"he": "Assistant values he", "en": "Assistant values en"}
 VALUES_SOURCE = "Appraisal for the bank, email of 03/05 with a rather long description of its own"
 
+# A mortgage's yearly statement an assistant prepared (addedMortgage.spec.ts): again a portfolio per
+# language, each with a property bought in 2022 and a statement of 2023, of two loans, that waits.
+MORTGAGE_PORTFOLIOS = {"he": "Assistant mortgage he", "en": "Assistant mortgage en"}
+MORTGAGE_SOURCE = "Yearly mortgage statement of 2023, with a rather long description of its own"
+MORTGAGE_YEAR = 2023
+# Each loan's number, and its principal and interest a month and what is owed at the year's end.
+LOANS = [
+    ("12-3456789-01", Decimal(1000), Decimal(500), Decimal(388000)),
+    ("12-3456789-02", Decimal(700), Decimal("300.50"), Decimal(200000)),
+]
+
 
 def old_files(folder: Path) -> list[Path]:
     """The second portfolio's reports: two statements, a transactions export, a holdings report."""
@@ -255,6 +266,74 @@ def assistant_values(session: object, settings: object, language: str) -> None:
     session.commit()
 
 
+def loan_figures(principal: Decimal, interest: Decimal, owed: Decimal) -> list[dict[str, object]]:
+    """Every figure tik needs of a loan, each with the document's words; the rest are 0."""
+    from tik.importers.added_mortgage import LOAN_FIGURES, MONTHS
+
+    month = principal + interest
+    stated = dict.fromkeys(MONTHS, month) | {
+        "paid": month * 12,
+        "principal": principal * 12,
+        "interest": interest * 12,
+        "parts": month * 12,
+        "owed_principal": owed,
+        "owed": owed,
+    }
+    figures: list[dict[str, object]] = []
+    for name in LOAN_FIGURES:
+        amount = stated.get(name, Decimal(0))
+        words = f"The line of {name} in the bank's table of the loan's year: {amount:,.2f}"
+        figures.append({"name": name, "amount": f"{amount:f}", "source_text": words})
+    return figures
+
+
+def assistant_mortgage(session: object, settings: object, language: str) -> None:
+    """A portfolio with a property and a yearly statement of its mortgage that waits."""
+    from sqlalchemy.orm import Session
+
+    from tik.api.previews import build_preview, previewed, store_preview_on
+    from tik.config import Settings
+    from tik.db.enums import Occupancy, PropertyValueKind
+    from tik.db.models import Portfolio
+    from tik.importers.added_mortgage import write_statement
+    from tik.importers.base import ReportFile
+    from tik.ingest.added_rows import ASSISTANT
+    from tik.ingest.staging import ImportService
+    from tik.properties import Value, add_property
+
+    assert isinstance(session, Session) and isinstance(settings, Settings)
+    today = date.today()
+    portfolio = Portfolio(name=MORTGAGE_PORTFOLIOS[language])
+    session.add(portfolio)
+    session.flush()
+    home = add_property(
+        session,
+        portfolio,
+        name="Example Street 2",
+        country="IL",
+        occupancy=Occupancy.LIVED_IN,
+        first=Value(date(2022, 1, 1), Decimal(1000000), PropertyValueKind.PURCHASE),
+        today=today,
+        index_series=None,
+    )
+    session.commit()
+
+    service = ImportService(session, settings, portfolio.id, today=today)
+    statement = write_statement(
+        account=home.account_id,
+        source=MORTGAGE_SOURCE,
+        year=MORTGAGE_YEAR,
+        balance_date=f"{MORTGAGE_YEAR}-12-31",
+        loans=[(number, loan_figures(*amounts)) for number, *amounts in LOANS],
+    )
+    waiting = service.stage_mortgage(ReportFile(f"{MORTGAGE_SOURCE}.json", statement))
+    waiting.ready_at = waiting.imported_at
+    waiting.summary_json = {**(waiting.summary_json or {}), ASSISTANT: "Helper"}
+    session.flush()
+    store_preview_on(waiting, build_preview(service, waiting, previewed(service, waiting)), by=None)
+    session.commit()
+
+
 def tik(*args: str) -> None:
     # `tik import` asks before creating the portfolio and before each commit: answer yes.
     answers = "y\n" * 50
@@ -305,6 +384,8 @@ def main(data_dir: str) -> None:
             assistant_rows(session, get_settings(), language)
         for language in VALUES_PORTFOLIOS:
             assistant_values(session, get_settings(), language)
+        for language in MORTGAGE_PORTFOLIOS:
+            assistant_mortgage(session, get_settings(), language)
     db.close()
 
 
