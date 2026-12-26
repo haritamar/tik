@@ -505,14 +505,27 @@ describe("similar homes sold", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    ["address", "Sales at this address on nadlan.gov.il"],
+    ["street", "Sales in this street on nadlan.gov.il"],
+    ["neighborhood", "Sales in this neighbourhood on nadlan.gov.il"],
+  ])("says that the link opens the page of the %s", async (view, name) => {
+    const url = URL_OF_DEALS.replace("view=address", `view=${view}`);
+    serve({ ...FLAT, nadlan_url: url }, [FOUND]);
+    renderWithProviders(<RealEstatePage />);
+    expect(await screen.findByRole("link", { name })).toHaveAttribute("href", url);
+  });
+
   it("keeps the link pasted in the details", async () => {
     serve({ ...FLAT, values: FLAT.values.map((v) => ({ ...v, ...TYPED })) }, [FOUND], "bad_link");
     renderWithProviders(<RealEstatePage />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit the details of The flat" }));
-    const field = screen.getByLabelText("Link to the address on nadlan.gov.il");
+    const field = screen.getByLabelText("Link to its page on nadlan.gov.il");
     fireEvent.change(field, { target: { value: ` ${URL_OF_DEALS} ` } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/isn't a link to an address/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/isn't a link to an address, a street or a neighbourhood/),
+    ).toBeInTheDocument();
     expect(sent[0]?.body).toMatchObject({ nadlan_link: URL_OF_DEALS });
   });
 });

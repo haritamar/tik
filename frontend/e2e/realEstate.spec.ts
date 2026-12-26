@@ -94,7 +94,7 @@ test("a property is added, valued and shown by year", async ({ page }, info) => 
     .fill("https://www.nadlan.gov.il/?view=address&id=1&page=rent");
   await details.getByRole("button", { name: s.form.save }).click();
   await expect(details).toBeHidden();
-  await expect(card.getByRole("link", { name: s.sales.link })).toHaveAttribute(
+  await expect(card.getByRole("link", { name: s.sales.link.address })).toHaveAttribute(
     "href",
     "https://www.nadlan.gov.il/?view=address&id=1&page=deals",
   );

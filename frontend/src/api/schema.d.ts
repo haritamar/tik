@@ -6405,7 +6405,7 @@ export interface components {
       house_price_index: string | null;
       /**
        * Nadlan Url
-       * @description its address's page of deals on nadlan.gov.il
+       * @description the page of deals of its address, street or neighbourhood on nadlan.gov.il
        */
       nadlan_url: string | null;
       /**
@@ -7317,7 +7317,7 @@ export interface components {
       index_series?: string | null;
       /**
        * Nadlan Link
-       * @description a link to the address's page on nadlan.gov.il, of which only the number is kept; only in Israel
+       * @description a link to the page of its address, street or neighbourhood on nadlan.gov.il, of which only the kind and the number are kept; only in Israel
        */
       nadlan_link?: string | null;
       /**
@@ -7434,7 +7434,7 @@ export interface components {
       to_pay: string | null;
       /**
        * Nadlan Url
-       * @description its address's page of deals on nadlan.gov.il
+       * @description the page of deals of its address, street or neighbourhood on nadlan.gov.il
        */
       nadlan_url: string | null;
       location: components["schemas"]["PropertyLocationOut"];
@@ -7482,7 +7482,7 @@ export interface components {
       index_series?: string | null;
       /**
        * Nadlan Link
-       * @description a link to the address's page on nadlan.gov.il, of which only the number is kept; only in Israel
+       * @description a link to the page of its address, street or neighbourhood on nadlan.gov.il, of which only the kind and the number are kept; only in Israel
        */
       nadlan_link?: string | null;
     };

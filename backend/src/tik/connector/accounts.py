@@ -83,8 +83,9 @@ class PropertyAbout(BaseModel):
         "value stays flat"
     )
     sales_link: str | None = Field(
-        description="the page of sales at its address on nadlan.gov.il, for the person to open and "
-        "look at themselves: never open or read it for them"
+        description="the page of sales at its address, or in its street or neighbourhood, on "
+        "nadlan.gov.il, for the person to open and look at themselves: never open or read "
+        "it for them"
     )
     values: list[SavedValue] = Field(description="its saved values, by day")
 
@@ -250,7 +251,7 @@ def _text(a: AccountAbout, number_left_out: bool, may_prepare: bool) -> str:
             said.append("saved values: " + ", ".join(value_words(v, a.currency) for v in p.values))
         if p.sales_link is not None:
             said.append(
-                f"sales at its address, for the person to open themselves and never you: "
+                f"sales at or near its address, for the person to open themselves and never you: "
                 f"{p.sales_link}"
             )
     else:

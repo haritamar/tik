@@ -493,9 +493,15 @@ def test_an_area_that_isnt_listed_any_more_isnt_approved(
         ({"house_price_index": "national"}, "send the city"),
         ({"city": "Nowhere"}, "send `national`"),
         (ABROAD | {"sales_link": PAGE}, "only for a property in Israel"),
-        ({"sales_link": "https://www.nadlan.gov.il/?view=street&id=1"}, "an address's page"),
-        ({"sales_link": "https://nadlan.gov.il.example.com/?view=address&id=1"}, "address's page"),
-        ({"sales_link": "Example 12, Haifa"}, "an address's page"),
+        (
+            {"sales_link": "https://www.nadlan.gov.il/?view=city&id=1"},
+            "a street or a neighbourhood",
+        ),
+        (
+            {"sales_link": "https://nadlan.gov.il.example.com/?view=address&id=1"},
+            "page of an address",
+        ),
+        ({"sales_link": "Example 12, Haifa"}, "page of an address"),
     ],
 )
 def test_an_index_or_a_link_that_is_refused(
@@ -545,7 +551,7 @@ def test_from_a_districts_index_to_the_national_one(ready: Assistant) -> None:
     assert homes_of(a)[0]["index_series"] == NATIONAL
 
 
-def test_the_link_the_person_gave_is_kept_by_its_number(ready: Assistant) -> None:
+def test_the_link_the_person_gave_is_kept_by_its_kind_and_number(ready: Assistant) -> None:
     a = ready
     propose(a, sales_link="https://www.nadlan.gov.il/?view=address&id=123&page=rent&x=secret")
     [p] = shown(a)
@@ -556,14 +562,15 @@ def test_the_link_the_person_gave_is_kept_by_its_number(ready: Assistant) -> Non
     approve(a, p)
     [home] = homes_of(a)
     assert home["nadlan_url"] == PAGE and about(a)["sales_link"] == PAGE
-    text = change(a, home["account_id"], sales_link=PAGE.replace("123", "456"))[1]
-    assert "the link to the sales at its address" in text
+    street = "https://www.nadlan.gov.il/?view=street&id=456&page=deals"
+    text = change(a, home["account_id"], sales_link=street)[1]
+    assert "the link to the sales at or near its address" in text
     [p] = shown(a)
     assert p["details"]["changes"] == [
-        {"field": "nadlan_page", "now": PAGE, "proposed": PAGE.replace("123", "456")}]  # fmt: skip
+        {"field": "nadlan_page", "now": PAGE, "proposed": street}]  # fmt: skip
     assert p["details"]["house_price_index"] is None
     assert approve(a, p)["not_approved"] == []
-    assert homes_of(a)[0]["nadlan_url"] == PAGE.replace("123", "456")
+    assert homes_of(a)[0]["nadlan_url"] == street
 
 
 def test_a_property_proposed_before_tik_took_an_index_is_still_added(ready: Assistant) -> None:
