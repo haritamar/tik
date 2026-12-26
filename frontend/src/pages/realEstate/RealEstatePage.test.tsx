@@ -960,6 +960,79 @@ describe("a price paid in several payments", () => {
     });
   });
 
+  describe("a purchase day moved past what a file says was paid", () => {
+    const paidInFile = {
+      ...FLAT,
+      payments_in_rows: true,
+      paid_days_in_rows: ["2022-02-01", "2022-03-01", "2023-06-01"],
+    };
+    const save = (box: HTMLElement, name: string) => {
+      fireEvent.click(within(box).getByRole("button", { name }));
+    };
+
+    it("asks once when it leaves some more than a year before it", async () => {
+      const box = await openForm(paidInFile);
+      type(box, /^Purchase date/, "2024-03-01");
+      save(box, "Save");
+      expect(within(box).getByRole("alert")).toHaveTextContent(
+        /more than a year before this purchase date, the earliest on 01\/02\/2022/,
+      );
+      expect(sent).toEqual([]);
+      // Another day is asked about anew.
+      type(box, /^Purchase date/, "2025-03-01");
+      expect(within(box).queryByRole("alert")).toBeNull();
+      save(box, "Save");
+      save(box, "Save anyway");
+      await waitFor(() => {
+        expect(sent[0]?.body).toMatchObject({ first_value: { date: "2025-03-01" } });
+      });
+    });
+
+    it("asks about them together with a typed cost", async () => {
+      const box = await openForm(paidInFile);
+      type(box, /^Purchase date/, "2024-03-01");
+      type(box, /^Date of cost 1/, "2001-01-01");
+      save(box, "Save");
+      const [file, typed] = within(box).getAllByRole("alert");
+      expect(file).toHaveTextContent("01/02/2022");
+      expect(typed).toHaveTextContent("before the purchase: 01/01/2001");
+      save(box, "Save anyway");
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+    });
+
+    it("asks when a known value becomes a purchase on its own day", async () => {
+      const known = { ...TYPED, id: 1, month_only: false, amount: "900000" };
+      const box = await openForm({
+        ...paidInFile,
+        values: [{ ...known, date: "2024-03-01", kind: "known_value" }],
+      });
+      fireEvent.click(within(box).getByRole("radio", { name: /bought/i }));
+      type(box, /^Purchase date/, "2024-03-01");
+      type(box, /^Purchase price/, "900000");
+      save(box, "Save");
+      expect(within(box).getByRole("alert")).toHaveTextContent("01/02/2022");
+      expect(sent).toEqual([]);
+    });
+
+    it.each([
+      ["within a year of them", paidInFile, "2023-02-01"],
+      [
+        "where it was, saved before",
+        { ...paidInFile, paid_days_in_rows: ["2001-01-01"] },
+        "2022-03-01",
+      ],
+    ])("asks nothing with the day %s", async (_, property, day) => {
+      const box = await openForm(property);
+      type(box, /^Purchase date/, day);
+      save(box, "Save");
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+    });
+  });
+
   it("asks nothing of a payment from shortly before the purchase", async () => {
     const box = await openForm(FLAT);
     fireEvent.click(within(box).getByRole("checkbox", { name: /Paid in several payments/ }));

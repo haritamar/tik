@@ -773,6 +773,7 @@ export const FLAT: S["PropertyOut"] = {
   costs: [{ id: 1, amount: "30000", date: null, kind: null }],
   payments: [],
   payments_in_rows: false,
+  paid_days_in_rows: [],
   to_pay: null,
   nadlan_url: null,
   location: { check: null, matched: null, latitude: null, longitude: null },

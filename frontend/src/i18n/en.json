@@ -3278,6 +3278,7 @@
       "toPay": "Still to pay the seller: {{amount}}",
       "paymentsAbove": "The payments come to {{paid}}, more than the price of {{price}}. Index linkage paid on top of the contract price is a cost of buying, not part of the price: enter it under the costs of buying.",
       "longBefore": "These dates are more than a year before the purchase: {{days}}. Correct them, or save again if they are right.",
+      "fileLongBefore": "A file you added lists payments of the price or costs of buying from more than a year before this purchase date, the earliest on {{day}}. They would count on the purchase date. Correct it, or save again if it is right.",
       "saveAnyway": "Save anyway",
       "costKinds": {
         "none": "Kind: not said",

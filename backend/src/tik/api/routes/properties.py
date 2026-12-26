@@ -21,7 +21,7 @@ from tik.analytics.loan_interest import InterestBasis, LoanInterest, last_due
 from tik.analytics.loans import prepared_years
 from tik.analytics.market import Market
 from tik.analytics.property_returns import Figures, property_figures
-from tik.analytics.property_value import PropertyEstimate, load_home
+from tik.analytics.property_value import FOR_PURCHASE, PropertyEstimate, load_home
 from tik.analytics.returns import Return
 from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
 from tik.api.deps import (
@@ -101,6 +101,7 @@ from tik.reconcile.typed_rows import (
     Cost,
     Payment,
     costs_of,
+    is_typed,
     payments_of,
     purchase_day,
     replace_costs,
@@ -172,7 +173,7 @@ def _location(details: Property) -> PropertyLocationOut:
 
 def _out(session: Session, details: Property) -> PropertyOut:
     account = session.get_one(Account, details.account_id)
-    rows = session.scalars(select(Transaction).where(Transaction.account_id == account.id))
+    rows = session.scalars(select(Transaction).where(Transaction.account_id == account.id)).all()
     home = load_home(session, account, rows)
     bought = purchase_day(session, account.id)
     found = None if home is None else PropertyEstimate.of(account.id, home, local_today())
@@ -187,6 +188,8 @@ def _out(session: Session, details: Property) -> PropertyOut:
                                      paid_by=p.paid_by or PaidBy.OWNER)
                   for p in payments_of(session, account.id) if bought is not None],
         payments_in_rows=stated_by_file(session, account.id, PropertyItem.PURCHASE_PAYMENT),
+        paid_days_in_rows=sorted({t.value_date for t in rows
+                                  if t.property_item in FOR_PURCHASE and not is_typed(t)}),
         to_pay=None if home is None or not home.payments else home.to_seller(local_today()),
         nadlan_url=nadlan_url(details.nadlan_page),
         location=_location(details),

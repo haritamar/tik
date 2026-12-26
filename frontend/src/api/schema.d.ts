@@ -7267,6 +7267,11 @@ export interface components {
        */
       payments_in_rows: boolean;
       /**
+       * Paid Days In Rows
+       * @description the days on which a file's rows say that something was paid for the purchase (the price or the costs of buying), each once, the oldest first; those from before the purchase count on its day
+       */
+      paid_days_in_rows: string[];
+      /**
        * To Pay
        * @description what of the price the payments counted don't cover yet, owed to the seller; null when none are listed (all of it counts on the purchase day)
        */

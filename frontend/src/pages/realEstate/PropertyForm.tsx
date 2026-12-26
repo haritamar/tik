@@ -252,9 +252,17 @@ export function PropertyForm({
       daysBetween(day, date) > 365 &&
       !(date === start?.date && savedDays.has(day)),
   );
-  const longBeforeKey = [date, ...longBefore].join();
+  // A file's rows count on the purchase day too. The form doesn't show them, so it is the purchase
+  // day that may be wrong: asked only when that is new.
+  const fileLongBefore =
+    from === "bought" && isDay(date) && !(start?.kind === "purchase" && date === start.date)
+      ? (property?.paid_days_in_rows ?? []).filter((day) => daysBetween(day, date) > 365)
+      : [];
+  const firstInFile = fileLongBefore[0];
+  const anyLongBefore = longBefore.length > 0 || firstInFile !== undefined;
+  const longBeforeKey = [date, ...longBefore, "file", ...fileLongBefore].join();
   const [askedLongBefore, setAskedLongBefore] = useState("");
-  const asksLongBefore = longBefore.length > 0 && askedLongBefore === longBeforeKey;
+  const asksLongBefore = anyLongBefore && askedLongBefore === longBeforeKey;
   const wrong = (field: keyof typeof needed, text: string): ReactNode =>
     tried && needed[field] ? text : undefined;
   const amountText = t("realEstate.form.required.amount");
@@ -263,7 +271,7 @@ export function PropertyForm({
   function submit() {
     setTried(true);
     if (Object.values(needed).some(Boolean) || use === null || from === null) return;
-    if (longBefore.length > 0 && !asksLongBefore) {
+    if (anyLongBefore && !asksLongBefore) {
       setAskedLongBefore(longBeforeKey);
       return;
     }
@@ -804,7 +812,12 @@ export function PropertyForm({
             </Box>
           )}
           {national && <Note tone="soft">{t("realEstate.form.nationalChosen")}</Note>}
-          {asksLongBefore && (
+          {asksLongBefore && firstInFile !== undefined && (
+            <Note tone="warn" role="alert">
+              {t("realEstate.form.fileLongBefore", { day: formatDate(firstInFile) })}
+            </Note>
+          )}
+          {asksLongBefore && longBefore.length > 0 && (
             <Note tone="warn" role="alert">
               {t("realEstate.form.longBefore", {
                 days: [...new Set(longBefore)]
