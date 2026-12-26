@@ -3685,13 +3685,18 @@
     "reasonHint": "Only you see it.",
     "send": "Send to the administrator",
     "sent": "Sent. The answer will show here, which can take a day or two.",
+    "correct": "Correct",
+    "correctNote": "This one is sent in place of the one that waits.",
+    "withdraw": "Take back",
+    "withdrawn": "Taken back. You can suggest it again.",
     "mine": "What you suggested",
     "sentOn": "Sent on {{date}}",
     "statuses": {
       "waiting": "waiting for the administrator",
       "accepted": "accepted",
       "declined": "declined",
-      "ended": "no longer needed"
+      "ended": "no longer needed",
+      "withdrawn": "you took it back"
     },
     "approvedNote": "The administrator approved these values, which were suggested with a source:",
     "links": "Where it is stated",
@@ -3705,7 +3710,9 @@
       "day_not_needed": "This portfolio didn't hold the security on that day, so it needs no price for it.",
       "already_known": "tik already has this value.",
       "declined": "The administrator declined this value. You can send it again with another link.",
-      "too_many_open": "20 of your suggestions are waiting, the most there can be. Try again after some are answered."
+      "too_many_open": "20 of your suggestions are waiting, the most there can be. Try again after some are answered.",
+      "suggestion_not_waiting": "This suggestion isn't waiting any more, so it can't be changed or taken back.",
+      "suggestion_not_found": "This suggestion isn't there any more."
     }
   }
 }

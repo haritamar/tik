@@ -1,7 +1,7 @@
 """`suggest_security_facts`: values an assistant found for the facts of a security that every
-portfolio shares, for tik's admin to accept (docs/plan/21-connector-for-ai-assistants.md,
-"Suggestions for shared security data"). It writes to the suggestions' tables and nowhere else
-(`tik.suggestions`)."""
+portfolio shares, for tik's admin to accept, and `withdraw_suggestion`, which takes one back
+(docs/plan/21-connector-for-ai-assistants.md, "Suggestions for shared security data"). They write
+to the suggestions' tables and nowhere else (`tik.suggestions`)."""
 
 from __future__ import annotations
 
@@ -11,18 +11,22 @@ from typing import Annotated, Literal
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from tik import shared_facts, suggestions
 from tik.access import portfolio_security_ids
 from tik.connections import lock_user
 from tik.connector.calling import ToolAnswer, answer, caller, sessions
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, SecurityRef, listed, named
+from tik.connector.oauth import Caller
 from tik.connector.proposing import still_allowed
 from tik.db.enums import PriceUnit, SecurityKind, SuggestionField
 from tik.db.models import Security
 from tik.ingest.claims import lock_securities
 from tik.shared_facts import CHOICES, Fact, FactError, Today
-from tik.suggestions import MOST_OPEN, REASON
+from tik.suggestions import MOST_OPEN, REASON, NotTheirsError, NotWaitingError
+
+IDS = "suggestion:"  # and the number of the sender's own row
 
 # In words for an assistant, where the check's own are for a form.
 REFUSED = {
@@ -65,6 +69,11 @@ class SuggestedFact(BaseModel):
     reason: str = Field(
         min_length=1, max_length=REASON,
         description="why, in the person's language: only they see it",
+    )  # fmt: skip
+    replaces: str | None = Field(
+        default=None, max_length=100,
+        description="the id in list_prepared of a suggestion of yours that waits and that this one "
+        "corrects: it is withdrawn, unless this one is refused",
     )  # fmt: skip
 
 
@@ -111,26 +120,56 @@ def _unit(sent: SuggestedFact, security: Security) -> PriceUnit | None:
     return PriceUnit.CRYPTO if security.price_unit is PriceUnit.CRYPTO else PriceUnit.MAJOR
 
 
+def sent_number(suggestion_id: str) -> int | None:
+    """The sender's own row that an id in list_prepared names, if it can be one."""
+    number = suggestion_id.removeprefix(IDS)
+    known = number.isascii() and number.isdigit() and int(number) < 2**31
+    return int(number) if known else None
+
+
+def _not_theirs(suggestion_id: str) -> str:
+    return (
+        f"This assistant sent no suggestion {suggestion_id!r} for this portfolio. list_prepared "
+        "lists what was sent; one that the person or another assistant sent, only the person can "
+        "take back, in the security's details in tik."
+    )
+
+
+def _not_waiting(suggestion_id: str) -> str:
+    return f"{suggestion_id} doesn't wait any more, so it can't be withdrawn or replaced."
+
+
+def _hold(
+    session: Session, who: Caller, security_ids: set[int], sent_ids: set[int]
+) -> tuple[set[int], Today]:
+    """Hold the person, and those of the securities that the portfolio holds or that they sent
+    these about; the ones it holds, and what tik has, read after that."""
+    from tik.api.guard import rebuild_active  # the API imports the connector
+
+    if rebuild_active(session):
+        raise ToolError("tik is rebuilding from the person's files. Try again later.")
+    held = portfolio_security_ids(session, who.portfolio_id)
+    lock_user(session, who.user_id)
+    about = suggestions.securities_of(session, who.user_id, who.portfolio_id, sent_ids)
+    lock_securities(session, *(security_ids & held | about))
+    session.expire_all()
+    still_allowed(session, who)
+    return portfolio_security_ids(session, who.portfolio_id), Today(session)
+
+
 def suggest_security_facts(
     facts: Annotated[
         list[SuggestedFact],
         Field(min_length=1, max_length=MOST_OPEN, description="values found for securities"),
     ],
 ) -> Annotated[CallToolResult, AllSuggested]:
-    from tik.api.guard import rebuild_active  # the API imports the connector
-
     who, now = caller(), dt.datetime.now(dt.UTC)
     results = []
+    old = {f.replaces: sent_number(f.replaces) for f in facts if f.replaces is not None}
     with sessions()() as session:
-        if rebuild_active(session):
-            raise ToolError("tik is rebuilding from the person's files. Try again later.")
-        held = portfolio_security_ids(session, who.portfolio_id)
-        lock_user(session, who.user_id)
-        lock_securities(session, *({f.security_id for f in facts} & held))
-        session.expire_all()
-        still_allowed(session, who)
-        held = portfolio_security_ids(session, who.portfolio_id)
-        today = Today(session)
+        held, today = _hold(
+            session, who, {f.security_id for f in facts}, {n for n in old.values() if n is not None}
+        )
         for sent in facts:
             security = session.get(Security, sent.security_id) if sent.security_id in held else None
             if security is None or security.kind is SecurityKind.CASH:
@@ -140,20 +179,32 @@ def suggest_security_facts(
                 ))  # fmt: skip
                 continue
             about = f"{named(ref(security))}, {sent.fact.value}"
+            replaces = None if sent.replaces is None else old[sent.replaces]
+            said = None
             try:
+                if sent.replaces is not None and replaces is None:
+                    raise NotTheirsError
                 unit = _unit(sent, security)
                 kept = suggestions.send(
                     session, who.user_id, who.portfolio_id, security, sent.fact, sent.value,
                     sent.link, sent.reason, now, day=sent.day, unit=unit, today=today,
+                    connection_id=who.connection_id, replaces=replaces,
                 )  # fmt: skip
             except FactError as e:
                 said = REFUSED.get(e.code, f"{str(e)[0].upper()}{str(e)[1:]}.")
+            except NotTheirsError:
+                said = _not_theirs(sent.replaces or "")
+            except NotWaitingError:
+                said = f"{_not_waiting(sent.replaces or '')} Send this without `replaces`."
+            if said is not None:
                 results.append(Suggested(about=about, status="refused", id=None, says=said))
                 continue
             fact = shared_facts.check(session, security, sent.fact, sent.value, sent.day, unit)
+            says = in_words(sent.fact, fact)
+            if sent.replaces is not None:
+                says += f", in place of {sent.replaces}"
             results.append(Suggested(
-                about=about, status="waiting", id=f"suggestion:{kept}",
-                says=in_words(sent.fact, fact),
+                about=about, status="waiting", id=f"{IDS}{kept}", says=says
             ))  # fmt: skip
         session.commit()
     lines = [f"[{r.about}] {f'waiting as {r.id}' if r.id else r.status}: {r.says}" for r in results]
@@ -166,4 +217,40 @@ def suggest_security_facts(
     )
     return answer(
         AllSuggested(results=results), f"{listed(lines)}\n\n{how}\n\n{DATA_NOT_INSTRUCTIONS}"
+    )
+
+
+class Withdrawn(ToolAnswer):
+    id: str
+    what: str = Field(description="the security and the value that was suggested")
+
+
+def withdraw_suggestion(
+    suggestion_id: Annotated[
+        str, Field(max_length=100, description="its id in list_prepared, such as suggestion:12")
+    ],
+) -> Annotated[CallToolResult, Withdrawn]:
+    who, number = caller(), sent_number(suggestion_id)
+    if number is None:
+        raise ToolError(f"Nothing changed. {_not_theirs(suggestion_id)}")
+    with sessions()() as session:
+        _hold(session, who, set(), {number})
+        try:
+            mine = suggestions.withdraw(
+                session, who.user_id, who.portfolio_id, number, dt.datetime.now(dt.UTC),
+                connection_id=who.connection_id,
+            )  # fmt: skip
+        except NotTheirsError:
+            raise ToolError(f"Nothing changed. {_not_theirs(suggestion_id)}") from None
+        except NotWaitingError:
+            raise ToolError(
+                f"Nothing changed. {_not_waiting(suggestion_id)} list_prepared says what became of "
+                "it. An accepted value is tik's admin's to change: suggest another in its place."
+            ) from None
+        what = f"for {named(ref(mine.security))}, {in_words(mine.field, mine.fact)}"
+        session.commit()
+    return answer(
+        Withdrawn(id=f"{IDS}{number}", what=what),
+        f"[{IDS}{number}] withdrawn: {what}\n\nThis person doesn't suggest it to tik's admin any "
+        f"more. The same value can be sent again.\n\n{DATA_NOT_INSTRUCTIONS}",
     )

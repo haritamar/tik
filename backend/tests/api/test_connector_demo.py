@@ -54,6 +54,7 @@ WRITING: dict[str, dict[str, Any]] = {
         "security_id": 1, "fact": "fee", "value": "0.2", "reason": "r",
         "link": "https://fund.example/fees",
     }]},
+    "withdraw_suggestion": {"suggestion_id": "suggestion:1"},
     "update_account": {"account_id": 1, "name": "Mine now"},
     "stage_property_values": {"account_id": 1, "source": "an appraisal", "values": [{
         "date": "2025-03-10", "kind": "appraisal", "currency": "ILS", "amount": "100",

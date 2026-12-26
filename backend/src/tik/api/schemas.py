@@ -598,6 +598,9 @@ class SuggestionIn(In):
     unit: PriceUnit | None = Field(None, description="a price's; the security's own when left out")
     link: str = Field(max_length=500, description="https, on a public website")
     reason: str = Field("", max_length=500, description="for the sender's own list only")
+    replaces: Id | None = Field(
+        None, description="the id in `mine` of one that waits, which this one is sent instead of"
+    )
 
 
 class SuggestionOut(Out):
@@ -609,9 +612,10 @@ class SuggestionOut(Out):
     link: str
     reason: str
     sent_at: datetime
-    status: Literal["waiting", "accepted", "declined", "ended"] = Field(
+    status: Literal["waiting", "accepted", "declined", "ended", "withdrawn"] = Field(
         description="declined shows a day or two after it was sent. ended: tik has this value from "
-        "elsewhere, or the portfolio doesn't hold the security any more"
+        "elsewhere, or the portfolio doesn't hold the security any more. withdrawn: this person "
+        "took it back"
     )
 
 

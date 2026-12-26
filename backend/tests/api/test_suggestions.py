@@ -26,6 +26,7 @@ from tik.db.enums import (
     Institution,
     PriceSource,
     PriceUnit,
+    Region,
     Role,
     SecurityKind,
     SplitSource,
@@ -34,6 +35,7 @@ from tik.db.enums import (
 )
 from tik.db.models import (
     Account,
+    Connection,
     FundMetadata,
     HoldingsSnapshot,
     Import,
@@ -1195,6 +1197,348 @@ def test_an_assistant_waits_for_a_rebuild(
     one = {"security_id": fund, "fact": "fee", "value": "0.5", "link": PAGE, "reason": WHY}
     said = a.call("suggest_security_facts", facts=[one]).json()["result"]
     assert said["isError"] is True and "rebuilding" in said["content"][0]["text"]
+
+
+# --- taking one back (#510) ---------------------------------------------------------------------
+
+
+def back(b: Browser, sid: int, number: int | None = None) -> Any:
+    """Withdraw the person's only one, or that one."""
+    if number is None:
+        [mine] = details(b, sid)["mine"]
+        number = mine["id"]
+    return b.client.delete(f"/api/securities/{sid}/suggestions/{number}")
+
+
+def test_one_that_waits_can_be_taken_back_and_sent_again(a: Assistant, fund: int) -> None:
+    b = a.browser
+    [first] = sent(b, fund)["mine"]
+    for _ in range(2):  # twice is the same as once
+        resp = back(b, fund)
+        assert resp.status_code == 200
+        assert [m["status"] for m in resp.json()["mine"]] == ["withdrawn"]
+    assert asked(b) == []
+    b.enter(MANAGER)
+    earlier(b, timedelta(hours=48))
+    assert statuses(b, fund) == ["withdrawn"]
+    [again] = sent(b, fund)["mine"]
+    assert (again["id"], again["status"], again["link"]) == (first["id"], "waiting", PAGE)
+    [q] = asked(b)
+    assert [k["url"] for k in q["links"]] == [PAGE]
+
+
+def test_only_the_senders_part_goes(a: Assistant, fund: int) -> None:
+    """Of two who sent the same value, with a link each: the admin is still asked, about the
+    other's, and the answer never reaches who took theirs back."""
+    b = a.browser
+    sent(b, fund)
+    second(b, fund)
+    sent(b, fund, link=OTHER_PAGE)
+    [before] = asked(b)
+    b.enter(MANAGER)
+    assert back(b, fund).status_code == 200
+    [q] = asked(b)
+    assert [k["url"] for k in q["links"]] == [OTHER_PAGE]
+    error(decide(b, before, "accept"), 409, "question_changed")
+    assert decide(b, q, "accept").status_code == 204
+    b.enter(MANAGER)
+    [mine] = details(b, fund)["mine"]
+    assert mine["status"] == "withdrawn"
+    assert details(b, fund)["approved"][0]["links"] == []
+    b.enter(OTHER)
+    assert statuses(b, fund) == ["accepted"]
+    b.enter(ADMIN)
+    assert [k["url"] for k in details_links(b, fund)] == [OTHER_PAGE]
+
+
+def details_links(b: Browser, sid: int) -> list[dict[str, Any]]:
+    """An approved value's links, as an admin who holds it sees them."""
+    hold(b, b.portfolio("Admins"), sid)
+    found: list[dict[str, Any]] = details(b, sid)["approved"][0]["links"]
+    return found
+
+
+def test_a_link_that_both_gave_stays(a: Assistant, fund: int) -> None:
+    b = a.browser
+    sent(b, fund)
+    second(b, fund)
+    sent(b, fund)
+    assert back(b, fund).status_code == 200
+    [q] = asked(b)
+    assert [k["url"] for k in q["links"]] == [PAGE]
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["waiting"]
+    assert back(b, fund).status_code == 200
+    assert asked(b) == []
+
+
+def test_a_link_taken_back_isnt_declined_with_the_others(a: Assistant, fund: int) -> None:
+    """The admin wasn't shown it, so sent again it is a source that asks again."""
+    b = a.browser
+    sent(b, fund)
+    back(b, fund)
+    second(b, fund)
+    sent(b, fund, link=OTHER_PAGE)
+    decided(b, "decline")
+    b.enter(MANAGER)
+    sent(b, fund)
+    earlier(b, timedelta(hours=48))
+    assert statuses(b, fund) == ["waiting"]
+    [q] = [q for q in asked(b) if q["status"] == "waiting"]
+    assert [k["url"] for k in q["links"]] == [PAGE]
+
+
+def test_one_declined_but_not_shown_yet_is_taken_back_like_any_other(
+    a: Assistant, fund: int
+) -> None:
+    b = a.browser
+    sent(b, fund)
+    decided(b, "decline")
+    b.enter(MANAGER)
+    resp = back(b, fund)
+    assert resp.status_code == 200
+    assert [m["status"] for m in resp.json()["mine"]] == ["withdrawn"]
+    earlier(b, timedelta(hours=48))
+    assert statuses(b, fund) == ["withdrawn"]  # never that it was declined
+    # Sent again it looks new, and shows the decline a day or two later.
+    [again] = sent(b, fund)["mine"]
+    assert again["status"] == "waiting"
+    assert [q["status"] for q in asked(b)] == ["declined"]
+    b.enter(MANAGER)
+    earlier(b, timedelta(hours=48))
+    assert statuses(b, fund) == ["declined"]
+    error(back(b, fund), 409, "suggestion_not_waiting")
+
+
+def test_one_accepted_meanwhile_or_that_ended_isnt_taken_back(a: Assistant, fund: int) -> None:
+    b = a.browser
+    sent(b, fund)
+    sent(b, fund, "region", "israel")
+    region, fee = details(b, fund)["mine"]
+    [q, _] = asked(b)
+    assert decide(b, q, "accept").status_code == 204
+    with db(b.client).sessions.begin() as s:  # an admin's own form, meanwhile
+        row = s.get(SecurityClassification, fund)
+        if row is None:
+            row = SecurityClassification(security_id=fund, guaranteed=False)
+            s.add(row)
+        row.region, row.updated_at = Region.ISRAEL, datetime.now(UTC)
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["ended", "accepted"]
+    for one in (fee, region):
+        error(back(b, fund, one["id"]), 409, "suggestion_not_waiting")
+        error(send(b, fund, "fee", "0.7", replaces=one["id"]), 409, "suggestion_not_waiting")
+    assert statuses(b, fund) == ["ended", "accepted"]
+
+
+def test_only_ones_own_from_this_portfolio_and_security(a: Assistant, fund: int) -> None:
+    b = a.browser
+    [theirs] = sent(b, fund)["mine"]
+    other = security(b, "6666666")
+    hold(b, pid(b), other)
+    error(back(b, other, theirs["id"]), 404, "suggestion_not_found")
+    error(back(b, fund, 999), 404, "suggestion_not_found")
+    second(b, fund)
+    error(back(b, fund, theirs["id"]), 404, "suggestion_not_found")
+    error(send(b, fund, value="0.7", replaces=theirs["id"]), 404, "suggestion_not_found")
+    assert statuses(b, fund) == []
+    b.enter(MANAGER)
+    with db(b.client).sessions.begin() as s:
+        s.execute(update(Membership).values(role=Role.VIEW))
+    error(back(b, fund, theirs["id"]), 403, "forbidden")
+    assert statuses(b, fund) == ["waiting"]
+
+
+def test_one_is_sent_in_place_of_another_or_neither_changes(a: Assistant, fund: int) -> None:
+    b = a.browser
+    [old] = sent(b, fund)["mine"]
+    code(send(b, fund, value="x", replaces=old["id"]), "bad_fee")
+    assert statuses(b, fund) == ["waiting"]
+    mine = sent(b, fund, value="0.7", replaces=old["id"])["mine"]
+    assert [(m["suggested"]["value"], m["status"]) for m in mine] == [
+        ("0.7", "waiting"), ("0.5", "withdrawn")]  # fmt: skip
+    [q] = asked(b)
+    assert q["suggested"]["value"] == "0.7"
+    # The same value with another source: its own row, which only changes its link.
+    b.enter(MANAGER)
+    mine = sent(b, fund, value="0.7", link=OTHER_PAGE, replaces=mine[0]["id"])["mine"]
+    assert [m["status"] for m in mine] == ["waiting", "withdrawn"]
+    [q] = asked(b)
+    assert [k["url"] for k in q["links"]] == [OTHER_PAGE]
+
+
+def test_replacing_needs_no_room_beside_the_twenty(
+    a: Assistant, fund: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(suggestions, "MOST_OPEN", 1)
+    b = a.browser
+    [old] = sent(b, fund)["mine"]
+    code(send(b, fund, value="0.7"), "too_many_open")
+    sent(b, fund, value="0.7", replaces=old["id"])
+    assert statuses(b, fund) == ["waiting", "withdrawn"]
+
+
+def test_an_early_price_taken_back_says_nothing_of_who_else_sent_it(
+    a: Assistant, fund: int
+) -> None:
+    """Accepted through somebody else, and from before the person's portfolio held it now."""
+    b = a.browser
+    sent(b, fund, "price", **price())
+    back(b, fund)
+    second(b, fund)
+    sent(b, fund, "price", **price())
+    decided(b, "accept")
+    with db(b.client).sessions.begin() as s:
+        mine = select(Account.id).where(Account.portfolio_id == pid_of(s, "Family"))
+        s.execute(
+            update(HoldingsSnapshot)
+            .where(HoldingsSnapshot.account_id.in_(mine))
+            .values(as_of=date(2025, 6, 30))
+        )
+    b.enter(MANAGER)
+    found = details(b, fund)
+    assert [m["status"] for m in found["mine"]] == ["withdrawn"] and found["approved"] == []
+
+
+@pytest.mark.parametrize("on", ["survivor", "duplicate"])
+def test_a_merge_keeps_the_one_its_sender_stands_behind(a: Assistant, fund: int, on: str) -> None:
+    b = a.browser
+    twin = security(b, "6666666")
+    hold(b, pid(b), twin, date(2025, 2, 28))
+    sent(b, fund)
+    sent(b, twin, link=OTHER_PAGE)
+    back(b, fund if on == "survivor" else twin)
+    merged(b, twin, fund)
+    kept = OTHER_PAGE if on == "survivor" else PAGE
+    assert [(m["status"], m["link"]) for m in details(b, fund)["mine"]] == [("waiting", kept)]
+    [q] = asked(b)
+    assert [k["url"] for k in q["links"]] == [kept]
+
+
+def test_a_merge_doesnt_ask_again_for_who_took_it_back(a: Assistant, fund: int) -> None:
+    b = a.browser
+    twin = security(b, "6666666")
+    hold(b, pid(b), twin, date(2025, 2, 28))
+    sent(b, twin, link=OTHER_PAGE)
+    back(b, twin)
+    second(b, fund)
+    sent(b, fund)
+    decided(b, "decline")
+    merged(b, twin, fund)
+    assert [q["status"] for q in asked(b)] == ["declined"]
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["withdrawn"]
+
+
+def test_a_merge_asks_about_a_source_the_survivors_sender_took_back(
+    a: Assistant, fund: int
+) -> None:
+    """The same link, taken back for one security and given for the other: it asks."""
+    b = a.browser
+    twin = security(b, "6666666")
+    sent(b, fund)
+    back(b, fund)
+    b.enter(ADMIN)
+    hold(b, b.portfolio("Third"), fund)
+    sent(b, fund, link=OTHER_PAGE)
+    decided_for(b, fund, "decline")
+    second(b, twin)
+    sent(b, twin)
+    merged(b, twin, fund)
+    [q] = [q for q in asked(b) if q["status"] == "waiting"]
+    assert [k["url"] for k in q["links"]] == [PAGE]
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["withdrawn"]
+
+
+def refused(a: Assistant, tool: str, **arguments: Any) -> str:
+    said = a.call(tool, **arguments).json()["result"]
+    assert said["isError"] is True, said
+    text: str = said["content"][0]["text"]
+    return text
+
+
+def prepared(a: Assistant) -> dict[str, tuple[str, bool]]:
+    data, _ = result(a, "list_prepared")
+    return {p["id"]: (p["status"], p["can_replace"]) for p in data["prepared"]}
+
+
+def test_an_assistant_takes_its_own_back(a: Assistant, fund: int) -> None:
+    b = a.browser
+    a.connect(pid(b), "prepare")
+    one = {"security_id": fund, "fact": "fee", "value": "0.5"}
+    [first] = suggest(a, one)
+    assert prepared(a) == {first["id"]: ("waiting", True)}
+    for _ in range(2):
+        data, text = result(a, "withdraw_suggestion", suggestion_id=first["id"])
+        assert data["id"] == first["id"] and "fee: 0.5%" in data["what"]
+        assert "withdrawn" in text
+    assert prepared(a) == {first["id"]: ("withdrawn", False)}
+    assert asked(b) == []
+    [again] = suggest(a, one)
+    assert again["id"] == first["id"] and prepared(a) == {first["id"]: ("waiting", True)}
+
+
+def test_an_assistant_replaces_its_own(a: Assistant, fund: int) -> None:
+    b = a.browser
+    a.connect(pid(b), "prepare")
+    [old] = suggest(a, {"security_id": fund, "fact": "fee", "value": "0.5"})
+    new = {"security_id": fund, "fact": "fee", "value": "0.7", "replaces": old["id"]}
+    [bad] = suggest(a, new | {"value": "x"})
+    assert bad["status"] == "refused" and prepared(a) == {old["id"]: ("waiting", True)}
+    [kept] = suggest(a, new)
+    assert old["id"] in kept["says"]
+    assert prepared(a) == {kept["id"]: ("waiting", True), old["id"]: ("withdrawn", False)}
+    [q] = asked(b)
+    assert decide(b, q, "accept").status_code == 204
+    said = refused(a, "withdraw_suggestion", suggestion_id=kept["id"])
+    assert "doesn't wait any more" in said and "accepted value" in said
+    [late] = suggest(a, new | {"value": "0.8", "replaces": kept["id"]})
+    assert late["status"] == "refused" and "without `replaces`" in late["says"]
+    for unknown in ("suggestion:x", "suggestion:999"):
+        [none] = suggest(a, new | {"value": "0.8", "replaces": unknown})
+        assert none["status"] == "refused" and "sent no suggestion" in none["says"]
+        assert "sent no suggestion" in refused(a, "withdraw_suggestion", suggestion_id=unknown)
+
+
+def test_an_assistant_leaves_what_it_didnt_send(a: Assistant, fund: int) -> None:
+    """The person's own, another assistant's, and one that two ways sent: only the person."""
+    b = a.browser
+    [mine] = sent(b, fund)["mine"]
+    a.connect(pid(b), "prepare")
+    own = f"suggestion:{mine['id']}"
+    region = {"security_id": fund, "fact": "region", "value": "israel"}
+    fee = {"security_id": fund, "fact": "fee", "value": "0.5"}
+    [first] = suggest(a, region)
+
+    def left(*ids: str) -> None:
+        for one in ids:
+            assert prepared(a)[one] == ("waiting", False)
+            said = refused(a, "withdraw_suggestion", suggestion_id=one)
+            assert "only the person" in said
+            [r] = suggest(a, {**fee, "value": "0.9", "replaces": one})
+            assert r["status"] == "refused"
+
+    left(own)
+    suggest(a, fee)  # the person's own again: still theirs
+    left(own)
+    with db(b.client).sessions.begin() as s:  # as if another assistant had sent it
+        row = s.get_one(SecuritySuggestionSender, int(first["id"].partition(":")[2]))
+        assert row.connection_id is not None
+        s.execute(delete(Connection).where(Connection.id == row.connection_id))
+    a.connect(pid(b), "prepare")
+    left(own, first["id"])
+    assert back(b, fund, int(first["id"].partition(":")[2])).status_code == 200
+
+
+def test_taking_back_waits_for_a_rebuild(
+    a: Assistant, fund: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = a.browser
+    a.connect(pid(b), "prepare")
+    [one] = suggest(a, {"security_id": fund, "fact": "fee", "value": "0.5"})
+    monkeypatch.setattr("tik.api.guard.rebuild_active", lambda _: True)
+    assert "rebuilding" in refused(a, "withdraw_suggestion", suggestion_id=one["id"])
 
 
 # --- two at once --------------------------------------------------------------------------------

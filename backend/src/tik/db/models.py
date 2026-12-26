@@ -990,6 +990,8 @@ class SecuritySuggestionLink(Base):
     first_sent_at: Mapped[datetime] = mapped_column(UTCDateTime)
     # It was there when the value was declined: the value isn't asked about again with it.
     declined_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Everyone who gave it took their suggestion back (#510): the admin isn't shown it.
+    withdrawn_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class SecuritySuggestionSender(Base):
@@ -1029,6 +1031,14 @@ class SecuritySuggestionSender(Base):
     # someone else suggested it before.
     decline_shows_at: Mapped[datetime] = mapped_column(UTCDateTime)
     accepted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # They took it back while it waited (#510). A column and not a status of the suggestion, so the
+    # previous release reads such a row: to it, it waits.
+    withdrawn_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # The assistant's connection that sent it, which alone may take it back through the connector;
+    # none for one sent, or sent again, in the app. Ending the connection clears it.
+    connection_id: Mapped[int | None] = mapped_column(
+        ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
 
 
 class ImportSecurity(Base):

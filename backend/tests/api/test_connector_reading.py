@@ -73,6 +73,7 @@ PREPARE = [
     "propose_value_correction",
     "propose_account",
     "suggest_security_facts",
+    "withdraw_suggestion",
 ]  # `test_connector_rows.py`, `test_connector_values.py`, `test_connector_sales.py`,
 # `test_connector_mortgage.py`, `test_connector_homes.py`, `test_connector_fetching.py`,
 # `test_connector_value_corrections.py`, `test_connector_new_accounts.py`,

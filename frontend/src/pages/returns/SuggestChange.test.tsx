@@ -32,6 +32,7 @@ let isDemo: boolean;
 let failWith: string | null;
 let sent: unknown[];
 let asked: string[];
+let taken: string[];
 
 const fact = (value: string, over: Partial<Schemas["FactOut"]> = {}): Schemas["FactOut"] => ({
   value,
@@ -64,6 +65,7 @@ beforeEach(() => {
   failWith = null;
   sent = [];
   asked = [];
+  taken = [];
   window.localStorage.setItem("tik-language", "en");
   vi.stubGlobal(
     "fetch",
@@ -78,6 +80,12 @@ beforeEach(() => {
         return json([{ id: 1, name: "Mine", locale: "en", role, is_demo: isDemo }]);
       if (path === "/api/me")
         return json({ id: 2, locale: "en", is_local: false, is_admin: isAdmin });
+      if (request.method === "DELETE" && found !== "fail") {
+        taken.push(path);
+        found = { ...found, mine: [mine({ status: failWith ? "accepted" : "withdrawn" })] };
+        if (failWith) return json({ code: failWith, message: "", details: {} }, 409);
+        return json(found);
+      }
       if (path !== "/api/securities/5/suggestions" || found === "fail")
         return json({ code: "internal_error", message: "", details: {} }, 500);
       asked.push(request.method);
@@ -132,7 +140,15 @@ describe("suggesting a change to a security", () => {
     send();
     expect(await screen.findByText(s.sent)).toBeInTheDocument();
     expect(sent).toEqual([
-      { field: "fee", value: "0.5", day: null, unit: null, link: PAGE, reason: "The leaflet" },
+      {
+        field: "fee",
+        value: "0.5",
+        day: null,
+        unit: null,
+        link: PAGE,
+        reason: "The leaflet",
+        replaces: null,
+      },
     ]);
     const list = screen.getByRole("list", { name: s.mine });
     expect(list).toHaveTextContent("Yearly fee: 0.5%");
@@ -166,6 +182,7 @@ describe("suggesting a change to a security", () => {
           unit: "major",
           link: PAGE,
           reason: "",
+          replaces: null,
         },
       ]);
     });
@@ -208,7 +225,7 @@ describe("suggesting a change to a security", () => {
   });
 
   it("says what became of each", async () => {
-    const statuses = ["waiting", "accepted", "declined", "ended"] as const;
+    const statuses = ["waiting", "accepted", "declined", "ended", "withdrawn"] as const;
     found = {
       ...(found as Suggestions),
       mine: statuses.map((status, id) =>
@@ -223,7 +240,8 @@ describe("suggesting a change to a security", () => {
     };
     show();
     const rows = within(await screen.findByRole("list", { name: s.mine })).getAllByRole("listitem");
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
+    expect(screen.getAllByRole("button", { name: new RegExp(s.withdraw) })).toHaveLength(1);
     statuses.forEach((status, i) => {
       expect(rows[i]).toHaveTextContent(s.statuses[status]);
       expect(rows[i]).toHaveTextContent("101 agorot");
@@ -231,11 +249,66 @@ describe("suggesting a change to a security", () => {
     });
   });
 
+  it("takes back one that waits", async () => {
+    found = { ...(found as Suggestions), mine: [mine({ id: 7 })] };
+    show();
+    const name = `${s.withdraw}: ${s.fields.fee}, 0.5%`;
+    fireEvent.click(await screen.findByRole("button", { name }));
+    expect(await screen.findByText(s.withdrawn)).toBeInTheDocument();
+    expect(taken).toEqual(["/api/securities/5/suggestions/7"]);
+    expect(screen.getByRole("list", { name: s.mine })).toHaveTextContent(s.statuses.withdrawn);
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
+  it("says when one was answered meanwhile, and shows the answer", async () => {
+    found = { ...(found as Suggestions), mine: [mine()] };
+    failWith = "suggestion_not_waiting";
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(s.withdraw) }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(s.errors.suggestion_not_waiting);
+    await waitFor(() => {
+      expect(screen.getByRole("list", { name: s.mine })).toHaveTextContent(s.statuses.accepted);
+    });
+  });
+
+  it("corrects one that waits, starting from what was sent", async () => {
+    const price = fact("101", { day: "2025-02-03", unit: "major", currency: "ILS" });
+    found = {
+      ...(found as Suggestions),
+      mine: [mine({ id: 7, field: "price", suggested: price, reason: "Why" })],
+    };
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(s.correct) }));
+    expect(screen.queryByRole("button", { name: new RegExp(s.withdraw) })).toBeNull();
+    expect(screen.getByText(new RegExp(s.correctNote))).toBeInTheDocument();
+    type(s.fields.price, "102");
+    failWith = "suggestion_not_waiting";
+    send();
+    expect(await screen.findByRole("alert")).toHaveTextContent(s.errors.suggestion_not_waiting);
+    await waitFor(() => {
+      expect(asked).toEqual(["GET", "POST", "GET"]);
+    });
+    failWith = null;
+    send();
+    expect(await screen.findByText(s.sent)).toBeInTheDocument();
+    expect(sent[1]).toEqual({
+      field: "price",
+      value: "102",
+      day: "2025-02-03",
+      unit: "major",
+      link: PAGE,
+      reason: "Why",
+      replaces: 7,
+    });
+  });
+
   it("shows an approved value's source to who may see it, and offers a viewer nothing", async () => {
     role = "view";
+    const waiting = [mine()]; // sent while they could
     const links = [{ url: PAGE, domain: "fund.example.com" }];
     found = {
       ...(found as Suggestions),
+      mine: waiting,
       approved: [
         { field: "fee", value: fact("0.5"), links },
         { field: "split", value: fact("10", { day: "2025-02-03" }), links: [] },
@@ -246,7 +319,7 @@ describe("suggesting a change to a security", () => {
     expect(link).toHaveAttribute("href", PAGE);
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(screen.getAllByRole("link")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: s.suggest })).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("offers nothing to the administrator, in the demo, or when it can't load", async () => {

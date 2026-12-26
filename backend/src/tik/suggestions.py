@@ -6,7 +6,9 @@ Two sides are kept apart. An admin's question is about the value: it never says 
 many did, from which portfolio or why. A sender is shown only what they sent, and nothing in it may
 tell them that somebody else suggested the same: a decline shows at a random time, the count of
 their open ones includes it until then, and what happens to others' later links doesn't reach
-them.
+them. They may take back what they are shown as waiting (#510), with the same answer whatever the
+admin did and whoever else sent it: their part goes, and the question stays while somebody else's
+is there.
 
 A suggestion is open while it waits, a portfolio it was sent from holds the security, and accepting
 it would still change something. The last two are read when asked, so learning the fact another
@@ -65,6 +67,7 @@ class Seen(StrEnum):
     ACCEPTED = "accepted"
     DECLINED = "declined"
     ENDED = "ended"  # tik has the value from elsewhere, or their portfolio doesn't hold it now
+    WITHDRAWN = "withdrawn"  # by them
 
 
 class SuggestionClosedError(RuntimeError):
@@ -73,6 +76,14 @@ class SuggestionClosedError(RuntimeError):
 
 class SuggestionChangedError(RuntimeError):
     """It isn't what the admin was shown."""
+
+
+class NotTheirsError(RuntimeError):
+    """The person (or this connection of theirs) sent no such suggestion from this portfolio."""
+
+
+class NotWaitingError(RuntimeError):
+    """Its sender was shown an answer, or that it ended, so it can't be taken back."""
 
 
 def _held() -> ColumnElement[bool]:
@@ -113,6 +124,7 @@ class Sent:
     reason: str
     sent_at: datetime
     seen: Seen
+    connection_id: int | None  # the assistant's that sent it
 
 
 def sent_by(
@@ -141,7 +153,9 @@ def sent_by(
     out = []
     for mine, s, link, security, held in session.execute(query):
         fact = _fact(s)
-        if mine.accepted_at is not None:
+        if mine.withdrawn_at is not None:
+            seen = Seen.WITHDRAWN
+        elif mine.accepted_at is not None:
             seen = Seen.ACCEPTED
         elif link.declined_at is not None and mine.decline_shows_at <= now:
             seen = Seen.DECLINED
@@ -149,9 +163,10 @@ def sent_by(
             seen = Seen.ENDED
         else:
             seen = Seen.WAITING
-        out.append(
-            Sent(mine.id, security, s.field, fact, link.url, mine.reason, mine.sent_at, seen)
-        )
+        out.append(Sent(
+            mine.id, security, s.field, fact, link.url, mine.reason, mine.sent_at, seen,
+            mine.connection_id,
+        ))  # fmt: skip
     return out
 
 
@@ -173,10 +188,28 @@ def send(
     day: date | None = None,
     unit: PriceUnit | None = None,
     today: Today | None = None,
+    connection_id: int | None = None,
+    replaces: int | None = None,
 ) -> int:
     """Keep the suggestion; the id of the person's own row. FactError says why it can't be taken,
-    in words that tell nothing of anybody else. The caller holds the person (`lock_user`) and the
-    security (`claims.lock_securities`), read that the portfolio holds it, and commits."""
+    in words that tell nothing of anybody else. `connection_id`: the assistant's that sends it.
+    `replaces`: one to take back with it (as `withdraw`, with its errors), which stays when this
+    one can't be taken. The caller holds the person (`lock_user`) and the securities
+    (`claims.lock_securities`), read that the portfolio holds it, and commits."""
+    if replaces is not None:
+        old = _to_withdraw(session, user_id, portfolio_id, replaces, now, connection_id)
+        was, old.withdrawn_at = old.withdrawn_at, old.withdrawn_at or now
+        try:
+            kept = send(
+                session, user_id, portfolio_id, security, field, value, url, reason, now,
+                day=day, unit=unit, today=today, connection_id=connection_id,
+            )  # fmt: skip
+        except FactError:  # raised before anything else is written
+            old.withdrawn_at = was
+            session.flush()
+            raise
+        _let_go(session, old.link_id, now)
+        return kept
     today = today or Today(session)
     if security.kind is SecurityKind.CASH:
         raise FactError("not_found", "no such security")
@@ -223,6 +256,7 @@ def send(
         if shown.seen is Seen.WAITING:  # sent twice
             assert mine is not None
             mine.reason = reason
+            _sent_through(mine, connection_id)
             session.flush()
             return mine.id
     if (shown is None or shown.seen is not Seen.WAITING) and (
@@ -240,22 +274,28 @@ def send(
         link = Link(suggestion_id=s.id, url=url, first_sent_at=now)
         session.add(link)
         session.flush()
-        if s.status is SuggestionStatus.DECLINED:  # a source that wasn't there
-            _wait_again(s)
+    link.withdrawn_at = None
+    if s.status is SuggestionStatus.DECLINED and link.declined_at is None:
+        _wait_again(s)  # a source that wasn't there, or that the admin wasn't shown
     if s.status is SuggestionStatus.ACCEPTED:  # and replaced since: `changes` said so
         _wait_again(s)
     if mine is None:
         mine = Sender(suggestion_id=s.id, user_id=user_id, portfolio_id=portfolio_id,
-                      link_id=link.id, reason=reason, sent_at=now,
+                      link_id=link.id, reason=reason, sent_at=now, connection_id=connection_id,
                       decline_shows_at=_shows_at(now))  # fmt: skip
         session.add(mine)
     else:
-        old = mine.link_id
+        if shown is not None and shown.seen is Seen.WAITING:
+            _sent_through(mine, connection_id)
+        else:
+            mine.connection_id = connection_id
+        before_link = mine.link_id
         mine.link_id, mine.reason, mine.sent_at = link.id, reason, now
-        mine.decline_shows_at, mine.accepted_at = _shows_at(now), None
+        mine.decline_shows_at = _shows_at(now)
+        mine.accepted_at = mine.withdrawn_at = None
         session.flush()
-        if old != link.id:
-            _forget_link(session, old)
+        if before_link != link.id:
+            _let_go(session, before_link, now)
     session.flush()
     return mine.id
 
@@ -265,13 +305,77 @@ def _wait_again(s: SecuritySuggestion) -> None:
     s.replaced = s.settled_by = None
 
 
-def _forget_link(session: Session, link_id: int) -> None:
-    """A link its sender replaced, unless another sender gave it too or an admin decided with it:
-    one person can't fill a card with links."""
+def _sent_through(mine: SecuritySuggestionSender, connection_id: int | None) -> None:
+    """One that waits was sent again. In two ways (two assistants, or one and the person), neither
+    assistant may take back what the other sent: only the person."""
+    if mine.connection_id != connection_id:
+        mine.connection_id = None
+
+
+def _let_go(session: Session, link_id: int, now: datetime) -> None:
+    """A link whose sender replaced it or took it back leaves the card, unless another sender gives
+    it too: one person can't fill a card with links. It is kept where an admin decided with it, or
+    for who took it back to see."""
+    session.flush()
     link = session.get_one(Link, link_id)
-    used = session.scalar(select(Sender.id).where(Sender.link_id == link_id).limit(1))
-    if used is None and link.declined_at is None:
+    left = session.scalars(select(Sender.withdrawn_at).where(Sender.link_id == link_id)).all()
+    if None in left:
+        return
+    if left:
+        link.withdrawn_at = now
+    elif link.declined_at is None:
         session.delete(link)
+    session.flush()
+
+
+def _to_withdraw(
+    session: Session, user_id: int, portfolio_id: int, sent_id: int, now: datetime,
+    connection_id: int | None,
+) -> SecuritySuggestionSender:  # fmt: skip
+    """The person's own row, which they are shown as waiting (or took back already)."""
+    mine = next(
+        (s for s in sent_by(session, user_id, now, portfolio_id=portfolio_id) if s.id == sent_id),
+        None,
+    )
+    if mine is None or connection_id not in (None, mine.connection_id):
+        raise NotTheirsError
+    if mine.seen not in (Seen.WAITING, Seen.WITHDRAWN):
+        raise NotWaitingError
+    return session.get_one(Sender, sent_id)
+
+
+def withdraw(
+    session: Session, user_id: int, portfolio_id: int, sent_id: int, now: datetime,
+    *, connection_id: int | None = None,
+) -> Sent:  # fmt: skip
+    """Take back what the person sent (its id is `Sent`'s) while they are shown that it waits, also
+    where an admin declined it already; twice is the same as once. `connection_id`: the assistant's
+    that asks, for one that it sent. NotTheirsError, NotWaitingError. The caller holds the person
+    and the security, and commits."""
+    mine = _to_withdraw(session, user_id, portfolio_id, sent_id, now, connection_id)
+    if mine.withdrawn_at is None:
+        mine.withdrawn_at = now
+        _let_go(session, mine.link_id, now)
+    return next(
+        s for s in sent_by(session, user_id, now, portfolio_id=portfolio_id) if s.id == sent_id
+    )
+
+
+def securities_of(
+    session: Session, user_id: int, portfolio_id: int, sent_ids: Iterable[int]
+) -> set[int]:
+    """The securities that these of the person's own are about, to hold before `withdraw`."""
+    return set(
+        session.scalars(
+            select(Suggestion.security_id)
+            .join(Sender, Sender.suggestion_id == Suggestion.id)
+            .where(
+                Sender.id.in_(list(sent_ids)),
+                Sender.user_id == user_id,
+                Sender.portfolio_id == portfolio_id,
+            )
+        )
+    )
 
 
 # --- the admin ----------------------------------------------------------------------------------
@@ -287,7 +391,7 @@ class Asked:
     field: SuggestionField
     fact: Fact
     now: Fact | None  # what tik has
-    links: list[SecuritySuggestionLink]  # those not declined yet
+    links: list[SecuritySuggestionLink]  # those not declined yet, nor taken back
     far: Price | None  # the nearest stored price, when a suggested one is far off it
 
     @property
@@ -298,12 +402,18 @@ class Asked:
         return hashlib.sha256(json.dumps(shown).encode()).hexdigest()
 
 
+# The links of an open suggestion that its card has: an answer is about these.
+_SHOWN = (Link.declined_at.is_(None), Link.withdrawn_at.is_(None))
+
+
 def _open(session: Session, security_id: int | None = None) -> list[Asked]:
     query = (
         select(Suggestion)
         .where(
             Suggestion.status == SuggestionStatus.WAITING,
-            exists().where(Sender.suggestion_id == Suggestion.id, _held()).correlate(Suggestion),
+            exists()
+            .where(Sender.suggestion_id == Suggestion.id, Sender.withdrawn_at.is_(None), _held())
+            .correlate(Suggestion),
         )
         .order_by(Suggestion.id)
     )
@@ -315,9 +425,7 @@ def _open(session: Session, security_id: int | None = None) -> list[Asked]:
         if not today.changes(security, s.field, fact):
             continue
         links = session.scalars(
-            select(Link)
-            .where(Link.suggestion_id == s.id, Link.declined_at.is_(None))
-            .order_by(Link.id)
+            select(Link).where(Link.suggestion_id == s.id, *_SHOWN).order_by(Link.id)
         ).all()
         if not links:  # the one that asked again was replaced by one already declined
             continue
@@ -389,13 +497,15 @@ def _settle(session: Session, s: SecuritySuggestion, accept: bool, now: datetime
     s.answered_at = now
     if accept:
         for mine in session.scalars(
-            select(Sender).where(Sender.suggestion_id == s.id, Sender.accepted_at.is_(None))
+            select(Sender).where(
+                Sender.suggestion_id == s.id,
+                Sender.accepted_at.is_(None),
+                Sender.withdrawn_at.is_(None),
+            )
         ):
             mine.accepted_at = now
     else:
-        for link in session.scalars(
-            select(Link).where(Link.suggestion_id == s.id, Link.declined_at.is_(None))
-        ):
+        for link in session.scalars(select(Link).where(Link.suggestion_id == s.id, *_SHOWN)):
             link.declined_at = now
     session.flush()
 
@@ -502,10 +612,16 @@ def approved(
         fact = _fact(s)
         if not shared_facts.entered(session, security, s.field, fact):
             continue
-        urls = select(Link.url).where(Link.suggestion_id == s.id).order_by(Link.id)
+        urls = (
+            select(Link.url)
+            .where(Link.suggestion_id == s.id, Link.withdrawn_at.is_(None))
+            .order_by(Link.id)
+        )
         if not is_admin:
             mine = select(Sender.link_id).where(
-                Sender.suggestion_id == s.id, Sender.user_id == user_id
+                Sender.suggestion_id == s.id,
+                Sender.user_id == user_id,
+                Sender.withdrawn_at.is_(None),
             )
             urls = urls.where(Link.id.in_(mine))
         found = list(session.scalars(urls))
@@ -528,6 +644,7 @@ def merge(session: Session, old: int, new: int) -> None:
     """Two securities became one (`merge_security`): what was suggested for the duplicate is
     suggested for the survivor. Where both have the same suggestion, the survivor's answer stands,
     with the links and the senders of both, and a source that wasn't there at a decline asks again.
+    One that its sender took back asks nothing, and gives way to one they still stand behind.
     What accepting one replaced was the duplicate's own, so that answer can't be changed back.
 
     A value accepted for the duplicate alone, where the survivor's still waits or asks again: it
@@ -553,13 +670,21 @@ def merge(session: Session, old: int, new: int) -> None:
         for link in session.scalars(select(Link).where(Link.suggestion_id == s.id)).all():
             senders = session.scalars(select(Sender).where(Sender.link_id == link.id)).all()
             own = kept.get(link.url)
-            asks = own is None and link.declined_at is None
+            asks = (link.declined_at, link.withdrawn_at) == (None, None) and (
+                own is None or (own.withdrawn_at is not None and own.declined_at is None)
+            )
+            if own is not None and link.withdrawn_at is None:
+                own.withdrawn_at = None
             if asks and same.status is SuggestionStatus.DECLINED:
                 _wait_again(same)
             for sender in senders:
                 theirs = people.get((sender.user_id, sender.portfolio_id))
                 # One row for each person: the one whose source still asks.
-                if theirs is not None and asks and _declined(session, theirs):
+                if (
+                    theirs is not None
+                    and sender.withdrawn_at is None
+                    and (theirs.withdrawn_at is not None or (asks and _declined(session, theirs)))
+                ):
                     session.delete(theirs)
                     session.flush()
                     theirs = None

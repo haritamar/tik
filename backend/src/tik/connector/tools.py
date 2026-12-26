@@ -37,7 +37,7 @@ from tik.connector.returns import get_returns
 from tik.connector.rows import stage_rows
 from tik.connector.sales import stage_comparable_sales
 from tik.connector.settings import update_account
-from tik.connector.suggesting import suggest_security_facts
+from tik.connector.suggesting import suggest_security_facts, withdraw_suggestion
 from tik.connector.summary import get_summary
 from tik.connector.transactions import list_transactions
 from tik.connector.value_corrections import propose_value_correction
@@ -307,9 +307,19 @@ TOOLS: list[ConnectorTool] = [
         "shares: a ticker, a currency, a price on a day, a split, a fund's fee or exposure, or a "
         "class. tik's admin accepts or declines each, and nothing changes before that. First call "
         "list_missing, and get_instructions about security_facts. Each needs a link to the page "
-        "that states it. Never guess a value.",
+        "that states it. Never guess a value. To correct one that still waits, send the right "
+        "value with `replaces`.",
         Permission.PREPARE,
         suggest_security_facts,
+    ),
+    ConnectorTool(
+        "withdraw_suggestion",
+        "Take back a suggestion about a security",
+        "Withdraws what this assistant sent with suggest_security_facts, while it waits for tik's "
+        "admin: when it was wrong and there is no right value to send in its place. It changes no "
+        "data of the security.",
+        Permission.PREPARE,
+        withdraw_suggestion,
     ),
     ConnectorTool(
         "update_account",
