@@ -109,8 +109,8 @@ def nadlan_page(country: str, link: str) -> str:
         or len(views) != 1
         or views[0] not in NADLAN_VIEWS
         or len(ids) != 1
-        # With the longest kind of page this fills the column's 32 characters.
-        or not re.fullmatch(r"[0-9]{1,19}", ids[0])
+        or not re.fullmatch(r"[0-9]{1,20}", ids[0])
+        or len(f"{views[0]}:{ids[0]}") > 32  # the column's length
     ):
         raise PropertyError(
             "bad_link",

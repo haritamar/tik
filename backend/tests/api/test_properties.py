@@ -502,9 +502,9 @@ def test_only_the_kind_and_number_of_a_nadlan_link_are_kept(client: TestClient, 
     assert client.patch(url, json={"nadlan_link": kept}).json()["nadlan_url"] == kept
     assert client.patch(url, json={"name": "Flat"}).json()["nadlan_url"] == kept
     assert nadlan_page("IL", given) == f"{view}:123456"
-    longest = kept.replace("123456", "9" * 19)
+    digits = min(20, 32 - len(f"{view}:"))  # what the column holds, on Postgres
+    longest = kept.replace("123456", "9" * digits)
     assert client.patch(url, json={"nadlan_link": longest}).json()["nadlan_url"] == longest
-    assert len(nadlan_page("IL", longest)) <= 32  # what the column holds, on Postgres
     for bad in (
         longest.replace("999", "9999", 1),
         "https://nadlan.gov.il.example.com/?view=address&id=1",
