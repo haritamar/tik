@@ -406,7 +406,7 @@
       "confirm": "Confirm and save",
       "cancel": "Cancel",
       "needed": {
-        "label": "What is still needed before saving",
+        "label": "Why saving is blocked",
         "account": "First choose the account.",
         "property": "First add or choose the property.",
         "period": "First confirm the period.",
