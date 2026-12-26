@@ -18773,6 +18773,18 @@
             ],
             "title": "Net Rent"
           },
+          "income_tax": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Income Tax",
+            "description": "as each period's, since its start; of the returns, only the XIRR is after it"
+          },
           "purchase_costs": {
             "type": "string",
             "title": "Purchase Costs",
@@ -18836,6 +18848,7 @@
           "put_in",
           "change",
           "net_rent",
+          "income_tax",
           "purchase_costs",
           "costs_in_rows",
           "last_rent",
@@ -19002,7 +19015,9 @@
           "withdrawal",
           "deposit",
           "mortgage_payment",
-          "purchase_payment"
+          "purchase_payment",
+          "income_tax",
+          "income_tax_refund"
         ],
         "title": "PropertyItem",
         "description": "What a row of a property is (docs/plan/05-parsers/07-manual-history.md, \"A property's rows\"):\nthe words its type has no room for. Its `TransactionType` says how it counts."
@@ -19494,6 +19509,18 @@
             ],
             "title": "Total Ils",
             "description": "the total in shekels, for a property in another currency; null without rates"
+          },
+          "income_tax": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Income Tax",
+            "description": "income tax on the rent paid in it, on the day it was paid, less what was refunded: below zero when more was refunded. Not in `net_rent` nor in the returns here; null without any, or when lived in"
           }
         },
         "type": "object",
@@ -19508,7 +19535,8 @@
           "capital",
           "total",
           "yield_on_cost",
-          "total_ils"
+          "total_ils",
+          "income_tax"
         ],
         "title": "PropertyPeriodOut",
         "description": "A property's own return over a calendar year, or the part of it it was held, as if bought\nwithout a loan. Money in its own currency."

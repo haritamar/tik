@@ -15,6 +15,8 @@ export const PROPERTY_ITEMS: readonly PropertyItem[] = [
   "repair",
   "insurance",
   "property_tax",
+  "income_tax",
+  "income_tax_refund",
   "accounting",
   "other_cost",
   "improvement",

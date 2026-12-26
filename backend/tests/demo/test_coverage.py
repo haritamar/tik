@@ -100,6 +100,8 @@ def label(value: enum.StrEnum) -> str:
 NO_DEMO_VALUE = {
     label(TransactionType.UNKNOWN): "an action tik doesn't know: it stops an import",
     label(SecurityKind.CASH): "cash is a balance: no importer makes such a security",
+    label(PropertyItem.INCOME_TAX): "nothing writes it in the release that adds it (#465)",
+    label(PropertyItem.INCOME_TAX_REFUND): "as INCOME_TAX",
 }
 
 NOT_COVERED: dict[type[enum.StrEnum], str] = {

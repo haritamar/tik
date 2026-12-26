@@ -60,7 +60,7 @@ Currency = Annotated[
 Viewed = Annotated[
     View,
     Field(
-        description="net: after costs and tax. pre_tax: the tax withheld is added back. "
+        description="net: after costs and tax. pre_tax: the tax paid or withheld is added back. "
         "gross_of_fees: commissions and account fees are added back. It changes returns and gains, "
         "never a value. For how much money was put in or taken out, use net: in the others the tax "
         "or the fees added back are taken off it"

@@ -1452,3 +1452,74 @@ def test_purchase_payment_migration_keeps_the_previous_release_working() -> None
         kept = conn.scalars(text("SELECT item FROM property_rows ORDER BY id")).all()
     assert (items, kept) == (["rent"], ["purchase_costs", "purchase_costs"])
     engine.dispose()
+
+
+def test_income_tax_migration_keeps_the_previous_release_working() -> None:
+    """The items are only widened, in all three tables: the previous release's rows go in as they
+    did, and going back takes only the new ones (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "d4a8e6c2f917")
+    engine = make_engine(settings.db_url)
+    columns = (
+        "import_id, fingerprint, value_date, type, raw_action, currency, amount_ccy, commission,"
+        " custody_fee, tax_il, tax_foreign, raw_json, property_item, outside_cash"
+    )
+    values = (
+        "id, :item, '2023-01-02', 'TAX', 'x', 'ILS', '-10.5', '0', '0', '0', '0', '{}', :item, true"
+    )
+    writes = {
+        "transactions": f"INSERT INTO transactions (account_id, {columns})"
+        f" SELECT account_id, {values} FROM imports",
+        "staged_transactions": f"INSERT INTO staged_transactions (file_row_index, {columns})"
+        f" SELECT 1, {values} FROM imports",
+        "property_rows": "INSERT INTO property_rows (account_id, item, amount)"
+        " SELECT account_id, :item, '5' FROM properties",
+    }
+    old = ["property_tax", "purchase_payment"]
+    new = ["income_tax", "income_tax_refund"]
+
+    def write(items: list[str]) -> None:
+        with engine.begin() as conn:
+            for statement in writes.values():
+                for item in items:
+                    conn.execute(text(statement), {"item": item})
+
+    def kept() -> list[list[str]]:
+        with engine.connect() as conn:
+            return [
+                sorted(conn.scalars(text(
+                    f"SELECT {'item' if t == 'property_rows' else 'property_item'} FROM {t}")))
+                for t in writes
+            ]  # fmt: skip
+
+    with engine.begin() as conn:
+        for said in (
+            "INSERT INTO portfolios (name, locale) VALUES ('p', 'he')",
+            "INSERT INTO accounts (portfolio_id, institution, display_name, account_kind,"
+            " cash_model, base_currency) SELECT id, 'manual', 'home', 'property', 'inside', 'ILS'"
+            " FROM portfolios",
+            "INSERT INTO properties (account_id, country, occupancy) SELECT id, 'IL', 'rented'"
+            " FROM accounts",
+            "INSERT INTO imports (portfolio_id, account_id, institution, file_name, file_sha256,"
+            " raw_path, imported_at, status) SELECT portfolio_id, id, 'manual', 'f', 's', 'r',"
+            " '2026-01-01 00:00:00', 'committed' FROM accounts",
+        ):
+            conn.execute(text(said))
+    write(old[:1])
+    for statement in writes.values():
+        for item in new:
+            with pytest.raises(IntegrityError), engine.begin() as conn:
+                conn.execute(text(statement), {"item": item})
+
+    command.upgrade(cfg, "c7e1a4d8b326")
+    write(old[1:])  # as the previous release writes one
+    write(new)
+    assert kept() == [sorted(old + new)] * 3
+    for statement in writes.values():
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(text(statement), {"item": "no_such_item"})
+
+    command.downgrade(cfg, "d4a8e6c2f917")
+    assert kept() == [old] * 3
+    engine.dispose()

@@ -107,7 +107,7 @@ def incomplete(account: Account) -> Note:
 
 class View(StrEnum):
     NET = "net"  # actual flows
-    PRE_TAX = "pre_tax"  # tax withheld added back, as if paid to the portfolio
+    PRE_TAX = "pre_tax"  # tax paid or withheld added back, as if paid to the portfolio
     GROSS_OF_FEES = "gross_of_fees"  # commissions and account fees added back
 
 

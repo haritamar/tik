@@ -387,12 +387,16 @@ describe("the Transactions page", () => {
       row(6, { type: "CASH_DEPOSIT", property_item: "deposit", direction: "in" }),
       row(7, { type: "CASH_WITHDRAWAL", property_item: "withdrawal", direction: "out" }),
       row(8, { type: "CASH_DEPOSIT", property_item: "mortgage_payment", direction: "in" }),
+      row(9, { type: "TAX", property_item: "income_tax", direction: "in" }),
+      row(10, { type: "TAX_REFUND", property_item: "income_tax_refund", direction: "out" }),
     ];
     state.page = () => txPage(rows);
     renderPage();
     const table = await screen.findByRole("table");
     expect(within(table).getByText(items.rent)).toBeInTheDocument();
     expect(within(table).getByText(items.mortgage_payment)).toBeInTheDocument();
+    expect(within(table).getByText(items.income_tax)).toBeInTheDocument();
+    expect(within(table).getByText(items.income_tax_refund)).toBeInTheDocument();
     expect(within(table).queryByText(en.data.types.DIVIDEND)).toBeNull();
     for (const open of within(table).getAllByRole("button", { expanded: false }))
       if (open.getAttribute("aria-label")) fireEvent.click(open);
@@ -405,6 +409,8 @@ describe("the Transactions page", () => {
       s.why.propertyDeposit,
       s.why.propertyWithdrawal,
       s.why.propertyMortgage,
+      s.why.propertyIncomeTax,
+      s.why.propertyTaxRefund,
     ])
       expect(within(table).getByText(why)).toBeInTheDocument();
 

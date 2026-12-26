@@ -38,7 +38,7 @@ CENT = Decimal("0.01")
 RARE = {
     PropertyItem.REPAIR, PropertyItem.PROPERTY_TAX, PropertyItem.ACCOUNTING,
     PropertyItem.IMPROVEMENT, PropertyItem.PURCHASE_COSTS, PropertyItem.PURCHASE_PAYMENT,
-    PropertyItem.DEPOSIT,
+    PropertyItem.DEPOSIT, PropertyItem.INCOME_TAX, PropertyItem.INCOME_TAX_REFUND,
 }  # fmt: skip
 
 Row = Transaction | StagedTransaction | ParsedTransaction
@@ -231,7 +231,9 @@ def _comes_in(row: Row) -> bool:
     """Whether a property's row is money that came in, whoever's hands it went through: the sign of
     its amount says how it counts, so an improvement is above zero when the owner paid it and below
     when the manager did."""
-    return row.property_item in (PropertyItem.RENT, PropertyItem.DEPOSIT)
+    return row.property_item in (
+        PropertyItem.RENT, PropertyItem.DEPOSIT, PropertyItem.INCOME_TAX_REFUND,
+    )  # fmt: skip
 
 
 def _alike_of_home(row: Row, other: Row, apart: int, one_document: bool) -> bool:

@@ -417,6 +417,11 @@ class PropertyPeriodOut(Out):
     total_ils: float | None = Field(
         description="the total in shekels, for a property in another currency; null without rates"
     )
+    income_tax: Money | None = Field(
+        description="income tax on the rent paid in it, on the day it was paid, less what was "
+        "refunded: below zero when more was refunded. Not in `net_rent` nor in the returns here; "
+        "null without any, or when lived in"
+    )
 
 
 class CashOnCashOut(Out):
@@ -460,6 +465,9 @@ class PropertyFiguresOut(Out):
     put_in: Money = Field(description="all the money put into it")
     change: Money = Field(description="in value since its start, less the money put in")
     net_rent: Money | None
+    income_tax: Money | None = Field(
+        description="as each period's, since its start; of the returns, only the XIRR is after it"
+    )
     purchase_costs: Money = Field(description="those counted; 0 when none are known")
     costs_in_rows: bool = Field(description="they come from a file's rows")
     last_rent: date | None

@@ -74,6 +74,16 @@ export function YearsTable({
   const pct = (v: number | null) =>
     v === null ? "—" : formatPercent(v, language, { signed: true });
 
+  /** The income tax under a net rent, which is before it; nothing where none is recorded. */
+  const taxNote = (tax: string | null) =>
+    tax !== null && (
+      <Text component="div" fz={12} fw={400} c={token("muted")}>
+        {tax.startsWith("-") && isSome(tax)
+          ? t("realEstate.years.taxRefund", { amount: money(tax.slice(1)) })
+          : t("realEstate.years.tax", { amount: money(tax) })}
+      </Text>
+    );
+
   const cell = (p: PropertyPeriod, c: Column): ReactNode => {
     const rates = { income: p.income, capital: p.capital, total: p.total, totalIls: p.total_ils };
     if (c === "yield")
@@ -86,9 +96,12 @@ export function YearsTable({
       return p.net_rent === null ? (
         "—"
       ) : (
-        <span style={tone(p.net_rent)}>
-          <Isolated>{money(p.net_rent)}</Isolated>
-        </span>
+        <>
+          <span style={tone(p.net_rent)}>
+            <Isolated>{money(p.net_rent)}</Isolated>
+          </span>
+          {taxNote(p.income_tax)}
+        </>
       );
     if (c === "change")
       return (
@@ -114,9 +127,12 @@ export function YearsTable({
       return <Isolated>{t("realEstate.years.xirr", { rate: xirr })}</Isolated>;
     if (c === "netRent" && figures.net_rent !== null)
       return (
-        <span style={tone(figures.net_rent)}>
-          <Isolated>{money(figures.net_rent)}</Isolated>
-        </span>
+        <>
+          <span style={tone(figures.net_rent)}>
+            <Isolated>{money(figures.net_rent)}</Isolated>
+          </span>
+          {taxNote(figures.income_tax)}
+        </>
       );
     if (c === "change")
       return (
@@ -167,6 +183,8 @@ export function YearsTable({
             {t("realEstate.years.asIf")}
             {rented && figures.last_rent === null && ` ${t("realEstate.years.noRent")}`}
             {xirr !== null && owesOn(property) && ` ${t("realEstate.years.xirrMortgage")}`}
+            {figures.income_tax !== null &&
+              ` ${t(xirr === null ? "realEstate.years.beforeTax" : "realEstate.years.xirrTax")}`}
           </Text>
         </Stack>
       </Group>

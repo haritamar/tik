@@ -87,6 +87,21 @@ describe("a property's mortgage payment", () => {
   });
 });
 
+describe("the income tax on a property's rent", () => {
+  it("is told from a running cost, and a refund from rent", () => {
+    const paid = tx(1, { type: "TAX", property_item: "income_tax", direction: "in" });
+    const back = tx(2, {
+      type: "TAX_REFUND",
+      property_item: "income_tax_refund",
+      direction: "out",
+    });
+    expect(why(paid, false)).toBe("propertyIncomeTax");
+    expect(why(back, false)).toBe("propertyTaxRefund");
+    // Withheld by a manager: it moved the cash held there.
+    expect(why({ ...paid, direction: null }, false)).toBe("propertyHeld");
+  });
+});
+
 describe("raw values", () => {
   it("are tagged Hebrew or English", () => {
     expect(langOf("קניה רצף")).toBe("he");

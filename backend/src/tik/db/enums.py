@@ -151,6 +151,10 @@ class PropertyItem(StrEnum):
     # A payment of the price, typed in the form or in a manual file (#397): until the price is
     # paid in full, the rest is owed to the seller.
     PURCHASE_PAYMENT = "purchase_payment"
+    # Tax on the rent, not on the property itself (that is `PROPERTY_TAX`, a running cost): it
+    # counts as tax, on the day it was paid or given back (#465).
+    INCOME_TAX = "income_tax"
+    INCOME_TAX_REFUND = "income_tax_refund"
 
 
 class PaidBy(StrEnum):
