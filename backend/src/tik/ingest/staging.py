@@ -83,6 +83,7 @@ from tik.importers.base import (
     SecurityRef,
     Statement,
     UnreadReportError,
+    bank_account_key,
     is_mortgage,
 )
 from tik.importers.base import LoanNotice as NoticeRead
@@ -1109,7 +1110,7 @@ class ImportService(Matching):
         the same loans, or of the same bank account, with those an earlier answer put on the same
         property as this one."""
         before = imp.account_id
-        keys = set(self._summary(imp).get(MORTGAGE_KEYS) or [])
+        keys = _plain_keys(self._summary(imp).get(MORTGAGE_KEYS))
         for other in self.session.scalars(
             select(Import).where(
                 Import.portfolio_id == self.portfolio_id,
@@ -1120,7 +1121,7 @@ class ImportService(Matching):
                 Import.status == ImportStatus.STAGED,
             )
         ).all():
-            if keys & set(self._summary(other).get(MORTGAGE_KEYS) or []):
+            if keys & _plain_keys(self._summary(other).get(MORTGAGE_KEYS)):
                 try:
                     result = self._parse(other)
                 except (ParseError, OSError):  # its own trouble, said when it is looked at
@@ -1828,17 +1829,23 @@ class ImportService(Matching):
             ]
         notice = None
         if result.notice is not None:
-            notice = self.session.scalar(
-                select(LoanNotice)
-                .join(Import, Import.id == LoanNotice.import_id)
-                .where(
-                    LoanNotice.account_id == account_id,
-                    LoanNotice.bank_account == result.notice.bank_account,
-                    LoanNotice.month == result.notice.month,
-                    of,
-                )
-            )
+            notice = next(iter(self._same_notices(account_id, result.notice, of)), None)
         return years, notice
+
+    def _same_notices(
+        self, account_id: int, notice: NoticeRead, *of: ColumnElement[bool]
+    ) -> list[LoanNotice]:
+        """What is saved of the notice's bank account and month, also when the account's number is
+        only written otherwise. Several only when saved before the two were known to be one: the
+        one that counts (`load_home`) first."""
+        saved = self.session.scalars(
+            select(LoanNotice)
+            .join(Import, Import.id == LoanNotice.import_id)
+            .where(LoanNotice.account_id == account_id, LoanNotice.month == notice.month, *of)
+            .order_by(Import.parser_version == PREPARED_MORTGAGE, LoanNotice.id.desc())
+        )
+        key = bank_account_key(notice.bank_account)
+        return [n for n in saved if bank_account_key(n.bank_account) == key]
 
     def _leave_out_replaced(self, imp: Import, result: ParseResult) -> None:
         """A rebuild never lets a prepared document replace what the bank's own file says, also
@@ -1847,7 +1854,7 @@ class ImportService(Matching):
         assert imp.account_id is not None
         years, notice = self._in_bank_files(imp.account_id, result)
         there = {loan_said(y.number, y.year) for y in years}
-        there |= set((imp.summary_json or {}).get(MORTGAGE_DROPPED) or ())
+        there |= {_plain_said(x) for x in (imp.summary_json or {}).get(MORTGAGE_DROPPED) or ()}
         if notice is not None or there & set(said_of_mortgage(result)):
             left = [x for x in result.loans if loan_said(x.number, x.year) not in there]
             kept = {x.number for x in left}
@@ -3345,13 +3352,8 @@ class ImportService(Matching):
             )
             self.session.add(LoanYear(account_id=imp.account_id, import_id=imp.id, **asdict(loan)))
         if (notice := result.notice) is not None:
-            self.session.execute(
-                delete(LoanNotice).where(
-                    LoanNotice.account_id == imp.account_id,
-                    LoanNotice.bank_account == notice.bank_account,
-                    LoanNotice.month == notice.month,
-                )
-            )
+            same = [n.id for n in self._same_notices(imp.account_id, notice)]
+            self.session.execute(delete(LoanNotice).where(LoanNotice.id.in_(same)))
             self.session.add(
                 LoanNotice(
                     account_id=imp.account_id,
@@ -3413,13 +3415,7 @@ class ImportService(Matching):
                         currency=ccy,
                     )
                 )
-            old = self.session.scalar(
-                select(LoanNotice).where(
-                    LoanNotice.account_id == account.id,
-                    LoanNotice.bank_account == notice.bank_account,
-                    LoanNotice.month == notice.month,
-                )
-            )
+            old = next(iter(self._same_notices(account.id, notice)), None)
             if old is not None and old.interest != notice.interest:
                 notes.append(
                     Note(
@@ -3482,18 +3478,21 @@ class ImportService(Matching):
         """The interest on the same month's notices of the property's other bank accounts, saved
         or waiting. One for each account: a waiting notice replaces the saved one."""
         found = {
-            old.bank_account: old.interest
+            bank_account_key(old.bank_account): old.interest
             for old in self.session.scalars(
-                select(LoanNotice).where(
-                    LoanNotice.account_id == account.id, LoanNotice.month == notice.month
-                )
+                select(LoanNotice)
+                .join(Import, Import.id == LoanNotice.import_id)
+                .where(LoanNotice.account_id == account.id, LoanNotice.month == notice.month)
+                # Of one account's two, the one that counts last, as in `load_home`.
+                .order_by((Import.parser_version == PREPARED_MORTGAGE).desc(), LoanNotice.id)
             )
         }
         for other in self._waiting_mortgage_files():
             said = (other.summary_json or {}).get(MORTGAGE_NOTICE)
             if said and other.account_id == account.id and said["month"] == str(notice.month):
-                found[said["bank_account"]] = Decimal(said["interest"])
-        return [amount for bank, amount in sorted(found.items()) if bank != notice.bank_account]
+                found[bank_account_key(said["bank_account"])] = Decimal(said["interest"])
+        mine = bank_account_key(notice.bank_account)
+        return [amount for bank, amount in sorted(found.items()) if bank != mine]
 
     def _loans_elsewhere(self, account: Account, result: ParseResult) -> list[Note]:
         """The statement's loans that another property's files have too, saved or waiting: both
@@ -3774,7 +3773,14 @@ def loan_said(number: str, year: int) -> str:
 
 
 def notice_said(bank_account: str, month: date) -> str:
-    return f"account {bank_account} {month}"
+    return f"account {bank_account_key(bank_account)} {month}"
+
+
+def _plain_said(said: str) -> str:
+    """Of `said_of_mortgage`, also when it was kept with the account's leading zeros."""
+    if not said.startswith("account "):
+        return said
+    return f"account {bank_account_key(said.removeprefix('account '))}"
 
 
 def said_of_mortgage(result: ParseResult) -> list[str]:
@@ -3785,11 +3791,11 @@ def said_of_mortgage(result: ParseResult) -> list[str]:
 
 
 def _plain_keys(keys: Iterable[str] | None) -> set[str]:
-    """Those of `mortgage_keys` as they are compared: a loan's number however it is written."""
-    return {
-        f"loan {loan_key(key.removeprefix('loan '))}" if key.startswith("loan ") else key
-        for key in keys or ()
-    }
+    """Those of `mortgage_keys` as they are compared: a loan's or a bank account's number however it
+    is written."""
+    plain = {"loan": loan_key, "bank": bank_account_key}
+    split = (key.split(" ", 1) for key in keys or ())
+    return {f"{of} {plain[of](number)}" for of, number in split}
 
 
 def _twice_note(name: str, security_id: int | None) -> Note:

@@ -686,3 +686,12 @@ def test_a_mortgage_that_moved_away_and_back_misses_nothing_once_it_adds_up() ->
     # Without a statement nothing says whether they are all there.
     alone = interest_of([], given(), date(2023, 1, 5), True)
     assert alone is not None and alone.partial(date(2023, 1, 1), end)
+
+
+def test_an_accounts_number_with_and_without_its_leading_zeros_is_one_account() -> None:
+    found = notices_by_month([
+        (account, date(2023, n, 1), D(amount), ZERO)
+        for account, n, amount in [("0123", 1, 1), ("123", 2, 2), ("0123", 3, 3), ("123", 3, 4)]
+    ])  # fmt: skip
+    # No month misses the account's notice, and of March's two the later one counts.
+    assert [(m.interest, m.whole) for m in found.values()] == [(1, True), (2, True), (4, True)]
