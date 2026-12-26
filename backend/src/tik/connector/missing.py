@@ -281,7 +281,7 @@ def _facts(session: Session, portfolio: Portfolio, names: Names) -> Iterator[Mis
         if f.ask_ticker:
             yield _item("no_ticker", f"The ticker of {named(security)} isn't known, so tik finds "
                         "no price or fee for it.", "Its ticker on Yahoo Finance, or the answer "
-                        "that it has none.", security=security)  # fmt: skip
+                        "that it has none or is a bond.", security=security)  # fmt: skip
         else:
             yield _item("no_fee", f"The yearly fee of {named(security)} isn't known.",
                         "The fee from the fund's own page or prospectus.",

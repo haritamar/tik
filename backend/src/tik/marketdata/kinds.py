@@ -14,10 +14,11 @@ A number in no catalog that no source prices is asked about on Data ("What is NA
 
 BOND is one bond held directly: government, corporate or a T-bill (Makam), never a bond fund, which
 is a fund. It counts whole as bonds in the allocation, has no management fee, is priced by its
-catalog ticker or its reports (never Funder), and gets no Maya file. Three things set it: TASE's
-bond lists (this rule), a report that lists it under a bond header (Otsar's holdings export,
-old#564, also over a default kind stored before, old#586, `ingest/matching.py`), and the user's
-answer.
+catalog ticker or its reports (never Funder), and gets no Maya file. Four things set it: TASE's
+bond lists (this rule), a lookup of a foreign security (`found_bond`, `foreign_bonds.py`, #38; this
+rule too, with the source CATALOG), a report that lists it under a bond header (Otsar's holdings
+export, old#564, also over a default kind stored before, old#586, `ingest/matching.py`), and the
+user's answer.
 
 `Security.kind_source` tells them apart. MANUAL (the user's answer) is never changed by this rule.
 A BOND that a report states, or from before that column, isn't either; one from the catalog
@@ -86,6 +87,8 @@ def derived_kind(session: Session, security: Security) -> SecurityKind:
         return security.kind
     number = tase_number(security)  # a broker's own number for a foreign security: not looked up
     if number is None:
+        if security.found_bond and security.kind is not SecurityKind.STOCK:
+            return SecurityKind.BOND
         if security.tase_number and (
             listed_bond or security.kind in (SecurityKind.MUTUAL_FUND, SecurityKind.MONEY_MARKET)
         ):

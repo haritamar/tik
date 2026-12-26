@@ -111,6 +111,18 @@ def ticker_note(security_id: int, name: str) -> Note:
                 security_name=name)  # fmt: skip
 
 
+def asks_ticker(session: Session, security: Security) -> bool:
+    """Whether it is a foreign-currency fund (or a security with that default kind) that has no
+    ticker by any means, and nobody said that it has none."""
+    return not (
+        security.no_ticker
+        or security.kind not in FUND_KINDS
+        or security.price_unit is PriceUnit.CRYPTO
+        or security.currency in (None, "ILS")
+        or default_ticker(session, security) is not None
+    )
+
+
 def ticker_questions(session: Session, portfolio_id: int, today: date) -> list[FundFeeQuestion]:
     """Foreign-currency funds the portfolio holds or once held that have no ticker by any means
     (its own, the catalog's, a report's, or one the refresh found and checked): without one there
@@ -121,7 +133,8 @@ def ticker_questions(session: Session, portfolio_id: int, today: date) -> list[F
     no longer held, by a fee entered by hand: the fee was all a ticker would still give it (its
     past prices come from the reports either way, and a held one keeps asking for its prices).
     Otsar's foreign securities default to kind ETF, so a share can be asked too: the wording says
-    "security", not "fund"."""
+    "security", not "fund". A bond that the refresh couldn't tell (#38) is asked here as well, and
+    the answer that it is one (`kind_questions.answer_kind`) ends the question."""
     account_ids = select(Account.id).where(Account.portfolio_id == portfolio_id)
     ids = set(session.scalars(
         select(Transaction.security_id).where(
@@ -135,14 +148,7 @@ def ticker_questions(session: Session, portfolio_id: int, today: date) -> list[F
     out = []
     for security_id in ids:
         security = session.get(Security, security_id)
-        if (
-            security is None
-            or security.no_ticker
-            or security.kind not in FUND_KINDS
-            or security.price_unit is PriceUnit.CRYPTO
-            or security.currency in (None, "ILS")
-            or default_ticker(session, security) is not None
-        ):
+        if security is None or not asks_ticker(session, security):
             continue
         if _has_manual_fee(session, security.id):
             if held is None:

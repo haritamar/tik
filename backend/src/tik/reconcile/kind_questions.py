@@ -13,7 +13,7 @@ Reads the DB and the committed catalogs only."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -28,6 +28,7 @@ from tik.marketdata.funder import FUNDER
 from tik.marketdata.tase import tase_number
 from tik.notes import Note
 from tik.reconcile.early_reports import early_cuts, is_early
+from tik.reconcile.fund_questions import asks_ticker
 
 # What the user may say it is. Money market too (#280): a fixed-term money market fund leaves
 # TASE's list when it ends, and as a mutual fund it would count whole as unclassified.
@@ -52,13 +53,17 @@ class KindNotAManagerError(RuntimeError):
 class KindQuestion:
     security_id: int
     name: str
-    tase_number: str
+    tase_number: str | None  # None: a foreign security's, whose number is a bank's own
     shared: bool  # several portfolios have rows of it, so only an admin is asked
     answer: SecurityKind | None  # None: open
     here: bool  # the portfolio it is asked in has rows of it, so its details open there
 
     @property
     def note(self) -> Note:
+        if self.tase_number is None:
+            return Note("what_kind_foreign", f"What is {self.name}?",
+                        security_id=self.security_id if self.here else None,
+                        security_name=self.name)  # fmt: skip
         return Note("what_kind", f"What is {self.name} (security number {self.tase_number})?",
                     security_id=self.security_id if self.here else None,
                     security_name=self.name, number=self.tase_number)  # fmt: skip
@@ -130,16 +135,39 @@ def kind_questions(
     found = []
     for security in session.scalars(select(Security).where(Security.id.in_(ids))).all():
         answered = security.kind_source is KindSource.MANUAL
-        if security.tase_number is None or not (
-            answered or (security.id not in claimed and unknown_kind(session, security))
-        ):
+        number = tase_number(security)
+        if number is None:
+            # Asked in the ticker question (`fund_questions`), so only its answer is listed here,
+            # also of one in early statements alone.
+            if answered:
+                found.append(_question(security, None, held[security.id], answered, portfolio_id))
+            continue
+        if not (answered or (security.id not in claimed and unknown_kind(session, security))):
             continue
         owners = held[security.id]
         if any(counts(security.id, owner) for owner in sorted(owners)):
-            found.append(KindQuestion(security.id, security.name, security.tase_number,
-                                      len(owners) > 1, security.kind if answered else None,
-                                      portfolio_id in owners))  # fmt: skip
+            found.append(_question(security, number, owners, answered, portfolio_id))
     return sorted(found, key=lambda q: (q.name, q.security_id))
+
+
+def _question(
+    security: Security, number: str | None, owners: Collection[int], answered: bool,
+    portfolio_id: int | None,
+) -> KindQuestion:  # fmt: skip
+    return KindQuestion(security.id, security.name, number, len(owners) > 1,
+                        security.kind if answered else None, portfolio_id in owners)  # fmt: skip
+
+
+def _foreign_bond(session: Session, portfolio_id: int, security_id: int) -> bool:
+    """Whether the ticker question is open for the security, whose other answer is that it is a
+    bond (#38). Never in the demo."""
+    security = session.get(Security, security_id)
+    return (
+        security is not None
+        and portfolio_id not in demo_ids(session)
+        and bool(holders(session).get(security_id))
+        and asks_ticker(session, security)
+    )
 
 
 def answer_kind(
@@ -150,7 +178,8 @@ def answer_kind(
     """Record what the security is, for everyone who holds it: the first answer, or another one in
     place of `replaces`, the answer the user was shown. An answer is only ever replaced, never
     taken back: by then nothing else may say what the security is, nor ask again (a source prices
-    it, say). `before` runs once the user may do it (the backup). Doesn't commit."""
+    it, say). That a foreign security is a bond is the ticker question's answer too, and an admin's
+    like its others. `before` runs once the user may do it (the backup). Doesn't commit."""
     if kind not in ANSWERS:
         raise ValueError(f"not an answer: {kind}")
     lock_securities(session, security_id)
@@ -163,9 +192,10 @@ def answer_kind(
         ),
         None,
     )
-    if found is None:
+    bond = is_admin and kind is SecurityKind.BOND and replaces is None
+    if found is None and not (bond and _foreign_bond(session, portfolio_id, security_id)):
         raise KindClosedError
-    if not found.shared and not can_manage:
+    if found is not None and not found.shared and not can_manage:
         raise KindNotAManagerError
     before()
     security = session.get_one(Security, security_id)

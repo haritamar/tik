@@ -181,6 +181,38 @@ describe("the fund fee questions", () => {
     expect(await patch?.json()).toEqual({ no_ticker: true });
   });
 
+  it("take the answer that a security is a bond (#38)", async () => {
+    const asked = question({
+      ask_ticker: true,
+      tase_url: null,
+      maya_url: null,
+      note: {
+        code: "fund_no_ticker",
+        params: { security_id: 5, security_name: "Foreign paper" },
+        text: "What is Foreign paper's ticker?",
+      },
+    });
+    let answered = false;
+    fakeApi(
+      portfolioRoutes({
+        "/api/health/funds": () => (answered ? [] : [asked]),
+        "/api/health/kinds": () => {
+          answered = true;
+          return {};
+        },
+      }),
+    );
+    renderWithProviders(<FundFeesSection />);
+    fireEvent.click(await screen.findByRole("button", { name: en.data.funds.isBond }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: en.data.funds.isBond })).not.toBeInTheDocument();
+    });
+    const calls = vi.mocked(fetch).mock.calls.map(([r]) => r as Request);
+    const post = calls.find((r) => r.method === "POST");
+    expect(new URL(post?.url ?? "").pathname).toBe("/api/health/kinds");
+    expect(await post?.json()).toEqual({ security_id: 5, kind: "bond", replaces: null });
+  });
+
   it("offer the no-ticker answer only to the administrator, and only for the ticker question", async () => {
     const ticker = question({
       security_id: 6,
@@ -216,6 +248,7 @@ describe("the fund fee questions", () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 50)); // the answer to /api/me lands
     expect(screen.queryByRole("button", { name: en.data.funds.noTicker })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en.data.funds.isBond })).not.toBeInTheDocument();
   });
 
   it("link a foreign fund held at an Israeli bank to Yahoo, not to TASE (old#573)", async () => {

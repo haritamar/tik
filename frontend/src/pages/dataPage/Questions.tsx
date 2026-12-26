@@ -2082,6 +2082,8 @@ function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind
   const { question } = item;
   const nameOf = useSecurityName();
   const said = question.note.params;
+  // Bought abroad: answered first in the ticker question (FundFees.tsx), and changed here (#38).
+  const foreign = question.note.code === "what_kind_foreign";
   const security = isolate(nameOf(said.security_id, String(said.security_name ?? "")));
   // One that several portfolios hold is an administrator's, whatever their role here.
   const decides = canManage || question.shared;
@@ -2176,9 +2178,10 @@ function WhatKindCard({ item, answer, onAnswer, canManage }: CardProps<"whatKind
       id={item.id}
       kind={t("data.whatKind.kind")}
       question={<NoteText note={question.note} />}
-      why={[t("data.whatKind.why"), ...(question.shared ? [t("data.whatKind.shared")] : [])].join(
-        " ",
-      )}
+      why={[
+        t(foreign ? "data.whatKind.whyForeign" : "data.whatKind.why"),
+        ...(question.shared ? [t("data.whatKind.shared")] : []),
+      ].join(" ")}
       open={isOpen(answer)}
     >
       {body}

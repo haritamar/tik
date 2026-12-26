@@ -14,11 +14,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.api.main import create_app
-from tik.db.enums import PriceUnit, SecurityKind, TransactionType
+from tik.db.enums import KindSource, PriceUnit, SecurityKind, TransactionType
 from tik.db.models import Account, FundMetadata, Portfolio, Security
 from tik.marketdata import catalog as ticker_catalog
 from tik.marketdata import fund_catalog
 from tik.marketdata.fund_catalog import FundEntry
+from tik.marketdata.kinds import reclassify_all
+from tik.reconcile.kind_questions import KindClosedError, answer_kind
 
 from ..analytics.helpers import Book
 from .test_routes import database, error
@@ -489,3 +491,54 @@ def test_a_foreign_currency_number_links_to_tase_when_its_ticker_is_tel_avivs_to
         assert q["yahoo_url"] == f"https://finance.yahoo.com/quote/{tickers[number]}/", number
     assert by_id[mutual]["maya_url"] == "https://maya.tase.co.il/he/funds/mutual-funds/634"
     assert by_id[mutual]["tase_url"] is None and by_id[mutual]["yahoo_url"] is None
+
+
+def test_the_ticker_question_can_be_answered_a_bond(client: TestClient) -> None:
+    """#38: the kind answer of "What is NAME?", which ends the ticker and the fee questions, stays
+    across the kind rule, and can be changed."""
+    sid = add(client, "12345678", SecurityKind.ETF, currency="USD")
+
+    def say(kind: str, replaces: str | None = None) -> int:
+        body = {"security_id": sid, "kind": kind, "replaces": replaces}
+        return client.post("/api/health/kinds", json=body).status_code
+
+    assert client.get("/api/health/kinds").json() == []  # asked once, as its ticker
+    assert say("stock") == 409  # only "a bond" is offered there
+    assert asked(client) == {sid: True}
+    assert say("bond") == 204
+    assert asked(client) == {}
+    with database(client).sessions() as session:
+        assert not reclassify_all(session)
+        security = session.get_one(Security, sid)
+        assert (security.kind, security.kind_source) == (SecurityKind.BOND, KindSource.MANUAL)
+    [q] = client.get("/api/health/kinds").json()
+    assert (q["security_id"], q["answer"], q["shared"]) == (sid, "bond", False)
+    assert q["note"] == {
+        "code": "what_kind_foreign", "text": "What is Fund 12345678?",
+        "params": {"security_id": sid, "security_name": "Fund 12345678"},
+    }  # fmt: skip
+    assert say("bond") == 409  # answered already
+    # Changed back to a fund, its ticker is missing again, and may be answered again.
+    assert say("etf", "bond") == 204
+    assert asked(client) == {sid: True}
+    assert say("bond") == 204
+    assert asked(client) == {}
+
+
+def test_a_security_with_a_ticker_or_none_of_yours_isnt_a_bond_by_that_answer(
+    client: TestClient,
+) -> None:
+    usd = add(client, "12345678", SecurityKind.ETF, currency="USD")
+    client.patch(f"/api/securities/{usd}", json={"ticker": "VOO"})
+    for sid in (usd, 99999):
+        body = {"security_id": sid, "kind": "bond", "replaces": None}
+        assert client.post("/api/health/kinds", json=body).status_code == 409
+
+
+def test_only_an_admin_says_that_a_foreign_security_is_a_bond(client: TestClient) -> None:
+    sid = add(client, "12345678", SecurityKind.ETF, currency="USD")
+    with database(client).sessions() as session:
+        [pid] = session.scalars(select(Portfolio.id).where(Portfolio.is_demo.is_(False))).all()
+        with pytest.raises(KindClosedError):
+            answer_kind(session, pid, False, True, sid, SecurityKind.BOND)
+        answer_kind(session, pid, True, False, sid, SecurityKind.BOND)

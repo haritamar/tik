@@ -57,6 +57,7 @@ from tik.demo.catalog import INVENTED
 from tik.marketdata import cpi, funder, fx, prices, splits
 from tik.marketdata.edit import forget_prices, has_fetched_prices
 from tik.marketdata.failure import MISMATCH, reason_of
+from tik.marketdata.foreign_bonds import Post, find_bonds, http_post
 from tik.marketdata.found_tickers import (
     Search,
     drop_found_ticker,
@@ -513,6 +514,7 @@ def refresh(
     mix: MixFetch | None = None,
     retry_failed: bool = False,
     search: Search | None = None,
+    post: Post | None = None,
 ) -> RefreshReport:
     """Fetch what's missing from every source; the real network clients unless given others.
     `retry_failed`: a refresh the user started asks Yahoo again for a fund whose requests today
@@ -548,6 +550,7 @@ def refresh(
             _refresh_currency(session, currency, first - timedelta(days=FX_LOOKBACK_DAYS), get,
                               history, today, report)  # fmt: skip
             _commit(session, report)
+    find_bonds(session, today, report, get, post or http_post)  # first: a bond has no ticker
     find_tickers(
         session, fetched_securities(session), today, report, history, search or yahoo_search
     )
@@ -738,6 +741,8 @@ def refresh_prices(
         number = funder_number(session, security)
         if only_funds and number is None:
             continue
+        if ticker is None and security.kind is SecurityKind.BOND and tase_number(security) is None:
+            continue  # a foreign bond: no source has its prices, so there is no ticker to set
         if ticker is None or (ticker == funder.FUNDER and number is None):
             missing.append(security)
             continue

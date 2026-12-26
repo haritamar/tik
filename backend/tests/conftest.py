@@ -177,6 +177,19 @@ def no_ticker_search(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_bond_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The refresh job asks OpenFIGI what a foreign security is (#38): no network in tests, so a
+    refresh that isn't given a `post` finds that it knows nothing."""
+
+    def nothing(path: str, body: Any) -> Any:
+        return (
+            [{"warning": "none"} for _ in body] if path == "mapping" else {"total": 0, "data": []}
+        )
+
+    monkeypatch.setattr("tik.marketdata.refresh.http_post", nothing)
+
+
+@pytest.fixture(autouse=True)
 def no_remembered_bucket_files() -> Iterator[None]:
     """The bucket files found present are remembered process-wide (`raw_store._found`); each test
     gets a fresh fake bucket under the same name."""

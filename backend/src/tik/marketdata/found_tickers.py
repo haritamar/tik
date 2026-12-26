@@ -3,7 +3,8 @@ name such a security by a number of its own and carry no ticker, so prices came 
 reports and no fee came from Yahoo. See docs/plan/08-market-data.md, "Prices" (found tickers).
 
 The refresh job tries two routes, for each held security in a foreign currency that has no ticker
-by any other means (its own, the catalog's, a holdings report's), at most once a week:
+by any other means (its own, the catalog's, a holdings report's) and isn't known as a bond
+(`foreign_bonds.py` looks first), at most once a week:
 
 1. its ISIN (its own, else the one that the import records of every portfolio holding it state,
    `stated_isin.py`: a ticker is seen by all of them), searched on Yahoo (`yfinance.Search`):
@@ -80,7 +81,8 @@ def yahoo_search(query: str) -> list[str]:  # pragma: no cover - network
 def _eligible(session: Session, security: Security) -> bool:
     return (
         security.price_unit is not PriceUnit.CRYPTO
-        and security.kind is not SecurityKind.CASH
+        and security.kind
+        not in (SecurityKind.CASH, SecurityKind.BOND)  # Yahoo has no foreign bonds
         and security.currency is not None
         and security.currency != "ILS"
         and default_ticker(session, security) is None
@@ -168,7 +170,7 @@ def _in_otsar_account(session: Session, security: Security) -> bool:
     return False
 
 
-def _report_prices(session: Session, security: Security) -> list[tuple[date, Decimal]]:
+def report_prices(session: Session, security: Security) -> list[tuple[date, Decimal]]:
     """The security's holdings report prices (per unit, major units) on its latest few report
     days, from every portfolio: only a ticker comes out of the check, no figure of anyone's. Not
     from the demo, whose prices may be invented."""
@@ -272,7 +274,7 @@ def find_tickers(
         key, span = _key(security, isin), (today, today)
         if _searched_lately(session, key, today):
             continue
-        reports = _report_prices(session, security)
+        reports = report_prices(session, security)
         if not reports:
             continue  # nothing to check a ticker against: tried again once a report comes
         try:
