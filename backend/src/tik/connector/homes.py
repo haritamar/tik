@@ -70,9 +70,9 @@ SalesLink = Annotated[
     str,
     Field(
         min_length=1, max_length=2000,
-        description="only in Israel, and only as the person gave it: the link to its address's "
-        "page on nadlan.gov.il, which they opened and copied. Never open, read or search that "
-        "site, and never make up a link",
+        description="only in Israel, and only as the person gave it: the link to the page of its "
+        "address, street or neighbourhood on nadlan.gov.il, which they opened and copied. Never "
+        "open, read or search that site, and never make up a link",
     ),
 ]  # fmt: skip
 Use = Literal["rented", "lived_in"]
@@ -148,7 +148,8 @@ def _index(country: str, city: str | None, given: str | None) -> str | None:
 
 
 def _page(country: str, link: str | None) -> str | None:
-    """The page a link the person gave is of. Its number is all that is kept: nothing opens it."""
+    """The page a link the person gave is of. Its kind and number are all that is kept: nothing
+    opens it."""
     if link is None:
         return None
     if country != "IL":
@@ -299,7 +300,7 @@ FIELDS = {
     "area_sqm": "its size",
     "has_mortgage": "whether it has a mortgage",
     "index_series": "its house-price index",
-    "nadlan_page": "the link to the sales at its address",
+    "nadlan_page": "the link to the sales at or near its address",
 }
 
 

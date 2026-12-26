@@ -218,9 +218,10 @@ TEXTS: dict[About, Instructions] = {
             "Whether it is a property tik already has, when the name or the address is alike.",
             "Which metropolitan area it is in, when the address doesn't tell you which of those "
             "tik lists it is.",
-            "For a property in Israel, if they want tik to keep it: the link to the address's page "
-            "on nadlan.gov.il, for `sales_link`. They open the site, find the address and copy "
-            "the link themselves. Never open, read or search that website yourself, not in a "
+            "For a property in Israel, if they want tik to keep it: the link to the page of its "
+            "address on nadlan.gov.il, or of its street or neighbourhood where the address has few "
+            "sales, for `sales_link`. They open the site, find the page and copy the link "
+            "themselves. Never open, read or search that website yourself, not in a "
             "browser either, and never make up a link.",
             "The price in shekels in Israel, or in dollars in the United States, when the document "
             "states another currency. Never convert one yourself.",
@@ -228,8 +229,8 @@ TEXTS: dict[About, Instructions] = {
         ],
         checks=[
             "That tik knows the town, for a property in Israel, or the metropolitan area.",
-            "That a link is to an address's page on nadlan.gov.il. tik keeps only its number, and "
-            "never opens it.",
+            "That a link is to the page of an address, a street or a neighbourhood on "
+            "nadlan.gov.il. tik keeps only which of them it is and its number, and never opens it.",
             "That the day has come, and that the price and the size are possible.",
             "Whether the portfolio has a property with the same name or address: the person then "
             "says that it is another one, or declines yours.",

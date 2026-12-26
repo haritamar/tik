@@ -188,7 +188,9 @@ class NewHomeOut(Out):
         description="the one suggested for it: an American metropolitan area's name, or "
         "`national`. null: its city's in Israel, else none"
     )
-    nadlan_url: str | None = Field(description="its address's page of deals on nadlan.gov.il")
+    nadlan_url: str | None = Field(
+        description="the page of deals of its address, street or neighbourhood on nadlan.gov.il"
+    )
     alike: list[AlikePropertyOut] = Field(
         description="the portfolio's properties with its name or address: ask whether it is another"
     )

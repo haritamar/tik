@@ -232,8 +232,8 @@ class PropertyIn(In):
     nadlan_link: str | None = Field(
         None,
         max_length=2000,
-        description="a link to the address's page on nadlan.gov.il, of which only the number is "
-        "kept; only in Israel",
+        description="a link to the page of its address, street or neighbourhood on nadlan.gov.il, "
+        "of which only the kind and the number are kept; only in Israel",
     )
     costs: list[PurchaseCostIn] = Field(
         default_factory=list,
@@ -274,8 +274,8 @@ class PropertyPatch(In):
     nadlan_link: str | None = Field(
         None,
         max_length=2000,
-        description="a link to the address's page on nadlan.gov.il, of which only the number is "
-        "kept; only in Israel",
+        description="a link to the page of its address, street or neighbourhood on nadlan.gov.il, "
+        "of which only the kind and the number are kept; only in Israel",
     )
 
 
@@ -380,7 +380,9 @@ class PropertyOut(Out):
         description="what of the price the payments counted don't cover yet, owed to the seller; "
         "null when none are listed (all of it counts on the purchase day)"
     )
-    nadlan_url: str | None = Field(description="its address's page of deals on nadlan.gov.il")
+    nadlan_url: str | None = Field(
+        description="the page of deals of its address, street or neighbourhood on nadlan.gov.il"
+    )
     location: PropertyLocationOut
     values: list[PropertyValueOut] = Field(description="the entered ones, the oldest first")
     estimate: PropertyEstimateOut | None = Field(description="what it is worth today")

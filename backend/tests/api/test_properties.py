@@ -17,6 +17,7 @@ from tik.cli import main
 from tik.db.enums import FxSource
 from tik.db.models import FxRate, HouseIndexPoint, PropertyValue
 from tik.marketdata.house_index import NATIONAL
+from tik.properties import nadlan_page
 
 from ..analytics.helpers import flat_cpi
 from ..synthetic.make_synthetic import FLAT_KIND, tax_deals_xls
@@ -490,21 +491,31 @@ def test_the_index_brings_the_sales_to_today(client: TestClient) -> None:
         "1694000.00", "national_index", "2024-06-30")  # fmt: skip
 
 
-def test_only_the_number_of_a_nadlan_link_is_kept(client: TestClient) -> None:
-    given = "https://www.nadlan.gov.il/?view=address&id=123456&page=rent&x=1#top"
-    kept = "https://www.nadlan.gov.il/?view=address&id=123456&page=deals"
+@pytest.mark.parametrize("view", ["address", "street", "neighborhood"])
+def test_only_the_kind_and_number_of_a_nadlan_link_are_kept(client: TestClient, view: str) -> None:
+    given = f"https://www.nadlan.gov.il/?view={view}&id=123456&page=rent&x=1#top"
+    kept = f"https://www.nadlan.gov.il/?view={view}&id=123456&page=deals"
     home = add(client, nadlan_link=given)
     assert home["nadlan_url"] == kept
     url = f"/api/properties/{home['account_id']}"
     assert client.patch(url, json={"nadlan_link": None}).json()["nadlan_url"] is None
     assert client.patch(url, json={"nadlan_link": kept}).json()["nadlan_url"] == kept
     assert client.patch(url, json={"name": "Flat"}).json()["nadlan_url"] == kept
+    assert nadlan_page("IL", given) == f"{view}:123456"
+    longest = kept.replace("123456", "9" * 19)
+    assert client.patch(url, json={"nadlan_link": longest}).json()["nadlan_url"] == longest
+    assert len(nadlan_page("IL", longest)) <= 32  # what the column holds, on Postgres
     for bad in (
+        longest.replace("999", "9999", 1),
         "https://nadlan.gov.il.example.com/?view=address&id=1",
         "https://www.nadlan.gov.il@example.com/?view=address&id=1",
         "https://example.com/?view=address&id=1",
         "javascript://www.nadlan.gov.il/?view=address&id=1",
-        "https://www.nadlan.gov.il/?view=street&id=1",
+        "https://www.nadlan.gov.il/?view=city&id=1",
+        "https://www.nadlan.gov.il/?view=neighbourhood&id=1",
+        "https://www.nadlan.gov.il/?view=Street&id=1",
+        "https://www.nadlan.gov.il/?view=address&view=street&id=1",
+        "https://www.nadlan.gov.il/?id=1",
         "https://www.nadlan.gov.il/?view=address&id=1&id=2",
         "https://www.nadlan.gov.il/?view=address&id=1a",
         "https://www.nadlan.gov.il/?view=address&id=\u0661",

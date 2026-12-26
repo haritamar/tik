@@ -911,7 +911,11 @@ def test_nobody_is_told_to_collect_data_from_a_website_that_forbids_it(a: Assist
     ] + [t.description for t in tools.TOOLS]  # fmt: skip
     named = [line for line in everywhere if "nadlan" in line]
     [link] = [line for line in TEXTS["properties"].ask if "nadlan.gov.il" in line]
-    assert "copy the link themselves" in link and "never make up a link" in link
+    assert (
+        "copy the link themselves" in link
+        and "street or neighbourhood" in link
+        and "never make up a link" in link
+    )
     assert "Never open, read or search that website yourself" in link
     [kept] = [line for line in TEXTS["properties"].checks if "nadlan.gov.il" in line]
     assert "never opens it" in kept
@@ -921,7 +925,10 @@ def test_nobody_is_told_to_collect_data_from_a_website_that_forbids_it(a: Assist
     a.connect(pid(a.browser))
     listed = json.dumps(a.rpc("tools/list").json())
     assert listed.count("nadlan") == 4 and "nadlan" not in INSTRUCTIONS
-    given = "only as the person gave it: the link to its address's page on nadlan.gov.il"
+    given = (
+        "only as the person gave it: the link to the page of its address, street or neighbourhood "
+        "on nadlan.gov.il"
+    )
     assert listed.count(given) == 2  # what takes a new property, and an existing one's details
     assert listed.count("Never open, read or search that site, and never make up a link") == 2
     assert "for the person to open and look at themselves: never open or read it for them" in listed

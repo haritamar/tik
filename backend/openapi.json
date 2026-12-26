@@ -17796,7 +17796,7 @@
               }
             ],
             "title": "Nadlan Url",
-            "description": "its address's page of deals on nadlan.gov.il"
+            "description": "the page of deals of its address, street or neighbourhood on nadlan.gov.il"
           },
           "alike": {
             "items": {
@@ -19723,7 +19723,7 @@
               }
             ],
             "title": "Nadlan Link",
-            "description": "a link to the address's page on nadlan.gov.il, of which only the number is kept; only in Israel"
+            "description": "a link to the page of its address, street or neighbourhood on nadlan.gov.il, of which only the kind and the number are kept; only in Israel"
           },
           "costs": {
             "items": {
@@ -19989,7 +19989,7 @@
               }
             ],
             "title": "Nadlan Url",
-            "description": "its address's page of deals on nadlan.gov.il"
+            "description": "the page of deals of its address, street or neighbourhood on nadlan.gov.il"
           },
           "location": {
             "$ref": "#/components/schemas/PropertyLocationOut"
@@ -20196,7 +20196,7 @@
               }
             ],
             "title": "Nadlan Link",
-            "description": "a link to the address's page on nadlan.gov.il, of which only the number is kept; only in Israel"
+            "description": "a link to the page of its address, street or neighbourhood on nadlan.gov.il, of which only the kind and the number are kept; only in Israel"
           }
         },
         "type": "object",

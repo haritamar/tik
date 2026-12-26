@@ -89,27 +89,35 @@ class Value:
 
 
 NADLAN = "www.nadlan.gov.il"
+# The kinds of page a link may be of, spelled as the site spells them.
+NADLAN_VIEWS = ("address", "street", "neighborhood")
 
 
 def nadlan_page(country: str, link: str) -> str:
-    """The property's page on nadlan.gov.il that a pasted link is of, as stored: only its number,
-    so that nothing else of the link is kept or opened."""
+    """The property's page on nadlan.gov.il that a pasted link is of, as stored: only its kind and
+    number, so that nothing else of the link is kept or opened."""
     try:
         parts = urlsplit(link.strip())
         scheme, host, query = parts.scheme, parts.hostname, parse_qs(parts.query)
     except ValueError:
         scheme, host, query = "", None, {}
-    ids = query.get("id", [])
+    views, ids = query.get("view", []), query.get("id", [])
     if (
         country != "IL"
         or scheme not in ("http", "https")
         or host != NADLAN
-        or query.get("view") != ["address"]
+        or len(views) != 1
+        or views[0] not in NADLAN_VIEWS
         or len(ids) != 1
-        or not re.fullmatch(r"[0-9]{1,20}", ids[0])
+        # With the longest kind of page this fills the column's 32 characters.
+        or not re.fullmatch(r"[0-9]{1,19}", ids[0])
     ):
-        raise PropertyError("bad_link", "that isn't a link to an address's page on nadlan.gov.il")
-    return f"address:{ids[0]}"
+        raise PropertyError(
+            "bad_link",
+            "that isn't a link to the page of an address, a street or a neighbourhood on "
+            "nadlan.gov.il",
+        )
+    return f"{views[0]}:{ids[0]}"
 
 
 def nadlan_url(page: str | None) -> str | None:
