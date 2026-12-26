@@ -93,7 +93,7 @@ FIX_LAUNCH = 60  # seconds: a fixer failing sooner never got going (not an attem
 HEADLESS = "(headless worker, scripts/orchestrate.py)"  # in the claim comments this script posts
 CLONE = re.compile(re.escape(HEADLESS) + r", clone ([0-9a-f]{16})\b")  # which clone claimed (#517)
 SETUP_KEY = "tik.claudeConfigDir"
-NO_WORKER = timedelta(minutes=10)  # the least age of a claim released for having no session
+NO_WORKER = timedelta(minutes=10)  # the least age of a claim released for having no worker
 GRACE = timedelta(minutes=15)  # for someone attached who interrupted a worker to write to it
 # The same for one still listed as `working`: it may have set itself a wake-up (at most an hour).
 # Only a look that finds it busy starts this again, so it doesn't cover a chain of short wake-ups.
@@ -1979,7 +1979,7 @@ def clone_id(*, create: bool) -> str | None:
     worktrees; made on first use if `create`. One per Claude Code setup, since only the setup in
     use lists its sessions: a claim made with another one isn't known to have no worker. It says
     nothing about the computer. None when there is none: claims then carry no ID, and none is
-    released for having no session."""
+    released for having no worker."""
     config = ["git", "-C", str(REPO), "config", "--local"]
     key = f"tik.{setup_dir().resolve()}.cloneId"
     out = subprocess.run([*config, "--get", key], capture_output=True, text=True)
