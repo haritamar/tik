@@ -354,11 +354,11 @@ def test_without_any_stored_figure_the_band_is_used(
     assert got is not None and (got.pct, got.basis, got.estimated) == (D(20), Basis.BAND, True)
 
 
-@pytest.mark.parametrize(("without", "of", "said"), [(2, 3, True), (1, 2, False), (1, 1, False)])
-def test_most_funds_without_figures_is_said_once(
-    session: Session, without: int, of: int, said: bool
-) -> None:
-    """Exactly half is not most, and one fund alone has its own line."""
+MOST = "Funder: most funds' pages have no exposure figures tik can read"
+
+
+def _refresh_funds(session: Session, without: int, of: int) -> tuple[RefreshReport, list[int]]:
+    """A refresh of `of` funds, the first `without` of them with no exposure figures."""
     numbers = [f"510000{i}" for i in range(of)]
     ids = []
     for number in numbers:
@@ -373,12 +373,25 @@ def test_most_funds_without_figures_is_said_once(
     report = RefreshReport()
     refresh_prices(session, History({}), TODAY, report, get)
     assert not report.failed
-    code = "funder_most_no_exposure"
-    assert [(i, lv) for i, lv, n in report.results if n.code == code] == (
-        [(None, "warning")] if said else [])  # fmt: skip
-    text = "Funder: most funds' pages have no exposure figures tik can read"
-    assert sum(line.startswith(text) for line in fund_outcomes(session, report)) == said
+    return report, ids
 
+
+@pytest.mark.parametrize(("without", "of", "said"), [(2, 3, 1), (1, 2, 0), (1, 1, 0), (0, 2, 0)])
+def test_the_command_says_when_most_funds_have_no_figures(
+    session: Session, without: int, of: int, said: int
+) -> None:
+    """Exactly half is not most, and one fund alone has its own line."""
+    report, _ = _refresh_funds(session, without, of)
+    assert sum(line.startswith(MOST) for line in report.lines) == said
+    assert sum(line.startswith(MOST) for line in fund_outcomes(session, report)) == said
+    # Counted over everyone's funds, so not among what the job keeps.
+    assert not any(line.startswith(MOST) for line in report.general)
+    assert not any(n.code == "funder_most_no_exposure" for _, _, n in report.results)
+
+
+def test_most_funds_without_figures_is_decided_from_the_portfolios_own(session: Session) -> None:
+    report, ids = _refresh_funds(session, 3, 5)
+    a, b, _, good, good2 = ids
     stored = {
         "general": report.general,
         "securities": report.securities,
@@ -392,10 +405,14 @@ def test_most_funds_without_figures_is_said_once(
     session.add(job)
     session.flush()
 
-    def shown(mine: set[int]) -> tuple[bool, bool]:
-        out = job_out(session, job, mine, 1)
-        return any(r.code == code for r in out.results), any(x.startswith(text) for x in out.lines)
+    def shown(*mine: int) -> bool:
+        out = job_out(session, job, set(mine), 1)
+        found = [r for r in out.results if r.code == "funder_most_no_exposure"]
+        assert [(r.security_id, r.level) for r in found] == [(None, "warning")] * len(found)
+        assert sum(line.startswith(MOST) for line in out.lines) == len(found) <= 1
+        return bool(found)
 
-    assert shown({ids[0]}) == (said, said)  # a fund without figures is theirs
-    assert shown({ids[-1]} if of > without else set()) == (False, False)
-    assert shown(set()) == (False, False)
+    assert shown(a, b) and shown(a, b, good) and shown(*ids)
+    assert not shown(a)  # another portfolio's second fund would be told of
+    assert not shown(a, good, good2)  # one of its three: most only with others' funds
+    assert not shown(a, good) and not shown(good) and not shown()

@@ -662,8 +662,6 @@ def drop_other_funds_rows(session: Session, report: RefreshReport) -> None:
 # Prices every portfolio shares and a refresh may rely on for a fund: not report or trade prices,
 # which are one portfolio's own rows.
 SHARED_FUND_SOURCES = (PriceSource.FUNDER, PriceSource.MAYA_FILE, PriceSource.MANUAL)
-NO_EXPOSURE = "funder_no_exposure"  # one fund's page has no exposure figures
-MOST_WITHOUT_EXPOSURE = "funder_most_no_exposure"  # most of the pages read have none
 SEPARATE = frozenset({"prices_separate", "prices_separate_none"})  # `separate_note`'s codes
 
 
@@ -738,7 +736,6 @@ def refresh_prices(
     skip = not tasks_in_process() if skip_funder is None else skip_funder
     missing: list[Security] = []
     dropped: list[tuple[Security, str]] = []
-    exposures: list[bool] = []  # per fund page read: whether it had exposure figures
     for security in fetched_securities(session):
         ticker = price_ticker(session, security)
         number = funder_number(session, security)
@@ -763,7 +760,7 @@ def refresh_prices(
             elif pages and not any(
                 i == security.id and level == FAILURE for i, level, _ in report.results
             ):
-                exposures.append(_store_exposure(session, security, pages[-1], today, report))
+                _store_exposure(session, security, pages[-1], today, report)
         elif not _refresh_security(session, security, ticker, history, today, report,
                                    PriceSource.YFINANCE, auto=security.ticker is None):  # fmt: skip
             dropped.append((security, ticker))
@@ -771,10 +768,9 @@ def refresh_prices(
             _commit(session, report)  # don't hold the write lock through the next fetch
             _refresh_other_listing(session, security, other, history, today, report)
         _commit(session, report)
-    # One fund without figures is ordinary; most of them means Funder changed its labels again.
-    if len(exposures) > 1 and exposures.count(False) * 2 > len(exposures):
-        report.say(Note("funder_most_no_exposure", "Funder: most funds' pages have no exposure "
-                        "figures tik can read; Funder may have changed them"), WARNING)  # fmt: skip
+    changed = most_without_exposure((i, n.code, n.params) for i, _, n in report.results)
+    if changed is not None:  # about everyone's funds: for the CLI only, never kept with the job
+        report.lines.append(str(changed))
     # One line each for the CLI; per security for the API.
     if missing:
         report.lines.append(f"no ticker for {len(missing)} security(ies), set with `tik ticker`: "
@@ -792,6 +788,29 @@ def refresh_prices(
                                                   f"{t}: set one")  # fmt: skip
             report.securities.append((s.id, str(note)))
             report.results.append((s.id, WARNING, note))
+
+
+def most_without_exposure(
+    results: Iterable[tuple[int | None, str, Mapping[str, object]]],
+) -> Note | None:
+    """A note when most of the funds priced from Funder in these results (security id, code,
+    parameters) have no exposure figures: Funder has probably changed its labels. One fund alone
+    has its own line. The API asks it of one portfolio's results, so that it says nothing of the
+    funds others hold."""
+    without: set[int] = set()
+    funds: set[int] = set()
+    for security_id, code, params in results:
+        if security_id is None:
+            continue
+        if code == "funder_no_exposure":
+            without.add(security_id)
+        elif code == "prices_new" and params.get("provider") == PROVIDERS[PriceSource.FUNDER]:
+            funds.add(security_id)
+    funds |= without
+    if len(funds) < 2 or len(without) * 2 <= len(funds):
+        return None
+    return Note("funder_most_no_exposure", "Funder: most funds' pages have no exposure figures "
+                "tik can read; Funder may have changed them")  # fmt: skip
 
 
 def fund_outcomes(session: Session, report: RefreshReport) -> list[str]:
@@ -816,9 +835,7 @@ def fund_outcomes(session: Session, report: RefreshReport) -> list[str]:
     last: int | None = None  # the fund whose results came last
     for sid, _level, note in report.results:
         if sid is None:
-            if note.code == MOST_WITHOUT_EXPOSURE:
-                general.append(str(note))
-            elif note.code == "stored_concurrently":
+            if note.code == "stored_concurrently":
                 general.append(str(note))  # about no security: no portfolio data in it
                 # Each fund is committed right after its results, so this is the last one's
                 # rollback: the prices it counted weren't stored by this run.
@@ -847,7 +864,7 @@ def fund_outcomes(session: Session, report: RefreshReport) -> list[str]:
                 )
         elif note.code == "no_ticker":
             add(sid, "absent", "Funder doesn't have it")
-        elif note.code == NO_EXPOSURE:
+        elif note.code == "funder_no_exposure":
             add(sid, "extra", "no exposure figures on its page")
     for _pid, sid, _level, note in report.scoped:  # one portfolio's rows reject its prices
         if note.code == "prices_failed":
@@ -862,6 +879,9 @@ def fund_outcomes(session: Session, report: RefreshReport) -> list[str]:
             texts = [t for t in texts if t.startswith("failed")]
         lines.append(f"fund {number}: " + ", ".join(texts))
     lines += dict.fromkeys(general)
+    changed = most_without_exposure((i, n.code, n.params) for i, _, n in report.results)
+    if changed is not None:
+        lines.append(str(changed))
     updated, failed, absent = (
         sum(1 for sid in order if kinds.get(sid) == kind) for kind in ("new", "failed", "absent")
     )
@@ -887,15 +907,14 @@ def refresh_funds(session: Session, today: date, get: Get | None = None) -> Refr
 
 def _store_exposure(
     session: Session, security: Security, html: str, today: date, report: RefreshReport
-) -> bool:
+) -> None:
     """The fund's exposure from the page already fetched, dated `today` (Israel's day). Never
-    fails the refresh: a page without it is listed, and the answer is False. A day's first row is
-    kept."""
+    fails the refresh: a page without it is listed. A day's first row is kept."""
     exposure = funder.parse_exposure(html)
     if exposure is None:
         report.about(security, Note("funder_no_exposure", "Funder's page has no exposure figures "
                                     "for this fund"))  # fmt: skip
-        return False
+        return
     # The fund's new prices are pending: see `_commit`.
     with session.no_autoflush:
         known = session.get(FundExposure, (security.id, today))
@@ -903,7 +922,6 @@ def _store_exposure(
         session.add(FundExposure(
             security_id=security.id, date=today, equity_exposure_pct=exposure.equity_pct,
             fx_exposure_pct=exposure.fx_pct, bond_exposure_pct=exposure.bond_pct))  # fmt: skip
-    return True
 
 
 def first_needed_day(
