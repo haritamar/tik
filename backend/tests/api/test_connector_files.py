@@ -299,9 +299,12 @@ def test_a_rebuild_that_begins_while_the_file_is_on_its_way(
     assert "call send_file again for a new address" in refused.json()["message"]
     assert imports(ready) == []
     [place] = places(ready)
-    assert place.status is SentStatus.REFUSED and place.settled_at is not None
+    assert place.status is SentStatus.ADDRESS
+    assert prepared(ready) == []  # tik didn't refuse the file: nothing says it failed
     error(post(ready, address), 404, "address_not_open")
-    send(ready)  # its place was given back at once
+    again = send(ready)  # its place was given back at once
+    [mine] = prepared(ready)
+    assert (mine["id"], mine["status"]) == (again["id"], "waiting")
 
 
 def test_a_rebuild_that_holds_the_database_gets_the_same_answer(
@@ -315,9 +318,11 @@ def test_a_rebuild_that_holds_the_database_gets_the_same_answer(
     address = ask(ready)["address"]
     with monkeypatch.context() as during:
         rebuild_begins_meanwhile(during)
-        during.setattr(sent_files, "refuse", locked)
+        during.setattr(sent_files, "give_back", locked)
         error(post(ready, address), 409, "rebuild_running")
-    assert places(ready)[0].status is SentStatus.ADDRESS
+    [place] = places(ready)
+    assert place.status is SentStatus.ADDRESS and place.until > datetime.now(UTC)
+    assert prepared(ready) == []
 
 
 def test_a_transactions_report_is_told_by_its_period(ready: Assistant) -> None:
@@ -475,6 +480,13 @@ def test_what_data_refuses_at_once_is_refused_and_nothing_kept(boss: Assistant) 
     error(said, 422, "maya_invalid")
     assert "line" not in said.json()["message"]
     assert {p.status for p in places(boss)} == {SentStatus.REFUSED}
+    listed = prepared(boss)
+    assert len(listed) == 4
+    for mine in listed:  # the same of each: nothing of the file or of what the portfolio has
+        assert mine["status"] == "failed"
+        assert mine["says"] == (
+            "tik didn't take it, and kept nothing of it. The answer to its upload said why"
+        )
     with db(boss.browser.client).sessions() as s:
         logged = s.scalars(select(ErrorLog).where(ErrorLog.kind == ErrorKind.PRICE_FILE_FAILED))
         assert all(e.file_sha256 is None for e in logged)

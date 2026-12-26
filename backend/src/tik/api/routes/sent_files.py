@@ -145,7 +145,7 @@ def _rebuild_began(session: Session, sent_id: int) -> ApiError:
     """A rebuild started while the file was on its way. The address was used up, so the file needs
     a new one, and this one's place is given back now."""
     try:
-        sent_files.refuse(session.get_one(ConnectorFile, sent_id), datetime.now(UTC))
+        sent_files.give_back(session.get_one(ConnectorFile, sent_id), datetime.now(UTC))
         session.commit()
     except OperationalError:  # SQLite: the rebuild holds the write lock. The place ends by its time
         session.rollback()

@@ -204,7 +204,7 @@ In an assistant that shows views (MCP Apps, an extension of the protocol), the a
 - It takes one file, once, within 10 minutes, for the portfolio of the connection that asked for it. It is used up before the file is read, so of two requests at once one gets it. A request that says it is too large is refused first, and its address still takes another file.
 - It needs no token: whoever has the address may send one file, which can only wait on Data. The connection behind it must still be able to ask for it: not ended, allowed to prepare, its person still a manager, its portfolio the same. That is looked at when the request comes and again, under the locks that end a connection, once the file is there.
 - The file has 10 minutes to arrive, and no database connection is held meanwhile.
-- During a rebuild nothing is taken (409, `rebuild_running`). One that runs when the request comes leaves the address open. One that began while the file was on its way finds it used up: the answer says to call `send_file` again once the rebuild is done, and its place is given back at once (on SQLite, where the rebuild holds the database, when its time ends).
+- During a rebuild nothing is taken (409, `rebuild_running`). One that runs when the request comes leaves the address open. One that began while the file was on its way finds it used up: the answer says to call `send_file` again once the rebuild is done, and its place is given back at once (on SQLite, where the rebuild holds the database, when its time ends). `list_prepared` doesn't list it, as tik never looked at the file.
 - An address that was never given, was used, is past its time or whose permission ended gets the same answer (404, `address_not_open`).
 - The size is Data's, 50 MB, or what one request may hold on a server that says so (`direct_upload_max_bytes`): a larger file goes through the bucket on Data, whose addresses an assistant's tools may not reach, so the person adds it.
 - Its answer says whether tik has the file, and nothing of what the portfolio has; what tik made of it is in `list_prepared`, by the `id` that `send_file` gave.
@@ -217,7 +217,7 @@ In an assistant that shows views (MCP Apps, an extension of the protocol), the a
 - **A price file** (Maya's or TASE's) **and the Tax Authority's list of homes sold** make no import, so they wait on their own row (`GET /imports/sent`) and are read again when a person opens them, which shows the card of an upload. Saving the prices, or an estimate made from the sales, settles them. A list of sales is kept only while it waits.
 - **A pension track file** is refused, as it is the admin's to add, and so is a price file sent for anyone else, who couldn't save it.
 
-What Data refuses at once (a fund or bond the portfolio doesn't hold, no property in Israel, a file tik can't read) is refused at the address, and nothing of it is kept, not even for an error report, as nobody is there to decline that.
+What Data refuses at once (a fund or bond the portfolio doesn't hold, no property in Israel, a file tik can't read) is refused at the address, and nothing of it is kept, not even for an error report, as nobody is there to decline that. The reason isn't kept either: `list_prepared` lists the file as failed, and says that nothing of it was kept and that the answer to its upload said why.
 
 **They wait 30 days,** as batches do and not an upload's 7, since the person may not have the file. Discarded, they are gone; `list_prepared` says so.
 

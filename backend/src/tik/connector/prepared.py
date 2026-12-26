@@ -213,6 +213,8 @@ SENT_KIND = {
     SentKind.PRICES: "a security's old prices",
     SentKind.SALES: "sales of homes, from the Tax Authority: the person chooses the property",
 }
+# Why isn't kept: the answer at its address said it.
+REFUSED = "tik didn't take it, and kept nothing of it. The answer to its upload said why"
 
 
 def _files(session: Session, who: Caller) -> list[Prepared]:
@@ -241,6 +243,8 @@ def _files(session: Session, who: Caller) -> list[Prepared]:
                 continue
         if imp is not None:
             says = _made_of(session, imp, status)
+        elif status == "failed":
+            says = REFUSED
         else:
             says = None if sent.kind is None else SENT_KIND.get(sent.kind)
         out.append(Prepared(
