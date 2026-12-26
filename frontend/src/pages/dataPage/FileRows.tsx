@@ -1,4 +1,5 @@
 import { Box, Stack, Text } from "@mantine/core";
+import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 
 import { formatDate } from "../../lib/format";
@@ -6,6 +7,7 @@ import { token } from "../../theme/theme";
 import { AlikeQuestion, Movement } from "./AddedBatch";
 import { Pill } from "./addedParts";
 import { type FileRow, type Import, useAnswerAdded } from "./dataApi";
+import { FileSuggestion } from "./Proposals";
 import { isolate } from "./Questions";
 import { ActionButton, cardPartId, ErrorNote, jumpTarget, Note } from "./ui";
 
@@ -87,17 +89,23 @@ export function FileRows({
                 </Text>
               ))}
               {alike.map((a) => (
-                <AlikeQuestion
-                  key={a.key}
-                  number={number}
-                  mine={<Movement of={row} />}
-                  other={a}
-                  canManage={canManage}
-                  answering={answer.isPending}
-                  onAnswer={(said) => {
-                    send(number, said, a.key);
-                  }}
-                />
+                <Fragment key={a.key}>
+                  <AlikeQuestion
+                    number={number}
+                    mine={<Movement of={row} />}
+                    other={a}
+                    canManage={canManage}
+                    answering={answer.isPending}
+                    onAnswer={(said) => {
+                      send(number, said, a.key);
+                    }}
+                  />
+                  <FileSuggestion
+                    importId={imp.id}
+                    asks="row_same"
+                    pair={{ number, other: a.key }}
+                  />
+                </Fragment>
               ))}
               {canManage && (same !== null || gone || different.length > 0) && (
                 <Box>

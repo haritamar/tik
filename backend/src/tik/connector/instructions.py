@@ -451,6 +451,9 @@ TEXTS: dict[About, Instructions] = {
             "For a file that waits, what the document or email it came with says: which account it "
             "is of, the days it was exported for, the day its holdings are of, or the day of a row "
             "it gives only a period for. Several can be answered in one call.",
+            "For a file's row that looks like one an assistant added before: whether the two are "
+            "the same movement, when you can read the document that each is from. A movement that "
+            "happened twice is two. Give both rows of a conversion the same answer.",
             "Tags for a security the portfolio holds, when the person asks for them: each is a "
             "short label of their own, such as a theme or a goal. They are added to those it has.",
         ],

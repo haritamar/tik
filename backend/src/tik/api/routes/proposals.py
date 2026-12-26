@@ -52,6 +52,7 @@ from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
 from tik.api.routes import datahealth, imports, tags
 from tik.api.schemas import (
+    AlikeOut,
     Id,
     ImportPatch,
     In,
@@ -81,6 +82,7 @@ from tik.ingest import same_fund
 from tik.ingest.errors import ImportError_
 from tik.ingest.merge_securities import MergeConflictError
 from tik.ingest.queue import mark_previews_due
+from tik.ingest.staging import PreviewChangedError
 from tik.marketdata.house_places import index_name
 from tik.properties import (
     CURRENCIES,
@@ -113,6 +115,14 @@ class ActionsAskedOut(Out):
     actions: list[UnknownActionOut]
 
 
+class FilePairOut(Out):
+    """A row of a manual file, and the row of a saved batch that it looks like."""
+
+    number: int = Field(description="the row's in the file")
+    row: AlikeOut
+    other: AlikeOut
+
+
 class FileAskedOut(Out):
     """What else a file that waits asks. `answer` has an account (or a new one's `name` and
     `account_kind`), a period (`start` and `end`), a `day` or `row_days`."""
@@ -126,6 +136,7 @@ class FileAskedOut(Out):
     number: str | None = Field(
         description="account: the number the file states, which the account chosen gets"
     )
+    pair: FilePairOut | None = Field(description="row_same: the two it is asked about")
 
 
 class TagsAskedOut(Out):
@@ -249,7 +260,7 @@ class ProposedAnswerOut(Out):
         "elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a "
         "security's kind · types (a file's actions) · tags · new_property · "
         "details (a property's) · correct_value · new_account · of a waiting file: "
-        "account, new, period, date, dates"
+        "account, new, period, date, dates, same, different (row_same)"
     )
     account_id: int | None = Field(
         None, description="arrival: where the units arrived. account: whose the file is"
@@ -420,6 +431,9 @@ def _question(session: Session, p: Proposal, q: Asked | None) -> dict[str, Any]:
             report_kind=imp.report_kind, asks=about.asks,
             of_property=about.account is not None and not about.account.may_create,
             number=None if about.account is None else about.account.number,
+            pair=None if about.pair is None else FilePairOut(
+                number=about.pair.row.number, row=about.pair.row.row, other=about.pair.other
+            ),
         )}  # fmt: skip
     fields = {
         Kind.QUIET: "quiet", Kind.SPLIT: "split", Kind.TRACK: "track", Kind.CLOSED: "closed",
@@ -477,7 +491,8 @@ def list_proposals(
 # a file is comes before what else it asks, and before new accounts, which it could be of.
 ORDER = (Kind.QUIET, Kind.SPLIT, Kind.TRANSFER, Kind.TRACK, Kind.CLOSED, Kind.SECURITY,
          Kind.TAGS, Kind.VALUE, Kind.DETAILS, Kind.FILE_ACCOUNT, Kind.FILE_PERIOD, Kind.FILE_DATE,
-         Kind.FILE_ROW_DATES, Kind.HOME, Kind.ACCOUNT, Kind.ACTIONS, Kind.FUND)  # fmt: skip
+         Kind.FILE_ROW_DATES, Kind.FILE_ROW_SAME, Kind.HOME, Kind.ACCOUNT, Kind.ACTIONS,
+         Kind.FUND)  # fmt: skip
 
 
 def _add_home(session: Session, portfolio: Portfolio, p: Proposal) -> None:
@@ -604,6 +619,9 @@ def _record(
                          about.duplicate_id, answer == "same")  # fmt: skip
     elif isinstance(about, KindQuestionOut):
         answer_kind(session, portfolio.id, False, True, about.security_id, SecurityKind(answer))
+    elif isinstance(about, FileQuestion) and about.pair is not None:
+        imports.answer_file_row(session, settings, portfolio, user, about.imp.id,
+                                about.pair.row.number, about.pair.other.key, p)  # fmt: skip
     elif isinstance(about, FileQuestion):
         imports.answer_file(session, settings, portfolio, user, about.imp.id, _file_answer(p))
     else:
@@ -623,6 +641,8 @@ def _refusal(record: Callable[[], None]) -> str | None:
         return e.code
     except (same_fund.QuestionClosedError, KindClosedError):
         return "question_closed"
+    except PreviewChangedError:  # the pair isn't there any more, and the preview is behind
+        return "proposal_changed"
     except (ImportError_, ParseError):
         return "import_error"
     except IntegrityError:  # another request made the same tag, say
@@ -692,7 +712,8 @@ def approve_proposals(
                 fresh = proposals.file_now(session, portfolio.id, p.subject)
                 if kind is not Kind.FILE_ACCOUNT and before is not None and not before.reading:
                     # Its preview is due only because of those: they change whose it may be, never
-                    # its days. Recording this one makes the preview again.
+                    # its days or its rows (and a pair is looked for again as its answer is
+                    # recorded). Recording this one makes the preview again.
                     fresh = {s: replace(q, reading=False) for s, q in fresh.items()}
                 asked |= fresh
             held = portfolio_security_ids(session, portfolio.id)

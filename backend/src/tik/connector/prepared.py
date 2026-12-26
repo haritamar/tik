@@ -168,6 +168,7 @@ ASKS = {
     FileAsks.PERIOD: "which days it covers",
     FileAsks.DATE: "the day its holdings are of",
     FileAsks.ROW_DATES: "the days of some rows",
+    FileAsks.ROW_SAME: "whether some rows were added already",
 }
 
 
@@ -194,7 +195,8 @@ def _made_of(session: Session, imp: Import, status: Status) -> str | None:
         said += f", of {day(imp.as_of)}"
     if status != "waiting":
         return said
-    asks = [ASKS[q.asks] for q in file_questions(session, imp.portfolio_id, imp.id)]
+    asked = {q.asks: None for q in file_questions(session, imp.portfolio_id, imp.id)}
+    asks = [ASKS[a] for a in asked]  # each once: every pair of rows is a question
     if any(held.id == imp.id for held in action_files(session, imp.portfolio_id)):
         asks.append("what some of its actions are")
     if asks:

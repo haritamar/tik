@@ -250,6 +250,7 @@ FIELDS = {
     FileAsks.PERIOD: {"start", "end"},
     FileAsks.DATE: {"day"},
     FileAsks.ROW_DATES: {"row_dates"},
+    FileAsks.ROW_SAME: set(),
 }
 
 
@@ -274,7 +275,7 @@ def _of_file(
         raise Refused("tik is reading that file again. Try in a minute.")
     asks = questions.question_of_waiting(q, names)
     name = sent.answer
-    if q.asks is not FileAsks.ACCOUNT and not name:
+    if q.asks not in (FileAsks.ACCOUNT, FileAsks.ROW_SAME) and not name:
         [only] = asks.answers  # what it takes says the rest
         name = only.answer
     chosen = next((o for o in asks.answers if o.answer == name), None)
@@ -295,6 +296,8 @@ def _of_file(
         stored = _day(q.imp, sent.day)
         assert sent.day is not None
         means = f"It is of {day(sent.day)}."
+    elif q.asks is FileAsks.ROW_SAME:
+        stored, means = {"answer": name}, chosen.means
     else:
         stored = _row_dates(q, sent.row_dates)
         means = " ".join(f"Row {r.row} is of {day(r.day)}." for r in sent.row_dates)

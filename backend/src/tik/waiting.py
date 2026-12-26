@@ -8,6 +8,7 @@ are never required, so those may stay open for good."""
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -41,7 +42,7 @@ if TYPE_CHECKING:
         TrackLinkOut,
         UnmatchedOut,
     )
-    from tik.api.schemas import AccountQuestionOut, EstimatedRowOut
+    from tik.api.schemas import AccountQuestionOut, AlikeOut, EstimatedRowOut, FileRowOut
     from tik.reconcile.health import AccountHealth
 
     type About = (
@@ -220,6 +221,15 @@ class FileAsks(StrEnum):
     PERIOD = "period"
     DATE = "date"  # the day a holdings report is of
     ROW_DATES = "row_dates"  # of rows it gives only a period for: tik uses an estimate meanwhile
+    ROW_SAME = "row_same"  # whether a manual file's row is one that a saved batch added
+
+
+@dataclass(frozen=True)
+class AlikePair:
+    """A row of a manual file, and the added row it looks like."""
+
+    row: FileRowOut
+    other: AlikeOut
 
 
 @dataclass(frozen=True)
@@ -229,10 +239,15 @@ class FileQuestion:
     # ACCOUNT: as the file's preview has it. None: that preview isn't there to read.
     account: AccountQuestionOut | None = None
     rows: tuple[EstimatedRowOut, ...] = ()  # ROW_DATES
+    pair: AlikePair | None = None  # ROW_SAME: one question for each pair
 
     @property
     def key(self) -> str:
         i = self.imp.id
+        if self.pair is not None:
+            # Short, as an assistant repeats it: the added row's key is a long one.
+            other = hashlib.sha256(self.pair.other.key.encode()).hexdigest()[:12]
+            return f"file_row_same:{i}:{self.pair.row.number}:{other}"
         return {
             FileAsks.ACCOUNT: f"file_account:{i}",
             FileAsks.PERIOD: f"file_period:{i}",
@@ -262,8 +277,8 @@ def file_questions(
     session: Session, portfolio_id: int, import_id: int | None = None
 ) -> list[FileQuestion]:
     """What the cards of the portfolio's staged files ask (as `importFlow.ts` has it), and the rows
-    dated by an estimate; `action_files` has their actions. Not of one being saved, nor of what an
-    assistant prepared, which names its own account and days."""
+    dated by an estimate or that look like added ones; `action_files` has their actions. Not of
+    one being saved, nor of what an assistant prepared, which names its own account and days."""
     staged = select(Import).where(
         Import.portfolio_id == portfolio_id,
         Import.status == ImportStatus.STAGED,
@@ -279,7 +294,7 @@ def file_questions(
 
 
 def _asked_of(imp: Import) -> list[FileQuestion]:
-    from tik.api.schemas import AccountQuestionOut, EstimatedRowOut  # as in `questions`
+    from tik.api.schemas import AccountQuestionOut, EstimatedRowOut, FileRowOut  # as in `questions`
 
     preview, summary = imp.preview_json or {}, imp.summary_json or {}
     out = []
@@ -287,8 +302,9 @@ def _asked_of(imp: Import) -> list[FileQuestion]:
         asked = preview.get("account_question")
         account = None if asked is None else AccountQuestionOut.model_validate(asked)
         rows = tuple(EstimatedRowOut.model_validate(r) for r in preview.get("estimated_rows") or [])
+        beside = [FileRowOut.model_validate(r) for r in preview.get("file_rows") or []]
     except ValidationError:  # an older release's: it is made again
-        preview, account, rows = {}, None, ()
+        preview, account, rows, beside = {}, None, (), []
     # A preview that couldn't be made says nothing of the account, and asks nothing.
     if imp.account_id is None and (account is not None or not preview):
         out.append(FileQuestion(imp, FileAsks.ACCOUNT, account=account))
@@ -304,6 +320,11 @@ def _asked_of(imp: Import) -> list[FileQuestion]:
         out.append(FileQuestion(imp, FileAsks.PERIOD))
     if rows:
         out.append(FileQuestion(imp, FileAsks.ROW_DATES, rows=rows))
+    out += [
+        FileQuestion(imp, FileAsks.ROW_SAME, pair=AlikePair(row, other))
+        for row in beside
+        for other in row.alike
+    ]
     return out
 
 

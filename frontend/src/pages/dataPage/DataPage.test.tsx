@@ -36,7 +36,7 @@ import type {
   Unmatched,
 } from "./dataApi";
 import { DataPage } from "./DataPage";
-import { account, diff, health, staged } from "./testFixtures";
+import { account, alike, diff, health, staged } from "./testFixtures";
 
 // The Data page against a stubbed API (in English, so the strings read as the locale file).
 
@@ -5914,6 +5914,7 @@ describe("suggested answers", () => {
         asks,
         of_property: false,
         number: null,
+        pair: null,
         ...file,
       },
       answer: { answer: asks, types: [], tags: [], ...over },
@@ -6021,6 +6022,34 @@ describe("suggested answers", () => {
     expect(list.getByText(/gets the number .*12-345/)).toBeInTheDocument();
     expect(list.getByText(/Which property is the file .*report\.xlsx.* for\?/)).toBeVisible();
     expect(list.getByText(new RegExp(p.effects.file_property))).toBeInTheDocument();
+  });
+
+  it("lists whether a file's row is one that was added, with both movements", async () => {
+    const repair = {
+      type: "FEE_OTHER",
+      property_item: "repair",
+      security: null,
+      quantity: null,
+    } as const;
+    const pair = (number: number) => ({
+      number,
+      row: alike("own", { ...repair, day: "2026-03-20", amount: "-500" }),
+      other: alike("k", { ...repair, day: "2026-03-10", amount: "-500", source: "A bill" }),
+    });
+    state.proposals = [
+      ofFile(6, "row_same", { answer: "same" }, { pair: pair(7) }),
+      ofFile(7, "row_same", { answer: "different" }, { pair: pair(8) }),
+    ];
+    renderPage();
+    const found = await panel();
+    const [same, different] = within(found).getAllByRole("listitem");
+    expect(same).toHaveTextContent(/Is row 7 of the file .*report\.xlsx.* a movement/);
+    expect(same).toHaveTextContent(/In the file: 20\/03\/2026 · Repair/);
+    expect(same).toHaveTextContent(/Saved in tik, from .*A bill.*: 10\/03\/2026 · Repair/);
+    expect(same).toHaveTextContent(en.data.added.yesSame);
+    expect(same).toHaveTextContent(p.effects.file_row_same);
+    expect(different).toHaveTextContent(en.data.added.noDifferent);
+    expect(different).toHaveTextContent(p.effects.file_row_different);
   });
 
   it.each([

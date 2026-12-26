@@ -246,7 +246,7 @@ What Data refuses at once (a fund or bond the portfolio doesn't hold, no propert
 
 **Declining** one leaves the question open. The assistant sees that it was declined.
 
-**Questions of a waiting file** (decided with the maintainer, 25/12/2026; #424). Besides an unknown action's type, an assistant can answer what else the file's card asks (all that `ImportPatch` takes), since the email a file came with often says it:
+**Questions of a waiting file** (decided with the maintainer, 25/12/2026; #424, #487). Besides an unknown action's type, an assistant can answer what else the file's card asks (all that `ImportPatch` takes, and whether its rows were added already), since the email a file came with often says it:
 
 | Question | Asked while | Answer |
 | --- | --- | --- |
@@ -254,11 +254,14 @@ What Data refuses at once (a fund or bond the portfolio doesn't hold, no propert
 | `file_period` | a file of transactions states no period (tik's suggestion waits for a yes), or has rows outside the one it has | the first and the last day |
 | `file_date` | a holdings report doesn't state its day | the day |
 | `file_row_dates` | rows have only a period in the report, so tik dates them by an estimate | the day of each row that a document gives. The file can be saved without it, so the card asks nothing: it only shows what an assistant suggests |
+| `file_row_same` | a row of a manual file looks like one that a saved batch added (section 06, "A manual file beside rows that an assistant's batch added") | `same`: one movement, and the file's row is left out; or `different`: both count |
 
-- An answer is recorded by the function behind the card's own form (`answer_file` in `api/routes/imports.py`), and the preview is made again at once. The file is then still to be saved by a person.
+- An answer is recorded by the function behind the card's own form (`answer_file` and `answer_file_row` in `api/routes/imports.py`), and the preview is made again at once. The file is then still to be saved by a person.
 - What the form refuses is refused when it is sent: a period that ends after today and after the file's last row, a day to come, a day outside a row's period. So is a period that leaves rows of the file out, which the form takes and then asks about again.
 - The suggestion stands on the file's card, in the step that asks, and in the list of all of them. These questions aren't counted among the open questions of Data's badge, as the file itself waits there.
 - Each question is apart: the person's own answer to one ends only what was proposed for it. The question about the account is another one once the accounts to choose from, or their names, changed. So of two files for which the same new account was proposed, the first makes it, and the second is asked again with that account among the answers, also when both were approved together. The days of other files are recorded with it all the same. What tik suggests isn't part of a question, so an account approved together with a period doesn't end the period's.
+- A pair of rows is a question by itself, named by the file, its row and the added row's fingerprint, so a row that looks like two added ones is two questions. It is another question once either row reads otherwise (its day, kind, amount or units), or the added one is gone, and the pair is looked for again when the answer is recorded. "Same" leaves the row out, so what was proposed for its other pairs ends too, whether a person answered or approved it; "different" ends only what was proposed for that pair. `list_open_questions` gives both rows and the document each is from (their names as `list_prepared` gives them), at most 50 pairs, and says how many more there are.
+- The same question about a batch that an assistant sent itself is only the person's to answer, and can't be proposed. Nor can keeping a row whose added movement is gone.
 - Where the account chosen gets the number a file states, the suggestion says so to the person, as the card's form does.
 - The proposal ends when the file is saved or discarded, and waits unseen while the file's preview is being made again.
 - Without full details a file is named by its institution, its kind and the day it was added, never by its file name, and an account by its name. The account number a file states is said only with full details. A row to be dated is shown with its amount, as a transfer is, since nothing else tells it in a document.

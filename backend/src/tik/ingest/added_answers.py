@@ -121,6 +121,8 @@ def answer(
             raise ImportError_("take the row out of the file instead")
         check, numbers = _check(service, imp)
     if unknown := set(rows) - numbers:
+        if imp.parser_version in FILE_VERSIONS and other is not None:
+            raise PreviewChangedError("that row looks like nothing any more")
         raise ImportError_(f"there is no row {min(unknown)} to answer about")
     given = added_rows.answers(imp)
     left_out = set(given.get(LEFT_OUT) or ())
