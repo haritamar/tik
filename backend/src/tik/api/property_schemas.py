@@ -360,6 +360,11 @@ class PropertyOut(Out):
         False, description="a file's rows state the payments of the price: they count instead of "
         "those typed, which `to_pay` then doesn't follow"
     )  # fmt: skip
+    paid_days_in_rows: list[Day] = Field(
+        description="the days on which a file's rows say that something was paid for the purchase "
+        "(the price or the costs of buying), each once, the oldest first; those from before the "
+        "purchase count on its day"
+    )
     to_pay: Money | None = Field(
         description="what of the price the payments counted don't cover yet, owed to the seller; "
         "null when none are listed (all of it counts on the purchase day)"

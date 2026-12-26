@@ -19441,6 +19441,15 @@
             "description": "a file's rows state the payments of the price: they count instead of those typed, which `to_pay` then doesn't follow",
             "default": false
           },
+          "paid_days_in_rows": {
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "type": "array",
+            "title": "Paid Days In Rows",
+            "description": "the days on which a file's rows say that something was paid for the purchase (the price or the costs of buying), each once, the oldest first; those from before the purchase count on its day"
+          },
           "to_pay": {
             "anyOf": [
               {
@@ -19518,6 +19527,7 @@
           "index_series",
           "costs",
           "payments",
+          "paid_days_in_rows",
           "to_pay",
           "nadlan_url",
           "location",

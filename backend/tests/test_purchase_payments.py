@@ -231,6 +231,26 @@ def test_typed_payments_fit_the_purchase_when_a_file_stops_stating_them(client: 
     assert equity(client, "2023-01-01") == 200000
 
 
+def test_the_form_knows_the_days_a_file_says_it_was_paid_for(client: TestClient) -> None:
+    """It asks about those long before a purchase day it moves (#461): the payments' and the costs',
+    not the typed ones, which it shows, nor any other row."""
+    costs = [{"amount": "7", "date": "2022-11-01"}]
+    home = add(client, first_value=BOUGHT, payments=THREE, costs=costs)["account_id"]
+    assert listed(client)["paid_days_in_rows"] == []
+    save(client, "01/06/2023,purchase_payment,mortgage,ILS,600000,,",
+         "01/01/2023,purchase_payment,owner,ILS,300000,,",
+         "01/01/2023,purchase_costs,owner,ILS,8000,lawyer,",
+         "01/02/2023,purchase_costs,owner,ILS,9000,agent,",
+         "01/03/2023,rent,owner,ILS,100,,")  # fmt: skip
+    days = ["2023-01-01", "2023-02-01", "2023-06-01"]
+    assert listed(client)["paid_days_in_rows"] == days
+    # They are the days they were paid, also once a later purchase has them count on its own.
+    later = client.patch(f"/api/properties/{home}",
+                         json={"first_value": {**BOUGHT, "date": "2023-03-01"}})  # fmt: skip
+    assert later.status_code == 200, later.text
+    assert later.json()["paid_days_in_rows"] == days
+
+
 @pytest.mark.parametrize("fixed", [[paid("2023-01-01", "900000")], []])
 def test_a_price_is_corrected_with_the_typed_payments_a_file_replaced(
     client: TestClient, fixed: list[dict[str, str]]
