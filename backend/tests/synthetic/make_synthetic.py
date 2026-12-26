@@ -34,7 +34,7 @@ import openpyxl
 import yaml
 
 from tik.demo.writers import feeds, pensions, policies, sheets
-from tik.demo.writers.feeds import MAYA_HEADER
+from tik.demo.writers.feeds import MAYA_HEADER, TASE_HISTORY_HEADER
 from tik.demo.writers.mortgages import Loan, mortgage_notice_pdf, mortgage_yearly_pdf
 from tik.demo.writers.pdf import money as _money  # noqa: F401 - for the tests
 from tik.demo.writers.pdf import pdf as _pdf
@@ -1095,6 +1095,23 @@ def maya_prices_csv(
     return feeds.maya_prices_csv(fund, prices, header)
 
 
+# A bond's end-of-day history as downloaded from its page on TASE's site: a title with its name (no
+# number anywhere), the range of dates, the header, then newest day first. The adjusted close is
+# lower than the raw one, which is what tik reads.
+TASE_BOND = "1199982"  # invented
+TASE_BOND_NAME = "אגח לדוגמה 0330"
+TASE_DAYS = [date(2024, 3, d) for d in (3, 4, 5, 6, 7, 10, 11, 12, 13, 14)]  # Sunday to Thursday
+TASE_PRICES = {day: D("101.2500") + D("0.1137") * i for i, day in enumerate(TASE_DAYS)}
+
+
+def tase_history_csv(
+    name: str = TASE_BOND_NAME,
+    prices: dict[date, D] = TASE_PRICES,
+    header: str = TASE_HISTORY_HEADER,
+) -> bytes:
+    return feeds.tase_history_csv(name, prices, header)
+
+
 FUND_AS_OF = "27/11/2026 11:42"
 
 
@@ -1585,6 +1602,7 @@ FILES = {
     "tax_deals.xls": tax_deals_xls,
     "ibkr_flex.xml": ibkr_flex_xml,
     "maya_fund_prices.csv": maya_prices_csv,
+    "tase_bond_prices.csv": tase_history_csv,
     "tase_mutual_funds.csv": tase_mutual_funds_csv,
     "tase_etfs.csv": tase_etfs_csv,
     "tase_foreign_etfs.csv": tase_foreign_etfs_csv,

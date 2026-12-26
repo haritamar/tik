@@ -94,9 +94,9 @@ def cmd_import(args: argparse.Namespace) -> int:
     from tik.marketdata.pension_tracks import is_track_file
 
     paths = [Path(p) for p in args.files]
-    # A Maya price file goes the same way, but the fund must be one of the portfolio's. A Pensia-net
-    # or Gemel-net track file is public data, shared by all portfolios. The Tax Authority's deals
-    # export makes an estimate of a property (which `--account` can name).
+    # A price file (Maya, TASE) goes the same way, but its security must be one of the portfolio's.
+    # A Pensia-net or Gemel-net track file is public data, shared by all portfolios. The Tax
+    # Authority's deals export makes an estimate of a property (which `--account` can name).
     prices = [p for p in paths if cli_prices.is_price_file(p)]
     tracks = [p for p in paths if p not in prices and is_track_file(p)]
     sales = [p for p in paths if p not in prices and p not in tracks and cli_sales.is_sales_file(p)]
@@ -798,7 +798,7 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
             )
             files = session.scalar(select(func.count(func.distinct(PriceFile.sha256))))
             print(
-                f"this reads {imports} import(s) and {files} Maya price file(s) again from the "
+                f"this reads {imports} import(s) and {files} price file(s) again from the "
                 "raw files, for every portfolio, in place after one backup; your answers stay "
                 "where their rows still match"
             )
@@ -814,7 +814,7 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
                 f"rebuilt: {found.imports_replayed} import(s) read again, "
                 f"{found.answers_reapplied} answer(s) kept, "
                 f"{found.answers_dropped} dropped (their questions return on Data), "
-                f"{found.maya_files} Maya file(s)"
+                f"{found.maya_files} price file(s)"
             )
             if found.securities_merged:
                 print(
@@ -1634,7 +1634,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fetch.set_defaults(func=cmd_fetch)
 
     p_import = sub.add_parser(
-        "import", help="import broker reports (or a Maya fund price file), with approval"
+        "import", help="import broker reports (or a price file from Maya or TASE), with approval"
     )
     p_import.add_argument("files", nargs="+", help="report files")
     p_import.add_argument(
@@ -1802,7 +1802,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_members.set_defaults(func=cmd_members)
 
     p_rebuild = sub.add_parser(
-        "rebuild", help="read every import and Maya price file again from the raw files"
+        "rebuild", help="read every import and price file again from the raw files"
     )
     p_rebuild.add_argument("-y", "--yes", action="store_true", help="don't ask first")
     p_rebuild.set_defaults(func=cmd_rebuild)

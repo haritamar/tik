@@ -1,6 +1,6 @@
-import { Box, Stack, Text } from "@mantine/core";
+import { Box, NativeSelect, Stack, Text } from "@mantine/core";
 import type { TFunction } from "i18next";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { type SecurityNamer, useSecurityName } from "../../analytics/securityNames";
@@ -10,10 +10,12 @@ import { formatDate } from "../../lib/format";
 import { token } from "../../theme/theme";
 import { salesFileReason } from "../realEstate/SalesFileNotes";
 import {
+  type PriceChoice,
   type PriceFile,
   type PriceGap,
   type StagedFile,
   useCommitPriceFile,
+  usePreviewPriceFile,
   useUpload,
 } from "./dataApi";
 import { AssumedCurrency } from "./FileFailure";
@@ -21,15 +23,24 @@ import { NoteText } from "./Notice";
 import { trackFailureDetail } from "./TrackFile";
 import { ActionButton, errorCode, Note } from "./ui";
 
-// A fund's price history downloaded by hand from Maya. It goes through the same upload as the
+// A price history downloaded by hand: a fund's from Maya, or a bond's from TASE's site. It goes through the same upload as the
 // reports; what comes back is a preview of its own (kind "prices"), committed by its key. Prices
 // are market data, so there is no account or period to settle: a preview, then save or drop it.
+// A bond's file doesn't say its security's number, so when tik can't tell which bond it is for, it asks.
 
 export const MAYA_ACCEPTED = ".csv";
 
-/** The price files in an upload's results, as previews to show. */
-export function priceFilesOf(results: StagedFile[]): PriceFile[] {
-  return results.flatMap((r) => (r.kind === "prices" && r.prices ? [r.prices] : []));
+/** The preview of a price file, or the question which bond it is for. */
+export type PriceUpload = PriceFile | PriceChoice;
+
+/** The price files in an upload's results, as cards to show. */
+export function priceFilesOf(results: StagedFile[]): PriceUpload[] {
+  return results.flatMap((r) => r.prices ?? r.price_choice ?? []);
+}
+
+/** Where the words for a site are: a bond's file from TASE's has its own. */
+export function siteWords(site: "maya" | "tase"): string {
+  return site === "tase" ? "data.prices.tase" : "data.prices";
 }
 
 /** What a price file got wrong, in words: the error's reason, with the line it names. */
@@ -40,7 +51,7 @@ export function failureDetail(
 ): string | undefined {
   if (r.error?.code === "track_invalid") return trackFailureDetail(r, t);
   if (r.error?.code === "sales_invalid") return salesFileReason(t, r.error.details);
-  if (r.error?.code !== "maya_invalid") return undefined;
+  if (r.error?.code !== "maya_invalid" && r.error?.code !== "tase_invalid") return undefined;
   const { reason, ...params } = r.error.details;
   const key = typeof reason === "string" ? reason : "other";
   return t(`data.prices.invalid.${key}`, {
@@ -57,9 +68,12 @@ function refusal(error: unknown, t: TFunction, nameOf: SecurityNamer): ReactNode
   if (errorCode(error) === "price_file_refused") {
     const { reason, count, day, file, stored, source } = details;
     if (reason === "assumed_currency") return <AssumedCurrency details={details} />;
-    if (reason === "fee_mismatch") {
+    if (reason === "fee_mismatch" || reason === "other_security") {
       const name = nameOf(details.security_id, String(details.name));
-      return t("data.prices.invalid.fee_mismatch", { name });
+      return t(`data.prices.invalid.${reason}`, { name });
+    }
+    if (reason === "no_match" || reason === "which_security" || reason === "saved_elsewhere") {
+      return t(`data.prices.invalid.${reason}`);
     }
     if (reason === "mismatch" && typeof day === "string" && typeof source === "string") {
       return t("data.prices.mismatch", {
@@ -97,9 +111,9 @@ export function coverage(
 }
 
 /** One price file's preview: what it adds, what disagrees, and the button that saves it. */
-export function PriceFileCard({
+function PriceFileCard({
   file,
-  gap,
+  gap: suggested,
   onClose,
 }: {
   file: PriceFile;
@@ -111,7 +125,10 @@ export function PriceFileCard({
   const { t } = useTranslation();
   const nameOf = useSecurityName();
   const name = nameOf(file.security_id, file.name);
-  const commit = useCommitPriceFile(file.key);
+  // A file for another security than the suggestion's says nothing of the suggestion's days.
+  const gap = suggested?.security_id === file.security_id ? suggested : undefined;
+  const words = siteWords(file.source === "tase_file" ? "tase" : "maya");
+  const commit = useCommitPriceFile(file);
   const notAdmin = useNotAdmin(); // shared data: only the operator's admin saves it
   const refused = file.mismatches > 0;
   const saved = commit.data;
@@ -157,8 +174,9 @@ export function PriceFileCard({
     >
       <Stack gap={8}>
         <Text fw={600} fz={16}>
-          {t("data.prices.title", { name, number: file.tase_number })}
+          {t(`${words}.title`, { name, number: file.tase_number })}
         </Text>
+        {file.title && <Fact>{t("data.prices.tase.fileTitle", { title: file.title })}</Fact>}
         <Fact>{t("data.prices.range", { range, count: file.rows })}</Fact>
         <Fact>
           {t("data.prices.counts", {
@@ -169,7 +187,7 @@ export function PriceFileCard({
         </Fact>
         {gap && covers.kind === "none" && (
           <Note tone="warn" role="alert">
-            {t("data.prices.coverNone", {
+            {t(`${words}.coverNone`, {
               gap: `${formatDate(gap.first)}–${formatDate(gap.last)}`,
               from: formatDate(gap.range_start),
               to: formatDate(gap.range_end),
@@ -178,7 +196,7 @@ export function PriceFileCard({
         )}
         {gap && covers.kind === "partial" && (
           <Note tone="warn" role="alert">
-            {t("data.prices.coverPartial", {
+            {t(`${words}.coverPartial`, {
               covered: `${formatDate(covers.from)}–${formatDate(covers.to)}`,
               gap: `${formatDate(gap.first)}–${formatDate(gap.last)}`,
               from: formatDate(gap.range_start),
@@ -231,6 +249,97 @@ export function PriceFileCard({
         </Box>
       </Stack>
     </Box>
+  );
+}
+
+/** Asks which of the portfolio's bonds a file is for, then shows its preview for that one. */
+function PriceChoiceCard({
+  choice,
+  gap,
+  onClose,
+}: {
+  choice: PriceChoice;
+  gap?: PriceGap | undefined;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const nameOf = useSecurityName();
+  const preview = usePreviewPriceFile(choice.key);
+  // Added from a bond's own suggestion, it is most likely that bond's.
+  const suggested = choice.securities.find((s) => s.security_id === gap?.security_id);
+  const [chosen, setChosen] = useState(suggested ? String(suggested.security_id) : "");
+  if (preview.data) return <PriceFileCard file={preview.data} gap={gap} onClose={onClose} />;
+  return (
+    <Box
+      component="article"
+      aria-label={t("data.prices.tase.which")}
+      style={{ border: `1px solid ${token("line")}`, borderRadius: 18, padding: 16 }}
+    >
+      <Stack gap={8}>
+        <Text fw={600} fz={16}>
+          {t("data.prices.tase.which")}
+        </Text>
+        {choice.title && <Fact>{t("data.prices.tase.fileTitle", { title: choice.title })}</Fact>}
+        <Fact>
+          {t("data.prices.range", {
+            range: `${formatDate(choice.first)}–${formatDate(choice.last)}`,
+            count: choice.rows,
+          })}
+        </Fact>
+        <Fact>{t("data.prices.tase.whichWhy")}</Fact>
+        <NativeSelect
+          label={t("data.prices.tase.whichLabel")}
+          value={chosen}
+          onChange={(e) => {
+            setChosen(e.currentTarget.value);
+          }}
+          data={[
+            { value: "", label: t("data.prices.tase.whichPick") },
+            ...choice.securities.map((s) => ({
+              value: String(s.security_id),
+              label: `${nameOf(s.security_id, s.name)} (${s.tase_number})`,
+            })),
+          ]}
+          size="md"
+        />
+        {preview.isError && (
+          <Note tone="loss" role="alert">
+            {refusal(preview.error, t, nameOf)}
+          </Note>
+        )}
+        <Box style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+          <ActionButton
+            primary
+            disabled={chosen === ""}
+            loading={preview.isPending}
+            onClick={() => {
+              preview.mutate(Number(chosen));
+            }}
+          >
+            {t("data.prices.tase.whichNext")}
+          </ActionButton>
+          <ActionButton onClick={onClose}>{t("data.prices.discard")}</ActionButton>
+        </Box>
+      </Stack>
+    </Box>
+  );
+}
+
+/** The card of one uploaded price file. */
+export function PriceUploadCard({
+  file,
+  ...rest
+}: {
+  file: PriceUpload;
+  /** The suggestion the file was added for, to warn when the file doesn't cover its days. */
+  gap?: PriceGap | undefined;
+  /** Takes the card away (dropped, or the saved message read). */
+  onClose: () => void;
+}) {
+  return "securities" in file ? (
+    <PriceChoiceCard choice={file} {...rest} />
+  ) : (
+    <PriceFileCard file={file} {...rest} />
   );
 }
 

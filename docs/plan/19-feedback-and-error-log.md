@@ -24,7 +24,7 @@ A user points at part of a screen and writes what is wrong; tik itself records t
 **The error log (`tik/errorlog.py`).**
 
 - `record_error` writes in a session and transaction of its own, after the request's rollback, and never raises: a failed capture changes neither the answer nor its status, and it waits at most half a second for a busy database.
-- **Captured:** an upload that isn't recognised, read or parsed; a check that fails when a file is read again; a crash while saving; any other unexpected 500 (with the route's template, never its values); a failed rebuild; a failed fetch (the broker's error codes only); an unreadable Maya file; a crash reading a track file; a page that crashed in the browser. **Not captured:** expected refusals, 4xx answers and preview blockers, which are questions on Data.
+- **Captured:** an upload that isn't recognised, read or parsed; a check that fails when a file is read again; a crash while saving; any other unexpected 500 (with the route's template, never its values); a failed rebuild; a failed fetch (the broker's error codes only); an unreadable price file (Maya's or TASE's); a crash reading a track file; a page that crashed in the browser. **Not captured:** expected refusals, 4xx answers and preview blockers, which are questions on Data.
 - **One row per problem:** a fingerprint (kind, code, stage, location, frames, user, portfolio, file hash, broker codes) counts repeats. A repeat of a closed error opens it again.
 - **`code`** is the exception's class and the parser's module, never text from a message.
 - **Retention:** closed errors are deleted after 180 days; open ones and feedback are kept.

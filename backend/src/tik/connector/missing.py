@@ -66,13 +66,14 @@ BY_HAND = (
     "Its ticker, or a price on a day: tik's admin enters it, and suggest_security_facts suggests "
     "it to them."
 )
-FROM_MAYA = (
-    "Its price history from Maya, which the person downloads and sends to tik's admin, the only "
-    "one who can save it; or a price on a day, which suggest_security_facts suggests to the admin."
+FROM_A_FILE = (
+    "Its price history (from Maya for a fund, from TASE's site for a bond), which the person "
+    "downloads and sends to tik's admin, the only one who can save it; or a price on a day, "
+    "which suggest_security_facts suggests to the admin."
 )
 HELPS: dict[Fix | None, str] = {
     Fix.PRICE: BY_HAND,
-    Fix.PRICE_FILE: FROM_MAYA,
+    Fix.PRICE_FILE: FROM_A_FILE,
     Fix.RATE: "The next refresh of tik's market data.",
     Fix.STATEMENT: "A monthly statement of the account that shows it, added on Data.",
     None: "tik can't tell what would bring it.",
@@ -251,12 +252,12 @@ def _figures(session: Session, portfolio: Portfolio, names: Names) -> Iterator[M
                 "price_estimated",
                 f"The price of {named(security)} is estimated on {estimated} of the days it was "
                 f"held, between {day(g.first)} and {day(g.last)}{none}.",
-                FROM_MAYA + (" Its effect on the figures is small." if g.money_market else ""),
+                FROM_A_FILE + (" Its effect on the figures is small." if g.money_market else ""),
                 security=security, start=g.first, end=g.last,
             )  # fmt: skip
         elif g.security_id not in unpriced:
             yield _item("no_price", f"{named(security)} has no price on {g.missing} of the days it "
-                        f"was held, between {day(g.first)} and {day(g.last)}.", FROM_MAYA,
+                        f"was held, between {day(g.first)} and {day(g.last)}.", FROM_A_FILE,
                         security=security, start=g.first, end=g.last)  # fmt: skip
 
 

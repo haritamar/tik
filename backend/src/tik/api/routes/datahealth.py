@@ -81,7 +81,7 @@ from tik.db.enums import Role, SecurityKind
 from tik.db.models import Account, Portfolio, Security, SecurityClassification, Transaction
 from tik.ingest import same_fund
 from tik.ingest.staging import waiting_imports
-from tik.marketdata.maya import history_range, maya_history_url, maya_url
+from tik.marketdata.maya import maya_url
 from tik.marketdata.report_tickers import default_ticker
 from tik.reconcile.closed import ClosedError, answer_closed, closed_questions, undo_closed
 from tik.reconcile.followups import (
@@ -104,7 +104,7 @@ from tik.reconcile.kind_questions import (
     answer_kind,
     kind_questions,
 )
-from tik.reconcile.price_gaps import price_gaps
+from tik.reconcile.price_gaps import file_page, price_gaps
 from tik.reconcile.quiet import confirm_quiet, confirmed_quiet, suggest_quiet, undo_quiet
 from tik.reconcile.rebuild_notes import file_notes, manual_coin_notes, same_symbol_notes
 from tik.reconcile.track_data import PENSIA_NET_URL, TRACKS_URL, track_file_suggestions
@@ -222,9 +222,9 @@ def rebuild_notes(
 
 @router.get("/prices", operation_id="listPriceGaps")
 def price_gap_suggestions(session: SessionDep, portfolio: PortfolioDep) -> list[PriceGapOut]:
-    """Funds held on days whose price is estimated between known prices, or missing. Each can be
-    made exact with its price history from Maya (a file to add in the Data page's upload), which
-    also brings back the history a missing price cut."""
+    """Funds and bonds held on days whose price is estimated between known prices, or missing. Each
+    can be made exact with its price history from Maya or TASE's site (a file to add in the Data
+    page's upload), which also brings back the history a missing price cut."""
     return prices_check(session, portfolio)
 
 
@@ -250,11 +250,11 @@ def _prices(session: Session, portfolio: Portfolio) -> list[PriceGapOut]:
                 restores_from=m.restores_from,
             ))  # fmt: skip
     for g in gaps:
-        start, end = history_range(g.first, g.last, today)
+        page = file_page(g.site, g.tase_number, g.first, g.last, today)
         out.append(PriceGapOut(
             security_id=g.security_id, name=g.name, tase_number=g.tase_number, days=g.days,
-            first=g.first, last=g.last, range_start=start, range_end=end,
-            maya_url=maya_history_url(g.tase_number, start, end), money_market=g.money_market,
+            first=g.first, last=g.last, range_start=page.start, range_end=page.end,
+            site=g.site, url=page.url, money_market=g.money_market,
             missing=g.missing, missing_first=g.missing_first, missing_last=g.missing_last,
             cuts=cuts.get(g.security_id, []),
         ))  # fmt: skip

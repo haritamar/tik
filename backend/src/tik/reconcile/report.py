@@ -11,7 +11,6 @@ from tik.access import find_portfolio, local_user
 from tik.config import Settings
 from tik.db.models import Account, Security
 from tik.db.session import open_database
-from tik.marketdata.maya import history_range, maya_history_url
 from tik.reconcile.followups import (
     arrival_question,
     cash_pair_question,
@@ -20,7 +19,7 @@ from tik.reconcile.followups import (
 )
 from tik.reconcile.freshness import Freshness, account_freshness, local_today
 from tik.reconcile.health import AccountHealth, portfolio_health
-from tik.reconcile.price_gaps import price_gaps
+from tik.reconcile.price_gaps import file_page, price_gaps
 from tik.reconcile.quiet import suggest_quiet
 from tik.reconcile.raw_audit import raw_audit
 from tik.reconcile.transfers import transfer_questions
@@ -135,14 +134,14 @@ def run(portfolio_name: str, settings: Settings, out: Out) -> int:
             )
             today = local_today()
             for g in price_gaps(session, portfolio.id, accounts, today):
-                start, end = history_range(g.first, g.last, today)
+                page = file_page(g.site, g.tase_number, g.first, g.last, today)
                 said = (f"has no price on {g.missing} day(s) it was held "
                         f"({g.missing_first:%m/%Y}-{g.missing_last:%m/%Y})"
                         if g.missing_first and g.missing_last else
                         f"is priced between known prices on {g.days} day(s) it was held "
                         f"({g.first:%m/%Y}-{g.last:%m/%Y})")  # fmt: skip
                 out(f"\nto improve: {g.name} ({g.tase_number}) {said}; download its price "
-                    f"history from {maya_history_url(g.tase_number, start, end)}")  # fmt: skip
+                    f"history from {page.url}")  # fmt: skip
                 if g.money_market:
                     out("  a money-market fund: the effect of the estimates is small, "
                         "so this isn't urgent")  # fmt: skip

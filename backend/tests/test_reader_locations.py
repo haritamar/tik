@@ -15,7 +15,7 @@ import pytest
 from tik.diagnostics import GridLocation, XmlLocation, mask_text
 from tik.importers.base import LocatedError, ReportFile, located
 from tik.importers.vocabulary import PARSER_VOCABULARIES, known_vocabulary
-from tik.marketdata import catalog, fund_catalog, maya
+from tik.marketdata import catalog, fund_catalog, maya, tase_history
 from tik.marketdata import pension_tracks as pt
 
 from .marketdata.test_maya import file as maya_file
@@ -203,6 +203,17 @@ def test_a_maya_fee_error_still_keeps_the_prices_and_raises_nothing() -> None:
     bad = "07654321,14.03.2024,100.50,100.50,oops,1,0.05,0"
     parsed = maya.parse(maya_file(bad))
     assert parsed.fee_error_line == 2 and parsed.prices
+
+
+# --- a bond's price history from TASE's site ---------------------------------------------------
+
+
+def test_tase_history_errors_point_at_the_row() -> None:
+    data = ms.tase_history_csv().replace(b"13/03/2024,", b"99/03/2024,")
+    with pytest.raises(tase_history.TaseFileError) as caught:
+        tase_history.parse(data)
+    assert caught.value.location == GridLocation(4)  # after the title, the dates and the header
+    fails_at(data, caught.value.location, PARSER_VOCABULARIES["tase_history"])
 
 
 # --- TASE market-data download (ticker catalog) -----------------------------------------------

@@ -1173,10 +1173,11 @@ class Price(Base):
 
 
 class PriceFile(Base):
-    """A Maya price file a portfolio committed (the raw file is `<sha256>.csv`), so a rebuild
-    re-imports only accepted files, not previews. `portfolio_id` is NULL when unknown (found by
-    the backfill from stored prices). Unique per (sha256, portfolio); NULL rows are kept unique in
-    code (`record_price_file`), since NULLs don't collide in a UNIQUE constraint."""
+    """A price file (from Maya or TASE's site) a portfolio committed (the raw file is
+    `<sha256>.csv`), so a rebuild re-imports only accepted files, not previews. `portfolio_id` is
+    NULL when unknown (found by the backfill from stored prices). Unique per (sha256, portfolio);
+    NULL rows are kept unique in code (`record_price_file`), since NULLs don't collide in a UNIQUE
+    constraint."""
 
     __tablename__ = "price_files"
     __table_args__ = (UniqueConstraint("sha256", "portfolio_id"),)

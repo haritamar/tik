@@ -36,7 +36,7 @@ from tik.reconcile.kind_questions import (
     listed,
     shared_open,
 )
-from tik.reconcile.price_gaps import takes_price_file
+from tik.reconcile.price_gaps import Site, price_site
 
 from .test_claims import BOND, BY_NUMBER, DAY, LAST, Desk, codes, desk  # noqa: F401
 
@@ -88,7 +88,8 @@ def test_what_something_says_is_not_asked(desk: Desk, monkeypatch: pytest.Monkey
     for source in PriceSource:
         price(desk, source)
         desk.session.flush()
-        # A price from a report, a trade or a person's hand says nothing of what it is.
+        # A price from a report, a trade or a person's hand says nothing of what it is, and a file
+        # from TASE's site is taken only for what is already known as a bond.
         own = source not in (PriceSource.YFINANCE, PriceSource.FUNDER, PriceSource.GSHEET,
                              PriceSource.OTHER_LISTING, PriceSource.MAYA_FILE)  # fmt: skip
         assert bool(asked(desk)) is own, source
@@ -139,7 +140,8 @@ def test_the_answer_survives_the_rule_a_later_report_and_a_rebuild(desk: Desk, k
     # Only a fund gets Funder's price page by default (and Maya's price file).
     fund = kind in (K.MUTUAL_FUND, K.MONEY_MARKET)
     assert ticker_for(desk.number()) == ("FUNDER" if fund else None)
-    assert takes_price_file(desk.session, desk.number()) is fund
+    site = Site.MAYA if fund else Site.TASE if kind is K.BOND else None
+    assert price_site(desk.session, desk.number()) is site
 
 
 @pytest.mark.parametrize("since", ["nothing", "priced", "currency", "listed"])
@@ -248,7 +250,7 @@ def test_one_only_others_hold_is_asked_of_an_admin_by_name_and_number(desk: Desk
         answer_kind(*at, False, True, sid, K.BOND)
     answer_kind(*at, True, False, sid, K.MUTUAL_FUND)
     assert (desk.number().kind, desk.number().kind_source) == (K.MUTUAL_FUND, KindSource.MANUAL)
-    assert takes_price_file(desk.session, desk.number())  # Maya's file is suggested again
+    assert price_site(desk.session, desk.number()) is Site.MAYA  # Maya's file is suggested again
     answer_kind(*at, True, False, sid, K.BOND, K.MUTUAL_FUND)
     assert desk.number().kind is K.BOND
 

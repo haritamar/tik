@@ -15,7 +15,6 @@ import { ConnectSources } from "./ConnectSources";
 import { CutList } from "./CutList";
 import {
   type Import,
-  type PriceFile,
   type TrackFile,
   useAccounts,
   useApproveReady,
@@ -29,7 +28,7 @@ import {
 import { type FailureDetails, FileFailure } from "./FileFailure";
 import { ImportCard, type Prepared } from "./ImportCard";
 import { OPEN_CARDS } from "./importFlow";
-import { failureDetail, PriceFileCard, priceFilesOf } from "./PriceFile";
+import { failureDetail, priceFilesOf, type PriceUpload, PriceUploadCard } from "./PriceFile";
 import { SalesFileCard, salesFilesOf, type SalesUpload } from "./SalesFile";
 import { TrackFileCard, trackFilesOf } from "./TrackFile";
 import { ActionButton, errorCode, Note, Panel, revealLinked, SectionTitle, STAGED_ID } from "./ui";
@@ -208,8 +207,8 @@ export function AddReports() {
   // What was saved here: `source` is the document of what an assistant prepared (no file), rows,
   // a property's values, similar sales or a mortgage's document (`what`).
   const [saved, setSaved] = useState<{ imp: Import; source: string | null; what: Prepared }[]>([]);
-  // A fund's price history from Maya takes the same drop: its preview is a card of its own.
-  const [priceFiles, setPriceFiles] = useState<PriceFile[]>([]);
+  // A price history (a fund's from Maya, a bond's from TASE's site) takes the same drop: its preview is a card of its own.
+  const [priceFiles, setPriceFiles] = useState<PriceUpload[]>([]);
   // So do the public pension and gemel track files (Pensia-net, Gemel-net).
   const [trackFiles, setTrackFiles] = useState<TrackFile[]>([]);
   // And the Tax Authority's list of homes sold, for an estimate of a property.
@@ -351,7 +350,7 @@ export function AddReports() {
       )}
       {pending.data && <QueueProgress counts={pending.data.counts} saving={approval.running} />}
       {priceFiles.map((file) => (
-        <PriceFileCard
+        <PriceUploadCard
           key={file.key}
           file={file}
           onClose={() => {

@@ -50,7 +50,8 @@ all) can be entered by hand in a CSV file (`tik manual-template` writes an examp
 through the same preview and checks, and every number that depends on it says so.
 
 Files beyond the reports only improve the numbers and are never required: price histories of Israeli
-mutual funds downloaded by hand from Maya, and the Capital Market Authority's public pension and
+mutual funds downloaded by hand from Maya and of
+bonds from the Tel Aviv Stock Exchange's site, and the Capital Market Authority's public pension and
 provident track files. The Data page suggests them where they would help.
 
 ## Install and first use

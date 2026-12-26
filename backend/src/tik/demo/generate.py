@@ -40,6 +40,9 @@ def generate(today: date, book: Book) -> Demo:
         "סולידי": (catalog.TBILLS, catalog.BONDS, catalog.BOND, catalog.CASH_FUND),
     }
     days = (clock.start + timedelta(days=n) for n in range((today - clock.start).days + 1))
-    prices = {d: book.price(catalog.FUND, d).quantize(CENT) for d in days if d.weekday() < 4}
+    trading = [d for d in days if d.weekday() < 4]
+    prices = {d: book.price(catalog.FUND, d).quantize(CENT) for d in trading}
     demo.fund_prices = feeds.maya_prices_csv(catalog.FUND.key, prices)
+    prices = {d: book.price(catalog.BOND, d).quantize(CENT) for d in trading}
+    demo.bond_prices = feeds.tase_history_csv(catalog.BOND.name, prices)
     return demo

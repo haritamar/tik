@@ -25,7 +25,7 @@ from tik.importers import (
     phoenix_policy,
     spark,
 )
-from tik.marketdata import catalog, fund_catalog, maya, pension_tracks
+from tik.marketdata import catalog, fund_catalog, maya, pension_tracks, tase_history
 
 PARSER_VOCABULARIES: dict[str, frozenset[str]] = {
     "added": added.VOCABULARY,
@@ -47,6 +47,7 @@ PARSER_VOCABULARIES: dict[str, frozenset[str]] = {
     "fund_catalog": fund_catalog.VOCABULARY,
     "maya": maya.VOCABULARY,
     "pension_tracks": pension_tracks.VOCABULARY,
+    "tase_history": tase_history.VOCABULARY,
 }
 
 

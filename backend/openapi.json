@@ -1528,13 +1528,94 @@
         }
       }
     },
+    "/api/imports/prices/{key}": {
+      "get": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Preview Price File",
+        "description": "The preview of a price file uploaded earlier, for the security the person says it is for.",
+        "operationId": "previewPriceFile",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "security_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the security the person says it is for (`price_choice`), one of its bonds",
+              "title": "Security Id"
+            },
+            "description": "the security the person says it is for (`price_choice`), one of its bonds"
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceFileOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
     "/api/imports/prices/{key}/commit": {
       "post": {
         "tags": [
           "imports"
         ],
         "summary": "Commit Price File",
-        "description": "Store the new days of a Maya price file uploaded earlier (by the `key` of its preview).\nPrices are shared by every portfolio, so only an admin may (403 `admin_only`).\nThe file is read again from the raw store and checked again, for this portfolio. Committing the\nsame file twice at once stores it once.",
+        "description": "Store the new days of a price file uploaded earlier (by the `key` of its preview).\nPrices are shared by every portfolio, so only an admin may (403 `admin_only`).\nThe file is read again from the raw store and checked again, for this portfolio. Committing the\nsame file twice at once stores it once.",
         "operationId": "commitPriceFile",
         "parameters": [
           {
@@ -1545,6 +1626,24 @@
               "type": "string",
               "title": "Key"
             }
+          },
+          {
+            "name": "security_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the security the person says it is for (`price_choice`), one of its bonds",
+              "title": "Security Id"
+            },
+            "description": "the security the person says it is for (`price_choice`), one of its bonds"
           },
           {
             "name": "x-tik-portfolio",
@@ -1660,7 +1759,7 @@
           "imports"
         ],
         "summary": "Upload",
-        "description": "Each file is stored on its own and answered at once: a report is queued (`staged.status`\nis `queued`, no preview: the worker reads it, see `GET /imports/pending`); a Maya price file\nor a pension track file is checked here, as before, and so is the Tax\nAuthority's deals export. Hosted, a file over `direct_upload_max_bytes` (see `/me`) is refused\nhere: it goes through `/imports/upload-url` and `/imports/from-staging`.",
+        "description": "Each file is stored on its own and answered at once: a report is queued (`staged.status`\nis `queued`, no preview: the worker reads it, see `GET /imports/pending`); a price file\n(Maya, TASE) or a pension track file is checked here, as before, and so is the Tax\nAuthority's deals export. Hosted, a file over `direct_upload_max_bytes` (see `/me`) is refused\nhere: it goes through `/imports/upload-url` and `/imports/from-staging`.",
         "operationId": "uploadImports",
         "parameters": [
           {
@@ -4696,7 +4795,7 @@
           "data health"
         ],
         "summary": "Price Gap Suggestions",
-        "description": "Funds held on days whose price is estimated between known prices, or missing. Each can be\nmade exact with its price history from Maya (a file to add in the Data page's upload), which\nalso brings back the history a missing price cut.",
+        "description": "Funds and bonds held on days whose price is estimated between known prices, or missing. Each\ncan be made exact with its price history from Maya or TASE's site (a file to add in the Data\npage's upload), which also brings back the history a missing price cut.",
         "operationId": "listPriceGaps",
         "parameters": [
           {
@@ -15034,7 +15133,7 @@
           "restores_from"
         ],
         "title": "HistoryCutOut",
-        "description": "An account whose history a fund with no price cuts short."
+        "description": "An account whose history a security with no price cuts short."
       },
       "HoldingClassPartOut": {
         "properties": {
@@ -16598,7 +16697,7 @@
                 "type": "null"
               }
             ],
-            "description": "price: its ticker, or a price entered by hand; price_file: its price history from Maya (a suggestion in `/health/prices`); rate: refresh the market data; statement: a monthly statement that shows it; null when tik can't tell"
+            "description": "price: its ticker, or a price entered by hand; price_file: its price history from Maya or TASE's site (a suggestion in `/health/prices`); rate: refresh the market data; statement: a monthly statement that shows it; null when tik can't tell"
           },
           "restores_from": {
             "anyOf": [
@@ -18059,12 +18158,79 @@
         ],
         "title": "PreviewOut"
       },
+      "PriceFileChoiceOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "the file's id in the raw store"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "what the file calls the security"
+          },
+          "first": {
+            "type": "string",
+            "format": "date",
+            "title": "First"
+          },
+          "last": {
+            "type": "string",
+            "format": "date",
+            "title": "Last"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "securities": {
+            "items": {
+              "$ref": "#/components/schemas/PriceFileSecurityOut"
+            },
+            "type": "array",
+            "title": "Securities",
+            "description": "the portfolio's bonds that the file's prices don't rule out"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "first",
+          "last",
+          "rows",
+          "securities"
+        ],
+        "title": "PriceFileChoiceOut",
+        "description": "A bond's price history from TASE's site that neither its title nor its prices match to one of\nthe portfolio's bonds: the person says which one it is (`previewPriceFile`, then the commit)."
+      },
       "PriceFileOut": {
         "properties": {
           "key": {
             "type": "string",
             "title": "Key",
             "description": "the file's id in the raw store; commit it with this"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "maya_file",
+              "tase_file"
+            ],
+            "title": "Source"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "what a file from TASE's site calls the security: it doesn't say its number"
           },
           "security_id": {
             "type": "integer",
@@ -18095,7 +18261,7 @@
           "new_days": {
             "type": "integer",
             "title": "New Days",
-            "description": "days not stored from a Maya file yet; like the counts below, only of the days this portfolio needs (the file may start earlier)"
+            "description": "days not stored from such a file yet; like the counts below, only of the days this portfolio needs (the file may start earlier)"
           },
           "already_stored": {
             "type": "integer",
@@ -18157,6 +18323,8 @@
         "type": "object",
         "required": [
           "key",
+          "source",
+          "title",
           "security_id",
           "name",
           "tase_number",
@@ -18170,7 +18338,30 @@
           "first_mismatch"
         ],
         "title": "PriceFileOut",
-        "description": "A fund's price history from Maya, checked against what's stored (nothing is written until\nit's committed). Prices are market data, shared by every portfolio."
+        "description": "A price history downloaded by hand, a fund's from Maya or a bond's from TASE's site, checked\nagainst what's stored (nothing is written until it's committed). Prices are market data, shared\nby every portfolio."
+      },
+      "PriceFileSecurityOut": {
+        "properties": {
+          "security_id": {
+            "type": "integer",
+            "title": "Security Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "tase_number": {
+            "type": "string",
+            "title": "Tase Number"
+          }
+        },
+        "type": "object",
+        "required": [
+          "security_id",
+          "name",
+          "tase_number"
+        ],
+        "title": "PriceFileSecurityOut"
       },
       "PriceGapOut": {
         "properties": {
@@ -18210,9 +18401,14 @@
             "format": "date",
             "title": "Range End"
           },
-          "maya_url": {
+          "site": {
+            "$ref": "#/components/schemas/Site",
+            "description": "where its price file is: Maya (a fund) or TASE's site (a bond)"
+          },
+          "url": {
             "type": "string",
-            "title": "Maya Url"
+            "title": "Url",
+            "description": "its page there, with the dates filled in"
           },
           "missing": {
             "type": "integer",
@@ -18267,7 +18463,8 @@
           "last",
           "range_start",
           "range_end",
-          "maya_url",
+          "site",
+          "url",
           "missing",
           "missing_first",
           "missing_last",
@@ -18275,7 +18472,7 @@
           "money_market"
         ],
         "title": "PriceGapOut",
-        "description": "A fund held on days whose price is estimated between two known prices, or missing: its price\nhistory from Maya would give exact values."
+        "description": "A fund or a bond held on days whose price is estimated between two known prices, or missing:\nits price history from Maya or TASE's site would give exact values."
       },
       "PriceIn": {
         "properties": {
@@ -18349,7 +18546,7 @@
           "source"
         ],
         "title": "PriceMismatchOut",
-        "description": "A day on which a Maya file disagrees with a price already stored."
+        "description": "A day on which a price file disagrees with a price already stored."
       },
       "PriceOut": {
         "properties": {
@@ -22441,6 +22638,15 @@
         "title": "SignInProviderOut",
         "description": "Public: what the sign-in page calls the service people sign in with."
       },
+      "Site": {
+        "type": "string",
+        "enum": [
+          "maya",
+          "tase"
+        ],
+        "title": "Site",
+        "description": "Where a security's price history can be downloaded by hand."
+      },
       "SliceOut": {
         "properties": {
           "key": {
@@ -22790,6 +22996,16 @@
               }
             ]
           },
+          "price_choice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriceFileChoiceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tracks": {
             "anyOf": [
               {
@@ -22818,7 +23034,7 @@
           "error"
         ],
         "title": "StagedFileOut",
-        "description": "One uploaded file: staged, or why not. A broker report has `staged`; a Maya price file\n(`kind` \"prices\") has `prices` and a pension track file (`kind` \"tracks\") has `tracks`: each\nis committed on its own, not as an import. The Tax Authority's deals export (`kind` \"sales\")\nhas `sales`, for the form of the property it is for; tik keeps nothing of it."
+        "description": "One uploaded file: staged, or why not. A broker report has `staged`; a price file from\nMaya or TASE's site (`kind` \"prices\") has `prices`, or `price_choice` when the person has to say\nwhich security it is for, and a pension track file (`kind` \"tracks\") has `tracks`: each\nis committed on its own, not as an import. The Tax Authority's deals export (`kind` \"sales\")\nhas `sales`, for the form of the property it is for; tik keeps nothing of it."
       },
       "StatedTotalOut": {
         "properties": {

@@ -3,8 +3,9 @@ Data Health suggestion."""
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from typing import Any
 
@@ -29,7 +30,7 @@ from tik.db.enums import (
 )
 from tik.db.models import Account, ErrorLog, HoldingsSnapshot, Import, Price, PriceFile, Security
 from tik.db.session import sqlite_path
-from tik.ingest.raw_store import sha256_hex
+from tik.ingest.raw_store import raw_store, sha256_hex
 from tik.marketdata import maya
 
 from ..analytics.helpers import Book
@@ -226,8 +227,9 @@ def check_data_health(client: TestClient) -> None:
     assert gap == {"security_id": sec_id, "name": "Maya fund", "tase_number": ms.MAYA_FUND,
                    "days": 65, "first": "2024-01-16", "last": "2024-03-20",
                    "range_start": "2024-01-09", "range_end": "2024-03-27",
-                   "maya_url": maya.maya_history_url(ms.MAYA_FUND, date(2024, 1, 9),
-                                                     date(2024, 3, 27)),
+                   "site": "maya",
+                   "url": maya.maya_history_url(ms.MAYA_FUND, date(2024, 1, 9),
+                                                date(2024, 3, 27)),
                    "money_market": False, "missing": 0, "missing_first": None,
                    "missing_last": None, "cuts": []}  # fmt: skip
     days = [date.fromordinal(date(2024, 1, 9).toordinal() + i) for i in range(75)]
@@ -349,8 +351,8 @@ def test_saving_twice_at_once_stores_once(
     real = maya.commit
     calls = []
 
-    def racing(*args: Any) -> Any:
-        found = real(*args)
+    def racing(*args: Any, **kw: Any) -> Any:
+        found = real(*args, **kw)
         calls.append(1)
         if len(calls) == 1:  # the other request stored the same days first
             raise IntegrityError("insert", {}, Exception("UNIQUE constraint failed: prices"))
@@ -361,7 +363,7 @@ def test_saving_twice_at_once_stores_once(
     assert resp.status_code == 200 and len(calls) == 2
     assert stored_days(client, sec_id) == 10
 
-    def always(*args: Any) -> Any:
+    def always(*args: Any, **kw: Any) -> Any:
         raise IntegrityError("insert", {}, Exception("UNIQUE constraint failed: prices"))
 
     monkeypatch.setattr("tik.api.routes.imports.maya.commit", always)
@@ -397,3 +399,130 @@ def test_saving_says_how_many_estimated_days_it_replaced_and_how_many_remain() -
         )
         (gap,) = client.get("/api/health/prices").json()
         assert (gap["first"], gap["last"], gap["days"]) == ("2024-01-16", "2024-02-29", 45)
+
+
+# --- a bond's file from TASE's site (#37) --------------------------------------------------------
+
+
+BOND_FILE = ms.tase_history_csv()
+
+
+def add_bond(client: TestClient, number: str = ms.TASE_BOND, name: str = "Bond",
+             price: str | None = None, portfolio_id: int = 1) -> int:  # fmt: skip
+    """A bond the portfolio holds, by a report of 7 March with `price`."""
+    with database(client).sessions() as session:
+        sec = Security(tase_number=number, name=name, currency="ILS",
+                       price_unit=PriceUnit.AGOROT, kind=SecurityKind.BOND)  # fmt: skip
+        session.add(sec)
+        session.flush()
+        hold(session, portfolio_id, sec, price, date(2024, 3, 7))
+        session.commit()
+        return sec.id
+
+
+def bond_days(client: TestClient) -> dict[int, int]:
+    with database(client).sessions() as session:
+        rows = session.scalars(select(Price).where(Price.source == PriceSource.TASE_FILE))
+        return dict(Counter(p.security_id for p in rows))
+
+
+@pytest.mark.postgres
+def test_a_bonds_file_is_told_by_its_reports_price(client: TestClient) -> None:
+    add_bond(client, "1199974", "Another", "98.5")
+    sec_id = add_bond(client, price="101.70")  # the file has 101.7048 that day
+    result = upload(client, BOND_FILE)
+    assert result["kind"] == "prices" and result["price_choice"] is None
+    p = result["prices"]
+    assert (p["security_id"], p["source"], p["title"]) == (sec_id, "tase_file", ms.TASE_BOND_NAME)
+    assert (p["rows"], p["new_days"], p["agreeing_days"], p["warnings"]) == (10, 10, 1, [])
+    done = client.post(f"/api/imports/prices/{p['key']}/commit")
+    assert done.status_code == 200 and bond_days(client) == {sec_id: 10}
+    assert upload(client, BOND_FILE)["prices"]["already_stored"] == 10
+
+
+def test_a_file_tik_cant_place_is_asked_about(client: TestClient) -> None:
+    first, second = add_bond(client), add_bond(client, "1199974", "Another")
+    result = upload(client, BOND_FILE)
+    assert result["prices"] is None and result["error"] is None
+    choice = result["price_choice"]
+    assert (choice["title"], choice["rows"]) == (ms.TASE_BOND_NAME, 10)
+    assert [s["security_id"] for s in choice["securities"]] == [first, second]
+    at = f"/api/imports/prices/{choice['key']}"
+    refused = client.post(f"{at}/commit")
+    error(refused, 409, "price_file_refused")
+    assert refused.json()["details"]["reason"] == "which_security"
+    error(client.get(at), 409, "price_file_refused")
+    error(client.get(at, params={"security_id": 999}), 404, "price_file_not_found")
+    error(client.post(f"{at}/commit", params={"security_id": 999}), 404, "price_file_not_found")
+    shown = client.get(at, params={"security_id": second}).json()
+    assert (shown["security_id"], shown["new_days"]) == (second, 10)
+    assert [w["code"] for w in shown["warnings"]] == ["price_file_unchecked"]
+    assert bond_days(client) == {}
+    done = client.post(f"{at}/commit", params={"security_id": second})
+    assert done.status_code == 200 and bond_days(client) == {second: 10}
+    # The same file again is that bond's; it can't be saved for the other one too.
+    assert upload(client, BOND_FILE)["prices"]["security_id"] == second
+    other = client.post(f"{at}/commit", params={"security_id": first})
+    error(other, 409, "price_file_refused")
+    assert other.json()["details"]["reason"] == "other_security"
+
+
+def test_bond_files_that_cant_be_used_say_why(client: TestClient) -> None:
+    add_fund(client)
+    no_bond = upload(client, BOND_FILE)["error"]
+    assert no_bond["code"] == "tase_no_bond"
+    add_bond(client, price="98.5")
+    wrong = upload(client, BOND_FILE)["prices"]
+    assert wrong["mismatches"] == 1 and wrong["first_mismatch"]["source"] == "holdings_report"
+    error(client.post(f"/api/imports/prices/{wrong['key']}/commit"), 404, "price_file_not_found")
+    broken = upload(client, BOND_FILE.replace(b"14/03/2024,", b"99/03/2024,"))["error"]
+    assert (broken["code"], broken["details"]) == ("tase_invalid", {"reason": "date", "line": 4})
+    with database(client).sessions() as session:
+        assert len(session.scalars(select(ErrorLog)).all()) == 1  # only the one tik can't read
+
+
+def test_another_kind_of_file_has_no_price_preview(client: TestClient) -> None:
+    raw_store(get_settings()).put(b"a report", ".csv")
+    error(client.get(f"/api/imports/prices/{sha256_hex(b'a report')}"), 404, "price_file_not_found")
+    error(client.get("/api/imports/prices/abc"), 404, "price_file_not_found")
+
+
+def test_a_bond_only_another_portfolio_holds_is_private(client: TestClient) -> None:
+    client.post("/api/portfolios", json={"name": "Second"})
+    sec_id = add_bond(client, price="101.70", portfolio_id=2)
+    assert upload(client, BOND_FILE, portfolio=1)["error"]["code"] == "tase_no_bond"
+    add_bond(client, "1199974", "Another")
+    key = upload(client, BOND_FILE, portfolio=1)["price_choice"]["key"]
+    named = client.get(
+        f"/api/imports/prices/{key}", params={"security_id": sec_id},
+        headers={"X-Tik-Portfolio": "1"},
+    )  # fmt: skip
+    error(named, 404, "price_file_not_found")
+
+
+def test_data_health_suggests_a_bonds_file_from_tases_site() -> None:
+    with TestClient(create_app()) as client:
+        client.get("/api/portfolios")
+        with database(client).sessions() as session:
+            book = Book(session)
+            sec = Security(tase_number=ms.TASE_BOND, name=ms.TASE_BOND_NAME, currency="ILS",
+                           price_unit=PriceUnit.AGOROT, kind=SecurityKind.BOND)  # fmt: skip
+            session.add(sec)
+            session.flush()
+            book.add(book.account, sec, date(2024, 2, 1), TransactionType.BUY, "1000", "-1010")
+            book.add(book.account, sec, date(2024, 3, 14), TransactionType.SELL, "-1000", "1020")
+            session.commit()
+        (gap,) = client.get("/api/health/prices").json()
+        assert (gap["site"], gap["range_start"], gap["range_end"]) == (
+            "tase", "2024-01-25", "2024-03-21")  # fmt: skip
+        assert gap["url"] == (
+            "https://market.tase.co.il/he/market_data/security/1199982/historical_data/eod"
+            "?pType=8&oId=01199982&dFrom=2024-01-25&dTo=2024-03-21"
+        )
+        days = [date(2024, 1, 28) + timedelta(days=n) for n in range(47)]
+        data = ms.tase_history_csv(prices={d: D("101") for d in days if d.weekday() < 4})
+        p = upload(client, data)["prices"]  # by its name
+        assert [w["code"] for w in p["warnings"]] == ["price_file_unchecked"]
+        done = client.post(f"/api/imports/prices/{p['key']}/commit").json()
+        assert done["estimated_replaced"] == gap["days"] and done["estimated_left"] == 0
+        assert client.get("/api/health/prices").json() == []

@@ -129,6 +129,7 @@ class Demo:
     # The homes' rent and costs, by the home's name: imported once the homes are added.
     home_files: list[DemoFile] = field(default_factory=list)
     fund_prices: bytes = b""  # the invented fund's Maya file, imported last
+    bond_prices: bytes = b""  # and the invented bond's, from TASE's site
     # What is answered, as a user would. Left open: a transfer out of the bank that no account
     # received, and Spark's missing statements.
     arrivals: list[Arrival] = field(default_factory=list)

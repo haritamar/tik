@@ -37,8 +37,8 @@ def _security_params(security: Security) -> dict[str, object]:
 
 def file_notes(session: Session, settings: Settings, portfolio_id: int) -> list[Note]:
     """Files a rebuild needs and the raw store no longer has (or can't read), for the portfolio:
-    its reports (named by account and file) and the Maya price files it committed (named by
-    security). Stored Maya prices no recorded file reproduces are listed too."""
+    its reports (named by account and file) and the price files it committed (named by
+    security). Stored prices of such files that no recorded file reproduces are listed too."""
     notes: list[Note] = []
     for m in raw_audit(session, settings, portfolio_id):
         account = session.get(Account, m.account_id) if m.account_id is not None else None
@@ -73,12 +73,12 @@ def file_notes(session: Session, settings: Settings, portfolio_id: int) -> list[
         what = {
             "missing": "price file is missing from the files tik keeps",
             "unreadable": "price file can't be read",
-            "not_recorded": "prices come from a Maya file tik doesn't have a record of",
+            "not_recorded": "prices come from a file tik doesn't have a record of",
         }[issue.kind]
         notes.append(
             Note(
                 f"price_file_{issue.kind}",
-                f"The Maya {what} for {security.name}, so a rebuild can't run. Upload the same "
+                f"The {what} for {security.name}, so a rebuild can't run. Upload the same "
                 "file again if you still have it.",
                 **_security_params(security),
             )

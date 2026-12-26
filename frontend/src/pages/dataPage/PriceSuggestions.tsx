@@ -5,20 +5,22 @@ import { useTranslation } from "react-i18next";
 import { useSecurityName } from "../../analytics/securityNames";
 import { formatDate } from "../../lib/format";
 import { token } from "../../theme/theme";
-import {
-  type PriceFile,
-  type PriceGap,
-  type StagedFile,
-  usePortfolioScope,
-  usePriceGaps,
-} from "./dataApi";
+import { type PriceGap, type StagedFile, usePortfolioScope, usePriceGaps } from "./dataApi";
 import { type FailureDetails, FileFailure } from "./FileFailure";
-import { failureDetail, PriceFileCard, priceFilesOf, PriceUploadButton } from "./PriceFile";
+import {
+  failureDetail,
+  priceFilesOf,
+  type PriceUpload,
+  PriceUploadButton,
+  PriceUploadCard,
+  siteWords,
+} from "./PriceFile";
 import { Note } from "./ui";
 
-// Better prices: a fund tik priced between two known prices on days it was held (its old prices;
-// Funder keeps about a year) can be made exact with its price history from Maya, which the portfolio
-// downloads by hand (tik can't fetch it). So can one with no price at all on those days, which cuts
+// Better prices: a fund or a bond tik priced between two known prices on days it was held (its old
+// prices; Funder keeps about a year, and Yahoo a bond's last day) can be made exact with its price
+// history from Maya, or for a bond from TASE's site, which the person downloads by hand (tik can't
+// fetch it). So can one with no price at all on those days, which cuts
 // its account's history: the file brings that back (#39). The same upload as the reports takes the file. Not a
 // question tik waits on, so it isn't in Data's open count.
 
@@ -38,10 +40,10 @@ interface Failure {
 /** What an upload from one suggestion brought back. `seq` changes with each upload. */
 interface Group {
   id: number;
-  /** The fund's name, for the group's label (its suggestion may be gone by then). */
+  /** The security's name, for the group's label (its suggestion may be gone by then). */
   name: string;
   seq: number;
-  files: PriceFile[];
+  files: PriceUpload[];
   failures: Failure[];
 }
 
@@ -54,6 +56,7 @@ function Suggestion({
 }) {
   const { t } = useTranslation();
   const name = useSecurityName()(gap.security_id, gap.name);
+  const words = siteWords(gap.site);
   return (
     <Box
       component="article"
@@ -68,7 +71,7 @@ function Suggestion({
     >
       <Stack gap={10}>
         <Text fz={15} lh={1.5}>
-          {t(gap.missing > 0 ? "data.prices.missing" : "data.prices.suggestion", {
+          {t(`${words}.${gap.missing > 0 ? "missing" : "suggestion"}`, {
             name,
             number: gap.tase_number,
             count: gap.missing > 0 ? gap.missing : gap.days,
@@ -91,23 +94,23 @@ function Suggestion({
           </Text>
         )}
         <Text fz={14} c={token("muted")} lh={1.5}>
-          {t("data.prices.how")}
+          {t(`${words}.how`)}
         </Text>
         <Text fz={14} fw={600} lh={1.5}>
-          {t("data.prices.chooseDates", {
+          {t(`${words}.chooseDates`, {
             from: formatDate(gap.range_start),
             to: formatDate(gap.range_end),
           })}
         </Text>
         <Box style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px 16px" }}>
           <Anchor
-            href={gap.maya_url}
+            href={gap.url}
             target="_blank"
             rel="noopener noreferrer"
             fz={15}
             c={token("accent-text")}
           >
-            {t("data.prices.open", { number: gap.tase_number })}
+            {t(`${words}.open`, { number: gap.tase_number })}
           </Anchor>
           <PriceUploadButton label={t("data.prices.upload", { name })} onResults={onResults} />
         </Box>
@@ -162,7 +165,7 @@ function Results({
           </Note>
         ))}
         {group.files.map((file) => (
-          <PriceFileCard
+          <PriceUploadCard
             key={file.key}
             file={file}
             gap={gap}
@@ -227,7 +230,7 @@ export function PriceSuggestionsSection() {
       }}
     />
   );
-  // A saved fund's suggestion is gone, but its saved note stays where it was.
+  // A saved security's suggestion is gone, but its saved note stays where it was.
   const orphans = groups.filter((g) => !list.some((gap) => gap.security_id === g.id));
 
   return (

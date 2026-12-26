@@ -175,7 +175,7 @@ Requires uv, Node `^22.22.2`, `^24.15.0` or `>=26` (jsdom 30 and Vitest skip 23/
 | Install everything + git hooks | `just setup` |
 | Create/upgrade the local DB + sync seed data | `just migrate` |
 | Import reports (asks before writing) | `cd backend && uv run tik import FILES --portfolio NAME` |
-| Import a mutual fund's price history downloaded by hand from Maya (for a fund the portfolio holds; asks before writing) | `cd backend && uv run tik import FILE --portfolio NAME` |
+| Import a price history downloaded by hand, a mutual fund's from Maya or a bond's from TASE's site (for a security the portfolio holds; asks before writing) | `cd backend && uv run tik import FILE --portfolio NAME` |
 | Estimate a property from the deals export of the Tax Authority, downloaded by hand (suggests the property in its city or asks which, or `--account ID`; asks about each doubt) | `cd backend && uv run tik import FILE --portfolio NAME` |
 | Coverage, start dates, completeness per account | `cd backend && uv run tik health --portfolio NAME` |
 | Fetch new FX rates, CPI and prices (network access, besides `tik fetch`) | `cd backend && uv run tik refresh-market-data` |

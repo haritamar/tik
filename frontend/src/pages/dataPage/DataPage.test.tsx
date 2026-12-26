@@ -4372,8 +4372,8 @@ function gap(over: Partial<PriceGap> = {}): PriceGap {
     last: "2024-03-20",
     range_start: "2024-01-09",
     range_end: "2024-03-27",
-    maya_url:
-      "https://maya.tase.co.il/he/funds/mutual-funds/7654321/historical-data?period=4&fromDate=2024-01-08T22:00:00.000Z&toDate=2024-03-26T21:00:00.000Z",
+    site: "maya",
+    url: "https://maya.tase.co.il/he/funds/mutual-funds/7654321/historical-data?period=4&fromDate=2024-01-08T22:00:00.000Z&toDate=2024-03-26T21:00:00.000Z",
     money_market: false,
     missing: 0,
     missing_first: null,
@@ -4386,6 +4386,8 @@ function gap(over: Partial<PriceGap> = {}): PriceGap {
 function priceFile(over: Partial<PriceFile> = {}): PriceFile {
   return {
     key: "a".repeat(64),
+    source: "maya_file",
+    title: null,
     security_id: 4,
     name: "Money fund",
     tase_number: "7654321",
@@ -4633,7 +4635,7 @@ describe("a fund's price history from Maya", () => {
       "Old prices for Money fund (7654321) are estimated between known prices (65 days, 01/2024–03/2024).",
     );
     const link = within(card).getByRole("link", { name: "Open the fund 7654321 on Maya" });
-    expect(link).toHaveAttribute("href", state.priceGaps[0]?.maya_url);
+    expect(link).toHaveAttribute("href", state.priceGaps[0]?.url);
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(card).toHaveTextContent("In Maya, choose dates from 09/01/2024 to 27/03/2024.");
   });
@@ -4977,6 +4979,146 @@ describe("a fund's price history from Maya", () => {
     ];
     fireEvent.change(input, { target: { files: [new File(["y"], "weird.csv")] } });
     expect(await screen.findByText(s.prices.invalid.other, { exact: false })).toBeInTheDocument();
+  });
+});
+
+describe("a bond's price history from TASE's site", () => {
+  const bondGap = () => gap({ security_id: 6, name: "Bond A", tase_number: "1199982", site: "tase",
+    url: "https://market.tase.co.il/he/market_data/security/1199982/historical_data/eod" }); // prettier-ignore
+  const bondFile = (over: Partial<PriceFile> = {}) =>
+    priceFile({ source: "tase_file", title: "אגח לדוגמה 0330", security_id: 6, name: "Bond A",
+      tase_number: "1199982", ...over }); // prettier-ignore
+  const key = "a".repeat(64);
+  const asked = (): [number, unknown] => [
+    201,
+    [
+      {
+        file_name: "bond.csv",
+        kind: "prices",
+        staged: null,
+        error: null,
+        prices: null,
+        price_choice: {
+          key,
+          title: "אגח לדוגמה 0330",
+          first: "2024-03-01",
+          last: "2024-03-14",
+          rows: 10,
+          securities: [
+            { security_id: 5, name: "Bond B", tase_number: "1199974" },
+            { security_id: 6, name: "Bond A", tase_number: "1199982" },
+          ],
+        },
+      },
+    ],
+  ];
+  const add = async (label: string) => {
+    const input = await screen.findByLabelText(label);
+    fireEvent.change(input, { target: { files: [new File(["x"], "bond.csv")] } });
+  };
+
+  it("is suggested with the link to TASE's page, never Maya", async () => {
+    state.priceGaps = [bondGap()];
+    renderPage();
+    const card = await screen.findByRole("article", { name: "Bond A" });
+    expect(card).toHaveTextContent("from the Tel Aviv Stock Exchange's site and add it here");
+    expect(card).toHaveTextContent("the dates from 09/01/2024 to 27/03/2024");
+    expect(card).not.toHaveTextContent("Maya");
+    const link = within(card).getByRole("link", { name: "Open 1199982 on the exchange's site" });
+    expect(link).toHaveAttribute("href", bondGap().url);
+  });
+
+  it("shows what the file calls the bond, and warns when nothing could check it", async () => {
+    state.priceGaps = [bondGap()];
+    state.writes["POST /api/imports"] = () =>
+      pricesUpload(
+        bondFile({
+          warnings: [
+            {
+              code: "price_file_unchecked",
+              params: { security_id: 6, security_name: "Bond A", title: "אגח לדוגמה 0330" },
+              text: "x",
+            },
+          ],
+        }),
+      );
+    renderPage();
+    await add("Add the price history of Bond A");
+    const card = await screen.findByRole("article", { name: "Prices of Bond A" });
+    expect(card).toHaveTextContent("Bond A (1199982), from the Tel Aviv Stock Exchange");
+    expect(card).toHaveTextContent("The file calls it “אגח לדוגמה 0330”.");
+    expect(card).toHaveTextContent("it can't tell whether the file is for it");
+    expect(card).toHaveTextContent("dates from 09/01/2024 to 27/03/2024 on the exchange's site");
+  });
+
+  it("asks which bond the file is for, then saves it for that one", async () => {
+    state.priceGaps = [bondGap()];
+    state.writes["POST /api/imports"] = asked;
+    let refuse = true;
+    state.writes[`GET /api/imports/prices/${key}`] = () => {
+      if (!refuse) return [200, bondFile()];
+      refuse = false;
+      return [
+        409,
+        {
+          code: "price_file_refused",
+          message: "x",
+          details: { reason: "other_security", security_id: 5, name: "Bond B" },
+        },
+      ];
+    };
+    state.writes[`POST /api/imports/prices/${key}/commit`] = () => [200, bondFile()];
+    renderPage();
+    await add("Add the price history of Bond A");
+    const question = await screen.findByRole("article", { name: "Which bond is this file for?" });
+    const select = within(question).getByLabelText("The bond");
+    expect(select).toHaveValue("6"); // the suggestion it was added from
+    const next = () => within(question).getByRole("button", { name: "Show the preview" });
+    fireEvent.click(next());
+    expect(await within(question).findByRole("alert")).toHaveTextContent(
+      "This file was already saved as the prices of Bond B.",
+    );
+    fireEvent.click(next());
+    const card = await screen.findByRole("article", { name: "Prices of Bond A" });
+    fireEvent.click(within(card).getByRole("button", { name: "Save 10 new days" }));
+    expect(await screen.findByText(/Saved 10 new days of Bond A/)).toBeInTheDocument();
+    const urls = vi.mocked(fetch).mock.calls.map(([request]) => (request as Request).url);
+    // Both previews and the save name the bond.
+    expect(urls.filter((u) => u.includes(`${key}?security_id=6`))).toHaveLength(2);
+    expect(urls.filter((u) => u.includes(`${key}/commit?security_id=6`))).toHaveLength(1);
+  });
+
+  it("chooses nothing for a file added with the reports, and can be dropped", async () => {
+    state.writes["POST /api/imports"] = asked;
+    renderPage();
+    await add(s.add.pick);
+    const question = await screen.findByRole("article", { name: "Which bond is this file for?" });
+    const select = within(question).getByLabelText("The bond");
+    expect(select).toHaveValue("");
+    expect(within(question).getByRole("button", { name: "Show the preview" })).toBeDisabled();
+    fireEvent.change(select, { target: { value: "5" } });
+    expect(within(question).getByRole("button", { name: "Show the preview" })).toBeEnabled();
+    fireEvent.click(within(question).getByRole("button", { name: s.prices.discard }));
+    await waitFor(() => {
+      expect(screen.queryByText("Which bond is this file for?")).not.toBeInTheDocument();
+    });
+  });
+
+  it("says why a file can't be used", async () => {
+    state.writes["POST /api/imports"] = () => [
+      201,
+      ["price_type", "no_match"].map((reason) => ({
+        file_name: `${reason}.csv`,
+        kind: "prices",
+        staged: null,
+        prices: null,
+        error: { code: "tase_invalid", message: "x", details: { reason, line: 4 } },
+      })),
+    ];
+    renderPage();
+    await add(s.add.pick);
+    expect(await screen.findByText(/Line 4: the price isn't a closing price/)).toBeInTheDocument();
+    expect(screen.getByText(/Its prices agree with none of your bonds/)).toBeInTheDocument();
   });
 });
 

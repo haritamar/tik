@@ -30,6 +30,10 @@ class FileCode(StrEnum):
     MAYA_UNKNOWN_FUND = "maya_unknown_fund"
     MAYA_ASSUMED_CURRENCY = "maya_assumed_currency"
     MAYA_INVALID = "maya_invalid"
+    TASE_NO_BOND = (
+        "tase_no_bond"  # a bond's price file from TASE's site, with no bond it could be for
+    )
+    TASE_INVALID = "tase_invalid"
     TRACK_INVALID = "track_invalid"
     POLICY_QUARTERLY_NOT_READ = "policy_quarterly_not_read"
     NOTICE_WITHOUT_MORTGAGE = "notice_without_mortgage"  # of a bank account that pays no mortgage

@@ -681,12 +681,15 @@ def test_a_fund_stored_as_an_etf_is_found_by_how_it_is_priced(session: Session) 
     assert price_gaps(session, oid(session), [book.account], TODAY) == []
 
 
-def test_a_bond_is_never_offered_mayas_file(session: Session) -> None:
-    """Maya has fund pages only: a bond's estimated days are not a Maya suggestion, even with
-    Funder prices stored or the FUNDER ticker."""
+def test_a_bond_is_offered_tases_file_never_mayas(session: Session) -> None:
+    """Maya has fund pages only: a bond's file is on TASE's site (#37), even with Funder prices
+    stored or the FUNDER ticker."""
     book, sec = gap_book(session)
+    assert [g.site for g in price_gaps(session, oid(session), [book.account], TODAY)] == ["maya"]
     sec.kind = SecurityKind.BOND
     sec.ticker = "FUNDER"
+    assert [g.site for g in price_gaps(session, oid(session), [book.account], TODAY)] == ["tase"]
+    sec.currency = "USD"  # its number is then a broker's own
     assert price_gaps(session, oid(session), [book.account], TODAY) == []
 
 
