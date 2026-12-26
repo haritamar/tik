@@ -1002,6 +1002,20 @@ describe("a price paid in several payments", () => {
       });
     });
 
+    it("asks when a known value becomes a purchase on its own day", async () => {
+      const known = { ...TYPED, id: 1, month_only: false, amount: "900000" };
+      const box = await openForm({
+        ...paidInFile,
+        values: [{ ...known, date: "2024-03-01", kind: "known_value" }],
+      });
+      fireEvent.click(within(box).getByRole("radio", { name: /bought/i }));
+      type(box, /^Purchase date/, "2024-03-01");
+      type(box, /^Purchase price/, "900000");
+      save(box, "Save");
+      expect(within(box).getByRole("alert")).toHaveTextContent("01/02/2022");
+      expect(sent).toEqual([]);
+    });
+
     it.each([
       ["within a year of them", paidInFile, "2023-02-01"],
       [
