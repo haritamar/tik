@@ -1,6 +1,6 @@
 """What was paid for a property before the day it was bought (#458): the row keeps its day, and
-figures count it on the purchase day, but for the XIRR since the start and the exchange rate, which
-go by the day it was paid (#462). Every value is invented."""
+figures count it on the purchase day, but for the XIRR since the start, which has it on the day it
+was paid, at that day's rate (#462). Every value is invented."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from tik.api.main import create_app
 from tik.cli import main
 from tik.db.enums import FxSource
-from tik.db.models import FxRate
+from tik.db.models import Cpi, FxRate
 
 from .api.test_imports import commit, staged, upload
 from .api.test_properties import add, get
@@ -232,9 +232,59 @@ def test_it_is_converted_at_the_rate_of_the_day_it_was_paid(client: TestClient) 
     value(client, home, "2023-12-31", "1190750")
     rates(client, d2022_01_01="3", d2023_01_01="4", d2024_01_01="4")
     assert xirrs(client, home, "2024-01-01") == {0.1}
-    first = figures(client, home)["periods"][0]
-    assert first["put_in"] == "1100000.00"
-    assert first["total_ils"] == pytest.approx(4763000 / 4300000 - 1)
+    [part] = [p for p in get(client, "properties")["properties"] if p["account_id"] == home]
+    assert part["periods"][0]["put_in"] == "1100000.00"
+    # The year keeps the purchase day's rate: an older one would show as a jump that day.
+    assert part["periods"][0]["total_ils"] == pytest.approx(1190750 / 1100000 - 1)
+    years = get(client, "returns", end="2024-01-01")["rows"]
+    assert years[0]["twr"]["rate"] == pytest.approx(1190750 / 1100000 - 1)
+
+
+def test_without_a_rate_for_that_day_it_stays_on_the_purchase_day(client: TestClient) -> None:
+    """Until the refresh has the older rates, nothing the property showed before is lost."""
+    costs = [{"amount": "100000", "date": "2022-01-01"}]
+    home = add(client, country="US", first_value=BOUGHT, costs=costs)["account_id"]
+    value(client, home, "2024-01-01", "1221000")
+    rates(client, d2022_12_22="4", d2023_01_01="4", d2024_01_01="4")
+    [line] = get(client, "returns", end="2024-01-01")["all_time"]
+    assert (line["start"], line["mwr"]["rate"]) == ("2023-01-01", pytest.approx(0.11))
+
+
+def test_the_return_covers_the_time_since_the_purchase(client: TestClient) -> None:
+    """A small payment long before doesn't make a month a year, nor compound over its days: worth
+    2% more a month after the purchase, about 2%, not a yearly rate."""
+    home = add(client, first_value=BOUGHT, costs=[{"amount": "500", "date": "2021-12-01"}])
+    value(client, home["account_id"], "2023-01-31", "1020000")
+    [line] = get(client, "returns", end="2023-01-31")["all_time"]
+    assert (line["mwr"]["annualized"], line["mwr"]["days"]) == (False, 30)
+    assert line["mwr"]["rate"] == pytest.approx(0.0195, abs=0.0005)
+
+
+def test_every_page_and_the_real_return_have_it(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Prices rise 10% in the year before the purchase and not after: in real terms 110,000 a year
+    before and 1,000,000 on it. The total with a second property has it too."""
+    costs = [{"amount": "100000", "date": "2022-01-01"}]
+    home = add(client, name="Early", first_value=BOUGHT, costs=costs)["account_id"]
+    value(client, home, "2024-01-01", "1221000")
+    with database(client).sessions() as session:
+        for year in range(2021, 2025):
+            for month in range(1, 13):
+                level = D(100) if year < 2022 else D(110)
+                session.add(Cpi(period=f"{year}-{month:02}", value=level, base_period="2020"))
+        session.commit()
+    [line] = get(client, "returns", end="2024-01-01")["all_time"]
+    [summed] = get(client, "summary", end="2024-01-01")["lines"]
+    assert line["real_mwr"]["rate"] == pytest.approx(summed["real"]["rate"])
+    assert 0 < line["real_mwr"]["rate"] < line["mwr"]["rate"] == pytest.approx(0.1)
+    assert main(["report", "--portfolio", "Dana", "--end", "01/01/2024"]) == 0
+    assert "10.0" in capsys.readouterr().out
+    second = add(client, name="Second", first_value=BOUGHT)["account_id"]
+    value(client, second, "2024-01-01", "1100000")  # 10% too, so the total is as well
+    total = [r for r in get(client, "returns", end="2024-01-01")["all_time"]
+             if r["account_id"] is None]  # fmt: skip
+    assert [r["mwr"]["rate"] for r in total] == [pytest.approx(0.1)]
 
 
 def test_transactions_has_it_at_the_rate_of_the_day_it_was_paid(client: TestClient) -> None:

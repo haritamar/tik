@@ -920,7 +920,7 @@ class TransactionOut(Out):
     counts_on: date | None = Field(
         None, description="of a cost of buying or a payment of the price from before the "
         "purchase: the purchase day, on which figures count it, but for the money-weighted return "
-        "since the start and the exchange rate, which go by the day it was paid"
+        "since the start, which goes by the day it was paid, as this row's shekel amounts do"
     )  # fmt: skip
     estimate: Literal["unreported", "track"] | None = Field(
         description="a row tik estimated: for a period no report covers, or for the months after "

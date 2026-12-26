@@ -24,14 +24,7 @@ from tik.analytics.flows import AccountData
 from tik.analytics.known import settle
 from tik.analytics.market import Market, MarketError
 from tik.analytics.periods import period_return
-from tik.analytics.property_value import (
-    INTO_PROPERTY,
-    ZERO,
-    Home,
-    PropertyEstimate,
-    first_value,
-    paid_on,
-)
+from tik.analytics.property_value import INTO_PROPERTY, ZERO, Home, PropertyEstimate, first_value
 from tik.analytics.returns import Return
 from tik.db.enums import PropertyItem
 from tik.db.models import Account, Transaction
@@ -106,11 +99,10 @@ def _ratio(part: Decimal, whole: Decimal) -> float | None:
     return float(part / whole) if whole > 0 else None
 
 
-def _deposits(d: AccountData, home: Home) -> list[tuple[date, date, Decimal]]:
-    """The money put into it, not what its loan was paid: the day it counts on, the day it was
-    paid, and the amount. One a manager paid is a negative row."""
-    found = [(home.start, home.start, first_value(home))] if home.has_purchase else []
-    return found + [(t.value_date, paid_on(t), abs(t.amount_ccy)) for t in d.transactions
+def _deposits(d: AccountData, home: Home) -> list[tuple[date, Decimal]]:
+    """The money put into it, not what its loan was paid. One a manager paid is a negative row."""
+    found = [(home.start, first_value(home))] if home.has_purchase else []
+    return found + [(t.value_date, abs(t.amount_ccy)) for t in d.transactions
                     if t.property_item in PUT_IN]  # fmt: skip
 
 
@@ -122,8 +114,7 @@ def _period(
     d: AccountData, home: Home, start: date, end: date, market: Market | None
 ) -> tuple[Decimal, Decimal, Decimal, Decimal]:
     """The period's D, the money put in, the change in value less it, and the net rent: in the
-    property's currency, or with `market` in shekels, each amount at the rate of the day it was
-    paid."""
+    property's currency, or with `market` in shekels, each amount at its own day's rate."""
 
     def money(amount: Decimal, day: date) -> Decimal:
         if market is None or not amount:
@@ -136,9 +127,9 @@ def _period(
     else:
         opening = ZERO if home.has_purchase else money(first_value(home), start)
     base, put_in = opening, ZERO
-    for day, paid, amount in _deposits(d, home):
+    for day, amount in _deposits(d, home):
         if start <= day <= end:
-            converted = money(amount, paid)
+            converted = money(amount, day)
             put_in += converted
             base += converted * _weight(day, start, end)
     rent = sum((money(t.amount_ccy, t.value_date) for t in _net_rent(d)

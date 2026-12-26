@@ -33,10 +33,13 @@ class Return:
 
 
 def when_paid(flows: Iterable[Flow], start: date) -> list[Flow]:
-    """The flows on the days the money moved, for a money-weighted return: a cost of buying from
-    before the purchase counts on the purchase day everywhere else (#462). None is before the
-    period's `start`."""
-    return [f if f.paid is None else replace(f, day=max(f.paid, start)) for f in flows]
+    """The flows as the money moved, for the money-weighted return since the start: a cost of
+    buying from before the purchase, which counts on the purchase day everywhere else, on the day
+    it was paid and at its rate (#462). One from before the period's `start` stays as it counts."""
+    return [
+        f if f.paid is None or f.paid[0] < start else replace(f, day=f.paid[0], amount=f.paid[1])
+        for f in flows
+    ]
 
 
 def _by_day(flows: Iterable[Flow]) -> dict[date, Decimal]:
@@ -46,12 +49,17 @@ def _by_day(flows: Iterable[Flow]) -> dict[date, Decimal]:
     return dict(sorted(out.items()))
 
 
-def xirr(flows: Iterable[Flow], cumulative: bool = False) -> Return:
-    """`cumulative`: the period's own return whatever its length (a calendar year's)."""
+def xirr(
+    flows: Iterable[Flow], cumulative: bool = False, counted: Iterable[Flow] | None = None
+) -> Return:
+    """`cumulative`: the period's own return whatever its length (a calendar year's). `counted`:
+    with `when_paid` flows, the same ones as they count. The period is theirs: a small payment long
+    before a purchase says nothing of how long the rest was invested."""
     by_day = {d: a for d, a in _by_day(flows).items() if a}
     if not by_day:
         return Return(None, False, 0)
-    days = (max(by_day) - min(by_day)).days
+    span = by_day if counted is None else [f.day for f in counted if f.amount]
+    days = (max(span) - min(span)).days
     try:
         rate = pyxirr.xirr(list(by_day), [float(a) for a in by_day.values()])
     except pyxirr.InvalidPaymentsError:
@@ -76,5 +84,7 @@ def deflate(flows: Iterable[Flow], market: Market, end: date) -> list[Flow]:
     ]
 
 
-def real_xirr(flows: Iterable[Flow], market: Market, end: date) -> Return:
-    return xirr(deflate(flows, market, end))
+def real_xirr(
+    flows: Iterable[Flow], market: Market, end: date, counted: Iterable[Flow] | None = None
+) -> Return:
+    return xirr(deflate(flows, market, end), counted=counted)

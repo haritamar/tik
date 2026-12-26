@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.analytics.market import Market
+from tik.analytics.market import Market, MarketError
 from tik.analytics.property_value import (
     Home,
     bought_in,
@@ -117,8 +117,9 @@ class Flow:
     amount: Decimal  # portfolio's point of view: into the portfolio is negative
     kind: str  # "opening", "closing", or the transaction type
     account_id: int
-    # For money that counts on a later day than it moved (`property_value.counted`): the day it did.
-    paid: date | None = None
+    # For money that counts on a later day than it moved (`property_value.counted`): the day it did,
+    # and its amount at that day's rate. The return since the start alone uses it (#462).
+    paid: tuple[date, Decimal] | None = None
 
 
 @dataclass
@@ -333,14 +334,16 @@ def transaction_flows(
     view: View,
     cancel: bool,
     security_id: SecurityScope,
+    rate_on: date | None = None,
 ) -> list[Decimal]:
-    """The external flows one transaction makes, in `currency`. `cancel`: the row is half of
+    """The external flows one transaction makes, in `currency` (its cash at the rate of its own
+    day, or of `rate_on`). `cancel`: the row is half of
     a transfer pair both of whose sides are in the computation, or of a move within one security
     (`moves_within_security`), so its market value cancels.
     With `security_id`, the flows in and out of that security instead of the account."""
 
     def money(amount: Decimal) -> Decimal:
-        return market.convert(amount, t.currency, paid_on(t), currency)
+        return market.convert(amount, t.currency, rate_on or t.value_date, currency)
 
     out: list[Decimal] = []
     ids = only(security_id)
@@ -626,12 +629,19 @@ def scope_flows(
         flows.append(Flow(begin, -opening, "opening", account_id))
         outside = d.account.cash_model is CashModel.OUTSIDE
         for t in in_range[account_id]:
-            day = paid_on(t)
-            paid = None if day == t.value_date else day
             cancel = t.transfer_ref in cancelled or t.id in within
-            for amount in transaction_flows(
-                outside, t, market, currency, view, cancel, security_id
-            ):
+            amounts = transaction_flows(outside, t, market, currency, view, cancel, security_id)
+            day, then = paid_on(t), None
+            if day != t.value_date:
+                mark = market.mark()
+                try:
+                    then = transaction_flows(
+                        outside, t, market, currency, view, cancel, security_id, rate_on=day
+                    )
+                except MarketError:  # no rate stored that far back yet: it stays as it counts
+                    market.forget_since(mark)
+            for i, amount in enumerate(amounts):
+                paid = None if then is None else (day, then[i])
                 flows.append(Flow(t.value_date, amount, t.type.value, account_id, paid))
         closing = position_value(market, d.position(last), last, currency, security_id)
         flows.append(Flow(last, closing, "closing", account_id))

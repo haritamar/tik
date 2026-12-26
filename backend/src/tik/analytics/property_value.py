@@ -398,8 +398,8 @@ def counted(t: Transaction, bought: date | None) -> Transaction:
 
 
 def paid_on(t: Transaction) -> date:
-    """The day the money moved: the row's own, or for one `counted` later, the day it was paid. Its
-    rate is that day's, and so is its place in a money-weighted return (#462)."""
+    """The day the money moved: the row's own, or for one `counted` later, the day it was paid, on
+    which the money-weighted return since the start has it (#462)."""
     day = (t.raw_json or {}).get(PAID_ON)
     return t.value_date if day is None else date.fromisoformat(day)
 

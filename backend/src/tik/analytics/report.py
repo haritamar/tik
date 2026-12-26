@@ -137,11 +137,13 @@ def _line(
     no_real: Note | None = None
     if currency == "ILS" and flows:  # the Israeli CPI deflates shekels, not dollars
         try:
-            real = real_xirr(paid, market, end)
+            real = real_xirr(paid, market, end, flows)
         except MarketError as e:
             no_real = e.note
     exact = exact_from(scope, date.min, end)
-    return Line(name, first, value, xirr(paid), real, exact_from=exact, no_real=no_real)
+    return Line(
+        name, first, value, xirr(paid, counted=flows), real, exact_from=exact, no_real=no_real
+    )
 
 
 def manual_history_note(session: Session, account: Account, end: date) -> str | None:

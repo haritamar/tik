@@ -93,8 +93,8 @@ class Row(BaseModel):
     counts_on: date | None = Field(
         None, description="of a cost of buying or a payment of the price from before the purchase: "
         "the purchase day, on which figures count it, but for the money-weighted return since the "
-        "start and the exchange rate, which go by the day it was paid. `date_from` and `date_to` "
-        "go by `value_date`, the day it was paid"
+        "start, which goes by the day it was paid, as this row's shekel amounts do. `date_from` "
+        "and `date_to` go by `value_date`, the day it was paid"
     )  # fmt: skip
     file_name: str | None
     notes: str | None

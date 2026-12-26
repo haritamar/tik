@@ -126,7 +126,7 @@ def transaction_out(
     bought: date | None = None,
 ) -> TransactionOut:
     """`bought`: the day a property was bought, on which what was paid for it before counts
-    (`counted`). In shekels it is at the rate of the day it was paid, as in every figure."""
+    (`counted`). In shekels the row is at the rate of the day it was paid, like any other."""
     way = direction(t, account)
     as_counted = counted(t, bought)
     flow = _flow(t, account, market) if way else None

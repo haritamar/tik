@@ -2547,7 +2547,7 @@
     "prepared_notice_replaced": "This replaces the notice for {{month}} that an assistant prepared.",
     "property_currency": "This property's amounts are all in {{currency}}. Convert the amounts in rows {{rows}}.",
     "property_rows_early": "The property is known from {{start}}, and rows {{rows}} are from before that day. Remove them, or correct the day the property is known from.",
-    "property_paid_early": "Rows {{rows}} were paid before the purchase. They keep the day they were paid, and count on the purchase day, {{start}}.",
+    "property_paid_early": "Rows {{rows}} were paid before the purchase. They keep the day they were paid, and count on the purchase day, {{start}}. Only the return since the start goes by the day they were paid.",
     "property_paid_too_early": "Rows {{rows}} are from before {{earliest}}, too far back for a property. Correct their date, or remove them.",
     "property_paid_long_before": "Rows {{rows}} are from more than a year before the purchase ({{start}}). Check that their year is right.",
     "property_costs_replaced": "The costs of buying in this file come to {{amount}}. They will count instead of the {{typed_amount}} you entered with the property. If the file doesn't list all the costs, add the missing ones to it.",

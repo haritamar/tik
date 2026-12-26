@@ -237,7 +237,7 @@ def period_return(
     try:
         inflation = float(market.inflation(first, end)) - 1
         if currency == "ILS":  # the Israeli CPI deflates shekels
-            real_mwr = xirr(deflate(paid, market, end), year)
+            real_mwr = xirr(deflate(paid, market, end), year, flows)
             real_twr = twr(loaded, market, flows, currency, security_id, True, year)
     except MarketError as e:  # CPI doesn't cover the period
         no_real = e.note if currency == "ILS" else None
@@ -245,7 +245,7 @@ def period_return(
         start=first,
         end=end,
         partial=year and (first != date(first.year, 1, 1) or end != date(end.year, 12, 31)),
-        mwr=xirr(paid, year),
+        mwr=xirr(paid, year, flows),
         twr=twr(loaded, market, flows, currency, security_id, cumulative=year),
         real_mwr=real_mwr,
         real_twr=real_twr,
