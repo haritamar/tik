@@ -212,6 +212,13 @@ describe("auth", () => {
       }
       expect(screen.getByText(words.privacy.sections.data.stored)).toBeInTheDocument();
       expect(screen.getByText(words.privacy.sections.sharing.address)).toBeInTheDocument();
+      const securities = screen.getByText(words.privacy.sections.sharing.securities);
+      for (const service of ["Yahoo Finance", "Funder", "OpenFIGI"]) {
+        expect(securities).toHaveTextContent(service);
+      }
+      expect(securities).toHaveTextContent(
+        language === "he" ? "משרד האוצר האמריקאי" : "US Treasury",
+      );
       expect(screen.getByText(words.privacy.sections.sharing.assistant)).toBeInTheDocument();
     });
 
