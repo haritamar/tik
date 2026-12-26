@@ -980,6 +980,8 @@ class ImportService(Matching):
             with contextlib.suppress(ImportError_):  # being saved: the new copy extends it then
                 self.discard(waiting.id)
                 replaces = waiting
+                if added_rows.is_sent(waiting):  # what the assistant is told of it
+                    waiting.summary_json = {**self._summary(waiting), added_rows.ENDED: "replaced"}
         done = self.session.scalar(
             select(Import)
             .where(

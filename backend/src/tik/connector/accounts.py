@@ -26,8 +26,9 @@ from tik.db.enums import (
     ReportCadence,
     ReportKind,
 )
-from tik.db.models import Account, Import, Portfolio, Property, PropertyValue
+from tik.db.models import Account, Import, Portfolio, Property, PropertyValue, User
 from tik.importers.manual import MANUAL_PREFIX
+from tik.ingest.fetch import can_fetch, has_api
 from tik.marketdata.house_places import index_name
 from tik.properties import nadlan_url, values_of
 from tik.reconcile.coverage import ONE_DAY, Window, segments
@@ -110,6 +111,10 @@ class AccountAbout(BaseModel):
         description="empty: no row can be added. A bought property's purchase_costs and "
         "purchase_payment may also be from before its first day"
     )
+    tik_can_fetch: bool = Field(
+        description="tik can fetch the account's report itself, with the person's saved keys: "
+        "fetch_report asks it to"
+    )
     property: PropertyAbout | None
 
 
@@ -180,7 +185,12 @@ def value_words(v: SavedValue, currency: str) -> str:
 
 
 def _about(
-    session: Session, names: Names, account: Account, health: AccountHealthOut | None, today: date
+    session: Session,
+    names: Names,
+    account: Account,
+    health: AccountHealthOut | None,
+    today: date,
+    user: User,
 ) -> AccountAbout:
     details = session.get(Property, account.id)
     rows = row_days(session, account, today)
@@ -195,6 +205,7 @@ def _about(
         expected_report=None if health is None or health.closed else health.cadence,
         closed=health is not None and health.closed,
         cash_in_account=account.cash_model is CashModel.INSIDE, row_days=rows,
+        tik_can_fetch=has_api(account.institution) and can_fetch(session, account, user),
         property=None if details is None else PropertyAbout(
             country=details.country, city=details.city, street=details.street,
             area_sqm=details.area_sqm, occupancy=details.occupancy,
@@ -248,6 +259,8 @@ def _text(a: AccountAbout, number_left_out: bool) -> str:
         said.append("closed, so no report is expected")
     elif a.expected_report is not None:
         said.append(f"a report is expected {_words(a.expected_report)}")
+    if a.tik_can_fetch:
+        said.append("tik can fetch its report itself (fetch_report)")
     if a.row_days:
         rows = ", ".join(f"{_days(r.start, r.end)} (as {r.counts_as})" for r in a.row_days)
         early = a.property is not None and any(v.kind == "purchase" for v in a.property.values)
@@ -267,12 +280,12 @@ def list_accounts() -> Annotated[CallToolResult, Accounts]:
     with sessions()() as session:
         portfolio = session.get_one(Portfolio, who.portfolio_id)
         health = {h.account_id: h for h in datahealth.accounts_check(session, portfolio)}
-        names = Names(session, who)
+        names, user = Names(session, who), session.get_one(User, who.user_id)
         accounts = session.scalars(
             select(Account).where(Account.portfolio_id == who.portfolio_id).order_by(Account.id)
         )
         found = Accounts(
-            accounts=[_about(session, names, a, health.get(a.id), today) for a in accounts],
+            accounts=[_about(session, names, a, health.get(a.id), today, user) for a in accounts],
             numbers_left_out=not names.details,
         )
     if found.accounts:

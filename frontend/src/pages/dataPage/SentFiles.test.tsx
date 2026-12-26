@@ -5,7 +5,7 @@ import { setCurrentPortfolio } from "../../api/client";
 import type { components } from "../../api/schema";
 import en from "../../i18n/en.json";
 import { FLAT, portfolioRoutes, renderWithProviders } from "../../testing/fakeApi";
-import { SentFiles } from "./SentFiles";
+import { SentBy, SentFiles } from "./SentFiles";
 
 // A price file and a list of homes sold that an assistant sent, waiting on Data: opened as the
 // cards of an upload, saved or discarded. Invented values.
@@ -164,5 +164,17 @@ describe("files an assistant sent that make no import", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check the file" }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Discard" })).toBeEnabled();
+  });
+});
+
+describe("who sent a file", () => {
+  it.each([
+    [{ assistant: "Helper", fetched: false }, "Sent by Helper"],
+    [{ assistant: null, fetched: false }, "Sent by an assistant"],
+    [{ assistant: "Helper", fetched: true }, "Fetched by tik because Helper asked"],
+    [{ assistant: null, fetched: true }, "Fetched by tik because an assistant asked"],
+  ])("%o reads %s", (by, words) => {
+    const { container } = renderWithProviders(<SentBy {...by} />);
+    expect(container).toHaveTextContent(words);
   });
 });

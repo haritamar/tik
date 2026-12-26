@@ -89,11 +89,15 @@ TEXTS: dict[About, Instructions] = {
             "mortgage at a bank whose files tik doesn't read is the one exception: read mortgage "
             "for it.",
             "list_missing says which reports are overdue and which days no report covers.",
+            "Where list_accounts says that tik can fetch an account's report itself, no file: ask "
+            "tik to, with fetch_report.",
         ],
         ask=[
             "For the file, when you can't find it: the transactions report from the day after the "
             "account's data ends to today, and a holdings report of today where the institution "
             "gives one. They download it themselves, or give it to you.",
+            "Never for the keys or the password of an institution. The person saves their keys in "
+            "Settings in tik, and starts the first fetch of an account there.",
             "To open a file that has a password themselves, and to save a copy without it: tik "
             "can't open it.",
         ],
@@ -106,7 +110,8 @@ TEXTS: dict[About, Instructions] = {
         ],
         how="Call send_file for an address, and send the file there with your own tools, "
         "unchanged. It then waits on Data in tik, where the person sees what it changes and "
-        "approves it. list_prepared says what tik made of it. Where you can't send a file "
+        "approves it. So does a report that fetch_report had tik fetch. list_prepared says what "
+        "tik made of either. Where you can't send a file "
         "(ChatGPT can't, for one), the person adds it on Data in tik themselves.",
     ),
     "rows": Instructions(

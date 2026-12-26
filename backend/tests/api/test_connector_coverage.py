@@ -27,6 +27,7 @@ BUILT: dict[str, str] = {
     "createUploadUrl": "send_file",
     "stageFromBucket": "send_file",
     "commitPriceFile": "send_file",
+    "fetchReport": "fetch_report",
     "approveImports": "stage_rows",
     "commitImport": "stage_rows",
     "confirmQuiet": "propose_answers",
@@ -67,7 +68,6 @@ class Issue(NamedTuple):
 
 SMALL_ANSWERS = Issue(426)
 FEEDBACK = Issue(427)  # asks whether there should be one
-FETCH_OR_PORTFOLIO = Issue(430)  # asks the same
 
 # operationId -> the issue that builds its tool.
 PLANNED: dict[str, Issue] = {
@@ -77,8 +77,6 @@ PLANNED: dict[str, Issue] = {
     "answerPropertyAddress": SMALL_ANSWERS,
     "dismissMortgageNotices": SMALL_ANSWERS,
     "createFeedback": FEEDBACK,
-    "fetchReport": FETCH_OR_PORTFOLIO,
-    "createPortfolio": FETCH_OR_PORTFOLIO,
 }
 
 # The only reasons for having no tool: what is done only in the app (docs/plan/21, "The same as
@@ -90,13 +88,16 @@ DELETING = "deletes or discards"
 ADMIN = "a rebuild, or other work that only an admin does"
 GROUP = "an account's portfolio group"
 AUTO_SAVE = "saves fetched reports without asking"
+PORTFOLIO = "a new portfolio: a connection is to one that the person chose"
 # Not an exception to the rule, which is about what a person enters, adds or answers.
 NOTHING_ENTERED = "enters nothing: a form's preview, or the app's own report of a crash"
 ONLY_IN_TIK = {
-    APPROVING, ACCESS, SIGN_IN, DELETING, ADMIN, GROUP, AUTO_SAVE, NOTHING_ENTERED,
+    APPROVING, ACCESS, SIGN_IN, DELETING, ADMIN, GROUP, AUTO_SAVE, PORTFOLIO,
+    NOTHING_ENTERED,
 }  # fmt: skip
 
 EXEMPT: dict[str, str] = {
+    "createPortfolio": PORTFOLIO,
     "startRebuild": ADMIN,
     "answerCurrencyQuestion": ADMIN,
     "answerSecurityQuestion": ADMIN,

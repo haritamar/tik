@@ -1,13 +1,15 @@
 """Fetch an account's history through its broker's API from the app: the job `tik fetch` runs. The
 report is staged like an upload, then saved at once when it only adds rows to an account connected
 before (`tik.ingest.fetch.save_if_ready`). Any other waits among the portfolio's staged imports
-with its usual preview, and the user confirms it there."""
+with its usual preview, and the user confirms it there; so does every report that an assistant asked
+for (`tik.connector.fetching`)."""
 
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NamedTuple
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Response
 from sqlalchemy import select
@@ -42,6 +44,7 @@ from tik.errorlog import classify_import_failure, record_error
 from tik.importers.base import ParseError, ReportFile
 from tik.importers.detect import UnrecognizedFormatError
 from tik.importers.workbook import WorkbookError
+from tik.ingest.added_rows import ASSISTANT, SENT
 from tik.ingest.assign import drop_created_account
 from tik.ingest.fetch import (
     KEY_NAMES,
@@ -71,6 +74,14 @@ router = APIRouter(tags=["imports"])
 Source = Literal["kraken", "ibkr"]
 KINDS = {"kraken": JobKind.FETCH_KRAKEN, "ibkr": JobKind.FETCH_IBKR}
 
+BY_ASSISTANT = "by_assistant"  # in a job's result_json, with `ASSISTANT`: an assistant started it
+
+
+class AskedBy(NamedTuple):
+    """The assistant that asked for a fetch, by the name it gave itself."""
+
+    assistant: str | None
+
 
 def _stage(
     db: Database,
@@ -80,9 +91,11 @@ def _stage(
     data: bytes,
     source: str,
     user_id: int | None = None,
+    asked_by: AskedBy | None = None,
 ) -> int | None:
     """Save the fetched report beside the CLI's and stage it like an upload; its import id,
-    or None when it's already imported."""
+    or None when it's already imported. One that an assistant asked for says so from the start, so
+    that nothing ever saves it without a person."""
     save_fetched(settings, name, data, user_id)
     with db.sessions() as session:
         service = ImportService(session, settings, portfolio_id)
@@ -91,6 +104,10 @@ def _stage(
         file = ReportFile(name, data, datetime.now(UTC))
         try:
             imp = service.stage(file, source, user_id)
+            if asked_by is not None:
+                imp.summary_json = {
+                    **(imp.summary_json or {}), SENT: True, ASSISTANT: asked_by.assistant,
+                }  # fmt: skip
             auto_steps(service, imp, file)
             store_preview_on(imp, build_preview(service, imp), by=None)  # no admin's rights
             imp.ready_at = datetime.now(UTC)
@@ -165,6 +182,7 @@ def run_fetch(db: Database, settings: Settings, job_id: int, source: str) -> Non
             who, starter = result.get("portfolio_id"), result.get("user_id")
             portfolio_id = who if isinstance(who, int) else None
             user_id = starter if isinstance(starter, int) else None
+            asked_by = AskedBy(result.get(ASSISTANT)) if result.get(BY_ASSISTANT) else None
             try:
                 keys = None
                 if result.get("stored_keys"):  # hosted: the starter's own keys, not `.env`
@@ -177,11 +195,13 @@ def run_fetch(db: Database, settings: Settings, job_id: int, source: str) -> Non
                 fetched = ReportFile(name, data)
                 keys_of = user_id if result.get("stored_keys") else None
                 import_id = _stage(
-                    db, settings, result["portfolio_id"], name, data, source, keys_of
+                    db, settings, result["portfolio_id"], name, data, source, keys_of, asked_by
                 )
                 result["import_id"] = import_id
                 if import_id is None:
                     lines.append("nothing new: this report is already imported")
+                elif asked_by is not None:  # whatever the account's switch says
+                    lines.append("it waits for approval: an assistant asked for it")
                 elif _save(db, settings, result["portfolio_id"], import_id, user_id, keys_of):
                     saved = result["saved"] = True
                     lines.append("saved: it only adds to what was there")
@@ -243,12 +263,24 @@ def fetched_account(
     return None
 
 
-def claim_fetch(session: Session, source: str, user: User, portfolio_id: int) -> tuple[Job, bool]:
+def fetch_in_thread(db: Database, settings: Settings, job_id: int, source: str) -> threading.Thread:
+    """`run_fetch` for a caller with no response to run it after (a connector's tool)."""
+    thread = threading.Thread(
+        target=run_fetch, args=(db, settings, job_id, source), name="fetch", daemon=True
+    )
+    thread.start()
+    return thread
+
+
+def claim_fetch(
+    session: Session, source: str, user: User, portfolio_id: int, asked_by: AskedBy | None = None
+) -> tuple[Job, bool]:
     """The fetch job for this user and portfolio: the one already pending or running, or a new
     pending one (True). Hosted, one fetch per (source, user) at a time (the keys are the
     user's); locally one per source (one set of keys). `not_fetchable` when no account here
     has a fetched report committed and the keys can't start a first fetch; `fetch_busy` when
-    the one running is for another portfolio."""
+    the one running is for another portfolio. `asked_by`: the assistant that asks, if one does; what
+    a new job brings then always waits for a person."""
     institution = Institution(source)
     hosted = user_keys.uses_stored_keys(user)
     # A first fetch ("Connect") needs keys no portfolio has fetched with; later ones, an account
@@ -262,7 +294,12 @@ def claim_fetch(session: Session, source: str, user: User, portfolio_id: int) ->
     current, created = claim_job(
         session,
         KINDS[source],
-        {"portfolio_id": portfolio_id, "user_id": user.id, "stored_keys": hosted},
+        {
+            "portfolio_id": portfolio_id,
+            "user_id": user.id,
+            "stored_keys": hosted,
+            **({BY_ASSISTANT: True, ASSISTANT: asked_by.assistant} if asked_by else {}),
+        },
         owner=user.id if hosted else None,
     )
     if (current.result_json or {}).get("portfolio_id") != portfolio_id:

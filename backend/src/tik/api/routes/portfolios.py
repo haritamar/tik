@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy import text as sql
 from sqlalchemy.orm import Session
 
-from tik import access, account_changes, user_keys
+from tik import access, account_changes
 from tik.access import lock_portfolio, name_taken, portfolios, role_in
 from tik.accounts import AccountError, add_account
 from tik.analytics.classification import ira_accounts
@@ -41,7 +41,7 @@ from tik.api.schemas import (
 )
 from tik.db.enums import AccountSetting, Role
 from tik.db.models import Account, ConnectorChange, Portfolio, Transaction, User
-from tik.ingest.fetch import fetchable, has_api, may_fetch_hosted
+from tik.ingest.fetch import can_fetch, has_api
 from tik.reconcile.cadence import expected_cadence
 
 router = APIRouter(tags=["portfolios"])
@@ -81,14 +81,6 @@ def accounts_out(
 def _account_out(
     session: Session, account: Account, user: User | None, *, is_ira: bool
 ) -> AccountOut:
-    if user is not None and user_keys.uses_stored_keys(user):
-        # hosted: only with the user's own keys, into a portfolio they manage, and an account
-        # their keys fetched (another manager's fetch is theirs to repeat)
-        can_fetch = fetchable(
-            session, account.id, account.institution, user.id
-        ) and may_fetch_hosted(session, user, account.portfolio_id, account.institution.value)
-    else:
-        can_fetch = fetchable(session, account.id, account.institution)
     return AccountOut(
         id=account.id,
         institution=account.institution,
@@ -102,7 +94,7 @@ def _account_out(
         group_is_default=account.portfolio_group is None,
         cadence=expected_cadence(session, account),
         cadence_is_default=account.report_cadence is None,
-        fetchable=can_fetch,
+        fetchable=can_fetch(session, account, user),
         has_transactions=session.scalar(
             select(Transaction.id).where(Transaction.account_id == account.id).limit(1)
         )

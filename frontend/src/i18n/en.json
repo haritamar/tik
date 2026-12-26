@@ -1278,6 +1278,8 @@
     "sent": {
       "by": "Sent by {{assistant}}",
       "byAnon": "Sent by an assistant",
+      "fetchedFor": "Fetched by tik because {{assistant}} asked",
+      "fetchedForAnon": "Fetched by tik because an assistant asked",
       "prices": "Old prices of a security",
       "sales": "Homes sold, from the Tax Authority",
       "open": "Check the file",
@@ -3563,7 +3565,7 @@
       },
       "prepare": {
         "label": "Prepare files, transactions, accounts, properties, property values, mortgage documents, answers, tags and security data for approval",
-        "line": "It puts the original files you give it or that it finds, such as a broker's report, transactions, new accounts, new properties, changes to a property's details and saved values, and new property values and mortgage figures that it read from your documents, answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
+        "line": "It puts the original files you give it or that it finds, such as a broker's report, transactions, new accounts, new properties, changes to a property's details and saved values, and new property values and mortgage figures that it read from your documents, answers and tags on Data in tik, and they count nowhere until someone who manages the portfolio approves them there. It can also ask tik to fetch a new report of an account that you connected with keys, without seeing the keys. That report always waits for approval too, even if you let tik save fetched reports automatically. And it can suggest a security's data, such as a fund's fee, to tik's administrator, who sees the value and its source, and not who sent it."
       },
       "settings": {
         "label": "Rename accounts and set how often their reports are expected",

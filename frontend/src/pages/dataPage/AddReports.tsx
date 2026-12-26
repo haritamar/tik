@@ -104,7 +104,7 @@ function FailedFile({ imp }: { imp: Import }) {
       {keep ? <KeepFile errorId={keep.errorId} days={keep.days} /> : null}
       {imp.sent_by && (
         <Box>
-          <SentBy assistant={imp.sent_by.assistant} />
+          <SentBy {...imp.sent_by} />
         </Box>
       )}
       <Box mt={6}>

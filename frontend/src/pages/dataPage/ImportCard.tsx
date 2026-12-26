@@ -590,7 +590,7 @@ function CardTitle({ imp }: { imp: Import }) {
     return (
       <span style={{ minWidth: 0, display: "inline-flex", flexDirection: "column" }}>
         {name}
-        <SentBy assistant={imp.sent_by.assistant} />
+        <SentBy {...imp.sent_by} />
       </span>
     );
   }
