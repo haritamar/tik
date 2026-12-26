@@ -1039,6 +1039,7 @@ class ImportService(Matching):
                 "period_source": "file" if result.period_from else None,
                 "external_account_no": result.external_account_no,
                 FETCHED: fetched,  # None for an upload, whatever its name
+                **_sender(into),
             },
         }
         if into is None:
@@ -3826,7 +3827,8 @@ class ImportService(Matching):
                     self.discard(imp.id)
                 except ImportError_:  # saved or discarded meanwhile
                     continue
-                if imp.parser_version in BATCH_VERSIONS:  # what the assistant is told of it
+                # What the assistant is told of it.
+                if imp.parser_version in BATCH_VERSIONS or added_rows.is_sent(imp):
                     imp.summary_json = {**self._summary(imp), added_rows.ENDED: "stale"}
                 stale.append(imp.id)
         failed = self.session.scalars(
@@ -3920,9 +3922,17 @@ def staged_since(imp: Import) -> datetime:
 
 
 def stale_after(imp: Import) -> timedelta:
-    """How long a staged file waits before it is discarded. A batch an assistant prepared waits
+    """How long a staged file waits before it is discarded. What an assistant prepared or sent waits
     longer, as the person has no file to add again."""
-    return ADDED_STALE_AFTER if imp.parser_version in BATCH_VERSIONS else STALE_AFTER
+    theirs = imp.parser_version in BATCH_VERSIONS or added_rows.is_sent(imp)
+    return ADDED_STALE_AFTER if theirs else STALE_AFTER
+
+
+def _sender(imp: Import | None) -> dict[str, Any]:
+    """What a queued file's row says of the assistant that sent it, if one did."""
+    if imp is None or not added_rows.is_sent(imp):
+        return {}
+    return {k: (imp.summary_json or {}).get(k) for k in (added_rows.SENT, added_rows.ASSISTANT)}
 
 
 def _replaced(done: Import, d: Diff[Transaction, ParsedTransaction]) -> bool:

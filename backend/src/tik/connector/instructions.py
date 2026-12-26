@@ -81,20 +81,33 @@ TEXTS: dict[About, Instructions] = {
     "reports": Instructions(
         about="reports",
         send=[
-            "Nothing: tik reads the institution's own file, exactly as it was downloaded. Never "
-            "retype a report or make a file that looks like one. A property's mortgage at a bank "
-            "whose files tik doesn't read is the one exception: read mortgage for it.",
+            "The institution's own file, exactly as it was downloaded or came by email, with "
+            "send_file: every report of a broker, a pension fund or a bank that tik reads, "
+            "and the Tax Authority's file of homes sold. A fund's or a bond's old prices are taken "
+            "only from tik's admin, as they are shared.",
+            "Never retype a report, change its file or make one that looks like it. A property's "
+            "mortgage at a bank whose files tik doesn't read is the one exception: read mortgage "
+            "for it.",
             "list_missing says which reports are overdue and which days no report covers.",
         ],
         ask=[
-            "To download the transactions report from the day after the account's data ends to "
-            "today, and a holdings report of today where the institution gives one.",
+            "For the file, when you can't find it: the transactions report from the day after the "
+            "account's data ends to today, and a holdings report of today where the institution "
+            "gives one. They download it themselves, or give it to you.",
+            "To open a file that has a password themselves, and to save a copy without it: tik "
+            "can't open it.",
         ],
         checks=[
-            "Which institution and account the file is of, and the period it covers.",
+            "Which institution and account the file is of, and the period it covers. What the file "
+            "doesn't say, tik asks: list_open_questions has it, and propose_answers answers it "
+            "for the person to approve.",
+            "Whether it has the same file already.",
             "That the movements lead to the holdings the institution reports.",
         ],
-        how="The person adds the file on Data in tik, sees what it changes, and approves it.",
+        how="Call send_file for an address, and send the file there with your own tools, "
+        "unchanged. It then waits on Data in tik, where the person sees what it changes and "
+        "approves it. list_prepared says what tik made of it. Where you can't send a file "
+        "(ChatGPT can't, for one), the person adds it on Data in tik themselves.",
     ),
     "rows": Instructions(
         about="rows",
@@ -151,8 +164,9 @@ TEXTS: dict[About, Instructions] = {
             "Why, in the person's language, and which document says it, in `source`.",
         ],
         ask=[
-            "Whether they can download the institution's own report. If so, they add that file in "
-            "tik, which makes the account, and nothing has to be proposed.",
+            "Whether they can download the institution's own report. If so, send that file with "
+            "send_file, or they add it in tik: it makes the account, and nothing has to be "
+            "proposed.",
             "Which kind it is, at Spark, when the document doesn't say. It decides which total the "
             "account counts in, so never guess it.",
             "Whether it is an account tik already has, when the name or the number is alike.",
@@ -374,7 +388,8 @@ TEXTS: dict[About, Instructions] = {
         how="Send them with stage_comparable_sales. They wait on Data in tik with tik's estimate, "
         "where the person answers what tik asks, can leave sales out, and saves the estimate as "
         "the property's value of that day. The Tax Authority's own file of deals is different: tik "
-        "reads it itself, so the person adds the file on Data and you never retype it.",
+        "reads it itself, so send the file with send_file, or the person adds it on Data, and "
+        "never retype it.",
     ),
     "mortgage": Instructions(
         about="mortgage",
@@ -382,8 +397,9 @@ TEXTS: dict[About, Instructions] = {
             "What a bank's document says of the mortgage of one property, with the property's id "
             "from list_accounts as `account_id`. One document at a time, of any bank, in shekels.",
             "First, the bank: tik reads the yearly statements and the monthly notices of Otsar "
-            "Ha-Hayal itself. The person adds that PDF on Data, which is better than sending it "
-            "here, and it replaces what you sent of the same loan and year, or month.",
+            "Ha-Hayal itself. Send that PDF with send_file, or the person adds it on Data: it is "
+            "better than its figures, and replaces what you sent of the same loan and year, or "
+            "month.",
             "A yearly statement (`statement`): the year, the day the balance is of, and for each "
             "loan its whole number, what was paid in each month and in all, what the payments were "
             "made of (principal, interest, the indexation of each, other payments, early repayment "
@@ -493,8 +509,9 @@ def get_instructions(
     about: Annotated[
         About,
         Field(
-            description="reports: an institution's own files. rows: movements read from another "
-            "document. accounts: an account that no report makes. "
+            description="reports: an institution's own files, which you send as they are. "
+            "rows: movements read from another document. "
+            "accounts: an account that no report makes. "
             "properties: a new property, or its address, size, use, mortgage and house-price "
             "index. "
             "property_rows: a property's rent, costs and managers' statements. "

@@ -1351,6 +1351,12 @@ class PreviewOut(BaseModel):
     )
 
 
+class SentByOut(BaseModel):
+    """The assistant that sent an original file."""
+
+    assistant: str | None = Field(description="what it calls itself")
+
+
 class ImportOut(BaseModel):
     id: int
     file_name: str
@@ -1385,6 +1391,10 @@ class ImportOut(BaseModel):
     in_run: bool = Field(
         description="staged and waiting in a run of files approved together: the worker saves it "
         "next (it can't be changed, saved or discarded meanwhile: 409 `import_in_run`)"
+    )
+    sent_by: SentByOut | None = Field(
+        description="the assistant that sent this file; null: a person added it, tik fetched it, "
+        "or it is a batch that an assistant prepared"
     )
 
 

@@ -61,7 +61,7 @@ from tik.db.session import Database
 from tik.errorlog import record_error
 from tik.file_codes import FileCode
 from tik.importers.base import ReportFile
-from tik.ingest import queue, runs
+from tik.ingest import added_rows, queue, runs
 from tik.ingest.raw_store import raw_store
 from tik.ingest.runs import not_ready
 from tik.ingest.staging import (
@@ -455,12 +455,14 @@ def process(db: Database, settings: Settings, import_id: int) -> None:
                 _fail(session, settings, import_id, None, None, error=_uploader_left(imp))
                 return
             # The uploader's own rights, never more: whoever uploaded decides what it may change.
-            admin = acts_as_admin(session, settings, uploader.id, portfolio)
+            # What their assistant sent never has an admin's: a connection isn't one.
+            by = None if added_rows.is_sent(imp) else uploader.id
+            admin = acts_as_admin(session, settings, by, portfolio)
             service = ImportService(session, settings, portfolio.id, admin=admin)
             file = ReportFile(imp.file_name, service.raw.get(imp.raw_path), imp.file_modified)
             service.stage(file, into=imp)
             auto_steps(service, imp, file)
-            store_preview_on(imp, build_preview(service, imp), by=uploader.id)
+            store_preview_on(imp, build_preview(service, imp), by=by)
             imp.ready_at, imp.processing_since = datetime.now(UTC), None
             session.commit()
         except Exception as e:  # one bad file must not stop the others

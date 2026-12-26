@@ -480,6 +480,66 @@ test.describe("a viewer, in dark mode", () => {
   });
 });
 
+test.describe("a price file an assistant sent", () => {
+  // Routed: the seed has no assistant that sends one.
+  test.use({ baseURL: origin(PORTS.e2e), viewport: { width: 390, height: 844 } });
+
+  test("is opened as an upload's card, and discarded", async ({ page }, info) => {
+    const language = info.project.name.startsWith("en") ? "en" : "he";
+    const s = (language === "en" ? en : he).data;
+    const name = "prices-with-a-rather-long-name-of-its-own-2024.csv";
+    let waits = true;
+    await page.route("**/api/portfolios", (route) =>
+      route.fulfill({
+        json: [{ id: 1, name: "Invented", locale: language, role: "manage", is_demo: false }],
+      }),
+    );
+    await page.route(/\/api\/imports\/sent(\/|$)/, (route) => {
+      const request = route.request();
+      if (request.method() === "DELETE") {
+        waits = false;
+        return route.fulfill({ status: 204 });
+      }
+      if (new URL(request.url()).pathname.endsWith("/sent"))
+        return route.fulfill({
+          json: waits
+            ? [
+                {
+                  ...{ id: 3, kind: "prices", file_name: name, assistant: "Helper" },
+                  sent_at: "2026-11-15T10:00:00Z",
+                },
+              ]
+            : [],
+        });
+      return route.fulfill({
+        json: {
+          ...{ file_name: name, kind: "prices", staged: null, error: null },
+          prices: {
+            ...{ key: "k", source: "maya_file", title: null, security_id: 9999 },
+            ...{ name: "Invented fund", tase_number: "5100001", rows: 10, new_days: 10 },
+            ...{ first: "2024-03-01", last: "2024-03-14", already_stored: 0, agreeing_days: 0 },
+            ...{ mismatches: 0, first_mismatch: null, estimated_replaced: null },
+            ...{ estimated_left: null, warnings: [], possible_securities: [] },
+          },
+        },
+      });
+    });
+    await ownUser(page, language);
+    await page.goto("/#/data");
+    const line = page.getByRole("article", { name });
+    await expect(line.getByText(s.sent.by.replace("{{assistant}}", "Helper"))).toBeVisible();
+    await noSidewaysScroll(page);
+    await info.attach("line", { body: await line.screenshot(), contentType: "image/png" });
+    await line.getByRole("button", { name: s.sent.open }).click();
+    const card = page.getByRole("article", { name: /Invented fund/ });
+    await expect(card).toBeVisible();
+    await noSidewaysScroll(page);
+    await card.getByRole("button", { name: s.prices.discard }).click();
+    await expect(card).toHaveCount(0);
+    await expect(line).toHaveCount(0);
+  });
+});
+
 test.describe("an emptied account", () => {
   // Routed, like the viewer test: no synthetic report ends at zero, so the API is answered here.
   test.use({ baseURL: origin(PORTS.e2e) });

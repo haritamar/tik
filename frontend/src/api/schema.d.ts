@@ -608,6 +608,48 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/imports/sent": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Sent Files
+     * @description The price files and lists of homes sold that assistants sent and that wait, newest first.
+     *     A report that one sent is an import like any other, with `sent_by`.
+     */
+    get: operations["listSentFiles"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/imports/sent/{file_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read Sent File
+     * @description One of them, read again now: what an upload of the same file answers.
+     */
+    get: operations["readSentFile"];
+    put?: never;
+    post?: never;
+    /** Discard Sent File */
+    delete: operations["discardSentFile"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/imports/prices": {
     parameters: {
       query?: never;
@@ -863,9 +905,9 @@ export interface paths {
     /**
      * Get Import
      * @description One file: for a staged one, the stored preview (`preview_outdated` while it is being
-     *     recomputed). A batch that an assistant sent is previewed with the rights of whoever opens it:
-     *     the one stored was made without an admin's, or with another person's. Similar sales are
-     *     compared again, as their estimate is of today.
+     *     recomputed). What an assistant prepared or sent is previewed with the rights of whoever
+     *     opens it: the one stored was made without an admin's, or with another person's. Similar sales
+     *     are compared again, as their estimate is of today.
      */
     get: operations["getImport"];
     put?: never;
@@ -5669,6 +5711,8 @@ export interface components {
        * @description staged and waiting in a run of files approved together: the worker saves it next (it can't be changed, saved or discarded meanwhile: 409 `import_in_run`)
        */
       in_run: boolean;
+      /** @description the assistant that sent this file; null: a person added it, tik fetched it, or it is a batch that an assistant prepared */
+      sent_by: components["schemas"]["SentByOut"] | null;
     };
     /** ImportPatch */
     ImportPatch: {
@@ -8363,6 +8407,11 @@ export interface components {
        * @default []
        */
       agreed: string[];
+      /**
+       * Sent File
+       * @description the file these were read from, if an assistant sent it: it is done
+       */
+      sent_file?: number | null;
     };
     /**
      * SameFundIn
@@ -8641,6 +8690,42 @@ export interface components {
        * @description where to send the person now
        */
       address: string;
+    };
+    /**
+     * SentByOut
+     * @description The assistant that sent an original file.
+     */
+    SentByOut: {
+      /**
+       * Assistant
+       * @description what it calls itself
+       */
+      assistant: string | null;
+    };
+    /**
+     * SentFileOut
+     * @description A price file or a list of homes sold that an assistant sent, and that waits.
+     */
+    SentFileOut: {
+      /** Id */
+      id: number;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "prices" | "sales";
+      /** File Name */
+      file_name: string;
+      /**
+       * Assistant
+       * @description what it calls itself
+       */
+      assistant: string | null;
+      /**
+       * Sent At
+       * Format: date-time
+       */
+      sent_at: string;
     };
     /** SeriesOut */
     SeriesOut: {
@@ -10942,6 +11027,104 @@ export interface operations {
       };
       path: {
         error_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  listSentFiles: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SentFileOut"][];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  readSentFile: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        file_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StagedFileOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  discardSentFile: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        file_id: number;
       };
       cookie?: never;
     };

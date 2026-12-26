@@ -4,7 +4,7 @@ member; writes for managers. See docs/plan/11-api.md."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from functools import partial
 from typing import Annotated, Any
@@ -14,7 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from tik import proposals
+from tik import proposals, sent_files
 from tik.access import lock_portfolio
 from tik.analytics.comparable_sales import Part, Sale
 from tik.analytics.loan_interest import InterestBasis, LoanInterest, last_due
@@ -63,11 +63,12 @@ from tik.api.property_schemas import (
     TownOut,
 )
 from tik.api.schemas import MAX_ID, ComparisonOut, Id
-from tik.db.enums import AddressCheck, PaidBy, PropertyItem
+from tik.db.enums import AddressCheck, PaidBy, PropertyItem, SentKind, SentStatus
 from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
 from tik.file_codes import FileCode
 from tik.importers.tax_sales import MAX_BYTES, SalesFileError
 from tik.ingest.queue import mark_previews_due
+from tik.ingest.raw_store import raw_store
 from tik.ingest.sales_file import COUNTRY, match, read_sales
 from tik.marketdata.geocode import ask
 from tik.marketdata.house_index import FHFA, ISRAELI, NATIONAL
@@ -662,6 +663,7 @@ def save_comparable_sales(
     body: SalesSaveIn,
     session: WritableSessionDep,
     details: WritablePropertyDep,
+    settings: SettingsDep,
     preview_again: PreviewAgainDep,
 ) -> PropertyOut:
     """Save the estimate from sales as today's value, or correct an earlier estimate. Errors: the
@@ -676,6 +678,13 @@ def save_comparable_sales(
         session.rollback()
         raise ApiError(409, "property_changed", "it changed at the same time: try again") from e
     _values_changed(session, details, preview_again)
+    if body.sent_file is not None:
+        portfolio_id = session.get_one(Account, details.account_id).portfolio_id
+        waits = sent_files.waits_here(session, portfolio_id)
+        done = [s for s in waits if s.id == body.sent_file and s.kind is SentKind.SALES]
+        sent_files.settle(
+            session, raw_store(settings), done, SentStatus.SAVED, datetime.now(UTC)
+        )  # fmt: skip
     return _out(session, details)
 
 

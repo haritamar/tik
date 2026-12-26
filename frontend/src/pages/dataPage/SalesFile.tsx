@@ -27,7 +27,16 @@ export function salesFilesOf(results: StagedFile[]): SalesUpload[] {
   );
 }
 
-export function SalesFileCard({ upload, onClose }: { upload: SalesUpload; onClose: () => void }) {
+export function SalesFileCard({
+  upload,
+  sentFile,
+  onClose,
+}: {
+  upload: SalesUpload;
+  /** The file that an assistant sent, if one did: it waits here until this saves or discards it. */
+  sentFile?: number;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const [, navigate] = useLocation();
   const { file, name } = upload;
@@ -60,7 +69,7 @@ export function SalesFileCard({ upload, onClose }: { upload: SalesUpload; onClos
           <bdi dir="ltr">{name}</bdi>
           {": "}
           {t("realEstate.sales.file.sales", { count: file.sales.length, rows: file.rows })}{" "}
-          {t("data.sales.nothingKept")}
+          {t(sentFile === undefined ? "data.sales.nothingKept" : "data.sales.keptWaiting")}
         </Text>
         <Select
           label={t("data.sales.property")}
@@ -96,6 +105,7 @@ export function SalesFileCard({ upload, onClose }: { upload: SalesUpload; onClos
           property={property}
           value={null}
           file={file}
+          sentFile={sentFile ?? null}
           onEdit={() => {
             navigate("/real-estate");
           }}

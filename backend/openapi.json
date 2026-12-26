@@ -1528,6 +1528,184 @@
         }
       }
     },
+    "/api/imports/sent": {
+      "get": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "List Sent Files",
+        "description": "The price files and lists of homes sold that assistants sent and that wait, newest first.\nA report that one sent is an import like any other, with `sent_by`.",
+        "operationId": "listSentFiles",
+        "parameters": [
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SentFileOut"
+                  },
+                  "title": "Response Listsentfiles"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/imports/sent/{file_id}": {
+      "get": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Read Sent File",
+        "description": "One of them, read again now: what an upload of the same file answers.",
+        "operationId": "readSentFile",
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "File Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedFileOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Discard Sent File",
+        "operationId": "discardSentFile",
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "File Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
     "/api/imports/prices": {
       "get": {
         "tags": [
@@ -2318,7 +2496,7 @@
           "imports"
         ],
         "summary": "Get Import",
-        "description": "One file: for a staged one, the stored preview (`preview_outdated` while it is being\nrecomputed). A batch that an assistant sent is previewed with the rights of whoever opens it:\nthe one stored was made without an admin's, or with another person's. Similar sales are\ncompared again, as their estimate is of today.",
+        "description": "One file: for a staged one, the stored preview (`preview_outdated` while it is being\nrecomputed). What an assistant prepared or sent is previewed with the rights of whoever\nopens it: the one stored was made without an admin's, or with another person's. Similar sales\nare compared again, as their estimate is of today.",
         "operationId": "getImport",
         "parameters": [
           {
@@ -15893,6 +16071,17 @@
             "type": "boolean",
             "title": "In Run",
             "description": "staged and waiting in a run of files approved together: the worker saves it next (it can't be changed, saved or discarded meanwhile: 409 `import_in_run`)"
+          },
+          "sent_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SentByOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the assistant that sent this file; null: a person added it, tik fetched it, or it is a batch that an assistant prepared"
           }
         },
         "type": "object",
@@ -15914,7 +16103,8 @@
           "preview",
           "preview_outdated",
           "error",
-          "in_run"
+          "in_run",
+          "sent_by"
         ],
         "title": "ImportOut"
       },
@@ -22052,6 +22242,20 @@
             "title": "Agreed",
             "description": "the `key` of every check the user answered",
             "default": []
+          },
+          "sent_file": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent File",
+            "description": "the file these were read from, if an assistant sent it: it is done"
           }
         },
         "type": "object",
@@ -22729,6 +22933,75 @@
           "address"
         ],
         "title": "SendBackOut"
+      },
+      "SentByOut": {
+        "properties": {
+          "assistant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant",
+            "description": "what it calls itself"
+          }
+        },
+        "type": "object",
+        "required": [
+          "assistant"
+        ],
+        "title": "SentByOut",
+        "description": "The assistant that sent an original file."
+      },
+      "SentFileOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "prices",
+              "sales"
+            ],
+            "title": "Kind"
+          },
+          "file_name": {
+            "type": "string",
+            "title": "File Name"
+          },
+          "assistant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant",
+            "description": "what it calls itself"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sent At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "file_name",
+          "assistant",
+          "sent_at"
+        ],
+        "title": "SentFileOut",
+        "description": "A price file or a list of homes sold that an assistant sent, and that waits."
       },
       "SeriesOut": {
         "properties": {

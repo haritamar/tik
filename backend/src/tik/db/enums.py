@@ -421,6 +421,25 @@ class ProposalStatus(StrEnum):
     ENDED = "ended"  # its question was answered otherwise, changed or went away, or 30 days passed
 
 
+class SentKind(StrEnum):
+    """What an original file that an assistant sent is (`tik.sent_files`)."""
+
+    REPORT = "report"  # waits as an import
+    PRICES = "prices"  # these wait on their own row, as no import is made of them
+    SALES = "sales"
+
+
+class SentStatus(StrEnum):
+    """Where one stands. Of a report only that it arrived: its import says the rest."""
+
+    ADDRESS = "address"  # only an address was given: no file yet
+    WAITING = "waiting"
+    SAVED = "saved"
+    DECLINED = "declined"
+    ENDED = "ended"  # nobody answered for 30 days
+    REFUSED = "refused"  # not a file tik takes this way: nothing of it was kept
+
+
 class AccountSetting(StrEnum):
     """What an assistant may change of an account at once (#309; `tik.account_changes`)."""
 

@@ -19,7 +19,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik import suggestions
+from tik import sent_files, suggestions
 from tik.config import Settings
 from tik.db.enums import ImportStatus, ReportKind
 from tik.db.models import Import, Portfolio, Transaction
@@ -309,7 +309,8 @@ def _asked_of(imp: Import) -> list[FileQuestion]:
 
 def files(session: Session, portfolio_id: int, now: datetime) -> list[Waiting]:
     """The portfolio's staged files that have waited about a day (but for one that is approved and
-    being saved), and those that couldn't be read. One that waits for an action's type is a question
+    being saved), those that couldn't be read, and the price files and lists of sales that an
+    assistant sent. One that waits for an action's type is a question
     on Data, and so here; once that is answered, it is a file that waits to be saved."""
     asked = {imp.id for imp in action_files(session, portfolio_id)}
     found = session.scalars(
@@ -331,4 +332,8 @@ def files(session: Session, portfolio_id: int, now: datetime) -> list[Waiting]:
         if at <= now:
             key = action_key(imp.id) if code == QUESTION else f"import:{imp.id}"
             out.append(Waiting(code, key, at, portfolio_id, imp.account_id))
+    for sent in sent_files.waits_here(session, portfolio_id):
+        at = (sent.used_at or sent.created_at) + FILE_WAITS
+        if at <= now:
+            out.append(Waiting(FILE, f"sent:{sent.id}", at, portfolio_id))
     return out

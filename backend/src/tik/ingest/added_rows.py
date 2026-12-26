@@ -48,6 +48,13 @@ TOTALS_CONFIRMED, REMOVED = "totals_confirmed", "removed"
 # Beside them in summary_json: who sent it, by the name it gave itself, and why it ended when no
 # person discarded it.
 ASSISTANT, ENDED = "assistant", "ended"
+# Of an original file that an assistant sent (`tik.sent_files`), with `ASSISTANT`: it is a report
+# like any other, but is previewed with nobody's rights as an admin, and says who sent it.
+SENT = "sent"
+
+
+def is_sent(imp: Import) -> bool:
+    return bool((imp.summary_json or {}).get(SENT))
 
 
 class Kind(StrEnum):

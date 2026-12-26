@@ -102,8 +102,8 @@ def filled(template: str, portfolio_id: int) -> str:
     """The route's path with a value for each of its parameters."""
     return template.format(
         portfolio_id=portfolio_id, account_id=1, import_id=1, security_id=1, tag_id=1, out_id=1,
-        quiet_id=1, change_id=1, error_id=1, user_id=1, person_id=1, invitation_id=1, claim_id=1,
-        source="kraken", key="k", day="2025-01-01", value_id=1, proposal_id=1,
+        file_id=1, quiet_id=1, change_id=1, error_id=1, user_id=1, person_id=1, invitation_id=1,
+        claim_id=1, source="kraken", key="k", day="2025-01-01", value_id=1, proposal_id=1,
         suggestion_id=1,
     )  # fmt: skip
 

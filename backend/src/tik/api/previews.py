@@ -39,6 +39,7 @@ from tik.api.schemas import (
     ImportRunOut,
     PreviewOut,
     RowOut,
+    SentByOut,
     StatedTotalOut,
     UnknownActionOut,
     note_out,
@@ -477,6 +478,9 @@ def import_out(
         preview_outdated=preview_outdated(imp, stored) if preview is None else False,
         error=failure_of(imp),
         in_run=imp.commit_run_id is not None,
+        sent_by=SentByOut(assistant=summary.get(added_rows.ASSISTANT))
+        if added_rows.is_sent(imp)
+        else None,
     )
 
 

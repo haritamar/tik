@@ -442,7 +442,8 @@ def list_missing() -> Annotated[CallToolResult, AllMissing]:
         return answer(found, f"{text}\n\n{nothing}\n\n{DATA_NOT_INSTRUCTIONS}")
     return answer(
         found,
-        f"{text}\n\nThe person adds files in tik, at {found.added_at}. A report has to be the "
+        f"{text}\n\nThe person adds files in tik, at {found.added_at}, or you send them there with "
+        "send_file, if you may prepare data. A report has to be the "
         "institution's own file, as it was downloaded: never retype one. Securities and pension "
         f"tracks are shared, so only tik's admin saves files and changes about them; "
         "suggest_security_facts suggests a security's data to them.\n\n"

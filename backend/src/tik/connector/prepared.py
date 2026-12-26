@@ -1,8 +1,8 @@
 """`list_prepared`: what a person's assistants sent for this portfolio, and where it stands: the
 rows, the property values and the similar homes' sales they sent (`tik.connector.rows`,
-`tik.connector.values`, `tik.connector.sales`), the answers, properties and accounts they
-proposed (`tik.proposals`) and the shared data they suggested (`tik.suggestions`). The tools that
-prepare other data add to it."""
+`tik.connector.values`, `tik.connector.sales`), the original files (`tik.sent_files`), the
+answers, properties and accounts they proposed (`tik.proposals`) and the shared data they suggested
+(`tik.suggestions`). The tools that prepare other data add to it."""
 
 from __future__ import annotations
 
@@ -24,8 +24,9 @@ from tik.connector.oauth import Caller
 from tik.connector.rows import batch_id
 from tik.connector.suggesting import in_words
 from tik.connector.value_corrections import FIELDS as VALUE_FIELDS
-from tik.db.enums import ImportStatus, ProposalStatus
-from tik.db.models import Import, Proposal
+from tik.db.enums import ImportStatus, ProposalStatus, ReportKind, SentKind, SentStatus
+from tik.db.models import ConnectorFile, Import, Proposal
+from tik.file_codes import FileCode
 from tik.importers.added_sales import VERSION as SALES_VERSION
 from tik.importers.added_values import BATCH_VERSIONS
 from tik.importers.added_values import VERSION as VALUES_VERSION
@@ -34,11 +35,23 @@ from tik.importers.kraken import LOCAL_TZ
 from tik.ingest import added_rows, added_values
 from tik.ingest.added_checks import source_of
 from tik.proposals import State
+from tik.sent_files import file_id
 from tik.suggestions import Seen
+from tik.waiting import FileAsks, action_files, file_questions
 
 SETTLED = 50  # the latest of those that don't wait any more
 
-Status = Literal["waiting", "saved", "accepted", "declined", "replaced", "removed", "ended"]
+Status = Literal[
+    "waiting",
+    "saved",
+    "accepted",
+    "declined",
+    "replaced",
+    "removed",
+    "ended",
+    "reading",
+    "failed",
+]
 STATUS: dict[ProposalStatus, Status] = {
     ProposalStatus.WAITING: "waiting",
     ProposalStatus.APPROVED: "accepted",
@@ -72,8 +85,11 @@ class Prepared(BaseModel):
         "removed: rows, a document or a new property that were saved, and that the person removed "
         "later. "
         "ended: another answer replaced it, its question was answered otherwise, changed or went "
-        "away, 30 days passed, or tik has the suggested value from elsewhere"
+        "away, 30 days passed, or tik has the suggested value from elsewhere. "
+        "reading: tik has the file and hasn't read it yet: ask again in a minute. failed: tik "
+        "couldn't take the file, and `says` has why"
     )
+    says: str | None = Field(None, description="of a file: what tik made of it")
     can_replace: bool = Field(
         False,
         description="rows, values, sales or a document this assistant may still send again "
@@ -127,6 +143,109 @@ def _batches(session: Session, who: Caller) -> list[Prepared]:
         )
         for imp in (*still, *settled)
     ]
+
+
+# Why tik couldn't take a file, by its error's code: never the error's own words, which can quote
+# the file.
+FAILED = {
+    FileCode.UNRECOGNIZED_FILE: "it is not a file that tik reads",
+    FileCode.ALREADY_IMPORTED: "tik has this same file already, and nothing changed",
+    FileCode.ALREADY_IMPORTED_RESTORED: "tik has this same file already, and nothing changed",
+    FileCode.ALREADY_WAITING: "this same file already waits in tik",
+    FileCode.SPREADSHEET_TOO_LARGE: "the sheet is too large",
+    FileCode.POLICY_QUARTERLY_NOT_READ: "tik reads this policy's yearly report, not the quarterly",
+    FileCode.NOTICE_WITHOUT_MORTGAGE: "it is a notice of an account that pays no mortgage",
+    FileCode.PROPERTY_NOT_ADDED: "the property it is of must be added first",
+    FileCode.UPLOADER_LEFT: "the person no longer manages this portfolio",
+}
+COULDNT_READ = "tik couldn't read it. The person sees more on Data"
+ASKS = {
+    FileAsks.ACCOUNT: "which account it is of",
+    FileAsks.PERIOD: "which days it covers",
+    FileAsks.DATE: "the day its holdings are of",
+    FileAsks.ROW_DATES: "the days of some rows",
+}
+
+
+def _file_status(imp: Import) -> Status:
+    if imp.error_json is not None:
+        return "failed"
+    if imp.status in (ImportStatus.QUEUED, ImportStatus.PROCESSING):
+        return "reading"
+    return _status(imp)
+
+
+def _made_of(session: Session, imp: Import, status: Status) -> str | None:
+    """What tik made of a report, as the person sees it on Data, with none of its figures."""
+    if status == "failed":
+        return FAILED.get((imp.error_json or {}).get("code", ""), COULDNT_READ)
+    if imp.institution is None or imp.report_kind is None:
+        return None
+    at = INSTITUTIONS.get(imp.institution, "your own records")
+    said = f"{at}, {imp.report_kind.value}"
+    # A transactions report can have the day it was made too.
+    if imp.period_from is not None and imp.period_to is not None:
+        said += f", {day(imp.period_from)} to {day(imp.period_to)}"
+    elif imp.as_of is not None and imp.report_kind is ReportKind.HOLDINGS:
+        said += f", of {day(imp.as_of)}"
+    if status != "waiting":
+        return said
+    asks = [ASKS[q.asks] for q in file_questions(session, imp.portfolio_id, imp.id)]
+    if any(held.id == imp.id for held in action_files(session, imp.portfolio_id)):
+        asks.append("what some of its actions are")
+    if asks:
+        return f"{said}. tik asks {', and '.join(asks)}: see list_open_questions"
+    return f"{said}. The person checks what it changes, and saves it"
+
+
+SENT_STATUS: dict[SentStatus, Status] = {
+    SentStatus.WAITING: "waiting",
+    SentStatus.SAVED: "saved",
+    SentStatus.DECLINED: "declined",
+    SentStatus.ENDED: "ended",
+    SentStatus.REFUSED: "failed",
+}
+SENT_KIND = {
+    SentKind.PRICES: "a security's old prices",
+    SentKind.SALES: "sales of homes, from the Tax Authority: the person chooses the property",
+}
+
+
+def _files(session: Session, who: Caller) -> list[Prepared]:
+    names = Names(session, who)
+    mine = (
+        select(ConnectorFile, Import)
+        .outerjoin(Import, Import.id == ConnectorFile.import_id)
+        .where(
+            ConnectorFile.portfolio_id == who.portfolio_id,
+            ConnectorFile.user_id == who.user_id,
+            ConnectorFile.status != SentStatus.ADDRESS,
+        )
+        .order_by(ConnectorFile.id.desc())
+    )
+    out, settled = [], 0
+    for sent, imp in session.execute(mine):
+        if imp is not None:
+            status = _file_status(imp)
+        elif sent.kind is SentKind.REPORT:
+            status = "removed"  # deleted with the property it was of
+        else:
+            status = SENT_STATUS[sent.status]
+        if status not in ("waiting", "reading"):
+            settled += 1
+            if settled > SETTLED:
+                continue
+        if imp is not None:
+            says = _made_of(session, imp, status)
+        else:
+            says = None if sent.kind is None else SENT_KIND.get(sent.kind)
+        out.append(Prepared(
+            id=file_id(sent), what=names.note(f'the file "{sent.file_name}"'),
+            account=None if imp is None or imp.account_id is None
+            else names.account(imp.account_id),
+            sent_at=sent.used_at or sent.created_at, status=status, says=says,
+        ))  # fmt: skip
+    return out
 
 
 def _answer(names: Names, said: dict[str, Any]) -> str:
@@ -229,13 +348,15 @@ def _line(p: Prepared) -> str:
     account = f" for {called(p.account)}" if p.account else ""
     again = "; you may still replace it" if p.can_replace else ""
     sent = day(p.sent_at.astimezone(LOCAL_TZ).date())
-    return f"[{p.id}] {p.status}: {p.what}{account}, sent on {sent}{again}"
+    says = f" ({p.says})" if p.says else ""
+    return f"[{p.id}] {p.status}: {p.what}{account}, sent on {sent}{again}{says}"
 
 
 def list_prepared() -> Annotated[CallToolResult, AllPrepared]:
     who = caller()
     with sessions()() as session:
         found = _batches(session, who)
+        found += _files(session, who)
         found += _proposed(session, who)
         found += _suggestions(session, who)
         found.sort(key=lambda f: f.status != "waiting")  # what waits first, in the same order

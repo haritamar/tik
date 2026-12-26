@@ -41,6 +41,7 @@ export type SplitAnswer = Schemas["SplitAnswerOut"];
 export type SplitAnswerIn = Schemas["SplitAnswerIn"];
 export type TransferOutcome = Schemas["TransferOutcome"];
 export type Import = Schemas["ImportOut"];
+export type SentFile = components["schemas"]["SentFileOut"];
 export type StagedFile = Schemas["StagedFileOut"];
 export type PriceFile = Schemas["PriceFileOut"];
 export type PriceChoice = Schemas["PriceFileChoiceOut"];
@@ -604,6 +605,44 @@ export function useCommitPriceFile({ key, source, security_id }: PriceFile) {
         }),
       ),
     onSuccess: refresh,
+  });
+}
+
+/** The price files and lists of homes sold that an assistant sent and that wait. */
+export function useSentFiles() {
+  const { portfolioId } = usePortfolioScope();
+  return useQuery({
+    queryKey: portfolioKey(portfolioId, "data", "sent-files"),
+    enabled: portfolioId !== null,
+    queryFn: async () => unwrap(await api.GET("/api/imports/sent", forPortfolio(portfolioId))),
+  });
+}
+
+/** Reads one of them again: what an upload of the same file answers. */
+export function useReadSentFile(fileId: number) {
+  const { portfolioId } = usePortfolioScope();
+  return useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await api.GET("/api/imports/sent/{file_id}", {
+          params: { ...forPortfolio(portfolioId).params, path: { file_id: fileId } },
+        }),
+      ),
+  });
+}
+
+export function useDiscardSentFile() {
+  const refresh = useRefresh();
+  const { portfolioId } = usePortfolioScope();
+  return useMutation({
+    mutationFn: async (fileId: number) => {
+      unwrapEmpty(
+        await api.DELETE("/api/imports/sent/{file_id}", {
+          params: { ...forPortfolio(portfolioId).params, path: { file_id: fileId } },
+        }),
+      );
+    },
+    onSettled: refresh,
   });
 }
 

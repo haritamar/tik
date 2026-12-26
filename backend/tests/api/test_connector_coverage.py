@@ -23,6 +23,10 @@ from tik.importers.detect import all_parsers
 
 # operationId -> the connector's tool that does it, or prepares it for a person to approve.
 BUILT: dict[str, str] = {
+    "uploadImports": "send_file",
+    "createUploadUrl": "send_file",
+    "stageFromBucket": "send_file",
+    "commitPriceFile": "send_file",
     "approveImports": "stage_rows",
     "commitImport": "stage_rows",
     "confirmQuiet": "propose_answers",
@@ -61,17 +65,12 @@ class Issue(NamedTuple):
     tool: str | None = None
 
 
-FILE = Issue(421)  # the original file, whatever its kind
 SMALL_ANSWERS = Issue(426)
 FEEDBACK = Issue(427)  # asks whether there should be one
 FETCH_OR_PORTFOLIO = Issue(430)  # asks the same
 
 # operationId -> the issue that builds its tool.
 PLANNED: dict[str, Issue] = {
-    "uploadImports": FILE,
-    "createUploadUrl": FILE,
-    "stageFromBucket": FILE,
-    "commitPriceFile": FILE,
     "renameTag": SMALL_ANSWERS,
     "updatePortfolio": SMALL_ANSWERS,
     "checkPropertyAddress": SMALL_ANSWERS,
@@ -132,6 +131,7 @@ EXEMPT: dict[str, str] = {
     "deleteFeedback": DELETING,
     "declineKeptFile": DELETING,
     "discardImport": DELETING,
+    "discardSentFile": DELETING,
     "takeBackPriceFile": DELETING,
     "removeAddedRows": DELETING,
     "deleteTag": DELETING,
@@ -162,29 +162,29 @@ EXEMPT: dict[str, str] = {
 DOCUMENTS: dict[str, str | Issue] = {
     "ManualHistory": "stage_rows",
     "AddedRows": "stage_rows",
-    "OtsarTransactions": FILE,
-    "OtsarHoldings": FILE,
-    "OtsarStatement": FILE,
-    "ExcellenceTransactions": FILE,
-    "ExcellenceHoldings": FILE,
-    "ExcellenceEndOfDay": FILE,
-    "SparkTransactions": FILE,
-    "SparkHoldings": FILE,
-    "KrakenLedgers": FILE,
-    "IbkrFlex": FILE,
-    "PhoenixYearly": FILE,
-    "PhoenixCurrent": FILE,
-    "PhoenixQuarterly": FILE,
-    "PhoenixPolicyYearly": FILE,
-    "ClalYearly": FILE,
-    "ClalQuarterly": FILE,
-    "ClalPolicyYearly": FILE,
-    "ClalPolicyQuarterly": FILE,
+    "OtsarTransactions": "send_file",
+    "OtsarHoldings": "send_file",
+    "OtsarStatement": "send_file",
+    "ExcellenceTransactions": "send_file",
+    "ExcellenceHoldings": "send_file",
+    "ExcellenceEndOfDay": "send_file",
+    "SparkTransactions": "send_file",
+    "SparkHoldings": "send_file",
+    "KrakenLedgers": "send_file",
+    "IbkrFlex": "send_file",
+    "PhoenixYearly": "send_file",
+    "PhoenixCurrent": "send_file",
+    "PhoenixQuarterly": "send_file",
+    "PhoenixPolicyYearly": "send_file",
+    "ClalYearly": "send_file",
+    "ClalQuarterly": "send_file",
+    "ClalPolicyYearly": "send_file",
+    "ClalPolicyQuarterly": "send_file",
     "OtsarMortgageYearly": "stage_mortgage",
     "OtsarMortgageNotice": "stage_mortgage",
     "AddedMortgage": "stage_mortgage",
-    "prices": FILE,
-    "sales": FILE,
+    "prices": "send_file",
+    "sales": "send_file",
     "tracks": ADMIN,
 }
 
@@ -316,4 +316,4 @@ def test_every_kind_of_question_is_listed() -> None:
     assert set(KEYS.values()) == set(get_args(questions.Kind))
     keys = set(re.findall(r'f"([a-z_]+):\{', inspect.getsource(waiting)))
     # Three are an admin's, and a whole file that waits isn't a question.
-    assert keys == KEYS.keys() | {"claim", "currency", "suggestion", "import"}
+    assert keys == KEYS.keys() | {"claim", "currency", "suggestion", "import", "sent"}

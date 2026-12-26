@@ -22,7 +22,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from tik import proposals, storage
+from tik import proposals, sent_files, storage
 from tik.access import lock_portfolio
 from tik.api import previews
 from tik.api.deps import (
@@ -77,9 +77,18 @@ from tik.api.schemas import (
 )
 from tik.api.upload_schemas import StagedFileOut
 from tik.config import Settings
-from tik.db.enums import ErrorKind, ImportStatus, PriceSource, ReportKind, TransactionType
+from tik.db.enums import (
+    ErrorKind,
+    ImportStatus,
+    PriceSource,
+    ReportKind,
+    SentKind,
+    SentStatus,
+    TransactionType,
+)
 from tik.db.models import (
     Account,
+    ConnectorFile,
     Import,
     Portfolio,
     StagedTransaction,
@@ -92,7 +101,7 @@ from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.added_sales import VERSION as SALES_VERSION
 from tik.importers.base import ParseError, ReportFile
 from tik.ingest import added_answers, runs
-from tik.ingest.added_rows import ASSISTANT
+from tik.ingest.added_rows import ASSISTANT, SENT, is_sent
 from tik.ingest.assign import drop_created_account
 from tik.ingest.raw_store import raw_store, sha256_hex
 from tik.ingest.runs import not_ready
@@ -115,7 +124,7 @@ from tik.waiting import FileAsks
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["imports"])
 
-MAX_FILE_BYTES = 50 * 1024 * 1024
+MAX_FILE_BYTES = sent_files.MOST_BYTES
 MAX_TRACK_FILE_BYTES = pension_tracks.MAX_TRACK_FILE_BYTES  # Gemel-net's biggest is about 53 MB
 SHOWN_ROWS = 50
 LISTED_IMPORTS = 200
@@ -199,10 +208,11 @@ def _securities_out(candidates: list[tase_history.Candidate]) -> list[PriceFileS
 
 def _price_file(
     session: Session, settings: Settings, portfolio: Portfolio, name: str, data: bytes,
-    user: User | None = None,
+    user: User | None = None, sent: bool = False,
 ) -> StagedFileOut:  # fmt: skip
     """A price file from Maya or TASE's site: check it against the stored prices (nothing is written
-    to the DB) and keep it in the raw store, so its preview can be committed by key."""
+    to the DB) and keep it in the raw store, so its preview can be committed by key. `sent`: an
+    assistant sent it, so one tik can't read isn't kept with its error: nobody can say no."""
     try:
         found = price_files.preview(session, data, portfolio.id)
     except tase_history.WhichBond as e:
@@ -215,7 +225,7 @@ def _price_file(
             record_error(
                 session, kind=ErrorKind.PRICE_FILE_FAILED, stage="price_file", exc=e,
                 user_id=user.id if user else None, portfolio_id=portfolio.id,
-                file=ReportFile(name, data),
+                file=None if sent else ReportFile(name, data),
             )  # fmt: skip
         error = ErrorOut(code=code, message=str(e), details={"reason": e.reason, **e.params})
         return StagedFileOut(file_name=name, kind="prices", staged=None, error=error)
@@ -365,6 +375,9 @@ def commit_price_file(
             session.flush()
             left = _estimated_days(session, portfolio, of)
             session.commit()
+            sent_files.prices_saved(
+                session, raw_store(settings), portfolio.id, key + maya.RAW_SUFFIX, datetime.now(UTC)
+            )
             return _price_file_out(found, max(before - left, 0), left)
         # As unknown as for an upload: whether the security exists stays private.
         except (maya.UnknownFund, tase_history.UnknownChoice):
@@ -529,9 +542,11 @@ def _stage_file(
     name: str,
     data: bytes,
     modified_ms: int | None,
+    sent: ConnectorFile | None = None,
 ) -> StagedFileOut:
     """What one uploaded file becomes: a queued import, a price file or a track file preview, or
-    its error. The same for a file sent in the request and one read from the bucket."""
+    its error. The same for a file sent in the request, one read from the bucket and one that an
+    assistant sent (`sent`: what a report's import then names)."""
     track_file = pension_tracks.looks_like_track_file(data)
     if len(data) > (MAX_TRACK_FILE_BYTES if track_file else MAX_FILE_BYTES):
         limit = 100 if track_file else 50
@@ -553,9 +568,32 @@ def _stage_file(
     if price_files.looks_like_price_file(data):
         return _guarded(
             session, name, "prices",
-            partial(_price_file, session, settings, portfolio, name, data, user), user, portfolio,
+            partial(_price_file, session, settings, portfolio, name, data, user, sent is not None),
+            user, portfolio,
         )  # fmt: skip
-    return _queue_file(session, settings, portfolio, user, name, data, modified_ms)
+    return _queue_file(session, settings, portfolio, user, name, data, modified_ms, sent)
+
+
+def stage_sent(
+    session: Session, settings: Settings, portfolio: Portfolio, user: User | None,
+    sent: ConnectorFile, data: bytes,
+) -> StagedFileOut | None:  # fmt: skip
+    """The same for a file an assistant sent; None for a pension track file, which only an admin
+    adds. `user`: whom it is for; None to read again a price file or a list of sales that waits."""
+    if pension_tracks.looks_like_track_file(data):
+        return None
+    name = sent.file_name
+    if user is not None:
+        _discard_stale(session, _service(session, settings, portfolio, user))
+        return _stage_file(session, settings, portfolio, user, name, data, None, sent)
+    if sent.kind is SentKind.SALES:
+        return _guarded(
+            session, name, "sales", partial(_sales_file, session, portfolio, name, data)
+        )  # fmt: skip
+    return _guarded(
+        session, name, "prices",
+        partial(_price_file, session, settings, portfolio, name, data, sent=True),
+    )  # fmt: skip
 
 
 def _queue_file(
@@ -566,6 +604,7 @@ def _queue_file(
     name: str,
     data: bytes,
     modified_ms: int | None,
+    sent: ConnectorFile | None = None,
 ) -> StagedFileOut:
     """A report file: kept in the raw store and recorded as a queued import, nothing read. The
     worker stages it (`tik.api.import_queue`)."""
@@ -598,6 +637,12 @@ def _queue_file(
         )
         imp.raw_path = store.put(data, Path(name).suffix)
         session.add(imp)
+        if sent is not None:
+            imp.connection_id = sent.connection_id
+            imp.summary_json = {**(imp.summary_json or {}), SENT: True, ASSISTANT: sent.assistant}
+            session.flush()
+            sent.import_id, sent.kind = imp.id, SentKind.REPORT
+            sent.status = SentStatus.WAITING
         session.commit()
         # A failing upload of the same bytes may have deleted the copy between the put and the
         # commit (it didn't see this row yet, old#512): now that the row keeps it, put it back.
@@ -615,9 +660,11 @@ def _queue_file(
 
 
 def _discard_stale(session: Session, service: ImportService) -> None:
-    for stale in service.discard_stale(datetime.now(UTC)):
+    now = datetime.now(UTC)
+    for stale in service.discard_stale(now):
         drop_created_account(session, session.get_one(Import, stale))
     session.commit()
+    sent_files.end_stale(session, service.raw, service.portfolio_id, now)
 
 
 @router.post("/imports", dependencies=[NoRebuild], operation_id="uploadImports", status_code=201)
@@ -883,16 +930,16 @@ def get_import(
     user: UserDep,
 ) -> ImportOut:
     """One file: for a staged one, the stored preview (`preview_outdated` while it is being
-    recomputed). A batch that an assistant sent is previewed with the rights of whoever opens it:
-    the one stored was made without an admin's, or with another person's. Similar sales are
-    compared again, as their estimate is of today."""
+    recomputed). What an assistant prepared or sent is previewed with the rights of whoever
+    opens it: the one stored was made without an admin's, or with another person's. Similar sales
+    are compared again, as their estimate is of today."""
     imp = session.get(Import, import_id)
     if imp is None or imp.portfolio_id != portfolio.id:
         raise not_found("import", import_id)
     if imp.status is ImportStatus.STAGED and (
         imp.parser_version == SALES_VERSION
         or (
-            imp.parser_version == ADDED_VERSION
+            (imp.parser_version == ADDED_VERSION or is_sent(imp))
             and preview_admin(session, settings, imp, portfolio) is not user.is_admin
         )
     ):
