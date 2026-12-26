@@ -231,7 +231,8 @@ Postgres path, and a new enum value needs a migration that works on both. The re
 creates the whole schema instead (docs/plan/13, "Before going live"). Hosted URLs take the
 `postgresql+psycopg://` form. **A migration is compatible with the previous release** (expand, then
 contract): add columns and tables first (new columns nullable or with a server default); drop
-or rename only in a later release, after one that no longer uses them. A new enum value or
+or rename only in a later release, after one that no longer uses them (a column still in the model
+is used: every query of its table names it; `RETIRED_COLUMNS` in `tik/db/base.py`). A new enum value or
 constraint makes the previous release fail on the rows that use it, so add it a release before
 anything writes it where that matters. The hosted app serves a database at its head or ahead of it (never behind), so
 a rollback to the previous release works and a deploy whose migrate passed but whose service
