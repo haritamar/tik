@@ -17,7 +17,8 @@ JOBS: dict[str, Any] = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml"
 ]
 GATE = "ci-ok"
 FILTERED = sorted(set(JOBS) - {"changes", GATE})
-BACKEND_SRC = {"backend", "postgres", "migrations", "contract", "e2e"}
+BACKEND = {"backend-lint", "backend", "coverage"}
+BACKEND_SRC = BACKEND | {"postgres", "migrations", "contract", "e2e"}
 ALL = BACKEND_SRC | {"frontend"}
 
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="jq isn't installed")
@@ -70,10 +71,10 @@ def gate_passes(results: dict[str, str], outputs: dict[str, str]) -> bool:
 @pytest.mark.parametrize(
     ("files", "jobs"),
     [
-        (["backend/tests/test_api.py"], {"backend", "postgres"}),
-        (["backend/tests/analytics/test_x.py", "README.md"], {"backend", "postgres"}),
-        (["scripts/pr_cost.py"], {"backend"}),
-        (["scripts/pr_cost.py", "backend/tests/test_pr_cost.py"], {"backend", "postgres"}),
+        (["backend/tests/test_api.py"], BACKEND | {"postgres"}),
+        (["backend/tests/analytics/test_x.py", "README.md"], BACKEND | {"postgres"}),
+        (["scripts/pr_cost.py"], BACKEND),
+        (["scripts/pr_cost.py", "backend/tests/test_pr_cost.py"], BACKEND | {"postgres"}),
         # The e2e servers import the synthetic files.
         (["backend/tests/synthetic/otsar.xls"], BACKEND_SRC),
         (["backend/src/tik/cli.py"], BACKEND_SRC),
@@ -90,8 +91,8 @@ def gate_passes(results: dict[str, str], outputs: dict[str, str]) -> bool:
         ([".github/workflows/ci.yml"], ALL),
         (["justfile"], ALL),
         (["Dockerfile"], ALL),
-        (["docs/plan/05-parsers/00-overview.md"], {"backend", "postgres"}),
-        (["firebase.json"], {"backend", "postgres"}),
+        (["docs/plan/05-parsers/00-overview.md"], BACKEND | {"postgres"}),
+        (["firebase.json"], BACKEND | {"postgres"}),
         (["docs/plan/10-analytics.md", "README.md"], set()),
         (None, ALL),
     ],

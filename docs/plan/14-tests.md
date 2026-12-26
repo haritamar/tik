@@ -11,7 +11,7 @@ Backend tests in pytest, frontend tests in Vitest, and a Playwright smoke test e
 
 **No network (#79).** An autouse fixture (`no_network` in `backend/tests/conftest.py`) refuses to look up or connect to any other machine, for Python's sockets and for curl (yfinance's HTTP client, which doesn't use them); only this machine (not by curl, which is refused altogether) and the server in `TIK_TEST_PG_URL` are reachable. tik catches most fetch errors and goes on, so a refused attempt also fails the test when it ends, naming the line that made it. A test that calls `refresh` with a security to price gives it every source it would ask. Tests marked `live` are exempt; a subprocess, or a Postgres connection to a bare IP address (made in C), isn't covered.
 
-**Tests on Postgres (#73).** Most tests check parsing, calculations and app logic, which don't depend on the database, and running all of them on Postgres takes several times as long as on SQLite. So the whole suite runs on SQLite, and CI's `postgres` job runs only the tests marked `@pytest.mark.postgres`, the same on pull requests and on `main`, in about 9 to 15 minutes depending on the runner (decided 13/12/2026: no separate full run on `main`). The job is cancelled after 25 minutes, so that a slow runner doesn't fail a passing run (#403). `just test-pg` still runs everything on Postgres, and `just test-pg -m postgres` what CI does. The marked tests cover:
+**Tests on Postgres (#73).** Most tests check parsing, calculations and app logic, which don't depend on the database, and running all of them on Postgres takes several times as long as on SQLite. So the whole suite runs on SQLite, and CI's `postgres` job runs only the tests marked `@pytest.mark.postgres`, the same on pull requests and on `main` (decided 13/12/2026: no separate full run on `main`), split into parts (below). Each part is cancelled after 25 minutes, far above its usual length, so that a slow runner doesn't fail a passing run (#403). `just test-pg` still runs everything on Postgres, and `just test-pg -m postgres` what CI does. The marked tests cover:
 
 - migrations (`real_migrations` implies the mark) and everything that needs Postgres (`postgres_only` implies it too: among them the copy to a server, the app's database role, the data version's triggers, and the locks of demo builds and of imports that share a security);
 - money and the other column types, constraints and the seed sync;
@@ -20,6 +20,14 @@ Backend tests in pytest, frontend tests in Vitest, and a Playwright smoke test e
 - stored figures: the triggers on every table they may read, and the main kinds of write checked against a fresh computation (the rest with `just test-pg`);
 - access control: sign-in, members, invitations, people, the demo, portfolio scoping;
 - one pass through each main flow: upload and approve, a rebuild, a fetch, a refresh, the main pages (Home, Returns, costs, allocation, transactions, securities).
+
+**Tests in parts (#474).** CI's `backend` and `postgres` jobs each run their tests in parts, side by side on runners of their own, as nearly all of a job's time is pytest (decided with the maintainer, 26/12/2026, #435: split both, as either could be the slower). `pytest --part=N/M` (`backend/tests/parts.py`, a small plugin) sorts the ids of the selected tests and takes every M-th, starting at the N-th:
+
+- every test is in exactly one part, whatever order a machine collects in, and a new test needs nothing: no list of files or of durations to keep;
+- the tests of a slow file, which sort next to each other, are spread over the parts, so the parts take about as long as each other;
+- the selection (`-m`) comes first, so the marked tests are split evenly too.
+
+`backend/tests/test_ci_parts.py` runs each part's command, as `ci.yml` has it, on a small suite and checks that together they hold every test once, also after a file is added. The coverage gates are checked on the parts' coverage combined (docs/plan/15-code-quality-and-ci.md, "Parts"). `just test` and `just test-pg` run everything in one go.
 
 **The backup's test (#173)** dumps a migrated database with `tik backup` and restores it into an empty one. It needs `pg_dump` and `pg_restore` of the server's major version: without them it is skipped on a developer's machine and fails in CI (where `CI` is set), so it can't stop running unnoticed.
 
