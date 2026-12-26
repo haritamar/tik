@@ -18,7 +18,7 @@ repos:
       - id: check-merge-conflict
       - id: check-added-large-files
         args: [--maxkb=500]
-        exclude: ^backend/src/tik/marketdata/fund_catalog\.json$  # the TASE fund catalog, ~1.2 MB
+        exclude: ^backend/src/tik/marketdata/(fund_catalog\.json|streets\.txt)$  # public lists, ~1.3 and ~1.6 MB
 
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.0

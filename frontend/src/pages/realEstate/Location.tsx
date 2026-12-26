@@ -1,17 +1,18 @@
 import { Box, Group, Stack, Text } from "@mantine/core";
-import { lazy, type ReactNode, Suspense } from "react";
+import { lazy, type ReactNode, Suspense, useId } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { token } from "../../theme/theme";
 import { ActionButton } from "../dataPage/ui";
 import { ChangeError } from "./PropertyForm";
-import { type Property, useAnswerAddress, useCheckAddress } from "./realEstateApi";
+import { type Property, useAnswerAddress, useCheckAddress, useSaveProperty } from "./realEstateApi";
 
 const PropertyMap = lazy(() => import("./PropertyMap"));
 
 /** Where the property is: a small map (as wide as the card on a phone), or in its place what is
  * missing for one. The address is looked up after saving; a match that reads differently is asked
- * about first. */
+ * about first. Without a match, a street missing from the official list is said, with those that may
+ * have been meant. */
 export function Location({
   property,
   canManage,
@@ -24,6 +25,8 @@ export function Location({
   const { t } = useTranslation();
   const check = useCheckAddress(property.account_id);
   const answer = useAnswerAddress(property.account_id);
+  const save = useSaveProperty();
+  const similarId = useId();
   const { check: state, matched, latitude, longitude } = property.location;
 
   if (state === "confirmed" && latitude !== null && longitude !== null)
@@ -51,6 +54,7 @@ export function Location({
       </Stack>
     );
 
+  const similar = property.location.similar_streets;
   const complete = Boolean(property.street && property.city);
   const look = (label: string) => (
     <ActionButton
@@ -106,11 +110,33 @@ export function Location({
       data-fb="property-location"
       style={{ ...PLACE, background: token("soft"), borderRadius: 12, padding: "12px 14px" }}
     >
-      <Text fz={14} aria-live="polite">
-        {text}
-      </Text>
+      <Stack gap={8} aria-live="polite">
+        <Text fz={14}>{text}</Text>
+        {property.location.street_unlisted && (
+          <Text fz={14}>{t("realEstate.location.unlisted")}</Text>
+        )}
+      </Stack>
       {canManage && action && <Group gap={8}>{action}</Group>}
-      <ChangeError error={check.error ?? answer.error} />
+      {canManage && similar.length > 0 && (
+        <Group gap={8} role="group" aria-labelledby={similarId}>
+          <Text fz={14} id={similarId}>
+            {t("realEstate.location.similar")}
+          </Text>
+          {similar.map((street) => (
+            <ActionButton
+              key={street}
+              loading={save.isPending && save.variables.body.street === street}
+              disabled={save.isPending}
+              onClick={() => {
+                save.mutate({ id: property.account_id, body: { street } });
+              }}
+            >
+              <bdi dir="auto">{street}</bdi>
+            </ActionButton>
+          ))}
+        </Group>
+      )}
+      <ChangeError error={check.error ?? answer.error ?? save.error} />
     </Stack>
   );
 }

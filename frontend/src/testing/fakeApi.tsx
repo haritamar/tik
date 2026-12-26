@@ -776,7 +776,14 @@ export const FLAT: S["PropertyOut"] = {
   paid_days_in_rows: [],
   to_pay: null,
   nadlan_url: null,
-  location: { check: null, matched: null, latitude: null, longitude: null },
+  location: {
+    check: null,
+    matched: null,
+    latitude: null,
+    longitude: null,
+    street_unlisted: false,
+    similar_streets: [],
+  },
   values: [
     { id: 1, date: "2022-03-01", month_only: true, amount: "900000", kind: "purchase", ...TYPED },
     {

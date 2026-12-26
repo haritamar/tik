@@ -3260,6 +3260,8 @@
       "not_found": "The address isn't checked: no match was found for it.",
       "fix": "Correct the address",
       "failed": "The address isn't checked: the lookup didn't work.",
+      "unlisted": "The street isn't in the town's official street list. If it's a new street, it may be missing there.",
+      "similar": "Did you mean:",
       "retry": "Try again"
     },
     "form": {
