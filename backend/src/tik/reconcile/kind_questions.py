@@ -9,6 +9,8 @@ securities"). The answer (bond, mutual fund, money market, share or ETF) is the
 security's kind with the source MANUAL, which the kind rule never changes (`tik.marketdata.kinds`);
 no import says it, so a rebuild keeps it. A money market answer counts the whole value as money
 market and has its prices' gaps judged as a money market fund's, as one the fund catalog lists.
+A foreign security that the refresh found to be a bond (#38) is never an open question, but an
+admin finds it among the answers, in case the lookup was wrong (#494).
 Reads the DB and the committed catalogs only."""
 
 from __future__ import annotations
@@ -57,6 +59,7 @@ class KindQuestion:
     shared: bool  # several portfolios have rows of it, so only an admin is asked
     answer: SecurityKind | None  # None: open
     here: bool  # the portfolio it is asked in has rows of it, so its details open there
+    found: bool = False  # nobody's answer: the refresh found the bond, and an admin may correct it
 
     @property
     def note(self) -> Note:
@@ -96,6 +99,16 @@ def unknown_kind(session: Session, security: Security) -> bool:
     return session.scalar(priced.limit(1)) is None
 
 
+def found_by_refresh(security: Security) -> bool:
+    """Whether it is a bond only because the refresh found that (`marketdata/foreign_bonds.py`)."""
+    return (
+        security.found_bond
+        and security.kind is SecurityKind.BOND
+        and security.kind_source is KindSource.CATALOG
+        and tase_number(security) is None  # else TASE's lists said it
+    )
+
+
 def _counted_ids(session: Session, portfolio_id: int) -> set[int]:
     """The securities in the portfolio's transactions and holdings reports, but for those that only
     reports from before an account's transactions have: they count at their own values."""
@@ -116,7 +129,8 @@ def kind_questions(
     """The open questions and the answers that can be changed, by name, as far as this user is the
     one who decides: the portfolio's own, that nobody else holds, and for an admin also those that
     several portfolios hold, whichever they are (one that a single other portfolio holds is its
-    managers' to answer). With no portfolio: only those. None in the demo: nothing is answered
+    managers' to answer), and the bonds that the refresh found, with `found` (#494). With no
+    portfolio: only those that several hold. None in the demo: nothing is answered
     there, and no list has its invented securities."""
     if portfolio_id in demo_ids(session):
         return []
@@ -139,8 +153,9 @@ def kind_questions(
         if number is None:
             # Asked in the ticker question (`fund_questions`), so only its answer is listed here,
             # also of one in early statements alone.
-            if answered:
-                found.append(_question(security, None, held[security.id], answered, portfolio_id))
+            # And for an admin what the refresh found, to correct.
+            if answered or (is_admin and found_by_refresh(security)):
+                found.append(_question(security, None, held[security.id], True, portfolio_id))
             continue
         if not (answered or (security.id not in claimed and unknown_kind(session, security))):
             continue
@@ -151,11 +166,12 @@ def kind_questions(
 
 
 def _question(
-    security: Security, number: str | None, owners: Collection[int], answered: bool,
+    security: Security, number: str | None, owners: Collection[int], settled: bool,
     portfolio_id: int | None,
 ) -> KindQuestion:  # fmt: skip
     return KindQuestion(security.id, security.name, number, len(owners) > 1,
-                        security.kind if answered else None, portfolio_id in owners)  # fmt: skip
+                        security.kind if settled else None, portfolio_id in owners,
+                        found_by_refresh(security))  # fmt: skip
 
 
 def _foreign_bond(session: Session, portfolio_id: int, security_id: int) -> bool:
@@ -179,7 +195,8 @@ def answer_kind(
     place of `replaces`, the answer the user was shown. An answer is only ever replaced, never
     taken back: by then nothing else may say what the security is, nor ask again (a source prices
     it, say). That a foreign security is a bond is the ticker question's answer too, and an admin's
-    like its others. `before` runs once the user may do it (the backup). Doesn't commit."""
+    like its others; so is correcting a bond that the refresh found, whatever their role.
+    `before` runs once the user may do it (the backup). Doesn't commit."""
     if kind not in ANSWERS:
         raise ValueError(f"not an answer: {kind}")
     lock_securities(session, security_id)
@@ -195,7 +212,7 @@ def answer_kind(
     bond = is_admin and kind is SecurityKind.BOND and replaces is None
     if found is None and not (bond and _foreign_bond(session, portfolio_id, security_id)):
         raise KindClosedError
-    if found is not None and not found.shared and not can_manage:
+    if found is not None and not (found.shared or found.found or can_manage):
         raise KindNotAManagerError
     before()
     security = session.get_one(Security, security_id)

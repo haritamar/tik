@@ -7,10 +7,11 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from decimal import Decimal as D
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.db.enums import FeeSource, FetchStatus, PriceUnit, SecurityKind
+from tik.db.enums import FeeSource, FetchStatus, KindSource, PriceUnit, SecurityKind
 from tik.db.models import (
     FundExposure,
     FundFee,
@@ -19,7 +20,9 @@ from tik.db.models import (
     PriceFile,
     Security,
 )
+from tik.ingest.claims import merged_kind
 from tik.ingest.merge_securities import merge_security
+from tik.marketdata.kinds import reclassify_all
 from tik.marketdata.yahoo_ter import MARK
 
 DAY = date(2025, 6, 10)
@@ -261,3 +264,30 @@ def test_a_bond_that_was_looked_up_stays_one(session: Session) -> None:
     dupe.found_bond, dupe.cusip = True, "912797ZZ9"
     merge_security(session, dupe, keep)
     assert (keep.found_bond, keep.cusip) == (True, "912797ZZ9")
+
+
+@pytest.mark.parametrize("currency", ["USD", None])
+@pytest.mark.parametrize("found", [True, False])
+def test_a_merge_gives_the_kind_it_says_also_of_a_corrected_bond(
+    session: Session, found: bool, currency: str | None
+) -> None:
+    """#494: the survivor keeps its kind, and the kind rule doesn't change it afterwards."""
+    keep, dupe = pair(session)
+    keep.tase_number, keep.currency = "12345678", currency
+    if found:
+        keep.found_bond, keep.kind, keep.kind_source = True, SecurityKind.BOND, KindSource.CATALOG
+    dupe.found_bond = True
+    dupe.kind, dupe.kind_source = SecurityKind.STOCK, KindSource.MANUAL
+    said = merged_kind(keep, dupe)
+    merge_security(session, dupe, keep)
+    assert not reclassify_all(session)
+    assert keep.kind is said is (SecurityKind.BOND if found else SecurityKind.ETF)
+
+
+def test_a_bond_that_was_confirmed_stays_one(session: Session) -> None:
+    keep, dupe = pair(session)
+    dupe.found_bond = True
+    dupe.kind, dupe.kind_source = SecurityKind.BOND, KindSource.MANUAL
+    merge_security(session, dupe, keep)
+    reclassify_all(session)
+    assert keep.kind is SecurityKind.BOND

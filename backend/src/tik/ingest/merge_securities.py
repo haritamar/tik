@@ -23,7 +23,16 @@ from typing import Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from tik.db.enums import ClaimField, ClaimStatus, CurrencySource, FeeSource, PriceUnit, SplitSource
+from tik.db.enums import (
+    ClaimField,
+    ClaimStatus,
+    CurrencySource,
+    FeeSource,
+    KindSource,
+    PriceUnit,
+    SecurityKind,
+    SplitSource,
+)
 from tik.db.models import (
     FundExposure,
     FundFee,
@@ -484,7 +493,12 @@ def merge_security(session: Session, duplicate: Security, survivor: Security) ->
     survivor.found_ticker = survivor.found_ticker or duplicate.found_ticker
     # A ticker answers the question the "no ticker" answer settled (as `set_ticker` keeps it).
     survivor.no_ticker = (survivor.no_ticker or duplicate.no_ticker) and survivor.ticker is None
-    survivor.found_bond = survivor.found_bond or duplicate.found_bond
+    # Not one that an admin said is something else (#494): the survivor keeps its kind, as the
+    # question about the merge says, and the kind rule would make it a bond.
+    corrected = duplicate.kind_source is KindSource.MANUAL and (
+        duplicate.kind is not SecurityKind.BOND
+    )
+    survivor.found_bond = survivor.found_bond or (duplicate.found_bond and not corrected)
     survivor.cusip = survivor.cusip or duplicate.cusip
     if survivor.currency is None:
         survivor.currency = duplicate.currency

@@ -1087,6 +1087,8 @@
       "kind": "What is it?",
       "why": "The Tel Aviv Stock Exchange's current lists don't have this security, and tik has no price for it from any price source yet: it may be a bond that matured, or a fund or share that was delisted. Your answer sets how tik counts it, such as bonds or shares in Allocation.",
       "whyForeign": "This security was bought abroad. Your answer sets how tik counts it, such as bonds or shares in Allocation.",
+      "whyFound": "This security was bought abroad. tik looked it up and found that it is a bond. If that is wrong, pick what it is: your answer sets how tik counts it, such as bonds or shares in Allocation, and tik won't change it back.",
+      "found": "tik looked up {{security}} and found that it is a bond.",
       "shared": "Several portfolios hold this security, so your answer applies to all of them.",
       "laterNote": "\"Not now\" keeps the question open. Until you answer, tik treats it as an ETF.",
       "current": "tik has it as \"{{kind}}\", and nothing changes until you pick.",

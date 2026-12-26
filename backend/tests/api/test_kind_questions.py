@@ -106,6 +106,7 @@ def test_one_others_hold_is_asked_of_an_admin_in_any_portfolio(
     (q,) = client.get(URL, headers=head(other)).json()
     assert q == {
         "security_id": sid, "shared": True, "answer": None, "holdings": None,
+        "found": False,
         "note": {"code": "what_kind", "text": "What is Old paper (security number 1111111)?",
                  "params": {"security_name": "Old paper", "number": "1111111"}},
     }  # fmt: skip
@@ -200,3 +201,18 @@ def test_a_mutual_funds_card_reads_the_isin_its_own_portfolio_states(
 
     assert stocks(mine)["basis"] == "classification"
     assert stocks(theirs) is None
+
+
+def test_a_bond_the_refresh_found_is_an_admins_only(client: TestClient, fake: FakeProvider) -> None:
+    """#494: a manager doesn't see it and can't change it."""
+    enter(client, fake, EMAIL)
+    mine = add_portfolio(client, "Mine", EMAIL)
+    sid = hold(client, mine)
+    with db(client).sessions() as s:
+        security = s.get_one(Security, sid)
+        security.currency, security.found_bond = "USD", True
+        security.kind, security.kind_source = SecurityKind.BOND, KindSource.CATALOG
+        s.commit()
+    assert client.get(URL, headers=head(mine)).json() == []
+    error(answer(client, mine, sid, "stock", "bond"), 409, "question_closed")
+    assert stored(client, sid) == (SecurityKind.BOND, KindSource.CATALOG)

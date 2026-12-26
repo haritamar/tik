@@ -5194,7 +5194,7 @@
           "data health"
         ],
         "summary": "Kind Question List",
-        "description": "The portfolio's securities with a TASE number that is in none of TASE's lists and that no\nsource prices (a bond that matured, say): what is each? Then the answers given, which can be\nchanged. One that several portfolios hold is listed for an admin only, in any portfolio, by its\nname and number.",
+        "description": "The portfolio's securities with a TASE number that is in none of TASE's lists and that no\nsource prices (a bond that matured, say): what is each? Then the answers given, which can be\nchanged. One that several portfolios hold is listed for an admin only, in any portfolio, by its\nname and number. An admin also gets the foreign bonds that the refresh found (`found`), which\ncount as answered.",
         "operationId": "listKindQuestions",
         "parameters": [
           {
@@ -5250,7 +5250,7 @@
           "data health"
         ],
         "summary": "Answer Kind Question",
-        "description": "Say what the security is, or change that answer (`replaces`: the one shown). The portfolio's\nown is for its managers; one that several hold is for an admin, whatever their role here and\nwhether or not this portfolio has it. One that isn't asked any more, or was answered otherwise\nmeanwhile, answers `question_closed`: nothing is written.",
+        "description": "Say what the security is, or change that answer (`replaces`: the one shown). The portfolio's\nown is for its managers; one that several hold is for an admin, whatever their role here and\nwhether or not this portfolio has it, and so is a bond that the refresh found. One\nthat isn't asked any more, or was answered otherwise meanwhile, answers `question_closed`:\nnothing is written.",
         "operationId": "answerKindQuestion",
         "parameters": [
           {
@@ -16450,6 +16450,11 @@
                 "type": "null"
               }
             ]
+          },
+          "found": {
+            "type": "boolean",
+            "title": "Found",
+            "default": false
           }
         },
         "type": "object",
@@ -16460,7 +16465,7 @@
           "note"
         ],
         "title": "KindQuestionOut",
-        "description": "A TASE security that no list has and no source prices: the question \"what is it?\", or the\nanswer given (`answer`), which can be changed. `shared`: several portfolios hold it, so only\nan admin is asked, in any portfolio, and the answer changes it for everyone; the note has no\n`security_id` where this portfolio doesn't hold it. `holdings`: for one this portfolio holds\nthat was answered \"mutual fund\", what tik knows it holds (not a question: nothing waits on\nit); else null."
+        "description": "A TASE security that no list has and no source prices: the question \"what is it?\", or the\nanswer given (`answer`), which can be changed. `shared`: several portfolios hold it, so only\nan admin is asked, in any portfolio, and the answer changes it for everyone; the note has no\n`security_id` where this portfolio doesn't hold it. `holdings`: for one this portfolio holds\nthat was answered \"mutual fund\", what tik knows it holds (not a question: nothing waits on\nit); else null. `found`: `answer` is nobody's, the refresh found that a foreign security is a\nbond; listed for an admin only, who can correct it whatever their role."
       },
       "LeftElsewhereOut": {
         "properties": {

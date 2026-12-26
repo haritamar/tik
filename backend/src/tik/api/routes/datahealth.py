@@ -402,7 +402,8 @@ def kind_question_list(
     """The portfolio's securities with a TASE number that is in none of TASE's lists and that no
     source prices (a bond that matured, say): what is each? Then the answers given, which can be
     changed. One that several portfolios hold is listed for an admin only, in any portfolio, by its
-    name and number."""
+    name and number. An admin also gets the foreign bonds that the refresh found (`found`), which
+    count as answered."""
     return kinds_check(session, portfolio, user.is_admin)
 
 
@@ -413,7 +414,7 @@ def kinds_check(session: Session, portfolio: Portfolio, is_admin: bool) -> list[
         facts, day = FundFacts(session, portfolio.id), _today()
         return [
             KindQuestionOut(security_id=q.security_id, shared=q.shared, answer=q.answer,
-                            note=note_out(q.note),
+                            note=note_out(q.note), found=q.found,
                             holdings=_holdings(session, facts, q.security_id, day)
                             if q.here and q.answer is SecurityKind.MUTUAL_FUND else None)
             for q in kind_questions(session, portfolio.id, is_admin)
@@ -445,8 +446,9 @@ def answer_kind_question(
 ) -> None:
     """Say what the security is, or change that answer (`replaces`: the one shown). The portfolio's
     own is for its managers; one that several hold is for an admin, whatever their role here and
-    whether or not this portfolio has it. One that isn't asked any more, or was answered otherwise
-    meanwhile, answers `question_closed`: nothing is written."""
+    whether or not this portfolio has it, and so is a bond that the refresh found. One
+    that isn't asked any more, or was answered otherwise meanwhile, answers `question_closed`:
+    nothing is written."""
     _hold(session, portfolio)
     can_manage = role_in(session, user, portfolio.id) is Role.MANAGE
     try:
