@@ -1872,8 +1872,7 @@ class Runner:
                 or self.unfixed > 0  # one fixer per pass: the next pass runs the next one
             )
             held = self.paused is not None and bool(plan.start)
-            # Claims about to be released; not of an issue this run gave up on.
-            settling = self.workerless.keys() - self.failed
+            settling = bool(self.workerless)  # claims about to be released
             busy = ours or self.unsure or retry or held or settling or self.retro is not None
             if not busy and not self.args.watch:
                 if not plan.start:

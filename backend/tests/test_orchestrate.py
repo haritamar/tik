@@ -3166,6 +3166,13 @@ def test_a_refused_release_does_not_keep_the_run_going() -> None:
     assert len([a for _, a in gh.calls if a == ("-X", "DELETE")]) == tries == 1
 
 
+def test_a_run_waits_to_release_the_claim_of_a_failed_start() -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    runner.failed.add(7)  # its claim couldn't be read back, say
+    assert runner.run() == 0
+    assert deleted(gh) == {"in-progress"}
+
+
 def test_a_release_cut_short_still_names_the_work_left() -> None:
     """Labelled `needs-maintainer`, then refused: the next run finishes it."""
     runner, gh = claimed_by(claim(1, MINE, HOUR))
