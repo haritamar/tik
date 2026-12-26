@@ -643,6 +643,10 @@ def test_the_text_of_a_row_says_what_it_is() -> None:
     says(
         transactions._row_text(row), "a cost of buying typed in the property's form (purchase tax)"
     )
+    assert "before the purchase" not in transactions._row_text(row)
+    row = row.model_copy(update={"counts_on": date(2025, 4, 1)})
+    says(transactions._row_text(row), "04/03/2025",
+         "paid before the purchase, and counts on its day, 01/04/2025")  # fmt: skip
 
 
 # --- accounts with problems ----------------------------------------------------------------------

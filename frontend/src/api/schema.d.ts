@@ -2219,7 +2219,7 @@ export interface paths {
      * @description Add a property, starting at its purchase or at a value known on a day. Errors (422):
      *     unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
      *     unknown_index, bad_amount, bad_area, bad_costs, bad_link, costs_without_purchase,
-     *     bad_payment, payments_without_purchase, payment_before_purchase, payments_above_price,
+     *     bad_payment, payments_without_purchase, payments_above_price,
      *     future_date, too_early, before_purchase (the current value).
      */
     post: operations["createProperty"];
@@ -2296,7 +2296,7 @@ export interface paths {
      *     leaves that value in place; a start that is no purchase drops the purchase costs. Errors:
      *     unknown_city, unknown_index, bad_area, bad_costs, bad_link (not an address's page on
      *     nadlan.gov.il, or not in Israel), costs_without_purchase, bad_payment,
-     *     payments_without_purchase, payment_before_purchase, payments_above_price (also when the price
+     *     payments_without_purchase, payments_above_price (also when the price
      *     is lowered below them), typed_payments_above_price (the price is lowered below those typed
      *     while a file's count instead: send them corrected too), occupancy_required, and a value's
      *     (422); rows_before, value_exists (409).
@@ -9351,6 +9351,11 @@ export interface components {
       cost_kind?: components["schemas"]["CostKind"] | null;
       /** @description of a payment of a property's price: who paid it; a payment the mortgage paid is no money of the owner's put in */
       paid_by?: components["schemas"]["PaidBy"] | null;
+      /**
+       * Counts On
+       * @description of a cost of buying or a payment of the price from before the purchase: the purchase day, on which every figure counts it, also in shekels here
+       */
+      counts_on?: string | null;
       /**
        * Estimate
        * @description a row tik estimated: for a period no report covers, or for the months after a pension's latest report from its linked track; null for a reported row

@@ -268,7 +268,9 @@ TEXTS: dict[About, Instructions] = {
             "Any figure or day that is unclear, before you send it.",
         ],
         checks=[
-            "That the property has a value, and that no row is from before its first one.",
+            "That the property has a value, and that no row is from before its first one, or "
+            "before its purchase. Only a cost of buying and a payment of the price may be: "
+            "send the day they were paid, and tik counts them on the purchase day.",
             "That every amount is in the property's own currency. Never convert one yourself.",
             "Whether a row looks like a movement tik already has: money the same way, in the same "
             "amount, at most 10 days apart, or 45 for what doesn't come every month (a repair, an "

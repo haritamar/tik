@@ -917,6 +917,10 @@ class TransactionOut(Out):
         None, description="of a payment of a property's price: who paid it; a payment the "
         "mortgage paid is no money of the owner's put in"
     )  # fmt: skip
+    counts_on: date | None = Field(
+        None, description="of a cost of buying or a payment of the price from before the "
+        "purchase: the purchase day, on which every figure counts it, also in shekels here"
+    )  # fmt: skip
     estimate: Literal["unreported", "track"] | None = Field(
         description="a row tik estimated: for a period no report covers, or for the months after "
         "a pension's latest report from its linked track; null for a reported row"

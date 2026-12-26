@@ -470,6 +470,7 @@ def test_the_days_a_row_may_be_added_on(a: Assistant, monkeypatch: pytest.Monkey
     assert by_name["Broker"]["covered"][0] == {"start": "2022-01-01", "end": "2022-12-31"}
     assert by_name["Broker"]["property"] is None and by_name["Flat"]["expected_report"] is None
     assert "1234567" not in text and "5 Invented St, Haifa, IL; 71.5 m²; rented" in text
+    assert text.count("a payment of the price also from before it") == 1  # the flat's only
     assert "any day up to 31/12/2023 (as history)" in text and "no row can be added" in text
     assert by_name["Pension"]["kind"] == AccountKind.PENSION
 

@@ -13,7 +13,7 @@ import {
   TYPED,
 } from "../../testing/fakeApi";
 import { missingOf, missingStatements } from "./PropertyCard";
-import { amountOf, type Property, type PropertyFigures } from "./realEstateApi";
+import { amountOf, type Property, type PropertyFigures, startOf } from "./realEstateApi";
 import { RealEstatePage } from "./RealEstatePage";
 
 const sent: { method: string; path: string; body: unknown }[] = [];
@@ -638,7 +638,7 @@ describe("the form", () => {
     expect(sent[0]?.body).toMatchObject({ costs: [] });
   });
 
-  it("refuses a cost with no amount, a bad one, a future one or one before the purchase", async () => {
+  it("refuses a cost with no amount, a bad one, or a future one", async () => {
     serve([FLAT], [FLAT_FIGURES]);
     renderWithProviders(<RealEstatePage />);
     fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
@@ -651,9 +651,6 @@ describe("the form", () => {
     fireEvent.click(within(box).getByRole("button", { name: "Save" }));
     expect(within(box).getByText(/Enter a positive amount/)).toBeInTheDocument();
     type(box, /^Amount of cost 1/, "50");
-    type(box, /^Date of cost 1/, "2020-01-01");
-    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
-    expect(within(box).getByText(/can't be dated before the purchase/)).toBeInTheDocument();
     type(box, /^Date of cost 1/, "2999-01-01");
     fireEvent.click(within(box).getByRole("button", { name: "Save" }));
     expect(within(box).getByText(/Enter a date/)).toBeInTheDocument();
@@ -661,13 +658,13 @@ describe("the form", () => {
   });
 
   it("words the server's costs errors", async () => {
-    serve([FLAT], [FLAT_FIGURES], { change: ["cost_before_purchase"] });
+    serve([FLAT], [FLAT_FIGURES], { change: ["bad_costs"] });
     renderWithProviders(<RealEstatePage />);
     fireEvent.click(await screen.findByRole("button", { name: /Edit the details/ }));
     const box = await screen.findByRole("dialog");
     fireEvent.click(within(box).getByRole("button", { name: "Save" }));
     expect(await within(box).findByRole("alert")).toHaveTextContent(
-      "A cost of buying can't be dated before the purchase.",
+      "The costs of buying must be a positive amount",
     );
   });
 
@@ -892,17 +889,46 @@ describe("a price paid in several payments", () => {
     expect(sent).toEqual([]);
   });
 
-  it("asks for the date of a payment, and not before the purchase", async () => {
+  it("takes a cost from before the purchase, and asks once when it is long before", async () => {
+    const box = await openForm(FLAT);
+    const save = (name: string) => {
+      fireEvent.click(within(box).getByRole("button", { name }));
+    };
+    type(box, /^Amount of cost 1/, "50");
+    type(box, /^Date of cost 1/, "2001-01-01");
+    save("Save");
+    expect(within(box).getByRole("alert")).toHaveTextContent(
+      "more than a year before the purchase: 01/01/2001",
+    );
+    expect(sent).toEqual([]);
+    // Another day is asked about anew.
+    type(box, /^Date of cost 1/, "2001-01-02");
+    expect(within(box).queryByRole("alert")).toBeNull();
+    save("Save");
+    save("Save anyway");
+    await waitFor(() => {
+      expect(sent[0]?.body).toMatchObject({ costs: [{ amount: "50", date: "2001-01-02" }] });
+    });
+  });
+
+  it("asks nothing of a payment from shortly before the purchase", async () => {
+    const box = await openForm(FLAT);
+    fireEvent.click(within(box).getByRole("checkbox", { name: /Paid in several payments/ }));
+    type(box, /^Amount of payment 1/, "100");
+    const bought = startOf(FLAT)?.date ?? "";
+    type(box, /^Date of payment 1/, `${String(Number(bought.slice(0, 4)) - 1)}-12-31`);
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+  });
+
+  it("asks for the date of a payment", async () => {
     const box = await openForm(FLAT);
     fireEvent.click(within(box).getByRole("checkbox", { name: /Paid in several payments/ }));
     type(box, /^Amount of payment 1/, "100");
     fireEvent.click(within(box).getByRole("button", { name: "Save" }));
     expect(within(box).getByText(/Enter a date/)).toBeInTheDocument();
-    type(box, /^Date of payment 1/, "2021-01-01");
-    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
-    expect(
-      within(box).getByText(/A payment can't be dated before the purchase/),
-    ).toBeInTheDocument();
     expect(sent).toEqual([]);
   });
 

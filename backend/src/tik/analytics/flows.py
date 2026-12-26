@@ -26,6 +26,7 @@ from tik.analytics.property_value import (
     Home,
     bought_in,
     cash_moved,
+    counted,
     load_home,
     loan_moves,
     paid_by_mortgage,
@@ -200,7 +201,8 @@ class AccountData:
             # A payment of the price the mortgage paid is the loan's money, not the owner's
             # (`Home.counts`): the loan's balance and what is owed to the seller say it.
             # Without a purchase there is no price to pay, so a file's payments count in nothing.
-            later = [t for t in transactions
+            bought = home.start if home.has_purchase else None
+            later = [t for t in (counted(row, bought) for row in transactions)
                      if t.value_date >= home.start and not _loans_payment(t, home)]  # fmt: skip
             later = sorted([*later, *loan_moves(account.id, home)], key=lambda t: t.value_date)
             transactions = [*bought_in(account.id, home), *later]

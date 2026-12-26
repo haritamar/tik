@@ -27,7 +27,7 @@ from tik.analytics.flows import (
     transaction_flow,
 )
 from tik.analytics.market import Market, MarketError
-from tik.analytics.property_value import paid_by_mortgage
+from tik.analytics.property_value import counted, paid_by_mortgage
 from tik.api.deps import PortfolioDep, SessionDep, SettingsDep
 from tik.api.errors import ApiError, not_found
 from tik.api.routes.dataversion import version_of
@@ -38,8 +38,23 @@ from tik.api.schemas import (
     TransactionPage,
     TransactionTotals,
 )
-from tik.db.enums import CashModel, PaidBy, PropertyItem, TransactionType
-from tik.db.models import Account, Import, Portfolio, Security, Transaction, portfolio_accounts
+from tik.db.enums import (
+    AccountKind,
+    CashModel,
+    PaidBy,
+    PropertyItem,
+    PropertyValueKind,
+    TransactionType,
+)
+from tik.db.models import (
+    Account,
+    Import,
+    Portfolio,
+    PropertyValue,
+    Security,
+    Transaction,
+    portfolio_accounts,
+)
 from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION
 from tik.marketdata.names import shown_as
 from tik.reconcile.track_estimate import DERIVED_PARSERS
@@ -55,7 +70,7 @@ MAX_SEARCH = 200
 ILS = "ILS"
 _COMPUTED = ("external", "manual", "corrected", "direction", "flow_ils", "amount_in_ils",
              "paired", "crosses_groups", "file_name", "estimate", "typed",
-             "cost_kind", "paid_by")  # fmt: skip
+             "cost_kind", "paid_by", "counts_on")  # fmt: skip
 ESTIMATE_KINDS = {ESTIMATE: "unreported", TRACK_ESTIMATE: "track"}
 
 
@@ -108,9 +123,13 @@ def transaction_out(
     file_name: str | None,
     paired: bool = False,
     crosses: GroupCrossingOut | None = None,
+    bought: date | None = None,
 ) -> TransactionOut:
+    """`bought`: the day a property was bought, on which what was paid for it before counts, also
+    in shekels (`counted`)."""
     way = direction(t, account)
-    flow = _flow(t, account, market) if way else None
+    as_counted = counted(t, bought)
+    flow = _flow(as_counted, account, market) if way else None
     stored = {
         name: getattr(t, name) for name in TransactionOut.model_fields if name not in _COMPUTED
     }
@@ -122,7 +141,7 @@ def transaction_out(
             "corrected": t.raw_action.startswith(CORRECTION_ACTION),
             "direction": way,
             "flow_ils": abs(flow) if flow is not None else None,
-            "amount_in_ils": _in_ils(t, market),
+            "amount_in_ils": _in_ils(as_counted, market),
             "paired": paired,
             "crosses_groups": crosses,
             "file_name": file_name,
@@ -134,8 +153,20 @@ def transaction_out(
                 if t.property_item is PropertyItem.PURCHASE_PAYMENT
                 else None
             ),
+            "counts_on": None if as_counted is t else as_counted.value_date,
         }
     )
+
+
+def _bought(session: Session, accounts: dict[int, Account]) -> dict[int, date]:
+    """The day each property among the accounts was bought."""
+    homes = [a.id for a in accounts.values() if a.account_kind is AccountKind.PROPERTY]
+    if not homes:
+        return {}
+    found = select(PropertyValue.account_id, PropertyValue.date).where(
+        PropertyValue.account_id.in_(homes), PropertyValue.kind == PropertyValueKind.PURCHASE
+    )
+    return dict(session.execute(found).all())
 
 
 def totals(
@@ -410,6 +441,7 @@ def transactions_page(
         )
     )
     market = Market(session, portfolio.id)
+    bought = _bought(session, accounts)
     if cached is not None:  # only the page's rows are read
         count, summed = cached
         shown = list(
@@ -417,7 +449,8 @@ def transactions_page(
         )
     else:
         rows = session.scalars(statement).all()
-        count, summed = len(rows), totals(rows, accounts, market)
+        count = len(rows)
+        summed = totals([counted(t, bought.get(t.account_id)) for t in rows], accounts, market)
         if version != "static":
             _remember_totals(key, (count, summed))
         shown = list(rows[(page - 1) * page_size : page * page_size])
@@ -437,6 +470,7 @@ def transactions_page(
             files.get(t.import_id),
             t.transfer_ref in pairs,
             crossings.get(t.id),
+            bought.get(t.account_id),
         )
         for t in shown
     ]

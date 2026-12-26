@@ -27,7 +27,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from tik.access import lock_portfolio
-from tik.analytics.property_value import cash_moved, load_home
+from tik.analytics.property_value import FOR_PURCHASE, Home, cash_moved, load_home
 from tik.config import Settings
 from tik.db.backup import backup_database
 from tik.db.enums import (
@@ -117,6 +117,7 @@ from tik.ingest.queue import mark_previews_due, release_raw
 from tik.ingest.raw_store import raw_store, sha256_hex
 from tik.ingest.window_replace import Diff, Keyed, diff, in_window
 from tik.notes import Note
+from tik.properties import EARLIEST
 from tik.reconcile.chains import Step
 from tik.reconcile.freshness import local_today
 from tik.reconcile.quiet import MAX_DAYS
@@ -144,6 +145,7 @@ SIGN_CONDITIONS = (MappingCondition.AMOUNT_POSITIVE, MappingCondition.AMOUNT_NEG
 
 EXPORT_LAG = timedelta(days=7)  # a last row this close to the upload: exported to that day
 STALE_AFTER = timedelta(days=7)  # a staged import nobody finished is discarded after this
+LONG_BEFORE = timedelta(days=365)  # a cost paid so long before the purchase: a wrong year?
 ADDED_STALE_AFTER = timedelta(days=30)  # a batch an assistant prepared, see `stale_after`
 
 
@@ -1206,7 +1208,15 @@ class ImportService(Matching):
                         currency=account.base_currency,
                     )
                 )
-        if early := [r for r in result.transactions if r.value_date < home.start]:
+        if home.has_purchase:
+            out += self._paid_too_early(home, result)
+        early = [
+            r
+            for r in result.transactions
+            if r.value_date < home.start
+            and not (home.has_purchase and r.property_item in FOR_PURCHASE)
+        ]
+        if early:
             out.append(
                 Note(
                     "property_rows_early",
@@ -1215,6 +1225,69 @@ class ImportService(Matching):
                     "the property is known from",
                     start=home.start,
                     rows=listed(early),
+                )
+            )
+        return out
+
+    @staticmethod
+    def _paid_too_early(home: Home, result: ParseResult) -> list[Note]:
+        """What was paid for the purchase on a day no property there can have, as its form refuses
+        it: a misread year, or a price in an older currency."""
+        first = EARLIEST[home.country]
+        found = [
+            str(r.file_row_index)
+            for r in result.transactions
+            if r.property_item in FOR_PURCHASE and r.value_date < first
+        ]
+        if not found:
+            return []
+        rows = ", ".join(found)
+        return [
+            Note(
+                "property_paid_too_early",
+                f"row(s) {rows} are from before {first:%d/%m/%Y}, too far back for a property: "
+                "correct their day, or remove them",
+                earliest=first,
+                rows=rows,
+            )
+        ]
+
+    def _paid_early(self, account: Account, result: ParseResult) -> list[Note]:
+        """That what was paid for the purchase before its day counts on that day (#458), and which
+        of it is so long before that its year may be wrong."""
+        home = load_home(self.session, account)
+        if home is None or not home.has_purchase:
+            return []
+        early = [
+            r
+            for r in result.transactions
+            if r.property_item in FOR_PURCHASE
+            and EARLIEST[home.country] <= r.value_date < home.start
+        ]
+        long_before = [r for r in early if home.start - r.value_date > LONG_BEFORE]
+
+        def listed(rows: list[ParsedTransaction]) -> str:
+            return ", ".join(str(r.file_row_index) for r in rows)
+
+        out = []
+        if early:
+            out.append(
+                Note(
+                    "property_paid_early",
+                    f"row(s) {listed(early)} were paid before the purchase: they keep their day, "
+                    f"and count on the purchase day, {home.start:%d/%m/%Y}",
+                    start=home.start,
+                    rows=listed(early),
+                )
+            )
+        if long_before:
+            out.append(
+                Note(
+                    "property_paid_long_before",
+                    f"row(s) {listed(long_before)} are from more than a year before the purchase "
+                    f"({home.start:%d/%m/%Y}): check their year",
+                    start=home.start,
+                    rows=listed(long_before),
                 )
             )
         return out
@@ -1976,6 +2049,7 @@ class ImportService(Matching):
                 if account is not None:
                     preview.conflicts += self._row_conflicts(account, result)
                     preview.warnings += self._typed_replaced(account, result)
+                    preview.warnings += self._paid_early(account, result)
                 if imp.parser_version == CORRECTION_VERSION:
                     blocked = len(preview.conflicts)
                     for report, inside in self._inside_reports(imp.account_id, result):
@@ -2234,6 +2308,7 @@ class ImportService(Matching):
         preview.warnings += self._twice(preview.check)
         if account.account_kind is AccountKind.PROPERTY:
             preview.warnings += self._typed_replaced(account, result)
+            preview.warnings += self._paid_early(account, result)
             if (owed := self._manager_owed(account, result, preview.diff)) is not None:
                 preview.warnings.append(owed)
 

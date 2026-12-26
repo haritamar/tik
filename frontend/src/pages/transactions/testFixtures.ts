@@ -29,6 +29,7 @@ export function tx(id: number, over: Partial<Transaction> = {}): Transaction {
     manual: false,
     typed: false,
     cost_kind: null,
+    counts_on: null,
     corrected: false,
     direction: null,
     flow_ils: null,

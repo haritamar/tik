@@ -24,7 +24,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
 from tik.analytics.loan_interest import LoanInterest, interest_of, notices_by_month
@@ -377,6 +377,20 @@ def paid_by_mortgage(t: Transaction | ParsedTransaction) -> bool:
     return (raw or {}).get("paid_by") == PaidBy.MORTGAGE.value
 
 
+# Money put in for the purchase, which can be paid before its day (#458).
+FOR_PURCHASE = frozenset({PropertyItem.PURCHASE_COSTS, PropertyItem.PURCHASE_PAYMENT})
+
+
+def counted(t: Transaction, bought: date | None) -> Transaction:
+    """The row as every figure counts it: a cost of buying or a payment of the price from before
+    the purchase counts on the purchase day, where the property's history starts (#458). The stored
+    row keeps the day it was paid: the one returned then is a copy, never added to the session."""
+    if bought is None or t.property_item not in FOR_PURCHASE or t.value_date >= bought:
+        return t
+    fields = {c.key: getattr(t, c.key) for c in inspect(Transaction).column_attrs}
+    return Transaction(**fields | {"value_date": bought})
+
+
 def first_day(entered: Iterable[Entered | PropertyValue]) -> date:
     """The purchase, or without one the first value."""
     found = [(e.kind, e.day if isinstance(e, Entered) else e.date) for e in entered]
@@ -407,16 +421,17 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
             wanted.add(NATIONAL)
         for p in session.scalars(select(HouseIndexPoint).where(HouseIndexPoint.series.in_(wanted))):
             stored[p.series][p.date] = p.value
+    start, loans = first_day(entered), load_statements(session, account.id)
+    bought = any(e.kind is PropertyValueKind.PURCHASE for e in entered)
     renovations: dict[date, Decimal] = defaultdict(Decimal)
     payments: list[Payment] = []
-    for t in rows:
+    for row in rows:
+        t = counted(row, start if bought else None)
         if t.property_item is PropertyItem.IMPROVEMENT:
             renovations[t.value_date] += abs(t.amount_ccy)  # paid from a manager's cash: negative
         elif t.property_item is PropertyItem.PURCHASE_PAYMENT:
             payments.append(Payment(t.value_date, abs(t.amount_ccy), paid_by_mortgage(t)))
     payments.sort(key=lambda p: p.day)
-    bought = any(e.kind is PropertyValueKind.PURCHASE for e in entered)
-    start, loans = first_day(entered), load_statements(session, account.id)
     if not bought:
         payments = []  # a price paid needs a price
     paid_out = [(p.day, p.amount) for p in payments if p.by_mortgage]

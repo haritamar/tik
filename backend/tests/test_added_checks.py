@@ -616,6 +616,23 @@ def test_rows_that_count_instead_of_those_typed_say_so(
     assert amounts(session) == [700, 31_000]
 
 
+def test_a_batch_can_have_what_was_paid_before_the_purchase(
+    svc: ImportService, session: Session
+) -> None:
+    """It says that it counts on the purchase day (#458); any other early row is refused."""
+    home = flat(svc, session)
+    imp = of_home(svc, home, home_row("purchase_costs", "70", "2024-12-20"),
+                  home_row("purchase_costs", "80", "2023-12-20"))  # fmt: skip
+    preview = svc.preview(imp.id)
+    assert preview.conflicts == []
+    assert [(n.code, n.params["rows"]) for n in preview.warnings] == [
+        ("property_paid_early", "1, 2"), ("property_paid_long_before", "2")]  # fmt: skip
+    svc.commit(imp.id)
+    assert amounts(session) == [70, 80]
+    other = of_home(svc, home, home_row("repair", "9", "2024-12-20", "owner"))
+    assert conflicts(svc, other) == ["property_rows_early"]
+
+
 def test_payments_in_several_batches_stay_within_the_price(
     svc: ImportService, session: Session, settings: Settings
 ) -> None:

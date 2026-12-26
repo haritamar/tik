@@ -106,7 +106,10 @@ class AccountAbout(BaseModel):
     cash_in_account: bool = Field(
         description="false: its cash is outside it, so it takes no deposit or withdrawal rows"
     )
-    row_days: list[RowDays] = Field(description="empty: no row can be added")
+    row_days: list[RowDays] = Field(
+        description="empty: no row can be added. A bought property's purchase_costs and "
+        "purchase_payment may also be from before its first day"
+    )
     property: PropertyAbout | None
 
 
@@ -247,7 +250,11 @@ def _text(a: AccountAbout, number_left_out: bool) -> str:
         said.append(f"a report is expected {_words(a.expected_report)}")
     if a.row_days:
         rows = ", ".join(f"{_days(r.start, r.end)} (as {r.counts_as})" for r in a.row_days)
-        said.append(f"a row may be added on {rows}")
+        early = a.property is not None and any(v.kind == "purchase" for v in a.property.values)
+        paid = (
+            ", and a cost of buying or a payment of the price also from before it" if early else ""
+        )
+        said.append(f"a row may be added on {rows}{paid}")
     else:
         said.append("no row can be added")
     if a.property is None and not a.cash_in_account:
