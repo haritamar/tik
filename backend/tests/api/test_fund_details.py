@@ -525,7 +525,20 @@ def test_the_ticker_question_can_be_answered_a_bond(client: TestClient) -> None:
     assert asked(client) == {}
 
 
-def test_a_security_with_a_ticker_or_none_of_yours_isnt_a_bond_by_that_answer(
+def test_one_that_only_another_portfolio_holds_answers_as_an_unknown_one(
+    client: TestClient,
+) -> None:
+    sid = add(client, "12345678", SecurityKind.ETF, currency="USD")
+    with database(client).sessions() as session:
+        other = Portfolio(name="Other")
+        session.add(other)
+        session.commit()
+        with pytest.raises(KindClosedError):
+            answer_kind(session, other.id, True, True, sid, SecurityKind.BOND)
+        assert session.get_one(Security, sid).kind is SecurityKind.ETF
+
+
+def test_a_security_with_a_ticker_or_an_unknown_one_isnt_a_bond_by_that_answer(
     client: TestClient,
 ) -> None:
     usd = add(client, "12345678", SecurityKind.ETF, currency="USD")

@@ -159,13 +159,13 @@ def _question(
 
 
 def _foreign_bond(session: Session, portfolio_id: int, security_id: int) -> bool:
-    """Whether the ticker question is open for the security, whose other answer is that it is a
-    bond (#38). Never in the demo."""
+    """Whether this portfolio is asked the security's ticker, whose other answer is that it is a
+    bond (#38). One that only others hold answers as an unknown one. Never in the demo."""
     security = session.get(Security, security_id)
     return (
         security is not None
         and portfolio_id not in demo_ids(session)
-        and bool(holders(session).get(security_id))
+        and portfolio_id in holders(session).get(security_id, ())
         and asks_ticker(session, security)
     )
 

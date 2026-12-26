@@ -17,15 +17,25 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.db.enums import FetchStatus, KindSource, SecurityKind
+from tik.db.enums import FetchStatus, KindSource, PriceUnit, SecurityKind
 from tik.db.models import Account, MarketdataFetch, Portfolio, Security
+from tik.importers.base import SecurityRef
 from tik.marketdata import foreign_bonds
 from tik.marketdata.edit import set_ticker
 from tik.marketdata.foreign_bonds import BondLookupError, by_isin, by_symbol, find_bonds
 from tik.marketdata.kinds import reclassify_all
-from tik.marketdata.refresh import Quotes, RefreshReport, refresh, refresh_prices
+from tik.marketdata.refresh import (
+    Quotes,
+    RefreshReport,
+    held_securities,
+    refresh,
+    refresh_prices,
+)
+from tik.reconcile.early_reports import early_cuts
 from tik.reconcile.fund_questions import ticker_questions
+from tik.reconcile.kind_questions import answer_kind, kind_questions
 
+from ..test_claims import Desk, desk  # noqa: F401
 from .test_found_tickers import DAYS, TODAY, foreign
 
 K = SecurityKind
@@ -417,3 +427,54 @@ def test_a_security_joined_with_another_during_the_request_is_let_go(session: Se
     report = RefreshReport()
     foreign_bonds._keep(session, 99999, report)
     assert report.results == []
+
+
+def test_an_error_for_one_isin_is_a_failure_of_that_one(session: Session) -> None:
+    s = foreign(session, isin=CORPORATE)
+    report = RefreshReport()
+    find_bonds(session, TODAY, report, Treasury(), lambda path, body: [{"error": "try later"}])
+    assert statuses(session) == [FetchStatus.ERROR]
+    run(session, OpenFigi({CORPORATE: ["Corp"]}), today=TODAY + timedelta(days=1))
+    assert kind(session, s) == FOUND
+
+
+def test_a_refused_auction_request_is_logged(session: Session) -> None:
+    foreign(session, isin=None, symbol=BILL, report_price=D("0.985"))
+
+    def refused(url: str) -> str:
+        raise http_error(503)
+
+    run(session, OpenFigi(), refused)
+    assert statuses(session) == [FetchStatus.ERROR]
+
+
+def early_bond(desk: Desk) -> Security:  # noqa: F811
+    """Held only in a statement from before the account's transactions."""
+
+    def ref(name: str, symbol: str) -> SecurityRef:
+        return SecurityRef(key=f"6000000{len(name)}", name=name, symbol=symbol, currency="USD",
+                           price_unit=PriceUnit.MAJOR)  # fmt: skip
+
+    desk.load(desk.first, ref("Old note", FLOATER), day=date(2024, 6, 30))
+    desk.load(desk.first, ref("Fund", "ZZZZ"), day=date(2025, 3, 31), trades=True)
+    desk.load(desk.first, ref("Fund", "ZZZZ"), day=date(2025, 3, 31))
+    [bond] = desk.session.scalars(select(Security).where(Security.symbol == FLOATER))
+    assert early_cuts(desk.session, desk.first.id)
+    assert bond.id not in {s.id for s in held_securities(desk.session)}
+    return bond
+
+
+def test_one_only_in_early_statements_is_looked_up(desk: Desk) -> None:  # noqa: F811
+    bond = early_bond(desk)
+    run(desk.session, OpenFigi({}, {FLOATER: {"Corp": 2}}))
+    assert kind(desk.session, bond) == FOUND
+
+
+def test_one_only_in_early_statements_is_asked_and_its_answer_listed(desk: Desk) -> None:  # noqa: F811
+    bond = early_bond(desk)
+    first = desk.first.id
+    assert bond.id in {q.security_id for q in ticker_questions(desk.session, first, TODAY)}
+    answer_kind(desk.session, first, True, True, bond.id, K.BOND)
+    assert bond.id not in {q.security_id for q in ticker_questions(desk.session, first, TODAY)}
+    [listed] = kind_questions(desk.session, first, True)
+    assert (listed.security_id, listed.answer, listed.here) == (bond.id, K.BOND, True)

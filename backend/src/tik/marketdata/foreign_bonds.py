@@ -117,13 +117,19 @@ def _all_bonds(listings: list[Any]) -> bool:
     return all(listing["marketSector"] in BOND_SECTORS for listing in listings)
 
 
-def by_isin(post: Post, isins: list[str]) -> list[bool | None]:
-    """Whether each ISIN is a bond's; None for one OpenFIGI doesn't know."""
+def by_isin(post: Post, isins: list[str]) -> list[bool | BondLookupError | None]:
+    """Whether each ISIN is a bond's: None for one OpenFIGI doesn't know (a warning), an error for
+    one whose answer is an error."""
     answers = _ask(post, "mapping", [{"idType": "ID_ISIN", "idValue": i} for i in isins])
     try:
         if len(answers) != len(isins):
             raise BondLookupError("another number of answers than of ISINs")
-        return [_all_bonds(a["data"]) if a.get("data") else None for a in answers]
+        return [
+            BondLookupError("an error for this ISIN")
+            if "error" in a
+            else (_all_bonds(a["data"]) if a.get("data") else None)
+            for a in answers
+        ]
     except (AttributeError, KeyError, TypeError) as e:
         raise BondLookupError(f"unexpected answer: {type(e).__name__}") from None
 
@@ -233,9 +239,12 @@ def _settled(session: Session, key: str, today: date) -> bool:
 def _keep(
     session: Session, security_id: int, report: RefreshReport, cusip: str | None = None
 ) -> None:
-    """Record that it is a bond. Read again first: a person may have answered during the request,
-    and the kind rule never changes that."""
-    security = session.get(Security, security_id, populate_existing=True)
+    """Record that it is a bond. Held and read again first: a person may have answered during the
+    request, and the kind rule never changes that."""
+    from tik.ingest.claims import lock_securities  # it imports the refresh job
+
+    lock_securities(session, security_id)
+    security = session.get(Security, security_id)
     if security is None:
         return  # joined with another security meanwhile
     security.found_bond = True
@@ -297,6 +306,9 @@ def find_bonds(session: Session, today: date, report: RefreshReport, get: Get, p
             failed([key for _, key, _ in batch], e)
         else:
             for (security_id, key, _), is_bond in zip(batch, answers, strict=True):
+                if isinstance(is_bond, BondLookupError):
+                    failed([key], is_bond)
+                    continue
                 note(key, is_bond)
                 if is_bond:
                     _keep(session, security_id, report)
@@ -307,6 +319,8 @@ def find_bonds(session: Session, today: date, report: RefreshReport, get: Get, p
             cusip = bill_maturing(get, day)
         except Exception as e:
             failed([key], e)
+            if isinstance(e, urllib.error.HTTPError):
+                e.close()  # a temp file wrapper: warns when left open
         else:
             note(key, True if cusip else None)
             if cusip:
