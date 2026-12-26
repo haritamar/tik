@@ -25,7 +25,7 @@ from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called
 from tik.connector.new_accounts import INSTITUTIONS
 from tik.connector.oauth import Caller
 from tik.connector.rows import batch_id
-from tik.connector.suggesting import in_words
+from tik.connector.suggesting import IDS, in_words
 from tik.connector.value_corrections import FIELDS as VALUE_FIELDS
 from tik.db.enums import ImportStatus, JobStatus, ProposalStatus, ReportKind, SentKind, SentStatus
 from tik.db.models import ConnectorFile, Import, Proposal
@@ -52,6 +52,7 @@ Status = Literal[
     "replaced",
     "removed",
     "ended",
+    "withdrawn",
     "reading",
     "failed",
 ]
@@ -89,7 +90,7 @@ class Prepared(BaseModel):
         "later. "
         "ended: another answer replaced it, its question was answered otherwise, changed or went "
         "away, 30 days passed, or tik has the suggested value from elsewhere; a fetch that brought "
-        "nothing new. "
+        "nothing new. withdrawn: a suggestion that this person or their assistant took back. "
         "reading: tik has the file and hasn't read it yet, or is fetching a report: ask again in a "
         "minute. failed: tik couldn't take the file or fetch the report, and `says` has why"
     )
@@ -97,7 +98,8 @@ class Prepared(BaseModel):
     can_replace: bool = Field(
         False,
         description="rows, values, sales or a document this assistant may still send again "
-        "corrected, with `replaces`",
+        "corrected, with `replaces`; a suggestion about a security that it may still correct so, "
+        "or take back with withdraw_suggestion",
     )
 
 
@@ -400,10 +402,11 @@ def _suggestions(session: Session, who: Caller) -> list[Prepared]:
     settled = [s for s in sent if s.seen is not Seen.WAITING][:SETTLED]
     return [
         Prepared(
-            id=f"suggestion:{s.id}",
+            id=f"{IDS}{s.id}",
             what=f"for security {s.security.id}, {in_words(s.field, s.fact)}",
             sent_at=s.sent_at,
             status=s.seen.value,
+            can_replace=s.seen is Seen.WAITING and s.connection_id == who.connection_id,
         )
         for s in (*still, *settled)
     ]

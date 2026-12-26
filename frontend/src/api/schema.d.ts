@@ -1263,9 +1263,33 @@ export interface paths {
      *     accepts it. Errors: those of the admin's own forms, `bad_link`, `unknown_manager`,
      *     `day_not_needed` (a price from before the portfolio held the security), `already_known`,
      *     `declined` (the same value with the same source) and `too_many_open` (20 for each person).
+     *     `replaces` takes back one of theirs that waits, only when this one is taken (its errors: those
+     *     of `withdrawSuggestion`).
      */
     post: operations["suggestSecurityFact"];
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/securities/{security_id}/suggestions/{suggestion_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Withdraw Suggestion
+     * @description Take back what the signed-in person suggested from this portfolio, while it shows as waiting
+     *     (`suggestion_id`: its id in `mine`). The answer is the same whoever else suggested it and
+     *     whatever an admin did. Errors: `suggestion_not_found` (404), `suggestion_not_waiting` (409).
+     */
+    delete: operations["withdrawSuggestion"];
     options?: never;
     head?: never;
     patch?: never;
@@ -9118,6 +9142,11 @@ export interface components {
        * @default
        */
       reason: string;
+      /**
+       * Replaces
+       * @description the id in `mine` of one that waits, which this one is sent instead of
+       */
+      replaces?: number | null;
     };
     /**
      * SuggestionOut
@@ -9139,10 +9168,10 @@ export interface components {
       sent_at: string;
       /**
        * Status
-       * @description declined shows a day or two after it was sent. ended: tik has this value from elsewhere, or the portfolio doesn't hold the security any more
+       * @description declined shows a day or two after it was sent. ended: tik has this value from elsewhere, or the portfolio doesn't hold the security any more. withdrawn: this person took it back
        * @enum {string}
        */
-      status: "waiting" | "accepted" | "declined" | "ended";
+      status: "waiting" | "accepted" | "declined" | "ended" | "withdrawn";
     };
     /**
      * SuggestionQuestionOut
@@ -12387,6 +12416,41 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SuggestionsOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  withdrawSuggestion: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        security_id: number;
+        suggestion_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
         headers: {
           [name: string]: unknown;
         };

@@ -498,7 +498,9 @@ TEXTS: dict[About, Instructions] = {
         "tik, so its admin accepts or declines it, and until then it counts nowhere. The admin "
         "sees the value and the link, and not who sent it or why, so never put anything about the "
         "person in a link. list_prepared says what became of it, which can take a day or two. One "
-        "that was declined isn't sent again without another source.",
+        "that was declined isn't sent again without another source. When you find that one "
+        "you sent was wrong while it waits, or a better source, send the right one with "
+        "`replaces`, or take it back with withdraw_suggestion.",
     ),
 }
 

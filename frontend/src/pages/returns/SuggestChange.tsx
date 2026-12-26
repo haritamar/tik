@@ -26,12 +26,14 @@ import { type FactField, useChoiceText, useFactText } from "./factText";
 type Schemas = components["schemas"];
 type Suggestions = Schemas["SuggestionsOut"];
 type Body = Schemas["SuggestionIn"];
+type Mine = Schemas["SuggestionOut"];
 
 const EARLIEST = "1970-01-01";
 const NUMBER = /^[-+]?\d+(\.\d+)?$/;
 const ON_A_DAY: readonly FactField[] = ["price", "split"];
 const PERCENTS: readonly FactField[] = ["fee", "equity", "fx", "bonds"];
 const REASON_MAX = 500;
+const GONE = ["suggestion_not_waiting", "suggestion_not_found"];
 
 function SuggestionError({ error }: { error: unknown }) {
   const { t } = useTranslation();
@@ -50,11 +52,14 @@ function SuggestionError({ error }: { error: unknown }) {
 function SuggestForm({
   security,
   options,
+  replacing,
   onDone,
   onCancel,
 }: {
   security: Security;
   options: Suggestions;
+  /** One that waits, which this corrects: it is taken back once the new one is sent. */
+  replacing: Mine | null;
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -64,12 +69,12 @@ function SuggestForm({
   const client = useQueryClient();
   const choiceText = useChoiceText();
   const today = todayIso();
-  const [field, setField] = useState<FactField>(options.fields[0] ?? "ticker");
-  const [value, setValue] = useState("");
-  const [day, setDay] = useState("");
-  const [unit, setUnit] = useState(security.price_unit);
-  const [link, setLink] = useState("");
-  const [reason, setReason] = useState("");
+  const [field, setField] = useState<FactField>(replacing?.field ?? options.fields[0] ?? "ticker");
+  const [value, setValue] = useState(replacing?.suggested.value ?? "");
+  const [day, setDay] = useState(replacing?.suggested.day ?? "");
+  const [unit, setUnit] = useState(replacing?.suggested.unit ?? security.price_unit);
+  const [link, setLink] = useState(replacing?.link ?? "");
+  const [reason, setReason] = useState(replacing?.reason ?? "");
   const [tried, setTried] = useState(false);
   const send = useMutation({
     mutationFn: async (body: Body) =>
@@ -82,6 +87,11 @@ function SuggestForm({
     onSuccess: (found) => {
       client.setQueryData(suggestionsKey(portfolioId, security.id), found);
       onDone();
+    },
+    onError: (error) => {
+      // The one it corrects was answered meanwhile: the list says so.
+      if (GONE.includes(errorCode(error)))
+        void client.invalidateQueries({ queryKey: suggestionsKey(portfolioId, security.id) });
     },
   });
   const edited = () => {
@@ -124,11 +134,13 @@ function SuggestForm({
           unit: field === "price" ? unit : null,
           link: link.trim(),
           reason: reason.trim(),
+          replaces: replacing?.id ?? null,
         });
       }}
     >
       <Stack gap={10}>
         <Text fz={13} c={token("muted")}>
+          {replacing !== null && `${t("suggestions.correctNote")} `}
           {t("suggestions.formNote")}
         </Text>
         <NativeSelect
@@ -263,8 +275,9 @@ export function SuggestChange({ security }: { security: Security }) {
   const isDemo = usePortfolio().current?.is_demo === true;
   const notAdmin = useNotAdmin();
   const factText = useFactText();
-  const [writing, setWriting] = useState(false);
-  const [sent, setSent] = useState(false);
+  const client = useQueryClient();
+  const [writing, setWriting] = useState<Mine | "new" | null>(null);
+  const [done, setDone] = useState<"sent" | "withdrawn" | null>(null);
   const query = useQuery({
     queryKey: suggestionsKey(portfolioId, security.id),
     enabled: portfolioId !== null && !isDemo,
@@ -275,8 +288,33 @@ export function SuggestChange({ security }: { security: Security }) {
         }),
       ),
   });
+  const withdraw = useMutation({
+    mutationFn: async (id: number) =>
+      unwrap(
+        await api.DELETE("/api/securities/{security_id}/suggestions/{suggestion_id}", {
+          params: {
+            ...forPortfolio(portfolioId).params,
+            path: { security_id: security.id, suggestion_id: id },
+          },
+        }),
+      ),
+    onSuccess: (now) => {
+      client.setQueryData(suggestionsKey(portfolioId, security.id), now);
+      setDone("withdrawn");
+    },
+    onError: () => {
+      void client.invalidateQueries({ queryKey: suggestionsKey(portfolioId, security.id) });
+    },
+  });
+  const write = (what: Mine | "new") => {
+    setWriting(what);
+    setDone(null);
+    withdraw.reset();
+  };
   const found = query.data;
   if (!found) return null; // only an addition to the details: they show without it
+  const nameOf = (m: Mine) =>
+    `${t(`suggestions.fields.${m.field}`)}, ${factText(m.field, m.suggested)}`;
   const maySend = canManage && notAdmin && found.fields.length > 0;
   if (!maySend && found.approved.length === 0 && found.mine.length === 0) return null;
   return (
@@ -322,30 +360,59 @@ export function SuggestChange({ security }: { security: Security }) {
                   </>
                 )}
               </div>
+              {m.status === "waiting" && canManage && writing === null && (
+                <Box style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+                  {maySend && (
+                    <ActionButton
+                      aria-label={`${t("suggestions.correct")}: ${nameOf(m)}`}
+                      disabled={withdraw.isPending}
+                      onClick={() => {
+                        write(m);
+                      }}
+                    >
+                      {t("suggestions.correct")}
+                    </ActionButton>
+                  )}
+                  <ActionButton
+                    aria-label={`${t("suggestions.withdraw")}: ${nameOf(m)}`}
+                    loading={withdraw.isPending && withdraw.variables === m.id}
+                    disabled={withdraw.isPending}
+                    onClick={() => {
+                      setDone(null);
+                      withdraw.mutate(m.id);
+                    }}
+                  >
+                    {t("suggestions.withdraw")}
+                  </ActionButton>
+                </Box>
+              )}
             </li>
           ))}
         </ul>
       )}
-      <div role="status">{sent && <Note tone="gain">{t("suggestions.sent")}</Note>}</div>
+      {withdraw.isError && <SuggestionError error={withdraw.error} />}
+      <div role="status">
+        {done !== null && <Note tone="gain">{t(`suggestions.${done}`)}</Note>}
+      </div>
       {maySend &&
-        (writing ? (
+        (writing !== null ? (
           <SuggestForm
+            replacing={writing === "new" ? null : writing}
             security={security}
             options={found}
             onDone={() => {
-              setWriting(false);
-              setSent(true);
+              setWriting(null);
+              setDone("sent");
             }}
             onCancel={() => {
-              setWriting(false);
+              setWriting(null);
             }}
           />
         ) : (
           <ActionButton
             style={{ alignSelf: "flex-start" }}
             onClick={() => {
-              setWriting(true);
-              setSent(false);
+              write("new");
             }}
           >
             {t("suggestions.suggest")}

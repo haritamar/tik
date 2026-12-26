@@ -702,7 +702,29 @@ def suggest(
     """Suggest a value for a fact that every portfolio shares. Nothing changes until an admin
     accepts it. Errors: those of the admin's own forms, `bad_link`, `unknown_manager`,
     `day_not_needed` (a price from before the portfolio held the security), `already_known`,
-    `declined` (the same value with the same source) and `too_many_open` (20 for each person)."""
+    `declined` (the same value with the same source) and `too_many_open` (20 for each person).
+    `replaces` takes back one of theirs that waits, only when this one is taken (its errors: those
+    of `withdrawSuggestion`)."""
+    security = _held_for_suggestion(session, portfolio, user, security_id)
+    if body.replaces is not None:
+        _of_security(session, portfolio, user, security_id, body.replaces)
+    try:
+        suggestions.send(
+            session, user.id, portfolio.id, security, body.field, body.value, body.link,
+            body.reason, datetime.now(UTC), day=body.day, unit=body.unit, replaces=body.replaces,
+        )  # fmt: skip
+    except FactError as e:
+        raise ApiError(422, e.code, str(e)) from None
+    except suggestions.NotWaitingError:
+        raise _not_waiting() from None
+    session.commit()
+    return _suggestions_out(session, portfolio, user, security)
+
+
+def _held_for_suggestion(
+    session: Session, portfolio: Portfolio, user: User, security_id: int
+) -> Security:
+    """The security, with the person and it held, for a manager's own suggestion."""
     _security(session, portfolio, security_id)
     lock_user(session, user.id)
     lock_securities(session, security_id)
@@ -710,12 +732,40 @@ def suggest(
     security = _security(session, portfolio, security_id)
     if not access.still_manages(session, user, portfolio):
         raise ApiError(403, "forbidden", "you can view this portfolio but not change it")
+    return security
+
+
+def _of_security(
+    session: Session, portfolio: Portfolio, user: User, security_id: int, sent_id: int
+) -> None:
+    if suggestions.securities_of(session, user.id, portfolio.id, [sent_id]) != {security_id}:
+        raise ApiError(404, "suggestion_not_found", f"no suggestion {sent_id} of yours")
+
+
+def _not_waiting() -> ApiError:
+    return ApiError(409, "suggestion_not_waiting", "it doesn't wait any more")
+
+
+@router.delete(
+    "/securities/{security_id}/suggestions/{suggestion_id}",
+    dependencies=[NoRebuild],
+    operation_id="withdrawSuggestion",
+)
+def withdraw_suggestion(
+    security_id: Id,
+    suggestion_id: Id,
+    session: WritableSessionDep,
+    portfolio: WritablePortfolioDep,
+    user: WritableUserDep,
+) -> SuggestionsOut:
+    """Take back what the signed-in person suggested from this portfolio, while it shows as waiting
+    (`suggestion_id`: its id in `mine`). The answer is the same whoever else suggested it and
+    whatever an admin did. Errors: `suggestion_not_found` (404), `suggestion_not_waiting` (409)."""
+    security = _held_for_suggestion(session, portfolio, user, security_id)
+    _of_security(session, portfolio, user, security_id, suggestion_id)
     try:
-        suggestions.send(
-            session, user.id, portfolio.id, security, body.field, body.value, body.link,
-            body.reason, datetime.now(UTC), day=body.day, unit=body.unit,
-        )  # fmt: skip
-    except FactError as e:
-        raise ApiError(422, e.code, str(e)) from None
+        suggestions.withdraw(session, user.id, portfolio.id, suggestion_id, datetime.now(UTC))
+    except suggestions.NotWaitingError:
+        raise _not_waiting() from None
     session.commit()
     return _suggestions_out(session, portfolio, user, security)

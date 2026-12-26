@@ -44,6 +44,7 @@ BUILT: dict[str, str] = {
     "setSecurityTags": "propose_answers",
     "createTag": "propose_answers",
     "suggestSecurityFact": "suggest_security_facts",
+    "withdrawSuggestion": "withdraw_suggestion",
     "updateSecurity": "suggest_security_facts",
     "addSecurityPrice": "suggest_security_facts",
     "addSecuritySplit": "suggest_security_facts",
