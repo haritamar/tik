@@ -21,6 +21,7 @@ from tik.connector.accounts import list_accounts
 from tik.connector.allocation import get_allocation
 from tik.connector.costs import get_costs
 from tik.connector.figures import HOW_TO_ALLOW
+from tik.connector.files import send_file
 from tik.connector.homes import propose_property, propose_property_details
 from tik.connector.instructions import get_instructions
 from tik.connector.missing import list_missing
@@ -103,7 +104,8 @@ TOOLS: list[ConnectorTool] = [
         "list_prepared",
         "List what assistants sent",
         "What this person's assistants sent to tik for this portfolio, and where it stands: "
-        "waiting for a person, saved, accepted, declined, replaced, removed or ended.",
+        "being read, waiting for a person, saved, accepted, declined, replaced, removed, ended or "
+        "failed.",
         Permission.READ,
         list_prepared,
     ),
@@ -153,6 +155,19 @@ TOOLS: list[ConnectorTool] = [
         list_transactions,
     ),
     ConnectorTool(
+        "send_file",
+        "Send an original file for approval",
+        "Gives an address to which your own tools send one file that tik reads itself, unchanged: "
+        "a broker's, a pension fund's or a bank's report, old prices, or the Tax Authority's file "
+        "of homes sold. The address takes one file, once, for a few minutes. It needs tools that "
+        "run commands and reach tik's address; without them, the person adds the file in tik. "
+        "Nothing is saved: the file waits in tik until the person checks and approves it there. "
+        "First call get_instructions about reports. Never write a file out as text, retype one "
+        "or make one up. list_prepared says what tik made of it.",
+        Permission.PREPARE,
+        send_file,
+    ),
+    ConnectorTool(
         "stage_rows",
         "Send rows for approval",
         "Send movements that you read from a document (an email, a letter, a photo, a statement "
@@ -160,7 +175,7 @@ TOOLS: list[ConnectorTool] = [
         "rows wait in tik until the person checks and approves them there. First call "
         "get_instructions about rows (about property_rows for a property's rent and costs), and "
         "list_accounts for the account's id and the days a row may be added on. Never send rows "
-        "of an official report (the person adds its file in tik), a figure you computed, or a "
+        "of an official report (send_file sends its file), a figure you computed, or a "
         "guess: leave an unclear field empty and name it in `unclear`. tik checks the rows "
         "against what it has and answers with what the person will be asked; tell them, with the "
         "link. To correct rows that still wait, send them all again with `replaces`.",
@@ -208,9 +223,9 @@ TOOLS: list[ConnectorTool] = [
         "with the words it was read from: never one you computed, estimated or took from a loan "
         "contract or a repayment schedule. Name what you couldn't read in `unclear`. If the "
         "document lacks a figure tik needs, don't fill it in: tell the person. tik checks that "
-        "the figures add up. Where tik reads the bank's own PDF (Otsar Ha-Hayal's), the person "
-        "adds that in tik instead. tik answers with what the person will see; tell them, with the "
-        "link. To correct a document that still waits, send it all again with `replaces`.",
+        "the figures add up. Where tik reads the bank's own PDF (Otsar Ha-Hayal's), send "
+        "that with send_file instead. tik answers with what the person will see; tell them, "
+        "with the link. To correct a document that still waits, send it all again with `replaces`.",
         Permission.PREPARE,
         stage_mortgage,
     ),
@@ -266,7 +281,7 @@ TOOLS: list[ConnectorTool] = [
         "Puts an account that isn't in tik yet on Data in tik, for movements that no official "
         "report holds. It is added only once someone who manages the portfolio approves it there; "
         "then stage_rows takes its rows. When the person has a report of the institution's own, "
-        "propose nothing: adding that file in tik makes the account. First call list_accounts, as "
+        "propose nothing: that file makes the account (send_file). First call list_accounts, as "
         "it may be there already, and get_instructions about accounts. Never guess its kind or its "
         "number: ask the person. A property goes with propose_property. To correct one that waits, "
         "send it again with the same institution and name.",

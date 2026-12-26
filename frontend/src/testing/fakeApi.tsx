@@ -886,6 +886,7 @@ export function portfolioRoutes(over: Record<string, Route> = {}): Record<string
     "/api/health/kinds": [],
     "/api/health/open-counts": { questions: 0, held_files: 0, stale: 0 },
     "/api/imports": [],
+    "/api/imports/sent": [],
     "/api/health/transfers": {
       pairs: [],
       cash_pairs: [],

@@ -66,6 +66,7 @@ WRITING: dict[str, dict[str, Any]] = {
             {"name": "interest", "amount": "500", "source_text": "interest 500"},
             {"name": "fees", "amount": "0"},
         ]}},
+    "send_file": {"file_name": "r.xlsx"},
     "stage_rows": {"account_id": 1, "source": "a letter", "rows": [{
         "date": "2025-03-10", "action": "deposit", "currency": "ILS", "amount": "100",
     }]},

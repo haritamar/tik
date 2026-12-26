@@ -63,6 +63,9 @@ class SalesSaveIn(SalesIn):
     agreed: list[Annotated[str, Field(max_length=40)]] = Field(
         [], max_length=1000, description="the `key` of every check the user answered"
     )
+    sent_file: Id | None = Field(
+        None, description="the file these were read from, if an assistant sent it: it is done"
+    )
 
 
 class SalePartOut(Out):

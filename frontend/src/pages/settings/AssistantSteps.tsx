@@ -21,9 +21,14 @@ const HELP = {
 
 /** Its own steps in each, before and after the ones on tik's page. */
 const ASSISTANTS = [
-  { id: "claude", before: ["open", "add", "connect"], after: ["use"], notes: ["phone", "team"] },
+  {
+    id: "claude",
+    before: ["open", "add", "connect"],
+    after: ["use"],
+    notes: ["files", "phone", "team"],
+  },
   { id: "claudeCode", before: ["run", "signIn"], after: ["use"], notes: ["computer"] },
-  { id: "chatgpt", before: ["open", "add"], after: ["use"], notes: ["plans"] },
+  { id: "chatgpt", before: ["open", "add"], after: ["use"], notes: ["files", "plans"] },
 ] as const;
 
 /** Requests to copy, each with the permission it needs. */

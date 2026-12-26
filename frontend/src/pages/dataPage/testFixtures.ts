@@ -31,6 +31,7 @@ export function diff(over: Partial<Diff> = {}): Diff {
 export function staged(over: Partial<Import> = {}, preview: Partial<Preview> = {}): Import {
   return {
     id: 1,
+    sent_by: null,
     file_name: "report.xlsx",
     institution: "excellence",
     report_kind: "transactions",

@@ -1185,7 +1185,18 @@ def test_only_the_three_addresses_skip_the_cross_site_check(a: Assistant) -> Non
         for path in ("token", "revoke", "mcp"):
             resp = client.post(f"/api/connector/{path}", content="")
             assert resp.status_code in (400, 401) and "csrf" not in resp.text
-        for path in ("token/", "mcp/", "connections/1", "requests/k/agree", "other"):
+        # One that `send_file` gives: any secret after it, and nothing else.
+        error(client.post("/api/connector/files/x"), 404, "address_not_open")
+        for path in (
+            "files",
+            "files/",
+            "files/x/y",
+            "token/",
+            "mcp/",
+            "connections/1",
+            "requests/k/agree",
+            "other",
+        ):
             error(client.post(f"/api/connector/{path}"), 403, "csrf")
 
 

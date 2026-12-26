@@ -42,6 +42,7 @@ from tik.api.routes import (
     properties,
     proposals,
     securities,
+    sent_files,
     settings,
     tags,
     transactions,
@@ -61,7 +62,7 @@ from tik.config import (
     task_runner,
     tasks_in_process,
 )
-from tik.connector import MCP_PATH, OUTSIDE_ADDRESSES
+from tik.connector import MCP_PATH, is_outside
 from tik.connector.server import Endpoint
 
 log = logging.getLogger(__name__)
@@ -84,7 +85,8 @@ def health() -> HealthResponse:
 
 
 for _area in (
-    admin, auth, me, portfolios, dataversion, feedback, imports, fetches, securities, transactions,
+    admin, auth, me, portfolios, dataversion, feedback, sent_files, imports, fetches, securities,
+    transactions,
     analytics, datahealth, marketdata, settings, tags, members, people, properties,
     notifications, hosting, connector, proposals,
 ):  # fmt: skip
@@ -333,7 +335,7 @@ def create_app(static_dir: Path | None = None, settings: Settings | None = None)
                 request.method in UNSAFE_METHODS
                 and (path == "/api" or path.startswith("/api/"))
                 # An assistant's own requests: they carry no such header, and no cookie is read.
-                and path not in OUTSIDE_ADDRESSES
+                and not is_outside(path)
             ):
                 if not _csrf(auth, request):
                     return JSONResponse(

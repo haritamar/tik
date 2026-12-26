@@ -61,6 +61,7 @@ NAMES = ["get_instructions", "list_accounts", "list_open_questions", "list_missi
 # Those that need full details: `test_connector_figures.py`.
 DETAILS = ["get_summary", "get_returns", "get_costs", "get_allocation", "list_transactions"]
 PREPARE = [
+    "send_file",
     "stage_rows",
     "stage_property_values",
     "stage_comparable_sales",

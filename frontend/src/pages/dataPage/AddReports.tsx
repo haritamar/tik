@@ -30,6 +30,7 @@ import { ImportCard, type Prepared } from "./ImportCard";
 import { OPEN_CARDS } from "./importFlow";
 import { failureDetail, priceFilesOf, type PriceUpload, PriceUploadCard } from "./PriceFile";
 import { SalesFileCard, salesFilesOf, type SalesUpload } from "./SalesFile";
+import { SentBy, SentFiles } from "./SentFiles";
 import { TrackFileCard, trackFilesOf } from "./TrackFile";
 import { ActionButton, errorCode, Note, Panel, revealLinked, SectionTitle, STAGED_ID } from "./ui";
 
@@ -101,6 +102,11 @@ function FailedFile({ imp }: { imp: Import }) {
         details={error?.details}
       />
       {keep ? <KeepFile errorId={keep.errorId} days={keep.days} /> : null}
+      {imp.sent_by && (
+        <Box>
+          <SentBy assistant={imp.sent_by.assistant} />
+        </Box>
+      )}
       <Box mt={6}>
         <ActionButton
           loading={discard.isPending}
@@ -376,6 +382,7 @@ export function AddReports() {
           }}
         />
       ))}
+      <SentFiles />
       {saved.map(({ imp, source, what }) => (
         <Note key={imp.id} tone="gain" role="status">
           <span aria-hidden="true">✓ </span>

@@ -42,6 +42,7 @@ import {
 import { type NoteData, NoteText } from "./Notice";
 import { FileSuggestion } from "./Proposals";
 import { actionQuestionId, isolate } from "./Questions";
+import { SentBy } from "./SentFiles";
 import {
   ActionButton,
   cardPartId,
@@ -579,12 +580,20 @@ function CardTitle({ imp }: { imp: Import }) {
   const { t } = useTranslation();
   const added =
     imp.preview?.added ?? imp.preview?.values ?? imp.preview?.sales ?? imp.preview?.mortgage;
-  if (!added)
-    return (
+  if (!added) {
+    const name = (
       <bdi dir="ltr" style={{ fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" }}>
         {imp.file_name}
       </bdi>
     );
+    if (!imp.sent_by) return name;
+    return (
+      <span style={{ minWidth: 0, display: "inline-flex", flexDirection: "column" }}>
+        {name}
+        <SentBy assistant={imp.sent_by.assistant} />
+      </span>
+    );
+  }
   return (
     <span style={{ minWidth: 0, display: "inline-flex", flexDirection: "column" }}>
       <bdi dir="auto" style={{ fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" }}>

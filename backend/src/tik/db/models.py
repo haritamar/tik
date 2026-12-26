@@ -67,6 +67,8 @@ from tik.db.enums import (
     ReportKind,
     Role,
     SecurityKind,
+    SentKind,
+    SentStatus,
     SplitSource,
     Style,
     SuggestionField,
@@ -446,6 +448,42 @@ class ConnectorChange(Base):
     undone_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
+class ConnectorFile(Base):
+    """An original file that a person's assistant sends to a one-time address, and the address
+    itself, by SHA-256 only (`tik.sent_files`; docs/plan/21, "An original file"). A report then
+    waits as an import like one the person adds; a price file or a list of sales waits here."""
+
+    __tablename__ = "connector_files"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    portfolio_id: Mapped[int] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="CASCADE"), index=True
+    )
+    # Whose assistant, and through which connection, while they are there.
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    connection_id: Mapped[int | None] = mapped_column(
+        ForeignKey("connections.id", ondelete="SET NULL"), index=True
+    )
+    assistant: Mapped[str | None] = mapped_column(String(100))  # its name then
+    file_name: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    until: Mapped[datetime] = mapped_column(UTCDateTime)  # the address is good, or being used
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    kind: Mapped[SentKind | None] = mapped_column(str_enum(SentKind, "sent_kind"))
+    status: Mapped[SentStatus] = mapped_column(
+        str_enum(SentStatus, "sent_status"), default=SentStatus.ADDRESS
+    )
+    # A report's import. NULL again once that is deleted, with the property it was of.
+    import_id: Mapped[int | None] = mapped_column(
+        ForeignKey("imports.id", ondelete="SET NULL"), index=True
+    )
+    raw_path: Mapped[str | None] = mapped_column(String(1000))  # of a file that waits here
+    settled_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
 class Account(Base):
     __tablename__ = "accounts"
     __table_args__ = (UniqueConstraint("portfolio_id", "institution", "external_account_no"),)
@@ -807,7 +845,7 @@ class Import(Base):
     commit_run_id: Mapped[int | None] = mapped_column(Integer, index=True)
     commit_seen: Mapped[str | None] = mapped_column(Text)
     commit_order: Mapped[int | None] = mapped_column(Integer)
-    # The assistant's connection that sent a batch of added rows. Ending it clears this: the batch
+    # The assistant's connection that sent this batch or file. Ending it clears this: the batch
     # stays (`uploaded_by` is the person it was sent for).
     connection_id: Mapped[int | None] = mapped_column(
         ForeignKey("connections.id", ondelete="SET NULL"), index=True

@@ -221,6 +221,7 @@ export function SalesDialog({
   property,
   value,
   file,
+  sentFile = null,
   onEdit,
   onSaved,
   onClose,
@@ -228,6 +229,8 @@ export function SalesDialog({
   property: Property;
   value: PropertyValue | null;
   file?: SalesFile;
+  /** Which waiting file `file` is, if an assistant sent it: saving settles it. */
+  sentFile?: number | null;
   onEdit: () => void;
   onSaved?: () => void;
   onClose: () => void;
@@ -496,7 +499,12 @@ export function SalesDialog({
               loading={save.isPending}
               onClick={() => {
                 save.mutate(
-                  { ...body, amount, agreed: [...agreed] },
+                  {
+                    ...body,
+                    amount,
+                    agreed: [...agreed],
+                    ...(sentFile !== null && { sent_file: sentFile }),
+                  },
                   {
                     onSuccess: () => {
                       onSaved?.();
