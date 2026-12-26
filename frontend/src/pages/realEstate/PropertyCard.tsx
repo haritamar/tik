@@ -321,7 +321,13 @@ export function PropertyCard({
         />
       )}
       {open && figures?.cash_on_cash && (
-        <CashOnCash property={property} cash={figures.cash_on_cash} />
+        <CashOnCash
+          property={property}
+          cash={figures.cash_on_cash}
+          taxed={figures.periods.some(
+            (p) => p.end === figures.cash_on_cash?.end && p.income_tax !== null,
+          )}
+        />
       )}
       {open && property.mortgage && (
         <MortgageYears property={property} years={property.mortgage.years} />

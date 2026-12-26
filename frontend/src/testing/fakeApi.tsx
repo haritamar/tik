@@ -829,6 +829,7 @@ function flatYear(
     total: 0.081,
     yield_on_cost: 0.039,
     total_ils: null,
+    income_tax: null,
     ...over,
   };
 }
@@ -856,6 +857,7 @@ export const FLAT_FIGURES: S["PropertyFiguresOut"] = {
   put_in: "930000",
   change: "190000",
   net_rent: "175000",
+  income_tax: null,
   purchase_costs: "30000",
   costs_in_rows: false,
   last_rent: "2026-11-01",

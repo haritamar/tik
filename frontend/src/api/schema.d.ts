@@ -6994,6 +6994,11 @@ export interface components {
       /** Net Rent */
       net_rent: string | null;
       /**
+       * Income Tax
+       * @description as each period's, since its start; of the returns, only the XIRR is after it
+       */
+      income_tax: string | null;
+      /**
        * Purchase Costs
        * @description those counted; 0 when none are known
        */
@@ -7085,7 +7090,9 @@ export interface components {
       | "withdrawal"
       | "deposit"
       | "mortgage_payment"
-      | "purchase_payment";
+      | "purchase_payment"
+      | "income_tax"
+      | "income_tax_refund";
     /** PropertyLocationOut */
     PropertyLocationOut: {
       /** @description how far the lookup of the address got; null: it wasn't looked up */
@@ -7257,6 +7264,11 @@ export interface components {
        * @description the total in shekels, for a property in another currency; null without rates
        */
       total_ils: number | null;
+      /**
+       * Income Tax
+       * @description income tax on the rent paid in it, on the day it was paid, less what was refunded: below zero when more was refunded. Not in `net_rent` nor in the returns here; null without any, or when lived in
+       */
+      income_tax: string | null;
     };
     /** PropertyValueIn */
     PropertyValueIn: {

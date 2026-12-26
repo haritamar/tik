@@ -111,8 +111,11 @@ def test_every_action(row: str, kind: TransactionType, amount: int, direct: bool
 
 
 def test_every_kind_of_row_can_be_written() -> None:
-    """But a mortgage's payments: they come from the bank's statement."""
-    assert set(PROPERTY_ACTIONS) == set(PropertyItem) - {PropertyItem.MORTGAGE_PAYMENT}
+    """But a mortgage's payments, which come from the bank's statement, and for now the income tax
+    on the rent and its refund, which no release before this one could read (#465)."""
+    assert set(PROPERTY_ACTIONS) == set(PropertyItem) - {
+        PropertyItem.MORTGAGE_PAYMENT, PropertyItem.INCOME_TAX, PropertyItem.INCOME_TAX_REFUND,
+    }  # fmt: skip
 
 
 @pytest.mark.parametrize(

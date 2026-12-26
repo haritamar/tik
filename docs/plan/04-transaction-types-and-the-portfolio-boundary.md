@@ -5,6 +5,7 @@ An external flow is money crossing the boundary between the investor and the acc
 - **inside:** cash lives inside the account (Excellence, Spark, Kraken, a pension fund). External = cash deposits and withdrawals, a pension's insurance premiums, security transfers in or out. Buys, sells, fees and dividends are internal.
 - **outside:** cash lives in the linked checking account (Otsar). External = buys, sells, dividends and interest paid to checking, custody fees, security transfers.
 - **A property (#28)** is `inside`, with an exception row by row: its cash is what a property manager holds for the owner, and rent or a cost that went straight to or from the owner (`outside_cash`) is external by itself. Money the owner puts into the property or sends the manager, and what the manager pays out, are external as deposits and withdrawals are; rent and costs in the manager's hands are internal.
+- **Income tax on a property's rent (#465)** is TAX, and its refund TAX\_REFUND: external when the owner paid or received it, internal in the manager's cash, as rent and costs are. Municipal or county tax on the property itself is a running cost (FEE\_OTHER), never this.
 - **A mortgage payment (#30)** is the owner's money put into the property, so it is external, like any deposit. It never passes through the cash a manager holds: when the manager pays it from the rent, the payout to the owner and the payment are both entered, and come to nothing together. What the loan itself pays is never the owner's money: the part of the price it paid isn't in, and money borrowed later and paid to the owner is out.
 - **A payment of the price (#397)** that the owner made is money put in on its day, like a deposit; one the mortgage paid is the loan's money and no flow (Transactions shows it as not external). Until a statement of the loan is in, it counts as the owner's, as the whole property then counts as if it had no loan. A property that no longer starts from a purchase has no price to pay: a file's payments then count in nothing.
 
@@ -22,7 +23,7 @@ An external flow is money crossing the boundary between the investor and the acc
 | FEE\_ACCOUNT | account handling fee | internal | external |
 | FEE\_CUSTODY | `דמי נהול פקדון ניע` | internal | external |
 | FEE\_OTHER | one-off transfer fee | internal | external |
-| TAX / TAX\_REFUND | tax withheld as its own row | internal | external |
+| TAX / TAX\_REFUND | tax withheld as its own row; income tax on a property's rent | internal | external |
 | CRYPTO\_BUY | Kraken spend + receive (paired by refid) | internal | n/a |
 | INTERNAL\_TRANSFER | Kraken `earn`/`autoallocation` (spot ↔ earn wallet, paired by refid, nets to zero); Otsar `אחוד/פצול הון נותן`/`מקבל` (units of one security out, another's in, no money: no flow of market value for the account or the portfolio, but one per leg under a security, tag or class scope; a giver's fee amount is a flow for an outside-cash account, like a transfer's fee) | internal | internal, except the fee |
 | FX\_CONVERSION | Excellence `קניה` on a currency instrument: two legs (shekels out, currency in), linked by group\_ref | internal | internal |

@@ -9,6 +9,7 @@ For a period (a calendar year, or the part of it the property was held):
 - Income return = net rent / D: rent less running costs.
 - Capital return = (V1 - V0 - deposits) / D, which rests on the estimated values.
 - Their sum is the period's total return.
+- All of it is before the income tax on the rent, which is an amount of its own (#465).
 
 A property with no purchase starts from its first known value: that is V0 of its first period, and
 no money put in.
@@ -32,7 +33,12 @@ from tik.reconcile.typed_rows import is_typed
 
 SHEKEL = "ILS"
 # What the net rent is made of: the rent, less the running costs.
-NET_RENT = frozenset(PropertyItem) - INTO_PROPERTY - {PropertyItem.DEPOSIT, PropertyItem.WITHDRAWAL}
+# Income tax is no running cost: it is shown beside the net rent, which is before it.
+INCOME_TAX = frozenset({PropertyItem.INCOME_TAX, PropertyItem.INCOME_TAX_REFUND})
+NET_RENT = (
+    frozenset(PropertyItem) - INTO_PROPERTY - INCOME_TAX
+    - {PropertyItem.DEPOSIT, PropertyItem.WITHDRAWAL}
+)  # fmt: skip
 # A mortgage's payments repay the loan: these figures are as if there was none. The price counts
 # whole on the purchase day, so its payments aren't money put in besides it.
 PUT_IN = INTO_PROPERTY - {PropertyItem.MORTGAGE_PAYMENT, PropertyItem.PURCHASE_PAYMENT}
@@ -54,6 +60,7 @@ class Period:
     total: float | None
     yield_on_cost: float | None  # None too without a purchase: what it cost isn't known
     total_ils: float | None  # in shekels, for a property in another currency
+    income_tax: Decimal | None  # paid in it, less what was refunded; None with no row of it
 
 
 @dataclass(frozen=True)
@@ -78,6 +85,7 @@ class Figures:
     put_in: Decimal  # all the money put into it
     change: Decimal  # in value since its start, less the money put in
     net_rent: Decimal | None
+    income_tax: Decimal | None  # as each period's
     purchase_costs: Decimal  # those counted: a file's, or else those typed in the form
     costs_in_rows: bool  # a file states them
     last_rent: date | None
@@ -108,6 +116,14 @@ def _deposits(d: AccountData, home: Home) -> list[tuple[date, Decimal]]:
 
 def _net_rent(d: AccountData) -> list[Transaction]:
     return [t for t in d.transactions if t.property_item in NET_RENT]
+
+
+def _income_tax(d: AccountData, home: Home, start: date, end: date) -> Decimal | None:
+    """The income tax paid on those days less what was refunded, whichever year's rent it is on.
+    None without any, and for a home its owner lives in, which has no rent shown either."""
+    found = [t.amount_ccy for t in d.transactions
+             if t.property_item in INCOME_TAX and start <= t.value_date <= end]  # fmt: skip
+    return -sum(found, ZERO) if found and not home.lived_in else None
 
 
 def _period(
@@ -162,6 +178,7 @@ def _periods(d: AccountData, home: Home, market: Market, end: date) -> list[Peri
             total=_ratio(change + rent, base) if rented else None,
             yield_on_cost=_ratio(rent, paid) if rented and home.has_purchase else None,
             total_ils=in_shekels,
+            income_tax=_income_tax(d, home, start, last),
         ))  # fmt: skip
     return out
 
@@ -235,6 +252,7 @@ def property_figures(account: Account, market: Market, end: date) -> Figures | N
         put_in=sum((p.put_in for p in periods), ZERO),
         change=sum((p.change for p in periods), ZERO),
         net_rent=None if home.lived_in else sum((p.net_rent or ZERO for p in periods), ZERO),
+        income_tax=_income_tax(d, home, home.start, end),
         purchase_costs=sum((t.amount_ccy for t in stated), ZERO),
         costs_in_rows=any(not is_typed(t) for t in stated),
         last_rent=max(rents, default=None),

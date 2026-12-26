@@ -60,6 +60,7 @@ from tik.demo.build import build_demo
 
 from ..analytics.helpers import flat_cpi
 from ..analytics.test_known import World
+from ..test_income_tax import REFUND, TAX, pay
 from .connector import Assistant, challenge
 from .connector_portfolio import brokerage
 from .test_auth import db, fake, hosted  # noqa: F401 (fixtures)
@@ -1000,3 +1001,35 @@ def test_by_security_an_account_left_out_is_left_out_of_every_return(a: Assistan
 def test_the_instructions_say_to_repeat_tiks_figures() -> None:
     says(server.INSTRUCTIONS, "never compute one yourself", "repeat tik's notes",
          "nominal or real")  # fmt: skip
+
+
+def test_income_tax_on_rent_is_tax_in_every_view(a: Assistant) -> None:
+    """As the pages count it (#465): in net, and added back before tax and not before fees."""
+    portfolio, client = pid(a.browser), a.browser.client
+    made = client.post("/api/properties", headers={"X-Tik-Portfolio": str(portfolio)}, json={
+        "name": "Flat", "country": "IL", "occupancy": "rented",
+        "first_value": {"date": "2023-01-01", "amount": "1000000", "kind": "purchase"},
+    })  # fmt: skip
+    assert made.status_code == 201, made.text
+    home = made.json()["account_id"]
+    a.connect(portfolio, "details")
+
+    def rates() -> list[float]:
+        out = []
+        for view in View:
+            asked = {"by": "year", "end": "2024-12-31", "view": view.value, "account_id": home}
+            check_returns(a, portfolio, **asked)
+            data, _ = result(a, "get_returns", **asked)
+            [whole] = [r for r in data["returns"] if r["of"] == "whole_period"]
+            out.append(whole["mwr"]["rate"])
+        return out
+
+    assert rates() == pytest.approx([0, 0, 0], abs=1e-9)
+    pay(client, home, TAX, "2024-01-01", 40000, portfolio=portfolio)
+    net, pre_tax, before_fees = rates()
+    assert net < -0.01 and before_fees == pytest.approx(net)
+    assert pre_tax == pytest.approx(0, abs=1e-9)
+    pay(client, home, REFUND, "2024-01-01", 40000, portfolio=portfolio)
+    assert rates() == pytest.approx([0, 0, 0], abs=1e-9)
+    data, _ = result(a, "list_transactions", account_id=home, property_items=["income_tax"])
+    assert [r["property_item"] for r in data["transactions"]] == ["income_tax"]

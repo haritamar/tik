@@ -158,8 +158,41 @@ describe("the Real estate page", () => {
     // Amounts and the XIRR, never a sum of the years' percentages.
     expect(rows[6]).toBe("Since 03/2022XIRR +6.7%₪175,000+₪190,000after ₪930,000 you put in");
     expect(card).toHaveTextContent("as if it was bought without a loan");
+    expect(card).not.toHaveTextContent(/income tax/i);
     fireEvent.click(within(card).getByRole("button", { name: "What the columns mean" }));
     expect(within(card).getByText(/never counts mortgage interest/)).toBeVisible();
+  });
+
+  it("shows the income tax beside the net rent, which is before it", async () => {
+    const taxed = (tax: string | null) => (p: PropertyFigures["periods"][number]) =>
+      p.start === "2025-01-01"
+        ? { ...p, income_tax: "3600" }
+        : p.start === "2024-01-01"
+          ? { ...p, income_tax: tax }
+          : p;
+    const figures = {
+      ...FLAT_FIGURES,
+      income_tax: "3100",
+      periods: FLAT_FIGURES.periods.map(taxed("-500")),
+    };
+    serve([FLAT], [figures]);
+    const { unmount } = renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    const rows = within(card)
+      .getAllByRole("row")
+      .map((r) => r.textContent);
+    expect(rows[2]).toContain("₪36,000before ₪3,600 of income tax");
+    expect(rows[3]).toContain("₪36,000before ₪500 of income tax refunded");
+    expect(rows[4]).not.toContain("income tax");
+    expect(rows[6]).toContain("₪175,000before ₪3,100 of income tax");
+    expect(card).toHaveTextContent("only the XIRR is after the income tax");
+    unmount();
+
+    serve([FLAT], [{ ...figures, xirr: null }]);
+    renderWithProviders(<RealEstatePage />);
+    const without = await screen.findByRole("region", { name: "The flat" });
+    expect(without).toHaveTextContent("These figures are before the income tax.");
+    expect(without).not.toHaveTextContent("only the XIRR");
   });
 
   it("shows only the capital return of a home its owner lives in", async () => {
@@ -197,6 +230,22 @@ describe("the Real estate page", () => {
       "Net rent of ₪36,000, less ₪30,000 of mortgage payments, left you ₪6,000. " +
         "That is 1.4% of the ₪430,000 of your own money in it.",
     );
+    expect(card).not.toHaveTextContent(/income tax/i);
+  });
+
+  it.each([
+    ["2025-01-01", true],
+    ["2024-01-01", false],
+  ])("says a year's cash is before its income tax: paid in %s", async (year, said) => {
+    const periods = MORTGAGED_FIGURES.periods.map((p) =>
+      p.start === year ? { ...p, income_tax: "3600" } : p,
+    );
+    serve([mortgaged()], [{ ...MORTGAGED_FIGURES, income_tax: "3600", periods }]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    const line = "of your own money in it. This is before the income tax.";
+    if (said) expect(card).toHaveTextContent(line);
+    else expect(card).not.toHaveTextContent(line);
   });
 
   it.each([

@@ -11,7 +11,16 @@ import { isSome, type Property, type PropertyFigures } from "./realEstateApi";
 type Cash = NonNullable<PropertyFigures["cash_on_cash"]>;
 
 /** What the latest year with a mortgage statement left its owner in cash, with its parts. */
-export function CashOnCash({ property, cash }: { property: Property; cash: Cash }) {
+export function CashOnCash({
+  property,
+  cash,
+  taxed,
+}: {
+  property: Property;
+  cash: Cash;
+  /** Whether income tax is recorded that year: these amounts are before it. */
+  taxed: boolean;
+}) {
   const { t } = useTranslation();
   const { language } = useLanguage();
   const money = (v: string) => formatMoney(v, property.currency, language);
@@ -46,6 +55,7 @@ export function CashOnCash({ property, cash }: { property: Property; cash: Cash 
           left: money(short ? cash.left.slice(1) : cash.left),
         })}{" "}
         {share}
+        {taxed && ` ${t("realEstate.cash.beforeTax")}`}
       </Text>
     </Stack>
   );

@@ -266,6 +266,7 @@ def _figures_out(account_id: int, f: Figures) -> PropertyFiguresOut:
         else CashOnCashOut.model_validate(f.cash_on_cash),
         periods=[PropertyPeriodOut.model_validate(p) for p in f.periods],
         first_value=f.first_value, put_in=f.put_in, change=f.change, net_rent=f.net_rent,
+        income_tax=f.income_tax,
         purchase_costs=f.purchase_costs, costs_in_rows=f.costs_in_rows, last_rent=f.last_rent,
         held=f.held, xirr=_return(f.xirr), xirr_ils=_return(f.xirr_ils),
     )  # fmt: skip

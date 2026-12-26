@@ -86,6 +86,8 @@ export type Why =
   | "propertyHeld"
   | "propertyPaid"
   | "propertyReceived"
+  | "propertyIncomeTax"
+  | "propertyTaxRefund"
   | "propertyDeposit"
   | "propertyWithdrawal";
 
@@ -98,6 +100,8 @@ function whyProperty(t: Transaction): Why {
   if (t.property_item === "deposit") return "propertyDeposit";
   if (t.property_item === "withdrawal") return "propertyWithdrawal";
   if (!t.direction) return "propertyHeld";
+  if (t.property_item === "income_tax") return "propertyIncomeTax";
+  if (t.property_item === "income_tax_refund") return "propertyTaxRefund";
   return t.direction === "in" ? "propertyPaid" : "propertyReceived";
 }
 

@@ -540,6 +540,8 @@
       "repair": "Repair",
       "insurance": "Property insurance",
       "property_tax": "Property tax",
+      "income_tax": "Income tax on the rent",
+      "income_tax_refund": "Income tax refund",
       "accounting": "Accounting",
       "other_cost": "Other property cost",
       "improvement": "Renovation or addition",
@@ -1773,6 +1775,8 @@
       "propertyHeld": "It moved the cash the property's manager holds for you, which counts as part of the property's account until it is paid out to you.",
       "propertyPaid": "A running cost you paid yourself: it counts as money you put in that the property's value doesn't show, so it lowers the return.",
       "propertyReceived": "Rent paid straight to you: money out of the portfolio, which the property earned.",
+      "propertyIncomeTax": "Income tax you paid yourself: it counts as money you put in that the property's value doesn't show, so it lowers the return. The return before tax adds it back.",
+      "propertyTaxRefund": "Income tax given back straight to you: money out of the portfolio, so it raises the return. The return before tax leaves it out.",
       "propertyDeposit": "Money you sent to the property's manager: money into the portfolio, held for you until it is spent or paid out.",
       "propertyWithdrawal": "Money the property's manager paid out to you: money out of the portfolio."
     },
@@ -3114,6 +3118,10 @@
       "change": "Change in value",
       "yield": "Yield on cost",
       "putIn": "after {{amount}} you put in",
+      "tax": "before {{amount}} of income tax",
+      "taxRefund": "before {{amount}} of income tax refunded",
+      "xirrTax": "Of these figures, only the XIRR is after the income tax.",
+      "beforeTax": "These figures are before the income tax.",
       "since": "Since {{date}}",
       "xirr": "XIRR {{rate}}",
       "showAll_one": "Show {{count}} earlier year",
@@ -3453,6 +3461,7 @@
       "share": "That is <rate/> of the {{own}} of your own money in it.",
       "unknown": "Its share of your own money isn't shown, as the price or what was borrowed at the purchase isn't known.",
       "none": "It has no share of your own money, as the whole purchase was borrowed.",
+      "beforeTax": "This is before the income tax.",
       "explain": "The cash a year left you after the mortgage, out of your own money in the property: all that was put in by then, less what was borrowed at the purchase. Principal you repaid since doesn't change it. It is for the latest year with both a yearly statement and rent recorded, and a part of a year isn't turned into a yearly rate."
     }
   },
