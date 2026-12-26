@@ -6,7 +6,7 @@ import he from "../../i18n/he.json";
 import { renderWithProviders } from "../../testing/fakeApi";
 import { type Import } from "./dataApi";
 import { ImportCard } from "./ImportCard";
-import { account, addedBatch, addedRow, alike, stagedBatch } from "./testFixtures";
+import { account, addedBatch, addedRow, alike, staged, stagedBatch } from "./testFixtures";
 
 // The card of rows an assistant prepared, against a stubbed API (English, invented values).
 
@@ -477,5 +477,101 @@ describe("the card of rows an assistant prepared", () => {
     expect(keys(he.data.added.fields)).toEqual(keys(a.fields));
     expect(keys(he.data.added.saved)).toEqual(keys(a.saved));
     expect(keys(he.data.added)).toEqual(keys(a));
+  });
+});
+
+describe("a manual file with rows like ones an assistant added", () => {
+  beforeEach(() => {
+    window.localStorage.setItem("tik-language", "en");
+    role = "manage";
+    patchAnswer = () => null;
+    serve();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  type FileRow = NonNullable<Import["preview"]>["file_rows"][number];
+
+  const repair = (key: string, day: string, over = {}) =>
+    alike(key, {
+      day,
+      type: "FEE_OTHER",
+      raw_action: "manual: repair",
+      property_item: "repair",
+      security: null,
+      quantity: null,
+      amount: "-500",
+      source: "A bill",
+      ...over,
+    });
+
+  const fileRow = (number: number, over: Partial<FileRow> = {}): FileRow => ({
+    number,
+    row: repair("own", "2026-03-20", { source: "home.csv" }),
+    alike: [],
+    different: [],
+    same_as: null,
+    same_gone: false,
+    ...over,
+  });
+
+  const file = (rows: FileRow[]) =>
+    staged({ file_name: "home.csv", institution: "manual" }, { file_rows: rows, ready: false });
+
+  async function sent(body: unknown) {
+    await waitFor(() => {
+      expect(calls.at(-1)?.body).toEqual(body);
+    });
+  }
+
+  it("asks of each whether it is the same one", async () => {
+    open(file([fileRow(7, { alike: [repair("k", "2026-03-10")] })]));
+    const row = await screen.findByRole("listitem", { name: "Row 7" });
+    expect(row).toHaveTextContent("20/03/2026 · Repair");
+    expect(row).toHaveTextContent("10/03/2026 · Repair");
+    expect(within(row).getByText(/Saved in tik, from/)).toHaveTextContent("A bill");
+    fireEvent.click(within(row).getByRole("button", { name: a.yesSame }));
+    await sent({ answers: [{ rows: [7], answer: "same", other: "k" }] });
+    await waitFor(() => {
+      expect(within(row).getByRole("button", { name: a.noDifferent })).toBeEnabled();
+    });
+    fireEvent.click(within(row).getByRole("button", { name: a.noDifferent }));
+    await sent({ answers: [{ rows: [7], answer: "different", other: "k" }] });
+  });
+
+  it("shows the answers, to be changed, and a row whose movement is gone", async () => {
+    open(
+      file([
+        fileRow(7, { same_as: repair("k", "2026-03-10") }),
+        fileRow(8, { different: [repair("k", "2026-03-10")] }),
+        fileRow(9, { same_gone: true }),
+      ]),
+    );
+    const same = await screen.findByRole("listitem", { name: "Row 7" });
+    expect(same).toHaveTextContent(a.rowLeftOut);
+    expect(rowOf(8)).toHaveTextContent("You said it isn't the same");
+    fireEvent.click(within(rowOf(8)).getByRole("button", { name: a.changeAnswer }));
+    await sent({ answers: [{ rows: [8], answer: "reset" }] });
+    expect(rowOf(9)).toHaveTextContent(a.sameGone);
+    await waitFor(() => {
+      expect(within(rowOf(9)).getByRole("button")).toBeEnabled();
+    });
+    fireEvent.click(within(rowOf(9)).getByRole("button", { name: "Keep this row (row 9)" }));
+    await sent({ answers: [{ rows: [9], answer: "reset" }] });
+  });
+
+  it("has no buttons for someone who only views", async () => {
+    role = "view";
+    open(
+      file([
+        fileRow(7, { alike: [repair("k", "2026-03-10")] }),
+        fileRow(8, { same_as: repair("k", "2026-03-10") }),
+      ]),
+      { canManage: false },
+    );
+    await screen.findByRole("listitem", { name: "Row 7" });
+    expect(within(rowList()).queryAllByRole("button")).toHaveLength(0);
   });
 });

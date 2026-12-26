@@ -59,6 +59,7 @@ export function staged(over: Partial<Import> = {}, preview: Partial<Preview> = {
       holdings_replaced: 0,
       ready: true,
       token: "seen",
+      file_rows: [],
       ...preview,
     },
     ...over,

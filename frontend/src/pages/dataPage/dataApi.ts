@@ -51,6 +51,7 @@ export type TrackFileSuggestion = Schemas["TrackFileSuggestionOut"];
 export type RebuildNote = Schemas["RebuildNoteOut"];
 export type ImportPatch = Schemas["ImportPatch"];
 export type AddedBatch = Schemas["AddedBatchOut"];
+export type FileRow = Schemas["FileRowOut"];
 export type AddedRow = Schemas["AddedRowOut"];
 export type AddedValues = Schemas["AddedValuesOut"];
 export type AddedValue = Schemas["AddedValueOut"];
@@ -595,7 +596,7 @@ export function useImport(importId: number, enabled: boolean) {
 }
 
 /**
- * Answers about the rows of a batch that waits: rows left out, the same movement or not, the
+ * Answers about the rows of a batch (or of a manual file) that waits: rows left out, the same movement or not, the
  * totals seen. Sent one at a time, in order, like the answers about a file. The new preview
  * goes into the caches; one that no longer fits (409) is read again.
  */

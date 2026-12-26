@@ -33,6 +33,7 @@ from tik.api.schemas import (
     ComparisonOut,
     DiffOut,
     EstimatedRowOut,
+    FileRowOut,
     ImportNotSavedOut,
     ImportOut,
     ImportRunOut,
@@ -198,6 +199,20 @@ def _alike(of: added_checks.Alike) -> AlikeOut:
         type=of.type, raw_action=of.raw_action, security=of.security, quantity=of.quantity,
         amount=of.amount, currency=of.currency, property_item=of.property_item,
     )  # fmt: skip
+
+
+def _file_rows(preview: Preview) -> list[FileRowOut]:
+    check = preview.check or added_checks.BatchCheck()
+    return [
+        FileRowOut(
+            number=number, row=_alike(row),
+            alike=[_alike(a) for a in check.rows[number].alike],
+            different=[_alike(a) for a in check.rows[number].different],
+            same_as=None if (same := check.rows[number].same) is None else _alike(same),
+            same_gone=check.rows[number].same_gone,
+        )
+        for number, row in check.of_file.items()
+    ]  # fmt: skip
 
 
 def _sent_day(text: str | None) -> date | None:
@@ -377,6 +392,7 @@ def build_preview(
         holdings_replaced=preview.holdings_replaced,
         ready=not_ready(imp, preview) is None,
         token=preview.token,
+        file_rows=_file_rows(preview),
         added=_added(imp, preview),
         values=_values(imp, preview),
         sales=_sales(imp, preview),

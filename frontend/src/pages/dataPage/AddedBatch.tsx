@@ -142,12 +142,18 @@ function RowFigures({ row, ofProperty }: { row: AddedRow; ofProperty: boolean })
 }
 
 /** A movement tik has (or another row waits with) in one short line. */
-function movementLine(a: Alike, words: ReturnType<typeof useMovementWords>): ReactNode {
+export function Movement({ of: a }: { of: Alike }) {
+  const { t } = useTranslation();
+  const f = useFigures();
+  const type =
+    a.property_item !== null
+      ? t(`data.propertyItems.${a.property_item}`, { defaultValue: a.property_item })
+      : t(`data.types.${a.type}`, { defaultValue: a.raw_action });
   return (
     <>
       <bdi>{formatDate(a.day)}</bdi>
       {" · "}
-      {words.type(a)}
+      {type}
       {a.security !== null && (
         <>
           {" · "}
@@ -157,26 +163,13 @@ function movementLine(a: Alike, words: ReturnType<typeof useMovementWords>): Rea
       {a.quantity !== null && (
         <>
           {" · "}
-          <bdi dir="ltr">{words.units(a.quantity)}</bdi>
+          <bdi dir="ltr">{f.units(a.quantity)}</bdi>
         </>
       )}
       {" · "}
-      <bdi>{words.money(a.amount, a.currency)}</bdi>
+      <bdi>{f.money(a.amount, a.currency)}</bdi>
     </>
   );
-}
-
-function useMovementWords() {
-  const { t } = useTranslation();
-  const f = useFigures();
-  return {
-    type: (a: Alike) =>
-      a.property_item !== null
-        ? t(`data.propertyItems.${a.property_item}`, { defaultValue: a.property_item })
-        : t(`data.types.${a.type}`, { defaultValue: a.raw_action }),
-    money: (v: string, c: string) => f.money(v, c),
-    units: f.units,
-  };
 }
 
 function Side({ title, children }: { title: string; children: ReactNode }) {
@@ -200,27 +193,11 @@ function Side({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** One likely duplicate: the row and the movement beside each other, and the question. */
-function AlikeQuestion({
-  row,
-  ofProperty,
-  other,
-  canManage,
-  answering,
-  onAnswer,
-}: {
-  row: AddedRow;
-  ofProperty: boolean;
-  other: Alike;
-  canManage: boolean;
-  answering: boolean;
-  onAnswer: (answer: "same" | "different") => void;
-}) {
-  const { t } = useTranslation();
-  const words = useMovementWords();
+/** A batch's row in one short line, as the assistant sent it. */
+function RowLine({ row, ofProperty }: { row: AddedRow; ofProperty: boolean }) {
   const f = useFigures();
   const action = useActionWord(ofProperty);
-  const mine = (
+  return (
     <>
       {row.day !== null && <bdi>{formatDate(row.day)}</bdi>}
       {" · "}
@@ -248,8 +225,29 @@ function AlikeQuestion({
       )}
     </>
   );
+}
+
+/** One likely duplicate: the row and the movement beside each other, and the question. */
+export function AlikeQuestion({
+  number,
+  mine,
+  other,
+  canManage,
+  answering,
+  onAnswer,
+}: {
+  /** The row's, in the batch or the file. */
+  number: number;
+  /** The row in one line. */
+  mine: ReactNode;
+  other: Alike;
+  canManage: boolean;
+  answering: boolean;
+  onAnswer: (answer: "same" | "different") => void;
+}) {
+  const { t } = useTranslation();
   return (
-    <Stack gap={8} role="group" aria-label={t("data.added.alikeNote", { number: row.number })}>
+    <Stack gap={8} role="group" aria-label={t("data.added.alikeNote", { number })}>
       <Text fz={14} fw={600}>
         {t("data.added.alikeTitle")}
       </Text>
@@ -258,7 +256,9 @@ function AlikeQuestion({
           <Text fz={14}>{mine}</Text>
         </Side>
         <Side title={t("data.added.otherMovement")}>
-          <Text fz={14}>{movementLine(other, words)}</Text>
+          <Text fz={14}>
+            <Movement of={other} />
+          </Text>
           <Text fz={13} c={token("muted")}>
             {other.where === "same_batch" ? (
               t("data.added.whereSameBatch", { number: other.number ?? 0 })
@@ -276,7 +276,7 @@ function AlikeQuestion({
         </Side>
       </Box>
       <Text fz={13} c={token("muted")}>
-        {t("data.added.alikeNote", { number: row.number })}
+        {t("data.added.alikeNote", { number })}
       </Text>
       {canManage && (
         <Box style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
@@ -319,7 +319,6 @@ function RowView({
   send: (answers: { answer: "leave_out" | "reset" | "same" | "different"; other?: string }) => void;
 }) {
   const { t } = useTranslation();
-  const words = useMovementWords();
   const counts = row.counts_as;
   const out = row.left_out;
   const target = jumpTarget(cardPartId(importId, `row-${String(row.number)}`));
@@ -363,7 +362,7 @@ function RowView({
         <Stack gap={4}>
           <Text fz={14}>{t("data.added.sameAs", { source: isolate(row.same_as.source) })}</Text>
           <Text fz={13} c={token("muted")}>
-            {movementLine(row.same_as, words)}
+            <Movement of={row.same_as} />
           </Text>
         </Stack>
       )}
@@ -377,8 +376,8 @@ function RowView({
         row.alike.map((a) => (
           <AlikeQuestion
             key={a.key}
-            row={row}
-            ofProperty={ofProperty}
+            number={row.number}
+            mine={<RowLine row={row} ofProperty={ofProperty} />}
             other={a}
             canManage={canManage}
             answering={answering}

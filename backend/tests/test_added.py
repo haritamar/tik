@@ -99,7 +99,7 @@ def add(svc: ImportService, file: ReportFile, left_out: tuple[int, ...] = ()) ->
 def keep_all(svc: ImportService, imp: Import) -> None:
     """Say of every row that looks like another movement that it isn't the same one."""
     check = svc.preview(imp.id).check
-    assert check is not None
+    assert check is not None  # also of a manual file, beside rows that were added
     for number, row_ in check.rows.items():
         for other in row_.alike:
             answer(svc, imp, [number], Answer.DIFFERENT, other.key)
@@ -620,6 +620,7 @@ def test_adding_never_removes(
                 imp = svc.stage(file)
             except AlreadyImportedError:
                 continue
+            keep_all(svc, imp)
             svc.commit(imp.id)
         elif what == "report":  # one of days already reported: it replaces no correction
             txs = ms.OTSAR_TXS[: len(ms.OTSAR_TXS) - r.randrange(3)]

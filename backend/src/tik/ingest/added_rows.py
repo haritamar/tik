@@ -18,11 +18,20 @@ from tik.db.models import Account, Import, Transaction
 from tik.importers.added import ID_PREFIX
 from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.base import is_mortgage
-from tik.importers.manual import CORRECTION_ACTION, HISTORY_ACTION, MANUAL_PREFIX
+from tik.importers.manual import (
+    CORRECTION_ACTION,
+    CORRECTION_VERSION,
+    HISTORY_ACTION,
+    MANUAL_PREFIX,
+)
 from tik.importers.manual import VERSION as HISTORY_VERSION
+from tik.reconcile.unreported import commit_order
 
 # The manual files whose period counts as covered: a history file's, and a batch's `covers`.
 COVERING_VERSIONS = (HISTORY_VERSION, ADDED_VERSION)
+# The manual files a person writes. Of their rows it is only asked whether one is a movement that a
+# saved batch added, so their answers are only `same` (with `left_out`) and `different`, below.
+FILE_VERSIONS = (HISTORY_VERSION, CORRECTION_VERSION)
 
 # In an added import's summary_json, the answers about its rows, by their number in the file:
 # {"left_out": [3, 4], "same": {"4": "a fingerprint"}, "different": {"2": ["a fingerprint"]},
@@ -129,6 +138,33 @@ def batches(session: Session, account_id: int) -> list[Import]:
             .order_by(Import.id)
         )
     )
+
+
+def files(session: Session, account_id: int) -> list[Import]:
+    """The account's saved manual files, oldest first."""
+    return list(
+        session.scalars(
+            select(Import)
+            .where(
+                Import.account_id == account_id,
+                Import.status == ImportStatus.COMMITTED,
+                Import.parser_version.in_(FILE_VERSIONS),
+            )
+            .order_by(Import.id)
+        )
+    )
+
+
+def files_in_force(session: Session, account_id: int, day: date) -> list[Import]:
+    """The account's saved manual files whose rows of that day none saved later replaced: at most
+    one of each kind. A corrections file replaces all the corrections before it, a history file the
+    history of the days it covers."""
+    latest: dict[str | None, Import] = {}
+    for imp in sorted(files(session, account_id), key=commit_order):
+        assert imp.period_from is not None and imp.period_to is not None
+        if imp.parser_version == CORRECTION_VERSION or imp.period_from <= day <= imp.period_to:
+            latest[imp.parser_version] = imp
+    return list(latest.values())
 
 
 def needing(session: Session, imp: Import) -> list[tuple[Import, int]]:

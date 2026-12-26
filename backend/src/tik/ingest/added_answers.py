@@ -1,4 +1,5 @@
-"""What a person decides about a batch of added rows: which rows stay, whether one is a movement tik
+"""What a person decides about a batch of added rows (and of a manual file's rows, whether one is
+such a row): which rows stay, whether one is a movement tik
 has, a total that doesn't agree, and after it was saved, that its rows go again. Only the app's
 routes call this, never the connector (docs/plan/21-connector-for-ai-assistants.md, "Staging
 rows"). The caller holds the portfolio and commits."""
@@ -35,6 +36,7 @@ from tik.ingest.added_rows import (
     ADDED,
     DIFFERENT,
     ENDED,
+    FILE_VERSIONS,
     KINDS,
     LEFT_OUT,
     REMOVED,
@@ -43,6 +45,7 @@ from tik.ingest.added_rows import (
     Kind,
 )
 from tik.ingest.errors import ImportError_
+from tik.ingest.fingerprint import RowIdentity, fingerprints
 from tik.ingest.queue import mark_previews_due
 from tik.ingest.staging import (
     MORTGAGE_DROPPED,
@@ -83,6 +86,9 @@ def _store(service: ImportService, imp: Import, given: dict[str, Any]) -> None:
 
 def _check(service: ImportService, imp: Import) -> tuple[BatchCheck, set[int]]:
     preview = service.preview(imp.id)
+    if imp.parser_version in FILE_VERSIONS:
+        check = preview.check or BatchCheck()  # none: something else stops the file first
+        return check, set(check.rows)
     assert preview.check is not None and preview.batch is not None
     return preview.check, {row.number for row in preview.batch.sent}
 
@@ -104,11 +110,15 @@ def answer(
 ) -> None:
     """Record what a person said of rows of a batch that waits. `other`: the movement's fingerprint,
     for SAME and DIFFERENT, which are said of one row; a property's values and similar sales are
-    only left out or kept."""
+    only left out or kept. A manual file's row is left out only as the same as an added one: the
+    file is the person's own to correct."""
     if imp.parser_version in PROPERTY_VERSIONS:
         check, numbers = BatchCheck(), _numbers_of_property(service, imp)
     else:
-        _of_batch(imp)
+        if imp.parser_version not in FILE_VERSIONS:
+            _of_batch(imp)
+        elif said is Answer.LEAVE_OUT:
+            raise ImportError_("take the row out of the file instead")
         check, numbers = _check(service, imp)
     if unknown := set(rows) - numbers:
         raise ImportError_(f"the batch has no row {min(unknown)}")
@@ -283,8 +293,17 @@ def _rows_of(session: Session, imp: Import) -> list[Transaction]:
 
 
 def _left_row(result: ParseResult, number: int) -> ParsedTransaction:
-    assert result.added is not None
-    return next(t for t in result.added.left_out if t.file_row_index == number)
+    left_out = result.left_out if result.added is None else result.added.left_out
+    return next(t for t in left_out if t.file_row_index == number)
+
+
+def _in_force(session: Session, imp: Import, day: date) -> bool:
+    """Whether the import still says what the account has on that day. A batch does; a manual file
+    until a later one replaces it."""
+    if imp.parser_version not in FILE_VERSIONS:
+        return True
+    assert imp.account_id is not None
+    return imp in added_rows.files_in_force(session, imp.account_id, day)
 
 
 def _left_elsewhere(
@@ -298,12 +317,14 @@ def _left_elsewhere(
         if not numbers:
             continue
         result = service.read_again(other)
+        numbers = [
+            n for n in numbers if _in_force(service.session, other, _left_row(result, n).value_date)
+        ]
         offered = {
             number: _left_row(result, number)
             for number in numbers
-            if _kind(service, imp, other, result, _left_row(result, number).value_date,
-                     period_stays) is not None
-        }  # fmt: skip
+            if _may_go(service, imp, other, result, _left_row(result, number), period_stays)
+        }
         half = set(unpaired_conversions([*result.transactions, *offered.values()]))
         for number in numbers:
             row = _left_row(result, number)
@@ -340,6 +361,18 @@ def _kind(
     return decided if isinstance(decided, Kind) else None
 
 
+def _may_go(
+    service: ImportService, removed: Import, imp: Import, result: ParseResult,
+    row: ParsedTransaction, period_stays: bool,
+) -> bool:  # fmt: skip
+    """Whether the row can be added on its day once `removed` is gone. A manual file's row is what
+    its file says, history or a correction, so only where that may be."""
+    kind = _kind(service, removed, imp, result, row.value_date, period_stays)
+    if kind is None or result.added is not None:
+        return kind is not None
+    return row.raw_action.startswith(added_rows.PREFIXES[kind])
+
+
 def removal(service: ImportService, imp: Import) -> Removal:
     """What removing the rows of a saved batch does, or what a mortgage's document says."""
     if imp.parser_version == PREPARED_MORTGAGE:
@@ -349,7 +382,10 @@ def removal(service: ImportService, imp: Import) -> Removal:
     if imp.status is not ImportStatus.COMMITTED or not rows:
         raise ImportError_("it has no rows to remove")
     assert imp.account_id is not None
-    others = [o for o in added_rows.batches(service.session, imp.account_id) if o.id != imp.id]
+    others = [
+        *(o for o in added_rows.batches(service.session, imp.account_id) if o.id != imp.id),
+        *added_rows.files(service.session, imp.account_id),
+    ]
     needed = [
         NeedsPeriod(other.id, source_of(other), count)
         for other, count in added_rows.needing(service.session, imp)
@@ -521,6 +557,18 @@ def _add_back(
     imp = service.session.get_one(Import, import_id)
     result = service.read_again(imp)
     given = added_rows.answers(imp)
+    same = {n: key for n, key in given[SAME].items() if int(n) not in numbers}
+    left_out = [n for n in given[LEFT_OUT] if n not in numbers]
+    if result.added is None:
+        _add_back_to_file(service, imp, result, numbers)
+        imp.summary_json = {
+            **(imp.summary_json or {}),
+            "rows": len(result.transactions) + len(numbers),
+            ADDED: {**given, SAME: same, LEFT_OUT: left_out},
+        }
+        service.session.flush()
+        service.record_matches(imp)
+        return
     kinds = dict(given[KINDS])
     for number in sorted(numbers):
         row = _left_row(result, number)
@@ -528,9 +576,8 @@ def _add_back(
         assert kind is not None  # offered
         row.raw_action = f"{added_rows.PREFIXES[kind]}{action_of(row.raw_action)}"
         kinds[str(number)] = kind.value
-        service.save_row(imp, row)
-    same = {n: key for n, key in given[SAME].items() if int(n) not in numbers}
-    left_out = [n for n in given[LEFT_OUT] if n not in numbers]
+        assert row.external_id is not None
+        service.save_row(imp, row, row.external_id)
     imp.summary_json = {
         **(imp.summary_json or {}),
         "rows": len(kinds),
@@ -538,3 +585,32 @@ def _add_back(
     }
     service.session.flush()
     service.record_matches(imp)
+
+
+def _add_back_to_file(
+    service: ImportService, imp: Import, result: ParseResult, numbers: set[int]
+) -> None:
+    """Save rows of a manual file that were left out of it. Of rows equal in all that a fingerprint
+    looks at, each takes one that no saved row has: a rebuild gives the same ones, in the file's
+    order."""
+    assert imp.account_id is not None
+    rows = sorted(
+        [*result.transactions, *(_left_row(result, n) for n in numbers)],
+        key=lambda t: t.file_row_index,
+    )
+    identities = [RowIdentity.of(row) for row in rows]
+    prints = fingerprints(imp.account_id, identities)
+    equal = [fingerprints(imp.account_id, [i])[0] for i in identities]  # the same for equal rows
+    there = set(
+        service.session.scalars(
+            select(Transaction.fingerprint).where(
+                Transaction.account_id == imp.account_id, Transaction.fingerprint.in_(prints)
+            )
+        )
+    )
+    free = [(e, fp) for e, fp in zip(equal, prints, strict=True) if fp not in there]
+    for of, row in zip(equal, rows, strict=True):
+        if row.file_row_index in numbers:
+            taken = next(f for f in free if f[0] == of)
+            free.remove(taken)
+            service.save_row(imp, row, taken[1])

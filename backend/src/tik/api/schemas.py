@@ -1128,6 +1128,20 @@ class AddedRowOut(BaseModel):
     )
 
 
+class FileRowOut(BaseModel):
+    """A row of a manual file that looks like one a saved batch added, and what was said of it."""
+
+    number: int = Field(description="its row in the file: what the notes and the answers name")
+    row: AlikeOut
+    alike: list[AlikeOut] = Field(description="what it may be the same as: to be answered")
+    different: list[AlikeOut] = Field(description="what a person said it isn't the same as")
+    same_as: AlikeOut | None = Field(description="what it was left out as the same as")
+    same_gone: bool = Field(
+        description="it was left out as the same as a movement that isn't there any more: to be "
+        "kept"
+    )
+
+
 class StatedTotalOut(BaseModel):
     """A total that the document states, beside what the rows come to."""
 
@@ -1320,6 +1334,9 @@ class PreviewOut(BaseModel):
         "file can be approved together with others (`batch` in the commit)"
     )
     token: str = Field(description="stands for what this preview says: `seen` in a batch commit")
+    file_rows: list[FileRowOut] = Field(
+        default=[], description="of a manual file: its rows that look like ones a batch added"
+    )
     added: AddedBatchOut | None = Field(
         default=None, description="a batch of rows that an assistant prepared; null for a file"
     )
@@ -1372,13 +1389,13 @@ class ImportOut(BaseModel):
 
 
 class AddedAnswerIn(In):
-    """What a person says of rows of a batch that waits."""
+    """What a person says of rows of a batch, or of a manual file, that waits."""
 
     rows: list[int] = Field(min_length=1, max_length=200)
     answer: Literal["leave_out", "reset", "same", "different"] = Field(
         description="leave_out; reset: keep it, and ask again what was answered about it; same or "
         "different: of one row, beside the movement `other`. Of a property's values and "
-        "of similar sales only the first two"
+        "of similar sales only the first two; of a manual file's rows not the first"
     )
     other: str | None = Field(default=None, max_length=64, description="the movement's `key`")
 

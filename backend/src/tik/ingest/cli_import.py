@@ -27,6 +27,9 @@ from tik.db.session import open_database
 from tik.importers.base import ParseError, ReportFile, dmy_date
 from tik.importers.detect import UnrecognizedFormatError
 from tik.importers.kraken import LOCAL_TZ
+from tik.ingest import added_answers
+from tik.ingest.added_answers import Answer
+from tik.ingest.added_checks import Alike, BatchCheck
 from tik.ingest.assign import (
     CONFIRM_REASONS,
     MATCH_REASONS,
@@ -147,6 +150,7 @@ def _one(service: ImportService, file: ReportFile, options: Options, ask: Ask, o
         if preview.account_id is None or options.account_id is not None:
             _assign_account(service, imp.id, service.preview(imp.id), options, ask, out)
         _set_dates(service, imp.id, service.preview(imp.id), options, ask, out, file)
+        _ask_alike(service, imp, options, ask)
         preview = service.preview(imp.id)
         if preview.blockers:
             raise Stop("; ".join(preview.blockers))
@@ -371,6 +375,32 @@ def _set_dates(
             raise Stop("no holdings date")
         out(f"holdings date: {as_of:%d/%m/%Y}")
         service.update(imp_id, as_of=as_of)
+
+
+def _ask_alike(service: ImportService, imp: Import, options: Options, ask: Ask) -> None:
+    """Whether each row of a manual file that looks like one an assistant's batch added is the same
+    movement, a pair at a time: an answer can settle or change the next."""
+    while True:
+        check = service.preview(imp.id).check or BatchCheck()
+        asked = [(number, row.alike[0]) for number, row in check.rows.items() if row.alike]
+        if not asked:
+            return
+        number, other = asked[0]
+        if options.assume_yes:
+            raise Stop("rows look like ones already added; run without --yes to say of each")
+        said = ask(
+            f"Row {number} ({_movement(check.of_file[number])}) looks like one that was added "
+            f'from "{other.source}" ({_movement(other)}). Is it the same one, so that this row is '
+            "left out? [y/n] "
+        ).strip().lower()  # fmt: skip
+        if said not in ("y", "yes", "n", "no"):
+            raise Stop("a row that looks like one already added was left unanswered")
+        how = Answer.SAME if _yes(said) else Answer.DIFFERENT
+        added_answers.answer(service, imp, [number], how, other.key)
+
+
+def _movement(of: Alike) -> str:
+    return f"{of.day:%d/%m/%Y} {of.raw_action} {of.amount} {of.currency}"
 
 
 BASIS = {

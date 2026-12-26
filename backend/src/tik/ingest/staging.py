@@ -198,7 +198,7 @@ class PreviewChangedError(ImportError_):
 
 
 # What a file imported again keeps from its first import: what the user gave it.
-REFRESH_KEEPS = ("period_source", "row_dates")
+REFRESH_KEEPS = ("period_source", "row_dates", added_rows.ADDED)
 FETCHED = "fetched"  # in summary_json: "kraken" / "ibkr" for a report tik fetched itself
 FETCHED_BY = "fetched_by"  # hosted: the id of the user whose keys fetched it
 RAW_RESTORED = "raw_restored"  # an upload put back a missing raw copy of an imported file
@@ -284,7 +284,8 @@ class Preview:
     redated: int = 0  # after commit: rows whose date matching moved (ingest/estimates.py)
     added: bool = False  # a batch an assistant prepared: with no `covers` it has no period to set
     batch: AddedBatch | None = None  # what the batch says beside its rows ...
-    check: added_checks.BatchCheck | None = None  # ... and what is checked while it waits
+    # ... and what is checked while it waits; of a manual file, only its rows beside added ones
+    check: added_checks.BatchCheck | None = None
     values: added_values.ValueCheck | None = None  # of a batch of a property's values instead
     sales: added_sales.SalesCheck | None = None  # or of similar homes' sales
     mortgage: PreparedMortgage | None = None  # or a mortgage's document
@@ -610,11 +611,18 @@ class ImportService(Matching):
     def _as_answered(self, imp: Import, result: ParseResult) -> None:
         """A batch's rows as answered: without those left out, each as history or a correction.
         A saved batch recorded which; until then each row's day says it (a row that can't be added
-        there stays history: the preview refuses it)."""
-        if result.added is None:
-            return
+        there stays history: the preview refuses it). A manual file goes only without the rows
+        left out as the same as an added one."""
         given = added_rows.answers(imp)
         left_out = set(given.get(added_rows.LEFT_OUT) or ())
+        if result.added is None:
+            if left_out and imp.parser_version in added_rows.FILE_VERSIONS:
+                out = [t for t in result.transactions if t.file_row_index in left_out]
+                result.left_out = out
+                result.transactions = [
+                    t for t in result.transactions if t.file_row_index not in left_out
+                ]
+            return
         result.added.left_out = [t for t in result.transactions if t.file_row_index in left_out]
         result.transactions = [t for t in result.transactions if t.file_row_index not in left_out]
         result.added.unclear = [u for u in result.added.unclear if u.file_row_index not in left_out]
@@ -2155,6 +2163,9 @@ class ImportService(Matching):
             d = preview.diff
             if (imp.parser_version or "").startswith(MANUAL_PREFIX):
                 preview.warnings += self._same_removed(imp.account_id, d)
+                if self._replaying != imp.id:  # a rebuild repeats the answers and asks nothing
+                    assert account is not None
+                    self._preview_file_beside_added(preview, imp, account, result, d)
             if (
                 account is not None
                 and account.account_kind is AccountKind.PROPERTY
@@ -2320,6 +2331,58 @@ class ImportService(Matching):
             if (owed := self._manager_owed(account, result, preview.diff)) is not None:
                 preview.warnings.append(owed)
 
+    def _preview_file_beside_added(
+        self,
+        preview: Preview,
+        imp: Import,
+        account: Account,
+        result: ParseResult,
+        d: Diff[Transaction, ParsedTransaction],
+    ) -> None:
+        """A manual file doesn't replace the rows that saved batches added, so of each row that
+        looks like one of them it is asked whether it is the same movement."""
+        coming = [(k.fingerprint, k.item) for k in [*d.added, *(new for _, new in d.changed)]]
+        preview.check = check = added_checks.check_file(
+            self.session, imp, account, result.left_out, coming
+        )
+        if alike := [n for n, r in check.rows.items() if r.alike]:
+            preview.conflicts.append(self._alike_note(alike))
+        if gone := [n for n, r in check.rows.items() if r.same_gone]:
+            rows = ", ".join(map(str, gone))
+            preview.conflicts.append(
+                Note(
+                    "file_rows_same_gone",
+                    f"row(s) {rows} were left out as the same as a movement that isn't in tik any "
+                    "more: keep them",
+                    rows=rows,
+                )
+            )
+        if result.left_out:  # the parser has checked the file as it is written
+            preview.conflicts += self._half_conversions(result)
+        preview.warnings += self._twice(check)
+
+    @staticmethod
+    def _alike_note(alike: list[int]) -> Note:
+        rows = ", ".join(map(str, alike))
+        return Note(
+            "added_rows_alike",
+            f"row(s) {rows} look like movements that tik has, or that wait to be "
+            "saved: say of each whether it is the same one",
+            rows=rows,
+        )
+
+    @staticmethod
+    def _half_conversions(result: ParseResult) -> list[Note]:
+        return [
+            Note(
+                "added_conversion_unpaired",
+                f"{day:%d/%m/%Y}: a conversion needs both its rows, the currency paid and the "
+                "currency received: keep both or leave both out",
+                day=day,
+            )
+            for day in unpaired_conversions(result.transactions)
+        ]
+
     def _same_removed(self, account_id: int, d: Diff[Transaction, ParsedTransaction]) -> list[Note]:
         """The file drops rows that a saved batch left its own out for, as the same movement: then
         neither has it. (An official report that replaces one holds the movement itself.)"""
@@ -2373,14 +2436,7 @@ class ImportService(Matching):
             return ", ".join(map(str, of))
 
         if alike := [n for n, r in check.rows.items() if r.alike]:
-            out.append(
-                Note(
-                    "added_rows_alike",
-                    f"row(s) {rows(alike)} look like movements that tik has, or that wait to be "
-                    "saved: say of each whether it is the same one",
-                    rows=rows(alike),
-                )
-            )
+            out.append(ImportService._alike_note(alike))
         if gone := [n for n, r in check.rows.items() if r.same_gone]:
             out.append(
                 Note(
@@ -2493,16 +2549,7 @@ class ImportService(Matching):
                     rows=rows,
                 )
             out.append(note)
-        for day in unpaired_conversions(result.transactions):
-            out.append(
-                Note(
-                    "added_conversion_unpaired",
-                    f"{day:%d/%m/%Y}: a conversion needs both its rows, the currency paid and the "
-                    "currency received: keep both or leave both out",
-                    day=day,
-                )
-            )
-        return out
+        return out + self._half_conversions(result)
 
     def _snapshot_preview(self, preview: Preview, imp: Import, result: ParseResult) -> None:
         """What committing the report's holdings and cash on its date replaces. Holdings or cash
@@ -3199,21 +3246,21 @@ class ImportService(Matching):
         )
 
     def read_again(self, imp: Import) -> ParseResult:
-        """A saved batch of added rows, with its answers (`ingest/added_answers.py`)."""
+        """A saved batch of added rows, or a manual file, with its answers
+        (`ingest/added_answers.py`)."""
         return self._parse(imp)
 
     def reports_for(self, imp: Import, result: ParseResult) -> added_rows.Reports:
         return self._reports(imp, result)
 
-    def save_row(self, imp: Import, row: ParsedTransaction) -> None:
-        """Save one more row of a batch that was saved: its security as the batch's own commit
+    def save_row(self, imp: Import, row: ParsedTransaction, fingerprint: str) -> None:
+        """Save one more row of an import that was saved: its security as the import's own commit
         finds it."""
-        assert row.external_id is not None
         one = ParseResult(imp.institution or Institution.OTSAR, ReportKind.TRANSACTIONS, "")
         one.transactions = [row]
         self._decide(imp, one)
         self._settle_currencies(one, imp.id)
-        self._add_row(imp, row, row.external_id)
+        self._add_row(imp, row, fingerprint)
         self._plan, self._recorded = Plan(), {}
         self.session.flush()
 

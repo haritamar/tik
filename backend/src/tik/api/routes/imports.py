@@ -818,7 +818,8 @@ def answer_added_rows(
 ) -> ImportOut:
     """Settle what a batch that an assistant prepared asks: rows, a property's values or
     similar sales to leave out, whether a row is a movement tik has, totals that don't agree, what
-    is asked about the sales. Returns the new preview.
+    is asked about the sales. And of a manual file, whether a row is one that a batch added.
+    Returns the new preview.
     409 `preview_changed` when what the answer is about isn't there any more."""
     lock_portfolio(session, portfolio)
     session.expire_all()
