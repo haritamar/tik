@@ -1260,6 +1260,7 @@
       "kind": "Suggested change",
       "question": "{{field}} of {{security}}: {{suggested}} is suggested, and tik has {{stored}}. Use the suggested value?",
       "questionUnknown": "{{field}} of {{security}}: {{suggested}} is suggested, and tik has none. Save it?",
+      "questionNoTicker": "Someone suggests that {{security}} has no Yahoo ticker. Save that?",
       "why": "Someone who holds this security suggested it, and nothing changes until you answer. Open a link to check the value; tik didn't open it. Your answer applies to every portfolio that has the security.",
       "far": "This is far from the nearest price tik has, {{nearest}}. The unit may be wrong.",
       "accept": "Use the suggested value",
@@ -3673,7 +3674,9 @@
       "asset_class": "Asset class",
       "region": "Region",
       "style": "Style",
-      "manager": "Manager"
+      "manager": "Manager",
+      "kind": "Kind",
+      "no_ticker": "Yahoo ticker"
     },
     "choose": "Choose from the list",
     "badValue": "Fill in the value: a number where one is asked for, like 0.85.",
@@ -3701,6 +3704,7 @@
     "approvedNote": "The administrator approved these values, which were suggested with a source:",
     "links": "Where it is stated",
     "guaranteedBonds": "Bonds, guaranteed (designated bonds)",
+    "noTicker": "none",
     "mixed": "Mixed",
     "errors": {
       "bad_link": "The link must start with https:// and lead to a public website.",

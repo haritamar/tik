@@ -186,6 +186,13 @@ def _foreign_bond(session: Session, portfolio_id: int, security_id: int) -> bool
     )
 
 
+def enter_kind(session: Session, security: Security, kind: SecurityKind) -> None:
+    """Keep a person's answer, for everyone who holds the security: also one that an admin
+    accepted as a suggestion (`tik.shared_facts`). Doesn't commit."""
+    security.kind, security.kind_source = kind, KindSource.MANUAL
+    session.flush()
+
+
 def answer_kind(
     session: Session, portfolio_id: int, is_admin: bool, can_manage: bool, security_id: int,
     kind: SecurityKind, replaces: SecurityKind | None = None,
@@ -215,9 +222,7 @@ def answer_kind(
     if found is not None and not (found.shared or found.found or can_manage):
         raise KindNotAManagerError
     before()
-    security = session.get_one(Security, security_id)
-    security.kind, security.kind_source = kind, KindSource.MANUAL
-    session.flush()
+    enter_kind(session, session.get_one(Security, security_id), kind)
 
 
 def shared_open(session: Session) -> list[int]:

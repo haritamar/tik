@@ -23,7 +23,7 @@ from tik.connector.proposing import still_allowed
 from tik.db.enums import PriceUnit, SecurityKind, SuggestionField
 from tik.db.models import Security
 from tik.ingest.claims import lock_securities
-from tik.shared_facts import CHOICES, Fact, FactError, Today
+from tik.shared_facts import CHOICES, NOT_YET, Fact, FactError, Today
 from tik.suggestions import MOST_OPEN, REASON, NotTheirsError, NotWaitingError
 
 IDS = "suggestion:"  # and the number of the sender's own row
@@ -53,7 +53,9 @@ class SuggestedFact(BaseModel):
     value: str = Field(
         min_length=1, max_length=100,
         description="a plain number with no sign of percent or currency, a code, or one of: "
-        + "; ".join(f"{f.value}: {', '.join(codes)}" for f, codes in CHOICES.items()),
+        + "; ".join(
+            f"{f.value}: {', '.join(codes)}" for f, codes in CHOICES.items() if f not in NOT_YET
+        ),
     )  # fmt: skip
     day: dt.date | None = Field(
         default=None, description="a price's day, or the first day of trading after a split"

@@ -1600,7 +1600,14 @@ function SuggestionCard({ item, answer, onAnswer }: CardProps<"suggestion">) {
     <QuestionCard
       id={item.id}
       kind={t("data.suggested.kind")}
-      question={t(stored ? "data.suggested.question" : "data.suggested.questionUnknown", values)}
+      question={t(
+        field === "no_ticker"
+          ? "data.suggested.questionNoTicker"
+          : stored
+            ? "data.suggested.question"
+            : "data.suggested.questionUnknown",
+        values,
+      )}
       why={
         <>
           {numbers.length > 0 && (

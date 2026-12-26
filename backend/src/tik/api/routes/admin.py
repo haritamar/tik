@@ -291,7 +291,7 @@ def answer_security_question(
         backup_database(session, settings, "answer")
     claim = session.get(SecurityClaim, claim_id)
     beside = None
-    if claim is not None and claim.field is ClaimField.CURRENCY:
+    if claim is not None and claim.field in suggestions.BOTH:
         claims.lock_securities(session, claim.security_id)
         beside = suggestions.beside_claims(session, [claim]).get(claim_id)
     if {k.url for k in beside.links} != set(body.links) if beside else body.links:
