@@ -2937,3 +2937,288 @@ def test_show_from_the_command_line(monkeypatch: pytest.MonkeyPatch) -> None:
     shown: list[int] = []
     monkeypatch.setattr(orc, "show", lambda n: shown.append(n) or 0)
     assert orc.main(["show", "5"]) == 0 and shown == [5]
+
+
+# --- Claims with no worker (#517) -----------------------------------------------------------
+
+CLONE = "0123456789abcdef"
+MINE = f"Claimed: branch issue-7, worktree ../tik-issue-7 {orc.HEADLESS}, clone {CLONE}."
+THEIRS = MINE.replace(CLONE, "f" * 16)
+
+
+def claimed_by(
+    *comments: dict[str, Any], sessions: tuple[dict[str, Any], ...] = (), **overrides: Any
+) -> tuple[Any, FakeGh]:
+    """A runner of clone CLONE; issue 7 is claimed as the comments say."""
+    gh = FakeGh([raw(7, "in-progress", "ready", body=body("`a`"))], {7: list(comments)})
+    runner = runner_with(gh, FakeClaude(*sessions), **overrides)
+    runner.clone = CLONE
+    return runner, gh
+
+
+def deleted(gh: FakeGh) -> set[str]:
+    return {p.rsplit("/", 1)[1] for p, a in gh.calls if a == ("-X", "DELETE")}
+
+
+def test_a_claim_with_no_session_goes_back_in_the_queue(capsys: pytest.CaptureFixture[str]) -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    assert runner.look() and gh.writes() == []  # one look isn't enough
+    assert runner.look()
+    assert deleted(gh) == {"in-progress"}
+    last = gh.comments[7][-1]["body"]
+    assert last.startswith("Released: the orchestrator found no worker session")
+    assert "stays `ready`" in last and CLONE not in last
+    assert "#7 was claimed with no worker session: released, still ready" in capsys.readouterr().out
+    assert runner.workerless == {} and runner.failed == set()
+
+
+def test_a_claim_is_released_only_after_ten_minutes() -> None:
+    runner, gh = claimed_by(claim(1, MINE, timedelta(minutes=9)))
+    for _ in range(3):
+        assert runner.look()
+    assert gh.writes() == []
+    gh.comments[7][0]["created_at"] = now(timedelta(minutes=11))
+    assert runner.look()
+    assert deleted(gh) == {"in-progress"}
+
+
+@pytest.mark.parametrize("left", ["branch", "pull"])
+def test_a_claim_whose_worker_left_work_goes_to_the_maintainer(left: str) -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    if left == "branch":
+        gh.pushes["issue-7"] = now(HOUR)
+    else:
+        gh.pulls[7] = [pull_from(70, "owner/tik")]
+    runner.look()
+    runner.look()
+    assert deleted(gh) == {"in-progress", "ready"}
+    assert ("-f", "labels[]=needs-maintainer") in [a for _, a in gh.writes()]
+    named = "Its branch `issue-7` is on GitHub" if left == "branch" else "Its PR #70 is still open"
+    assert named in gh.comments[7][-1]["body"]
+
+
+@pytest.mark.parametrize(
+    ("label", "removed", "asked"),
+    [
+        ("needs-maintainer", {"in-progress"}, False),
+        ("on-hold", {"in-progress", "ready"}, False),
+        (None, {"in-progress", "ready"}, True),  # else it would have no status label
+    ],
+)
+def test_a_claim_with_no_session_leaves_one_status_label(
+    label: str | None, removed: set[str], asked: bool
+) -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    gh.pushes = {"issue-7": now(HOUR)} if label else {}
+    names = ["in-progress", *(["ready", label] if label else [])]
+    gh.issues[0]["labels"] = [{"name": n} for n in names]
+    runner.look()
+    runner.look()
+    assert deleted(gh) == removed
+    assert (("-f", "labels[]=needs-maintainer") in [a for _, a in gh.writes()]) == asked
+
+
+@pytest.mark.parametrize(
+    "comments",
+    [
+        [claim(1, THEIRS, HOUR)],  # another clone's
+        [ours(HOUR)],  # headless, from before the IDs
+        [claim(1, ago=HOUR)],  # made by hand
+        [claim(1, MINE, HOUR), claim(2, ago=HOUR)],  # a newer one by someone else
+        [claim(1, ago=HOUR), claim(2, MINE, HOUR)],  # an earlier live one, whose label it is too
+        [claim(1, MINE, HOUR), claim(2, "Released: done", HOUR)],
+        [claim(1, MINE, HOUR) | STRANGER],
+        [],
+    ],
+)
+def test_no_other_claim_is_released(comments: list[dict[str, Any]]) -> None:
+    runner, gh = claimed_by(*comments)
+    for _ in range(3):
+        assert runner.look()
+    assert gh.writes() == [] and runner.workerless == {}
+
+
+def test_a_lapsed_claim_or_our_own_below_does_not_keep_ours() -> None:
+    for below in (claim(1, ago=timedelta(days=3)), claim(1, MINE, HOUR)):
+        runner, gh = claimed_by(below, claim(2, MINE, HOUR))
+        runner.look()
+        runner.look()
+        assert deleted(gh) == {"in-progress"}
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [
+        session(7, ago=2 * HOUR),
+        session(7, "done", ago=2 * HOUR),
+        session(7, "done", pid=None, ago=2 * HOUR),
+        session(7, "done", name="renamed"),
+        session(7, "done", cwd="/elsewhere"),
+    ],
+)
+def test_a_claim_with_a_listed_session_is_not_released_for_having_none(
+    listed: dict[str, Any],
+) -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR), sessions=(listed,))
+    runner.looked = True  # so an ended one is not taken over
+    for _ in range(3):
+        assert runner.look()
+    assert gh.writes() == [] and runner.workerless == {}
+
+
+def test_a_session_or_a_new_claim_starts_the_count_again() -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    runner.look()
+    runner.cli.sessions = [session(7, "done")]
+    runner.look()
+    runner.cli.sessions = []
+    runner.look()
+    assert gh.writes() == []
+    gh.comments[7] += [claim(2, "Released: x", HOUR), claim(3, MINE, HOUR)]
+    runner.look()
+    assert gh.writes() == []
+    runner.look()
+    assert deleted(gh) == {"in-progress"}
+
+
+def test_a_worker_or_an_unsure_launch_keeps_its_claim() -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    work_on(runner, 7)
+    for _ in range(3):
+        runner.check_claims([])
+    runner.workers.clear()
+    runner.unsure[7] = orc.Issue.from_api(raw(7))
+    for _ in range(3):
+        runner.check_claims([])
+    assert gh.writes() == [] and runner.workerless == {}
+
+
+def test_no_claim_is_released_when_the_sessions_cannot_be_listed() -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    runner.look()
+    runner.cli.fail.add("agents")
+    for _ in range(3):
+        assert not runner.look()
+    assert gh.writes() == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "issues?state=open&labels=in-progress&per_page=100&page=1",
+        "issues/7/comments?per_page=100&page=1",
+        "commits/heads/issue-7",
+        "pulls?head={owner}:issue-7&state=open&per_page=10",
+    ],
+)
+def test_no_claim_is_released_when_github_cannot_say(path: str) -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    runner.look()
+    gh.fail.add("repos/{owner}/{repo}/" + path)
+    for _ in range(3):
+        assert runner.look()  # the workers were read, so others may still start
+    assert gh.writes() == []
+    gh.fail.clear()
+    runner.look()
+    assert deleted(gh) == {"in-progress"}
+
+
+def test_a_dry_run_lists_claims_with_no_session(capsys: pytest.CaptureFixture[str]) -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR), dry_run=True)
+    assert runner.run() == 0
+    out = capsys.readouterr().out
+    assert "claim  #7 Issue 7: claimed from here, no session: a run releases it" in out
+    assert gh.writes() == []
+
+
+def test_a_run_waits_to_release_a_claim_then_starts_the_issue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    started: list[int] = []
+    monkeypatch.setattr(runner, "start", lambda i: started.append(i.number))
+
+    def sleep(_: float) -> None:
+        if deleted(gh):
+            raise KeyboardInterrupt
+        assert started == [] and 7 in runner.workerless
+
+    def gone(path: str, *args: str) -> Any:
+        answer = gh(path, *args)
+        if args == ("-X", "DELETE"):
+            gh.issues[0]["labels"] = [{"name": "ready"}]
+        return answer
+
+    runner.gh = gone
+    monkeypatch.setattr(orc.time, "sleep", sleep)
+    assert runner.run() == 0
+    assert started == [7]
+
+
+def test_a_refused_release_does_not_keep_the_run_going() -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    gh.fail.add("repos/{owner}/{repo}/issues/7/labels/in-progress")
+    assert runner.run() == 0
+    assert runner.failed == {7} and len(gh.comments[7]) == 1
+    tries = len([a for _, a in gh.calls if a == ("-X", "DELETE")])
+    for _ in range(3):
+        assert runner.look()
+    assert len([a for _, a in gh.calls if a == ("-X", "DELETE")]) == tries == 1
+
+
+def test_a_run_waits_to_release_the_claim_of_a_failed_start() -> None:
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    runner.failed.add(7)  # its claim couldn't be read back, say
+    assert runner.run() == 0
+    assert deleted(gh) == {"in-progress"}
+
+
+def test_a_release_cut_short_still_names_the_work_left() -> None:
+    """Labelled `needs-maintainer`, then refused: the next run finishes it."""
+    runner, gh = claimed_by(claim(1, MINE, HOUR))
+    gh.issues[0]["labels"] = [{"name": "in-progress"}, {"name": "needs-maintainer"}]
+    gh.pushes["issue-7"] = now(HOUR)
+    runner.look()
+    runner.look()
+    assert deleted(gh) == {"in-progress"}
+    last = gh.comments[7][-1]["body"]
+    assert "Its branch `issue-7` is on GitHub" in last and "label it `ready` again" in last
+
+
+def test_the_claim_carries_the_clones_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    gh = FakeGh([raw(7, "ready")], {})
+    runner = launching(monkeypatch, gh, FakeClaude())
+    runner.clone = CLONE
+    runner.start(orc.Issue.from_api(raw(7, "ready")))
+    assert gh.comments[7][0]["body"] == MINE
+    # What reads a claim reads it with the ID too.
+    [mine] = orc.open_claims(gh.comments[7])
+    assert orc.own_claim(gh.comments[7], orc.Session.from_json(session(7))) == mine["id"]
+    gh.comments[7][0]["created_at"] = now(3 * orc.CLAIM_LIFE)
+    gh.pushes["issue-7"] = now(HOUR)
+    assert orc.last_activity(gh, 7) == orc.stamp(gh.pushes["issue-7"])  # its branch is still read
+
+
+def test_the_clones_id_is_kept_in_its_git_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clone, tree = tmp_path / "tik", tmp_path / "tree"
+    subprocess.run(["git", "init", "-q", str(clone)], check=True)
+    git(clone, "-c", "user.name=t", "-c", "user.email=t@example.com",
+        "commit", "-q", "--allow-empty", "-m", "start")  # fmt: skip
+    git(clone, "worktree", "add", "-q", str(tree))
+    monkeypatch.setattr(orc, "REPO", clone)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude.one"))
+    assert orc.clone_id(create=False) is None and "cloneid" not in git(clone, "config", "--list")
+    made = orc.clone_id(create=True)
+    assert orc.CLONE.search(f"{orc.HEADLESS}, clone {made}.")[1] == made
+    assert orc.clone_id(create=True) == orc.clone_id(create=False) == made
+    monkeypatch.setattr(orc, "REPO", tree)
+    assert orc.clone_id(create=False) == made  # shared by the worktrees
+    # Another setup lists other sessions, so its claims aren't this one's to judge.
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude.two"))
+    assert orc.clone_id(create=False) is None
+    assert orc.clone_id(create=True) not in {None, made}
+    monkeypatch.setattr(orc, "REPO", tmp_path / "missing")
+    assert orc.clone_id(create=True) is None
+    assert "can't keep this clone's ID" in capsys.readouterr().out

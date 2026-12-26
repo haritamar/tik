@@ -20,7 +20,8 @@ session"), labels it `needs-maintainer`, releases the claim and exits. A worker 
 way without closing the issue, or runs past --max-hours, has its claim released, `ready`
 removed, so it isn't retried, and `needs-maintainer` added, so it isn't forgotten (#332). One that
 Claude's usage limit stopped (its transcript's last reply says so) leaves its issue `ready`
-instead, and nothing starts until the limit has reset (#432).
+instead, and nothing starts until the limit has reset (#432). A claim this clone posted that has no
+session at all (the orchestrator was killed before the worker started, say) is released too (#517).
 
 Before choosing, `run` checks each ready issue (`check`, old#562): a "Touches" section of backticked
 paths, none of them a very wide folder (`WIDE`, #434), and a "Depends on" of issue numbers or
@@ -64,6 +65,7 @@ import json
 import os
 import posixpath
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -88,7 +90,9 @@ FIX_TIMEOUT = 15 * 60  # seconds a fixer may take
 FIX_TURNS = 20
 FIX_LAUNCH = 60  # seconds: a fixer failing sooner never got going (not an attempt)
 HEADLESS = "(headless worker, scripts/orchestrate.py)"  # in the claim comments this script posts
+CLONE = re.compile(re.escape(HEADLESS) + r", clone ([0-9a-f]{16})\b")  # which clone claimed (#517)
 SETUP_KEY = "tik.claudeConfigDir"
+NO_WORKER = timedelta(minutes=10)  # the least age of a claim released for having no session
 GRACE = timedelta(minutes=15)  # for someone attached who interrupted a worker to write to it
 # The same for one still listed as `working`: it may have set itself a wake-up (at most an hour).
 # Only a look that finds it busy starts this again, so it doesn't cover a chain of short wake-ups.
@@ -705,9 +709,14 @@ class Reply:
     resets: datetime | None  # when it says that the usage limit was reached: when that resets
 
 
-def transcripts_root() -> Path:
+def setup_dir() -> Path:
+    """The folder of the Claude Code setup in use."""
     config = os.environ.get("CLAUDE_CONFIG_DIR")
-    return (Path(config) if config else Path.home() / ".claude") / "projects"
+    return Path(config) if config else Path.home() / ".claude"
+
+
+def transcripts_root() -> Path:
+    return setup_dir() / "projects"
 
 
 def folder_name(path: Path) -> str:
@@ -831,6 +840,16 @@ def newest_by_issue(sessions: list[Session]) -> dict[int, Session]:
     return newest
 
 
+def has_session(number: int, sessions: list[Session]) -> bool:
+    """Whether any session may be this issue's, running or ended: by its name or its folder alone,
+    since a claim is released only when there is none."""
+    folder = worktree_of(number)
+    return any(
+        s.name == f"issue-{number}" or (s.cwd and Path(s.cwd).resolve().is_relative_to(folder))
+        for s in sessions
+    )
+
+
 def newest_retro(sessions: list[Session]) -> Session | None:
     """The newest retro session of this clone, running or not: like the lock and the workers, the
     same whichever worktree the orchestrator runs from."""
@@ -852,6 +871,11 @@ def own_claim(comments: list[dict[str, Any]], session: Session) -> int | None:
     return int(claims[-1]["id"])
 
 
+def posted_by(claim: dict[str, Any], clone: str) -> bool:
+    match = CLONE.search(claim["body"])
+    return match is not None and match[1] == clone
+
+
 class Runner:
     def __init__(
         self, args: argparse.Namespace, gh: Gh = gh_api, cli: Callable[..., str] = claude_cli
@@ -860,6 +884,11 @@ class Runner:
         self.gh = gh
         self.cli = cli
         self.command = "claude"  # as a person types it: see `use_setup`
+        self.clone: str | None = None  # this clone's ID in its claims (`clone_id`), set by `main`
+        # Issues this clone claimed that have no session (#517): the issue, the claim's id and the
+        # looks in a row that found none.
+        self.workerless: dict[int, tuple[Issue, int, int]] = {}
+        self.refused: set[int] = set()  # those GitHub refused to release: not tried again
         self.looked = False  # the sessions were listed at least once
         self.unsure: dict[int, Issue] = {}  # claimed, and not known whether a worker started
         self.workers: dict[int, Worker] = {}
@@ -1118,11 +1147,12 @@ class Runner:
     def post_claim(self, issue: Issue, branch: str, worktree: Path) -> int:
         """Label and comment as ship-pr step 0 says; the claim comment's id."""
         path = f"repos/{{owner}}/{{repo}}/issues/{issue.number}"
+        mark = f"{HEADLESS}, clone {self.clone}" if self.clone else HEADLESS
         self.gh(f"{path}/labels", "-f", f"labels[]={CLAIMED}")
         mine = self.gh(
             f"{path}/comments",
             "-f",
-            f"body=Claimed: branch {branch}, worktree ../{worktree.name} {HEADLESS}.",
+            f"body=Claimed: branch {branch}, worktree ../{worktree.name} {mark}.",
         )
         return int(mine["id"])
 
@@ -1266,17 +1296,31 @@ class Runner:
         """The open PR of branch issue-N of this repo (never a fork's), draft or not. None too
         when GitHub can't say: the issue is released all the same."""
         try:
-            pulls = self.gh(
-                f"repos/{{owner}}/{{repo}}/pulls?head={{owner}}:issue-{number}&state=open&per_page=10"
-            )
+            return self.find_pull(number)
         except subprocess.CalledProcessError as error:
             say(f"#{number}: can't read its PR, so its comment names none ({error})")
             return None
+
+    def find_pull(self, number: int) -> int | None:
+        """`open_pull`, raising when GitHub can't say."""
+        pulls = self.gh(
+            f"repos/{{owner}}/{{repo}}/pulls?head={{owner}}:issue-{number}&state=open&per_page=10"
+        )
         for pull in pulls or []:
             source = pull["head"].get("repo") or {}  # null once a fork is deleted
             if source.get("full_name") == pull["base"]["repo"]["full_name"]:
                 return int(pull["number"])
         return None
+
+    def has_branch(self, number: int) -> bool:
+        """Whether branch issue-N is on GitHub."""
+        try:
+            self.gh(f"repos/{{owner}}/{{repo}}/commits/heads/issue-{number}")
+        except subprocess.CalledProcessError as error:
+            if re.search(r"HTTP (404|422)", error.stderr or ""):
+                return False
+            raise
+        return True
 
     def claude(self, *argv: str, cwd: Path | None = None) -> str:
         return self.cli(*shlex.split(self.args.claude), *argv, cwd=cwd)
@@ -1378,6 +1422,91 @@ class Runner:
             if number not in self.workers:
                 self.give_up(number)
                 self.release_quietly(number, "the headless worker could not start.", unready=False)
+
+    def check_claims(self, sessions: list[Session]) -> None:
+        """Release the claims this clone posted that have no worker (#517): an orchestrator killed
+        between the claim and the launch leaves one, and it would hold back overlapping issues for
+        two days. Only when no session of the issue is listed on two looks in a row and the claim is
+        over NO_WORKER old. Whatever GitHub can't say is left for the next look. A dry run only
+        notes them."""
+        if self.clone is None:
+            return
+        before, self.workerless = self.workerless, {}
+        try:
+            claimed = fetch_issues(self.gh, CLAIMED)
+        except subprocess.CalledProcessError as error:
+            self.workerless = before
+            say(f"\acan't look for claims with no worker: {error}")
+            return
+        for issue in claimed:
+            number = issue.number
+            if number in self.workers or number in self.unsure or number in self.refused:
+                continue
+            if has_session(number, sessions):
+                continue
+            seen = before.get(number)
+            try:
+                path = f"repos/{{owner}}/{{repo}}/issues/{number}"
+                claim = self.standing_claim(trusted_comments(self.gh, path))
+                if claim is None:
+                    continue
+                looks = seen[2] + 1 if seen and seen[1] == claim["id"] else 1
+                self.workerless[number] = seen = (issue, claim["id"], looks)
+                if self.args.dry_run:
+                    continue
+                if looks == 1:
+                    say(f"#{number} is claimed from here but has no session: looking again")
+                old = datetime.now(UTC) - stamp(claim["created_at"]) > NO_WORKER
+                if looks >= 2 and old:
+                    self.release_workerless(issue)
+            except subprocess.CalledProcessError as error:
+                if seen:
+                    self.workerless[number] = seen
+                say(f"\a#{number}: can't check its claim, looking again: {error}")
+
+    def standing_claim(self, comments: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """The claim that stands, if this clone posted it. Not beside someone else's live one: the
+        `in-progress` label is theirs too."""
+        claims = open_claims(comments)
+        if self.clone is None or not claims or not posted_by(claims[-1], self.clone):
+            return None
+        now = datetime.now(UTC)
+        for other in claims[:-1]:
+            live = now - stamp(other["created_at"]) < CLAIM_LIFE
+            if live and not posted_by(other, self.clone):
+                return None
+        return claims[-1]
+
+    def release_workerless(self, issue: Issue) -> None:
+        """Back in the queue, unless a branch or a PR shows that a worker did get going: then to the
+        maintainer, since work may have been cut short."""
+        number = issue.number
+        pull = self.find_pull(number)
+        branch = self.has_branch(number)
+        why = "the orchestrator found no worker session behind this claim."
+        if pull is not None:
+            why += f" Its PR #{pull} is still open, so work may have been cut short."
+        elif branch:
+            why += f" Its branch `issue-{number}` is on GitHub, so work may have been cut short."
+        retry = f" To retry, remove `{ASK}` and label it `{READY}` again."
+        if issue.labels & {ASK, HOLD}:  # it already says what it waits for
+            unready, ask = HOLD in issue.labels, False
+            if not issue.labels & {READY, HOLD}:  # a release cut short, say
+                why += retry
+            result = "released"
+        elif pull is None and not branch and READY in issue.labels:
+            unready = ask = False
+            why += f" The issue stays `{READY}`, so a new worker can start on it."
+            result = f"released, still {READY}"
+        else:
+            unready = ask = True
+            why += retry
+            result = f"released and labelled {ASK}"
+        del self.workerless[number]
+        if self.release_quietly(number, why, unready=unready, ask=ask):
+            say(f"\a#{number} was claimed with no worker session: {result}")
+        else:
+            self.refused.add(number)
 
     def interrupted(self) -> None:
         """After Ctrl-C: settle a launch it cut short, and say what keeps running."""
@@ -1687,6 +1816,7 @@ class Runner:
             if not self.args.dry_run:
                 self.reap(sessions)
             self.check_ci(sessions)
+            self.check_claims(sessions)
         except (OSError, subprocess.CalledProcessError) as error:
             say(f"\acan't check the workers: {error}")
             return False
@@ -1712,6 +1842,7 @@ class Runner:
             if self.args.dry_run:
                 show_fixes(self.fixes)
                 self.show_workers()
+                self.show_workerless()
                 if self.paused:
                     print(f"limit  {self.pause_text()}")
                 show_plan(plan)
@@ -1741,7 +1872,8 @@ class Runner:
                 or self.unfixed > 0  # one fixer per pass: the next pass runs the next one
             )
             held = self.paused is not None and bool(plan.start)
-            busy = ours or self.unsure or retry or held or self.retro is not None
+            settling = bool(self.workerless)  # claims about to be released
+            busy = ours or self.unsure or retry or held or settling or self.retro is not None
             if not busy and not self.args.watch:
                 if not plan.start:
                     say("nothing left to start" + ("" if self.started else ": " + summary(plan)))
@@ -1757,6 +1889,14 @@ class Runner:
                 print(f"ci     #{number} {title}: waits for CI, takes no worker slot")
             else:
                 print(f"work   #{number} {title}")
+
+    def show_workerless(self) -> None:
+        """A dry run's list of the claims a run would release (#517), if they stay like this."""
+        for number, (issue, _, _) in sorted(self.workerless.items()):
+            print(
+                f"claim  #{number} {issue.title}: claimed from here, no session: a run releases it"
+                f" if none shows up and it is over {NO_WORKER.total_seconds() / 60:g} minutes old"
+            )
 
 
 def show_fixes(fixes: list[tuple[Issue, list[str], bool]]) -> None:
@@ -1811,6 +1951,27 @@ def configured_setup() -> Path | None:
     if out.returncode != 0 or not path.is_absolute():
         raise ValueError(f"git config {SETUP_KEY} must be an absolute path (or start with ~/)")
     return path
+
+
+def clone_id(*, create: bool) -> str | None:
+    """The random ID that this clone's claims carry (#517), from its git config, shared by its
+    worktrees; made on first use if `create`. One per Claude Code setup, since only the setup in
+    use lists its sessions: a claim made with another one isn't known to have no worker. It says
+    nothing about the computer. None when there is none: claims then carry no ID, and none is
+    released for having no session."""
+    config = ["git", "-C", str(REPO), "config", "--local"]
+    key = f"tik.{setup_dir().resolve()}.cloneId"
+    out = subprocess.run([*config, "--get", key], capture_output=True, text=True)
+    if re.fullmatch(r"[0-9a-f]{16}", found := out.stdout.strip()):
+        return found
+    if not create:
+        return None
+    made = secrets.token_hex(8)
+    out = subprocess.run([*config, "--replace-all", key, made], capture_output=True, text=True)
+    if out.returncode:
+        say(f"can't keep this clone's ID in its git config: {out.stderr.strip()}")
+        return None
+    return made
 
 
 def git_dir() -> Path:
@@ -2140,8 +2301,10 @@ def main(argv: list[str] | None = None) -> int:
     if not runner.use_setup(setup):
         return 1
     if args.dry_run:
+        runner.clone = clone_id(create=False)
         return runner.run()
     with only_one():
+        runner.clone = clone_id(create=True)
         try:
             return runner.run()
         except KeyboardInterrupt:

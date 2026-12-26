@@ -285,12 +285,13 @@ def test_progress_state_follows_last_activity(age, state):
     assert (f'<span class="badge warn">{state}</span>' in page) == (state == "stale")
 
 
-def test_progress_headless_and_trailing_dot_in_branch():
+@pytest.mark.parametrize("clone", ["", ", clone 0123456789abcdef"])
+def test_progress_headless_and_trailing_dot_in_branch(clone: str):
     fake = FakeGh()
     fake.issues = [issue(11, "in-progress")]
     fake.set(
         "issues/11/comments",
-        [comment(f"Claimed: branch `issue-11.` {orc.HEADLESS}", ago(hours=1))],
+        [comment(f"Claimed: branch `issue-11.` {orc.HEADLESS}{clone}.", ago(hours=1))],
     )
     data, page = build(fake)
     assert data["progress"][0]["headless"] is True
