@@ -123,6 +123,12 @@ def refuse(sent: ConnectorFile, now: datetime) -> None:
     sent.status, sent.settled_at = SentStatus.REFUSED, now
 
 
+def give_back(sent: ConnectorFile, now: datetime) -> None:
+    """End a used address now, by its time: tik never looked at its file, so it isn't one that tik
+    refused, and `list_prepared` doesn't list it."""
+    sent.until = now
+
+
 def waits_here(session: Session, portfolio_id: int) -> list[ConnectorFile]:
     """The portfolio's price files and lists of sales that wait, newest first."""
     return list(
