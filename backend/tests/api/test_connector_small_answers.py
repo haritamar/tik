@@ -204,6 +204,20 @@ def test_a_tag_by_its_old_and_new_name_is_one(ready: Assistant, has_it: bool) ->
     assert found == {"Big tech": [security], "Goal": [security]}
 
 
+def test_a_refused_rename_leaves_the_old_name_to_its_tag(ready: Assistant) -> None:
+    a, client = ready, ready.browser.client
+    security = made(a).securities["one"]
+    tag(a, "Tech")
+    send(a, **named("Tech", "Big tech"), tags=[{
+        "security_id": security, "tags": ["Tech", "Big tech"], **WHY}])  # fmt: skip
+    tag(a, "Big tech")  # the person made one meanwhile
+    done = approve(a, *shown(a))
+    assert len(done["approved"]) == 1
+    assert [n["code"] for n in done["not_approved"]] == ["tag_exists"]
+    found = {t["name"]: t["security_ids"] for t in client.get("/api/tags").json()}
+    assert found == {"Big tech": [security], "Tech": [security]}
+
+
 def test_an_old_name_that_another_tag_takes_is_that_tags(ready: Assistant) -> None:
     a, client = ready, ready.browser.client
     security = made(a).securities["one"]
