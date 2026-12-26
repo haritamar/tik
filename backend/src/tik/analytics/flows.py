@@ -610,8 +610,10 @@ def scope_flows(
     currency: str = "ILS",
     view: View = View.NET,
     security_id: SecurityScope = None,
+    when_paid: bool = False,
 ) -> list[Flow]:
-    """`external_flows` over accounts already loaded."""
+    """`external_flows` over accounts already loaded. `when_paid`: with `Flow.paid`, for the
+    return since the start; else no rate of an earlier day is looked up."""
     joined = begins(loaded, start)
     in_range = _in_range(loaded, joined, end)
     cancelled = cancelled_pairs(t for rows in in_range.values() for t in rows)
@@ -632,7 +634,7 @@ def scope_flows(
             cancel = t.transfer_ref in cancelled or t.id in within
             amounts = transaction_flows(outside, t, market, currency, view, cancel, security_id)
             day, then = paid_on(t), None
-            if day != t.value_date:
+            if when_paid and day != t.value_date:
                 mark = market.mark()
                 try:
                     then = transaction_flows(

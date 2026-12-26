@@ -170,7 +170,7 @@ def test_the_mortgages_payment_from_before_is_the_loans_from_the_purchase_day(
     rates(client, d2022_11_01="4", d2023_01_01="4", d2023_12_31="5")
     assert figures(client, early) == figures(client, on_day)
     # Only the owner's 300,000 moved, two months earlier: the return since then is a little lower.
-    [lower], [higher] = (xirrs(client, h, "2023-12-31", "USD") for h in (early, on_day))
+    [lower], [higher] = (xirrs(client, h, "2024-01-01", "USD") for h in (early, on_day))
     assert 0 < lower < higher
 
 
@@ -260,6 +260,17 @@ def test_the_return_covers_the_time_since_the_purchase(client: TestClient) -> No
     assert line["mwr"]["rate"] == pytest.approx(0.0195, abs=0.0005)
 
 
+def test_a_return_under_a_year_is_the_gain_on_what_was_put_in(client: TestClient) -> None:
+    """900,000 paid two years before the rest, and 1,200,000 a month after: 20%, and no part of
+    it lost to compounding a two-year rate over a month."""
+    payments = [{"date": "2021-01-01", "amount": "900000"},
+                {"date": "2023-01-01", "amount": "100000"}]  # fmt: skip
+    home = add(client, first_value=BOUGHT, payments=payments)["account_id"]
+    value(client, home, "2023-01-31", "1200000")
+    [line] = get(client, "returns", end="2023-01-31")["all_time"]
+    assert (line["mwr"]["annualized"], line["mwr"]["rate"]) == (False, pytest.approx(0.2))
+
+
 def test_every_page_and_the_real_return_have_it(
     client: TestClient, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -276,10 +287,18 @@ def test_every_page_and_the_real_return_have_it(
         session.commit()
     [line] = get(client, "returns", end="2024-01-01")["all_time"]
     [summed] = get(client, "summary", end="2024-01-01")["lines"]
-    assert line["real_mwr"]["rate"] == pytest.approx(summed["real"]["rate"])
-    assert 0 < line["real_mwr"]["rate"] < line["mwr"]["rate"] == pytest.approx(0.1)
+    # 110,000 * g^2 + 1,000,000 * g = 1,221,000
+    real = (-1_000_000 + (1_000_000**2 + 4 * 110_000 * 1_221_000) ** 0.5) / 220_000 - 1
+    assert line["real_mwr"]["rate"] == pytest.approx(real)
+    assert summed["real"]["rate"] == pytest.approx(real)
+    assert line["mwr"]["rate"] == pytest.approx(0.1)
+    # What the whole period made is the gain on what was put in: 1,221,000 / 1,100,000.
+    assert line["mwr"]["cumulative"] == pytest.approx(0.11)
     assert main(["report", "--portfolio", "Dana", "--end", "01/01/2024"]) == 0
-    assert "10.0" in capsys.readouterr().out
+    assert "10.00%" in capsys.readouterr().out
+    [today] = get(client, "returns")["all_time"]
+    [shown] = get(client, "properties")["properties"]
+    assert shown["xirr"]["rate"] == today["mwr"]["rate"]
     second = add(client, name="Second", first_value=BOUGHT)["account_id"]
     value(client, second, "2024-01-01", "1100000")  # 10% too, so the total is as well
     total = [r for r in get(client, "returns", end="2024-01-01")["all_time"]

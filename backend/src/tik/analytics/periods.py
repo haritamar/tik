@@ -33,7 +33,7 @@ from tik.analytics.flows import (
 )
 from tik.analytics.known import has_begun, holdings_at, scale_of, since
 from tik.analytics.market import Market, MarketError
-from tik.analytics.returns import DAYS_PER_YEAR, Return, deflate, when_paid, xirr
+from tik.analytics.returns import DAYS_PER_YEAR, Return, deflate, on_real_days, when_paid, xirr
 from tik.db.enums import SecurityKind
 from tik.db.models import Security
 from tik.notes import Note
@@ -220,7 +220,8 @@ def period_return(
     `year`: a calendar year, whose return isn't annualized."""
     if security_id is not None:
         loaded = with_securities(loaded)
-    flows = scope_flows(loaded, market, start, end, currency, view, security_id)
+    flows = scope_flows(loaded, market, start, end, currency, view, security_id,
+                        when_paid=not year)  # fmt: skip
     if not flows:
         return None
     # Accounts valued only to an earlier day (a pension's latest report) may end the period
@@ -237,7 +238,8 @@ def period_return(
     try:
         inflation = float(market.inflation(first, end)) - 1
         if currency == "ILS":  # the Israeli CPI deflates shekels
-            real_mwr = xirr(deflate(paid, market, end), year, flows)
+            real_flows = flows if paid == flows else deflate(paid, market, end)
+            real_mwr = on_real_days(xirr(deflate(flows, market, end), year), flows, real_flows)
             real_twr = twr(loaded, market, flows, currency, security_id, True, year)
     except MarketError as e:  # CPI doesn't cover the period
         no_real = e.note if currency == "ILS" else None
@@ -245,7 +247,7 @@ def period_return(
         start=first,
         end=end,
         partial=year and (first != date(first.year, 1, 1) or end != date(end.year, 12, 31)),
-        mwr=xirr(paid, year, flows),
+        mwr=on_real_days(xirr(flows, year), flows, paid),
         twr=twr(loaded, market, flows, currency, security_id, cumulative=year),
         real_mwr=real_mwr,
         real_twr=real_twr,
