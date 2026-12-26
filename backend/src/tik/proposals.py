@@ -49,7 +49,7 @@ from tik.properties import Alike, Value, alike, name_key
 from tik.reconcile.kind_questions import ANSWERS
 from tik.reconcile.transfers import row_key
 from tik.text import normalize_text
-from tik.waiting import FileAsks, FileQuestion, TransferOut
+from tik.waiting import AlikePair, FileAsks, FileQuestion, TransferOut
 
 if TYPE_CHECKING:
     from tik.api.analytics_schemas import (
@@ -91,6 +91,7 @@ class Kind(StrEnum):
     FILE_PERIOD = "file_period"
     FILE_DATE = "file_date"
     FILE_ROW_DATES = "file_row_dates"
+    FILE_ROW_SAME = "file_row_same"
     TAGS = "tags"  # no question: tags the assistant suggests
     HOME = "home"  # nor these: a new property,
     DETAILS = "details"  # what to change in one,
@@ -103,6 +104,7 @@ OF_A_FILE = {
     FileAsks.PERIOD: Kind.FILE_PERIOD,
     FileAsks.DATE: Kind.FILE_DATE,
     FileAsks.ROW_DATES: Kind.FILE_ROW_DATES,
+    FileAsks.ROW_SAME: Kind.FILE_ROW_SAME,
 }
 
 
@@ -157,6 +159,11 @@ def actions_subject(import_id: int) -> str:
 
 def file_subject(import_id: int, asks: FileAsks) -> str:
     return f"{OF_A_FILE[asks]}:{import_id}"
+
+
+def row_subject(import_id: int, number: int, other: str) -> str:
+    """Whether a manual file's row is the added row that has the fingerprint `other`."""
+    return f"{file_subject(import_id, FileAsks.ROW_SAME)}:{number}:{other}"
 
 
 def tags_subject(security_id: int) -> str:
@@ -280,6 +287,15 @@ def _actions(imp: Import) -> Asked:
     )  # fmt: skip
 
 
+def _pair_reads(pair: AlikePair) -> list[object]:
+    """The two movements but for their securities' names, which can change with nothing else."""
+    return [
+        [str(a.day), a.type, a.currency, f"{a.amount.normalize():f}",
+         None if a.quantity is None else f"{a.quantity.normalize():f}", a.property_item]
+        for a in (pair.row.row, pair.other)
+    ]  # fmt: skip
+
+
 def _of_file(session: Session, q: FileQuestion) -> Asked:
     """What a file asks stays the same while its other questions are answered: what tik suggests (a
     period that follows the account's saved data, say) isn't in it."""
@@ -293,14 +309,19 @@ def _of_file(session: Session, q: FileQuestion) -> Asked:
         reads = [[r.file_row_index, r.raw_action, f"{r.amount.normalize():f}", str(r.within_from),
                   str(r.within_to)] for r in q.rows]  # fmt: skip
     subject = file_subject(q.imp.id, q.asks)
-    shown = [q.imp.file_name, reads, None if q.account is None else q.account.number]
+    shown: list[object] = [q.imp.file_name, reads, None if q.account is None else q.account.number]
+    if q.pair is not None:
+        subject = row_subject(q.imp.id, q.pair.row.number, q.pair.other.key)
+        reads = _pair_reads(q.pair)
+        shown = [q.imp.file_name, q.pair.row.row.model_dump(mode="json"),
+                 q.pair.other.model_dump(mode="json")]  # fmt: skip
     return Asked(q.key, subject, _hash([subject, reads]), shown, q, reading=q.reading)
 
 
 def file_now(session: Session, portfolio_id: int, subject: str) -> dict[str, Asked]:
     """The question about one file as it is asked now, by its subject (empty: it isn't asked): an
     answer about another file can change it, by making an account."""
-    import_id = int(subject.partition(":")[2])
+    import_id = int(subject.split(":")[1])
     found = by_subject(
         _of_file(session, q) for q in waiting.file_questions(session, portfolio_id, import_id)
     )
@@ -648,6 +669,22 @@ def answered(session: Session, portfolio_id: int, subject: str) -> None:
         )
         .values(status=ProposalStatus.ENDED, decided_at=datetime.now(UTC))
     )
+
+
+def row_answered(
+    session: Session, portfolio_id: int, import_id: int, number: int, other: str | None = None,
+    but: Proposal | None = None,
+) -> None:  # fmt: skip
+    """A person answered about a manual file's row: what was proposed for the same pair ends, or
+    without `other` (the row is left out) for every pair of the row, but for the one they
+    approved."""
+    row = row_subject(import_id, number, "")
+    now = datetime.now(UTC)
+    for p in waiting_for(session, portfolio_id):
+        if p is not but and (
+            p.subject.startswith(row) if other is None else p.subject == row + other
+        ):
+            end(p, now)
 
 
 def forget_property(session: Session, portfolio_id: int, account_id: int) -> None:

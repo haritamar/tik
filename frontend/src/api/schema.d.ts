@@ -5232,13 +5232,28 @@ export interface components {
        * @description account: the number the file states, which the account chosen gets
        */
       number: string | null;
+      /** @description row_same: the two it is asked about */
+      pair: components["schemas"]["FilePairOut"] | null;
     };
     /**
      * FileAsks
      * @description What the card of a waiting file asks, besides its actions' types.
      * @enum {string}
      */
-    FileAsks: "account" | "period" | "date" | "row_dates";
+    FileAsks: "account" | "period" | "date" | "row_dates" | "row_same";
+    /**
+     * FilePairOut
+     * @description A row of a manual file, and the row of a saved batch that it looks like.
+     */
+    FilePairOut: {
+      /**
+       * Number
+       * @description the row's in the file
+       */
+      number: number;
+      row: components["schemas"]["AlikeOut"];
+      other: components["schemas"]["AlikeOut"];
+    };
     /**
      * FileRowOut
      * @description A row of a manual file that looks like one a saved batch added, and what was said of it.
@@ -7589,7 +7604,7 @@ export interface components {
     ProposedAnswerOut: {
       /**
        * Answer
-       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · correct_value · new_account · of a waiting file: account, new, period, date, dates
+       * @description none (quiet) · split, trade · pair, not_a_transfer, arrival, sold, given, elsewhere (transfers) · track, none_of_these · closed, kept_open · same, different · a security's kind · types (a file's actions) · tags · new_property · details (a property's) · correct_value · new_account · of a waiting file: account, new, period, date, dates, same, different (row_same)
        */
       answer: string;
       /**

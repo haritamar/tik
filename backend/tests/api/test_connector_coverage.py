@@ -39,6 +39,7 @@ BUILT: dict[str, str] = {
     "answerClosed": "propose_answers",
     "answerSameFund": "propose_answers",
     "answerKindQuestion": "propose_answers",
+    "answerAddedRows": "propose_answers",  # of a manual file's; a batch's own rows, only a person
     "updateImport": "propose_answers",  # all it takes: `OF_A_FILE`
     "setSecurityTags": "propose_answers",
     "createTag": "propose_answers",
@@ -138,8 +139,6 @@ EXEMPT: dict[str, str] = {
     "deleteTag": DELETING,
     "deletePropertyValue": DELETING,
     "deleteProperty": DELETING,
-    # What tik asks about what an assistant itself sent. Of a manual file's rows: #487.
-    "answerAddedRows": APPROVING,
     "approveProposals": APPROVING,
     "declineProposal": APPROVING,
     "removeSecuritySplit": APPROVING,
@@ -229,6 +228,7 @@ KEYS = {
     "file_period": "file_period",
     "file_date": "file_date",
     "file_row_dates": "file_row_dates",
+    "file_row_same": "file_row_same",
     "labels": "unknown_action",
 }
 

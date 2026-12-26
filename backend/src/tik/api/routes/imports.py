@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, date, datetime
 from functools import partial
 from pathlib import Path
@@ -91,6 +91,7 @@ from tik.db.models import (
     ConnectorFile,
     Import,
     Portfolio,
+    Proposal,
     StagedTransaction,
     User,
 )
@@ -101,7 +102,7 @@ from tik.importers.added import VERSION as ADDED_VERSION
 from tik.importers.added_sales import VERSION as SALES_VERSION
 from tik.importers.base import ParseError, ReportFile
 from tik.ingest import added_answers, runs
-from tik.ingest.added_rows import ASSISTANT, SENT, is_sent
+from tik.ingest.added_rows import ASSISTANT, FILE_VERSIONS, SENT, is_sent
 from tik.ingest.assign import drop_created_account
 from tik.ingest.raw_store import raw_store, sha256_hex
 from tik.ingest.runs import not_ready
@@ -966,6 +967,19 @@ def _batch(session: Session, portfolio: Portfolio, import_id: int) -> Import:
     return imp
 
 
+def _end_row_proposals(
+    session: Session, imp: Import, rows: Collection[int], how: added_answers.Answer,
+    other: str | None, but: Proposal | None = None,
+) -> None:  # fmt: skip
+    """What was proposed about a manual file's row ends with an answer about it: one that leaves it
+    out answers for all it looks like. An answer that is taken back ends nothing."""
+    if imp.parser_version not in FILE_VERSIONS or how is added_answers.Answer.RESET:
+        return
+    pair = other if how is added_answers.Answer.DIFFERENT else None
+    for number in rows:
+        proposals.row_answered(session, imp.portfolio_id, imp.id, number, pair, but)
+
+
 @router.patch(
     "/imports/{import_id}/added",
     dependencies=[NoRebuild],
@@ -993,9 +1007,9 @@ def answer_added_rows(
     service = _service(session, settings, portfolio, user)
     try:
         for said in body.answers:
-            added_answers.answer(
-                service, imp, said.rows, added_answers.Answer(said.answer), said.other
-            )
+            how = added_answers.Answer(said.answer)
+            added_answers.answer(service, imp, said.rows, how, said.other)
+            _end_row_proposals(session, imp, said.rows, how, said.other)
         if body.confirm_totals is not None:
             added_answers.confirm_totals(service, imp, body.confirm_totals)
         if body.agree is not None:
@@ -1228,6 +1242,19 @@ def answer_file(
     imp = _staged(session, portfolio, import_id)
     service = _service(session, settings, portfolio, user)
     _apply(session, service, portfolio, imp, answer)
+    store_preview_on(imp, build_preview(service, imp), by=user.id)
+
+
+def answer_file_row(
+    session: Session, settings: Settings, portfolio: Portfolio, user: User, import_id: int,
+    number: int, other: str, p: Proposal,
+) -> None:  # fmt: skip
+    """The same for whether a manual file's row is the added row `other`, as `p` says."""
+    imp = _staged(session, portfolio, import_id)
+    service = _service(session, settings, portfolio, user)
+    how = added_answers.Answer(p.answer["answer"])
+    added_answers.answer(service, imp, [number], how, other)
+    _end_row_proposals(session, imp, [number], how, other, but=p)
     store_preview_on(imp, build_preview(service, imp), by=user.id)
 
 

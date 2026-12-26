@@ -7,6 +7,7 @@ import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney, formatMonth, formatNumber } from "../../lib/format";
 import { token } from "../../theme/theme";
 import { NadlanLink } from "../realEstate/NadlanLink";
+import { Movement } from "./AddedBatch";
 import {
   type Account,
   type Chosen,
@@ -126,6 +127,9 @@ function useAnswerText(lookups: Lookups): (p: Proposal) => string {
     if (a.answer === "period")
       return t("data.proposals.file.period", { from: on(a.start), to: on(a.end) });
     if (a.answer === "date") return on(a.day);
+    // In the words of the buttons beside the file's row.
+    if (a.answer === "same") return t("data.added.yesSame");
+    if (a.answer === "different") return t("data.added.noDifferent");
     return (a.row_days ?? [])
       .map((r) =>
         t("data.proposals.file.row", {
@@ -316,6 +320,7 @@ function effectOf(p: Proposal): string {
   if (p.security_kind) return "kind";
   if (p.file?.of_property) return "file_property";
   if (p.file?.number != null && p.answer.answer === "account") return "file_account_number";
+  if (p.file?.pair) return `file_row_${p.answer.answer}`;
   if (p.file) return `file_${p.file.asks}`;
   if (p.new_property) {
     const { country, city, house_price_index } = p.new_property;
@@ -458,22 +463,50 @@ export function Suggestion({
   );
 }
 
-/** On the card of a file that waits, beside what it asks. */
+type Pair = NonNullable<NonNullable<Proposal["file"]>["pair"]>;
+
+/** A manual file's row and the added one it looks like, where the file's card isn't there to say. */
+function RowPair({ of }: { of: Pair }) {
+  const { t } = useTranslation();
+  return (
+    <Stack gap={2}>
+      <Line label={t("data.proposals.file.inFile")}>
+        <Movement of={of.row} />
+      </Line>
+      <Line label={t("data.proposals.file.added", { source: isolate(of.other.source) })}>
+        <Movement of={of.other} />
+      </Line>
+    </Stack>
+  );
+}
+
+const NO_ACCOUNTS = new Map<number, Account>();
+
+/** On the card of a file that waits, beside what it asks. `pair`: of which row, and which added one
+ * (its `key`), when that is what is asked. */
 export function FileSuggestion({
   importId,
   asks,
-  accounts,
+  accounts = NO_ACCOUNTS,
+  pair,
 }: {
   importId: number;
   asks: NonNullable<Proposal["file"]>["asks"];
-  accounts: Map<number, Account>;
+  accounts?: Map<number, Account>;
+  pair?: { number: number; other: string };
 }) {
   const { t } = useTranslation();
   const { canManage } = usePortfolioScope();
   const proposals = useProposals();
   const approve = useApproveProposals();
   const decline = useDeclineProposal();
-  const found = proposals.data?.find((p) => p.file?.import_id === importId && p.file.asks === asks);
+  const found = proposals.data?.find(
+    ({ file }) =>
+      file?.import_id === importId &&
+      file.asks === asks &&
+      file.pair?.number === pair?.number &&
+      file.pair?.other.key === pair?.other,
+  );
   const why = approve.data?.not_approved[0]?.code;
   const lookups: Lookups = {
     accounts,
@@ -591,6 +624,7 @@ export function SuggestedAnswers({
               : file
                 ? t(`data.proposals.file.questions.${file.of_property ? "property" : file.asks}`, {
                     file: isolate(file.file_name),
+                    number: file.pair?.number,
                   })
                 : tags && (
                     <SecurityLink id={tags.security_id}>
@@ -659,6 +693,7 @@ export function SuggestedAnswers({
                         {asks(w)}
                       </Text>
                     </Box>
+                    {proposal.file?.pair && <RowPair of={proposal.file.pair} />}
                     <What proposal={proposal} lookups={lookups} answerId={`${labelId}-answer`} />
                     {asksIfSame(proposal) && (
                       <Note tone="warn">

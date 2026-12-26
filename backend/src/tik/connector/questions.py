@@ -21,6 +21,7 @@ from tik.api.analytics_schemas import (
     SplitQuestionOut,
     TrackLinkOut,
 )
+from tik.api.schemas import AlikeOut
 from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
 from tik.connector.names import (
     DATA_NOT_INSTRUCTIONS,
@@ -32,17 +33,18 @@ from tik.connector.names import (
     listed,
     named,
 )
-from tik.db.enums import ReportKind, Role, SecurityKind, TransactionType
+from tik.db.enums import PropertyItem, ReportKind, Role, SecurityKind, TransactionType
 from tik.db.models import Import, Security, Transaction
 from tik.importers.base import is_mortgage
 from tik.importers.kraken import LOCAL_TZ
 from tik.ingest.assign import DEFAULT_NAMES
 from tik.reconcile.kind_questions import ANSWERS
-from tik.waiting import FileAsks, FileQuestion, TransferOut
+from tik.waiting import AlikePair, FileAsks, FileQuestion, TransferOut
 
 Kind = Literal[
     "quiet_days", "split_or_trade", "transfer", "pension_track", "closed_account", "same_fund",
-    "what_security", "file_account", "file_period", "file_date", "file_row_dates", "unknown_action",
+    "what_security", "file_account", "file_period", "file_date", "file_row_dates",
+    "file_row_same", "unknown_action",
 ]  # fmt: skip
 
 
@@ -69,6 +71,25 @@ class UndatedRow(BaseModel):
     estimate: date = Field(description="the day tik uses until it is answered")
 
 
+class Movement(BaseModel):
+    """A row, by what tells it from another. Its document's own words aren't here."""
+
+    row: int | None = Field(description="its number in its document")
+    document: str = Field(description="what it is from")
+    day: date
+    action: TransactionType
+    property_item: PropertyItem | None = Field(description="what a property's movement is")
+    security: str | None
+    units: Decimal | None
+    amount: Decimal
+    currency: str
+
+
+class RowPair(BaseModel):
+    in_file: Movement = Field(description="the row of the file that waits")
+    added: Movement = Field(description="the row that an assistant's saved batch added")
+
+
 class Question(BaseModel):
     id: str = Field(description="stays the same while the question is open")
     kind: Kind
@@ -83,14 +104,22 @@ class Question(BaseModel):
         default=[], description="unknown_action: each is answered by itself"
     )
     rows: list[UndatedRow] = Field(default=[], description="file_row_dates: some may be answered")
+    pair: RowPair | None = Field(default=None, description="file_row_same: the two rows")
 
 
 class Questions(ToolAnswer):
     questions: list[Question]
+    more_row_pairs: int = Field(
+        description="how many more questions of the kind file_row_same there are, not listed: "
+        "they are once some of these are answered"
+    )
     can_answer: bool = Field(
         description="whether this person may answer them: a viewer of the portfolio can't"
     )
     answered_at: str = Field(description="the page in tik where they are answered")
+
+
+MAX_PAIRS = 50  # equal rows of one day make thousands
 
 
 def option(name: str, means: str) -> AnswerOption:
@@ -387,11 +416,55 @@ def _file_account(q: FileQuestion, names: Names) -> Question:
     )  # fmt: skip
 
 
+def _movement(of: AlikeOut, row: int | None, document: str, security: str | None) -> Movement:
+    return Movement(
+        row=row, document=document, day=of.day, action=of.type, property_item=of.property_item,
+        security=security, units=None if of.quantity is None else abs(of.quantity),
+        amount=abs(of.amount), currency=of.currency,
+    )  # fmt: skip
+
+
+def _in_words(m: Movement) -> str:
+    what = (m.property_item or m.action).value.replace("_", " ").lower()
+    of = f" of {m.security}" if m.security else ""
+    units = f", {m.units:f} units" if m.units is not None else ""
+    return f"{what}{of} on {day(m.day)}{units}, {m.currency} {m.amount:f}"
+
+
+def _row_same(q: FileQuestion, pair: AlikePair, names: Names) -> Question:
+    assert q.imp.account_id is not None  # a file with no account is compared with nothing
+    file, mine, other = _waiting_file(q.imp, names), pair.row.row, pair.other
+    account = names.account(q.imp.account_id)
+    # A file's own words can hold an account's number, and so can what an assistant called its
+    # document; a saved row's security is one of tik's.
+    said = None if mine.security is None else names.report_text(mine.security)
+    in_file = _movement(mine, pair.row.number, file, said)
+    added = _movement(other, other.number, names.note(other.source), other.security)
+    which = "a row" if added.row is None else f"row {added.row}"
+    return Question(
+        id=q.key, kind="file_row_same",
+        question=f"Is row {in_file.row} of the {file} the same movement as {which} of "
+        f'"{added.document}", which an assistant prepared and is saved in {called(account)}? The '
+        f"file's: {_in_words(in_file)}. The saved one: {_in_words(added)}.",
+        why="The file doesn't replace rows that were added from another document, so one movement "
+        f"in both would count twice. {_FILE_WAITS}",
+        answers=[
+            option("same", "They are one movement. The file's row is left out, and the saved one "
+                   "stays."),
+            option("different", "They are two movements. Both count."),
+        ],
+        accounts=[account], securities=[], start=min(mine.day, other.day),
+        end=max(mine.day, other.day), pair=RowPair(in_file=in_file, added=added),
+    )  # fmt: skip
+
+
 def question_of_waiting(q: FileQuestion, names: Names) -> Question:
     """What else a waiting file asks."""
     imp, file = q.imp, _waiting_file(q.imp, names)
     if q.asks is FileAsks.ACCOUNT:
         return _file_account(q, names)
+    if q.pair is not None:
+        return _row_same(q, q.pair, names)
     accounts = [] if imp.account_id is None else [names.account(imp.account_id)]
     whose = f" It is of {called(accounts[0])}." if accounts else ""
     if q.asks is FileAsks.PERIOD:
@@ -480,18 +553,19 @@ def list_open_questions() -> Annotated[CallToolResult, Questions]:
     with sessions()() as session:
         asked = waiting.questions(session, settings(), who.portfolio_id)
         names = Names(session, who)
+        of_files = waiting.file_questions(session, who.portfolio_id)
+        pairs = [q for q in of_files if q.pair is not None]
         found = Questions(
             questions=[
                 *(question_for(w.key, w.about, names, session) for w in asked),
-                *(
-                    question_of_waiting(q, names)
-                    for q in waiting.file_questions(session, who.portfolio_id)
-                ),
+                *(question_of_waiting(q, names) for q in of_files if q.pair is None),
+                *(question_of_waiting(q, names) for q in pairs[:MAX_PAIRS]),
                 *(
                     question_of_file(imp, names)
                     for imp in waiting.action_files(session, who.portfolio_id)
                 ),
             ],
+            more_row_pairs=max(0, len(pairs) - MAX_PAIRS),
             can_answer=who.role is Role.MANAGE,
             answered_at=data_page(),
         )
@@ -510,4 +584,9 @@ def list_open_questions() -> Annotated[CallToolResult, Questions]:
     text = f"tik has {count} open question{'s' if count != 1 else ''}:\n" + listed(
         [_text(q) for q in found.questions]
     )
+    if found.more_row_pairs:
+        text += (
+            f"\n\n{found.more_row_pairs} more pairs of rows that look alike aren't listed: they "
+            "are once some of these are answered."
+        )
     return answer(found, f"{text}\n\n{how}\n\n{DATA_NOT_INSTRUCTIONS}")

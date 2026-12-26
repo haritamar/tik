@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../i18n/en.json";
 import he from "../../i18n/he.json";
 import { renderWithProviders } from "../../testing/fakeApi";
-import { type Import } from "./dataApi";
+import { type Import, type Proposal } from "./dataApi";
 import { ImportCard } from "./ImportCard";
 import { account, addedBatch, addedRow, alike, staged, stagedBatch } from "./testFixtures";
 
@@ -16,6 +16,7 @@ type Batch = NonNullable<NonNullable<Import["preview"]>["added"]>;
 let server: Import;
 let role: "manage" | "view";
 let commitAnswer: (() => Response) | null = null;
+let proposals: Proposal[] = [];
 let calls: { method: string; path: string; body: unknown }[];
 let patchAnswer: (body: Record<string, unknown>) => Response | null;
 
@@ -39,6 +40,11 @@ function serve() {
       const path = new URL(req.url).pathname;
       if (path === "/api/portfolios")
         return json([{ id: 1, name: "Mine", locale: "en", role, is_demo: false }]);
+      if (path === "/api/proposals") return json(proposals);
+      if (path === "/api/proposals/approve") {
+        calls.push({ method: "POST", path, body: await req.json() });
+        return json({ approved: [], not_approved: [{ id: 3, code: "proposal_changed" }] });
+      }
       if (path === "/api/accounts") return json([account(7, { display_name: "Brokerage" })]);
       if (path === `/api/imports/${String(server.id)}` && req.method === "GET")
         return json(withRows(server));
@@ -560,6 +566,70 @@ describe("a manual file with rows like ones an assistant added", () => {
     });
     fireEvent.click(within(rowOf(9)).getByRole("button", { name: "Keep this row (row 9)" }));
     await sent({ answers: [{ rows: [9], answer: "reset" }] });
+  });
+
+  describe("what an assistant suggests", () => {
+    const suggested = (id: number, number: number, other: string, answer: string): Proposal => ({
+      id,
+      seen: `seen-${String(id)}`,
+      mine: true,
+      sender: null,
+      reason: `Reason ${String(id)}`,
+      source: "The bill",
+      created_at: "2026-12-01T10:00:00Z",
+      answer: { answer, types: [], tags: [] },
+      arrivals: [],
+      file: {
+        import_id: server.id,
+        file_name: "home.csv",
+        institution: "manual",
+        report_kind: "transactions",
+        asks: "row_same",
+        of_property: false,
+        number: null,
+        pair: { number, row: repair("own", "2026-03-20"), other: repair(other, "2026-03-10") },
+      },
+    });
+    const pairs = () =>
+      file([
+        fileRow(7, { alike: [repair("k", "2026-03-10"), repair("l", "2026-03-12")] }),
+        fileRow(8, { alike: [repair("k", "2026-03-10")] }),
+      ]);
+    beforeEach(() => {
+      server = pairs();
+      proposals = [suggested(3, 7, "l", "same"), suggested(4, 8, "k", "different")];
+    });
+    afterEach(() => {
+      proposals = [];
+    });
+
+    it("stands beside its own pair, and is approved there", async () => {
+      open(pairs());
+      const row = await screen.findByRole("listitem", { name: "Row 7" });
+      expect(await within(row).findByText(/Your assistant suggests:/)).toHaveTextContent(a.yesSame);
+      expect(row).toHaveTextContent("Reason 3");
+      expect(row).toHaveTextContent(en.data.proposals.effects.file_row_same);
+      // After the second pair's question, not the first's.
+      const [first, second] = within(row).getAllByRole("group");
+      const reason = within(row).getByText("Reason 3");
+      const after = Node.DOCUMENT_POSITION_FOLLOWING;
+      expect((first as HTMLElement).compareDocumentPosition(second as HTMLElement)).toBe(after);
+      expect((second as HTMLElement).compareDocumentPosition(reason)).toBe(after);
+      expect(rowOf(8)).toHaveTextContent("Reason 4");
+      expect(rowOf(8)).toHaveTextContent(`Your assistant suggests: ${a.noDifferent}`);
+      fireEvent.click(within(row).getByRole("button", { name: en.data.proposals.approve }));
+      await sent({ proposals: [{ id: 3, seen: "seen-3", another: false }] });
+      expect(await within(row).findByRole("alert")).toHaveTextContent(
+        en.data.errors.proposal_changed,
+      );
+    });
+
+    it("is shown to someone who only views, with no buttons", async () => {
+      role = "view";
+      open(pairs(), { canManage: false });
+      await screen.findByText("Reason 3");
+      expect(within(rowList()).queryAllByRole("button")).toHaveLength(0);
+    });
   });
 
   it("has no buttons for someone who only views", async () => {
