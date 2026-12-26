@@ -333,7 +333,7 @@ A security is shared by every portfolio, so only an admin changes it (old#150; d
 - **An assistant takes back only what its own connection sent.** What the person or another assistant sent, or sent again while it waited, only the person can take back. So it is once the connection ends, also for a new one of the same assistant.
 - **The same value can be sent again,** and counts as new. A link that was taken back before the admin answered wasn't part of what they decided on, so sent again it asks again; one that was there at a decline doesn't.
 - **When two securities are merged,** one that was taken back asks nothing, and of a person's two the one they still stand behind stays.
-- It is stored as a time on the sender's row, not as a status: the previous release has no value it can't read, and after a rollback only asks the admin about it again.
+- It is stored as a time on the sender's row, not as a status: the previous release has no value it can't read, and after a rollback asks the admin about it again. One sent again during a rollback still shows as withdrawn once the newer release is back, and has to be sent once more.
 
 ### Settings changed directly
 

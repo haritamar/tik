@@ -673,8 +673,9 @@ def merge(session: Session, old: int, new: int) -> None:
             asks = (link.declined_at, link.withdrawn_at) == (None, None) and (
                 own is None or (own.withdrawn_at is not None and own.declined_at is None)
             )
-            if own is not None and link.withdrawn_at is None:
-                own.withdrawn_at = None
+            if own is not None and own.withdrawn_at is not None and link.withdrawn_at is None:
+                own.withdrawn_at = None  # given for the duplicate, with what was decided on it
+                own.declined_at = own.declined_at or link.declined_at
             if asks and same.status is SuggestionStatus.DECLINED:
                 _wait_again(same)
             for sender in senders:

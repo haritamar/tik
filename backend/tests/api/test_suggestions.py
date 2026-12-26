@@ -1451,6 +1451,31 @@ def test_a_merge_asks_about_a_source_the_survivors_sender_took_back(
     assert statuses(b, fund) == ["withdrawn"]
 
 
+@pytest.mark.parametrize("survivors", ["withdrawn", "declined"])
+def test_a_merge_keeps_a_decline_of_a_link_the_survivors_sender_took_back(
+    a: Assistant, fund: int, survivors: str
+) -> None:
+    b = a.browser
+    twin = security(b, "6666666")
+    sent(b, fund)
+    back(b, fund)
+    if survivors == "declined":  # with somebody else's link
+        b.enter(ADMIN)
+        hold(b, b.portfolio("Third"), fund)
+        sent(b, fund, link=OTHER_PAGE)
+        decided_for(b, fund, "decline")
+    second(b, twin)
+    sent(b, twin)
+    decided_for(b, twin, "decline")
+    merged(b, twin, fund)
+    earlier(b, timedelta(hours=48))
+    assert [q for q in asked(b) if q["status"] == "waiting"] == []
+    b.enter(OTHER)
+    assert statuses(b, fund) == ["declined"]
+    b.enter(MANAGER)
+    assert statuses(b, fund) == ["withdrawn"]
+
+
 def refused(a: Assistant, tool: str, **arguments: Any) -> str:
     said = a.call(tool, **arguments).json()["result"]
     assert said["isError"] is True, said
@@ -1569,3 +1594,31 @@ def test_two_answers_at_once_write_one(
     with db(b.client).sessions() as s:
         assert s.get_one(FundMetadata, fund).ter_pct == D("0.5")
         assert s.scalars(select(SecuritySuggestion.status)).all() == [SuggestionStatus.ACCEPTED]
+
+
+@pytest.mark.postgres_only
+def test_taking_back_waits_for_an_answer_on_its_way(
+    a: Assistant, fund: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = a.browser
+    b.enter(ADMIN)  # who sends one too: one signed-in browser does both
+    hold(b, b.portfolio("Admins"), fund)
+    [mine] = sent(b, fund)["mine"]
+    [q] = asked(b)
+    enter, answers, threads = shared_facts.enter, [], []
+
+    def in_flight(*args: Any) -> Any:
+        found = enter(*args)
+        thread = Thread(target=lambda: answers.append(back(b, fund, mine["id"])))
+        thread.start()
+        thread.join(1)
+        threads.append(thread)
+        assert thread.is_alive()
+        return found
+
+    monkeypatch.setattr(shared_facts, "enter", in_flight)
+    assert decide(b, q, "accept").status_code == 204
+    threads[0].join(30)
+    [late] = answers
+    error(late, 409, "suggestion_not_waiting")
+    assert statuses(b, fund) == ["accepted"]

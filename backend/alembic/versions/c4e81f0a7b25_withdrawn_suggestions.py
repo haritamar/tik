@@ -2,9 +2,10 @@
 
 Nullable columns: the previous release (after a rollback) never names them, and its rows have none.
 It reads a suggestion that was taken back as one that waits, so an admin may be asked about it
-again until the newer release is back; nothing else differs. So no value of an enum is needed,
-which that release couldn't read. Ending a connection deletes its row, and the reference is then
-cleared. It runs as is on SQLite and Postgres.
+again until the newer release is back. One that is sent again meanwhile is still marked as taken
+back afterwards, and its sender, who sees that, can send it once more. No value of an enum is
+needed, which that release couldn't read. Ending a connection deletes its row, and the reference is
+then cleared. It runs as is on SQLite and Postgres.
 
 Revision ID: c4e81f0a7b25
 Revises: 35e7fd903ba1
