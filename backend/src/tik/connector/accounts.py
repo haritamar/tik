@@ -16,6 +16,7 @@ from tik.api.routes import datahealth
 from tik.api.schemas import Money
 from tik.connector.calling import ToolAnswer, answer, caller, sessions
 from tik.connector.names import DATA_NOT_INSTRUCTIONS, AccountRef, Names, called, day, listed
+from tik.connector.permissions import Permission
 from tik.db.enums import (
     AccountKind,
     CashModel,
@@ -113,7 +114,7 @@ class AccountAbout(BaseModel):
     )
     tik_can_fetch: bool = Field(
         description="tik can fetch the account's report itself, with the person's saved keys: "
-        "fetch_report asks it to"
+        "fetch_report asks it to, if the person allowed you to prepare data"
     )
     property: PropertyAbout | None
 
@@ -226,7 +227,7 @@ def _words(value: str) -> str:
     return value.replace("_", " ")
 
 
-def _text(a: AccountAbout, number_left_out: bool) -> str:
+def _text(a: AccountAbout, number_left_out: bool, may_prepare: bool) -> str:
     kind = _words(a.kind) if a.property else f"{_words(a.kind)} at {_words(a.institution)}"
     said = [f"{called(AccountRef(id=a.id, name=a.name))}: {kind}, {a.currency}"]
     if not number_left_out:
@@ -260,7 +261,8 @@ def _text(a: AccountAbout, number_left_out: bool) -> str:
     elif a.expected_report is not None:
         said.append(f"a report is expected {_words(a.expected_report)}")
     if a.tik_can_fetch:
-        said.append("tik can fetch its report itself (fetch_report)")
+        how = "fetch_report" if may_prepare else "the person starts it in tik"
+        said.append(f"tik can fetch its report itself ({how})")
     if a.row_days:
         rows = ", ".join(f"{_days(r.start, r.end)} (as {r.counts_as})" for r in a.row_days)
         early = a.property is not None and any(v.kind == "purchase" for v in a.property.values)
@@ -290,7 +292,10 @@ def list_accounts() -> Annotated[CallToolResult, Accounts]:
         )
     if found.accounts:
         text = "The portfolio's accounts:\n" + listed(
-            [_text(a, found.numbers_left_out) for a in found.accounts]
+            [
+                _text(a, found.numbers_left_out, Permission.PREPARE in who.allowed)
+                for a in found.accounts
+            ]
         )
     else:
         text = (

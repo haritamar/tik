@@ -261,7 +261,8 @@ FETCH_FAILED = {
     "token_ip": "the token the person saved doesn't allow tik's address: they change it at the "
     "institution",
     "token_invalid": f"the institution doesn't know the token the person saved: {IN_SETTINGS}",
-    "fetch_refused": f"the institution refused the person's saved keys: {IN_SETTINGS}",
+    "fetch_refused": "the institution refused the connection, which doesn't have to mean that the "
+    "keys expired. Try later, or the person downloads the report there",
     "stage_failed": "tik couldn't read what the institution sent",
 }
 COULDNT_FETCH = "it didn't get through. The person can try in tik, or you can later"
@@ -269,9 +270,14 @@ COULDNT_FETCH = "it didn't get through. The person can try in tik, or you can la
 
 def _fetches(session: Session, who: Caller) -> list[Prepared]:
     names, out, settled = Names(session, who), [], 0
+    told: set[int] = set()  # several fetches can have found one report: the newest says it
     for job in fetches_of(session, who):
         result = job.result_json or {}
         import_id = result.get("import_id")
+        if import_id in told:
+            continue
+        if import_id is not None:
+            told.add(import_id)
         imp = None if import_id is None else session.get(Import, import_id)
         says: str | None
         status: Status

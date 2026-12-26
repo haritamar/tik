@@ -980,8 +980,7 @@ class ImportService(Matching):
             with contextlib.suppress(ImportError_):  # being saved: the new copy extends it then
                 self.discard(waiting.id)
                 replaces = waiting
-                if added_rows.is_sent(waiting):  # what the assistant is told of it
-                    waiting.summary_json = {**self._summary(waiting), added_rows.ENDED: "replaced"}
+                self._say_ended(waiting, "replaced")
         done = self.session.scalar(
             select(Import)
             .where(
@@ -3779,6 +3778,46 @@ class ImportService(Matching):
             # A batch sent later may have left a row out as one of this one's.
             mark_previews_due(self.session, self.portfolio_id, accounts=[imp.account_id])
 
+    def _say_ended(self, imp: Import, why: str) -> None:
+        """Keep why a discarded import ended, when no person discarded it: what the assistant that
+        sent it, or asked for the fetch that found it, is told of it."""
+        summary = self._summary(imp)
+        if (
+            imp.parser_version in BATCH_VERSIONS
+            or added_rows.is_sent(imp)
+            or summary.get(FETCHED) is not None
+        ):
+            imp.summary_json = {**summary, added_rows.ENDED: why}
+
+    def end_older_asked(self, imp: Import) -> None:
+        """End the reports that assistants had tik fetch and that still wait, now that a fetch with
+        the same keys brought `imp`, of the same account and all their days. (Interactive Brokers
+        writes the time into a report, so its bytes always differ.)"""
+        mine = self._summary(imp)
+        if imp.account_id is None or imp.period_from is None or imp.period_to is None:
+            return
+        older = self.session.scalars(
+            select(Import).where(
+                Import.portfolio_id == self.portfolio_id,
+                Import.account_id == imp.account_id,
+                Import.status == ImportStatus.STAGED,
+                Import.id != imp.id,
+                Import.period_from >= imp.period_from,
+                Import.period_to <= imp.period_to,
+            )
+        )
+        for old in list(older):
+            said = self._summary(old)
+            if (
+                added_rows.is_sent(old)
+                and said.get(FETCHED) is not None
+                and all(said.get(key) == mine.get(key) for key in (FETCHED, FETCHED_BY))
+                and CREATED_ACCOUNT not in said  # the account would lose the file that made it
+            ):
+                with contextlib.suppress(ImportError_):  # saved, discarded or approved meanwhile
+                    self.discard(old.id)
+                    self._say_ended(old, "replaced")
+
     def discard_unread(self, imp_id: int) -> bool:
         """Discard a file nothing has staged: queued (no worker has it) or failed (only a notice),
         and let go of its raw copy if no other import needs it. False when it is neither any
@@ -3829,9 +3868,7 @@ class ImportService(Matching):
                     self.discard(imp.id)
                 except ImportError_:  # saved or discarded meanwhile
                     continue
-                # What the assistant is told of it.
-                if imp.parser_version in BATCH_VERSIONS or added_rows.is_sent(imp):
-                    imp.summary_json = {**self._summary(imp), added_rows.ENDED: "stale"}
+                self._say_ended(imp, "stale")
                 stale.append(imp.id)
         failed = self.session.scalars(
             select(Import).where(

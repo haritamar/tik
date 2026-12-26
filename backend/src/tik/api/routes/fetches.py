@@ -109,6 +109,7 @@ def _stage(
                     **(imp.summary_json or {}), SENT: True, ASSISTANT: asked_by.assistant,
                 }  # fmt: skip
             auto_steps(service, imp, file)
+            service.end_older_asked(imp)
             store_preview_on(imp, build_preview(service, imp), by=None)  # no admin's rights
             imp.ready_at = datetime.now(UTC)
             session.commit()

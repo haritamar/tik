@@ -33,6 +33,7 @@ from .test_fetches import (
     NAME,
     REPORT,
     fake_fetch,
+    ibkr_until,
 )
 from .test_user_keys import IBKR, KRAKEN, no_secret_in
 from .uploads import previews_made
@@ -281,7 +282,7 @@ def test_why_it_failed_holds_nothing_of_the_error(
     fake_fetch(monkeypatch, FetchError("their secret words", ("http:403",)))
     fetch(a, to)
     [mine] = sent_list(a)
-    assert mine["status"] == "failed" and "refused the person's saved keys" in mine["says"]
+    assert mine["status"] == "failed" and "refused the connection" in mine["says"]
     fake_fetch(monkeypatch, FetchError("their secret words", ("http:500",)))
     fetch(a, to)
     newest = sent_list(a)[0]
@@ -343,6 +344,91 @@ def test_a_broker_with_the_accounts_number(
     assert made.external_account_no
     _, text = fetch(a, made.id)
     assert made.external_account_no not in text + a.call("list_prepared").text
+
+
+def test_a_newer_report_with_other_bytes_ends_the_one_that_waits(
+    connected: tuple[Assistant, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Interactive Brokers writes when it made a report, so no two are the same file."""
+    a, _ = connected
+    client = a.browser.client
+    assert client.put("/api/me/keys/ibkr", json=IBKR).status_code == 200
+    fake_fetch(monkeypatch, (NAME, REPORT))
+    first = by_person(a, "ibkr")
+    assert client.post(f"/api/imports/{first['import_id']}/commit", json={}).status_code == 200
+    [to] = [x["id"] for x in get(a, "/api/accounts") if x["institution"] == "ibkr"]
+
+    def bring(day: str, mark: str) -> None:
+        report = ibkr_until(day) + f"<!-- {mark} -->".encode()
+        fake_fetch(monkeypatch, (f"ibkr-flex-{mark}.xml", report))
+
+    for mark in ("one", "two"):
+        bring("20250731", mark)
+        fetch(a, to)
+    assert [p["status"] for p in sent_list(a)] == ["waiting", "replaced"]
+    bring("20250715", "shorter")  # lacks days of the one that waits: both stay
+    fetch(a, to)
+    assert [p["status"] for p in sent_list(a)] == ["waiting", "waiting", "replaced"]
+    bring("20250831", "theirs")
+    assert by_person(a, "ibkr")["import_id"] == latest(a).id
+    assert {p["status"] for p in sent_list(a)} == {"replaced"}
+
+
+def test_two_fetches_of_one_report_are_listed_once(connected: tuple[Assistant, int]) -> None:
+    a, to = connected
+    fetch(a, to)
+    second, _ = fetch(a, to)
+    assert [p["id"] for p in sent_list(a)] == [second["id"]]
+
+
+def test_the_persons_waiting_copy_that_was_replaced_isnt_called_declined(
+    connected: tuple[Assistant, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, to = connected
+    a.browser.client.patch(f"/api/accounts/{to}", json={"auto_save_fetches": False})
+    by_person(a)
+    fetch(a, to)
+    fake_fetch(monkeypatch, (LATEST, KRAKEN_ALL))
+    by_person(a)
+    assert [p["status"] for p in sent_list(a)] == ["replaced"]
+
+
+def test_one_whose_import_is_gone_was_removed(
+    connected: tuple[Assistant, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, to = connected
+    fetch(a, to)
+    with db(a.browser.client).sessions.begin() as s:
+        job = s.get_one(Job, jobs(a)[-1].id)
+        job.result_json = {**(job.result_json or {}), "import_id": 999_999}
+    assert sent_list(a)[0]["status"] == "removed"
+    monkeypatch.setattr(prepared, "SETTLED", 0)
+    assert sent_list(a) == []
+
+
+def test_a_job_run_elsewhere_doesnt_save_it_either(
+    connected: tuple[Assistant, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`tik job run`, as a Cloud Run Job runs it, knows only the job's row."""
+    from tik.cli import main
+
+    a, to = connected
+    before = stored(a)
+    monkeypatch.setattr(fetches, "fetch_in_thread", lambda *_: None)
+    fetch(a, to)
+    assert main(["job", "run", str(jobs(a)[-1].id)]) == 0
+    assert latest(a).status is ImportStatus.STAGED and stored(a) == before
+    assert sent_list(a)[0]["status"] == "waiting"
+
+
+def test_a_connection_that_only_reads_isnt_sent_to_the_tool(
+    connected: tuple[Assistant, int],
+) -> None:
+    a, _ = connected
+    reader = Assistant(a.browser)
+    reader.connect(pid(a.browser))
+    said = reader.call("list_accounts").json()["result"]["content"][0]["text"]
+    assert "the person starts it in tik" in said and "fetch_report" not in said
 
 
 def test_the_keys_are_the_persons_own(
