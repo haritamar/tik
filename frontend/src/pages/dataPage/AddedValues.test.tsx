@@ -112,7 +112,7 @@ describe("the card of a property's values an assistant prepared", () => {
     ).toBeVisible();
     expect(within(valueOf(2)).getByText(/^Value 1 is of the same kind and day/)).toBeVisible();
     expect(within(valueOf(3)).getAllByText(en.data.added.notReadMark)).toHaveLength(2);
-    expect(screen.getByText(/Values 1, 2 are of the same kind/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Values 1, 2 are of the same kind/)).toHaveLength(2);
     expect(screen.getByRole("button", { name: en.data.import.confirm })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Leave out value 1" }));
     await waitFor(() => {

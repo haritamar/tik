@@ -1398,7 +1398,7 @@ describe("the Data page", () => {
       ),
     ).toBeInTheDocument();
     expect(within(card).queryByText("keeping the cash already reported")).toBeNull();
-    expect(within(card).getByText("a conflict")).toBeInTheDocument();
+    expect(within(card).getAllByText("a conflict")).toHaveLength(2); // beside the button too
     expect(within(card).getByText(s.import.estimated_one)).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: s.import.confirm })).toBeDisabled();
   });

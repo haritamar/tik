@@ -21,6 +21,10 @@ export interface Step {
   reason?: "confirm" | "set" | "widen";
 }
 
+/** One thing that still stops the file from being saved: a step to settle, or a refusal. */
+export type Need =
+  { kind: "step"; step: Step } | { kind: "conflict"; note: NoteData; index: number };
+
 export interface ImportFlow {
   steps: Step[];
   /** The first step waiting for the portfolio, if any. */
@@ -31,6 +35,8 @@ export interface ImportFlow {
   needsRemovals: boolean;
   /** What the server still refuses beyond the steps above (translated by its code). */
   conflicts: NoteData[];
+  /** What still stops it from being saved, in the order the card shows it. */
+  needs: Need[];
   canCommit: boolean;
 }
 
@@ -43,6 +49,12 @@ export function standing(imp: Import): Standing {
   const { current } = importFlow(imp);
   if (current !== null && current !== "removals") return "ask";
   return (imp.preview?.blockers.length ?? 1) > 0 ? "blocked" : "replaces";
+}
+
+/** The rows (or values, or sales) that a note names by number, as a prepared card lists them. */
+export function namedRows(note: NoteData): number[] {
+  const { rows } = note.params;
+  return typeof rows === "string" ? rows.split(", ").map(Number).filter(Number.isInteger) : [];
 }
 
 /** The server's conflict when the file has rows outside the period that was set. */
@@ -115,16 +127,30 @@ export function importFlow(imp: Import, removalsConfirmed = false): ImportFlow {
       state: removalsConfirmed ? "done" : previewReady ? "ask" : "wait",
     });
   }
-  const current = steps.find((s) => s.state === "ask")?.id ?? null;
+  const asked = steps.filter((s) => s.state === "ask");
+  const current = asked[0]?.id ?? null;
+  const canCommit =
+    imp.status === "staged" &&
+    steps.every((s) => s.state === "done") &&
+    (preview?.blockers.length ?? 1) === 0;
+  const stepNeeds = (these: Step[]): Need[] => these.map((step) => ({ kind: "step", step }));
+  const needs: Need[] = canCommit
+    ? []
+    : [
+        ...stepNeeds(asked.filter((s) => s.id !== "removals")),
+        // Only the conflicts the card shows: before the preview is there, a step comes first.
+        ...(previewReady
+          ? conflicts.map((note, index): Need => ({ kind: "conflict", note, index }))
+          : []),
+        ...stepNeeds(asked.filter((s) => s.id === "removals")),
+      ];
   return {
     steps,
     current,
     held: imp.status === "staged" && unknown > 0,
     needsRemovals,
     conflicts,
-    canCommit:
-      imp.status === "staged" &&
-      steps.every((s) => s.state === "done") &&
-      (preview?.blockers.length ?? 1) === 0,
+    needs,
+    canCommit,
   };
 }

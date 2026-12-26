@@ -21,8 +21,9 @@ import {
   type StatedTotal,
   useAnswerAdded,
 } from "./dataApi";
+import { namedRows } from "./importFlow";
 import { isolate } from "./Questions";
-import { ActionButton, ErrorNote, Note } from "./ui";
+import { ActionButton, cardPartId, ErrorNote, jumpTarget, Note } from "./ui";
 
 // The preview of rows an assistant prepared (docs/plan/21-connector-for-ai-assistants.md,
 // "Staging rows"): each row beside the words it was read from, what is asked about it (a likely
@@ -302,12 +303,14 @@ function AlikeQuestion({
 }
 
 function RowView({
+  importId,
   row,
   ofProperty,
   canManage,
   answering,
   send,
 }: {
+  importId: number;
   row: AddedRow;
   /** Its rows are neither history nor corrections, as no report is of a property. */
   ofProperty: boolean;
@@ -319,12 +322,13 @@ function RowView({
   const words = useMovementWords();
   const counts = row.counts_as;
   const out = row.left_out;
+  const target = jumpTarget(cardPartId(importId, `row-${String(row.number)}`));
   const own = (answer: "leave_out" | "reset") => () => {
     send({ answer });
   };
   return (
     <li
-      id={`added-row-${String(row.number)}`}
+      {...target}
       aria-label={t("data.added.row", { number: row.number })}
       style={{
         background: token("soft"),
@@ -334,6 +338,7 @@ function RowView({
         display: "flex",
         flexDirection: "column",
         gap: 8,
+        ...target.style,
         border: `1px solid ${token(out ? "line" : "soft")}`,
       }}
     >
@@ -441,12 +446,14 @@ const needsAnswer = (r: AddedRow) =>
   !r.left_out && (r.alike.length > 0 || r.unclear.length > 0) ? true : r.same_gone;
 
 function Totals({
+  importId,
   added,
   ofProperty,
   canManage,
   answering,
   onConfirm,
 }: {
+  importId: number;
   added: AddedBatch;
   ofProperty: boolean;
   canManage: boolean;
@@ -464,7 +471,7 @@ function Totals({
         ? { icon: "✗", text: t("data.added.totalsDiffer"), tone: "warn" as const }
         : { icon: "✓", text: t("data.added.totalsAgree"), tone: "gain" as const };
   return (
-    <Stack gap={8}>
+    <Stack gap={8} {...jumpTarget(cardPartId(importId, "totals"))}>
       <Text fz={14} fw={600}>
         {t("data.added.totalsTitle")}
       </Text>
@@ -579,7 +586,11 @@ export function AddedPreview({
   const rows = added.rows;
   const ofProperty = imp.institution === "manual";
   const fold = rows.length > FOLDED_ROWS && !all;
-  const shown = fold ? rows.filter((r, i) => i < FOLDED_ROWS || needsAnswer(r)) : rows;
+  // Rows that stop the batch from being saved show too: they are answered there.
+  const stops = new Set((imp.preview?.conflicts ?? []).flatMap(namedRows));
+  const shown = fold
+    ? rows.filter((r, i) => i < FOLDED_ROWS || needsAnswer(r) || stops.has(r.number))
+    : rows;
   const send =
     (number: number) =>
     (a: { answer: "leave_out" | "reset" | "same" | "different"; other?: string }) => {
@@ -639,6 +650,7 @@ export function AddedPreview({
           {shown.map((row) => (
             <RowView
               key={row.number}
+              importId={imp.id}
               row={row}
               ofProperty={ofProperty}
               canManage={canManage}
@@ -664,6 +676,7 @@ export function AddedPreview({
         </UnstyledButton>
       )}
       <Totals
+        importId={imp.id}
         added={added}
         ofProperty={ofProperty}
         canManage={canManage}

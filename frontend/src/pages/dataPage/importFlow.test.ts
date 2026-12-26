@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Import } from "./dataApi";
-import { importFlow, standing, startingPeriod } from "./importFlow";
+import { importFlow, namedRows, standing, startingPeriod } from "./importFlow";
 import { addedBatch, diff, staged, stagedBatch } from "./testFixtures";
 
 const states = (imp: Import, removals = false) =>
@@ -129,6 +129,47 @@ describe("importFlow", () => {
   it("never commits what isn't staged or has no preview", () => {
     expect(importFlow(staged({ status: "committed" })).canCommit).toBe(false);
     expect(importFlow(staged({ preview: null })).canCommit).toBe(false);
+  });
+});
+
+describe("what is still needed", () => {
+  const note = (code: string, rows?: string) => ({
+    code,
+    params: rows === undefined ? {} : { rows },
+    text: "x",
+  });
+  const needs = (imp: Import, removals = false) =>
+    importFlow(imp, removals).needs.map((n) => (n.kind === "step" ? n.step.id : n.note.code));
+
+  it("is nothing once the file can be saved, or while it has no preview yet", () => {
+    expect(needs(staged())).toEqual([]);
+    expect(needs(staged({ preview: null }))).toEqual([]);
+  });
+
+  it("is the steps that ask, then the conflicts, then the removals, as the card has them", () => {
+    const imp = staged(
+      {},
+      {
+        unknown_actions: [{ raw_action: "x", description: null }],
+        diff: diff({ removed: 8, warning: true }),
+        conflicts: [note("one"), note("two")],
+        blockers: ["one", "two", "map the unknown actions"],
+      },
+    );
+    expect(needs(imp)).toEqual(["actions", "one", "two", "removals"]);
+    expect(needs(imp, true)).toEqual(["actions", "one", "two"]);
+  });
+
+  it("leaves out conflicts that the card doesn't show yet", () => {
+    const conflicts = [note("rows_outside_period")];
+    const params = { diff: null, conflicts, blockers: ["x"] };
+    expect(needs(staged({}, params))).toEqual(["dates"]);
+    expect(needs(staged({ account_id: null }, params))).toEqual(["account", "dates"]);
+  });
+
+  it("reads the rows a note names", () => {
+    expect(namedRows(note("a", "3, 12"))).toEqual([3, 12]);
+    expect(namedRows(note("a"))).toEqual([]);
   });
 });
 

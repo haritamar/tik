@@ -115,7 +115,8 @@ describe("the card of a mortgage's document an assistant prepared", () => {
         },
       ),
     );
-    expect(await screen.findByText(en.notes.prepared_mortgage_unclear)).toBeInTheDocument();
+    // Above the figures, and beside the button.
+    expect(await screen.findAllByText(en.notes.prepared_mortgage_unclear)).toHaveLength(2);
     expect(screen.getByRole("button", { name: en.data.import.confirm })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: en.data.import.cancel }));
     expect(await screen.findByText(w.discardNote)).toBeInTheDocument();
