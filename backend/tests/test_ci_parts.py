@@ -111,13 +111,27 @@ def test_the_parts_hold_every_test_once(suite: Path, job: str, in_a_file: int) -
     check(files=3)
 
 
-@pytest.mark.parametrize("job", ["backend", "postgres"])
-def test_no_part_may_fail_unseen(job: str) -> None:
+def test_no_job_may_fail_unseen() -> None:
     """GitHub gives a job in parts one result, which `ci-ok` reads: `success` only when each part
-    passed, unless one is allowed to fail."""
-    for part in [JOBS[job], *JOBS[job]["steps"]]:
-        assert "continue-on-error" not in part
-    # Every step but the migrations runs in every part.
+    passed. A job or a step allowed to fail counts as passed."""
+    for name, job in JOBS.items():
+        for each in [job, *job["steps"]]:
+            assert "continue-on-error" not in each, name
+
+
+@pytest.mark.parametrize(
+    ("job", "selection"), [("backend", []), ("postgres", ["-m", "postgres and not live"])]
+)
+def test_nothing_else_picks_the_tests(job: str, selection: list[str]) -> None:
+    """An `--ignore` or a path of the real suite would do nothing on the small one above."""
+    args = [which(part) for part in commands(job)]
+    total = len(args)
+    assert args == [[f"--part={n}/{total}", *selection] for n in range(1, total + 1)]
+
+
+@pytest.mark.parametrize("job", ["backend", "postgres"])
+def test_only_the_migrations_run_in_one_part(job: str) -> None:
+    """Every step but the migrations runs in every part."""
     only_in_one = [s["name"] for s in JOBS[job]["steps"] if "matrix" in s.get("if", "")]
     expected = ["Migrations on an empty Postgres database"] if job == "postgres" else []
     assert only_in_one == expected
