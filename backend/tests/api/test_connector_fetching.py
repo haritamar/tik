@@ -23,7 +23,7 @@ from tik.ingest.fetch import FetchError, auto_saves
 from .connector import Assistant
 from .test_auth import db, fake, hosted  # noqa: F401 (fixtures)
 from .test_connector import MANAGER, OTHER, a, b, documents, pid, share  # noqa: F401 (fixtures)
-from .test_connector_rows import account, get, stored
+from .test_connector_rows import account, get, number, paid, stage, stored
 from .test_connector_rows import prepared as sent_list
 from .test_fetches import (
     KRAKEN_ALL,
@@ -394,6 +394,33 @@ def test_a_report_whose_first_day_moves_ends_the_one_that_waits(
     fake_fetch(monkeypatch, ("ibkr-flex-x.xml", ibkr_until("20250802", start="20250603")))
     fetch(a, to)
     assert [p["status"] for p in sent_list(a)] == ["waiting", "waiting", "replaced"]
+
+
+def test_days_that_only_typed_rows_cover_keep_the_one_that_waits(
+    connected: tuple[Assistant, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Typed rows that cover a period aren't a saved report: the official rows of the days that
+    the newer report no longer has still wait."""
+    a, _ = connected
+    client = a.browser.client
+    assert client.put("/api/me/keys/ibkr", json=IBKR).status_code == 200
+    fake_fetch(monkeypatch, (NAME, REPORT))  # begins on 01/06/2025
+    first = by_person(a, "ibkr")
+    assert client.post(f"/api/imports/{first['import_id']}/commit", json={}).status_code == 200
+    [to] = [x["id"] for x in get(a, "/api/accounts") if x["institution"] == "ibkr"]
+    covers = {"first": "2025-01-01", "last": "2025-05-31"}
+    typed, _ = stage(a, to, paid(), covers=covers)
+    saved = client.post(f"/api/imports/{number(typed)}/commit", json={})
+    assert saved.status_code == 200, saved.text
+    with db(client).sessions() as s:
+        rows = s.get_one(Import, number(typed))
+        assert rows.status is ImportStatus.COMMITTED
+        assert (rows.period_from, rows.period_to) == (date(2025, 1, 1), date(2025, 5, 31))
+    for start, end in (("20250501", "20250731"), ("20250504", "20250801")):
+        fake_fetch(monkeypatch, (f"ibkr-flex-{end}.xml", ibkr_until(end, start=start)))
+        fetch(a, to)
+    fetched = [p["status"] for p in sent_list(a) if p["id"] != typed["id"]]
+    assert fetched == ["waiting", "waiting"]
 
 
 def test_two_fetches_of_one_report_are_listed_once(connected: tuple[Assistant, int]) -> None:
