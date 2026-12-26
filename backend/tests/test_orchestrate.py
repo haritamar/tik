@@ -3080,23 +3080,63 @@ def test_a_lapsed_claim_or_our_own_below_does_not_keep_ours() -> None:
 
 
 @pytest.mark.parametrize(
-    "listed",
+    ("state", "more"),
     [
-        session(7, ago=2 * HOUR),
-        session(7, "done", ago=2 * HOUR),
-        session(7, "done", pid=None, ago=2 * HOUR),
-        session(7, "done", name="renamed"),
-        session(7, "done", cwd="/elsewhere"),
+        # Live, whatever its age: someone may have gone on with it.
+        ("working", {"ago": 2 * HOUR}),
+        ("blocked", {"ago": 2 * HOUR}),
+        ("working", {"ago": 2 * HOUR, "name": "renamed"}),
+        ("working", {"ago": 2 * HOUR, "cwd": "/elsewhere"}),
+        # Ended, and started for this claim: up to a minute before it, by this machine's clock.
+        ("done", {"ago": HOUR + timedelta(seconds=30)}),
+        ("done", {"ago": HOUR}),
+        ("done", {"pid": None}),
+        ("done", {"name": "renamed"}),
+        ("done", {"cwd": "/elsewhere"}),
     ],
 )
-def test_a_claim_with_a_listed_session_is_not_released_for_having_none(
-    listed: dict[str, Any],
+def test_a_claim_with_a_session_that_may_be_its_worker_is_kept(
+    state: str, more: dict[str, Any]
 ) -> None:
-    runner, gh = claimed_by(claim(1, MINE, HOUR), sessions=(listed,))
+    listed = session(7, state, **more)
+    older = session(7, "done", sid="older", ago=3 * HOUR)
+    runner, gh = claimed_by(claim(1, MINE, HOUR), sessions=(older, listed))
     runner.looked = True  # so an ended one is not taken over
     for _ in range(3):
         assert runner.look()
     assert gh.writes() == [] and runner.workerless == {}
+
+
+@pytest.mark.parametrize(
+    ("state", "more"),
+    [
+        ("done", {"ago": HOUR + timedelta(seconds=90)}),
+        ("done", {"ago": 2 * HOUR, "name": "renamed"}),
+        ("done", {"ago": 2 * HOUR, "cwd": "/elsewhere"}),
+        ("working", {"pid": None, "ago": 2 * HOUR}),  # it died while it worked
+    ],
+)
+def test_an_older_ended_session_does_not_keep_a_new_claim(state: str, more: dict[str, Any]) -> None:
+    """A retried issue: the session of its earlier claim stays listed (#522)."""
+    older = session(7, state, **more)
+    before = [claim(1, MINE, 2 * HOUR), claim(2, "Released: waiting on the question", HOUR)]
+    runner, gh = claimed_by(*before, claim(3, MINE, HOUR), sessions=(older,))
+    assert runner.look() and gh.writes() == []  # the first look, which could take a worker over
+    assert runner.workers == {}
+    assert runner.look()
+    assert deleted(gh) == {"in-progress"}
+    assert "stays `ready`" in gh.comments[7][-1]["body"]
+
+
+def test_a_new_claim_beside_an_older_session_waits_ten_minutes_too() -> None:
+    older = session(7, "done", ago=2 * HOUR)
+    runner, gh = claimed_by(claim(1, MINE, timedelta(minutes=9)), sessions=(older,))
+    for _ in range(3):
+        assert runner.look()
+    assert gh.writes() == []
+    gh.comments[7][0]["created_at"] = now(timedelta(minutes=11))
+    assert runner.look()
+    assert deleted(gh) == {"in-progress"}
 
 
 def test_a_session_or_a_new_claim_starts_the_count_again() -> None:
@@ -3160,7 +3200,7 @@ def test_a_dry_run_lists_claims_with_no_session(capsys: pytest.CaptureFixture[st
     runner, gh = claimed_by(claim(1, MINE, HOUR), dry_run=True)
     assert runner.run() == 0
     out = capsys.readouterr().out
-    assert "claim  #7 Issue 7: claimed from here, no session: a run releases it" in out
+    assert "claim  #7 Issue 7: claimed from here, no worker: a run releases it" in out
     assert gh.writes() == []
 
 

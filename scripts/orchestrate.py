@@ -21,7 +21,7 @@ way without closing the issue, or runs past --max-hours, has its claim released,
 removed, so it isn't retried, and `needs-maintainer` added, so it isn't forgotten (#332). One that
 Claude's usage limit stopped (its transcript's last reply says so) leaves its issue `ready`
 instead, and nothing starts until the limit has reset (#432). A claim this clone posted that has no
-session at all (the orchestrator was killed before the worker started, say) is released too (#517).
+worker session (the orchestrator was killed before the worker started, say) is released too (#517).
 
 Before choosing, `run` checks each ready issue (`check`, old#562): a "Touches" section of backticked
 paths, none of them a very wide folder (`WIDE`, #434), and a "Depends on" of issue numbers or
@@ -93,7 +93,7 @@ FIX_LAUNCH = 60  # seconds: a fixer failing sooner never got going (not an attem
 HEADLESS = "(headless worker, scripts/orchestrate.py)"  # in the claim comments this script posts
 CLONE = re.compile(re.escape(HEADLESS) + r", clone ([0-9a-f]{16})\b")  # which clone claimed (#517)
 SETUP_KEY = "tik.claudeConfigDir"
-NO_WORKER = timedelta(minutes=10)  # the least age of a claim released for having no session
+NO_WORKER = timedelta(minutes=10)  # the least age of a claim released for having no worker
 GRACE = timedelta(minutes=15)  # for someone attached who interrupted a worker to write to it
 # The same for one still listed as `working`: it may have set itself a wake-up (at most an hour).
 # Only a look that finds it busy starts this again, so it doesn't cover a chain of short wake-ups.
@@ -851,14 +851,15 @@ def newest_by_issue(sessions: list[Session]) -> dict[int, Session]:
     return newest
 
 
-def has_session(number: int, sessions: list[Session]) -> bool:
-    """Whether any session may be this issue's, running or ended: by its name or its folder alone,
-    since a claim is released only when there is none."""
+def sessions_of(number: int, sessions: list[Session]) -> list[Session]:
+    """Every session that may be this issue's, running or ended: by its name or its folder alone,
+    since a claim is released only when none of them may be its worker."""
     folder = worktree_of(number)
-    return any(
-        s.name == f"issue-{number}" or (s.cwd and Path(s.cwd).resolve().is_relative_to(folder))
+    return [
+        s
         for s in sessions
-    )
+        if s.name == f"issue-{number}" or (s.cwd and Path(s.cwd).resolve().is_relative_to(folder))
+    ]
 
 
 def newest_retro(sessions: list[Session]) -> Session | None:
@@ -870,14 +871,19 @@ def newest_retro(sessions: list[Session]) -> Session | None:
     return max(ours, key=lambda s: s.started, default=None)
 
 
+def older_than(session: Session, claim: dict[str, Any]) -> bool:
+    """Whether the session started before the claim, so for an earlier one. A minute's slack:
+    GitHub's clock against this machine's."""
+    return stamp(claim["created_at"]) > session.started + timedelta(minutes=1)
+
+
 def own_claim(comments: list[dict[str, Any]], session: Session) -> int | None:
     """The id of the standing claim if this session was started for it, else None (released, or
     someone else's, or a later worker's)."""
     claims = open_claims(comments)
     if not claims or HEADLESS not in claims[-1]["body"]:
         return None
-    # A minute's slack: GitHub's clock against this machine's.
-    if stamp(claims[-1]["created_at"]) > session.started + timedelta(minutes=1):
+    if older_than(session, claims[-1]):
         return None
     return int(claims[-1]["id"])
 
@@ -896,7 +902,7 @@ class Runner:
         self.cli = cli
         self.command = "claude"  # as a person types it: see `use_setup`
         self.clone: str | None = None  # this clone's ID in its claims (`clone_id`), set by `main`
-        # Issues this clone claimed that have no session (#517): the issue, the claim's id and the
+        # Issues this clone claimed that have no worker (#517): the issue, the claim's id and the
         # looks in a row that found none.
         self.workerless: dict[int, tuple[Issue, int, int]] = {}
         self.refused: set[int] = set()  # those GitHub refused to release: not tried again
@@ -1438,9 +1444,11 @@ class Runner:
     def check_claims(self, sessions: list[Session]) -> None:
         """Release the claims this clone posted that have no worker (#517): an orchestrator killed
         between the claim and the launch leaves one, and it would hold back overlapping issues for
-        two days. Only when no session of the issue is listed on two looks in a row and the claim is
-        over NO_WORKER old. Whatever GitHub can't say is left for the next look. A dry run only
-        notes them."""
+        two days. Only when two looks in a row list no session that may be its worker, and the claim
+        is over NO_WORKER old. A live session may be, whatever its age (someone may have gone on
+        with it); an ended one only if it isn't older than the claim, since the sessions of earlier
+        claims stay listed (#522). Whatever GitHub can't say is left for the next look. A dry run
+        only notes them."""
         if self.clone is None:
             return
         before, self.workerless = self.workerless, {}
@@ -1454,20 +1462,21 @@ class Runner:
             number = issue.number
             if number in self.workers or number in self.unsure or number in self.refused:
                 continue
-            if has_session(number, sessions):
+            listed = sessions_of(number, sessions)
+            if any(s.live for s in listed):
                 continue
             seen = before.get(number)
             try:
                 path = f"repos/{{owner}}/{{repo}}/issues/{number}"
                 claim = self.standing_claim(trusted_comments(self.gh, path))
-                if claim is None:
+                if claim is None or not all(older_than(s, claim) for s in listed):
                     continue
                 looks = seen[2] + 1 if seen and seen[1] == claim["id"] else 1
                 self.workerless[number] = seen = (issue, claim["id"], looks)
                 if self.args.dry_run:
                     continue
                 if looks == 1:
-                    say(f"#{number} is claimed from here but has no session: looking again")
+                    say(f"#{number} is claimed from here but has no worker: looking again")
                 old = datetime.now(UTC) - stamp(claim["created_at"]) > NO_WORKER
                 if looks >= 2 and old:
                     self.release_workerless(issue)
@@ -1906,7 +1915,7 @@ class Runner:
         """A dry run's list of the claims a run would release (#517), if they stay like this."""
         for number, (issue, _, _) in sorted(self.workerless.items()):
             print(
-                f"claim  #{number} {issue.title}: claimed from here, no session: a run releases it"
+                f"claim  #{number} {issue.title}: claimed from here, no worker: a run releases it"
                 f" if none shows up and it is over {NO_WORKER.total_seconds() / 60:g} minutes old"
             )
 
@@ -1970,7 +1979,7 @@ def clone_id(*, create: bool) -> str | None:
     worktrees; made on first use if `create`. One per Claude Code setup, since only the setup in
     use lists its sessions: a claim made with another one isn't known to have no worker. It says
     nothing about the computer. None when there is none: claims then carry no ID, and none is
-    released for having no session."""
+    released for having no worker."""
     config = ["git", "-C", str(REPO), "config", "--local"]
     key = f"tik.{setup_dir().resolve()}.cloneId"
     out = subprocess.run([*config, "--get", key], capture_output=True, text=True)
