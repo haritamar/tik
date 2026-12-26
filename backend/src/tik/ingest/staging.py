@@ -1276,7 +1276,8 @@ class ImportService(Matching):
                 Note(
                     "property_paid_early",
                     f"row(s) {listed(early)} were paid before the purchase: they keep their day, "
-                    f"and count on the purchase day, {home.start:%d/%m/%Y}",
+                    f"and count on the purchase day, {home.start:%d/%m/%Y}; only the return since "
+                    "the start goes by the day they were paid",
                     start=home.start,
                     rows=listed(early),
                 )

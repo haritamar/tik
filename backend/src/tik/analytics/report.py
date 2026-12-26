@@ -56,7 +56,7 @@ from tik.analytics.market import (
 )
 from tik.analytics.periods import PeriodReturn, by_year, held_securities, period_return
 from tik.analytics.property_value import Estimate, PropertyEstimate, ValueBasis, property_estimates
-from tik.analytics.returns import Return, real_xirr, xirr
+from tik.analytics.returns import Return, deflate, on_real_days, real_xirr, when_paid, xirr
 from tik.analytics.risk import Moves, Risk, period_risk
 from tik.db.enums import PortfolioGroup, PropertyItem, PropertyValueKind
 from tik.db.models import Account, Import, Portfolio, Security, Transaction, portfolio_accounts
@@ -125,22 +125,26 @@ def _line(
     history, up to its last valued day, but for a home its owner lives in). Every account has
     begun by `end`. `since` is the return's first day, so such a home sets it only where nothing
     else is in scope."""
-    flows = scope_flows([d for d in scope if d.has_returns], market, date.min, end, currency, view)
+    flows = scope_flows([d for d in scope if d.has_returns], market, date.min, end, currency, view,
+                        when_paid=True)  # fmt: skip
     value = sum((since(d, market, end, currency).value(end) for d in scope), Decimal(0))
     first = min(
         [f.day for f in flows if f.kind == "opening"]
         + [d.last_day(end) for d in scope if not d.history],
         default=None,
     ) or min(d.start for d in scope)
+    paid = when_paid(flows, date.min)
+    nominal = on_real_days(xirr(flows), flows, paid)
     real: Return | None = None
     no_real: Note | None = None
     if currency == "ILS" and flows:  # the Israeli CPI deflates shekels, not dollars
         try:
-            real = real_xirr(flows, market, end)
+            real_flows = flows if paid == flows else deflate(paid, market, end)
+            real = on_real_days(real_xirr(flows, market, end), flows, real_flows)
         except MarketError as e:
             no_real = e.note
     exact = exact_from(scope, date.min, end)
-    return Line(name, first, value, xirr(flows), real, exact_from=exact, no_real=no_real)
+    return Line(name, first, value, nominal, real, exact_from=exact, no_real=no_real)
 
 
 def manual_history_note(session: Session, account: Account, end: date) -> str | None:

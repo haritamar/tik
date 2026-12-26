@@ -390,14 +390,27 @@ def paid_by_mortgage(t: Transaction | ParsedTransaction) -> bool:
 FOR_PURCHASE = frozenset({PropertyItem.PURCHASE_COSTS, PropertyItem.PURCHASE_PAYMENT})
 
 
+# In a counted copy's `raw_json`: the day it was paid. No stored row has it.
+PAID_ON = "tik:paid_on"
+
+
 def counted(t: Transaction, bought: date | None) -> Transaction:
-    """The row as every figure counts it: a cost of buying or a payment of the price from before
-    the purchase counts on the purchase day, where the property's history starts (#458). The stored
-    row keeps the day it was paid: the one returned then is a copy, never added to the session."""
+    """The row as figures count it: a cost of buying or a payment of the price from before the
+    purchase counts on the purchase day, where the property's history starts (#458). The stored
+    row keeps the day it was paid: the one returned then is a copy, never added to the session,
+    and `paid_on` says that day."""
     if bought is None or t.property_item not in FOR_PURCHASE or t.value_date >= bought:
         return t
     fields = {c.key: getattr(t, c.key) for c in inspect(Transaction).column_attrs}
-    return Transaction(**fields | {"value_date": bought})
+    raw = (t.raw_json or {}) | {PAID_ON: t.value_date.isoformat()}
+    return Transaction(**fields | {"value_date": bought, "raw_json": raw})
+
+
+def paid_on(t: Transaction) -> date:
+    """The day the money moved: the row's own, or for one `counted` later, the day it was paid, on
+    which the money-weighted return since the start has it (#462)."""
+    day = (t.raw_json or {}).get(PAID_ON)
+    return t.value_date if day is None else date.fromisoformat(day)
 
 
 def first_day(entered: Iterable[Entered | PropertyValue]) -> date:

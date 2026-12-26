@@ -20641,7 +20641,7 @@
               }
             ],
             "title": "Cumulative",
-            "description": "The whole period's return, never annualized (equal to rate when not annualized): TWR's chained growth, XIRR's rate compounded over its days. None when there is no rate"
+            "description": "The whole period's return, never annualized (equal to rate when not annualized): TWR's chained growth, XIRR's rate compounded over its days (for a property with money paid before its purchase, both from the purchase day, so not the yearly rate's). None when there is no rate"
           }
         },
         "type": "object",
@@ -24306,7 +24306,7 @@
               }
             ],
             "title": "Counts On",
-            "description": "of a cost of buying or a payment of the price from before the purchase: the purchase day, on which every figure counts it, also in shekels here"
+            "description": "of a cost of buying or a payment of the price from before the purchase: the purchase day, on which figures count it, but for the money-weighted return since the start, which goes by the day it was paid, as this row's shekel amounts do"
           },
           "estimate": {
             "anyOf": [

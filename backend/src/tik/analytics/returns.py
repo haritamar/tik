@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
@@ -28,7 +28,7 @@ class Return:
     annualized: bool
     days: int
     # The whole period's return, never annualized: TWR's chained growth - 1, XIRR's rate
-    # compounded over its days.
+    # compounded over its days (`on_real_days`: that of the flows as they count).
     cumulative: float | None = None
 
 
@@ -56,6 +56,27 @@ def xirr(flows: Iterable[Flow], cumulative: bool = False) -> Return:
     if annualized:
         return Return(rate, True, days, total)
     return Return(total, False, days, total)
+
+
+def when_paid(flows: Iterable[Flow], start: date) -> list[Flow]:
+    """The flows as the money moved: a cost of buying from before the purchase, which counts on
+    the purchase day everywhere else, on the day it was paid and at its rate (#462). One from
+    before the period's `start` stays as it counts."""
+    return [
+        f if f.paid is None or f.paid[0] < start else replace(f, day=f.paid[0], amount=f.paid[1])
+        for f in flows
+    ]
+
+
+def on_real_days(counted: Return, flows: list[Flow], paid: list[Flow]) -> Return:
+    """`counted` (the XIRR of `flows`) with its yearly rate solved over the days the money moved
+    (`paid`, from `when_paid`). The period and its whole return stay as they count, from the
+    purchase; so does a return under a year, which is no yearly rate: solved over the longer time,
+    it would be compounded over a few weeks of it only."""
+    if paid == flows or not counted.annualized:
+        return counted
+    rate = xirr(paid).rate
+    return counted if rate is None else replace(counted, rate=rate)
 
 
 def deflate(flows: Iterable[Flow], market: Market, end: date) -> list[Flow]:
