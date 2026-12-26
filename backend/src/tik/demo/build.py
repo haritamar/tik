@@ -48,7 +48,7 @@ from tik.db.models import (
     SecuritySplit,
 )
 from tik.demo import standins
-from tik.demo.catalog import FUND, HOLDINGS, INVENTED, Holding
+from tik.demo.catalog import BOND, FUND, HOLDINGS, INVENTED, Holding
 from tik.demo.delete import delete_portfolio, note_raw_file
 from tik.demo.generate import generate
 from tik.demo.homes import BORROWED, FLAT, HOME, bills, flat_since, home_since
@@ -57,7 +57,7 @@ from tik.importers.base import ReportFile
 from tik.ingest.claims import others_hold
 from tik.ingest.raw_store import sha256_hex
 from tik.ingest.staging import ImportService
-from tik.marketdata import maya
+from tik.marketdata import price_files
 from tik.marketdata.fx import FxError, FxTable
 from tik.marketdata.price_files import raw_key
 from tik.marketdata.prices import (
@@ -285,25 +285,32 @@ def _import_bills(
     _commit(session, service, imp, note)
 
 
-def _import_fund_prices(
+def _import_price_files(
     session: Session, settings: Settings, demo: Demo, portfolio_id: int
 ) -> None:
-    """The invented fund's price file. Stored Maya prices are shared and never change, so the
-    ones an earlier demo stored are replaced whole: no one else can hold the fund. Left for the
-    swap to commit, so that a build that stops leaves the old demo's prices and file in place."""
-    note = note_raw_file(portfolio_id, raw_key(sha256_hex(demo.fund_prices)))
-    session.add(note)  # the file is stored before the commit: if this stops in between
-    session.commit()
-    fund = _security(session, FUND)
-    if fund is None or others_hold(session, fund.id, portfolio_id):
-        raise DemoError("the demo's invented fund is missing, or someone else holds it")
-    fund.no_ticker = True  # there is nowhere to fetch its prices from
-    session.execute(
-        delete(Price).where(Price.security_id == fund.id, Price.source == PriceSource.MAYA_FILE)
+    """The invented fund's and bond's price files. Stored prices of such files are shared and never
+    change, so the ones an earlier demo stored are replaced whole: no one else can hold either. Left
+    for the swap to commit, so that a build that stops leaves the old demo's prices and files in
+    place."""
+    files = (
+        (FUND, demo.fund_prices, PriceSource.MAYA_FILE),
+        (BOND, demo.bond_prices, PriceSource.TASE_FILE),
     )
-    session.execute(delete(FundFee).where(FundFee.security_id == fund.id))
-    maya.commit(session, settings, demo.fund_prices, portfolio_id, backup=False)
-    session.delete(note)  # the price file's own row names it now
+    notes = [note_raw_file(portfolio_id, raw_key(sha256_hex(data))) for _, data, _ in files]
+    session.add_all(notes)  # the files are stored before the commit: if this stops in between
+    session.commit()
+    for holding, data, source in files:
+        security = _security(session, holding)
+        if security is None or others_hold(session, security.id, portfolio_id):
+            raise DemoError("an invented security of the demo is missing, or someone else holds it")
+        security.no_ticker = True  # there is nowhere to fetch its prices from
+        session.execute(
+            delete(Price).where(Price.security_id == security.id, Price.source == source)
+        )
+        session.execute(delete(FundFee).where(FundFee.security_id == security.id))
+        price_files.commit(session, settings, data, portfolio_id, security.id, backup=False)
+    for note in notes:
+        session.delete(note)  # each price file's own row names it now
 
 
 def _answer(
@@ -607,7 +614,7 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
                 _add_homes(session, portfolio, today)
                 _import_home_files(session, service, demo, check_lock)
                 _import_bills(session, service, today, added, check_lock)
-                _import_fund_prices(session, settings, demo, portfolio_id)
+                _import_price_files(session, settings, demo, portfolio_id)
                 _propose(session, settings, portfolio_id)
                 check_lock()
                 check_ours()  # and it isn't deleted until the swap commits
@@ -625,6 +632,7 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
             stored = [
                 *map(_file_key, [*demo.files, *demo.home_files]),
                 raw_key(sha256_hex(demo.fund_prices)),
+                raw_key(sha256_hex(demo.bond_prices)),
                 *added,
             ]
             delete_portfolio(session, settings, portfolio_id, stored, only_hidden=True)
@@ -637,5 +645,5 @@ def build_demo(sessions: sessionmaker[Session], settings: Settings, today: date)
         for replaced in old:
             delete_portfolio(session, settings, replaced, only_hidden=True)
     return Built(
-        portfolio_id, len(demo.files) + len(demo.home_files) + 2, len(book.invented - set(INVENTED))
+        portfolio_id, len(demo.files) + len(demo.home_files) + 3, len(book.invented - set(INVENTED))
     )

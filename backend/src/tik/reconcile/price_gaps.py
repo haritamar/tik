@@ -1,14 +1,16 @@
-"""Funds whose old prices are estimated or missing: the days a portfolio held an Israeli mutual fund
-that tik priced between two known prices (`PriceTable._interpolate`), held from a cost or a later
-price where nothing priced it before (`PriceTable._held`, old#444), or couldn't price at all (which
-cuts its account's history, #39), for Data Health to suggest a Maya price file (see
-`tik.marketdata.maya`). Reads the DB only."""
+"""Funds and bonds whose old prices are estimated or missing: the days a portfolio held an Israeli
+mutual fund or a bond that tik priced between two known prices (`PriceTable._interpolate`), held
+from a cost or a later price where nothing priced it before (`PriceTable._held`, old#444), or
+couldn't price at all (which cuts its account's history, #39), for Data Health to suggest a
+price file: from Maya for a fund (`tik.marketdata.maya`), from TASE's site for a bond
+(`tik.marketdata.tase_history`). Reads the DB only."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
+from enum import StrEnum
 
 from sqlalchemy.orm import Session
 
@@ -16,7 +18,9 @@ from tik.analytics.flows import TRANSFERS, AccountData
 from tik.analytics.known import checked
 from tik.db.enums import SecurityKind
 from tik.db.models import Account, Security
+from tik.marketdata import tase_history
 from tik.marketdata.kinds import priced_as_a_fund
+from tik.marketdata.maya import history_range, maya_history_url
 from tik.marketdata.prices import PriceError, known_not_a_fund, load_table
 from tik.marketdata.tase import tase_number
 from tik.reconcile.early_reports import early_cuts
@@ -24,6 +28,20 @@ from tik.reconcile.freshness import local_today
 from tik.reconcile.rollback import ZERO
 
 FUND_KINDS = (SecurityKind.MUTUAL_FUND, SecurityKind.MONEY_MARKET)
+
+
+class Site(StrEnum):
+    """Where a security's price history can be downloaded by hand."""
+
+    MAYA = "maya"
+    TASE = "tase"
+
+
+@dataclass(frozen=True)
+class FilePage:
+    url: str
+    start: date  # the dates to choose there
+    end: date
 
 
 @dataclass(frozen=True)
@@ -41,6 +59,7 @@ class PriceGap:
     # A money-market fund: its value moves slowly (it tracks the Bank of Israel rate), so the
     # file is worth adding but not urgent.
     money_market: bool = False
+    site: Site = Site.MAYA
 
 
 def held_days(data: AccountData, today: date, needed: bool = False) -> dict[int, set[date]]:
@@ -92,10 +111,21 @@ def priced_like_a_fund(session: Session, security: Security) -> bool:
     return not known_not_a_fund(security) and priced_as_a_fund(session, security)
 
 
-def takes_price_file(session: Session, security: Security) -> bool:
-    """Whether Maya has a price file for it: a fund with a TASE number (a broker's own number gets
-    none)."""
-    return priced_like_a_fund(session, security) and tase_number(security) is not None
+def price_site(session: Session, security: Security) -> Site | None:
+    """The site that has a price file for it: Maya for a fund, TASE's market site for a bond, both
+    only with a TASE number (a broker's own number gets none)."""
+    if tase_history.takes_file(security):
+        return Site.TASE
+    if priced_like_a_fund(session, security) and tase_number(security) is not None:
+        return Site.MAYA
+    return None
+
+
+def file_page(site: Site, number: str, first: date, last: date, today: date) -> FilePage:
+    """The page to download the file from, for a gap from `first` to `last`."""
+    start, end = history_range(first, last, today)
+    url = tase_history.history_url if site is Site.TASE else maya_history_url
+    return FilePage(url(number, start, end), start, end)
 
 
 def price_gaps(
@@ -105,8 +135,8 @@ def price_gaps(
     today: date | None = None,
     only: int | None = None,
 ) -> list[PriceGap]:
-    """Funds with a TASE number held on days whose price is estimated or missing, by name (with
-    `only`, that security alone)."""
+    """Funds and bonds with a TASE number held on days whose price is estimated or missing, by
+    name (with `only`, that security alone)."""
     today = today or local_today()
     held: dict[int, set[date]] = defaultdict(set)
     needed: dict[int, set[date]] = defaultdict(set)
@@ -124,7 +154,7 @@ def price_gaps(
         if only is not None and security_id != only:
             continue
         security = session.get(Security, security_id)
-        if security is None or not takes_price_file(session, security):
+        if security is None or (site := price_site(session, security)) is None:
             continue
         table = load_table(session, security, portfolio_id, cuts)
         wanted: list[date] = []
@@ -141,5 +171,5 @@ def price_gaps(
             out.append(PriceGap(security.id, security.name, security.tase_number or "",
                                 len(wanted), wanted[0], wanted[-1], len(missing),
                                 missing[0] if missing else None, missing[-1] if missing else None,
-                                security.kind is SecurityKind.MONEY_MARKET))  # fmt: skip
+                                security.kind is SecurityKind.MONEY_MARKET, site))  # fmt: skip
     return sorted(out, key=lambda g: (g.name, g.security_id))

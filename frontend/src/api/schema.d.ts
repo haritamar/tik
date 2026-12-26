@@ -608,6 +608,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/imports/prices/{key}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Preview Price File
+     * @description The preview of a price file uploaded earlier, for the security the person says it is for.
+     */
+    get: operations["previewPriceFile"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/imports/prices/{key}/commit": {
     parameters: {
       query?: never;
@@ -619,7 +639,7 @@ export interface paths {
     put?: never;
     /**
      * Commit Price File
-     * @description Store the new days of a Maya price file uploaded earlier (by the `key` of its preview).
+     * @description Store the new days of a price file uploaded earlier (by the `key` of its preview).
      *     Prices are shared by every portfolio, so only an admin may (403 `admin_only`).
      *     The file is read again from the raw store and checked again, for this portfolio. Committing the
      *     same file twice at once stores it once.
@@ -676,8 +696,8 @@ export interface paths {
     /**
      * Upload
      * @description Each file is stored on its own and answered at once: a report is queued (`staged.status`
-     *     is `queued`, no preview: the worker reads it, see `GET /imports/pending`); a Maya price file
-     *     or a pension track file is checked here, as before, and so is the Tax
+     *     is `queued`, no preview: the worker reads it, see `GET /imports/pending`); a price file
+     *     (Maya, TASE) or a pension track file is checked here, as before, and so is the Tax
      *     Authority's deals export. Hosted, a file over `direct_upload_max_bytes` (see `/me`) is refused
      *     here: it goes through `/imports/upload-url` and `/imports/from-staging`.
      */
@@ -1358,9 +1378,9 @@ export interface paths {
     };
     /**
      * Price Gap Suggestions
-     * @description Funds held on days whose price is estimated between known prices, or missing. Each can be
-     *     made exact with its price history from Maya (a file to add in the Data page's upload), which
-     *     also brings back the history a missing price cut.
+     * @description Funds and bonds held on days whose price is estimated between known prices, or missing. Each
+     *     can be made exact with its price history from Maya or TASE's site (a file to add in the Data
+     *     page's upload), which also brings back the history a missing price cut.
      */
     get: operations["listPriceGaps"];
     put?: never;
@@ -5328,7 +5348,7 @@ export interface components {
     };
     /**
      * HistoryCutOut
-     * @description An account whose history a fund with no price cuts short.
+     * @description An account whose history a security with no price cuts short.
      */
     HistoryCutOut: {
       /** Account Id */
@@ -5972,7 +5992,7 @@ export interface components {
       /** Account Id */
       account_id: number;
       note: components["schemas"]["NoteOut"];
-      /** @description price: its ticker, or a price entered by hand; price_file: its price history from Maya (a suggestion in `/health/prices`); rate: refresh the market data; statement: a monthly statement that shows it; null when tik can't tell */
+      /** @description price: its ticker, or a price entered by hand; price_file: its price history from Maya or TASE's site (a suggestion in `/health/prices`); rate: refresh the market data; statement: a monthly statement that shows it; null when tik can't tell */
       fix: components["schemas"]["Fix"] | null;
       /**
        * Restores From
@@ -6605,9 +6625,44 @@ export interface components {
       mortgage?: components["schemas"]["AddedMortgageOut"] | null;
     };
     /**
+     * PriceFileChoiceOut
+     * @description A bond's price history from TASE's site that neither its title nor its prices match to one of
+     *     the portfolio's bonds: the person says which one it is (`previewPriceFile`, then the commit).
+     */
+    PriceFileChoiceOut: {
+      /**
+       * Key
+       * @description the file's id in the raw store
+       */
+      key: string;
+      /**
+       * Title
+       * @description what the file calls the security
+       */
+      title: string;
+      /**
+       * First
+       * Format: date
+       */
+      first: string;
+      /**
+       * Last
+       * Format: date
+       */
+      last: string;
+      /** Rows */
+      rows: number;
+      /**
+       * Securities
+       * @description the portfolio's bonds that the file's prices don't rule out
+       */
+      securities: components["schemas"]["PriceFileSecurityOut"][];
+    };
+    /**
      * PriceFileOut
-     * @description A fund's price history from Maya, checked against what's stored (nothing is written until
-     *     it's committed). Prices are market data, shared by every portfolio.
+     * @description A price history downloaded by hand, a fund's from Maya or a bond's from TASE's site, checked
+     *     against what's stored (nothing is written until it's committed). Prices are market data, shared
+     *     by every portfolio.
      */
     PriceFileOut: {
       /**
@@ -6615,6 +6670,16 @@ export interface components {
        * @description the file's id in the raw store; commit it with this
        */
       key: string;
+      /**
+       * Source
+       * @enum {string}
+       */
+      source: "maya_file" | "tase_file";
+      /**
+       * Title
+       * @description what a file from TASE's site calls the security: it doesn't say its number
+       */
+      title: string | null;
       /** Security Id */
       security_id: number;
       /** Name */
@@ -6635,7 +6700,7 @@ export interface components {
       rows: number;
       /**
        * New Days
-       * @description days not stored from a Maya file yet; like the counts below, only of the days this portfolio needs (the file may start earlier)
+       * @description days not stored from such a file yet; like the counts below, only of the days this portfolio needs (the file may start earlier)
        */
       new_days: number;
       /** Already Stored */
@@ -6667,10 +6732,19 @@ export interface components {
        */
       warnings?: components["schemas"]["NoteOut"][];
     };
+    /** PriceFileSecurityOut */
+    PriceFileSecurityOut: {
+      /** Security Id */
+      security_id: number;
+      /** Name */
+      name: string;
+      /** Tase Number */
+      tase_number: string;
+    };
     /**
      * PriceGapOut
-     * @description A fund held on days whose price is estimated between two known prices, or missing: its price
-     *     history from Maya would give exact values.
+     * @description A fund or a bond held on days whose price is estimated between two known prices, or missing:
+     *     its price history from Maya or TASE's site would give exact values.
      */
     PriceGapOut: {
       /** Security Id */
@@ -6701,8 +6775,13 @@ export interface components {
        * Format: date
        */
       range_end: string;
-      /** Maya Url */
-      maya_url: string;
+      /** @description where its price file is: Maya (a fund) or TASE's site (a bond) */
+      site: components["schemas"]["Site"];
+      /**
+       * Url
+       * @description its page there, with the dates filled in
+       */
+      url: string;
       /**
        * Missing
        * @description of `days`, those with no price at all
@@ -6746,7 +6825,7 @@ export interface components {
     };
     /**
      * PriceMismatchOut
-     * @description A day on which a Maya file disagrees with a price already stored.
+     * @description A day on which a price file disagrees with a price already stored.
      */
     PriceMismatchOut: {
       /**
@@ -8535,6 +8614,12 @@ export interface components {
       name: string | null;
     };
     /**
+     * Site
+     * @description Where a security's price history can be downloaded by hand.
+     * @enum {string}
+     */
+    Site: "maya" | "tase";
+    /**
      * SliceOut
      * @description Exposure in one currency or one account (loans left out).
      */
@@ -8689,8 +8774,9 @@ export interface components {
     };
     /**
      * StagedFileOut
-     * @description One uploaded file: staged, or why not. A broker report has `staged`; a Maya price file
-     *     (`kind` "prices") has `prices` and a pension track file (`kind` "tracks") has `tracks`: each
+     * @description One uploaded file: staged, or why not. A broker report has `staged`; a price file from
+     *     Maya or TASE's site (`kind` "prices") has `prices`, or `price_choice` when the person has to say
+     *     which security it is for, and a pension track file (`kind` "tracks") has `tracks`: each
      *     is committed on its own, not as an import. The Tax Authority's deals export (`kind` "sales")
      *     has `sales`, for the form of the property it is for; tik keeps nothing of it.
      */
@@ -8706,6 +8792,7 @@ export interface components {
        */
       kind: "report" | "prices" | "tracks" | "sales";
       prices?: components["schemas"]["PriceFileOut"] | null;
+      price_choice?: components["schemas"]["PriceFileChoiceOut"] | null;
       tracks?: components["schemas"]["TrackFileOut"] | null;
       sales?: components["schemas"]["SalesFileOut"] | null;
     };
@@ -10774,9 +10861,49 @@ export interface operations {
       };
     };
   };
+  previewPriceFile: {
+    parameters: {
+      query?: {
+        /** @description the security the person says it is for (`price_choice`), one of its bonds */
+        security_id?: number | null;
+      };
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        key: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PriceFileOut"];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
   commitPriceFile: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description the security the person says it is for (`price_choice`), one of its bonds */
+        security_id?: number | null;
+      };
       header?: {
         /** @description the portfolio's id */
         "x-tik-portfolio"?: number | null;

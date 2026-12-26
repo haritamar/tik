@@ -27,6 +27,7 @@ from tik.db.enums import (
     Style,
     TransferOutcome,
 )
+from tik.reconcile.price_gaps import Site
 from tik.reconcile.track_estimate import TrackEstimate
 
 
@@ -1038,7 +1039,7 @@ class TrackFileSuggestionOut(BaseModel):
 
 
 class HistoryCutOut(BaseModel):
-    """An account whose history a fund with no price cuts short."""
+    """An account whose history a security with no price cuts short."""
 
     account_id: int
     account: str
@@ -1056,8 +1057,8 @@ class MissingOut(BaseModel):
     note: NoteOut
     fix: Fix | None = Field(
         description="price: its ticker, or a price entered by hand; price_file: its price history "
-        "from Maya (a suggestion in `/health/prices`); rate: refresh the market data; statement: a "
-        "monthly statement that shows it; null when tik can't tell"
+        "from Maya or TASE's site (a suggestion in `/health/prices`); rate: refresh the market "
+        "data; statement: a monthly statement that shows it; null when tik can't tell"
     )
     restores_from: date | None = Field(
         description="the day the account's history would start from with a price for the security, "
@@ -1066,8 +1067,8 @@ class MissingOut(BaseModel):
 
 
 class PriceGapOut(BaseModel):
-    """A fund held on days whose price is estimated between two known prices, or missing: its price
-    history from Maya would give exact values."""
+    """A fund or a bond held on days whose price is estimated between two known prices, or missing:
+    its price history from Maya or TASE's site would give exact values."""
 
     security_id: int
     name: str
@@ -1075,9 +1076,10 @@ class PriceGapOut(BaseModel):
     days: int
     first: date
     last: date
-    range_start: date  # the dates to choose in Maya: a week either side, not past today
+    range_start: date  # the dates to choose on the page: a week either side, not past today
     range_end: date
-    maya_url: str
+    site: Site = Field(description="where its price file is: Maya (a fund) or TASE's site (a bond)")
+    url: str = Field(description="its page there, with the dates filled in")
     missing: int = Field(description="of `days`, those with no price at all")
     missing_first: date | None
     missing_last: date | None

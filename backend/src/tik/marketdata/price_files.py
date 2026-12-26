@@ -1,10 +1,14 @@
-"""The ledger of committed Maya price files (`price_files`), so a rebuild re-imports only files
-a portfolio accepted. The raw store also holds previews that were never committed."""
+"""Price files downloaded by hand: a fund's from Maya (`tik.marketdata.maya`) and a bond's from
+TASE's site (`tik.marketdata.tase_history`), told apart by how the file starts.
+
+And the ledger of the committed ones (`price_files`), so a rebuild re-imports only files a portfolio
+accepted. The raw store also holds previews that were never committed."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,8 +18,41 @@ from tik.config import Settings
 from tik.db.enums import PriceSource, PriceUnit
 from tik.db.models import Import, Portfolio, Price, PriceFile, Security
 from tik.ingest.raw_store import RawStore, raw_store, sha256_hex
-from tik.marketdata import maya
-from tik.marketdata.maya import record_price_file
+from tik.marketdata import maya, tase_history
+from tik.marketdata.maya import PricePreview, record_price_file
+
+FILE_SOURCES = (PriceSource.MAYA_FILE, PriceSource.TASE_FILE)  # what a rebuild stores again
+
+
+def looks_like_price_file(data: bytes) -> bool:
+    return maya.looks_like_maya(data) or tase_history.looks_like_tase_history(data)
+
+
+def preview(
+    session: Session, data: bytes, portfolio_id: int, chosen: int | None = None
+) -> PricePreview:
+    """What saving the file would do (nothing is written); raises `maya.RefusedFile`. `chosen`: the
+    security the person says it is for, which only a file from TASE's site may need (it doesn't say
+    the security's number); one from Maya says its fund's."""
+    if tase_history.looks_like_tase_history(data):
+        return tase_history.preview(session, data, portfolio_id, chosen)
+    return maya.preview(session, data, portfolio_id)
+
+
+def commit(
+    session: Session,
+    settings: Settings,
+    data: bytes,
+    portfolio_id: int,
+    chosen: int | None = None,
+    *,
+    backup: bool = True,
+) -> PricePreview:
+    """Check the file again and store its new days; raises `maya.RefusedFile`. Doesn't commit the
+    session."""
+    if tase_history.looks_like_tase_history(data):
+        return tase_history.commit(session, settings, data, portfolio_id, chosen, backup=backup)
+    return maya.commit(session, settings, data, portfolio_id, backup=backup)
 
 
 def backfill_price_files(session: Session, settings: Settings) -> int:
@@ -99,7 +136,7 @@ def backfill_fund_fees(session: Session, settings: Settings) -> int:
 
 
 class PriceFileError(RuntimeError):
-    """A recorded Maya file can't be read back from the raw store or isn't for its security.
+    """A recorded file can't be read back from the raw store or isn't for its security.
     `kind` is "missing" (not in the raw store) or "unreadable" (can't be read, or isn't for its
     security)."""
 
@@ -123,31 +160,51 @@ def _ledger(session: Session) -> list[PriceFile]:
     return rows
 
 
-def _read(session: Session, store: RawStore, row: PriceFile) -> tuple[Security, maya.MayaFile]:
+@dataclass(frozen=True)
+class _Recorded:
+    """A recorded file read back."""
+
+    security: Security
+    source: PriceSource
+    prices: dict[date, Decimal]
+    fees: dict[date, maya.FeeTriple]
+
+
+def _read(session: Session, store: RawStore, row: PriceFile) -> _Recorded:
     """A recorded file read back, for its recorded security. A foreign security's broker number
     is accepted here: the rebuild puts back what was stored, and only a refresh drops another
-    fund's rows with their record (`refresh.drop_other_funds_rows`)."""
+    security's rows with their record (`refresh.drop_other_funds_rows`). A file from TASE's site
+    doesn't say its security's number: the record is what says it."""
+    short = row.sha256[:12]
     try:
         data = store.get(raw_key(row.sha256))
     except OSError:
         raise PriceFileError(
-            f"Maya price file {row.sha256[:12]} is missing from the raw store", "missing"
+            f"price file {short} is missing from the raw store", "missing"
         ) from None
-    try:
-        parsed = maya.parse(data)
-    except maya.MayaError as e:
-        raise PriceFileError(f"Maya price file {row.sha256[:12]} can't be read: {e}") from None
     security = session.get(Security, row.security_id)
-    if security is None or (security.tase_number or "").lstrip("0") != parsed.fund_number:
-        raise PriceFileError(f"Maya price file {row.sha256[:12]} isn't for its recorded security")
-    return security, parsed
+    try:
+        if tase_history.looks_like_tase_history(data):
+            prices, fees = tase_history.parse(data).prices, {}
+            source, ours = PriceSource.TASE_FILE, security is not None
+        else:
+            parsed = maya.parse(data)
+            prices, fees, source = parsed.prices, parsed.fees, PriceSource.MAYA_FILE
+            ours = security is not None and (
+                (security.tase_number or "").lstrip("0") == parsed.fund_number
+            )
+    except maya.RefusedFile as e:
+        raise PriceFileError(f"price file {short} can't be read: {e}") from None
+    if security is None or not ours:
+        raise PriceFileError(f"price file {short} isn't for its recorded security")
+    return _Recorded(security, source, prices, fees)
 
 
 @dataclass(frozen=True)
 class PriceFileIssue:
-    """What stops a rebuild from re-importing a Maya file. `kind`: "missing", "unreadable", or
-    "not_recorded" (stored Maya prices that no recorded file reproduces: a rebuild would delete
-    them for good). `security_id` is the recorded security; `portfolio_id` the portfolio that
+    """What stops a rebuild from re-importing a price file. `kind`: "missing", "unreadable", or
+    "not_recorded" (stored prices of such files that no recorded file reproduces: a rebuild would
+    delete them for good). `security_id` is the recorded security; `portfolio_id` the portfolio that
     committed the file (None: found by the migrate backfill)."""
 
     kind: str
@@ -162,7 +219,7 @@ def _scoped_issues(
     """Hosted Data Health: the files that matter to the portfolio (its own, the backfilled ones
     of securities it holds, and any recorded file of a held security), each checked with one
     `has()` (a metadata request) instead of a download. "missing" only for the portfolio's own
-    (or a backfilled one of a held security). Maya prices of a held security that no *present*
+    (or a backfilled one of a held security). Files' prices of a held security that no *present*
     recorded file (of any portfolio) is recorded for are "not_recorded". Which days a file
     covers isn't stored, so a file that is there but doesn't cover every stored day, can't be
     read or isn't for its security is left to the rebuild's own check."""
@@ -186,15 +243,13 @@ def _scoped_issues(
         if there(row.sha256):
             covered.add(row.security_id)
         elif mine:
-            message = f"Maya price file {row.sha256[:12]} is missing from the raw store"
+            message = f"price file {row.sha256[:12]} is missing from the raw store"
             issues.append(PriceFileIssue("missing", row.security_id, row.portfolio_id, message))
     stored = set(
-        session.scalars(
-            select(Price.security_id).where(Price.source == PriceSource.MAYA_FILE).distinct()
-        )
+        session.scalars(select(Price.security_id).where(Price.source.in_(FILE_SOURCES)).distinct())
     )
     for security_id in sorted((stored & held) - covered):
-        message = f"Maya prices of security {security_id} aren't in any recorded Maya file"
+        message = f"prices of security {security_id} aren't in any recorded price file"
         issues.append(PriceFileIssue("not_recorded", security_id, None, message))
     return issues
 
@@ -205,31 +260,31 @@ def price_file_issues(
     portfolio_id: int | None = None,
     held: set[int] | None = None,
 ) -> list[PriceFileIssue]:
-    """Every problem with the recorded Maya files, per file and security. For one portfolio
+    """Every problem with the recorded price files, per file and security. For one portfolio
     (`portfolio_id`, with the securities it `held`) hosted, only its own files, by presence."""
     if portfolio_id is not None and settings.raw_bucket:
         return _scoped_issues(session, settings, portfolio_id, held or set())
     store = raw_store(settings)
     issues: list[PriceFileIssue] = []
-    reproduced: set[tuple[int, date]] = set()
+    reproduced: set[tuple[int, PriceSource, date]] = set()
     for row in _ledger(session):
         try:
-            security, parsed = _read(session, store, row)
+            file = _read(session, store, row)
         except PriceFileError as e:
             issues.append(PriceFileIssue(e.kind, row.security_id, row.portfolio_id, str(e)))
             continue
-        reproduced |= {(security.id, day) for day in parsed.prices}
+        reproduced |= {(file.security.id, file.source, day) for day in file.prices}
     stored = {
-        (p.security_id, p.date)
-        for p in session.scalars(select(Price).where(Price.source == PriceSource.MAYA_FILE))
+        (p.security_id, p.source, p.date)
+        for p in session.scalars(select(Price).where(Price.source.in_(FILE_SOURCES)))
     }
-    for security_id in sorted({sid for sid, _ in stored - reproduced}):
+    for security_id in sorted({sid for sid, _, _ in stored - reproduced}):
         issues.append(
             PriceFileIssue(
                 "not_recorded",
                 security_id,
                 None,
-                f"Maya prices of security {security_id} aren't in any recorded Maya file",
+                f"prices of security {security_id} aren't in any recorded price file",
             )
         )
     return issues
@@ -238,8 +293,8 @@ def price_file_issues(
 def price_file_problems(
     session: Session, settings: Settings, issues: list[PriceFileIssue] | None = None
 ) -> list[str]:
-    """What stops a rebuild from re-importing the Maya files: a recorded file that is missing
-    from the raw store, can't be read or isn't for its security, and Maya prices that no
+    """What stops a rebuild from re-importing the price files: a recorded file that is missing
+    from the raw store, can't be read or isn't for its security, and files' prices that no
     recorded file reproduces (they would be deleted and never come back). No names. `issues`:
     the ones to report (default: all of them)."""
     if issues is None:
@@ -248,38 +303,38 @@ def price_file_problems(
     lost = [i for i in issues if i.kind == "not_recorded"]
     if lost and not problems:
         problems.append(
-            f"Maya prices of {len(lost)} security(ies) aren't in any recorded Maya file: a "
+            f"prices of {len(lost)} security(ies) aren't in any recorded price file: a "
             "rebuild would delete them for good (import their files again first)"
         )
     return problems
 
 
 def replay_price_files(session: Session, settings: Settings) -> int:
-    """Store again the days and fees of every committed Maya file (the ledger), oldest file first,
-    for the security it recorded (a NULL portfolio, from the backfill, is no matter: the security
-    is known). Without the cross-check against other sources that the original commit made: the
-    file was accepted then. A day already stored from a Maya file is left as it is. Returns the
-    files read (one per distinct file and security)."""
+    """Store again the days (and a fund's fees) of every committed price file (the ledger), oldest
+    file first, for the security it recorded (a NULL portfolio, from the backfill, is no matter: the
+    security is known). Without the cross-check against other sources that the original commit
+    made: the file was accepted then. A day already stored from such a file is left as it is.
+    Returns the files read (one per distinct file and security)."""
     from tik.marketdata.fund_fees import store_fee_history
 
     store = raw_store(settings)
     files = _ledger(session)
     for row in files:
-        security, parsed = _read(session, store, row)
+        file = _read(session, store, row)
         have = set(
             session.scalars(
                 select(Price.date).where(
-                    Price.security_id == security.id, Price.source == PriceSource.MAYA_FILE
+                    Price.security_id == file.security.id, Price.source == file.source
                 )
             )
         )
-        for day, close in parsed.prices.items():
+        for day, close in file.prices.items():
             if day not in have:
                 session.add(
                     Price(
-                        security_id=security.id,
+                        security_id=file.security.id,
                         date=day,
-                        source=PriceSource.MAYA_FILE,
+                        source=file.source,
                         close=close,
                         currency=maya.CURRENCY,
                         unit=PriceUnit.AGOROT,
@@ -287,7 +342,7 @@ def replay_price_files(session: Session, settings: Settings) -> int:
                 )
         session.flush()
         try:
-            store_fee_history(session, security, parsed.fees)
+            store_fee_history(session, file.security, file.fees)
         except maya.MayaError as e:
-            raise PriceFileError(f"Maya file {row.sha256[:12]}: {e}") from None
+            raise PriceFileError(f"price file {row.sha256[:12]}: {e}") from None
     return len(files)

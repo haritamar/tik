@@ -1551,7 +1551,7 @@ class PendingImportsOut(BaseModel):
 
 
 class PriceMismatchOut(BaseModel):
-    """A day on which a Maya file disagrees with a price already stored."""
+    """A day on which a price file disagrees with a price already stored."""
 
     day: date
     file_price: Money = Field(description="agorot")
@@ -1561,10 +1561,15 @@ class PriceMismatchOut(BaseModel):
 
 
 class PriceFileOut(BaseModel):
-    """A fund's price history from Maya, checked against what's stored (nothing is written until
-    it's committed). Prices are market data, shared by every portfolio."""
+    """A price history downloaded by hand, a fund's from Maya or a bond's from TASE's site, checked
+    against what's stored (nothing is written until it's committed). Prices are market data, shared
+    by every portfolio."""
 
     key: str = Field(description="the file's id in the raw store; commit it with this")
+    source: Literal[PriceSource.MAYA_FILE, PriceSource.TASE_FILE]
+    title: str | None = Field(
+        description="what a file from TASE's site calls the security: it doesn't say its number"
+    )
     security_id: int
     name: str
     tase_number: str
@@ -1572,7 +1577,7 @@ class PriceFileOut(BaseModel):
     last: date
     rows: int
     new_days: int = Field(
-        description="days not stored from a Maya file yet; like the counts below, only of the days "
+        description="days not stored from such a file yet; like the counts below, only of the days "
         "this portfolio needs (the file may start earlier)"
     )
     already_stored: int
@@ -1587,6 +1592,26 @@ class PriceFileOut(BaseModel):
     )
     warnings: list[NoteOut] = Field(
         default_factory=list, description="what the file's prices are saved in spite of"
+    )
+
+
+class PriceFileSecurityOut(BaseModel):
+    security_id: int
+    name: str
+    tase_number: str
+
+
+class PriceFileChoiceOut(BaseModel):
+    """A bond's price history from TASE's site that neither its title nor its prices match to one of
+    the portfolio's bonds: the person says which one it is (`previewPriceFile`, then the commit)."""
+
+    key: str = Field(description="the file's id in the raw store")
+    title: str = Field(description="what the file calls the security")
+    first: date
+    last: date
+    rows: int
+    securities: list[PriceFileSecurityOut] = Field(
+        description="the portfolio's bonds that the file's prices don't rule out"
     )
 
 

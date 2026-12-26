@@ -60,7 +60,18 @@ from tik.db.models import (
 from tik.db.session import Database, open_database
 from tik.demo import build
 from tik.demo.build import DemoBusyError, DemoError, DemoLockLostError, StoredBook, build_demo
-from tik.demo.catalog import BOND, BTC, CASH_FUND, ETH, FUND, HOLDINGS, SP500, VT, WORLD
+from tik.demo.catalog import (
+    BOND,
+    BTC,
+    CASH_FUND,
+    ETH,
+    FUND,
+    HOLDINGS,
+    INVENTED,
+    SP500,
+    VT,
+    WORLD,
+)
 from tik.demo.delete import (
     KEPT,
     NotADemoError,
@@ -77,7 +88,12 @@ from tik.ingest.raw_store import LocalRawStore, raw_store
 from tik.ingest.rebuild import preflight
 from tik.ingest.staging import ImportService
 from tik.marketdata import funder
-from tik.marketdata.price_files import backfill_price_files, price_file_issues, raw_key
+from tik.marketdata.price_files import (
+    FILE_SOURCES,
+    backfill_price_files,
+    price_file_issues,
+    raw_key,
+)
 from tik.marketdata.refresh import Quotes, fetched_securities, refresh, refresh_funds
 from tik.reconcile.health import account_health
 
@@ -406,8 +422,9 @@ def test_a_rebuild_leaves_nothing_of_the_old_demo(
         assert set(store.list()) == imports | files  # the old one's are gone, the new one's kept
         assert before - (imports | files)
         # The invented fund's stored prices are the new file's alone.
-        days = session.scalars(select(Price.date).where(Price.source == PriceSource.MAYA_FILE))
-        assert min(days) >= date(2021, 12, 1)
+        for source in FILE_SOURCES:  # the bond's too
+            days = session.scalars(select(Price.date).where(Price.source == source))
+            assert min(days) >= date(2021, 12, 1)
 
 
 def test_a_users_portfolios_stay_as_they_are(db: Database, settings: Settings, small: None) -> None:
@@ -442,9 +459,10 @@ def test_the_demos_name_is_free(db: Database, settings: Settings, small: None) -
         assert access.find_portfolio(session, user, build.NAME) is None
 
 
-def fund_prices(session: Session) -> list[tuple[date, Decimal]]:
-    maya = select(Price.date, Price.close).where(Price.source == PriceSource.MAYA_FILE)
-    return [(d, c) for d, c in session.execute(maya.order_by(Price.date))]
+def fund_prices(session: Session) -> list[tuple[PriceSource, date, Decimal]]:
+    """What the invented fund's and bond's price files stored."""
+    files = select(Price.source, Price.date, Price.close).where(Price.source.in_(FILE_SOURCES))
+    return [(s, d, c) for s, d, c in session.execute(files.order_by(Price.source, Price.date))]
 
 
 @pytest.mark.parametrize("error", [DemoError("broken"), KeyboardInterrupt()], ids=["bug", "ctrl-c"])
@@ -605,7 +623,7 @@ def end_lock_connection(db: Database) -> None:
 
 
 @pytest.mark.postgres_only
-@pytest.mark.parametrize("step", ["_answer", "_import_fund_prices"])
+@pytest.mark.parametrize("step", ["_answer", "_import_price_files"])
 def test_a_build_that_lost_its_lock_stops_before_the_swap(
     db: Database,
     settings: Settings,
@@ -1227,7 +1245,7 @@ def contents(session: Session, portfolio_id: int) -> dict[str, list[Any]]:
 
 @pytest.mark.postgres
 @pytest.mark.parametrize("kind", ["own", "demo"])
-@pytest.mark.parametrize("step", ["second file", "_answer", "_tag", "_import_fund_prices"])
+@pytest.mark.parametrize("step", ["second file", "_answer", "_tag", "_import_price_files"])
 def test_a_stalled_build_writes_nothing_into_a_portfolio_copied_over_its_id(
     db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch, kind: str, step: str
 ) -> None:
@@ -1294,7 +1312,7 @@ def test_a_portfolio_copied_over_the_id_just_before_the_swap_never_becomes_the_d
             delete_portfolio(other, settings, portfolio_id)
         copied_over(db, portfolio_id, [], **COPIED[kind])
 
-    monkeypatch.setattr(build, "_import_fund_prices", copied)
+    monkeypatch.setattr(build, "_import_price_files", copied)
     with pytest.raises(DemoLockLostError):
         build_demo(db.sessions, settings, TODAY)
     with db.sessions() as session:
@@ -1500,7 +1518,7 @@ def test_a_build_goes_through_splits(db: Database, settings: Settings, day: date
     with db.sessions() as session:
         session.execute(delete(Transaction))  # nothing of the first demo can help
         for holding in HOLDINGS:
-            if holding in (FUND, BTC, ETH):
+            if holding in (*INVENTED, BTC, ETH):  # a bond isn't split, and has its own file
                 continue
             security = build._security(session, holding)
             assert security is not None

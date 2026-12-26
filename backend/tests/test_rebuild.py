@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from tik import proposals
@@ -28,10 +28,12 @@ from tik.db.enums import (
     ImportStatus,
     JobKind,
     JobStatus,
+    KindSource,
     PortfolioGroup,
     PriceSource,
     PriceUnit,
     ProposalStatus,
+    SecurityKind,
     TransactionType,
     TransferOutcome,
 )
@@ -64,7 +66,7 @@ from tik.ingest.rebuild import (
     rebuild,
 )
 from tik.ingest.staging import COMMITTED_SEQ, ImportError_, ImportService
-from tik.marketdata import maya
+from tik.marketdata import maya, tase_history
 from tik.marketdata.edit import set_manual_price
 from tik.marketdata.price_files import PriceFileError
 from tik.reconcile.quiet import confirm_quiet, suggest_quiet
@@ -445,7 +447,7 @@ def test_a_missing_raw_file_refuses_and_changes_nothing(built: Settings) -> None
 
 def test_a_missing_maya_file_refuses(built: Settings) -> None:
     (built.raw_store / f"{sha256_hex(ms.maya_prices_csv())}.csv").unlink()
-    with pytest.raises(RebuildRefused, match="Maya price file"):
+    with pytest.raises(RebuildRefused, match="price file"):
         run(built)
 
 
@@ -550,12 +552,12 @@ def test_the_cli_asks_then_rebuilds(
     monkeypatch.setattr("builtins.input", lambda _: "n")
     assert main(["rebuild"]) == 1
     out = capsys.readouterr().out
-    assert "9 import(s) and 1 Maya price file(s)" in out and "nothing changed" in out
+    assert "9 import(s) and 1 price file(s)" in out and "nothing changed" in out
     monkeypatch.setattr("builtins.input", lambda _: "y")
     assert main(["rebuild"]) == 0
     out = capsys.readouterr().out
     assert "rebuilt: 9 import(s) read again, 5 answer(s) kept, 0 dropped" in out
-    assert "1 Maya file(s)" in out
+    assert "1 price file(s)" in out
     assert main(["rebuild", "--yes"]) == 0
     assert dump(built) == before
 
@@ -803,6 +805,37 @@ def test_maya_prices_no_recorded_file_reproduces_refuse_the_rebuild(built: Setti
     with pytest.raises(RebuildRefused, match=r"1 security\(ies\) aren't in any recorded"):
         run(built)
     assert dump(built) == before
+
+
+def test_a_bonds_price_file_is_read_again_for_the_security_it_was_saved_for(
+    built: Settings,
+) -> None:
+    """The file doesn't say its security's number: the record does (#37)."""
+    bond_file = ms.tase_history_csv()
+    db = open_database(built)
+
+    def stored(s: Session) -> dict[tuple[int, date], D]:
+        rows = s.scalars(select(Price).where(Price.source == PriceSource.TASE_FILE))
+        return {(p.security_id, p.date): p.close for p in rows}
+
+    with db.sessions() as s:
+        bond = s.scalars(select(Security).where(Security.symbol == "YYY")).one()
+        bond.tase_number, bond.currency = ms.TASE_BOND, "ILS"
+        bond.kind, bond.kind_source = SecurityKind.BOND, KindSource.MANUAL
+        pid = s.scalars(select(PriceFile.portfolio_id)).one()
+        assert pid is not None
+        tase_history.commit(s, built, bond_file, pid, bond.id)
+        s.commit()
+        expected = {(bond.id, day): close for day, close in ms.TASE_PRICES.items()}
+        assert stored(s) == expected
+    assert run(built).maya_files == 2
+    with db.sessions() as s:
+        assert stored(s) == expected
+        s.execute(delete(PriceFile).where(PriceFile.sha256 == sha256_hex(bond_file)))
+        s.commit()
+    db.close()
+    with pytest.raises(RebuildRefused, match=r"1 security\(ies\) aren't in any recorded"):
+        run(built)
 
 
 def test_a_maya_file_that_cannot_be_read_refuses(built: Settings) -> None:

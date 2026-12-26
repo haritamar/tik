@@ -9,7 +9,7 @@ from tik.demo.generate import generate
 from tik.demo.ledger import Demo, Standins, Units
 from tik.importers.base import ParseResult, ReportFile
 from tik.importers.detect import parse_file
-from tik.marketdata import maya
+from tik.marketdata import maya, tase_history
 
 TODAY = date(2026, 11, 18)
 # Days the calendar makes awkward: the ends of months and years, a leap day, a Saturday, and around
@@ -51,8 +51,11 @@ def test_every_file_is_one_tik_reads(today: date) -> None:
     days = [t.value_date for r in results.values() for t in r.transactions]
     assert max(days) <= today
     assert timedelta(days=4 * 365) < today - min(days) < timedelta(days=6 * 366)
-    prices = maya.parse(demo.fund_prices).prices
-    assert max(prices) <= today and len(prices) > 1000
+    for prices in (
+        maya.parse(demo.fund_prices).prices,
+        tase_history.parse(demo.bond_prices).prices,
+    ):
+        assert max(prices) <= today and len(prices) > 1000
 
 
 def test_two_runs_on_a_day_write_the_same_bytes() -> None:

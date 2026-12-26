@@ -65,14 +65,19 @@ _DATE = re.compile(r"\d{2}\.\d{2}\.\d{4}")
 _PRICE = re.compile(r"\d+(\.\d+)?|\d{1,3}(,\d{3})+(\.\d+)?")
 
 
-class MayaError(LocatedError, ValueError):
-    """The file isn't a usable Maya price file, or it disagrees with what tik has. `reason` and
-    `params` say why in a form the UI translates (the text is English, for the CLI)."""
+class RefusedFile(LocatedError, ValueError):
+    """A price file downloaded by hand (from Maya, or TASE's site) that can't be used, or that
+    disagrees with what tik has. `reason` and `params` say why in a form the UI translates (the
+    text is English, for the CLI)."""
 
     def __init__(self, text: str, reason: str = "other", **params: int | str) -> None:
         super().__init__(text)
         self.reason = reason
         self.params = params
+
+
+class MayaError(RefusedFile):
+    """The file isn't a usable Maya price file, or it disagrees with what tik has."""
 
 
 class UnknownFund(MayaError):
@@ -262,18 +267,34 @@ class PricePreview:
     mismatches: list[Mismatch]
     sha256: str
     warnings: list[Note] = field(default_factory=list)
+    source: PriceSource = PriceSource.MAYA_FILE  # what its days are stored as
+    title: str | None = None  # what the file calls the security, when it doesn't say its number
 
     @property
     def errors(self) -> list[str]:
-        return [_disagreement(self.mismatches)] if self.mismatches else []
+        return [disagreement(self.mismatches)] if self.mismatches else []
 
 
-def _disagreement(mismatches: list[Mismatch]) -> str:
+def disagreement(mismatches: list[Mismatch]) -> str:
     m = mismatches[0]
     return (
         f"{len(mismatches)} day(s) disagree with prices already stored; the first is "
         f"{m.day:%d/%m/%Y}: the file has {m.file_price} agorot, {m.source} has "
         f"{m.stored_price} ({m.stored_unit.value})"
+    )
+
+
+def refused[E: RefusedFile](kind: type[E], mismatches: list[Mismatch]) -> E:
+    """The error for a file that disagrees with stored prices: how many days, and the first."""
+    m = mismatches[0]
+    return kind(
+        disagreement(mismatches),
+        "mismatch",
+        count=len(mismatches),
+        day=m.day.isoformat(),
+        file=str(m.file_price),
+        stored=str(m.stored_price),
+        source=m.source,
     )
 
 
@@ -330,14 +351,15 @@ def find_security(session: Session, number: str, portfolio_id: int) -> Security:
     return found[0]
 
 
-def _stored(
+def stored_prices(
     session: Session, security: Security, portfolio_id: int
 ) -> dict[date, list[tuple[str, Decimal, PriceUnit]]]:
-    """Prices already stored, per day, that a Maya price must agree with: fetched closes and
-    the portfolio's own holdings-report prices (another portfolio's report is never shown or
-    compared). Trades and manual prices aren't compared."""
+    """Prices already stored, per day, that a file's price must agree with: fetched closes, those
+    of earlier files and the portfolio's own holdings-report prices (another portfolio's report is
+    never shown or compared). Trades and manual prices aren't compared."""
     out: dict[date, list[tuple[str, Decimal, PriceUnit]]] = {}
-    compared = (PriceSource.YFINANCE, PriceSource.FUNDER, PriceSource.GSHEET, PriceSource.MAYA_FILE)
+    compared = (PriceSource.YFINANCE, PriceSource.FUNDER, PriceSource.GSHEET,
+                PriceSource.MAYA_FILE, PriceSource.TASE_FILE)  # fmt: skip
     for p in session.scalars(
         select(Price).where(Price.security_id == security.id, Price.source.in_(compared))
     ):
@@ -371,7 +393,7 @@ def needed_from(session: Session, security: Security, portfolio_id: int) -> date
 
 
 @dataclass
-class _Comparison:
+class Comparison:
     new: int = 0
     already: int = 0
     agreeing: int = 0
@@ -401,15 +423,15 @@ def _close(price: Decimal, other: Decimal) -> bool:
 
 def _compare(
     session: Session, security: Security, portfolio_id: int, prices: dict[date, Decimal]
-) -> _Comparison:
+) -> Comparison:
     """The file's prices against the stored ones, day by day. A fetched close must agree on its
     own day. A holdings report's price is only a sanity check (the wrong fund's file, the wrong
     unit): the bank prints the last price it had, sometimes a few days old, so it agrees with
     Maya's price on its own day or on any of the `STALE_REPORT_DAYS` days before it (decided with
     the maintainer, 11/12/2026; docs/plan/08-market-data.md, "Maya price files")."""
-    stored = _stored(session, security, portfolio_id)
+    stored = stored_prices(session, security, portfolio_id)
     maya = {**_maya_prices(session, security), **prices}  # the file's and those stored before
-    out = _Comparison()
+    out = Comparison()
     for day, price in sorted(prices.items()):
         known = stored.get(day, [])
         has_maya = any(src == PriceSource.MAYA_FILE.value for src, _, _ in known)
@@ -516,16 +538,7 @@ def commit(
     security = session.get_one(Security, found.security_id)
     mismatches = _compare(session, security, portfolio_id, maya.prices).mismatches
     if mismatches:
-        m = mismatches[0]
-        raise MayaError(
-            _disagreement(mismatches),
-            "mismatch",
-            count=len(mismatches),
-            day=m.day.isoformat(),
-            file=str(m.file_price),
-            stored=str(m.stored_price),
-            source=m.source,
-        )
+        raise refused(MayaError, mismatches)
     check_fee_history(session, security, maya.fees)
     if backup:
         backup_database(session, settings, "maya")  # before any write, like an import's commit

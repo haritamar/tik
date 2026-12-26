@@ -1,8 +1,8 @@
 """Rebuild every portfolio's imported data from the raw store, so a parser fix reaches all history.
 
 In place, in one transaction after one backup, all portfolios at once (securities are shared):
-the transactions, holdings and reported cash, derived arrivals and Maya prices are deleted, each
-committed import is read again from its raw file (reusing its `Import` row: its id, account,
+the transactions, holdings and reported cash, derived arrivals and price files' prices are deleted,
+each committed import is read again from its raw file (reusing its `Import` row: its id, account,
 period, row dates and refresh links) with each row on the security its stored matches say
 (`ingest/stored_matches.py`), and the user's answers come back onto the rows that match
 them. Answers are carried by `(account_id, fingerprint)`, never by transaction id (ids change):
@@ -43,7 +43,6 @@ from tik.db.enums import (
     ImportStatus,
     Institution,
     JobStatus,
-    PriceSource,
     TransactionType,
     TransferOutcome,
 )
@@ -71,6 +70,7 @@ from tik.ingest.estimates import match_estimated_dates
 from tik.ingest.queue import mark_all_previews_due
 from tik.ingest.staging import ImportError_, ImportService
 from tik.marketdata.price_files import (
+    FILE_SOURCES,
     PriceFileIssue,
     price_file_issues,
     price_file_problems,
@@ -127,7 +127,7 @@ def preflight(
     portfolio_id: int | None = None,
 ) -> None:
     """Raise RebuildRefused, naming what is wrong, unless a rebuild can start: every committed
-    import's raw file (and every committed Maya file) is in the raw store and no job is running.
+    import's raw file (and every committed price file) is in the raw store and no job is running.
     (A read-only database is the caller's check: it holds the lock.) With `portfolio_id` (the web
     job's), a missing file of another portfolio is said once, without its name or a count: the
     rebuild covers every portfolio's files, but nothing shown may reveal another's."""
@@ -267,7 +267,7 @@ def _delete_imported(session: Session) -> None:
     session.execute(delete(LoanYear))
     session.execute(delete(LoanNotice))
     session.execute(delete(Import).where(Import.parser_version.in_(DERIVED_PARSERS)))
-    session.execute(delete(Price).where(Price.source == PriceSource.MAYA_FILE))
+    session.execute(delete(Price).where(Price.source.in_(FILE_SOURCES)))
     session.execute(delete(FundFee).where(FundFee.source == FeeSource.MAYA_FILE))
     session.flush()
 

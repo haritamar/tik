@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal, NoReturn
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, Query, Response, UploadFile
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -61,7 +61,9 @@ from tik.api.schemas import (
     LeftElsewhereOut,
     NeedsPeriodOut,
     PendingImportsOut,
+    PriceFileChoiceOut,
     PriceFileOut,
+    PriceFileSecurityOut,
     PriceMismatchOut,
     QueueCountsOut,
     RemovalOut,
@@ -74,7 +76,7 @@ from tik.api.schemas import (
 )
 from tik.api.upload_schemas import StagedFileOut
 from tik.config import Settings
-from tik.db.enums import ErrorKind, ImportStatus, ReportKind, TransactionType
+from tik.db.enums import ErrorKind, ImportStatus, PriceSource, ReportKind, TransactionType
 from tik.db.models import (
     Account,
     Import,
@@ -103,7 +105,7 @@ from tik.ingest.staging import (
     PreviewChangedError,
     ReplacedError,
 )
-from tik.marketdata import maya, pension_tracks
+from tik.marketdata import maya, pension_tracks, price_files, tase_history
 from tik.reconcile.price_gaps import price_gaps
 from tik.reconcile.track_estimate import DERIVED_PARSERS, derive_all_track_estimates
 from tik.text import clean_file_name
@@ -160,8 +162,12 @@ def _price_file_out(
     found: maya.PricePreview, replaced: int | None = None, left: int | None = None
 ) -> PriceFileOut:
     first = found.mismatches[0] if found.mismatches else None
+    source = found.source
+    assert source is PriceSource.MAYA_FILE or source is PriceSource.TASE_FILE
     return PriceFileOut(
         key=found.sha256,
+        source=source,
+        title=found.title,
         security_id=found.security_id,
         name=found.name,
         tase_number=found.tase_number,
@@ -187,18 +193,17 @@ def _price_file(
     session: Session, settings: Settings, portfolio: Portfolio, name: str, data: bytes,
     user: User | None = None,
 ) -> StagedFileOut:  # fmt: skip
-    """A Maya price file: check it against the stored prices (nothing is written to the DB) and
-    keep it in the raw store, so its preview can be committed by key."""
+    """A price file from Maya or TASE's site: check it against the stored prices (nothing is written
+    to the DB) and keep it in the raw store, so its preview can be committed by key."""
     try:
-        found = maya.preview(session, data, portfolio.id)
-    except maya.MayaError as e:
-        if isinstance(e, maya.UnknownFund):
-            code = FileCode.MAYA_UNKNOWN_FUND
-        elif isinstance(e, maya.AssumedCurrency):
-            code = FileCode.MAYA_ASSUMED_CURRENCY
-        else:
-            code = FileCode.MAYA_INVALID
-        if code is FileCode.MAYA_INVALID:  # the others are something to add or correct
+        found = price_files.preview(session, data, portfolio.id)
+    except tase_history.WhichBond as e:
+        raw_store(settings).put(data, maya.RAW_SUFFIX)
+        return StagedFileOut(file_name=name, kind="prices", staged=None, error=None,
+                             price_choice=_price_choice_out(e, data))  # fmt: skip
+    except maya.RefusedFile as e:
+        code = _price_file_code(e)
+        if code in (FileCode.MAYA_INVALID, FileCode.TASE_INVALID):  # the rest: to add or correct
             record_error(
                 session, kind=ErrorKind.PRICE_FILE_FAILED, stage="price_file", exc=e,
                 user_id=user.id if user else None, portfolio_id=portfolio.id,
@@ -212,11 +217,72 @@ def _price_file(
                          prices=_price_file_out(found))  # fmt: skip
 
 
+def _price_file_code(e: maya.RefusedFile) -> FileCode:
+    if isinstance(e, maya.UnknownFund):
+        return FileCode.MAYA_UNKNOWN_FUND
+    if isinstance(e, maya.AssumedCurrency):
+        return FileCode.MAYA_ASSUMED_CURRENCY
+    if isinstance(e, tase_history.NoBond):
+        return FileCode.TASE_NO_BOND
+    return (
+        FileCode.TASE_INVALID
+        if isinstance(e, tase_history.TaseFileError)
+        else FileCode.MAYA_INVALID
+    )
+
+
+def _price_choice_out(e: tase_history.WhichBond, data: bytes) -> PriceFileChoiceOut:
+    days = sorted(e.file.prices)
+    return PriceFileChoiceOut(
+        key=sha256_hex(data), title=e.file.name, first=days[0], last=days[-1], rows=len(days),
+        securities=[PriceFileSecurityOut(security_id=c.security_id, name=c.name,
+                                         tase_number=c.tase_number) for c in e.candidates],
+    )  # fmt: skip
+
+
+def _kept_price_file(settings: Settings, key: str) -> bytes:
+    """A price file uploaded earlier, by the key of its preview."""
+    if not re.fullmatch(r"[0-9a-f]{64}", key):
+        raise not_found("price_file", key)
+    try:
+        data = raw_store(settings).get(key + maya.RAW_SUFFIX)
+    except FileNotFoundError:
+        raise not_found("price_file", key) from None
+    if not price_files.looks_like_price_file(data):  # another kind of file with that suffix
+        raise not_found("price_file", key)
+    return data
+
+
 def _estimated_days(session: Session, portfolio: Portfolio, security_id: int) -> int:
-    """Days the portfolio held the fund that are priced by an estimate, or not at all."""
+    """Days the portfolio held the security that are priced by an estimate, or not at all."""
     accounts = list(session.scalars(select(Account).where(Account.portfolio_id == portfolio.id)))
     found = price_gaps(session, portfolio.id, accounts, only=security_id)
     return found[0].days if found else 0
+
+
+SecurityChoice = Annotated[
+    int | None,
+    Query(description="the security the person says it is for (`price_choice`), one of its bonds"),
+]
+
+
+@router.get("/imports/prices/{key}", operation_id="previewPriceFile")
+def preview_price_file(
+    key: str,
+    session: SessionDep,
+    portfolio: WritablePortfolioDep,
+    settings: SettingsDep,
+    security_id: SecurityChoice = None,
+) -> PriceFileOut:
+    """The preview of a price file uploaded earlier, for the security the person says it is for."""
+    data = _kept_price_file(settings, key)
+    try:
+        return _price_file_out(price_files.preview(session, data, portfolio.id, security_id))
+    except (maya.UnknownFund, tase_history.UnknownChoice):
+        raise not_found("price_file", key) from None
+    except maya.RefusedFile as e:
+        details = {"reason": e.reason, **e.params}
+        raise ApiError(409, "price_file_refused", str(e), details) from None
 
 
 @router.post(
@@ -228,30 +294,27 @@ def commit_price_file(
     portfolio: WritablePortfolioDep,
     settings: SettingsDep,
     admin: Annotated[User, AdminOnly],
+    security_id: SecurityChoice = None,
 ) -> PriceFileOut:
-    """Store the new days of a Maya price file uploaded earlier (by the `key` of its preview).
+    """Store the new days of a price file uploaded earlier (by the `key` of its preview).
     Prices are shared by every portfolio, so only an admin may (403 `admin_only`).
     The file is read again from the raw store and checked again, for this portfolio. Committing the
     same file twice at once stores it once."""
-    if not re.fullmatch(r"[0-9a-f]{64}", key):
-        raise not_found("price_file", key)
-    try:
-        data = raw_store(settings).get(key + maya.RAW_SUFFIX)
-    except FileNotFoundError:
-        raise not_found("price_file", key) from None
+    data = _kept_price_file(settings, key)
     for attempt in (1, 2):
         try:
-            security_id = maya.preview(session, data, portfolio.id).security_id
-            before = _estimated_days(session, portfolio, security_id)
-            found = maya.commit(session, settings, data, portfolio.id)
+            of = price_files.preview(session, data, portfolio.id, security_id).security_id
+            before = _estimated_days(session, portfolio, of)
+            found = price_files.commit(session, settings, data, portfolio.id, security_id)
             session.flush()
-            left = _estimated_days(session, portfolio, security_id)
+            left = _estimated_days(session, portfolio, of)
             session.commit()
             return _price_file_out(found, max(before - left, 0), left)
-        except maya.UnknownFund:  # as unknown as for an upload: whether it exists stays private
+        # As unknown as for an upload: whether the security exists stays private.
+        except (maya.UnknownFund, tase_history.UnknownChoice):
             session.rollback()
             raise not_found("price_file", key) from None
-        except maya.MayaError as e:
+        except maya.RefusedFile as e:
             session.rollback()
             details = {"reason": e.reason, **e.params}  # an earlier day, which no preview shows
             raise ApiError(409, "price_file_refused", str(e), details) from None
@@ -431,7 +494,7 @@ def _stage_file(
             session, name, "sales", partial(_sales_file, session, portfolio, name, data), user,
             portfolio,
         )  # fmt: skip
-    if maya.looks_like_maya(data):
+    if price_files.looks_like_price_file(data):
         return _guarded(
             session, name, "prices",
             partial(_price_file, session, settings, portfolio, name, data, user), user, portfolio,
@@ -516,8 +579,8 @@ def upload(
     ] = None,
 ) -> list[StagedFileOut]:
     """Each file is stored on its own and answered at once: a report is queued (`staged.status`
-    is `queued`, no preview: the worker reads it, see `GET /imports/pending`); a Maya price file
-    or a pension track file is checked here, as before, and so is the Tax
+    is `queued`, no preview: the worker reads it, see `GET /imports/pending`); a price file
+    (Maya, TASE) or a pension track file is checked here, as before, and so is the Tax
     Authority's deals export. Hosted, a file over `direct_upload_max_bytes` (see `/me`) is refused
     here: it goes through `/imports/upload-url` and `/imports/from-staging`."""
     if modified is not None and len(modified) != len(files):

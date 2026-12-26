@@ -5,9 +5,9 @@ fund and an invented bond. Their prices come from the stored history where there
 
 The public ones are securities tik prices by itself, so the normal refresh keeps the demo's charts
 up to date: the numbers are in the TASE catalogs and the symbols are Yahoo's. The fund is invented
-because a Maya file's prices are stored for every portfolio, and the bond because a report that
-says a security is a bond says it for every portfolio: their numbers fail the check digit that
-every TASE number has, so they can't be anyone's.
+because a price file's prices are stored for every portfolio, and the bond for that and because a
+report that says a security is a bond says it for every portfolio: their numbers fail the check
+digit that every TASE number has, so they can't be anyone's.
 """
 
 from __future__ import annotations

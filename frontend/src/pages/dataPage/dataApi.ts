@@ -43,6 +43,7 @@ export type TransferOutcome = Schemas["TransferOutcome"];
 export type Import = Schemas["ImportOut"];
 export type StagedFile = Schemas["StagedFileOut"];
 export type PriceFile = Schemas["PriceFileOut"];
+export type PriceChoice = Schemas["PriceFileChoiceOut"];
 export type TrackFile = Schemas["TrackFileOut"];
 export type PriceGap = Schemas["PriceGapOut"];
 export type MissingData = Schemas["MissingOut"];
@@ -300,7 +301,8 @@ export function useRebuildNotes() {
   });
 }
 
-/** Funds held on days priced between two known prices: a Maya price file would make them exact. */
+/** Funds and bonds held on days priced between two known prices: a price file from Maya or TASE's
+ * site would make them exact. */
 export function usePriceGaps() {
   const { portfolioId } = usePortfolioScope();
   return useQuery({
@@ -525,15 +527,37 @@ export function useUpload() {
   return { ...mutation, progress, running };
 }
 
-/** Stores the new days of a Maya price file uploaded earlier, by the key of its preview. */
-export function useCommitPriceFile(key: string) {
+/** The preview of a price file uploaded earlier, for the bond the person says it is for. */
+export function usePreviewPriceFile(key: string) {
+  const { portfolioId } = usePortfolioScope();
+  return useMutation({
+    mutationFn: async (securityId: number) =>
+      unwrap(
+        await api.GET("/api/imports/prices/{key}", {
+          params: {
+            ...forPortfolio(portfolioId).params,
+            path: { key },
+            query: { security_id: securityId },
+          },
+        }),
+      ),
+  });
+}
+
+/** Stores the new days of a price file uploaded earlier, by the key of its preview. A bond's file
+ * doesn't say its security's number, so the one its preview was for goes with it. */
+export function useCommitPriceFile({ key, source, security_id }: PriceFile) {
   const refresh = useRefresh();
   const { portfolioId } = usePortfolioScope();
   return useMutation({
     mutationFn: async () =>
       unwrap(
         await api.POST("/api/imports/prices/{key}/commit", {
-          params: { ...forPortfolio(portfolioId).params, path: { key } },
+          params: {
+            ...forPortfolio(portfolioId).params,
+            path: { key },
+            ...(source === "tase_file" && { query: { security_id } }),
+          },
         }),
       ),
     onSuccess: refresh,

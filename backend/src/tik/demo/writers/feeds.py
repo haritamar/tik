@@ -1,6 +1,6 @@
 """Reports and data files that aren't spreadsheets or PDFs: Kraken's ledger export (a CSV in a
-zip), an Interactive Brokers Activity Flex report (XML) and a fund's price history from Maya
-(CSV). See `sheets.py` for what these writers are for.
+zip), an Interactive Brokers Activity Flex report (XML), a fund's price history from Maya
+and a bond's from TASE's site (CSV). See `sheets.py` for what these writers are for.
 """
 
 from __future__ import annotations
@@ -126,4 +126,36 @@ def maya_prices_csv(
     for day in sorted(prices, reverse=True):
         p = f"{prices[day]:.2f}"
         lines.append(f"{fund.zfill(8)},{day:%d.%m.%Y},{p},{p},0.25,123.4,0.05,0")
+    return ("\r\n".join(lines) + "\r\n").encode("utf-8-sig")
+
+
+TASE_HISTORY_HEADER = (
+    "תאריך,שער נעילה מתואם,סוג שער מתואם,שער נעילה (באגורות),שינוי (%),שער פתיחה,שער בסיס,שער גבוה,"
+    'שער נמוך,הון רשום למסחר,שווי שוק (אלפי ש"ח),מחזור המסחר (₪),מחזור ביחידות ,מספר עסקאות,'
+    "סוג האקס,מקדם אקס,ממ\"מ,אחוז החזקות הציבור למדד,מועד עדכון ממ''מ אחרון"
+)
+
+
+def tase_history_csv(
+    name: str,
+    prices: Mapping[date, D],
+    header: str = TASE_HISTORY_HEADER,
+    adjusted: D = D("0.97"),
+) -> bytes:
+    """A bond's end-of-day history as downloaded from its page on TASE's site: UTF-8 with a BOM,
+    CRLF, a title with the name (and no number), the range of dates, the header, then newest day
+    first, dates DD/MM/YYYY and prices in agorot with 4 decimals. The adjusted close (here the raw
+    one times `adjusted`) is the raw one less what was paid since."""
+    first, last = min(prices), max(prices)
+    lines = [
+        f"נתונים היסטוריים - סוף יום {name}",
+        f"מתאריך {first:%d/%m/%Y}  עד תאריך {last:%d/%m/%Y}",
+        header,
+    ]
+    for day in sorted(prices, reverse=True):
+        p = f"{prices[day]:.4f}"
+        lines.append(
+            f"{day:%d/%m/%Y},{prices[day] * adjusted:.4f},שער נעילה,{p},0.01,{p},{p},{p},{p},"
+            "1000000,1000,25000,24500,12,,,,,"
+        )
     return ("\r\n".join(lines) + "\r\n").encode("utf-8-sig")

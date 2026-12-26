@@ -21,7 +21,7 @@ from tik.db.enums import PriceSource, PriceUnit
 from tik.db.models import Account, Security, reported_accounts
 from tik.marketdata.prices import PricePoint
 from tik.notes import Note
-from tik.reconcile.price_gaps import held_days, takes_price_file
+from tik.reconcile.price_gaps import Site, held_days, price_site
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ class Fix(StrEnum):
     """What would bring the missing days back."""
 
     PRICE = "price"  # the security's ticker, or a price entered by hand
-    PRICE_FILE = "price_file"  # or, for a fund, its price history from Maya
+    PRICE_FILE = "price_file"  # or, for a fund or a bond, its price history (Maya, TASE)
     RATE = "rate"  # a refresh of the exchange rates
     STATEMENT = "statement"  # a monthly statement that shows what is missing
 
@@ -157,7 +157,7 @@ def _suppose_priced(market: Market, security_id: int, day: date) -> None:
 
 
 def _fix(session: Session, fix: Fix | None, security_id: object) -> Fix | None:
-    if fix is Fix.PRICE and takes_price_file(session, session.get_one(Security, security_id)):
+    if fix is Fix.PRICE and price_site(session, session.get_one(Security, security_id)):
         return Fix.PRICE_FILE
     return fix
 
@@ -187,7 +187,8 @@ def _start_with_a_price(
     found = settle(session, account, market, today, daily=True)
     if isinstance(found, Note) or not found.history or found.known_from is not None:
         return None
-    file = takes_price_file(session, session.get_one(Security, security_id))
+    # Only a fund's file also replaces the prices of statements from before the transactions.
+    file = price_site(session, session.get_one(Security, security_id)) is Site.MAYA
     if price_may_ask(market, found, security_id, all_prices=file):
         return None
     return found.start

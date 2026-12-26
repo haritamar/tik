@@ -34,7 +34,8 @@ from tik.reconcile.early_reports import early_cuts, is_early
 ANSWERS = (SecurityKind.BOND, SecurityKind.MUTUAL_FUND, SecurityKind.MONEY_MARKET,
            SecurityKind.STOCK, SecurityKind.ETF)  # fmt: skip
 DEFAULTS = (SecurityKind.ETF, SecurityKind.MUTUAL_FUND)  # what it has while nothing says
-# Prices some source gave for it: not a report's, a trade's or one entered by hand.
+# Prices some source gave for it: not a report's, a trade's or one entered by hand. Nor a file from
+# TASE's site: it is taken only for a security already known as a bond, so it settles nothing.
 SOURCES = (PriceSource.YFINANCE, PriceSource.FUNDER, PriceSource.GSHEET,
            PriceSource.OTHER_LISTING, PriceSource.MAYA_FILE)  # fmt: skip
 

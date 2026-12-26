@@ -1,19 +1,25 @@
-"""`tik import FILE` for a Maya price file: a fund's price history, downloaded by hand (see
-`tik.marketdata.maya`). The prices are market data, but, as in the API, the file must be for a
-fund the portfolio holds: a security that only another portfolio holds is answered as unknown. Like
-a report, it shows what it would do and asks before writing."""
+"""`tik import FILE` for a price file downloaded by hand: a fund's from Maya, or a bond's from
+TASE's site (see `tik.marketdata.price_files`). The prices are market data, but, as in the API,
+the file must be for a security the portfolio holds: one that only another portfolio holds is
+answered as unknown. A bond's file doesn't say its number, so when tik can't tell which bond it is,
+it asks. Like a report, it shows what it would do and asks before writing."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from sqlalchemy.orm import Session
+
 from tik.access import find_portfolio, local_user
 from tik.config import Settings
 from tik.db import lock
+from tik.db.enums import PriceSource
 from tik.db.migrate import migrate
 from tik.db.session import open_database
-from tik.marketdata import maya
+from tik.marketdata import price_files
+from tik.marketdata.maya import PricePreview, RefusedFile
+from tik.marketdata.tase_history import WhichBond
 
 Ask = Callable[[str], str]
 Out = Callable[[str], None]
@@ -22,9 +28,28 @@ Out = Callable[[str], None]
 def is_price_file(path: Path) -> bool:
     try:
         with path.open("rb") as f:
-            return maya.looks_like_maya(f.read(2000))
+            return price_files.looks_like_price_file(f.read(2000))
     except OSError:
         return False
+
+
+def _preview(
+    session: Session, data: bytes, portfolio_id: int, ask: Ask, out: Out, assume_yes: bool
+) -> tuple[PricePreview, int | None]:
+    """What the file would do, and the security the person named when tik couldn't tell."""
+    try:
+        return price_files.preview(session, data, portfolio_id), None
+    except WhichBond as e:
+        if assume_yes:
+            raise
+        out(f"the file is titled {e.file.name!r} and doesn't say its security's number")
+        for n, c in enumerate(e.candidates, start=1):
+            out(f"  {n}. {c.name} ({c.tase_number})")
+        said = ask("Which one is it? [number, Enter to skip] ").strip()
+        if not (said.isdecimal() and 1 <= int(said) <= len(e.candidates)):
+            raise
+        chosen = e.candidates[int(said) - 1].security_id
+        return price_files.preview(session, data, portfolio_id, chosen), chosen
 
 
 def run(
@@ -57,8 +82,11 @@ def run(
                 out(f"\n== {path.name}")
                 try:
                     data = path.read_bytes()
-                    found = maya.preview(session, data, portfolio.id)
-                    out(f"price history of {found.name} ({found.tase_number}), Maya file")
+                    found, chosen = _preview(session, data, portfolio.id, ask, out, assume_yes)
+                    site = "TASE" if found.source is PriceSource.TASE_FILE else "Maya"
+                    out(f"price history of {found.name} ({found.tase_number}), {site} file")
+                    if found.title:
+                        out(f"the file's title: {found.title}")
                     out(
                         f"{found.rows} day(s), {found.first:%d/%m/%Y} - {found.last:%d/%m/%Y}: "
                         f"of the days this portfolio needs, {found.new_days} new, "
@@ -78,11 +106,11 @@ def run(
                     if not (assume_yes or ask("Commit? [y/N] ").strip().lower() in ("y", "yes")):
                         out("skipped: not approved")
                         continue
-                    maya.commit(session, settings, data, portfolio.id)
+                    price_files.commit(session, settings, data, portfolio.id, chosen)
                     session.commit()
                     out("committed")
                     handled += 1
-                except (maya.MayaError, OSError) as e:
+                except (RefusedFile, OSError) as e:
                     session.rollback()
                     out(f"skipped: {e}")
     finally:

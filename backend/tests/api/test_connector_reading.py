@@ -611,7 +611,7 @@ def test_every_check_listed_is_one_tik_makes() -> None:
 
 
 def test_files_only_the_admin_saves_say_so() -> None:
-    for text in (missing.FROM_MAYA, missing.STEPS["tracks_csv"], missing.STEPS["mix"]):
+    for text in (missing.FROM_A_FILE, missing.STEPS["tracks_csv"], missing.STEPS["mix"]):
         assert "admin" in text and "added on Data" not in text
 
 
@@ -653,8 +653,9 @@ def test_estimated_and_missing_prices(a: Assistant, monkeypatch: pytest.MonkeyPa
         first, last = date(2025, 2, 2), date(2025, 2, 20)
         return PriceGapOut(
             security_id=security_id, name="x", tase_number="1", days=days, first=first, last=last,
-            range_start=first, range_end=last, maya_url="https://example.com", missing=missing,
-            missing_first=None, missing_last=None, cuts=[], money_market=money_market,
+            range_start=first, range_end=last, site="maya", url="https://example.com",
+            missing=missing, missing_first=None, missing_last=None, cuts=[],
+            money_market=money_market,
         )  # fmt: skip
 
     found = [gap(funds_ids[0], 9, 2, False), gap(funds_ids[1], 5, 0, True),
