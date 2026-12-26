@@ -14,6 +14,7 @@ from typing import Annotated, Literal, NamedTuple
 from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import Field
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
 
@@ -28,7 +29,7 @@ from tik.api.deps import (
     WritableSessionDep,
 )
 from tik.api.errors import ApiError, not_found
-from tik.api.guard import NoRebuild, no_rebuild
+from tik.api.guard import NoRebuild, no_rebuild, rebuild_active
 from tik.api.import_queue import kick
 from tik.api.routes.connector import NO_STORE, AssistantDep
 from tik.api.routes.imports import stage_sent
@@ -140,6 +141,22 @@ def _refused(code: str, why: str) -> ApiError:
     return ApiError(422, code, f"tik didn't take the file. {why} Nothing of it was kept.")
 
 
+def _rebuild_began(session: Session, sent_id: int) -> ApiError:
+    """A rebuild started while the file was on its way. The address was used up, so the file needs
+    a new one, and this one's place is given back now."""
+    try:
+        sent_files.refuse(session.get_one(ConnectorFile, sent_id), datetime.now(UTC))
+        session.commit()
+    except OperationalError:  # SQLite: the rebuild holds the write lock. The place ends by its time
+        session.rollback()
+    return ApiError(
+        409, "rebuild_running",
+        "tik began to rebuild from its files while this one was on its way. Nothing of it was "
+        "kept, and this address is used up. Once the rebuild is done, in a few minutes, call "
+        "send_file again for a new address.",
+    )  # fmt: skip
+
+
 @router.post(FILES_PATH.removeprefix("/api") + "/{secret}", include_in_schema=False)
 def receive(
     arriving: Annotated[Arriving, Depends(_claim)],
@@ -153,7 +170,8 @@ def receive(
     """The file itself. Everything is checked again under the locks that ending the connection or
     the person's role takes. The answer is for the assistant: it says nothing of what the
     portfolio has, but that a file fits nothing in it."""
-    no_rebuild(session)
+    if rebuild_active(session):
+        raise _rebuild_began(session, arriving.id)
     sent = session.get_one(ConnectorFile, arriving.id)
     lock_portfolio(session, session.get_one(Portfolio, sent.portfolio_id))
     if sent.user_id is not None:
