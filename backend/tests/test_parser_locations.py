@@ -668,4 +668,5 @@ def test_every_parser_module_declares_a_vocabulary() -> None:
         "clal", "clal_policy", "excellence", "ibkr", "kraken", "manual", "otsar", "phoenix",
         "phoenix_policy", "spark", "catalog", "fund_catalog", "maya", "pension_tracks",
         "otsar_mortgage", "otsar_mortgage_notice", "added_mortgage", "added",
+        "tase_history",
     }  # fmt: skip
