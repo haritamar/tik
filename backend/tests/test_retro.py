@@ -727,7 +727,8 @@ def github() -> FakeGh:
             pull(23, ago(hours=14), "Before the period"),
         ],
     )
-    gh.comments[5] = [OWNER | {"body": "Claimed: branch issue-5", "created_at": ago(hours=10)}]
+    text = f"Claimed: branch issue-5 {retro.orc.HEADLESS}, clone 0123456789abcdef."
+    gh.comments[5] = [OWNER | {"body": text, "created_at": ago(hours=10)}]
     gh.events[20] = [event("ready_for_review", ago(hours=8.5))]
     gh.events[7] = [event("labeled", ago(hours=2), "ready")]
     return gh
