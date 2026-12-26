@@ -311,6 +311,26 @@ def test_refresh_without_exposure_still_stores_prices(session: Session, block: s
     ]
 
 
+def test_a_page_with_no_share_figure_says_so_and_keeps_the_last_one(session: Session) -> None:
+    fund_id = _fund(session)
+    points = [{"c": "2025-03-06", "p": 101.25}]
+    day2 = date(2025, 3, 12)
+    first = _refresh(session, page(points, holdings("0", "2", "10")))  # no shares: a 0, not blank
+    assert not any(n.code.startswith("funder_no") for _, _, n in first.results)
+    report = _refresh(session, page(points, holdings(None, "3", "20")), day2)
+    assert not report.failed
+    assert [(i, lv, n.code) for i, lv, n in report.results if n.code.startswith("funder_no")] == [
+        (fund_id, "info", "funder_no_share_exposure")
+    ]
+    assert "no share exposure on its page" in fund_outcomes(session, report)[0]
+    facts = FundFacts(session)
+    assert [
+        (f.pct, f.as_of)
+        for f in (facts.equity(fund_id, day2), facts.fx(fund_id, day2), facts.bonds(fund_id, day2))
+        if f is not None
+    ] == [(D(0), TODAY), (D(3), day2), (D(20), day2)]
+
+
 def test_a_failed_price_check_stores_no_exposure(session: Session) -> None:
     _fund(session)
     report = _refresh(session, page([{"c": "2025-03-06", "p": 250.0}]))  # another fund's prices
@@ -355,20 +375,25 @@ def test_without_any_stored_figure_the_band_is_used(
 
 
 MOST = "Funder: most funds' pages have no exposure figures tik can read"
+MOST_SHARES = "Funder: most funds' pages have no share exposure tik can read"
 
 
-def _refresh_funds(session: Session, without: int, of: int) -> tuple[RefreshReport, list[int]]:
-    """A refresh of `of` funds, the first `without` of them with no exposure figures."""
+def _refresh_funds(
+    session: Session, without: int, of: int, no_shares: int = 0
+) -> tuple[RefreshReport, list[int]]:
+    """A refresh of `of` funds, the first `without` of them with no exposure figures and the next
+    `no_shares` with all but the share figure."""
     numbers = [f"510000{i}" for i in range(of)]
     ids = []
     for number in numbers:
         fund = security(tase_number=number, name=f"Fund {number}", ticker="FUNDER")
         holding(session, fund, date(2025, 3, 8), "101.30")
         ids.append(fund.id)
-    bad = {fund_url(n) for n in numbers[:without]}
+    blocks = {fund_url(n): "" for n in numbers[:without]}
+    blocks |= {fund_url(n): holdings(None) for n in numbers[without : without + no_shares]}
 
     def get(url: str) -> str:
-        return page([{"c": "2025-03-06", "p": 101.25}], "" if url in bad else None)
+        return page([{"c": "2025-03-06", "p": 101.25}], blocks.get(url))
 
     report = RefreshReport()
     refresh_prices(session, History({}), TODAY, report, get)
@@ -389,8 +414,39 @@ def test_the_command_says_when_most_funds_have_no_figures(
     assert not any(n.code == "funder_most_no_exposure" for _, _, n in report.results)
 
 
-def test_most_funds_without_figures_is_decided_from_the_portfolios_own(session: Session) -> None:
-    report, ids = _refresh_funds(session, 3, 5)
+@pytest.mark.parametrize(
+    ("without", "no_shares", "of", "said"),
+    [
+        (0, 2, 3, MOST_SHARES),
+        (1, 1, 3, MOST_SHARES),  # neither alone is most
+        (2, 1, 3, MOST),  # said once
+        (0, 1, 2, None),
+        (0, 1, 1, None),
+    ],
+)
+def test_the_command_says_when_most_funds_have_no_share_figure(
+    session: Session, without: int, no_shares: int, of: int, said: str | None
+) -> None:
+    report, _ = _refresh_funds(session, without, of, no_shares)
+    for lines in (report.lines, fund_outcomes(session, report)):
+        found = [line for line in lines if line.startswith("Funder: most")]
+        assert len(found) == (said is not None)
+        assert said is None or found[0].startswith(said)
+    assert not any(line.startswith("Funder: most") for line in report.general)
+    assert not any(n.code.startswith("funder_most") for _, _, n in report.results)
+
+
+@pytest.mark.parametrize(
+    ("without", "no_shares", "code", "text"),
+    [
+        (3, 0, "funder_most_no_exposure", MOST),
+        (0, 3, "funder_most_no_share_exposure", MOST_SHARES),
+    ],
+)
+def test_most_funds_without_figures_is_decided_from_the_portfolios_own(
+    session: Session, without: int, no_shares: int, code: str, text: str
+) -> None:
+    report, ids = _refresh_funds(session, without, 5, no_shares)
     a, b, _, good, good2 = ids
     stored = {
         "general": report.general,
@@ -407,9 +463,11 @@ def test_most_funds_without_figures_is_decided_from_the_portfolios_own(session: 
 
     def shown(*mine: int) -> bool:
         out = job_out(session, job, set(mine), 1)
-        found = [r for r in out.results if r.code == "funder_most_no_exposure"]
-        assert [(r.security_id, r.level) for r in found] == [(None, "warning")] * len(found)
-        assert sum(line.startswith(MOST) for line in out.lines) == len(found) <= 1
+        found = [r for r in out.results if r.code.startswith("funder_most")]
+        assert [(r.security_id, r.level, r.code) for r in found] == [(None, "warning", code)] * len(
+            found
+        )
+        assert sum(line.startswith(text) for line in out.lines) == len(found) <= 1
         return bool(found)
 
     assert shown(a, b) and shown(a, b, good) and shown(*ids)
