@@ -608,6 +608,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/imports/prices": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Price Files
+     * @description The bonds' price files from TASE's site that this portfolio saved, newest first.
+     */
+    get: operations["listPriceFiles"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/imports/prices/{key}": {
     parameters: {
       query?: never;
@@ -622,7 +642,14 @@ export interface paths {
     get: operations["previewPriceFile"];
     put?: never;
     post?: never;
-    delete?: never;
+    /**
+     * Take Back Price File
+     * @description Take back a bond's price file that this portfolio saved, say for the wrong bond: its days are
+     *     deleted, except those another saved file also has, and the file can be saved for another bond.
+     *     Prices are shared by every portfolio, so only an admin may (403 `admin_only`). 409
+     *     `price_file_unreadable` when this file, or another saved for the bond, can't be read.
+     */
+    delete: operations["takeBackPriceFile"];
     options?: never;
     head?: never;
     patch?: never;
@@ -6767,6 +6794,11 @@ export interface components {
        * @description what the file's prices are saved in spite of
        */
       warnings?: components["schemas"]["NoteOut"][];
+      /**
+       * Possible Securities
+       * @description a bond's file doesn't say its number: the portfolio's bonds that its prices don't rule out, for the person to say that it is another one (`previewPriceFile`); empty when there is no other, and once the file is saved
+       */
+      possible_securities?: components["schemas"]["PriceFileSecurityOut"][];
     };
     /** PriceFileSecurityOut */
     PriceFileSecurityOut: {
@@ -8393,6 +8425,29 @@ export interface components {
        * @default false
        */
       mortgage: boolean;
+    };
+    /**
+     * SavedPriceFileOut
+     * @description A bond's price history from TASE's site that this portfolio saved. An admin can take it back
+     *     (`takeBackPriceFile`).
+     */
+    SavedPriceFileOut: {
+      /**
+       * Key
+       * @description the file's id in the raw store
+       */
+      key: string;
+      /** Security Id */
+      security_id: number;
+      /** Name */
+      name: string;
+      /** Tase Number */
+      tase_number: string | null;
+      /**
+       * Saved At
+       * Format: date-time
+       */
+      saved_at: string;
     };
     /**
      * SecurityAnswerIn
@@ -10902,6 +10957,38 @@ export interface operations {
       };
     };
   };
+  listPriceFiles: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SavedPriceFileOut"][];
+        };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
   previewPriceFile: {
     parameters: {
       query?: {
@@ -10927,6 +11014,38 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["PriceFileOut"];
         };
+      };
+      /** @description Client Error */
+      "4XX": {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorOut"];
+        };
+      };
+    };
+  };
+  takeBackPriceFile: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description the portfolio's id */
+        "x-tik-portfolio"?: number | null;
+      };
+      path: {
+        key: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Client Error */
       "4XX": {

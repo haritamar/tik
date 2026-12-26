@@ -132,6 +132,7 @@ EXEMPT: dict[str, str] = {
     "deleteFeedback": DELETING,
     "declineKeptFile": DELETING,
     "discardImport": DELETING,
+    "takeBackPriceFile": DELETING,
     "removeAddedRows": DELETING,
     "deleteTag": DELETING,
     "deletePropertyValue": DELETING,

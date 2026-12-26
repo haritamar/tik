@@ -233,6 +233,7 @@
       "not_fetchable": "This account can't be fetched yet: add one of its reports as a file first.",
       "price_file_not_found": "This price file is no longer available. Add it again.",
       "price_file_refused": "The price file doesn't match the prices tik holds, so it wasn't saved.",
+      "price_file_unreadable": "A saved price file of this bond can't be read, so tik doesn't know which days to delete. Nothing was changed.",
       "price_file_conflict": "Another request is saving this file. Check the list and try again.",
       "already_imported_restored": "Already imported, with no changes. The copy of it that tik keeps was missing and is back, so a rebuild can use it.",
       "track_file_not_found": "This file is no longer available. Add it again.",
@@ -905,7 +906,21 @@
         "whichWhy": "A price file from the exchange has only a name, not the security's number, and tik can't tell which of your bonds it is.",
         "whichLabel": "The bond",
         "whichPick": "Choose a bond",
-        "whichNext": "Show the preview"
+        "whichNext": "Show the preview",
+        "another": "It's another bond",
+        "anotherWhy": "Choose the bond this file is for. These are your bonds that its prices could belong to."
+      },
+      "savedFiles": {
+        "title": "Saved bond price files",
+        "note": "Price files from the Tel Aviv Stock Exchange's site. Such a file has only a name, so if one was saved for the wrong bond, take it back here.",
+        "bond": "{{name}} ({{number}})",
+        "savedOn": "Saved on {{date}}",
+        "takeBack": "Take back",
+        "takeBackLabel": "Take back the price file of {{name}}",
+        "confirm": "Take this file back? Its prices for {{name}} are deleted for everyone who uses tik, except days that another saved file also has. You can add the file again.",
+        "yes": "Yes, take it back",
+        "keep": "Keep it",
+        "done": "The file was taken back. To save it for the right bond, add it again."
       }
     },
     "tracks": {

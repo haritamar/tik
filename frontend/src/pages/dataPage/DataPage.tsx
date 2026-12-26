@@ -19,6 +19,7 @@ import { MortgageNoticesSection } from "./MortgageNotices";
 import { PriceSuggestionsSection } from "./PriceSuggestions";
 import { QuestionsSection } from "./Questions";
 import { RebuildNotesSection } from "./RebuildNotes";
+import { SavedPriceFilesSection } from "./SavedPriceFiles";
 import { TrackFilesSection } from "./TrackFiles";
 import { Note, Panel, SectionTitle } from "./ui";
 
@@ -81,6 +82,7 @@ export function DataPage() {
         <FundFeesSection />
         <TrackFilesSection />
         <PriceSuggestionsSection />
+        <SavedPriceFilesSection />
         <MortgageNoticesSection />
         {canManage && <RebuildNotesSection />}
         {canManage ? (

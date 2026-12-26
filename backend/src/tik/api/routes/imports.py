@@ -69,6 +69,7 @@ from tik.api.schemas import (
     RemovalOut,
     RemoveRowsIn,
     SavedBatchOut,
+    SavedPriceFileOut,
     TrackFileOut,
     UploadUrlIn,
     UploadUrlOut,
@@ -159,8 +160,9 @@ def _discard(service: ImportService, imp: Import) -> None:
 
 
 def _price_file_out(
-    found: maya.PricePreview, replaced: int | None = None, left: int | None = None
-) -> PriceFileOut:
+    found: maya.PricePreview, replaced: int | None = None, left: int | None = None,
+    possible: list[tase_history.Candidate] | None = None,
+) -> PriceFileOut:  # fmt: skip
     first = found.mismatches[0] if found.mismatches else None
     source = found.source
     assert source is PriceSource.MAYA_FILE or source is PriceSource.TASE_FILE
@@ -181,12 +183,18 @@ def _price_file_out(
         estimated_replaced=replaced,
         estimated_left=left,
         warnings=[note_out(w) for w in found.warnings],
+        possible_securities=_securities_out(possible or []),
         first_mismatch=None
         if first is None
         else PriceMismatchOut(day=first.day, file_price=first.file_price,
                               stored_price=first.stored_price, stored_unit=first.stored_unit,
                               source=first.source),
     )  # fmt: skip
+
+
+def _securities_out(candidates: list[tase_history.Candidate]) -> list[PriceFileSecurityOut]:
+    return [PriceFileSecurityOut(security_id=c.security_id, name=c.name, tase_number=c.tase_number)
+            for c in candidates]  # fmt: skip
 
 
 def _price_file(
@@ -211,10 +219,20 @@ def _price_file(
             )  # fmt: skip
         error = ErrorOut(code=code, message=str(e), details={"reason": e.reason, **e.params})
         return StagedFileOut(file_name=name, kind="prices", staged=None, error=error)
-    if not found.mismatches:  # a refused file isn't kept
+    possible = _possible(session, data, portfolio, found)
+    if not found.mismatches or possible:  # a refused file isn't kept, unless another bond's
         raw_store(settings).put(data, maya.RAW_SUFFIX)
     return StagedFileOut(file_name=name, kind="prices", staged=None, error=None,
-                         prices=_price_file_out(found))  # fmt: skip
+                         prices=_price_file_out(found, possible=possible))  # fmt: skip
+
+
+def _possible(
+    session: Session, data: bytes, portfolio: Portfolio, found: maya.PricePreview
+) -> list[tase_history.Candidate]:
+    """The bonds the file could be for, if tik took it for the wrong one (a fund's says its own)."""
+    if found.source is not PriceSource.TASE_FILE:
+        return []
+    return tase_history.possible_securities(session, data, portfolio.id, found)
 
 
 def _price_file_code(e: maya.RefusedFile) -> FileCode:
@@ -235,8 +253,7 @@ def _price_choice_out(e: tase_history.WhichBond, data: bytes) -> PriceFileChoice
     days = sorted(e.file.prices)
     return PriceFileChoiceOut(
         key=sha256_hex(data), title=e.file.name, first=days[0], last=days[-1], rows=len(days),
-        securities=[PriceFileSecurityOut(security_id=c.security_id, name=c.name,
-                                         tase_number=c.tase_number) for c in e.candidates],
+        securities=_securities_out(e.candidates),
     )  # fmt: skip
 
 
@@ -266,6 +283,44 @@ SecurityChoice = Annotated[
 ]
 
 
+@router.get("/imports/prices", operation_id="listPriceFiles")
+def list_price_files(session: SessionDep, portfolio: PortfolioDep) -> list[SavedPriceFileOut]:
+    """The bonds' price files from TASE's site that this portfolio saved, newest first."""
+    return [
+        SavedPriceFileOut(key=f.sha256, security_id=f.security.id, name=f.security.name,
+                          tase_number=f.security.tase_number, saved_at=f.saved_at)
+        for f in price_files.saved_files(session, portfolio.id)
+    ]  # fmt: skip
+
+
+@router.delete(
+    "/imports/prices/{key}", dependencies=[NoRebuild], operation_id="takeBackPriceFile",
+    status_code=204,
+)  # fmt: skip
+def take_back_price_file(
+    key: str,
+    session: WritableSessionDep,
+    portfolio: WritablePortfolioDep,
+    settings: SettingsDep,
+    admin: Annotated[User, AdminOnly],
+) -> None:
+    """Take back a bond's price file that this portfolio saved, say for the wrong bond: its days are
+    deleted, except those another saved file also has, and the file can be saved for another bond.
+    Prices are shared by every portfolio, so only an admin may (403 `admin_only`). 409
+    `price_file_unreadable` when this file, or another saved for the bond, can't be read."""
+    try:
+        price_files.take_back(session, settings, key, portfolio.id)
+        session.commit()
+    except price_files.NotSavedError:
+        session.rollback()
+        raise not_found("price_file", key) from None
+    except price_files.PriceFileError:  # its words may be about another portfolio's file
+        session.rollback()
+        raise ApiError(
+            409, "price_file_unreadable", "a saved price file of this bond can't be read"
+        ) from None
+
+
 @router.get("/imports/prices/{key}", operation_id="previewPriceFile")
 def preview_price_file(
     key: str,
@@ -277,7 +332,8 @@ def preview_price_file(
     """The preview of a price file uploaded earlier, for the security the person says it is for."""
     data = _kept_price_file(settings, key)
     try:
-        return _price_file_out(price_files.preview(session, data, portfolio.id, security_id))
+        found = price_files.preview(session, data, portfolio.id, security_id)
+        return _price_file_out(found, possible=_possible(session, data, portfolio, found))
     except (maya.UnknownFund, tase_history.UnknownChoice):
         raise not_found("price_file", key) from None
     except maya.RefusedFile as e:

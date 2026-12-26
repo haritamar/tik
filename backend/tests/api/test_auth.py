@@ -811,12 +811,14 @@ def test_shared_public_data_is_committed_by_admins_only(
     as_admin(client, fake, EMAIL)  # a manager of a portfolio, not an admin
     error(client.post(f"/api/imports/tracks/{keys[0]}/commit"), 403, "admin_only")
     error(client.post(f"/api/imports/prices/{nothing}/commit"), 403, "admin_only")
+    error(client.delete(f"/api/imports/prices/{nothing}"), 403, "admin_only")
     with db(client).sessions() as s:
         assert s.scalars(select(PensionTrackMonth)).first() is None
     client.post("/api/auth/logout")
 
     as_admin(client, fake, "boss@example.com")
     error(client.post(f"/api/imports/prices/{nothing}/commit"), 404, "price_file_not_found")
+    error(client.delete(f"/api/imports/prices/{nothing}"), 404, "price_file_not_found")
     assert client.post(f"/api/imports/tracks/{keys[0]}/commit").status_code == 200
     assert client.post(f"/api/imports/tracks/{keys[1]}/commit").json()["differing"] == 1
     with db(client).sessions() as s:
