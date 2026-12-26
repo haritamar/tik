@@ -313,7 +313,8 @@ def _of_file(session: Session, q: FileQuestion) -> Asked:
     if q.pair is not None:
         subject = row_subject(q.imp.id, q.pair.row.number, q.pair.other.key)
         reads = _pair_reads(q.pair)
-        shown = [q.imp.file_name, q.pair.row.row.model_dump(mode="json"),
+        # Not the row's own fingerprint: leaving out an equal row above it changes that.
+        shown = [q.imp.file_name, q.pair.row.row.model_dump(mode="json", exclude={"key"}),
                  q.pair.other.model_dump(mode="json")]  # fmt: skip
     return Asked(q.key, subject, _hash([subject, reads]), shown, q, reading=q.reading)
 

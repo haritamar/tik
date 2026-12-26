@@ -142,6 +142,20 @@ def test_several_at_once_and_two_that_one_row_looks_like(ready: Assistant) -> No
     assert len(pairs(a)) == 2 and shown(a) == []
 
 
+def test_two_equal_rows_together(ready: Assistant) -> None:
+    """Leaving the first out changes the fingerprint of the second, and nothing that was shown."""
+    a, home = ready, flat(ready)
+    added(a, home, BILL, BILL | {"date": "2025-03-12"})
+    imp = file(a, REPAIR, REPAIR)
+    asked = pairs(a)
+    assert [q["pair"]["added"]["row"] for q in asked] == [1, 2, 1, 2]
+    propose(a, says(asked[0], "same"), says(asked[3], "same"))
+    waits = shown(a)
+    assert approve(a, *waits) == {"approved": [p["id"] for p in waits], "not_approved": []}
+    assert commit(a.browser.client, imp).status_code == 200
+    assert amounts(a) == [-500, -500]
+
+
 def test_different_of_both(ready: Assistant) -> None:
     a, home = ready, flat(ready)
     added(a, home, BILL, BILL | {"date": "2025-03-12"})
@@ -255,6 +269,24 @@ def test_it_isnt_recorded_when_the_stored_preview_is_behind(ready: Assistant) ->
     p = shown(a)[1]
     assert approve(a, p)["not_approved"] == [{"id": p["id"], "code": "proposal_changed"}]
     assert statuses(a) == ["waiting", "waiting"]
+
+
+def test_a_row_that_looks_like_nothing_any_more(ready: Assistant) -> None:
+    a, home = ready, flat(ready)
+    batch = added(a, home)
+    imp = file(a)
+    propose(a, says(pairs(a)[0], "same"))
+    [p] = shown(a)
+    seen = get(a, f"/api/imports/{batch}/removal")["token"]
+    with db(a.browser.client).sessions() as s:
+        before = s.get_one(Import, imp).preview_json
+    client = a.browser.client
+    assert client.post(f"/api/imports/{batch}/remove-rows", json={"seen": seen}).status_code == 204
+    recompute(client)
+    with db(client).sessions.begin() as s:  # as if it hadn't been made again
+        s.get_one(Import, imp).preview_json = before
+    assert approve(a, p)["not_approved"] == [{"id": p["id"], "code": "proposal_changed"}]
+    assert statuses(a) == ["waiting"]
 
 
 def test_while_the_file_is_read_again(ready: Assistant) -> None:
