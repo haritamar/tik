@@ -5,11 +5,12 @@ name: ci
 # only `changes`, `pre-commit` (privacy and secrets) and `ci-ok`, unless it changes the plan's
 # parsers section, which a backend test reads. A PR that changes only backend tests or scripts/
 # skips the jobs it can't break (the `paths` step of `changes`). Every push to main runs every
-# job: a deployment takes only a commit whose own run on main is green, and that run also tests the
-# combinations a pull request's didn't. The ruleset on main requires `ci-ok`. GitHub counts a skipped
-# check as passing, so `ci-ok` is never skipped: on a draft it runs and fails ("not run"), and
-# draft runs get a concurrency group of their own, so they never cancel a real run. For a
-# status on every commit again, drop the draft condition in `changes`.
+# job, also on the combinations a pull request's run didn't test. A deployment takes only a commit
+# whose own run on main is green, or whose pull request's green run tested exactly the merged files.
+# The ruleset on main requires `ci-ok`. GitHub counts a skipped check as passing, so `ci-ok` is never
+# skipped: on a draft it runs and fails ("not run"), and draft runs get a concurrency group of their
+# own, so they never cancel a real run. For a status on every commit again, drop the draft condition
+# in `changes`.
 #
 # Every job runs on GitHub's runners, and no runner of our own may ever be registered to this
 # repository: a pull request from a fork can change `runs-on` and run code there. The jobs need no
