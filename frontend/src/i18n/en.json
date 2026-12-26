@@ -3239,7 +3239,9 @@
       "value": "Enter a value",
       "edit": "Edit details",
       "valueOf": "Enter a value for {{name}}",
-      "editOf": "Edit the details of {{name}}"
+      "editOf": "Edit the details of {{name}}",
+      "try": "What if…",
+      "tryOf": "What if {{name}} had another value"
     },
     "location": {
       "map": "Map of {{name}}",
@@ -3399,8 +3401,38 @@
         "not_from_sales": "This value wasn't made from sales, so it can't be corrected here.",
         "bad_parts": "The parts of one of the sales don't add up to it. Remove that sale and enter it again.",
         "not_in_israel": "The Tax Authority's file lists sales in Israel, and this property isn't there.",
-        "sales_invalid": "tik can't use this file."
+        "sales_invalid": "tik can't use this file.",
+        "before_start": "The date is before the property's first day in tik.",
+        "bad_percentage": "Enter a percentage above 0 and below 100, with at most two decimals.",
+        "no_purchase": "This needs the purchase price: add it in the property's details.",
+        "not_started": "The property's first day is still ahead, so there is nothing to compare yet."
       }
+    },
+    "trial": {
+      "title": "What if {{name}} had another value?",
+      "note": "This is only a trial. Nothing is saved, and your figures stay as they are.",
+      "by": "What do you want to try?",
+      "byValue": "Another value on a day",
+      "byBelow": "A purchase below the market price",
+      "below": "How far below the market the price was (%)",
+      "badDay": "Choose a date from {{first}} to {{last}}.",
+      "show": "Show the trial",
+      "failed": "The trial couldn't be worked out. Try again.",
+      "tried": "Trial: a value of {{amount}} on {{date}}",
+      "value": "Estimated value today",
+      "now": "Now",
+      "trial": "Trial",
+      "difference": "Difference",
+      "points": "{{points}} points",
+      "gain": "{{amount}} is a gain of the day you bought it, as the price was below that value. It isn't from the market since.",
+      "loss": "{{amount}} is a loss of the day you bought it, as the price was above that value. It isn't from the market since.",
+      "later": "Today's value rests on the one entered for {{date}}, which is after the day you tried, so it doesn't change.",
+      "livedIn": "The rent this home saves you isn't recorded, so it has no XIRR.",
+      "noXirr": "An XIRR that is missing here can't be worked out from what is recorded.",
+      "noEquity": "What is owed on it isn't known yet, so neither is your equity, and it isn't in your net worth.",
+      "noNetWorth": "The property isn't in your net worth yet, because an exchange rate is missing.",
+      "chart": "The value since the start",
+      "chartLabel": "The property's value now and in the trial, over time"
     },
     "values": {
       "title": "Values of {{name}}",

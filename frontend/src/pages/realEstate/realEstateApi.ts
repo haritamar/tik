@@ -18,6 +18,7 @@ export type Sale = S["SaleOut"];
 export type SalesIn = S["SalesIn"];
 export type SalesFile = S["SalesFileOut"];
 export type Comparison = S["ComparisonOut"];
+export type PropertyTrial = S["PropertyTrialOut"];
 export type Places = S["PlacesOut"];
 
 export function useProperties() {
@@ -130,6 +131,20 @@ export function usePreviewSales(id: number) {
     mutationFn: async (body: SalesIn) =>
       unwrap(
         await api.POST("/api/properties/{account_id}/sales/preview", {
+          params: { ...forPortfolio(portfolioId).params, path: { account_id: id } },
+          body,
+        }),
+      ),
+  });
+}
+
+/** What another value would make of the property's figures. Nothing is saved, so no figure moves. */
+export function useTryValue(id: number) {
+  const { portfolioId } = usePortfolioScope();
+  return useMutation({
+    mutationFn: async (body: S["PropertyTrialIn"]) =>
+      unwrap(
+        await api.POST("/api/properties/{account_id}/trial", {
           params: { ...forPortfolio(portfolioId).params, path: { account_id: id } },
           body,
         }),

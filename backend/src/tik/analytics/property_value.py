@@ -6,6 +6,7 @@ docs/plan/10-analytics.md, "A property's value" (#27).
    index(the value's day), where index(day) is the latest figure dated on or before the day.
 3. Where there is no index, the value stays flat.
 4. A renovation (a row of the kind `improvement`) raises the value by the same amount on its day.
+5. A value tried without saving it (`trying`, #514) replaces any other of its day.
 
 Rent a manager holds until it is paid out is cash of the account beside this value (`cash_moved`),
 and a mortgage is owed against it (`tik.analytics.loans`).
@@ -17,7 +18,8 @@ from __future__ import annotations
 
 import bisect
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -182,6 +184,9 @@ class Home:
     interest: LoanInterest | None = None  # what its mortgage cost, from the statements and notices
     # The price paid in several payments; none: all of it on the purchase day, as owned outright.
     payments: tuple[Payment, ...] = ()
+    # A value that is only tried (#514): it replaces any other of its day, the price too, which
+    # stays what was paid.
+    tried: Entered | None = None
     steps: tuple[_Step, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -245,6 +250,8 @@ class Home:
         for e in sorted(self.entered, key=lambda e: ORDER.index(e.kind)):
             if e.day >= start:
                 counted.setdefault(e.day, e)
+        if self.tried is not None:
+            counted[self.tried.day] = self.tried
         added = {day: amount for day, amount in self.renovations.items() if day >= start}
         moved = {f.day for f in self.figures if f.day > start}
         base_day, base, checked = start, ZERO, counted[start]
@@ -253,9 +260,9 @@ class Home:
             entered = counted.get(day)
             if entered is not None:
                 # A value entered for a day holds what was done by then; a purchase price never
-                # does, so a renovation of that day comes on top of it.
+                # does, nor a value tried in its place, so a renovation of that day comes on top.
                 value, checked = entered.amount, entered
-                if entered.kind is PropertyValueKind.PURCHASE:
+                if day == start and self.has_purchase:
                     value += added.get(day, ZERO)
             elif day in added:
                 value += added[day]
@@ -420,6 +427,21 @@ def first_day(entered: Iterable[Entered | PropertyValue]) -> date:
     return min(bought or [day for _, day in found])
 
 
+TRIED = "tried_property_value"  # in a session's `info`: an account's id and the value
+
+
+@contextmanager
+def trying(session: Session, account_id: int, value: Entered) -> Iterator[None]:
+    """Within it, this session reads the property as if it had `value`, on or after its first day
+    (#514), so every figure of a trial is computed as the real ones are. Nothing is written, and
+    `tik.api.figures_cache` neither serves nor stores a figure meanwhile."""
+    session.info[TRIED] = (account_id, value)
+    try:
+        yield
+    finally:
+        del session.info[TRIED]
+
+
 def load_home(session: Session, account: Account, rows: Iterable[Transaction] = ()) -> Home | None:
     """The property an account is, with the renovations among its `rows`; None for any other
     account, and for a property with no value yet."""
@@ -457,6 +479,7 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
     if not bought:
         payments = []  # a price paid needs a price
     paid_out = [(p.day, p.amount) for p in payments if p.by_mortgage]
+    tried_for, tried = session.info.get(TRIED, (None, None))
     notices = notices_by_month(
         (n.bank_account, n.month, n.interest, n.fees)
         for n in session.scalars(
@@ -473,7 +496,7 @@ def load_home(session: Session, account: Account, rows: Iterable[Transaction] = 
                 dict(renovations), details.index_series is not None,
                 mortgage_of(loans, start, bought, paid_out), bool(details.has_mortgage),
                 interest_of(loans, notices, start, bought, [day for day, _ in paid_out]),
-                tuple(payments))  # fmt: skip
+                tuple(payments), tried if tried_for == account.id else None)  # fmt: skip
 
 
 def _derived(
@@ -490,7 +513,10 @@ def _derived(
 
 
 def first_value(home: Home) -> Decimal:
-    """Its value on its first day, less what a renovation of that day already says."""
+    """What its figures start from: the price paid, or without a purchase its value on its first
+    day, less what a renovation of that day already says."""
+    if home.price is not None:
+        return home.price.quantize(CENT)
     return home.value(home.start) - home.renovations.get(home.start, ZERO)
 
 

@@ -17,10 +17,11 @@ from sqlalchemy.orm import Session
 from tik import proposals, sent_files
 from tik.access import lock_portfolio
 from tik.analytics.comparable_sales import Part, Sale
+from tik.analytics.flows import View
 from tik.analytics.loan_interest import InterestBasis, LoanInterest, last_due
 from tik.analytics.loans import prepared_years
 from tik.analytics.market import Market
-from tik.analytics.property_returns import Figures, property_figures
+from tik.analytics.property_returns import Figures, Standing, property_figures, try_value
 from tik.analytics.property_value import FOR_PURCHASE, PropertyEstimate, load_home
 from tik.analytics.returns import Return
 from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
@@ -51,6 +52,8 @@ from tik.api.property_schemas import (
     PropertyOut,
     PropertyPatch,
     PropertyPeriodOut,
+    PropertyTrialIn,
+    PropertyTrialOut,
     PropertyValueIn,
     PropertyValueOut,
     PurchaseCostIn,
@@ -61,7 +64,11 @@ from tik.api.property_schemas import (
     SalesIn,
     SalesSaveIn,
     TownOut,
+    TrialDifferenceOut,
+    TrialFiguresOut,
+    TrialPointOut,
 )
+from tik.api.routes.analytics import summary_figures
 from tik.api.schemas import MAX_ID, ComparisonOut, Id
 from tik.db.enums import AddressCheck, PaidBy, PropertyItem, SentKind, SentStatus
 from tik.db.models import Account, Portfolio, Property, PropertyValue, Transaction
@@ -95,6 +102,7 @@ from tik.properties import (
     set_payments,
     set_start,
     set_value,
+    tried_value,
     values_of,
 )
 from tik.reconcile.freshness import local_today
@@ -302,6 +310,61 @@ def _compute_figures(session: Session, portfolio: Portfolio) -> PropertiesFigure
         equity=sum((f.equity_ils for f in found if f.equity_ils is not None), Decimal(0)),
         left_out=[f.account_id for f in found if f.value_ils is None], properties=found,
     )  # fmt: skip
+
+
+@router.post("/properties/{account_id}/trial", operation_id="tryPropertyValue")
+def try_property_value(
+    account_id: Id, body: PropertyTrialIn, session: SessionDep, portfolio: PortfolioDep
+) -> PropertyTrialOut:
+    """What another value would make of the property's figures and of net worth, beside what they
+    are. Saves nothing, so every member may ask. A POST, to keep the amount out of the address.
+    Errors (422): bad_amount, future_date, before_start (its purchase, or first known value),
+    bad_percentage, no_purchase (a percentage needs the price), not_started."""
+    portfolio_id, end = portfolio.id, date.today()
+    details = _details(session, portfolio_id, account_id)
+    home = load_home(session, session.get_one(Account, account_id))
+    if home is None:  # pragma: no cover - it keeps at least one value
+        raise not_found("property", account_id)
+    try:
+        value = tried_value(details, home, end, body.day, _decimal(body.amount),
+                            _decimal(body.below_market))  # fmt: skip
+    except PropertyError as e:
+        raise _refused(e) from e
+    # Net worth as Home shows it. First, as it may end the session's transaction.
+    summary = summary_figures(session, portfolio, None, "ILS", View.NET, None)
+    counted = any(line.account_id == account_id for line in summary.lines)
+    total = summary.total.value if summary.total is not None and counted else None
+    found = try_value(session.get_one(Account, account_id), Market(session, portfolio_id), end,
+                      value)  # fmt: skip
+    now, tried = found.now, found.tried
+
+    def out(s: Standing) -> TrialFiguresOut:
+        # The other accounts don't move with it, so only its own part of the total changes.
+        moved = _minus(s.counted, now.counted)
+        return TrialFiguresOut(
+            value=s.value, equity=s.equity, xirr=_return(s.xirr),
+            net_worth=None if total is None or moved is None else total + moved,
+        )  # fmt: skip
+
+    rate, was = (None if s.xirr is None else s.xirr.rate for s in (tried, now))
+    return PropertyTrialOut(
+        end=end, day=value.day, amount=value.amount, gain_on_day=found.gain,
+        now=out(now), trial=out(tried),
+        difference=TrialDifferenceOut(
+            value=tried.value - now.value, equity=_minus(tried.equity, now.equity),
+            xirr=None if rate is None or was is None else rate - was,
+            net_worth=None if total is None else _minus(tried.counted, now.counted),
+        ),
+        points=[TrialPointOut(day=d, now=a, trial=b) for d, a, b in found.points],
+    )  # fmt: skip
+
+
+def _decimal(text: str | None) -> Decimal | None:
+    return None if text is None else Decimal(text)
+
+
+def _minus(a: Decimal | None, b: Decimal | None) -> Decimal | None:
+    return None if a is None or b is None else a - b
 
 
 @router.get("/properties/places", operation_id="listPropertyPlaces")

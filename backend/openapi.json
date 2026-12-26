@@ -8035,6 +8035,81 @@
         }
       }
     },
+    "/api/properties/{account_id}/trial": {
+      "post": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Try Property Value",
+        "description": "What another value would make of the property's figures and of net worth, beside what they\nare. Saves nothing, so every member may ask. A POST, to keep the amount out of the address.\nErrors (422): bad_amount, future_date, before_start (its purchase, or first known value),\nbad_percentage, no_purchase (a percentage needs the price), not_started.",
+        "operationId": "tryPropertyValue",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "x-tik-portfolio",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the portfolio's id",
+              "title": "X-Tik-Portfolio"
+            },
+            "description": "the portfolio's id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PropertyTrialIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyTrialOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
     "/api/properties/places": {
       "get": {
         "tags": [
@@ -20240,6 +20315,116 @@
         "title": "PropertyPeriodOut",
         "description": "A property's own return over a calendar year, or the part of it it was held, as if bought\nwithout a loan. Money in its own currency."
       },
+      "PropertyTrialIn": {
+        "properties": {
+          "day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day",
+            "description": "with `amount`; from its first day to today"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "in the property's currency"
+          },
+          "below_market": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Below Market",
+            "description": "instead of those: by what percentage the price was below the market on the purchase day, such as 7.5; the value that day is price / (1 - it)"
+          }
+        },
+        "type": "object",
+        "title": "PropertyTrialIn",
+        "description": "Another value to try for a property: an amount and its day, or how far below the market it\nwas bought."
+      },
+      "PropertyTrialOut": {
+        "properties": {
+          "end": {
+            "type": "string",
+            "format": "date",
+            "title": "End"
+          },
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day",
+            "description": "the tried value's day"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "the tried value"
+          },
+          "gain_on_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gain On Day",
+            "description": "for a value on the purchase day: less the price paid, so a gain (or loss) of that day and not of the market since; null on another day"
+          },
+          "now": {
+            "$ref": "#/components/schemas/TrialFiguresOut"
+          },
+          "trial": {
+            "$ref": "#/components/schemas/TrialFiguresOut"
+          },
+          "difference": {
+            "$ref": "#/components/schemas/TrialDifferenceOut",
+            "description": "trial - now"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/TrialPointOut"
+            },
+            "type": "array",
+            "title": "Points",
+            "description": "its value since its start, by month"
+          }
+        },
+        "type": "object",
+        "required": [
+          "end",
+          "day",
+          "amount",
+          "gain_on_day",
+          "now",
+          "trial",
+          "difference",
+          "points"
+        ],
+        "title": "PropertyTrialOut"
+      },
       "PropertyValueIn": {
         "properties": {
           "date": {
@@ -25443,6 +25628,132 @@
           "answered"
         ],
         "title": "TransfersOut"
+      },
+      "TrialDifferenceOut": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity"
+          },
+          "xirr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Xirr",
+            "description": "between the two rates; null without both"
+          },
+          "net_worth": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Worth"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "equity",
+          "xirr",
+          "net_worth"
+        ],
+        "title": "TrialDifferenceOut"
+      },
+      "TrialFiguresOut": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value",
+            "description": "estimated, today, in the property's currency"
+          },
+          "equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity",
+            "description": "less what is owed on it; null while that isn't known"
+          },
+          "xirr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReturnOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "since its start, in its currency; null for a home its owner lives in, and when it can't be worked out"
+          },
+          "net_worth": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Worth",
+            "description": "the whole portfolio's, in shekels; null when the property isn't in it: no exchange rate, or what it owes isn't known yet"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "equity",
+          "xirr",
+          "net_worth"
+        ],
+        "title": "TrialFiguresOut"
+      },
+      "TrialPointOut": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "now": {
+            "type": "string",
+            "title": "Now"
+          },
+          "trial": {
+            "type": "string",
+            "title": "Trial"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "now",
+          "trial"
+        ],
+        "title": "TrialPointOut"
       },
       "UnknownActionOut": {
         "properties": {

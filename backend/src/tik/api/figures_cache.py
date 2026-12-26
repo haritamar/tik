@@ -43,6 +43,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from tik import __version__, version
+from tik.analytics.property_value import TRIED
 from tik.api.routes.dataversion import version_of
 from tik.db.models import AnalyticsCache
 from tik.db.session import Database
@@ -187,7 +188,7 @@ def cached[M](
     `compute()`, stored. `model` is the response's type: a model, or a list of one (the Data
     checks, old#557). `session` is the caller's (a request's): it is rolled back after a
     computation, never committed. Never fails because of the cache."""
-    if session.info.get("uncached"):
+    if session.info.get("uncached") or TRIED in session.info:  # a trial's are nobody's figures
         return compute()
     version_token = token(session)
     if version_token is None:
