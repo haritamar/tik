@@ -475,13 +475,23 @@ def commit(
     backup: bool = True,
 ) -> PricePreview:
     """Keep the file in the raw store and store its new days, all of them, after checking the whole
-    file again (as `maya.commit` does). Doesn't commit the session."""
+    file again (as `maya.commit` does). Doesn't commit the session; after an error, roll it back."""
     found = preview(session, data, portfolio_id, chosen)
     file = parse(data)
     security = session.get_one(Security, found.security_id)
     mismatches = _check(session, security, portfolio_id, file.prices).compared.mismatches
     if mismatches:
         raise refused(TaseFileError, mismatches)
+    if backup:
+        backup_database(session, settings, "maya")
+    raw_store(settings).put(data, RAW_SUFFIX)
+    # The record comes first, then a look at what else is recorded for the file: another request may
+    # have saved it since the checks above, and a day that no record reproduces stops a rebuild.
+    # (Two requests that record at the same moment: the second fails on the unique row.)
+    record_price_file(session, found.sha256, portfolio_id, security.id)
+    recorded = _recorded(session, found.sha256, portfolio_id)
+    if recorded is not None and recorded != security.id:
+        raise _saved_for_another(session, recorded)
     # One file is one bond's, so another portfolio's different answer means that one of the two is
     # wrong. Whose, and which bond, stays private.
     if session.scalar(
@@ -492,12 +502,6 @@ def commit(
         raise TaseFileError(
             "this file was already saved as the prices of another security", "saved_elsewhere"
         )
-    if backup:
-        backup_database(session, settings, "maya")
-    raw_store(settings).put(data, RAW_SUFFIX)
-    # The record comes first: it is unique, so of two requests that save the file for two bonds one
-    # fails here, before it stores a day that no record would reproduce on a rebuild.
-    record_price_file(session, found.sha256, portfolio_id, security.id)
     store_days(session, security, file)
     session.flush()
     return found

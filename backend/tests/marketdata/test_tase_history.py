@@ -3,21 +3,19 @@ prices, the commit and the CLI. Invented values."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal as D
 from pathlib import Path
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tik.cli import main
 from tik.config import Settings
 from tik.db.enums import PriceSource, PriceUnit, SecurityKind
 from tik.db.models import Portfolio, Price, PriceFile, Security
-from tik.ingest.raw_store import LocalRawStore, sha256_hex
+from tik.ingest.raw_store import LocalRawStore, RawStore, sha256_hex
 from tik.marketdata import price_files, tase_history
 from tik.marketdata.prices import load_table
 from tik.marketdata.tase_history import NoBond, TaseFileError, UnknownChoice, WhichBond
@@ -322,27 +320,28 @@ def test_two_portfolios_cant_save_one_file_for_two_bonds(
 def test_two_requests_for_two_bonds_never_store_unrecorded_days(
     session: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The other request saves the file for another bond after this one looked."""
-    first, second = bond(session), bond(session, "1199974", "Another")
+    """The other request saves the file for another bond while this one, its checks done, keeps the
+    file."""
+    first, second = bond(session).id, bond(session, "1199974", "Another").id
     pid = oid(session)
     session.commit()
-    monkeypatch.setattr(tase_history, "record_price_file", _loses_the_race(first.id))
-    with pytest.raises(IntegrityError):
-        tase_history.commit(session, settings, FILE, pid, second.id)
+    real = tase_history.raw_store
+
+    def other_first(settings: Settings) -> RawStore:
+        monkeypatch.setattr(tase_history, "raw_store", real)
+        with Session(session.get_bind()) as other:
+            tase_history.commit(other, settings, FILE, pid, first, backup=False)
+            other.commit()
+        return real(settings)
+
+    monkeypatch.setattr(tase_history, "raw_store", other_first)
+    with pytest.raises(TaseFileError) as e:
+        tase_history.commit(session, settings, FILE, pid, second, backup=False)
     session.rollback()
-    assert tase_rows(session, session.get_one(Security, second.id)) == {}
-
-
-def _loses_the_race(winner: int) -> Callable[[Session, str, int, int], bool]:
-    def record(session: Session, sha256: str, portfolio_id: int, security_id: int) -> bool:
-        now = datetime.now(UTC)
-        for of in (winner, security_id):
-            session.add(PriceFile(sha256=sha256, portfolio_id=portfolio_id, security_id=of,
-                                  committed_at=now))  # fmt: skip
-        session.flush()
-        return True
-
-    return record
+    assert (e.value.reason, e.value.params["security_id"]) == ("other_security", first)
+    assert len(tase_rows(session, session.get_one(Security, first))) == 10
+    assert tase_rows(session, session.get_one(Security, second)) == {}
+    assert price_files.price_file_problems(session, settings) == []
 
 
 # --- the CLI -------------------------------------------------------------------------------------
