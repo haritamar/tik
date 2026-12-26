@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from tik.api.main import create_app
 from tik.api.previews import build_preview, previewed, store_preview_on
@@ -920,15 +920,19 @@ def respelled_when_read(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_two_of_one_year_saved_before_do_not_stop_the_banks_file(client: TestClient) -> None:
-    """Both were kept before the second replaced the first in any spelling."""
+    """Both years were kept, the first without its payments, before the second replaced the first in
+    any spelling."""
     home = flat(client)
     first = prepare(client, home, statement(loan("1", MISREAD)))
     save(client, first)
     save(client, prepare(client, home, statement(loan("2"))))
     respell_saved_loan(client, first, OTHERWISE)
+    with database(client).sessions() as session:
+        session.execute(delete(Transaction).where(Transaction.import_id == first["id"]))
+        session.commit()
     save(client, from_bank(client, home, pdf(loan("576000"), year=2024)))
     both = sorted([(OTHERWISE, 2023), (NUMBER, 2023)])
-    assert prepared_loans(client)[0] == both
+    assert prepared_loans(client) == (both, {NUMBER: 12})
     # The bank's statement of that year replaces the two.
     save(client, from_bank(client, home, pdf()))
     assert of_mortgage(client) == [(NUMBER, 2023, YEARLY), (NUMBER, 2024, YEARLY)]
