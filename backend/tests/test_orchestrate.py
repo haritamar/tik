@@ -2306,10 +2306,32 @@ def test_issues_that_share_only_additive_files_start_together() -> None:
     ]
 
 
+def test_issues_that_share_only_the_connector_lists_start_together() -> None:
+    shared = (
+        "`backend/src/tik/connector/instructions.py`, `backend/src/tik/connector/tools.py`, "
+        "`backend/tests/api/test_connector_coverage.py`"
+    )
+    claimed = [issue(1, f"{shared}, `backend/src/tik/connector/rows.py`")]
+    ready = [
+        issue(2, f"{shared}, `backend/src/tik/connector/sales.py`"),
+        issue(3, shared),
+        issue(4, f"{shared}, `backend/src/tik/connector/rows.py`"),  # a tool's own code
+        issue(5, "`backend/src/tik/connector/`"),  # the folder holds rows.py too
+    ]
+    plan = orc.choose(ready, claimed, never_closed, slots=4)
+    assert [i.number for i in plan.start] == [2, 3]
+    assert [i.number for i, _ in plan.skipped] == [4, 5]
+
+
 @pytest.mark.parametrize(
     "path",
     [
         "backend/src/tik/api/",
+        "backend/src/tik/connector/",
+        "backend/src/tik/importers/tools.py",
+        "instructions.py",
+        "tools.py",
+        "test_connector_coverage.py",
         "backend/src/tik/db/",
         "backend/alembic/",
         "backend/src/tik/importers/models.py",

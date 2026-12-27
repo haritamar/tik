@@ -317,14 +317,18 @@ IGNORED = frozenset(
         "docs/plan",
     }
 )
-# Files that changes mostly add to (#322), so two branches rarely touch the same lines. By full path
-# only: other files are called `models.py` or `schemas.py` too. ship-pr (step 6) puts two migrations
-# on the same parent in order.
+# Files that changes mostly add to (#322, #536), so two branches rarely touch the same lines. By
+# full path only: other files are called `models.py` or `schemas.py` too. ship-pr (step 6) puts two
+# migrations on the same parent in order, and has a branch that changes a connector file here rebase
+# first when `main` changed the same one.
 ADDITIVE = frozenset(
     {
         "backend/src/tik/db/models.py",
         "backend/alembic/versions",
         "backend/src/tik/api/schemas.py",
+        "backend/src/tik/connector/instructions.py",
+        "backend/src/tik/connector/tools.py",
+        "backend/tests/api/test_connector_coverage.py",
     }
 )
 
