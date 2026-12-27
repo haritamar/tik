@@ -6,6 +6,7 @@ accepted. The raw store also holds previews that were never committed."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -391,12 +392,19 @@ def price_file_problems(
     return problems
 
 
-def replay_price_files(session: Session, settings: Settings) -> int:
+def count_price_files(session: Session) -> int:
+    """How many files `replay_price_files` reads."""
+    return len(_ledger(session))
+
+
+def replay_price_files(
+    session: Session, settings: Settings, read: Callable[[], None] = lambda: None
+) -> int:
     """Store again the days (and a fund's fees) of every committed price file (the ledger), oldest
     file first, for the security it recorded (a NULL portfolio, from the backfill, is no matter: the
     security is known). Without the cross-check against other sources that the original commit
     made: the file was accepted then. A day already stored from such a file is left as it is.
-    Returns the files read (one per distinct file and security)."""
+    Returns the files read (one per distinct file and security); `read` is called after each."""
     from tik.marketdata.fund_fees import store_fee_history
 
     store = raw_store(settings)
@@ -427,4 +435,5 @@ def replay_price_files(session: Session, settings: Settings) -> int:
             store_fee_history(session, file.security, file.fees)
         except maya.MayaError as e:
             raise PriceFileError(f"price file {row.sha256[:12]}: {e}") from None
+        read()
     return len(files)

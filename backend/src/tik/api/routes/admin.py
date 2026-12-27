@@ -10,11 +10,12 @@ a report says (`tik.ingest.claims`)."""
 from __future__ import annotations
 
 import logging
+import time
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Response
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.orm import Session
 
 from tik import suggestions
@@ -33,7 +34,7 @@ from tik.api.errors import ApiError, not_found
 from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
 from tik.api.launch import launch
-from tik.api.routes.marketdata import _running, claim_job, job_out
+from tik.api.routes.marketdata import _progress, _running, claim_job, job_out
 from tik.api.routes.securities import (
     currency_code,
     fact_out,
@@ -90,6 +91,50 @@ def _failed(db: Database, result: dict[str, object], exc: Exception) -> None:
     )  # fmt: skip
 
 
+PROGRESS_EVERY = 3.0  # seconds between two writes of a rebuild's progress
+PROGRESS_RETRY = 60.0  # after one failed: the rebuild doesn't wait for a database that is slow
+
+
+class ProgressRecorder:
+    """Keeps how far a rebuild is where the job's readers find it, while the rebuild's own
+    transaction is open: on the job's row, through another connection, at most every few seconds
+    (and once more when the files are all read). On SQLite the rebuild holds the write lock, so it
+    stays in this process's memory. A failure is only logged: never the rebuild's."""
+
+    def __init__(self, db: Database, job_id: int, result: dict[str, Any]) -> None:
+        self.db, self.job_id = db, job_id
+        self.result = result  # what the row says besides
+        self._next = 0.0
+        self._finishing = False  # said that the files are all read
+
+    def __call__(self, done: int, total: int) -> None:
+        finishing = done >= total
+        if self._finishing or (not finishing and time.monotonic() < self._next):
+            return
+        self._finishing = finishing
+        wait = PROGRESS_EVERY
+        try:
+            self._save({"done": done, "total": total})
+        except Exception as e:  # type only
+            log.warning("couldn't record a rebuild's progress (%s)", type(e).__name__)
+            wait = PROGRESS_RETRY
+        self._next = time.monotonic() + wait
+
+    def _save(self, progress: dict[str, int]) -> None:
+        if self.db.engine.dialect.name == "sqlite":
+            _progress[self.job_id] = progress
+            return
+        with self.db.sessions() as session:
+            session.execute(text("SET LOCAL lock_timeout = '2s'"))
+            session.execute(
+                update(Job)
+                .where(Job.id == self.job_id, Job.status == JobStatus.RUNNING)
+                .values(result_json={**self.result, "progress": progress})
+                .execution_options(synchronize_session=False)
+            )
+            session.commit()
+
+
 def run_rebuild(db: Database, settings: Settings, job_id: int) -> None:
     """The job itself, after the response: its own session, its outcome on the job row."""
     try:
@@ -108,6 +153,7 @@ def run_rebuild(db: Database, settings: Settings, job_id: int) -> None:
                     settings,
                     ignore_job_id=job_id,
                     portfolio_id=asking if isinstance(asking, int) else None,
+                    progress=ProgressRecorder(db, job_id, dict(result)),
                 )
                 result["rebuild"] = {
                     "imports_replayed": found.imports_replayed,
@@ -135,13 +181,14 @@ def run_rebuild(db: Database, settings: Settings, job_id: int) -> None:
                 error, result["code"] = "something went wrong", "rebuild_failed"
             job = session.get_one(Job, job_id)
             job.status = JobStatus.FAILED if error else JobStatus.SUCCEEDED
-            job.error, job.result_json = error, result
+            job.error, job.result_json = error, result  # without the progress
             job.finished_at = datetime.now(UTC)
             session.commit()
     except Exception:  # the job row couldn't be updated: it ends as interrupted (`is_live`)
         log.exception("couldn't record the rebuild job's outcome")
     finally:
         _running.discard(job_id)
+        _progress.pop(job_id, None)
     # A rebuild refuses the queue's worker and marks every preview due: start one again, before
     # the warm (which takes a while with the drill-downs, old#559), so the previews don't wait.
     kick_if_work(None, db, settings)

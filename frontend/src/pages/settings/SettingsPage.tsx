@@ -610,6 +610,7 @@ function RebuildSection() {
   const [confirming, setConfirming] = useState(false);
   const job = rebuild.job;
   const active = rebuild.running || jobActive(job ?? undefined);
+  const progress = active ? job?.rebuild_progress : null;
   const failed = !active && job?.status === "failed";
   const counts = !active && job?.status === "succeeded" ? job.rebuild : null;
   const startError = rebuild.startError;
@@ -666,6 +667,14 @@ function RebuildSection() {
           {active && (
             <Text fz={14} c={token("muted")} role="status">
               {t("settings.rebuild.active")}
+            </Text>
+          )}
+          {/* Outside the status above: a screen reader isn't told of every step. */}
+          {progress && (
+            <Text fz={14} c={token("muted")}>
+              {progress.done < progress.total
+                ? t("settings.rebuild.progress", { done: progress.done, count: progress.total })
+                : t("settings.rebuild.finishing")}
             </Text>
           )}
         </Box>

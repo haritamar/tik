@@ -16695,6 +16695,17 @@
               }
             ],
             "description": "what a finished rebuild did"
+          },
+          "rebuild_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RebuildProgressOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how far a running rebuild is, when that is known"
           }
         },
         "type": "object",
@@ -21565,6 +21576,27 @@
           "code"
         ],
         "title": "RebuildProblemOut"
+      },
+      "RebuildProgressOut": {
+        "properties": {
+          "done": {
+            "type": "integer",
+            "title": "Done",
+            "description": "files read; equal to `total` once only what follows them is left"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "files to read"
+          }
+        },
+        "type": "object",
+        "required": [
+          "done",
+          "total"
+        ],
+        "title": "RebuildProgressOut",
+        "description": "How far a running rebuild is, counted over every portfolio's files."
       },
       "RefreshResultOut": {
         "properties": {
