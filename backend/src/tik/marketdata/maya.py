@@ -35,7 +35,7 @@ from tik.importers.base import LocatedError, located
 from tik.ingest.raw_store import raw_store, sha256_hex
 from tik.marketdata.fee_cells import FEE_NUMBER, is_unknown
 from tik.marketdata.kinds import reclassify
-from tik.marketdata.prices import MAX_STALE_DAYS, in_major
+from tik.marketdata.prices import MAX_STALE_DAYS, STALE_REPORT_DAYS, in_major
 from tik.marketdata.refresh import first_needed_day
 from tik.marketdata.tase import tase_number
 from tik.notes import Note
@@ -398,9 +398,6 @@ class Comparison:
     already: int = 0
     agreeing: int = 0
     mismatches: list[Mismatch] = field(default_factory=list)
-
-
-STALE_REPORT_DAYS = 7  # a bank statement may print a fund's price from up to a week earlier
 
 
 def _maya_prices(session: Session, security: Security) -> dict[date, Decimal]:

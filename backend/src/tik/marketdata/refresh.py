@@ -1252,6 +1252,7 @@ def _refresh_security(
     as a whole, once this one's pass every check (`_other_symbols`). A bond's from Funder are kept
     beside its ticker's (`beside`): they replace nothing, and say nothing of the ticker."""
     beside = source is PriceSource.FUNDER and security.kind is SecurityKind.BOND
+    page = {"page": BOND_PAGE} if beside else {}
     first = first_needed_day(session, security)
     assert first is not None  # held securities appear somewhere
     earliest = first - timedelta(days=FX_LOOKBACK_DAYS)
@@ -1373,18 +1374,19 @@ def _refresh_security(
                 report.about_portfolio(
                     portfolio_id, security,
                     Note("prices_failed", f"{ticker} failed ({_describe(error)})",
-                         provider=PROVIDERS[source], reason=MISMATCH),
+                         provider=PROVIDERS[source], reason=MISMATCH, **page),
                     FAILURE,
                 )  # fmt: skip
             text = f"{ticker} failed (its prices don't match the reports)"
             report.for_others(
                 security,
-                Note("prices_failed", text, provider=PROVIDERS[source], reason=MISMATCH),
+                Note("prices_failed", text, provider=PROVIDERS[source], reason=MISMATCH, **page),
                 FAILURE,
             )
         else:
             text = f"{ticker} failed ({_describe(e)})"
-            note = Note("prices_failed", text, provider=PROVIDERS[source], reason=reason_of(e))
+            note = Note("prices_failed", text, provider=PROVIDERS[source], reason=reason_of(e),
+                        **page)  # fmt: skip
             report.about(security, note, FAILURE)
         report.failed = True
         return True
@@ -1433,8 +1435,6 @@ def _refresh_security(
             old.close = close  # the last close may have been intraday
     _log(session, source.value, ticker, span, len(new),
          FetchStatus.OK if new else FetchStatus.EMPTY)  # fmt: skip
-
-    page = {"page": BOND_PAGE} if beside else {}
 
     def told(count: int) -> Note:
         return Note("prices_new", f"{count} new price(s) from {ticker}", count=count,
@@ -1508,9 +1508,9 @@ def _check_portfolios(
     errors: dict[int, Exception] = {}
     for portfolio_id in holding_portfolios(session, security):
         try:
-            _check_unit(session, security, portfolio_id, ticker, traded, unit)
-            if source is PriceSource.FUNDER and security.kind is SecurityKind.BOND:
-                _check_report_days(session, security, portfolio_id, traded, unit)
+            beside = source is PriceSource.FUNDER and security.kind is SecurityKind.BOND
+            if not (beside and _check_report_days(session, security, portfolio_id, traded, unit)):
+                _check_unit(session, security, portfolio_id, ticker, traded, unit)
             if source is PriceSource.YFINANCE and unit is not PriceUnit.CRYPTO:
                 own = _own_prices(session, security, portfolio_id)
                 if splits.check_against_own_prices(all_closes, unit, all_splits, own):
@@ -1529,16 +1529,35 @@ def _check_report_days(
     portfolio_id: int,
     closes: dict[date, Decimal],
     unit: PriceUnit,
-) -> None:
-    """Raise when a holdings report of the portfolio's has another price for a day that the source
-    has too. Both are TASE's closing price, and a bond's history is years long: closes lowered for
-    the coupons paid since, say, would agree with the latest report only."""
+) -> bool:
+    """Whether any of the portfolio's holdings reports could be compared with a bond's closes from
+    Funder; raises when one has another price. Both are TASE's closing price, but a report may
+    print one from up to `STALE_REPORT_DAYS` before it, so any of those days' may be its. Every
+    report is checked, as the history is years long: closes lowered for the coupons paid since, say,
+    would agree with the latest one only. A report whose days the closes don't all reach isn't
+    compared: its price may be from a day that they lack."""
+    compared = False
+    window = timedelta(days=prices.STALE_REPORT_DAYS)
     for day, price, report_unit in _own_report_prices(session, security, portfolio_id):
-        if day not in closes or price <= 0:
+        if price <= 0 or not closes or day - window < min(closes) or day > max(closes):
             continue
-        if prices.calibrate(closes[day], price, report_unit) is not unit:
-            raise prices.PriceError(f"the source says its prices are in {unit}, but one matches "
-                                    "a report only in another unit")  # fmt: skip
+        near = [closes[d] for d in sorted(closes, reverse=True) if day - window <= d <= day]
+        if not near:
+            continue
+        compared = True
+        if not any(_agrees(close, price, report_unit, unit) for close in near):
+            # Its reason: the last close's difference, or its unit.
+            prices.calibrate(near[0], price, report_unit)
+            raise prices.PriceError(f"the source says its prices are in {unit}, but they match a "
+                                    "report only in another unit")  # fmt: skip
+    return compared
+
+
+def _agrees(close: Decimal, price: Decimal, report_unit: PriceUnit, unit: PriceUnit) -> bool:
+    try:
+        return prices.calibrate(close, price, report_unit) is unit
+    except prices.PriceError:
+        return False
 
 
 def _own_report_prices(

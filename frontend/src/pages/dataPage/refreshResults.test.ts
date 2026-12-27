@@ -62,6 +62,20 @@ describe("problem cards", () => {
   const failed = (id: number, provider: string, reason: string) =>
     sec(id, "prices_failed", { provider, reason }, "failure");
 
+  it("keeps the bonds Funder failed for apart from the funds, which have a file from Maya", () => {
+    const bond = { provider: "funder", reason: "refused", page: "bond" };
+    const { cards } = summarize([
+      failed(1, "funder", "refused"),
+      sec(2, "prices_failed", bond, "failure"),
+      failed(3, "yahoo", "refused"),
+    ]);
+    expect(cards.map((c) => [c.items?.map((i) => i.name), c.funds])).toEqual([
+      [["S1"], true],
+      [["S2"], false],
+      [["S3"], false],
+    ]);
+  });
+
   it("makes one card of the lines with the same source and reason, each security once", () => {
     const { cards } = summarize([
       failed(1, "funder", "refused"),

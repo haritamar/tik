@@ -174,6 +174,7 @@ PRIORITY = {
 }
 ADJUSTED_SOURCES = (PriceSource.YFINANCE, PriceSource.OTHER_LISTING)
 MAX_STALE_DAYS = 10
+STALE_REPORT_DAYS = 7  # a bank statement may print a price from up to a week earlier
 # A money-market fund grows with the Bank of Israel rate less its fees, so a day estimated between
 # two known prices at most this many calendar months apart is off by hundredths of a percent: no
 # caveat (decided with the maintainer, 21/11/2026). A longer gap keeps it.

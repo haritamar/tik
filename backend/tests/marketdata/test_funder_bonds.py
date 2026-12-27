@@ -32,7 +32,7 @@ from tik.db.models import FundExposure, Job, MarketdataFetch, Portfolio, Price, 
 from tik.marketdata import catalog, edit, prices
 from tik.marketdata.edit import set_ticker
 from tik.marketdata.funder import FunderError, bond_url, parse_bond_page
-from tik.marketdata.kinds import derived_kind, priced_as_a_fund
+from tik.marketdata.kinds import derived_kind, from_bond_page, priced_as_a_fund
 from tik.marketdata.refresh import (
     RefreshReport,
     fund_outcomes,
@@ -168,6 +168,10 @@ def test_which_page_is_asked_for() -> None:
     assert funder_bond_number(security(tase_number=NUMBER)) is None
 
 
+def test_a_foreign_securitys_number_has_no_bond_page(session: Session) -> None:
+    assert not from_bond_page(session, security(currency="USD"))
+
+
 def test_a_bond_set_to_funder_is_asked_for_as_a_bond(session: Session) -> None:
     bond = a_bond(session, ticker="FUNDER")
     assert funder_number(session, bond) is None
@@ -207,15 +211,39 @@ def test_prices_that_dont_match_the_report_are_refused(
     report = run(session, lambda _: PAGE)
     assert report.failed and stored(session) == {}
     [(_, _, level, note)] = report.scoped
-    assert (level, note.code, note.params["reason"]) == ("failure", "prices_failed", "mismatch")
+    assert (level, note.code) == ("failure", "prices_failed")
+    assert note.params == {"provider": "funder", "reason": "mismatch", "page": "bond"}
 
 
-def test_every_reports_day_is_checked_not_only_the_latest(session: Session) -> None:
+def history(closes: dict[date, str]) -> str:
+    """A page with closes from ten days before the first report."""
+    early = {date(2025, 2, day): "98.4" for day in (24, 26, 27)}
+    return bond_page([row(d, c) for d, c in (early | closes).items()])
+
+
+def test_every_report_is_checked_not_only_the_latest(session: Session) -> None:
     """Closes lowered for the coupons since would agree with the latest report only."""
-    bond = a_bond(session)
-    holding(session, bond, MARCH_5, "110")  # an earlier report
-    report = run(session, lambda _: PAGE)
+    bond = a_bond(session, "110")
+    holding(session, bond, MARCH_10, "95.1")
+    report = run(session, lambda _: history(CLOSES))
     assert report.failed and stored(session) == {}
+    assert "wrong ticker?" in report.lines[0]
+
+
+def test_a_report_may_print_an_earlier_days_price(session: Session) -> None:
+    """A partial redemption on the report's day, and the report has the close before it."""
+    bond = a_bond(session, "98.4")
+    holding(session, bond, MARCH_10, "88.6")
+    dropped = history({MARCH_5: "98.4", MARCH_6: "88.5", MARCH_10: "88.6"})
+    assert not run(session, lambda _: dropped).failed
+    assert stored(session)[MARCH_6] == D("88.5")
+
+
+def test_an_earlier_report_in_another_unit_is_refused(session: Session) -> None:
+    bond = a_bond(session, "9852")  # as if the page's were in shekels
+    holding(session, bond, MARCH_10, "95.1")
+    report = run(session, lambda _: history(CLOSES))
+    assert report.failed and "only in another unit" in report.lines[0]
 
 
 def test_a_report_in_shekels_agrees(session: Session) -> None:
