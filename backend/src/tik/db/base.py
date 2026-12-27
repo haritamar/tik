@@ -27,9 +27,9 @@ class Base(DeclarativeBase):
 RETIRED_TABLES: frozenset[str] = frozenset()
 # The same for columns, as "table.column". Leaving the model is the first step: a mapped column is
 # in every query of its table, so a release that still maps it breaks once it is dropped. Each is
-# nullable or has a server default, since new rows no longer name it. #313 drops this one, once no
-# release in use, or that a rollback goes back to, maps it.
-RETIRED_COLUMNS: frozenset[str] = frozenset({"security_claims.newest_security"})
+# nullable or has a server default, since new rows no longer name it. A later release drops it, once
+# no release in use, or that a rollback goes back to, maps it. None at the moment.
+RETIRED_COLUMNS: frozenset[str] = frozenset()
 
 
 def str_enum(enum_cls: type[StrEnum], name: str) -> Enum:

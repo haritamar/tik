@@ -1642,3 +1642,75 @@ def test_ticker_answers_migration_only_widens_the_suggested_fields() -> None:
     command.downgrade(cfg, "c4e81f0a7b25")
     assert kept() == (["ticker"], 1, 1)
     engine.dispose()
+
+
+def test_drop_newest_security_migration() -> None:
+    """Only the column goes: the claims, their sources and the table's rules stay, both ways, and
+    the downgrade adds it again, nullable (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "f1d6a3b8c952")
+    engine = make_engine(settings.db_url)
+    column = "newest_security"
+
+    def shape() -> tuple[dict[str, object], list[object]]:
+        found = inspect(engine)
+        table = "security_claims"
+        columns = {
+            c["name"]: (str(c["type"]), c["nullable"], c["default"])
+            for c in found.get_columns(table)
+        }
+        rules = [
+            found.get_pk_constraint(table),
+            found.get_unique_constraints(table),
+            found.get_foreign_keys(table),
+            sorted((c["name"] or "", c["sqltext"]) for c in found.get_check_constraints(table)),
+            found.get_foreign_keys("security_claim_sources"),
+        ]
+        return columns, rules
+
+    def rows() -> tuple[list[dict[str, object]], list[tuple[object, ...]]]:
+        with engine.connect() as conn:
+            claims = conn.execute(text("SELECT * FROM security_claims ORDER BY id")).mappings()
+            sources = text("SELECT claim_id, import_id FROM security_claim_sources ORDER BY 1, 2")
+            return (
+                [{k: v for k, v in claim.items() if k != column} for claim in claims],
+                [tuple(row) for row in conn.execute(sources)],
+            )
+
+    with engine.begin() as conn:
+        for said in (
+            "INSERT INTO portfolios (name, locale) VALUES ('p', 'he')",
+            "INSERT INTO imports (portfolio_id, file_name, file_sha256, raw_path, imported_at,"
+            " status) SELECT id, 'n', 'sha', 'raw', '2026-01-01 00:00:00', 'committed'"
+            " FROM portfolios",
+            "INSERT INTO securities (name, currency, price_unit, kind)"
+            " VALUES ('fund', 'ILS', 'agorot', 'etf')",
+            "INSERT INTO security_claims (security_id, field, value, status, created_at,"
+            " answered_at, price_unit, replaced_value, replaced_source, replaced_unit, final,"
+            " newest_security) SELECT id, 'currency', 'USD', 'accepted', '2026-01-01 00:00:00',"
+            " '2026-01-02 00:00:00', 'major', 'ILS', 'report', 'agorot', true, id FROM securities",
+            "INSERT INTO security_claims (security_id, field, value, status, created_at,"
+            " settled_by) SELECT security_id, 'kind', 'bond', 'accepted', '2026-01-01 00:00:00', id"
+            " FROM security_claims",
+            "INSERT INTO security_claim_sources (claim_id, import_id)"
+            " SELECT c.id, i.id FROM security_claims c, imports i",
+        ):
+            conn.execute(text(said))
+    columns, rules = shape()
+    before = rows()
+    assert len(before[0]) == len(before[1]) == 2
+
+    command.upgrade(cfg, "a6e2d9c4b713")
+    assert shape() == ({k: v for k, v in columns.items() if k != column}, rules)
+    assert rows() == before
+
+    command.downgrade(cfg, "f1d6a3b8c952")
+    assert shape() == (columns, rules)
+    assert columns[column] == ("INTEGER", True, None)
+    assert rows() == before
+    with engine.connect() as conn:
+        kept = conn.execute(text(f"SELECT {column} FROM security_claims")).scalars().all()
+    assert kept == [None, None]
+    engine.dispose()
+    command.upgrade(cfg, "head")
