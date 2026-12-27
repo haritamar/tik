@@ -1108,6 +1108,223 @@ def test_an_overdue_worker_is_stopped_then_released() -> None:
     assert "(over 2 hours)" in gh.comments[7][-1]["body"]
 
 
+# --- A silent worker (#535) -------------------------------------------------------------------
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The clock that stops while the computer sleeps; tests move it by hand, in seconds."""
+    ticks = [1000.0]
+    monkeypatch.setattr(orc.time, "monotonic", lambda: ticks[0])
+    return ticks
+
+
+def agent_writes(entry: dict[str, Any], name: str, text: str) -> Path:
+    folder = orc.transcripts_root() / orc.folder_name(Path(entry["cwd"]))
+    path: Path = folder / entry["sessionId"] / "subagents" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def silent_runner(entry: dict[str, Any], *comments: dict[str, Any]) -> tuple[Any, FakeGh, Any]:
+    gh = FakeGh([raw(7, "in-progress", "ready")], {7: [*comments, claim(1)]})
+    claude = FakeClaude(entry)
+    runner = runner_with(gh, claude)
+    runner.looked = True
+    work_on(runner, 7, 4 * HOUR)
+    return runner, gh, claude
+
+
+def look_over_grace(runner: Any, clock: list[float]) -> None:
+    assert runner.look()
+    clock[0] += orc.GRACE.total_seconds()
+    assert runner.look()
+
+
+@pytest.mark.parametrize(
+    ("state", "status"),
+    [("working", "`busy`: at work"), ("blocked", "`waiting`: waiting for a permission")],
+)
+@pytest.mark.parametrize("pulls", [[], [pull_from(900, "owner/tik") | {"draft": True}]])
+def test_a_silent_workers_issue_stays_ready_the_first_time(
+    transcripts: Any, clock: list[float], state: str, status: str, pulls: list[dict[str, Any]]
+) -> None:
+    # Lines without a time of their own follow the last entry, and the file is new.
+    entry = transcripts(session(7, state), said("Hm", 3 * HOUR), {"type": "cost-state"}, "cut")
+    runner, gh, claude = silent_runner(entry)
+    gh.pulls[7] = pulls
+    assert runner.look()
+    assert claude.stopped() == [] and gh.writes() == []  # the computer may have just woken up
+    clock[0] += orc.GRACE.total_seconds()
+    assert runner.look()
+    assert claude.stopped() == ["s7"] and runner.workers == {}
+    changed = [p.rsplit("/", 1)[1] for p, a in gh.writes() if "/labels" in p]
+    assert changed == ["in-progress"]  # `ready` stays, nothing is added
+    comment = gh.comments[7][-1]["body"]
+    assert comment.startswith("Released: the headless worker was stopped (silent for 2 hours")
+    assert status in comment and orc.marked(comment, orc.SILENT_MARK)
+    assert ("PR #900 is still open: go on with it" in comment) == bool(pulls)
+
+
+@pytest.mark.parametrize("who", ["OWNER", "NONE"])
+def test_a_second_silent_worker_hands_the_issue_to_the_maintainer(
+    transcripts: Any, clock: list[float], who: str
+) -> None:
+    before = {"id": 90, "created_at": now(9 * HOUR), "body": f"Released: x\n\n{orc.SILENT_MARK}"}
+    entry = transcripts(session(7), said("Hm", 3 * HOUR))
+    runner, gh, claude = silent_runner(entry, before | by(who))
+    look_over_grace(runner, clock)
+    assert claude.stopped() == ["s7"] and runner.workers == {}
+    asked = any(a == ("-f", "labels[]=needs-maintainer") for _, a in gh.writes())
+    assert asked == (who == "OWNER")  # an outsider's mark doesn't count
+    comment = gh.comments[7][-1]["body"]
+    assert "status was `busy`" in comment and orc.marked(comment, orc.HANDED_MARK) == asked
+
+
+def test_a_silent_worker_at_the_usage_limit_is_no_first_time(
+    transcripts: Any, clock: list[float]
+) -> None:
+    entry = transcripts(session(7), limit(3 * HOUR, HOUR))
+    runner, gh, claude = silent_runner(entry)
+    look_over_grace(runner, clock)
+    assert claude.stopped() == ["s7"]
+    comment = gh.comments[7][-1]["body"]
+    assert "usage limit" in comment and orc.SILENT_MARK not in comment
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_a_silent_worker_whose_pr_waits_for_ci_is_kept(
+    transcripts: Any, clock: list[float], unreadable: bool
+) -> None:
+    runner, gh, claude = silent_runner(transcripts(session(7), said("Hm", 3 * HOUR)))
+    gh.pulls[7] = [pull_from(900, "owner/tik") | pr("sha7") | {"head": {"sha": "sha7"}}]
+    gh.checks["sha7"] = ["completed", "queued"]
+    if unreadable:
+        gh.fail.add("repos/{owner}/{repo}/commits/sha7/check-runs?per_page=100")
+    look_over_grace(runner, clock)
+    assert claude.stopped() == [] and gh.writes() == [] and 7 in runner.workers
+    gh.fail.clear()
+    gh.checks["sha7"] = ["completed", "completed"]
+    assert runner.look()
+    assert claude.stopped() == []  # CI just finished: it has time to go on
+    look_over_grace(runner, clock)
+    assert claude.stopped() == ["s7"]
+
+
+def test_a_worker_whose_ci_ends_as_it_becomes_silent_has_time_to_go_on(
+    transcripts: Any, clock: list[float]
+) -> None:
+    runner, gh, claude = silent_runner(transcripts(session(7), said("Hm", 3 * HOUR)))
+    gh.pulls[7] = [pull_from(900, "owner/tik") | pr("sha7") | {"head": {"sha": "sha7"}}]
+    gh.checks["sha7"] = ["queued"]
+    assert runner.look()
+    gh.checks["sha7"] = ["completed"]
+    clock[0] += orc.GRACE.total_seconds()
+    assert runner.look()
+    assert claude.stopped() == []
+    look_over_grace(runner, clock)
+    assert claude.stopped() == ["s7"]
+
+
+@pytest.mark.parametrize("name", ["agent-a.jsonl", "workflows/w/agent-b.jsonl"])
+def test_a_worker_whose_agent_still_writes_is_kept(
+    transcripts: Any, clock: list[float], name: str
+) -> None:
+    entry = transcripts(session(7), said("Hm", 5 * HOUR))
+    runner, _, claude = silent_runner(entry)
+    agent_writes(entry, "agent-old.jsonl", json.dumps(said("Done", 4 * HOUR)))
+    agent_writes(entry, name, json.dumps(said("Reviewing", HOUR, isSidechain=True)))
+    look_over_grace(runner, clock)
+    assert claude.stopped() == []
+    agent_writes(entry, name, json.dumps(said("Reviewing", 3 * HOUR, isSidechain=True)))
+    look_over_grace(runner, clock)
+    assert claude.stopped() == []  # a new entry: counted from when it was seen
+    clock[0] += orc.SILENT.total_seconds()
+    assert runner.look()
+    assert claude.stopped() == ["s7"]
+
+
+@pytest.mark.parametrize("case", ["none", "no id", "no times", "agent", "agent without times"])
+def test_a_worker_whose_transcripts_cannot_be_read_is_kept(
+    transcripts: Any, clock: list[float], case: str
+) -> None:
+    entry = session(7, sessionId="gone")
+    if case == "no id":
+        entry = session(7)
+    elif case == "no times":
+        entry = transcripts(entry, {"type": "cost-state"}, "not JSON", "[]")
+    elif case.startswith("agent"):
+        entry = transcripts(entry, said("Hm", 3 * HOUR))
+        path = agent_writes(entry, "agent-a.jsonl", '{"type": "result"}')  # the file is new
+        if case == "agent":
+            path.unlink()
+            path.symlink_to("nowhere")
+    runner, gh, claude = silent_runner(entry)
+    look_over_grace(runner, clock)
+    assert claude.stopped() == [] and gh.writes() == [] and 7 in runner.workers
+
+
+def test_an_agents_folder_that_cannot_be_listed_is_unreadable(
+    transcripts: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = transcripts(session(7), said("Hm", 3 * HOUR))
+    agent_writes(entry, "agent-a.jsonl", json.dumps(said("Done", 4 * HOUR)))
+    found = orc.Session.from_json(entry)
+    assert orc.last_entry(found) is not None
+
+    def refused(path: Any) -> Any:
+        raise PermissionError(path)
+
+    monkeypatch.setattr(orc.os, "scandir", refused)
+    assert orc.last_entry(found) is None
+
+
+def test_time_the_computer_slept_is_not_silence(transcripts: Any, clock: list[float]) -> None:
+    runner, _, claude = silent_runner(transcripts(session(7), said("Hm", 10 * MINUTE)))
+    assert runner.look()
+    # Asleep for three hours just after another entry: the clock stood still meanwhile.
+    transcripts(session(7), said("Going on", 3 * HOUR))
+    look_over_grace(runner, clock)
+    assert claude.stopped() == []
+
+
+def test_a_silent_session_without_its_claim_is_left_alone(
+    transcripts: Any, clock: list[float]
+) -> None:
+    runner, gh, claude = silent_runner(transcripts(session(7), said("Hm", 3 * HOUR)))
+    runner.workers[7].claim = None
+    look_over_grace(runner, clock)
+    assert claude.stopped() == [] and gh.writes() == [] and 7 in runner.workers
+
+
+def test_a_silent_worker_that_cannot_be_stopped_keeps_its_claim(
+    transcripts: Any, clock: list[float]
+) -> None:
+    runner, gh, claude = silent_runner(transcripts(session(7), said("Hm", 3 * HOUR)))
+    claude.fail.add("stop")
+    look_over_grace(runner, clock)
+    assert gh.writes() == [] and 7 in runner.workers
+
+
+def test_a_silent_worker_stopped_while_github_fails_still_counts_as_silent(
+    transcripts: Any, clock: list[float]
+) -> None:
+    runner, gh, claude = silent_runner(transcripts(session(7), said("Hm", 3 * HOUR)))
+    assert runner.look()
+    clock[0] += orc.GRACE.total_seconds()
+    gh.fail.add("repos/{owner}/{repo}/issues/7")
+    assert not runner.look()
+    assert claude.stopped() == ["s7"] and 7 in runner.workers
+    gh.fail.clear()
+    claude.sessions[0] |= {"state": "stopped", "status": "idle"}
+    del claude.sessions[0]["pid"]
+    look_over_grace(runner, clock)
+    assert runner.workers == {}
+    assert orc.marked(gh.comments[7][-1]["body"], orc.SILENT_MARK)
+    assert not any(a == ("-f", "labels[]=needs-maintainer") for _, a in gh.writes())
+
+
 def test_a_question_answered_before_the_worker_was_seen_to_end_stays_ready() -> None:
     answer = {"id": 2, "body": f"{orc.ANSWER_MARK}\nb", "created_at": now()}
     gh = FakeGh([raw(7, "ready")], {7: [answer]})

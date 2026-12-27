@@ -20,8 +20,10 @@ session"), labels it `needs-maintainer`, releases the claim and exits. A worker 
 way without closing the issue, or runs past --max-hours, has its claim released, `ready`
 removed, so it isn't retried, and `needs-maintainer` added, so it isn't forgotten (#332). One that
 Claude's usage limit stopped (its transcript's last reply says so) leaves its issue `ready`
-instead, and nothing starts until the limit has reset (#432). A claim this clone posted that has no
-worker session (the orchestrator was killed before the worker started, say) is released too (#517).
+instead, and nothing starts until the limit has reset (#432). One that has written nothing for two
+hours, nor have its agents, is stopped; the first time its issue stays `ready` too (#535). A claim
+this clone posted that has no worker session (the orchestrator was killed before the worker started,
+say) is released too (#517).
 
 Before choosing, `run` checks each ready issue (`check`, old#562): a "Touches" section of backticked
 paths, none of them a very wide folder (`WIDE`, #434), and a "Depends on" of issue numbers or
@@ -116,6 +118,8 @@ GRACE = timedelta(minutes=15)  # for someone attached who interrupted a worker t
 # The same for one still listed as `working`: it may have set itself a wake-up (at most an hour).
 # Only a look that finds it busy starts this again, so it doesn't cover a chain of short wake-ups.
 LONG_GRACE = timedelta(minutes=75)
+SILENT = timedelta(hours=2)  # a running worker that wrote nothing for so long is stopped (#535)
+SILENT_MARK = "<!-- tik-silent -->"  # its issue stayed `ready` for that: only once
 MAX_STARTS = 3  # tries to start an issue's worker in one run
 CLAIM_LIFE = timedelta(days=2)  # ship-pr, step 0: a claim with no activity for longer may be taken
 MAX_WAITING = 3  # workers waiting for CI beyond --max-workers (old#582)
@@ -867,18 +871,63 @@ def folder_name(path: Path) -> str:
     return re.sub(r"[^a-zA-Z0-9]", "-", str(path))
 
 
+def transcript_path(session: Session) -> Path:
+    folder = transcripts_root() / folder_name(Path(session.cwd).resolve())
+    return folder / f"{session.transcript}.jsonl"
+
+
+def last_lines(path: Path) -> list[bytes]:
+    """The lines at a transcript's end, the last one first."""
+    with path.open("rb") as file:
+        file.seek(max(file.seek(0, os.SEEK_END) - TAIL, 0))
+        return file.read().splitlines()[::-1]
+
+
+def last_stamp(path: Path) -> datetime | None:
+    """When a transcript's last entry was written. The file's own time doesn't tell: Claude Code
+    adds lines with no time of their own, also when it stops a session."""
+    for line in last_lines(path):
+        try:
+            return stamp(json.loads(line)["timestamp"])
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return None
+
+
+def last_entry(session: Session) -> datetime | None:
+    """When the session or one of its agents last wrote to its transcript (#535). None when that
+    can't be told."""
+    if not re.fullmatch(r"[\w-]+", session.transcript):
+        return None
+
+    def refuse(error: OSError) -> None:
+        raise error
+
+    try:
+        path = transcript_path(session)
+        latest = last_stamp(path)
+        if latest is None:
+            return None
+        agents = path.with_suffix("") / "subagents"
+        for folder, _, names in os.walk(agents, onerror=refuse) if agents.exists() else ():
+            for file in (Path(folder, name) for name in names if name.endswith(".jsonl")):
+                # An agent's file may hold no times (a workflow's journal): then the file's own.
+                wrote = last_stamp(file) or datetime.fromtimestamp(file.stat().st_mtime, UTC)
+                latest = max(latest, wrote)
+    except OSError:
+        return None
+    return latest
+
+
 def last_reply(session: Session) -> Reply | None:
     """The session's last reply, or None when its transcript can't be read."""
     if not re.fullmatch(r"[\w-]+", session.transcript):
         return None
-    folder = transcripts_root() / folder_name(Path(session.cwd).resolve())
     try:
-        with (folder / f"{session.transcript}.jsonl").open("rb") as file:
-            file.seek(max(file.seek(0, os.SEEK_END) - TAIL, 0))
-            lines = file.read().splitlines()
+        lines = last_lines(transcript_path(session))
     except OSError:
         return None
-    for line in reversed(lines):
+    for line in lines:
         try:
             entry = json.loads(line)
             if entry["type"] != "assistant" or entry.get("isSidechain"):
@@ -942,6 +991,32 @@ class Worker:
     ended_since: datetime | None = None
     told_blocked: bool = False
     waits_for_ci: bool = False  # its PR is ready and its checks are pending (old#582)
+    # The last entry in its transcripts, how old that was when first seen, and when that was, on a
+    # clock that stops while the computer sleeps (#535).
+    entry: datetime | None = None
+    entry_age: timedelta = timedelta()
+    entry_seen: float = 0.0
+    # Why it was stopped, if for silence: kept in case GitHub can't be read at that look.
+    silence: str = ""
+
+    def silent(self, session: Session) -> bool:
+        """Whether neither it nor its agents wrote anything for SILENT. Time the computer slept
+        doesn't count. What an orchestrator just started can't know is whether it did, so it
+        watches for GRACE first: a worker that just woke up writes in that time."""
+        latest = last_entry(session)
+        if latest is None:
+            return False
+        clock = time.monotonic()
+        if latest != self.entry:
+            first = self.entry is None
+            self.entry_age = datetime.now(UTC) - latest if first else timedelta()
+            self.entry, self.entry_seen = latest, clock
+        watched = timedelta(seconds=clock - self.entry_seen)
+        return watched >= GRACE and self.entry_age + watched >= SILENT
+
+    def watch_again(self) -> None:
+        """Give a silent worker another GRACE to write something."""
+        self.entry_age, self.entry_seen = SILENT, time.monotonic()
 
 
 def how_ended(session: Session | None) -> str:
@@ -1757,11 +1832,25 @@ class Runner:
             limited = worker.session in self.limited
             if session is not None and session.live:
                 worker.ended_looks, worker.ended_since = 0, None
+                worker.silence = ""
                 overdue = now - worker.started > timedelta(hours=self.args.max_hours)
                 if overdue and worker.claim is not None:
                     if self.stop(number, session):
                         how = f"over {self.args.max_hours:g} hours"
                         self.finish(number, worker, how, limited=limited)
+                    continue
+                if worker.claim is not None and worker.silent(session):
+                    if worker.waits_for_ci or self.may_wait_for_ci(number):
+                        worker.watch_again()  # so it isn't stopped just as CI ends
+                    elif self.stop(number, session):
+                        doing = "waiting for a permission or an answer"
+                        if not session.needs_input:
+                            doing = "at work, or waiting for a command or an agent"
+                        worker.silence = (
+                            f"silent for {SILENT.total_seconds() / 3600:g} hours; its session's"
+                            f" status was `{session.status or session.state}`: {doing}"
+                        )
+                        self.finish(number, worker, worker.silence, limited=limited)
                     continue
                 blocked = session.needs_input
                 if blocked and not worker.told_blocked:
@@ -1783,7 +1872,16 @@ class Runner:
                 and not self.may_go_on(number, worker, session, now)
                 and (session is None or self.stop(number, session))
             ):
-                self.finish(number, worker, how_ended(session), limited=limited)
+                how = worker.silence or how_ended(session)
+                self.finish(number, worker, how, limited=limited)
+
+    def may_wait_for_ci(self, number: int) -> bool:
+        """Whether a silent worker's ready PR waits for CI, or GitHub can't say (#535)."""
+        try:
+            return self.ci_pending(number)
+        except (subprocess.CalledProcessError, KeyError, TypeError) as error:
+            say(f"#{number} is silent, but its PR can't be read: looking again ({error})")
+            return True
 
     def may_go_on(
         self, number: int, worker: Worker, session: Session | None, now: datetime
@@ -1864,6 +1962,24 @@ class Runner:
             )
             result = f"released, still {READY}" if released else "not released"
             outcome = f"stopped at Claude's usage limit, {result}"
+        elif (
+            worker.silence
+            and READY in state.labels
+            and not any(marked(c.get("body") or "", SILENT_MARK) for c in comments)
+        ):
+            # Likely the session's fault, not the issue's: one more try (#535).
+            pull = self.open_pull(number)
+            left = f" Its PR #{pull} is still open: go on with it." if pull is not None else ""
+            released = self.release_quietly(
+                number,
+                f"the headless worker was stopped ({how}).{left} The issue stays `{READY}`, so a"
+                " new worker can start on it; if that one goes silent too, the issue goes to the"
+                f" maintainer. Its conversation is session {worker.session} on the maintainer's"
+                f" machine.\n\n{SILENT_MARK}",
+                unready=False,
+            )
+            result = f"released, still {READY}" if released else "not released"
+            outcome = f"stopped ({how}), {result}: {self.command} attach {worker.session}"
         else:
             # Stopped without merging or asking (a `Part of` PR, out of time, an error):
             # off the queue, so the next run doesn't start it again, and to the maintainer, so
