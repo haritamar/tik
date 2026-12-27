@@ -82,7 +82,7 @@ def check(session: Session, imp: Import, batch: SalesBatch, today: date) -> Sale
     counted, sales = tuple(s.number for s in clear), tuple(map(as_sale, clear))
     asked_of = _digest(counted, details.area_sqm)
     said = given.get(AGREED) or {}
-    agreed = frozenset(said.get("keys") or ()) if said.get("of") == asked_of else frozenset()
+    ticked = frozenset(said.get("keys") or ()) if said.get("of") == asked_of else frozenset()
     conflicts: list[Note] = []
     if unclear := [s.number for s in kept if s.unclear]:
         words = "have a detail that couldn't be read with confidence: leave them out, or ask for "
@@ -94,6 +94,10 @@ def check(session: Session, imp: Import, batch: SalesBatch, today: date) -> Sale
         new_value(session, details, estimate_of(found, sales), today, beside=beside)
     except PropertyError as e:
         conflicts.append(_refusal(e))
+    # A question can go while its tick stays (the property's parcel or its index changed): the tick
+    # counts only while it is asked, or it would be sent back with the next one and refused.
+    asked = {c.key for c in found.checks if c.asks} if found else set()
+    agreed = ticked & asked
     result = SalesCheck(
         batch, left_out, counted, sales, details.area_sqm, details.land_parcel, found, asked_of,
         agreed,

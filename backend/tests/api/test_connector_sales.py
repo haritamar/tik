@@ -238,6 +238,27 @@ def test_a_changed_parcel_of_the_property_asks_anew(ready: Assistant) -> None:
     assert asked(shown(a, data)) == []
 
 
+def test_a_tick_whose_question_went_doesnt_hold_up_the_next(ready: Assistant) -> None:
+    a, home = ready, flat(ready, land_parcel="10001-20-3")
+    data, _ = stage(
+        a, home, THREE[0] | {"land_parcel": "10001-20-3"},
+        THREE[1] | {"land_parcel": "10001-20-4"}, THREE[2],
+    )  # fmt: skip
+    assert agree(a, data, "own_home:0")["sales"]["agreed"] == ["own_home:0"]
+    url = f"/api/properties/{home}"
+    assert a.browser.client.patch(url, json={"land_parcel": "10001-20-4"}).status_code == 200
+    whole = shown(a, data)
+    assert asked(whole) == ["own_home:1"] and whole["sales"]["agreed"] == []
+    # The same question again has its answer again.
+    assert a.browser.client.patch(url, json={"land_parcel": "10001-20-3"}).status_code == 200
+    assert shown(a, data)["sales"]["agreed"] == ["own_home:0"]
+    assert a.browser.client.patch(url, json={"land_parcel": "10001-20-4"}).status_code == 200
+    # As the card sends it: what is agreed, and the new one.
+    agreed = shown(a, data)["sales"]["agreed"]
+    assert agree(a, data, *agreed, "own_home:1")["conflicts"] == []
+    assert save(a, data).status_code == 200
+
+
 def test_an_answer_holds_only_for_the_sales_it_was_given_about(ready: Assistant) -> None:
     a, home = ready, flat(ready)
     big, bigger = sale("9000000", "300"), sale("9600000", "320")
