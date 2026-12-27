@@ -367,29 +367,38 @@ It prints nothing and fails when no agent's brief named the worktree (then nothi
 an empty record would hide an earlier one). Post it once per PR, just before the merge; a later
 one replaces it on the page.
 
-Then queue the merge (not for a PR that adds a migration: below). `--auto` waits for `ci-ok` and
-merges; `--match-head-commit` makes sure what merges is the commit that was reviewed. Any later push
-drops the queued merge: queue it again after a push.
+Then queue the merge (not for a PR that adds a migration or changes the connector's shared files:
+below). `--auto` waits for `ci-ok` and merges; `--match-head-commit` makes sure what merges is the
+commit that was reviewed. Any later push drops the queued merge: queue it again after a push.
 
 ```bash
 gh pr merge <number> --squash --auto --match-head-commit "$(git rev-parse HEAD)"
 ```
 
-**A PR that adds a migration is never queued with `--auto`:** another migration could land on
-`main` while it waits, and the two would share a parent, which git and the branch's CI don't see.
-(`git diff --name-only origin/main...HEAD -- :/backend/alembic/versions` prints the PR's, if any.)
-Wait for CI (the background watch), and once it is green look at `main` and merge in one command:
+**A PR that adds a migration, or changes one of the connector's three shared files**
+(`instructions.py`, `tools.py`, `test_connector_coverage.py`: full paths in the command below), **is
+never queued with `--auto`:** another PR could change the same on `main` while it waits. Two migrations
+would share a parent, and two branches' connector entries can fail the coverage test together; git and
+the branch's CI see neither. Wait for CI (the background watch), and once it is green look at `main`
+and merge in one command. It checks only what this PR changes, so it is the same for both kinds:
 
 ```bash
+connector=(:/backend/src/tik/connector/instructions.py :/backend/src/tik/connector/tools.py
+  :/backend/tests/api/test_connector_coverage.py)
 git fetch -q origin main \
-  && { git diff --quiet HEAD...origin/main -- :/backend/alembic/versions \
+  && { git diff --quiet origin/main...HEAD -- :/backend/alembic/versions \
+       || git diff --quiet HEAD...origin/main -- :/backend/alembic/versions \
        || { echo "main gained a migration"; false; }; } \
+  && { git diff --quiet origin/main...HEAD -- "${connector[@]}" \
+       || git diff --quiet HEAD...origin/main -- "${connector[@]}" \
+       || { echo "main changed the connector's shared files"; false; }; } \
   && gh pr merge <number> --squash --match-head-commit "$(git rev-parse HEAD)"
 ```
 
-If it says that `main` gained a migration, nothing was merged: rebase and re-point
-`down_revision` (above), wait for CI on the new head, and run it again. If two heads still reach
-`main`, `backend/tests/test_migrations.py` fails there: fix `main` first.
+If it prints one of the two messages, nothing was merged: rebase (above; for a migration, re-point
+`down_revision`), wait for CI on the new head, and run it again. If two heads still reach `main`,
+`backend/tests/test_migrations.py` fails there, and connector entries that don't fit together fail
+`backend/tests/api/test_connector_coverage.py`: fix `main` first.
 
 Either way, clean up after the merge:
 
