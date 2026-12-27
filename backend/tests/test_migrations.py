@@ -45,7 +45,7 @@ def test_upgrade_head_matches_models() -> None:
     command.check(cfg)  # autogenerate finds no difference from the models
     engine = make_engine(settings.db_url)
     tables = set(inspect(engine).get_table_names()) - {"alembic_version"}
-    # A retired table stays until a later release drops it (the previous one still uses it).
+    # A retired table has left the model and is still in the database.
     assert tables == set(Base.metadata.tables) | RETIRED_TABLES
     assert not RETIRED_TABLES & set(Base.metadata.tables)
     # The same for a retired column, which rows of this release don't name.

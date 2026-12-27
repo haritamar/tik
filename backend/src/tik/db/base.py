@@ -21,14 +21,12 @@ class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
-# Tables the code no longer uses, left in the database until a later release drops them: the
-# previous release still uses them, and a rollback must work (AGENTS.md, "Migrations"). `alembic
-# check` and autogenerate ignore them. None at the moment.
+# Tables that left the model and are still in the database: `alembic check` and autogenerate ignore
+# them. Dropping one needs no wait for a release (AGENTS.md, "Migrations"). None at the moment.
 RETIRED_TABLES: frozenset[str] = frozenset()
-# The same for columns, as "table.column". Leaving the model is the first step: a mapped column is
-# in every query of its table, so a release that still maps it breaks once it is dropped. Each is
-# nullable or has a server default, since new rows no longer name it. A later release drops it, once
-# no release in use, or that a rollback goes back to, maps it. None at the moment.
+# The same for columns, as "table.column". A mapped column is in every query of its table, so one
+# can't be dropped while the model has it. Each listed here is nullable or has a server default,
+# since new rows no longer name it. None at the moment.
 RETIRED_COLUMNS: frozenset[str] = frozenset()
 
 
