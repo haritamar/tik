@@ -307,7 +307,10 @@ jobs:
   # The one check the ruleset on main requires (old#217): green only when `changes` ran and every
   # other job passed or was skipped by its path filter. It always runs, so it is never a
   # skipped check (which GitHub would count as passing).
+  # A run by hand tests the branch without `main`, so its result has another name: it never stands in
+  # for the pull request's own.
   ci-ok:
+    name: ${{ github.event_name == 'workflow_dispatch' && 'ci-ok (by hand)' || 'ci-ok' }}
     needs: [changes, backend-lint, backend, coverage, migrations, postgres, frontend, contract, e2e, pre-commit]
     if: always()
     runs-on: ubuntu-latest

@@ -2237,7 +2237,8 @@ class Runner:
         if self.tried(number):
             return None
         hours = (now - since) // timedelta(hours=1)
-        return issue, f"its PR #{pull['number']} could merge {hours} hours ago (ready, CI passed) and hasn't"
+        why = f"its PR #{pull['number']} has been ready, with CI passed, for {hours} hours"
+        return issue, f"{why} and hasn't merged"
 
     def start_look(self, plan: Plan) -> None:
         """Have one session look into the first stuck issue, unless one is at work."""

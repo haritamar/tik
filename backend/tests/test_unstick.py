@@ -337,7 +337,7 @@ def green(*pulls: dict[str, Any], ago: timedelta = 3 * HOUR) -> FakeGh:
 )
 def test_a_green_pr_that_does_not_merge_is_looked_into(made: dict[str, Any]) -> None:
     ((found, why),) = runner(green(made)).find_stuck(orc.Plan())
-    assert found.number == 7 and "PR #70 could merge 3 hours ago" in why
+    assert found.number == 7 and "PR #70 has been ready, with CI passed, for 3 hours" in why
 
 
 @pytest.mark.parametrize(
@@ -384,10 +384,10 @@ def test_a_pr_that_was_green_as_a_draft_counts_from_when_it_was_marked_ready() -
     assert stuck(runner(gh)) == []
     gh.events[70] = [{"event": "ready_for_review", "created_at": at(2.5 * HOUR)}]
     ((_, why),) = runner(gh).find_stuck(orc.Plan())
-    assert "could merge 2 hours ago" in why
+    assert "for 2 hours" in why
     gh.events[70] = [{"event": "ready_for_review", "created_at": at(5 * HOUR)}]
     ((_, why),) = runner(gh).find_stuck(orc.Plan())
-    assert "could merge 3 hours ago" in why
+    assert "for 3 hours" in why
 
 
 def test_a_green_pr_whose_worker_is_live_is_left_to_it() -> None:

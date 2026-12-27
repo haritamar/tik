@@ -125,6 +125,13 @@ def test_a_draft_runs_ci_and_marking_it_ready_starts_nothing() -> None:
     }
 
 
+def test_only_a_pull_requests_own_run_is_called_ci_ok() -> None:
+    """The ruleset on main reads the check by its name, whichever run it is from."""
+    by_hand = "github.event_name == 'workflow_dispatch' && 'ci-ok (by hand)'"
+    assert JOBS[GATE]["name"] == f"${{{{ {by_hand} || 'ci-ok' }}}}"
+    assert all("name" not in job for name, job in JOBS.items() if name != GATE)
+
+
 @needs_jq
 @pytest.mark.parametrize("result", ["failure", "cancelled"])
 def test_the_gate_fails_when_a_job_did_not_pass(result: str) -> None:

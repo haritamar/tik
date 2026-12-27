@@ -11,6 +11,8 @@ from types import ModuleType
 import pytest
 
 TESTS = Path(__file__).resolve().parent
+# Options that only print something: no test runs.
+PRINTS = ("help", "markers", "showfixtures", "show_fixtures_per_test", "collectonly", "setupplan")
 
 
 def load_rule() -> ModuleType:
@@ -27,9 +29,12 @@ rule = load_rule()
 
 @pytest.hookimpl(tryfirst=True)  # before xdist reads `-n`
 def pytest_cmdline_main(config: pytest.Config) -> None:
-    if not rule.in_worker() or config.option.collectonly:
+    if not rule.in_worker() or any(getattr(config.option, name, False) for name in PRINTS):
         return
-    if rule.is_whole(config.args, config.invocation_params.dir, TESTS, "test_*.py"):
+    here = config.invocation_params.dir
+    if not all((here / arg.split("::")[0]).exists() for arg in config.args):
+        return  # a mistyped name: pytest says so, and runs nothing
+    if rule.is_whole(config.args, here, TESTS, "test_*.py"):
         example = " Name the test files to run here (`uv run pytest tests/test_x.py`)."
         raise pytest.UsageError(rule.refusal("The whole backend suite", example))
     asked = getattr(config.option, "numprocesses", None)  # a number, "auto" or "logical"

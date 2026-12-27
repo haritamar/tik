@@ -218,8 +218,9 @@ GitHub Actions can't run does the whole suite run locally, once, on the final co
 
 CI runs only the marked tests on Postgres, so after a change to how tik uses the database the lead
 also starts one whole run there, on the pushed branch:
-`gh workflow run ci.yml --ref <name> -f postgres=all`. Its result is part of the PR's checks: wait for
-it too before queueing the merge.
+`gh workflow run ci.yml --ref <name> -f postgres=all`. It must be
+green too before the merge is queued: nothing enforces that, as the ruleset reads only `ci-ok` of the
+PR's own run (this one's is called `ci-ok (by hand)`).
 
 ## 4. Commit, push, open the PR
 

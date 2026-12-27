@@ -88,8 +88,18 @@ def test_the_override_and_other_checkouts_run_everything(checkout: Path) -> None
     assert "4 passed" in run_pytest(checkout.rename(checkout.with_name("tik"))).stdout
 
 
-def test_everything_can_be_listed(checkout: Path) -> None:
-    assert run_pytest(checkout, "--collect-only").returncode == 0
+@pytest.mark.parametrize(
+    "option",
+    ["--collect-only", "--help", "--markers", "--fixtures", "--fixtures-per-test", "--setup-plan"],
+)
+def test_what_runs_no_test_is_allowed(checkout: Path, option: str) -> None:
+    assert run_pytest(checkout, option).returncode == 0
+
+
+def test_a_mistyped_file_is_named(checkout: Path) -> None:
+    done = run_pytest(checkout, "tests/test_nope.py")
+    assert "file or directory not found: tests/test_nope.py" in done.stderr
+    assert "CI runs" not in done.stderr
 
 
 @pytest.mark.parametrize(("asked", "used"), [("auto", 4), ("9", 4), ("2", 2)])
