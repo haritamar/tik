@@ -364,6 +364,16 @@ def test_settings(client: TestClient, isolated_env: Path) -> None:
     assert out["cpi_convention"] == "known" and out["version"]
 
 
+@pytest.mark.sqlite_only
+def test_settings_say_a_rebuild_takes_a_backup_of_a_sqlite_file(client: TestClient) -> None:
+    assert client.get("/api/settings").json()["rebuild_backup"] is True
+
+
+@pytest.mark.postgres_only
+def test_settings_say_a_rebuild_takes_no_backup_on_postgres(client: TestClient) -> None:
+    assert client.get("/api/settings").json()["rebuild_backup"] is False
+
+
 def test_update_portfolio(client: TestClient) -> None:
     dana = client.post("/api/portfolios", json={"name": "Dana"}).json()
     client.post("/api/portfolios", json={"name": "Noa"})

@@ -802,6 +802,7 @@ def _writable_database(action: str) -> Database | None:
 def cmd_rebuild(args: argparse.Namespace) -> int:
     from sqlalchemy import func, select
 
+    from tik.db.backup import takes_backups
     from tik.db.enums import ImportStatus
     from tik.db.models import Import, PriceFile
     from tik.ingest.rebuild import RebuildFailed, RebuildRefused, preflight, rebuild
@@ -825,9 +826,10 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
                 .where(Import.status == ImportStatus.COMMITTED, Import.raw_path != "")
             )
             files = session.scalar(select(func.count(func.distinct(PriceFile.sha256))))
+            backup = " after one backup" if takes_backups(settings) else ""
             print(
                 f"this reads {imports} import(s) and {files} price file(s) again from the "
-                "raw files, for every portfolio, in place after one backup; your answers stay "
+                f"raw files, for every portfolio, in place{backup}; your answers stay "
                 "where their rows still match"
             )
             if not args.yes and not _agree("rebuild? [y/N] "):

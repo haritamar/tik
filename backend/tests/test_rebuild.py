@@ -553,6 +553,12 @@ def test_the_cli_asks_then_rebuilds(
     assert main(["rebuild"]) == 1
     out = capsys.readouterr().out
     assert "9 import(s) and 1 price file(s)" in out and "nothing changed" in out
+    # A backup is promised only where one is taken: of a SQLite file.
+    assert ("after one backup" in out) is (sqlite_path(built.db_url) is not None)
+    monkeypatch.setattr("tik.db.backup.takes_backups", lambda _: False)
+    assert main(["rebuild"]) == 1
+    out = capsys.readouterr().out
+    assert "in place; your answers stay" in out and "backup" not in out
     monkeypatch.setattr("builtins.input", lambda _: "y")
     assert main(["rebuild"]) == 0
     out = capsys.readouterr().out

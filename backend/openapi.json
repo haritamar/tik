@@ -23699,6 +23699,11 @@
             "type": "string",
             "title": "Cpi Convention",
             "description": "\"known\" index (the one published by each day)"
+          },
+          "rebuild_backup": {
+            "type": "boolean",
+            "title": "Rebuild Backup",
+            "description": "a rebuild copies the database first (SQLite only)"
           }
         },
         "type": "object",
@@ -23706,7 +23711,8 @@
           "version",
           "data_dir",
           "read_only",
-          "cpi_convention"
+          "cpi_convention",
+          "rebuild_backup"
         ],
         "title": "SettingsOut"
       },

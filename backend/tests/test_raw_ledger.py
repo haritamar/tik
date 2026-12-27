@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from tik.cli import main
 from tik.config import Settings, get_settings
-from tik.db.backup import BACKUPS_KEPT, backup_database
+from tik.db.backup import BACKUPS_KEPT, backup_database, takes_backups
 from tik.db.enums import CurrencySource, PriceSource, PriceUnit, SecurityKind
 from tik.db.migrate import migrate
 from tik.db.models import FundFee, Import, Portfolio, Price, PriceFile, Security
@@ -380,9 +380,10 @@ def test_no_backup_of_a_database_that_is_not_a_sqlite_file(
     session: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     other = dataclasses.replace(settings, db_url="postgresql://user@localhost/tik")
-    assert backup_database(session, other, "import") is None
+    assert backup_database(session, other, "import") is None and not takes_backups(other)
     monkeypatch.setenv("TIK_DB_URL", f"sqlite:///{settings.data_dir / 'missing.db'}")
     assert backup_database(session, get_settings(), "import") is None  # no such file yet
+    assert not takes_backups(get_settings())
 
 
 # --- the backfill, again -------------------------------------------------------------------------

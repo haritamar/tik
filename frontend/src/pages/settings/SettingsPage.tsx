@@ -25,8 +25,15 @@ import { useInstallablePhone } from "../../shell/install";
 import { InstallSteps } from "../../shell/InstallBanner";
 import { token } from "../../theme/theme";
 import { Card, CardSkeleton, CardTitle, ErrorState } from "../common";
-import { type Account, jobActive, useAccounts, usePortfolioScope } from "../dataPage/dataApi";
-import { ActionButton, errorCode, Note } from "../dataPage/ui";
+import {
+  type Account,
+  jobActive,
+  useAccounts,
+  usePortfolioScope,
+  useRebuildNotes,
+} from "../dataPage/dataApi";
+import { RebuildNotesList } from "../dataPage/RebuildNotes";
+import { ActionButton, errorCode, Note, SectionTitle } from "../dataPage/ui";
 import { groupHelpKey } from "../GroupHelp";
 import { PageTitle } from "../Page";
 import { AssistantsSection } from "./AssistantsSection";
@@ -574,8 +581,31 @@ const REBUILD_COUNTS = [
   ["held", "held_kept"],
 ] as const;
 
+/** What to look at before a rebuild (Data shows it too): nothing when there is nothing to say. */
+function BeforeRebuild() {
+  const { t } = useTranslation();
+  const notes = useRebuildNotes();
+  if (notes.isError) return <ErrorState retry={() => void notes.refetch()} />;
+  // Said to be on its way: the button works meanwhile, and the list may take a while.
+  if (notes.isPending) return <CardSkeleton lines={1} />;
+  if (notes.data.length === 0) return null;
+  return (
+    <Stack component="section" gap={8} aria-labelledby="settings-rebuild-before">
+      <SectionTitle
+        id="settings-rebuild-before"
+        order={3}
+        title={t("settings.rebuild.before")}
+        note={t("settings.rebuild.beforeNote")}
+      />
+      <RebuildNotesList notes={notes.data} />
+    </Stack>
+  );
+}
+
 function RebuildSection() {
   const { t } = useTranslation();
+  // Not promised until it is known: on Postgres a rebuild takes no backup.
+  const backup = useAppSettings().data?.rebuild_backup === true;
   const rebuild = useRebuild();
   const [confirming, setConfirming] = useState(false);
   const job = rebuild.job;
@@ -595,8 +625,9 @@ function RebuildSection() {
       <SectionHead
         id="settings-rebuild"
         title={t("settings.rebuild.title")}
-        note={t("settings.rebuild.note")}
+        note={t(backup ? "settings.rebuild.noteBackup" : "settings.rebuild.note")}
       />
+      <BeforeRebuild />
       {confirming && !active ? (
         <Note tone="soft" role="alert">
           <Stack gap={10}>

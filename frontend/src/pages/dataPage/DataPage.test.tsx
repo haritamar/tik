@@ -4697,7 +4697,7 @@ describe("before a rebuild", () => {
     expect(await screen.findByText(s.rebuildNotes.title)).toBeInTheDocument();
     const list = screen.getByRole("region", { name: s.rebuildNotes.title });
     expect(list).toHaveTextContent("The report file march.xlsx (Otsar savings) is missing");
-    expect(list).toHaveTextContent("add the same file again below");
+    expect(list).toHaveTextContent("add the same file again on the Data page");
     expect(list).toHaveTextContent("The price file you added for Money fund is missing");
     expect(list).toHaveTextContent("Zed token and Zed (USD) are kept as two securities");
     expect(list).toHaveTextContent("English fallback");
