@@ -1014,6 +1014,10 @@ class Worker:
         watched = timedelta(seconds=clock - self.entry_seen)
         return watched >= GRACE and self.entry_age + watched >= SILENT
 
+    def watch_again(self) -> None:
+        """Give a silent worker another GRACE to write something."""
+        self.entry_age, self.entry_seen = SILENT, time.monotonic()
+
 
 def how_ended(session: Session | None) -> str:
     if session is None:
@@ -1835,12 +1839,10 @@ class Runner:
                         how = f"over {self.args.max_hours:g} hours"
                         self.finish(number, worker, how, limited=limited)
                     continue
-                if (
-                    worker.claim is not None
-                    and worker.silent(session)
-                    and not self.may_wait_for_ci(number)
-                ):
-                    if self.stop(number, session):
+                if worker.claim is not None and worker.silent(session):
+                    if worker.waits_for_ci or self.may_wait_for_ci(number):
+                        worker.watch_again()  # once CI is done, it has time to go on
+                    elif self.stop(number, session):
                         doing = "waiting for a permission or an answer"
                         if not session.needs_input:
                             doing = "at work, or waiting for a command or an agent"

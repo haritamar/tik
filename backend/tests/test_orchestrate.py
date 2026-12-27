@@ -1207,6 +1207,23 @@ def test_a_silent_worker_whose_pr_waits_for_ci_is_kept(
     gh.fail.clear()
     gh.checks["sha7"] = ["completed", "completed"]
     assert runner.look()
+    assert claude.stopped() == []  # CI just finished: it has time to go on
+    look_over_grace(runner, clock)
+    assert claude.stopped() == ["s7"]
+
+
+def test_a_worker_whose_ci_ends_as_it_becomes_silent_has_time_to_go_on(
+    transcripts: Any, clock: list[float]
+) -> None:
+    runner, gh, claude = silent_runner(transcripts(session(7), said("Hm", 3 * HOUR)))
+    gh.pulls[7] = [pull_from(900, "owner/tik") | pr("sha7") | {"head": {"sha": "sha7"}}]
+    gh.checks["sha7"] = ["queued"]
+    assert runner.look()
+    gh.checks["sha7"] = ["completed"]
+    clock[0] += orc.GRACE.total_seconds()
+    assert runner.look()
+    assert claude.stopped() == []
+    look_over_grace(runner, clock)
     assert claude.stopped() == ["s7"]
 
 
