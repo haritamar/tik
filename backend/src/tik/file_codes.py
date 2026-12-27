@@ -4,8 +4,9 @@ The frontend words each as `data.upload.<code>` in both languages; a code with n
 shows as "tik hit an unexpected error". Every place that builds such an answer uses a member of
 this list: `FileErrorOut` and `FileApiError` (`tik/api/errors.py`) and `UnreadReportError` take
 nothing else, so mypy refuses a bare string. `tests/test_file_codes.py` fails when a member isn't
-worded, or when a plain `ApiError` or `ErrorOut` is given one's value as a string. A new code is
-added here first."""
+worded, when a plain `ErrorOut` is built outside `errors.py`, or when a plain `ApiError` is given a
+member's value as a string (a code that isn't listed here can't be told from a request's own). A
+new code is added here first."""
 
 from __future__ import annotations
 

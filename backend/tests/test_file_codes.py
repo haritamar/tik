@@ -24,22 +24,35 @@ def test_every_file_code_is_worded_for_the_upload(language: str) -> None:
     assert [c.value for c in FileCode if c.value not in upload] == []
 
 
+def _calls(source: str, name: str) -> list[ast.Call]:
+    return [
+        n
+        for n in ast.walk(ast.parse(source))
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == name
+    ]
+
+
 def _bare_codes(source: str) -> list[str]:
-    """The file codes written as strings in the arguments of a plain `ApiError` or `ErrorOut`."""
+    """The file codes written as strings in the arguments of a plain `ApiError`."""
     values = {c.value for c in FileCode}
     return [
         n.value
-        for call in ast.walk(ast.parse(source))
-        if isinstance(call, ast.Call)
-        and isinstance(call.func, ast.Name)
-        and call.func.id in ("ApiError", "ErrorOut")
+        for call in _calls(source, "ApiError")
         for n in ast.walk(call)
         if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in values
     ]
 
 
-def test_a_general_error_never_carries_a_file_code_as_a_string() -> None:
-    """Those two take any code, so mypy can't tell: a file's code goes through the typed ones."""
+def test_a_file_answer_is_never_built_as_a_general_error() -> None:
+    """`ErrorOut` takes any code, so mypy can't tell: outside the error handlers it is only read."""
+    assert _calls('ErrorOut(code="new_code", message=m)', "ErrorOut")
+    makers = {str(p.relative_to(SRC)) for p in SRC.rglob("*.py")
+              if _calls(p.read_text(), "ErrorOut")}  # fmt: skip
+    assert makers == {"api/errors.py"}
+
+
+def test_a_general_refusal_never_carries_a_file_code_as_a_string() -> None:
+    """`ApiError` takes any code too: one of the list's goes through `FileApiError`."""
     assert _bare_codes('ApiError(409, FileCode.PARSE_ERROR if a else "import_error", m)') == [
         "import_error"
     ]
