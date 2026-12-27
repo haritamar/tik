@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from tik.db.enums import Locale
 from tik.db.models import Account, Portfolio
-from tik.db.types import Money, MoneyComparisonError, UTCDateTime
+from tik.db.types import Money, MoneyComparisonError, UTCDateTime, canonical
 
 pytestmark = pytest.mark.postgres  # money on NUMERIC
 
@@ -221,3 +221,13 @@ def test_money_column_is_numeric_on_postgres(session: Session) -> None:
     loaded = session.get(Account, account.id)
     assert loaded is not None and loaded.manual_cash_balance == Decimal("1.5")
     assert str(loaded.manual_cash_balance) == "1.5"
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [("1.5", "1.5"), ("1.50", "1.5"), ("1000", "1000"), ("1E+3", "1000"), ("10.0", "10"),
+     ("-0.00", "0"), ("0E+5", "0"), ("-7", "-7"), ("-0.0100", "-0.01"),
+     ("123456789012345678.123456789012", "123456789012345678.123456789012")],
+)  # fmt: skip
+def test_a_value_has_one_canonical_form(given: str, kept: str) -> None:
+    assert str(canonical(Decimal(given))) == kept

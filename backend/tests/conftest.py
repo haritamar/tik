@@ -2,11 +2,14 @@ import ipaddress
 import os
 import shutil
 import socket
+import sqlite3
 import threading
 import traceback
 import uuid
-from collections.abc import Callable, Iterator
-from datetime import timedelta
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import closing
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,18 +19,21 @@ os.environ["OPENPYXL_LXML"] = "False"
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine, event, pool, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from tik.config import sqlite_url
+from tik.config import Settings, get_settings, sqlite_url
+from tik.db.migrate import alembic_config
 from tik.db.models import Base
-from tik.db.session import make_engine, sqlite_path
+from tik.db.session import Database, make_engine, sqlite_path
 
+from .demo.shared import SharedDemo, database_names, shared_demo
 from .fake_storage import FakeBucket, FakeBuckets
 
-# `--part=N/M`; no whole run in a headless worker's worktree
-pytest_plugins = ["tests.parts", "tests.whole_suite"]
+# `--part=N/M`; no whole run in a headless worker's worktree; work shared between tests
+pytest_plugins = ["tests.parts", "tests.whole_suite", "tests.shared_setup"]
 
 
 @event.listens_for(Engine, "connect")
@@ -222,30 +228,43 @@ def worker_before_response(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(import_queue, "_start_after_response", start_and_wait)
 
 
+def _revision(path: Path) -> str | None:
+    """The revision a SQLite file is at; None when it doesn't say."""
+    with closing(sqlite3.connect(path)) as connection:
+        try:
+            rows = connection.execute("SELECT version_num FROM alembic_version").fetchall()
+        except sqlite3.DatabaseError:  # no such table, or not a database: Alembic says so
+            return None
+    return rows[0][0] if len(rows) == 1 else None
+
+
 @pytest.fixture(autouse=True)
 def upgrade_from_template(
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
     migrated_template: Callable[[], Path],
 ) -> None:
-    """Upgrading a new SQLite file to head starts from a copy of the template instead of
-    replaying every revision (about half a second per test). The real upgrade still runs
-    afterwards (a no-op at head), and so do the seed sync and backfills in migrate().
-    test_migrations.py and the `migrations` CI job replay the revisions for real."""
+    """Upgrading a new database to head copies the template instead of replaying every revision, and
+    upgrading one that is at head already does nothing, as Alembic would find after reading every
+    revision. The seed sync and the backfills in migrate() still run. test_migrations.py and the
+    `migrations` CI job replay the revisions for real."""
     if request.node.get_closest_marker("real_migrations"):
         return
     upgrade = command.upgrade
+    head = ScriptDirectory.from_config(alembic_config("sqlite://")).get_current_head()
 
     def from_template(config: Config, revision: str, *args: Any, **kwargs: Any) -> None:
         url = config.attributes.get("db_url")
         path = sqlite_path(url) if isinstance(url, str) else None
-        if (
-            revision == "head"
-            and path is not None
-            and (not path.exists() or not path.stat().st_size)
-        ):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(migrated_template(), path)
+        if revision == "head" and path is not None:
+            if not path.exists() or not path.stat().st_size:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(migrated_template(), path)
+                return
+            if _revision(path) == head:
+                return
+        elif revision == "head" and url and _pg_pending.get(str(make_url(url).database)):
+            return  # made from the template when something first connects
         upgrade(config, revision, *args, **kwargs)
 
     monkeypatch.setattr(command, "upgrade", from_template)
@@ -309,6 +328,53 @@ def postgres_db(
             _pg_drop(name)
 
 
+def _demos_folder(factory: pytest.TempPathFactory) -> Path:
+    """Where the run's shared demos are: one folder for all of its processes."""
+    base = factory.getbasetemp()
+    return (base.parent if "PYTEST_XDIST_WORKER" in os.environ else base) / "demos"
+
+
+@pytest.fixture
+def lay_demo(
+    isolated_env: Path,
+    postgres_db: None,
+    upgrade_from_template: None,
+    pg_template: str | None,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[date], SharedDemo]:
+    """Give this test a copy of the whole demo as of a day, in place of its new database, before
+    anything opens that one. The run builds each day's demo once (`tests/demo/shared.py`)."""
+
+    def empty(name: str) -> str:
+        _pg_drop(name)  # of a build that failed
+        _pg_pending[name] = pg_template
+        return _pg_url_of(name)
+
+    def lay(day: date) -> SharedDemo:
+        demo = shared_demo(_demos_folder(tmp_path_factory), day, empty if pg_template else None)
+        settings = get_settings()
+        path = sqlite_path(settings.db_url)
+        if path is None:
+            mine = str(make_url(settings.db_url).database)
+            assert mine in _pg_pending, "the test's database is in use already"
+            _pg_pending[mine] = demo.database
+        else:
+            assert not path.exists(), "the test's database is in use already"
+        shutil.copytree(demo.folder, settings.data_dir, dirs_exist_ok=True)
+        return demo
+
+    return lay
+
+
+@pytest.hookimpl(trylast=True)  # after the run's other processes ended
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    factory: pytest.TempPathFactory | None = getattr(session.config, "_tmp_path_factory", None)
+    if PG_URL is None or factory is None or "PYTEST_XDIST_WORKER" in os.environ:
+        return
+    for name in database_names(_demos_folder(factory)):
+        _pg_drop(name)
+
+
 # How often a stored figure is compared again when a write was committed during the comparison; one
 # that still differs after the last is reported, so a check that never settles isn't passed over.
 CHECK_TRIES = 10
@@ -322,10 +388,14 @@ def no_stored_figures(
     a test that replaces a computation or reads the figures after a write that bypasses the
     database's counter isn't served a stored answer. `tests/api/test_figures_cache.py` turns it
     on with a controlled token; a test marked `stored_figures` keeps the real one (on, on
-    Postgres) and checks every response, the Data checks' too (old#557), against a fresh
+    Postgres) and checks every stored answer, the Data checks' too (old#557), against a fresh
     computation (old#541). A change another request commits between the two makes them differ
     though each was right when it was read (#252): when they differ and the data version moved
     meanwhile, both are taken again, so only a difference with no write in between is reported.
+    After every change made in the app the summary is warmed inline, so a change that the version
+    missed is found when it changes that; the rest of the home page's figures and the Data checks
+    only at a portfolio's first change and when the app stops, and the drill-downs never
+    (#549: warming them all each time took most of the Postgres job's time).
     Yields the figures found outdated; the test fails when it ends if there are any. The warming
     when the app starts (old#549) is off for every test: it would race the test's own writes;
     `tests/api/test_figures_cache.py` turns it on where it tests it."""
@@ -351,9 +421,18 @@ def no_stored_figures(
         if session.info.get("uncached"):  # nothing stored to check, and its transaction goes on
             return compute()
         adapter = figures_cache._adapter(model)
+        computed: list[bool] = []
+
+        def computing() -> Any:
+            computed.append(True)
+            return compute()
+
         for _ in range(CHECK_TRIES):
             before = figures_cache.token(session)
-            served = real(session, portfolio_id, endpoint, params, model, compute)
+            computed.clear()
+            served = real(session, portfolio_id, endpoint, params, model, computing)
+            if computed:  # it is the fresh one (always, on SQLite)
+                return served
             fresh = compute()
             after = figures_cache.token(session)
             session.rollback()  # as `cached` leaves it: nothing the check read is kept
@@ -364,13 +443,40 @@ def no_stored_figures(
         stale.append(f"{endpoint} {figures_cache.normalised(params)}")
         return served
 
-    def warm_now(self: warming.Warmer, portfolio_id: int) -> None:
+    asked: Counter[tuple[str, int]] = Counter()  # a database's portfolio: how many changes
+
+    def every_time(*about: Any) -> warming.Figures:
+        return [found for found in warming._to_warm(*about) if found[0] == "summary"]
+
+    def warm(
+        db: Database, portfolio_ids: Iterable[int] | None = None, settings: Settings | None = None
+    ) -> None:
+        """All of the home page at a portfolio's first change; its summary at
+        every one, so that there is something of each version to compare the next change with."""
+        every = warming.to_warm_at_start(db) if portfolio_ids is None else portfolio_ids
+        for portfolio_id in every:
+            asked[str(db.engine.url), portfolio_id] += 1
+            first = asked[str(db.engine.url), portfolio_id] == 1
+            which = warming._to_warm if first else every_time
+            warming._warm_pass(db, [portfolio_id], settings, which)
+
+    def ask(self: warming.Warmer, portfolio_id: int) -> None:
         """The app's warmer works inline: no thread outlives the test and its database."""
-        warming.warm(self._db, [portfolio_id], self._settings)
+        warm(self._db, [portfolio_id], self._settings)
+
+    def stop(self: warming.Warmer, timeout: float = 5.0) -> None:
+        """The app stops: the whole home page again, for the changes after the first."""
+        url = str(self._db.engine.url)
+        again = [pid for (at, pid), times in asked.items() if at == url and times > 1]
+        for pid in again:
+            del asked[url, pid]
+        warming.warm_homes(self._db, again, self._settings)
 
     monkeypatch.setattr(analytics, "cached", checked)
     monkeypatch.setattr(datahealth, "cached", checked)
-    monkeypatch.setattr(warming.Warmer, "ask", warm_now)
+    monkeypatch.setattr(warming.Warmer, "ask", ask)
+    monkeypatch.setattr(warming.Warmer, "stop", stop)
+    monkeypatch.setattr("tik.api.import_queue.warm", warm)  # after each upload that was read
     yield stale
     assert not stale, f"stored figures differ from a fresh computation: {stale}"
 

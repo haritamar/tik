@@ -49,7 +49,10 @@ def _raw(t: Transaction) -> dict[str, Any]:
 
 def _period(t: Transaction) -> tuple[date, date] | None:
     """The period of a row whose date was estimated (still, or since matched)."""
-    raw = _raw(t)
+    return _period_of(_raw(t))
+
+
+def _period_of(raw: dict[str, Any]) -> tuple[date, date] | None:
     if raw.get("date_basis") not in (*ESTIMATES, MATCHED) or not raw.get("date_within"):
         return None
     start, end = str(raw["date_within"]).split("/")
@@ -168,15 +171,16 @@ def _fits(
 
 
 def dated_rows(session: Session, portfolio_id: int) -> dict[int, tuple[date, str]]:
-    """The portfolio's rows whose date is estimated or matched: id -> (date, basis)."""
+    """The portfolio's rows whose date is estimated or matched: id -> (date, basis). Reads three
+    columns, not whole rows: every import asks twice, about all of the portfolio's rows."""
     return {
-        t.id: (t.value_date, str(_raw(t)["date_basis"]))
-        for t in session.scalars(
-            select(Transaction)
+        row_id: (value_date, str(raw["date_basis"]))
+        for row_id, value_date, raw in session.execute(
+            select(Transaction.id, Transaction.value_date, Transaction.raw_json)
             .join(Account, Account.id == Transaction.account_id)
             .where(Account.portfolio_id == portfolio_id)
         )
-        if _period(t) is not None
+        if _period_of(raw or {}) is not None
     }
 
 

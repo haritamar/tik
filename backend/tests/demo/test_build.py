@@ -98,6 +98,8 @@ from tik.marketdata.price_files import (
 from tik.marketdata.refresh import Quotes, fetched_securities, refresh, refresh_funds
 from tik.reconcile.health import account_health
 
+from .shared import SharedDemo
+
 TODAY = date(2026, 11, 18)
 
 
@@ -216,9 +218,9 @@ def visible(session: Session) -> list[tuple[int, bool]]:
 
 
 def test_every_page_of_the_demo_has_data(
-    db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    lay_demo: Callable[[date], SharedDemo], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    built = build_demo(db.sessions, settings, TODAY)
+    built = lay_demo(TODAY)
     assert built.without_prices == 14  # a new database has no stored prices
     monkeypatch.setattr("tik.api.routes.datahealth.local_today", lambda: TODAY)
     with TestClient(create_app()) as client:
@@ -1509,14 +1511,20 @@ def test_the_swap_never_makes_a_users_own_portfolio_the_demo(db: Database) -> No
         assert visible(session) == before
 
 
-SPLIT_DAYS = [date(2022, 2, 16), date(2024, 10, 16), TODAY - timedelta(days=5), TODAY]
+# One build goes through several days. Only one of a build's splits is newer than some account's
+# last report: such an account's units aren't tripled yet, so its return is off by that split.
+SPLITS = [(date(2022, 2, 16), date(2024, 10, 16), TODAY - timedelta(days=5)), (TODAY,)]
 
 
-@pytest.mark.parametrize("day", SPLIT_DAYS, ids=str)
-def test_a_build_goes_through_splits(db: Database, settings: Settings, day: date) -> None:
-    """Every fund the demo holds is split 1:3 on the day, with prices stored as Yahoo gives them
-    (adjusted): the reports book the bonus units, and no return jumps."""
-    build_demo(db.sessions, settings, TODAY)
+@pytest.mark.parametrize("days", SPLITS, ids=["earlier", "today"])
+def test_a_build_goes_through_splits(
+    lay_demo: Callable[[date], SharedDemo], days: tuple[date, ...]
+) -> None:
+    """Every fund the demo holds is split 1:3 on each of the days, with prices stored as Yahoo gives
+    them (adjusted): the reports book the bonus units, and no return jumps."""
+    lay_demo(TODAY)
+    settings = get_settings()
+    db = open_database(settings)
     with db.sessions() as session:
         session.execute(delete(Transaction))  # nothing of the first demo can help
         for holding in HOLDINGS:
@@ -1526,10 +1534,13 @@ def test_a_build_goes_through_splits(db: Database, settings: Settings, day: date
             assert security is not None
             for n in range(0, 5 * 366, 7):
                 at = TODAY - timedelta(days=n)
-                price = holding.standin(at) / 3
-                stored_price(session, security, at, f"{price:.4f}")
-            session.add(SecuritySplit(security_id=security.id, date=day, ratio=Decimal(3),
-                                      source=SplitSource.YFINANCE))  # fmt: skip
+                price = holding.standin(at) / 3 ** len(days)
+                stored_price(session, security, at, f"{price:.6f}")
+            session.add_all(
+                SecuritySplit(security_id=security.id, date=day, ratio=Decimal(3),
+                              source=SplitSource.YFINANCE)
+                for day in days
+            )  # fmt: skip
         session.commit()
     built = build_demo(db.sessions, settings, TODAY)  # checks itself that every account agrees
     with db.sessions() as session:
@@ -1538,9 +1549,10 @@ def test_a_build_goes_through_splits(db: Database, settings: Settings, day: date
                 Transaction.price == Decimal(0), Transaction.quantity.is_not(None)
             )
         ).all()
-        assert bonus and {t.value_date for t in bonus} == {day}
+        assert {t.value_date for t in bonus} == set(days)
         for account in session.scalars(select(Account)):
             assert not account_health(session, account).messages
+    db.close()
     with TestClient(create_app()) as client:
         years = client.get(
             "/api/analytics/returns",

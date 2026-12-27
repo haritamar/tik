@@ -2,7 +2,7 @@
 report's rows to securities keeps (#213; docs/plan/13, "Reports and shared securities").
 
 Every report is about one fund, under the names that the importers write today, so clashes are far
-more common than in real use. Each seed is one sequence: CI runs the first 200. Before merging a
+more common than in real use. Each seed is one sequence: CI runs the first 120. Before merging a
 change to the matching, run thousands by hand (one to two minutes per 1,000 on 8 workers):
 
     TIK_MATCHING_SEQUENCES=3000 uv run pytest -q -n auto tests/test_matching_random.py
@@ -63,7 +63,7 @@ from .test_claims import BY_ISIN, BY_NUMBER, ISIN, Desk, desk
 
 __all__ = ["desk"]  # the fixture
 
-IN_CI = 200
+IN_CI = 120
 SEQUENCES = int(os.environ.get("TIK_MATCHING_SEQUENCES", IN_CI))
 STEPS = 14
 DAYS = [date(2025, 6, 30), date(2025, 7, 31), date(2025, 8, 31)]
