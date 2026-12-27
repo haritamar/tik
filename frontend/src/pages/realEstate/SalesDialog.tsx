@@ -131,7 +131,7 @@ export function SalesResult({
         : "data.addedSales.ask",
   );
   const wordsOf = (code: Comparison["checks"][number]["code"]) =>
-    prepared && (code === "part" || code === "same_home")
+    prepared && (code === "part" || code === "same_home" || code === "own_home")
       ? (`data.addedSales.checks.${code}` as const)
       : (`realEstate.sales.checks.${code}` as const);
   const { language } = useLanguage();

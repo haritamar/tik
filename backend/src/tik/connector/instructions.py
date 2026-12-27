@@ -360,6 +360,10 @@ TEXTS: dict[About, Instructions] = {
             "For each: its date, its price and its size in square metres.",
             "Where the source states them, also the rooms, the floor, the building year, the type "
             "of home and the share that was sold.",
+            "In Israel, where the source states them, also the block, the parcel and the "
+            "sub-parcel of each home sold, as `land_parcel` (10001-20-3): tik marks the sales in "
+            "the property's own building, and asks about one of the same home, which may be the "
+            "person's own purchase. Never look them up from an address.",
             f"At least {ENOUGH} sales, better 5 to 10.",
             "Prefer sales in the same building or street, then nearby; of a similar size, number "
             "of rooms and type; and recent ones. Don't choose them by their price.",
@@ -391,7 +395,8 @@ TEXTS: dict[About, Instructions] = {
             "That there are enough sales, in the property's own currency. Never convert one.",
             "What a person is asked about: a price that looks like a price per square metre, a "
             "price per square metre far from the others', a size far from the property's, the same "
-            "sale twice, and two parts of one home sent apart.",
+            "sale twice, two parts of one home sent apart, and a sale of the property itself. When "
+            "that is the person's own purchase, leave it out.",
             "That the property has no estimate from sales of the same day.",
         ],
         how="Send them with stage_comparable_sales. They wait on Data in tik with tik's estimate, "

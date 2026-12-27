@@ -3418,6 +3418,11 @@ export interface components {
        */
       kind: string | null;
       /**
+       * Land Parcel
+       * @description its block, parcel and sub-parcel (`10001-20-3`, or `10001-20` with no sub-parcel); null: not said
+       */
+      land_parcel: string | null;
+      /**
        * Source Text
        * @description the words of the document it was read from
        */
@@ -3452,6 +3457,11 @@ export interface components {
        * @description the property's own size
        */
       area_sqm: string | null;
+      /**
+       * Land Parcel
+       * @description the property's own; a sale with the same first two numbers is in its building
+       */
+      land_parcel: string | null;
       /** Sales */
       sales: components["schemas"]["AddedSaleOut"][];
       /**
@@ -8376,7 +8386,7 @@ export interface components {
     SaleCheckOut: {
       /** Key */
       key: string;
-      /** @description far_above, far_below: its price per m² against the middle one; per_sqm: the price looks like a price per m²; part: only a share was sold, so the price was brought to the whole home; uneven: its parts were sold at very different prices; area: its size is far from the property's; value: the Tax Authority put it at another amount */
+      /** @description far_above, far_below: its price per m² against the middle one; per_sqm: the price looks like a price per m²; part: only a share was sold, so the price was brought to the whole home; uneven: its parts were sold at very different prices; area: its size is far from the property's; value: the Tax Authority put it at another amount; own_home: it has the property's own block, parcel and sub-parcel */
       code: components["schemas"]["SaleCheck"];
       /**
        * Sale

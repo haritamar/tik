@@ -24,15 +24,15 @@ def data(*sales: dict[str, Any], **over: Any) -> bytes:
 
 def test_what_is_written_is_read() -> None:
     full = SALE | {"share": "0.5", "rooms": "3.5", "floor": 0, "built": 1995, "type": "דירה",
-                   "source_text": "line 4", "unclear": []}  # fmt: skip
+                   "land_parcel": "10001-20-3", "source_text": "line 4", "unclear": []}  # fmt: skip
     unclear = {"date": "", "area_sqm": "70", "unclear": ["date", "price"], "floor": None}
     content = write(account=3, source="רשימה", currency="ILS", sales=[full, unclear])
     found = read(content)
     assert (found.account_id, found.source, found.currency) == (3, "רשימה", "ILS")
     assert found.sales == (
         SentSale(1, date(2024, 5, 3), D(80), D(950000), D("0.5"), D("3.5"), 0, 1995, "דירה",
-                 "line 4", ()),
-        SentSale(2, None, D(70), None, None, None, None, None, None, None, ("date", "price")),
+                 "10001-20-3", "line 4", ()),
+        SentSale(2, None, D(70), None, None, None, None, None, None, None, None, ("date", "price")),
     )  # fmt: skip
     turned = dict(reversed(full.items()))
     assert content == write(account=3, source="רשימה", currency="ILS", sales=[turned, unclear])
@@ -56,6 +56,8 @@ def test_what_is_written_is_read() -> None:
         (data(SALE | {"floor": "2"}), "'floor' must be a whole number"),
         (data(SALE | {"built": True}), "'built' must be a whole number"),
         (data(SALE | {"date": "2024-02-31"}), "sale 1"),
+        (data(SALE | {"land_parcel": "10001"}), "'land_parcel'"),
+        (data(SALE | {"land_parcel": "10001-020"}), "'land_parcel'"),  # not as stored
     ],
 )
 def test_what_isnt_such_a_file_is_refused(content: bytes, why: str) -> None:

@@ -36,7 +36,7 @@ from tik.importers.added_values import SUFFIX
 from tik.importers.base import ParseError, ReportFile
 from tik.ingest.added_sales import UNANSWERED, SalesCheck, as_sale, still_there
 from tik.ingest.raw_store import sha256_hex
-from tik.properties import PropertyError, compare_sales
+from tik.properties import PropertyError, check_parcel, compare_sales
 from tik.reconcile.freshness import local_today
 from tik.text import clean_file_name
 
@@ -73,6 +73,14 @@ class SentSale(BaseModel):
     building_year: int | None = Field(default=None, ge=1000, le=2100, description="where known")
     type: str = Field(
         default="", max_length=100, description="where known, in the source's words: apartment"
+    )
+    land_parcel: str = Field(
+        default="",
+        max_length=32,
+        description="only in Israel, where the source states it: the home's block, parcel and "
+        "sub-parcel (gush, helka, tat helka) with dashes between, such as 10001-20-3; without the "
+        "sub-parcel when none is stated. Leave it out when it is unclear, and never look it up "
+        "from an address",
     )
     source_text: str = Field(
         default="", max_length=300, description="the line of the source it was read from"
@@ -129,6 +137,8 @@ def _asked(check: Check, numbers: Sequence[int]) -> str:
     other = None if check.other is None else numbers[check.other]
     words = {
         SaleCheck.FUTURE: "is dated after today",
+        SaleCheck.OWN_HOME: "has the property's own block, parcel and sub-parcel, so it may be "
+        "the person's own purchase. If it is, leave it out",
         SaleCheck.PER_SQM: "has a price that looks like a price per square metre",
         SaleCheck.SAME_SALE: f"has the same day, size and price as sale {other}",
         SaleCheck.SAME_HOME: f"looks like another part of the home of sale {other}. If it is, send "
@@ -242,13 +252,18 @@ def _text(s: StagedSales, currency: str, *, details: bool) -> str:
     return "\n\n".join(parts)
 
 
-def _cleaned(sales: Sequence[SentSale]) -> list[dict[str, object]]:
+def _cleaned(sales: Sequence[SentSale], country: str) -> list[dict[str, object]]:
     out = []
     for n, sale in enumerate(sales, start=1):
         said = {
             key: clean(value, f"`{key}` of sale {n}") if isinstance(value, str) else value
             for key, value in sale.model_dump().items()
         }
+        if sale.land_parcel:
+            try:
+                said["land_parcel"] = check_parcel(country, sale.land_parcel)
+            except PropertyError as e:
+                raise _refused(f"sale {n}: {e}") from None
         out.append({**said, "built": said.pop("building_year")})
     return out
 
@@ -299,7 +314,8 @@ def stage_comparable_sales(
                 f"the prices aren't in the property's currency ({account.base_currency}). Never "
                 "convert them: send only sales whose source states them in it"
             )
-        data = write(account=account.id, source=said, currency=currency, sales=_cleaned(sales))
+        cleaned = _cleaned(sales, details.country)
+        data = write(account=account.id, source=said, currency=currency, sales=cleaned)
         try:
             batch = read(data)
         except ParseError as e:

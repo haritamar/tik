@@ -232,6 +232,7 @@ export function stagedSales(
     floor: null,
     built: null,
     kind: null,
+    land_parcel: null,
     source_text: null,
     unclear: [],
     left_out: false,
@@ -248,6 +249,7 @@ export function stagedSales(
         source: "List of sales",
         currency: "ILS",
         area_sqm: "70",
+        land_parcel: null,
         sales: all,
         counted: counted.map((s) => s.number),
         comparison: {

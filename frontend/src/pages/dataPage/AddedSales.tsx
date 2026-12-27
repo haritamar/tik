@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useLanguage } from "../../i18n/LanguageProvider";
 import { formatDate, formatMoney } from "../../lib/format";
 import { token } from "../../theme/theme";
+import { sameBuilding } from "../realEstate/landParcel";
 import { SalesResult } from "../realEstate/SalesDialog";
 import { Figure, FromDocument, Pill, Said } from "./addedParts";
 import { type AddedSale, type AddedSales, useAnswerAdded } from "./dataApi";
@@ -19,6 +20,7 @@ function SaleView({
   importId,
   sale: s,
   currency,
+  inBuilding,
   canManage,
   answering,
   onAnswer,
@@ -26,6 +28,8 @@ function SaleView({
   importId: number;
   sale: AddedSale;
   currency: string;
+  /** In the property's own building. */
+  inBuilding: boolean;
   canManage: boolean;
   answering: boolean;
   onAnswer: (answer: "leave_out" | "reset") => void;
@@ -50,8 +54,12 @@ function SaleView({
     ["floor", s.floor !== null && <bdi>{s.floor}</bdi>, false],
     ["built", s.built !== null && <bdi>{s.built}</bdi>, false],
     ["kind", s.kind && <Said>{s.kind}</Said>, false],
+    ["land_parcel", s.land_parcel && <bdi dir="ltr">{s.land_parcel}</bdi>, false],
   ];
-  function label(field: "day" | "area" | "price" | "share" | "rooms" | "floor" | "built" | "kind") {
+  function label(
+    field:
+      "day" | "area" | "price" | "share" | "rooms" | "floor" | "built" | "kind" | "land_parcel",
+  ) {
     return t(`data.addedSales.fields.${field}`);
   }
   const isUnclear = (field: string) =>
@@ -76,6 +84,7 @@ function SaleView({
         <Text fw={700} fz={15}>
           {t("data.addedSales.sale", number)}
         </Text>
+        {inBuilding && <Pill tone="soft">{t("realEstate.sales.sameBuilding")}</Pill>}
         {out && <Pill tone="warn">{t("data.addedSales.leftOut")}</Pill>}
       </Box>
       <Box
@@ -146,6 +155,7 @@ export function SalesPreview({
             importId={importId}
             sale={s}
             currency={batch.currency}
+            inBuilding={sameBuilding(s.land_parcel, batch.land_parcel)}
             canManage={canManage}
             answering={answer.isPending}
             onAnswer={(said) => {

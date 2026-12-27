@@ -70,7 +70,7 @@ class Sale:
     # the Tax Authority put the share sold at. Neither counts in the estimate.
     parts: tuple[Part, ...] = ()
     sale_value: Decimal | None = None
-    # Where it is in the land registry (`tik.land_parcel`), of a sale read from a file.
+    # Where it is in the land registry (`tik.land_parcel`), where its source says so.
     land_parcel: str | None = None
 
 

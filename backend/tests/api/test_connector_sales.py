@@ -16,7 +16,7 @@ from tik.config import get_settings
 from tik.connector.sales import ESTIMATE_IN_TIK
 from tik.db.base import Base
 from tik.db.enums import ImportStatus, PropertyValueKind, Role
-from tik.db.models import HouseIndexPoint, PropertyValue
+from tik.db.models import HouseIndexPoint, Import, PropertyValue
 from tik.importers.added_sales import VERSION
 from tik.ingest import added_sales
 from tik.ingest.rebuild import rebuild
@@ -143,8 +143,8 @@ def test_sales_wait_for_a_person_who_saves_the_estimate(a: Assistant) -> None:
     assert (sales["assistant"], sales["source"], sales["area_sqm"]) == ("Helper", "a list", "70")
     assert sales["sales"][0] == {
         "number": 1, "day": "2025-06-01", "area_sqm": "70", "price": "1400000", "share": None,
-        "rooms": "3.5", "floor": 0, "built": 1995, "kind": "apartment", "source_text": "line 1",
-        "unclear": [], "left_out": False,
+        "rooms": "3.5", "floor": 0, "built": 1995, "kind": "apartment",
+        "land_parcel": None, "source_text": "line 1", "unclear": [], "left_out": False,
     }  # fmt: skip
     assert sales["counted"] == [1, 2, 3] and sales["comparison"]["amount"] == "1540000.00"
     [listed] = prepared(a)
@@ -195,6 +195,47 @@ def test_what_tik_asks_is_answered_before_saving(ready: Assistant) -> None:
     assert save(a, data).status_code == 200
     [value] = estimates(a)
     assert value.sales is not None and len(value.sales) == 5
+
+
+def test_a_sale_of_the_home_itself_is_asked_about(ready: Assistant) -> None:
+    a, home = ready, flat(ready, land_parcel="10001-20-3")
+    own, near, far = (
+        THREE[0] | {"land_parcel": "10001/0020/003"},
+        THREE[1] | {"land_parcel": "10001-20-000"},
+        THREE[2] | {"land_parcel": "10001-21-3"},
+    )
+    data, text = stage(a, home, sale("", unclear=["price"]), own, near, far, sale("1500000"))
+    assert len(data["to_ask"]) == 1 and data["to_ask"][0] in text
+    assert data["to_ask"][0].startswith("sale 2 has the property's own block, parcel and sub-")
+    whole = leave_out(a, data, 1)
+    assert whole["sales"]["land_parcel"] == "10001-20-3"
+    assert [s["land_parcel"] for s in whole["sales"]["sales"]] == [
+        None, "10001-20-3", "10001-20", "10001-21-3", None]  # fmt: skip
+    assert asked(whole) == ["own_home:0"] and codes(whole) == ["sales_unanswered"]
+    assert save(a, data).status_code == 409
+    agree(a, data, "own_home:0")
+    assert save(a, data).status_code == 200
+    [value] = estimates(a)
+    assert value.sales is not None and [s["land_parcel"] for s in value.sales] == [
+        "10001-20-3", "10001-20", "10001-21-3", None]  # fmt: skip
+
+
+def test_a_changed_parcel_of_the_property_asks_anew(ready: Assistant) -> None:
+    a, home = ready, flat(ready)
+    data, _ = stage(a, home, THREE[0] | {"land_parcel": "10001-20-3"}, *THREE[1:])
+    before = shown(a, data)
+    assert data["to_ask"] == asked(before) == [] and before["ready"] is True
+    url = f"/api/properties/{home}"
+    assert a.browser.client.patch(url, json={"land_parcel": "10001-20-3"}).status_code == 200
+    previews_made()
+    with db(a.browser.client).sessions() as s:  # as Data lists it, not only once it is opened
+        [stored] = s.scalars(select(Import.preview_json)).all()
+    assert stored is not None and [n["code"] for n in stored["conflicts"]] == ["sales_unanswered"]
+    error(save(a, data, before["token"]), 409, "import_blocked")
+    whole = shown(a, data)
+    assert asked(whole) == ["own_home:0"] and codes(whole) == ["sales_unanswered"]
+    assert a.browser.client.patch(url, json={"land_parcel": None}).status_code == 200
+    assert asked(shown(a, data)) == []
 
 
 def test_an_answer_holds_only_for_the_sales_it_was_given_about(ready: Assistant) -> None:
@@ -308,6 +349,11 @@ def test_what_the_form_refuses_is_refused(ready: Assistant) -> None:
     assert "'area_sqm' is missing" in refusal(a, home, *THREE, sale("1500000", ""))
     assert "share" in refusal(a, home, *THREE, sale("1500000", share="2"))
     assert "above 0" in refusal(a, home, *THREE, sale("1500000", share="0.0"))
+    bad = refusal(a, home, *THREE, sale("1500000", land_parcel="10001"))
+    assert "sale 4: a block, a parcel" in bad
+    abroad = flat(a, country="US", currency="USD")
+    given = [x | {"land_parcel": "10001-20-3"} for x in THREE]
+    assert "only of a property in Israel" in refusal(a, abroad, *given, currency="USD")
     assert "address" in refusal(a, home, *THREE, sale("1500000", address="x"))
     assert "`source`" in refusal(a, home, source=" ")
     assert "only a property" in refusal(a, account(a))

@@ -310,10 +310,11 @@ def _sales(imp: Import, preview: Preview) -> AddedSalesOut | None:
         source=found.batch.source,
         currency=found.batch.currency,
         area_sqm=found.area_sqm,
+        land_parcel=found.land_parcel,
         sales=[
             AddedSaleOut(
                 number=s.number, day=s.day, area_sqm=s.area_sqm, price=s.price, share=s.share,
-                rooms=s.rooms, floor=s.floor, built=s.built, kind=s.kind,
+                rooms=s.rooms, floor=s.floor, built=s.built, kind=s.kind, land_parcel=s.land_parcel,
                 source_text=s.source_text, unclear=list(s.unclear),
                 left_out=s.number in found.left_out,
             )

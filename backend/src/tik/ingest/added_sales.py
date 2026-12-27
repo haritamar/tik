@@ -48,7 +48,8 @@ class SalesCheck:
     left_out: frozenset[int]
     counted: tuple[int, ...]  # the numbers of the sales compared, in the comparison's order
     sales: tuple[Sale, ...]
-    area_sqm: Decimal | None  # the property's own
+    area_sqm: Decimal | None  # the property's own, as is `land_parcel`
+    land_parcel: str | None
     comparison: Comparison | None  # None: they can't be compared
     asked_of: str  # stands for what the checks are about: which sales, beside what size
     agreed: frozenset[str]
@@ -67,7 +68,7 @@ def as_sale(sent: SentSale) -> Sale:
     return Sale(
         day=sent.day, area_sqm=sent.area_sqm, price=sent.price,
         share=Decimal(1) if sent.share is None else sent.share, rooms=sent.rooms, floor=sent.floor,
-        note=" · ".join(t for t in told if t) or None,
+        note=" · ".join(t for t in told if t) or None, land_parcel=sent.land_parcel,
     )  # fmt: skip
 
 
@@ -94,7 +95,8 @@ def check(session: Session, imp: Import, batch: SalesBatch, today: date) -> Sale
     except PropertyError as e:
         conflicts.append(_refusal(e))
     result = SalesCheck(
-        batch, left_out, counted, sales, details.area_sqm, found, asked_of, agreed
+        batch, left_out, counted, sales, details.area_sqm, details.land_parcel, found, asked_of,
+        agreed,
     )  # fmt: skip
     if waits := {counted[c.sale] for c in result.asks if c.key not in agreed}:
         conflicts.append(_of(UNANSWERED, waits, "are asked about: answer each, or leave it out"))

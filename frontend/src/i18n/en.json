@@ -1531,7 +1531,8 @@
         "rooms": "Rooms",
         "floor": "Floor",
         "built": "Built",
-        "kind": "Type"
+        "kind": "Type",
+        "land_parcel": "Block, parcel and sub-parcel"
       },
       "sqm": "{{area}} m²",
       "leaveOut": "Leave out",
@@ -1545,6 +1546,7 @@
       "askViewer": "What has to be checked before the estimate is saved:",
       "awaiting": "The prices are as they were on the day of each sale: the house-price index comes with the next update of market data. To bring them to today, wait for it and open these sales again.",
       "checks": {
+        "own_home": "Sale {{n}} has your property's own block, parcel and sub-parcel, so it may be your own purchase. Tick to count it anyway, or leave it out.",
         "part": "Only a part of the home was sold in sale {{n}}, so its price was brought to the whole home: {{whole}}. If the other parts are here as sales of their own, ask the assistant to send them all as one sale.",
         "same_home": "Sale {{n}} and sale {{other}} look like two parts of one home: the same day and size. If so, ask the assistant to send them as one sale. Tick only if they are parts of two different homes."
       }
