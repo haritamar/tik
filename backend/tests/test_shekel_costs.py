@@ -149,6 +149,19 @@ def test_without_a_rate_the_figures_are_missing_and_never_zero(client: TestClien
     assert any("rate" in n["code"] for n in page["problems"])
 
 
+def test_a_home_lived_in_misses_only_what_it_shows(client: TestClient) -> None:
+    """A repair counts in none of its figures, so its missing rate isn't said; a cost of buying
+    does."""
+    home = abroad(client, occupancy="lived_in")
+    save(client, "01/02/2023,repair,owner,ILS,350,,", covers="01/02/2023,28/02/2023")
+    found = figures(client, home)
+    assert found["missing_rate"] is False and D(found["put_in"]) == 100000
+    assert found["net_rent"] is None and found["periods"][0]["capital"] == 0
+    save(client, "01/01/2023,purchase_costs,,ILS,8,,", covers="01/01/2023,31/01/2023")
+    found = figures(client, home)
+    assert found["missing_rate"] is True and found["put_in"] is None
+
+
 def test_what_has_to_be_in_dollars_is_refused_by_row(client: TestClient) -> None:
     abroad(client)
     refused, _, imp = notes(

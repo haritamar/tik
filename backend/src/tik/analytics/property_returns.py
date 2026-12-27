@@ -212,10 +212,11 @@ def _periods(d: AccountData, home: Home, market: Market, end: date, rates: _Rate
         start, last = max(date(year, 1, 1), home.start), min(date(year, 12, 31), end)
         own = partial(_capital, d, home, start, last, market, home.currency)
         base, put_in, change = rates.known(own) or (None, None, None)
-        rent = rates.known(partial(_net_rent, d, start, last, market, home.currency))
+        rented = not home.lived_in  # else no rent is shown, so no rate of its rows is missed
+        rent_in = partial(_net_rent, d, start, last, market, home.currency)
+        rent = rates.known(rent_in) if rented else None
         paid = _total((paid, put_in))
         in_shekels: float | None = None
-        rented = not home.lived_in
         if rented and home.currency != SHEKEL:
             try:
                 ils_base, _, ils_change = _capital(d, home, start, last, market, SHEKEL)
@@ -227,11 +228,11 @@ def _periods(d: AccountData, home: Home, market: Market, end: date, rates: _Rate
             start=start, end=last,
             partial=(start, last) != (date(year, 1, 1), date(year, 12, 31)),
             put_in=put_in, change=change,
-            net_rent=rent if rented else None,
-            income=_ratio(rent, base) if rented else None,
+            net_rent=rent,
+            income=_ratio(rent, base),
             capital=_ratio(change, base),
-            total=_ratio(_total((change, rent)), base) if rented else None,
-            yield_on_cost=_ratio(rent, paid) if rented and home.has_purchase else None,
+            total=_ratio(_total((change, rent)), base),
+            yield_on_cost=_ratio(rent, paid) if home.has_purchase else None,
             total_ils=in_shekels,
             income_tax=rates.known(partial(_income_tax, d, home, start, last, market)),
         ))  # fmt: skip
