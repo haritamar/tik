@@ -128,6 +128,25 @@ def test_a_failure_from_one_portfolios_rows_stays_theirs(
     assert [r.text for r in mine.results if r.code == "prices_failed"] == [str(own)]
 
 
+def test_a_first_fetchs_own_counts_move_with_the_security(session: Session) -> None:
+    """The whole range of one security was fetched (each holder has its own count, the shared line
+    none), while the other's fetch failed: a source answered, whichever line stays."""
+    survivor, duplicate = pair(session)
+    new, old = survivor.id, duplicate.id
+    timeout = failed("F1 failed (timeout)", "timeout")
+    others = Note("prices_new", "new price(s) from F2", provider="yahoo")
+    job = stored(session, [line(new, timeout)], [line(old, new_prices(7, "F2"), 1)],
+                 [line(old, others)])  # fmt: skip
+    job.status = JobStatus.FAILED
+    merge_security(session, duplicate, survivor)
+    mine, theirs = (job_out(session, job, {new}, p) for p in (1, 2))
+    assert [(r.code, r.params.get("count")) for r in mine.results] == [
+        ("prices_new", 7), ("prices_failed", None)
+    ]  # fmt: skip
+    assert [r.code for r in theirs.results] == ["prices_failed"]
+    assert mine.error_code == theirs.error_code == "refresh_partial"
+
+
 def test_a_line_for_later_holders_stays_when_nothing_else_is_known(session: Session) -> None:
     """Both were rejected by their holders' rows, and each had another line (a fee's failure)."""
     survivor, duplicate = pair(session)

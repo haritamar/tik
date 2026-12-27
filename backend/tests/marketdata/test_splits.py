@@ -439,7 +439,9 @@ def test_a_collision_with_another_refresh_is_said_and_the_next_security_goes_on(
     assert [(sid, note.code) for sid, _, note in report.results] == [
         (first_id, "prices_new"), (None, "stored_concurrently"), (second_id, "prices_new")
     ]  # fmt: skip
-    assert [(pid, note.code) for pid, _, _, note in report.scoped] == [(1, "split_unlisted")]
+    assert [(pid, note.code) for pid, _, _, note in report.scoped if note.code != "prices_new"] == [
+        (1, "split_unlisted")
+    ]
     # The other refresh's close stays, and the collided attempt is logged as failed.
     assert {p.security_id: p.close for p in session.scalars(select(Price))} == {
         first_id: D(4401), second_id: D(4400)}  # fmt: skip

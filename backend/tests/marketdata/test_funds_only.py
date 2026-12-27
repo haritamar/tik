@@ -31,6 +31,7 @@ from tik.db.session import Database, open_database
 from tik.marketdata.refresh import (
     Quotes,
     RefreshReport,
+    fund_outcomes,
     funder_number,
     held_securities,
     refresh,
@@ -558,7 +559,7 @@ def test_another_databases_output_has_no_portfolio_lines_or_report_figures(
     assert main(["refresh-market-data", "--funds"]) == 1
     out = capsys.readouterr().out
     assert out.splitlines() == [
-        "fund 5100000: 1 new price(s)",
+        "fund 5100000: new price(s)",
         out.splitlines()[1],
         "fund 5100002: failed: its prices don't match the reports",
         "3 fund(s): 1 updated, 0 with nothing new, 2 failed",
@@ -591,9 +592,9 @@ def test_a_collision_with_another_run_is_said_and_not_counted_as_updated(
     monkeypatch.setattr("tik.marketdata.refresh.http_get", get)
     assert main(["refresh-market-data", "--funds"]) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "fund 5100000: 1 new price(s)",
+        "fund 5100000: new price(s)",
         "fund 5100001: nothing stored",
-        "fund 5100002: 1 new price(s)",
+        "fund 5100002: new price(s)",
         "some values were already stored by another refresh; kept those",
         "3 fund(s): 2 updated, 1 with nothing new, 0 failed",
     ]
@@ -698,3 +699,14 @@ def test_the_plain_refresh_command_still_asks_everything(
     assert FUNDER_URL in urls and "X.TA" in symbols  # Funder and Yahoo
     assert code == 1  # the empty fake CPI and rates answers fail the run, as they always did
     assert "new price(s) from FUNDER:5100000" in capsys.readouterr().out
+
+
+def test_the_outcomes_count_only_a_fetch_from_the_last_stored_close(session: Session) -> None:
+    """How long the whole range is comes from the holders' rows; what is new since doesn't."""
+    fund(session)
+    days = [{"c": "2025-03-06", "p": 101.25}]
+    first = refresh_funds(session, TODAY, lambda _url: page(days))
+    assert fund_outcomes(session, first)[0].startswith("fund 5100000: new price(s)")
+    days += [{"c": "2025-03-09", "p": 101.26}, {"c": "2025-03-10", "p": 101.27}]
+    then = refresh_funds(session, TODAY, lambda _url: page(days))
+    assert fund_outcomes(session, then)[0].startswith("fund 5100000: 2 new price(s)")

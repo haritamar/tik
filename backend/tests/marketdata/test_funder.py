@@ -114,7 +114,8 @@ def test_refresh_prices_from_funder(session: Session) -> None:
     assert not report.failed, report.lines
     assert urls == ["https://www.funder.co.il/fund/5100000"] and yahoo.calls == []
     assert report.lines == ["Kaspit (5100000): 2 new price(s) from FUNDER:5100000"]
-    assert [n.params for _, _, n in report.results] == [{"count": 2, "provider": "funder"}]
+    assert [n.params for _, _, _, n in report.scoped] == [{"count": 2, "provider": "funder"}]
+    assert [n.params for _, _, n in report.results] == [{"provider": "funder"}]
     rows = session.scalars(select(Price)).all()
     assert {(r.date, r.close, r.source, r.unit, r.currency) for r in rows} == {
         (date(2025, 3, 6), D("101.25"), PriceSource.FUNDER, PriceUnit.AGOROT, "ILS"),

@@ -138,7 +138,8 @@ def refresh_code(job: Job) -> str | None:
     result = job.result_json or {}
     if "results" not in result:
         return REFRESH_PARTIAL  # stored before the results: only "some sources failed" is known
-    answered = any(r["code"] in ANSWERED for r in result["results"])
+    told = [*result["results"], *result.get("scoped", [])]
+    answered = any(r["code"] in ANSWERED for r in told)
     return REFRESH_PARTIAL if answered else REFRESH_FAILED
 
 

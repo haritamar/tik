@@ -14,6 +14,9 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tests.analytics.helpers import Book
+from tik.api.routes.marketdata import job_out
+from tik.api.schemas import JobOut
 from tik.cli import main
 from tik.config import Settings
 from tik.db.enums import (
@@ -21,13 +24,24 @@ from tik.db.enums import (
     CashModel,
     ImportStatus,
     Institution,
+    JobKind,
+    JobStatus,
     PriceSource,
     PriceUnit,
     ReportKind,
     SecurityKind,
     TransactionType,
 )
-from tik.db.models import Account, HoldingsSnapshot, Import, Portfolio, Price, Security, Transaction
+from tik.db.models import (
+    Account,
+    HoldingsSnapshot,
+    Import,
+    Job,
+    Portfolio,
+    Price,
+    Security,
+    Transaction,
+)
 from tik.db.session import open_database
 from tik.marketdata.catalog import catalog, listing_kind
 from tik.marketdata.other_listings import OtherListing, other_listings, tracks
@@ -492,9 +506,13 @@ def test_refresh_prices_calibrated_against_the_report(session: Session) -> None:
     refresh_prices(session, history, TODAY, report)
     assert history.calls == [("IS-FF201.TA", date(2025, 2, 26), TODAY)]
     assert report.lines == ["Fund (1158989): 2 new price(s) from IS-FF201.TA"]
-    [(sid, level, note)] = report.results  # the provider as a code, never the ticker
+    [(_, sid, level, note)] = report.scoped  # the provider as a code, never the ticker
     assert (sid, level, note.code) == (fund.id, "info", "prices_new")
     assert note.params == {"count": 2, "provider": "yahoo"}
+    # The first fetch covers every portfolio's days, so the shared line has no count.
+    assert [(i, n.code, n.params) for i, _, n in report.results] == [
+        (fund.id, "prices_new", {"provider": "yahoo"})
+    ]
     assert stored(session) == {date(2025, 3, 6): D("37640"), date(2025, 3, 10): D("37700")}
     row = session.scalars(select(Price)).first()
     assert row is not None and (row.unit, row.currency) == (PriceUnit.AGOROT, "ILS")
@@ -1034,11 +1052,6 @@ def test_early_prices_need_rates_that_reach_back(session: Session) -> None:
 
 def test_the_early_prices_failure_gives_no_date_of_another_portfolio(session: Session) -> None:
     """A's account starts before the stored rates; B, who holds the fund too, sees the line."""
-    from tests.analytics.helpers import Book
-    from tik.api.routes.marketdata import job_out
-    from tik.db.enums import JobKind, JobStatus
-    from tik.db.models import Job
-
     fund, listings = other_listing_setup(session, D(1), rates_from=date(2025, 1, 1))
     b = Book(session)
     b.portfolio.name = "Other"
@@ -1050,20 +1063,111 @@ def test_the_early_prices_failure_gives_no_date_of_another_portfolio(session: Se
     report = RefreshReport()
     refresh_prices(session, listings, TODAY, report)
     assert report.failed
-    job = Job(kind=JobKind.MARKETDATA_REFRESH, status=JobStatus.FAILED,
+    out = seen(session, report, fund, b.portfolio.id)
+    [failure] = [r for r in out.results if r.code == "earlier_prices_failed"]
+    assert any("earlier prices from SYNTH.L failed" in line for line in out.lines), out.lines
+    shown = [*out.lines, failure.text, str(failure.params)]
+    assert not any(re.search(r"\b(2023|2024)\b", text) for text in shown), shown
+
+
+def seen(session: Session, report: RefreshReport, fund: Security, portfolio_id: int) -> JobOut:
+    """The refresh as a portfolio sees it on Data."""
+    job = Job(kind=JobKind.MARKETDATA_REFRESH, status=JobStatus.SUCCEEDED,
               created_at=datetime.now(UTC),
               result_json={"general": report.general, "securities": report.securities,
                            "results": [{"security_id": sid, "level": level, "code": n.code,
                                         "params": n.params, "text": str(n)}
                                        for sid, level, n in report.results],
-                           "scoped": []})  # fmt: skip
+                           "scoped": [{"portfolio_id": pid, "security_id": sid, "level": level,
+                                       "code": n.code, "params": n.params, "text": str(n)}
+                                      for pid, sid, level, n in report.scoped]})  # fmt: skip
     session.add(job)
     session.flush()
-    out = job_out(session, job, {fund.id}, b.portfolio.id)
-    [failure] = [r for r in out.results if r.code == "earlier_prices_failed"]
-    assert any("earlier prices from SYNTH.L failed" in line for line in out.lines), out.lines
-    shown = [*out.lines, failure.text, str(failure.params)]
-    assert not any(re.search(r"\b(2023|2024)\b", text) for text in shown), shown
+    return job_out(session, job, {fund.id}, portfolio_id)
+
+
+def figures(out: JobOut) -> list[tuple[str, object]]:
+    return [(r.code, r.params.get("count")) for r in out.results]
+
+
+def second_holder(session: Session, fund: Security, first: date) -> int:
+    """Another portfolio, whose account starts and buys the fund on `first`."""
+    b = Book(session)
+    b.portfolio.name = "Other"
+    own = session.scalars(select(Import).where(Import.account_id == b.account.id)).one()
+    own.period_from = first
+    b.add(b.account, fund, first, TransactionType.BUY, "1", "-350")
+    return b.portfolio.id
+
+
+LATER = 9999  # a portfolio with no rows of the fund when the refresh ran
+
+
+@pytest.mark.parametrize(
+    ("first", "main", "earlier"),
+    [
+        # Needs days from 02/03/2025 - 10: the Tel Aviv history has them all.
+        (date(2025, 3, 3), 23, None),
+        # Needs days from 31/01/2025 - 10, so 15 before Tel Aviv's first close, 05/02/2025.
+        (date(2025, 2, 1), 38, 15),
+    ],
+)
+def test_a_first_fetch_counts_only_the_days_each_holder_needs(
+    session: Session, first: date, main: int, earlier: int | None
+) -> None:
+    """A holds the fund from 2024 and B from later: B isn't told of the hundreds of days that
+    were fetched for A."""
+    fund, listings = other_listing_setup(session, D(1))
+    a = session.scalars(select(Portfolio.id)).one()
+    b = second_holder(session, fund, first)
+    report = RefreshReport()
+    refresh_prices(session, listings, TODAY, report)
+    assert not report.failed, report.lines
+    by_source = {
+        source: len(session.scalars(select(Price.date).where(Price.source == source)).all())
+        for source in (PriceSource.YFINANCE, PriceSource.OTHER_LISTING)
+    }
+    everything = [("prices_new", by_source[PriceSource.YFINANCE]),
+                  ("earlier_prices_new", by_source[PriceSource.OTHER_LISTING])]  # fmt: skip
+    assert by_source[PriceSource.OTHER_LISTING] > 400
+    assert figures(seen(session, report, fund, a)) == everything
+    out = seen(session, report, fund, b)
+    assert figures(out) == [("prices_new", main)] + (
+        [] if earlier is None else [("earlier_prices_new", earlier)]
+    )
+    # Nor does the text, and a portfolio that holds the fund later gets no count at all.
+    assert not any(str(by_source[PriceSource.OTHER_LISTING]) in line for line in out.lines)
+    later = seen(session, report, fund, LATER)
+    assert figures(later) == [("prices_new", None)]
+    assert later.lines == ["Fund (1158989): new price(s) from IS-FF201.TA"]
+    # The command prints each total once.
+    assert [line for line in report.lines if "new price(s)" in line] == [
+        f"Fund (1158989): {by_source[PriceSource.YFINANCE]} new price(s) from IS-FF201.TA"
+    ]
+
+
+def test_an_older_import_elsewhere_isnt_told_as_new_prices(session: Session) -> None:
+    """B held the fund first. A's import moves the first needed day back, so the whole range is
+    fetched again: B is told only of the day that is new to it."""
+    fund = security(ticker="IS-FF201.TA")
+    holding(session, fund, date(2025, 3, 10), None)
+    b = session.scalars(select(Portfolio.id)).one()
+    days = [date(2024, 1, 1) + timedelta(days=i) for i in range(500)]
+    history = Listings({"IS-FF201.TA": Quotes(dict.fromkeys(days, D(35000)), "ILA")})
+    day = date(2025, 3, 11)
+    refresh_prices(session, history, day, RefreshReport())
+    a = second_holder(session, fund, date(2024, 6, 1))
+    report = RefreshReport()
+    refresh_prices(session, history, day + timedelta(days=1), report)
+    [(_, b_count)] = figures(seen(session, report, fund, b))
+    [(_, a_count)] = figures(seen(session, report, fund, a))
+    assert b_count == 1
+    assert isinstance(a_count, int) and a_count > 200
+    # From the last stored close on, the count is the same for everyone.
+    report = RefreshReport()
+    refresh_prices(session, history, day + timedelta(days=3), report)
+    assert report.scoped == []
+    assert figures(seen(session, report, fund, LATER)) == [("prices_new", 2)]
 
 
 def test_a_gap_of_a_few_days_is_filled_too(session: Session) -> None:

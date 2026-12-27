@@ -13,7 +13,7 @@ import ssl
 import urllib.error
 import urllib.request
 import warnings
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -259,11 +259,17 @@ class RefreshReport:
         self.lines.append(f"{label(security)}: {note}")
         self.scoped.append((portfolio_id, security.id, level, note))
 
+    def about_holders(self, security: Security, total: Note, own: Mapping[int, Note]) -> None:
+        """A line whose figure depends on whose rows are asked: each portfolio (`own`, by id) is
+        shown its own, and only the CLI prints the `total` over all of them."""
+        self.lines.append(f"{label(security)}: {total}")
+        self.scoped += [(pid, security.id, INFO, note) for pid, note in sorted(own.items())]
+
     def for_others(self, security: Security, note: Note, level: str = INFO) -> None:
         """A figure-free line about a security whose holders each got their own scoped line
-        with the reason: only in the structured results, shown to a portfolio with no scoped
-        line of the same code about it (one that imports the security later). Not in `lines`
-        or `securities`: the scoped lines already say it there."""
+        with the reason or the count: only in the structured results, shown to a portfolio with
+        no scoped line of the same code about it (one that imports the security later). Not in
+        `lines` or `securities`: the scoped lines already say it there."""
         self.results.append((security.id, level, note))
 
 
@@ -853,10 +859,13 @@ def fund_outcomes(session: Session, report: RefreshReport) -> list[str]:
             continue
         last = sid
         if note.code == "prices_new":
-            count = note.params.get("count", 0)
-            add(
-                sid, "new" if count else "same", f"{count} new price(s)" if count else "nothing new"
-            )
+            count = note.params.get("count")
+            if count is None:  # the whole range: how many comes from the holders' own rows
+                add(sid, "new", "new price(s)")
+            elif count:
+                add(sid, "new", f"{count} new price(s)")
+            else:
+                add(sid, "same", "nothing new")
         elif note.code == "prices_failed":
             text = str(note)
             if "its prices don't match the reports" in text:
@@ -1030,6 +1039,11 @@ def _own_accounts(portfolio_id: int) -> Select[int]:
 def holding_portfolios(session: Session, security: Security) -> list[int]:
     """The portfolios with a transaction or holdings report of the security, by id. Never the
     demo: its trades may be at stand-in prices (tik/demo), which must not judge a source."""
+    return sorted(_portfolios_with(session, security) - demo_ids(session))
+
+
+def _portfolios_with(session: Session, security: Security) -> set[int]:
+    """`holding_portfolios`, the demo included."""
     ids = set(
         session.scalars(
             select(Account.portfolio_id).where(
@@ -1051,7 +1065,24 @@ def holding_portfolios(session: Session, security: Security) -> list[int]:
             )
         )
     )
-    return sorted(ids - demo_ids(session))
+    return ids
+
+
+def _own_new_days(
+    session: Session, security: Security, new: Collection[date], until: date | None = None
+) -> dict[int, int]:
+    """How many of the `new` days each portfolio with rows of the security needs, by portfolio id:
+    those from its own first needed day (and the lookback before it). A fetch of the whole range
+    starts at the first day any portfolio needs, so counting all of it would tell the others that
+    someone held the security earlier. `until`: only portfolios that need a day before this one."""
+    counts = {}
+    with session.no_autoflush:  # the new prices may be pending: see `_commit`
+        for portfolio_id in _portfolios_with(session, security):
+            first = first_needed_day(session, security, portfolio_id)
+            if first is not None and (until is None or first < until):
+                since = first - timedelta(days=FX_LOOKBACK_DAYS)
+                counts[portfolio_id] = sum(1 for day in new if day >= since)
+    return counts
 
 
 def _reference_price(
@@ -1310,22 +1341,31 @@ def _refresh_security(
         else:
             session.add(SecuritySplit(security_id=security.id, date=day, ratio=ratio,
                                       source=SplitSource.YFINANCE))  # fmt: skip
-    new = 0
+    new: set[date] = set()
     for day, close in closes.items():
         old = stored.get(day)
         if old is None:
             session.add(Price(security_id=security.id, date=day, source=source, close=close,
                               currency=currency, unit=unit))  # fmt: skip
-            new += 1
+            new.add(day)
         elif day == max(stored) and old.close != close:
             old.close = close  # the last close may have been intraday
-    _log(session, source.value, ticker, span, new, FetchStatus.OK if new else FetchStatus.EMPTY)
-    report.about(
-        security,
-        Note(
-            "prices_new", f"{new} new price(s) from {ticker}", count=new, provider=PROVIDERS[source]
-        ),
-    )
+    _log(session, source.value, ticker, span, len(new),
+         FetchStatus.OK if new else FetchStatus.EMPTY)  # fmt: skip
+
+    def told(count: int) -> Note:
+        return Note("prices_new", f"{count} new price(s) from {ticker}", count=count,
+                    provider=PROVIDERS[source])  # fmt: skip
+
+    if new and start == earliest:
+        # The whole range, which starts at the first day any portfolio needs: each holder's own
+        # count, and none for a portfolio that holds the security later.
+        own = _own_new_days(session, security, new)
+        report.about_holders(security, told(len(new)), {p: told(n) for p, n in own.items()})
+        report.for_others(security, Note("prices_new", f"new price(s) from {ticker}",
+                                         provider=PROVIDERS[source]))  # fmt: skip
+    else:  # from the last stored close, whoever holds it
+        report.about(security, told(len(new)))
     differs = Note(
         "price_differs",
         "warning: a close differs a lot from your own price that day "
@@ -1521,18 +1561,24 @@ def _refresh_other_listing(
         )
         report.failed = True
         return
-    new = 0
+    new: set[date] = set()
     for day, close in converted.items():
         if earliest <= day < min(main) and day not in stored:
             session.add(Price(security_id=security.id, date=day, source=PriceSource.OTHER_LISTING,
                               close=close, currency=reference.currency,
                               unit=reference.unit))  # fmt: skip
-            new += 1
-    _log(session, PriceSource.OTHER_LISTING.value, other.ticker, span, new,
+            new.add(day)
+    _log(session, PriceSource.OTHER_LISTING.value, other.ticker, span, len(new),
          FetchStatus.OK if new else FetchStatus.EMPTY)  # fmt: skip
-    report.about(security, Note("earlier_prices_new", f"{new} earlier price(s) from "
-                                f"{other.ticker} (the same fund abroad)",
-                                count=new))  # fmt: skip
+
+    def told(count: int) -> Note:
+        return Note("earlier_prices_new", f"{count} earlier price(s) from {other.ticker} "
+                    "(the same fund abroad)", count=count)  # fmt: skip
+
+    # Only for the portfolios that need days before the main listing's, each with its own count:
+    # that there are earlier prices at all comes from their rows.
+    own = _own_new_days(session, security, new, until=min(main))
+    report.about_holders(security, told(len(new)), {p: told(n) for p, n in own.items() if n})
 
 
 def _commit(session: Session, report: RefreshReport) -> None:

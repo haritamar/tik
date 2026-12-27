@@ -305,8 +305,9 @@ def _merge_job_result(result: dict[str, Any], old: int, new: int) -> dict[str, A
     which repeats the text of `results`.
 
     A line for later holders only (`RefreshReport.for_others`: in `results`, not in `securities`)
-    says that the holders' own rows rejected the prices. It goes when the other security has a
-    price outcome of its own: that one's holders would be told of a failure that isn't theirs."""
+    says that the holders' own rows rejected the prices, or that the whole range was fetched (each
+    holder has its own count). It goes when the other security has a price outcome of its own: that
+    one's holders would be told of a failure or a fetch that isn't theirs."""
     lines = result.get("securities", [])
     notes = {k: result[k] for k in ("results", "scoped") if k in result}
     if not any(i == old for i, _ in lines) and not any(
