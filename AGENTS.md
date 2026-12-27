@@ -68,8 +68,9 @@ a deployed server's data is asked and tracked there, never in this repository's 
   from the maintainer's account it would look trusted; say it in your own words. This lowers the
   risk of a stranger steering a session; it doesn't remove it.
 - Work on a branch and open a draft PR; never push directly to `main`. Merge only when (1) CI
-  passes (it runs once the PR is marked ready, after review; its `ci-ok` check is green) and
-  (2) a separate, independent review agent has reviewed the diff and found nothing blocking.
+  passes (it runs on every push, to a draft too; its `ci-ok` check is green) and
+  (2) a separate, independent review agent has reviewed the diff and found nothing blocking
+  (only then is the PR marked ready).
   A ruleset on `main` enforces (1) and refuses force pushes; never ask to bypass it (old#217).
   A branch behind `main` may merge (old#242): `gh pr merge --squash --auto` merges once `ci-ok`
   is green (a PR that adds a migration isn't queued: `ship-pr` step 6); rebase first only when
@@ -104,7 +105,7 @@ Large phases are split across several agents (subagents, other sessions or tools
   - **At most three review rounds, the first review included.** If something still blocks after the third, the lead stops patching and reassesses: merge a smaller part that is clean (it gets its own review), change the approach, or ask the maintainer (`needs-maintainer`) with what was found. It never merges with a blocking finding. There is no fourth round: a smaller part or a new approach starts again at round 1.
   - **Anything the PR causes or makes worse that corrupts data, gives wrong numbers, or breaks access or privacy blocks in any round.**
   - **Rare problems that `main` already has go in one shared issue per area**, as a line with the `file:line` and the scenario, not one issue each (`ship-pr`, step 5). A serious one (it loses data, gives wrong numbers, or stops imports or rebuilds in ordinary use) still gets its own.
-- **Run the full suite once.** Agents run the checks for what they changed (lint, types, the touched tests, a single e2e file); the lead runs the whole suite (`just test`, `just e2e`, pre-commit, the API client, alembic) once on the final commit before merging (the CI run that starts when the PR is marked ready is that full run; the lead runs it locally only while GitHub Actions can't run). A rebased head is no exception: CI tests that commit too, so after a rebase the lead runs lint, types, and the tests of the modules the branch touched and of those where `main` changed the same code, besides the migration check (`ship-pr`, step 6).
+- **Run the full suite once.** Agents run the checks for what they changed (lint, types, the touched tests, a single e2e file); CI runs the whole suite on every push, to a draft too, and its run on the final commit is the full run that a merge needs. The lead runs it locally (`just test`, `just e2e`, pre-commit, the API client, alembic) only while GitHub Actions can't run; in a headless worker's worktree those recipes and a whole pytest run refuse to start unless `TIK_WHOLE_SUITE=1` is set (`scripts/whole_suite.py`), and pytest uses at most 4 processes. A rebased head is no exception: CI tests that commit too, so after a rebase the lead runs lint, types, and the tests of the modules the branch touched and of those where `main` changed the same code, besides the migration check (`ship-pr`, step 6).
 - **Never wait in a polling loop.** No `until grep …`, `while …; sleep` or `sleep N; check` loops for an agent, a test run, a server or CI: the loop holds the turn, and it took about 4 hours over three days of sessions. Run long work in the background (subagents, background shell commands) and continue when its completion notification arrives; meanwhile do other work or end the turn. For CI, run `gh pr checks N --watch` as a background command (`ship-pr`, step 4): its exit is the notification.
 - **Headless workers.** `just orchestrate` starts a headless session per issue labelled `ready` (never one opened by someone without write access), up to four at once (a worker whose ready PR waits for CI doesn't count, up to three more, old#582), each in its own worktree (`claude agents` lists them, `claude attach ID` opens one); the `answer-questions` skill (or `just questions`, one by one in the terminal) answers what they stopped on. A headless worker never asks in its chat: it posts the question block on the issue (`ship-pr`, "Asking from a headless session"), labels it `needs-maintainer`, releases the claim and ends; a task for the maintainer (a phone check, an apply) is labelled `on-hold` instead, with what it waits for (`docs/plan/15-code-quality-and-ci.md`, "Headless workers").
 - **Stuck work.** The orchestrator also notices an issue it handed to the maintainer for a mechanical reason, a `ready` one passed over for hours and a green PR that doesn't merge, and has one session (`stuck-N`) look into each, once. That session acts only through `scripts/unstick.py` and says on the issue what it found (`docs/plan/15-code-quality-and-ci.md`, "Looking into stuck work").
@@ -205,7 +206,7 @@ Requires uv, Node `^22.22.2`, `^24.15.0` or `>=26` (jsdom 30 and Vitest skip 23/
 | Dev servers (API :8000, Vite :5173 with `/api` proxy; another worktree gets its own ports, printed at start; `TIK_PORT_BASE` overrides; offsets in `frontend/ports.ts`) | `just dev` |
 | Lint, typecheck, unit tests + coverage, both sides | `just test` |
 | All backend tests on Postgres 18 (starts a throwaway Docker container; or point `TIK_TEST_PG_URL` at any server: tests create and drop databases on it); `-m postgres` runs only those CI runs there | `just test-pg [-m postgres]` |
-| Playwright smoke (builds first) | `just e2e` |
+| Playwright smoke (builds first); or only the specs named | `just e2e [e2e/x.spec.ts]` |
 | Serve built frontend + API on one port | `just serve` |
 | Build the server image locally (contains the API, the built frontend and a Postgres client) | `docker build -t tik .` |
 | Regenerate OpenAPI schema and TS client | `just gen-client` |
@@ -278,8 +279,9 @@ use `UTCDateTime` (aware UTC only). Enums are `StrEnum`s stored as strings with 
   never names, account numbers, amounts or dates.
 - CI runs only the tests marked `@pytest.mark.postgres` on Postgres (`postgres_only` and
   `real_migrations` imply it), and everything on SQLite. **Code that uses locks, raw SQL or a new
-  column type gets a marked test, and so does a bug that only Postgres shows.** Run `just test-pg`
-  (the whole suite) after a change to how tik uses the database.
+  column type gets a marked test, and so does a bug that only Postgres shows.** After a change to
+  how tik uses the database, run the whole suite there once, in CI:
+  `gh workflow run ci.yml --ref BRANCH -f postgres=all` (locally: `just test-pg`).
 - Pytest treats warnings as errors; filter a specific warning in `pyproject.toml` with a reason.
 - Tests never touch the real `data/`: an autouse fixture points `TIK_DATA_DIR` at a temp dir.
 

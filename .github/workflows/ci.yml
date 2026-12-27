@@ -1,26 +1,32 @@
 name: ci
 
-# CI runs once a PR is ready (decided 27/11/2026, old#179): PRs open as drafts and run nothing;
-# `gh pr ready` starts CI, and every later push runs it again (old#217). A Markdown-only PR runs
-# only `changes`, `pre-commit` (privacy and secrets) and `ci-ok`, unless it changes the plan's
+# CI runs on every push to a PR, a draft too (decided 27/12/2026, #548), so it runs beside the
+# review; marking the PR ready starts nothing, as its head has its run already. A Markdown-only PR
+# runs only `changes`, `pre-commit` (privacy and secrets) and `ci-ok`, unless it changes the plan's
 # parsers section, which a backend test reads. A PR that changes only backend tests or scripts/
 # skips the jobs it can't break (the `paths` step of `changes`). Every push to main runs every
 # job, also on the combinations a pull request's run didn't test. A deployment takes only a commit
 # whose own run on main is green, or whose pull request's green run tested exactly the merged files.
 # The ruleset on main requires `ci-ok`. GitHub counts a skipped check as passing, so `ci-ok` is never
-# skipped: on a draft it runs and fails ("not run"), and draft runs get a concurrency group of their
-# own, so they never cancel a real run. For a status on every commit again, drop the draft condition
-# in `changes`.
+# skipped.
 #
 # Every job runs on GitHub's runners, and no runner of our own may ever be registered to this
 # repository: a pull request from a fork can change `runs-on` and run code there. The jobs need no
 # secret and only read the repository, so a fork's pull request can run them.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
+  # By hand, on any branch: every job, and on request the whole backend suite on Postgres, for a
+  # change to how tik uses the database: gh workflow run ci.yml --ref BRANCH -f postgres=all
   workflow_dispatch:
+    inputs:
+      postgres:
+        description: Backend tests to run on Postgres
+        type: choice
+        options: [marked, all]
+        default: marked
 
 permissions:
   contents: read
@@ -30,12 +36,11 @@ permissions:
 # busy main still gets finished runs. The event is in the group, so a run started by hand never takes
 # the place of a push's.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.draft && 'draft' || 'run' }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -178,14 +183,14 @@ jobs:
 
   # A server runs tik on Postgres (old#140): the migrations run there too, and the backend tests
   # marked `postgres`, those the database can matter to (#73), on a throwaway Postgres 18 that keeps
-  # its data in memory. `just test-pg` runs the whole suite there. Coverage is gated on the SQLite
-  # run in `backend`. In parts, as `backend` is, each with a Postgres of its own; the migration
+  # its data in memory. A run by hand can take the whole suite there (`postgres=all`). Coverage is
+  # gated on the SQLite run in `backend`. In parts, as `backend` is, each with a Postgres of its own; the migration
   # steps run in the first only.
   postgres:
     needs: changes
     if: needs.changes.outputs.postgres == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.postgres == 'all' && 90 || 25 }}
     strategy:
       fail-fast: false
       matrix: { part: [1, 2] }
@@ -225,11 +230,11 @@ jobs:
           uv run alembic check
           # The seed sync, in a scratch data directory (never the real one).
           TIK_DATA_DIR="$RUNNER_TEMP/tik-data" uv run tik migrate
-      - name: Backend tests marked `postgres`
+      - name: Backend tests marked `postgres` (all of them on request)
         env:
           TIK_TEST_PG_URL: ${{ env.PG_SERVER_URL }}
         # worksteal: an idle worker takes over tests queued behind another's slow one.
-        run: uv run pytest -n auto --dist worksteal --part=${{ matrix.part }}/${{ strategy.job-total }} -m "postgres and not live" --durations=30
+        run: uv run pytest -n auto --dist worksteal --part=${{ matrix.part }}/${{ strategy.job-total }} -m "${{ inputs.postgres == 'all' && 'not live' || 'postgres and not live' }}" --durations=30
 
   frontend:
     needs: changes
@@ -301,7 +306,7 @@ jobs:
 
   # The one check the ruleset on main requires (old#217): green only when `changes` ran and every
   # other job passed or was skipped by its path filter. It always runs, so it is never a
-  # skipped check (which GitHub would count as passing): on a draft it fails.
+  # skipped check (which GitHub would count as passing).
   ci-ok:
     needs: [changes, backend-lint, backend, coverage, migrations, postgres, frontend, contract, e2e, pre-commit]
     if: always()

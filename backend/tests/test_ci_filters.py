@@ -12,9 +12,11 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-JOBS: dict[str, Any] = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())[
-    "jobs"
-]
+# BaseLoader: every value as its text, and the key `on` not read as "true".
+WORKFLOW: dict[str, Any] = yaml.load(
+    (ROOT / ".github" / "workflows" / "ci.yml").read_text(), Loader=yaml.BaseLoader
+)
+JOBS: dict[str, Any] = WORKFLOW["jobs"]
 GATE = "ci-ok"
 FILTERED = sorted(set(JOBS) - {"changes", GATE})
 BACKEND = {"backend-lint", "backend", "coverage"}
@@ -109,6 +111,18 @@ def test_jobs_a_change_runs(tmp_path: Path, files: list[str] | None, jobs: set[s
     # A job that had to run and was skipped (a cancelled run) is no pass.
     for job in ran:
         assert not gate_passes(results | {job: "skipped"}, outputs), job
+
+
+def test_a_draft_runs_ci_and_marking_it_ready_starts_nothing() -> None:
+    """Each push to a pull request starts one run, whether it is a draft or not (#548)."""
+    assert WORKFLOW["on"]["pull_request"] == {"types": ["opened", "synchronize", "reopened"]}
+    assert "if" not in JOBS["changes"]
+    assert "draft" not in json.dumps(WORKFLOW)
+    # A newer push cancels the older run: one group for each pull request.
+    assert WORKFLOW["concurrency"] == {
+        "group": "ci-${{ github.event_name }}-${{ github.ref }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }
 
 
 @needs_jq

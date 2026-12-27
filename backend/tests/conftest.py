@@ -26,7 +26,8 @@ from tik.db.session import make_engine, sqlite_path
 
 from .fake_storage import FakeBucket, FakeBuckets
 
-pytest_plugins = ["tests.parts"]  # `--part=N/M`
+# `--part=N/M`; no whole run in a headless worker's worktree
+pytest_plugins = ["tests.parts", "tests.whole_suite"]
 
 
 @event.listens_for(Engine, "connect")

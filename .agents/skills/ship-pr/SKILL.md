@@ -205,16 +205,21 @@ npx vitest run src/pages/X.test.tsx --coverage --coverage.include=src/pages/X.ts
 ```
 
 **Only the tests of the modules you touched** (and of the code that uses them), before the review
-and again after each fix, not the whole suite: CI runs that, with the coverage gates, once the PR is
-marked ready (step 4; AGENTS.md, "Run the full suite once"). Leave `-n auto` off for a single test
+and again after each fix, not the whole suite: CI runs that, with the coverage gates, on every push,
+to a draft too (step 4; AGENTS.md, "Run the full suite once"). Leave `-n auto` off for a single test
 file. Read the coverage of the touched files only (`missing_lines` and `missing_branches` in
 `backend/coverage.json`; the frontend's table): some tests don't reach the gates, so
 `--cov-fail-under=0` turns the backend's off, and vitest's threshold errors don't count here.
 
-The whole suite runs locally in one case only: on the final commit when GitHub Actions can't run
-(`just test`, `just e2e` and the rest of AGENTS.md's list). A rebased head gets step 6's shorter
-checks. Postgres is apart: CI runs only the marked tests there, so a change to how tik uses the
-database also gets one `just test-pg` from the lead (AGENTS.md, "Tests").
+In a headless worker's worktree (`tik-issue-N`) `just test`, `just test-pg`, `just e2e` and a pytest
+run over most test files refuse to start; naming a few files works in each but `just test`. Only when
+GitHub Actions can't run does the whole suite run locally, once, on the final commit (`just test`,
+`just e2e` and the rest of AGENTS.md's list; in a worker's worktree with `TIK_WHOLE_SUITE=1`).
+
+CI runs only the marked tests on Postgres, so after a change to how tik uses the database the lead
+also starts one whole run there, on the pushed branch:
+`gh workflow run ci.yml --ref <name> -f postgres=all`. Its result is part of the PR's checks: wait for
+it too before queueing the merge.
 
 ## 4. Commit, push, open the PR
 
@@ -231,52 +236,25 @@ Closes #N"
 A batch PR has one `Closes #N` line per issue. Then check the issue's "Touches" against the diff
 ("Keep Touches true", step 0).
 
-CI doesn't run on a draft (old#179, old#217): a push to one starts only a draft run, where
-`changes` is skipped and `ci-ok` fails. Mark the PR ready once the review has nothing blocking and
-its fixes are pushed, in three separate steps, never in the same command as the push: marked ready
-within seconds of it, GitHub can start a single run that still sees a draft, and no real one (#59).
-
-```bash
-# 1. GitHub has the pushed head (old#247: else the real run tests the previous commit), and that
-#    head's draft run is there (this prints "head is pushed", then the run's id):
-[ "$(gh pr view <number> --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] \
-  && echo "head is pushed" \
-  && gh run list --workflow ci --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId --jq '.[].databaseId'
-# 2. only once step 1 printed both:
-gh pr ready <number>
-# 3. the head has a real run: one line per run, and in one of them `changes` isn't skipped
-for id in $(gh run list --workflow ci --commit "$(git rev-parse HEAD)" --json databaseId --jq '.[].databaseId'); do
-  gh run view "$id" --json jobs --jq '.jobs[] | select(.name == "changes") | "\(.status) \(.conclusion)"'
-done
-```
-
-A run normally appears within seconds, so look once, with no polling loop. If step 1 doesn't print
-both, look once more on the next turn. If "head is pushed" is still missing, don't mark the PR
-ready: find out why first. If only the run's id is missing after that second look, go on to step 2:
-step 3 catches a missing real run. (A PR that conflicts with `main` starts no runs at all: rebase
-it first, step 6.)
-
-In step 3, a line other than `completed skipped` (`queued`, `in_progress`, `completed success`) is
-a real run. If every line is `completed skipped` (only draft runs are there) or nothing is printed,
-look once more on the next turn; if that is still so, push an empty commit
-(`git commit --allow-empty -m "CI: run on the ready PR"`) to
-start a real run, look again, and queue the merge again if it was queued. An empty commit is the
-only change allowed after the review without showing it to the reviewer.
-
-Then watch, as a background command (it exits when the checks finish, and that exit is the
-notification; meanwhile do other work):
+**CI runs on every push, to a draft too** (#548), and a newer push cancels the older run. So start the
+review (step 5) right after opening the PR, and watch CI at the same time, as a background command (it
+exits when the checks finish, and that exit is the notification):
 
 ```bash
 gh pr checks <number> --watch --interval 60
 ```
 
-Every later push to the PR (a fix, the rebase in step 6) runs CI again. The check that counts
-is `ci-ok`: green only when the `changes` job ran and every other job passed or was skipped by
-its path filter. The ruleset on `main` requires it, so a merge without it is refused. On a
-draft, `ci-ok` fails on purpose (CI didn't run); `gh pr ready` starts the real run. If the draft's
-failed `ci-ok` lands after the real one, re-run the real run (`gh run rerun <id>`). A PR
-that changes only Markdown files (`*.md`) runs only `changes`, `pre-commit` (privacy and secrets) and
-`ci-ok`. After the merge, the push to `main` runs every job again: if it fails, fix `main` first.
+If CI fails, fix it together with the review's findings, in one push. Marking the PR ready starts no
+run. A PR that conflicts with `main` starts none at all: rebase it first (step 6). If a pushed head
+has no run (`gh run list --workflow ci --commit "$(git rev-parse HEAD)"` prints nothing, also on the
+next turn), or its last run was made while CI still skipped drafts (`changes` skipped), push an empty
+commit (`git commit --allow-empty -m "CI: run on this PR"`): the only change allowed after the review
+without showing it to the reviewer.
+
+The check that counts is `ci-ok`: green only when the `changes` job ran and every other job passed or
+was skipped by its path filter. The ruleset on `main` requires it, so a merge without it is refused.
+A PR that changes only Markdown files (`*.md`) runs only `changes`, `pre-commit` (privacy and secrets)
+and `ci-ok`. After the merge, the push to `main` runs every job again: if it fails, fix `main` first.
 
 ## 5. Independent review
 
@@ -295,8 +273,9 @@ it:
 
 Verify each finding before acting on it. Fix the real ones (blocking, and cheap non-blocking),
 re-run step 3's checks for what the fix touched (not the whole suite), push, and send the same
-reviewer the new commit to re-review. Once nothing blocking is left, mark the PR ready (step 4) and
-wait for green CI (its background watch).
+reviewer the new commit to re-review. Once nothing blocking is left and the fixes are pushed, mark
+the PR ready (`gh pr ready <number>`), whether CI is done or not: ready means reviewed, and GitHub
+never merges a draft. Then step 6.
 
 **At most three review rounds, the first review included.** If something still blocks after the
 third, the lead stops patching and reassesses: merge a smaller part that is clean (it gets its own

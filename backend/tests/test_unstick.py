@@ -71,6 +71,7 @@ class FakeGh:
         self.pulls = list(pulls)
         self.runs: dict[str, list[dict[str, Any]]] = {}
         self.comments: dict[int, list[dict[str, Any]]] = {}
+        self.events: dict[int, list[dict[str, Any]]] = {}
         self.branches: set[str] = set()
         self.writes: list[tuple[str, tuple[str, ...]]] = []
         self.reads: list[str] = []
@@ -117,7 +118,8 @@ class FakeGh:
             n = int(m[1])
             if m[2] is None:
                 return self.issues[n]
-            return self.comments.get(n, []) if first and m[2] == "/comments" else []
+            kept = self.comments if m[2] == "/comments" else self.events
+            return kept.get(n, []) if first else []
         raise AssertionError(path)
 
     def write(self, path: str, args: tuple[str, ...]) -> Any:
@@ -335,7 +337,7 @@ def green(*pulls: dict[str, Any], ago: timedelta = 3 * HOUR) -> FakeGh:
 )
 def test_a_green_pr_that_does_not_merge_is_looked_into(made: dict[str, Any]) -> None:
     ((found, why),) = runner(green(made)).find_stuck(orc.Plan())
-    assert found.number == 7 and "PR #70 passed CI 3 hours ago" in why
+    assert found.number == 7 and "PR #70 could merge 3 hours ago" in why
 
 
 @pytest.mark.parametrize(
@@ -370,10 +372,22 @@ def test_a_pr_without_long_green_ci_is_not_stuck(runs: list[dict[str, Any]]) -> 
     assert stuck(runner(gh)) == []
 
 
-def test_a_drafts_failed_run_before_the_green_one_does_not_count() -> None:
+def test_a_failed_run_before_the_green_one_does_not_count() -> None:
     gh = green()
     gh.runs["sha70"] = [passed(4 * HOUR, "failure"), passed(3 * HOUR)]
     assert stuck(runner(gh)) == [7]
+
+
+def test_a_pr_that_was_green_as_a_draft_counts_from_when_it_was_marked_ready() -> None:
+    gh = green()  # passed 3 hours ago
+    gh.events[70] = [{"event": "ready_for_review", "created_at": at(HOUR)}]
+    assert stuck(runner(gh)) == []
+    gh.events[70] = [{"event": "ready_for_review", "created_at": at(2.5 * HOUR)}]
+    ((_, why),) = runner(gh).find_stuck(orc.Plan())
+    assert "could merge 2 hours ago" in why
+    gh.events[70] = [{"event": "ready_for_review", "created_at": at(5 * HOUR)}]
+    ((_, why),) = runner(gh).find_stuck(orc.Plan())
+    assert "could merge 3 hours ago" in why
 
 
 def test_a_green_pr_whose_worker_is_live_is_left_to_it() -> None:

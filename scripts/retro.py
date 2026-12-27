@@ -82,7 +82,7 @@ METRICS = [
     ("workers_peak", "Most busy workers at once", "count"),
     ("to_pr", "Median time from the claim to the PR", "minutes"),
     ("in_review", "Median time in review (PR opened to ready)", "minutes"),
-    ("ci_merge", "Median time in CI and merge (ready to merged)", "minutes"),
+    ("ci_merge", "Median time from ready to merged (the rest of CI, and the merge)", "minutes"),
     ("rounds", "Review rounds per PR", "ratio"),
     ("rounds_max", "Most review rounds on one PR", "count"),
     ("follow_ups", "Follow-ups opened", "count"),
@@ -500,7 +500,8 @@ def collect(
         numbers["workers_active"] = round(together / total(merge_spans(everything)), 2)
         numbers["workers_peak"] = most_at_once(everything)
 
-    # The PRs. One that was never a draft doesn't tell its review from its CI.
+    # The PRs. One that was never a draft doesn't tell when its review ended. CI runs
+    # beside the review (#548), so the time after it is only what is left of CI.
     drafts = [d for d in done if d["to_merge"] != d["ready_to_merge"]]
     numbers["to_pr"] = minutes(
         d["claim_to_merge"] - d["to_merge"] for d in done if d["claim_to_merge"]
