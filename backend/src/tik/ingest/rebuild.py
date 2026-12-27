@@ -72,6 +72,7 @@ from tik.ingest.staging import ImportError_, ImportService
 from tik.marketdata.price_files import (
     FILE_SOURCES,
     PriceFileIssue,
+    count_price_files,
     price_file_issues,
     price_file_problems,
     replay_price_files,
@@ -90,6 +91,10 @@ from tik.reconcile.typed_rows import derive_typed_rows
 from tik.reconcile.unreported import COMMITTED_SEQ, commit_order, derive_unreported, live_reports
 
 Key = tuple[int, str]  # an account and a row's fingerprint: what stays when ids change
+# Told how far a rebuild is: the files read, and all there are to read (every portfolio's). Equal:
+# they are all read, and what follows them is left. It mustn't raise, nor write through the
+# rebuild's session.
+Progress = Callable[[int, int], None]
 
 
 class RebuildRefused(RuntimeError):
@@ -357,10 +362,12 @@ def rebuild(
     settings: Settings,
     ignore_job_id: int | None = None,
     portfolio_id: int | None = None,
+    progress: Progress = lambda _done, _total: None,
 ) -> RebuildResult:
     """Rebuild everything imported, in one transaction (committed at the end; rolled back, and
     the error raised, if anything fails). `ignore_job_id` is the caller's own job row;
-    `portfolio_id` the portfolio asking (for what a refusal may name)."""
+    `portfolio_id` the portfolio asking (for what a refusal may name). `progress` is told how far
+    it is, before the first file and after each."""
     take_write_lock(session)
     try:
         preflight(session, settings, ignore_job_id, portfolio_id)
@@ -384,7 +391,7 @@ def rebuild(
 
     try:
         result.backup = backup_database(session, settings, "rebuild")
-        _run(session, settings, result)
+        _run(session, settings, result, progress)
         restore_cache()
         session.commit()
     except BaseException as e:
@@ -464,12 +471,13 @@ def _replay_all(
     service: Callable[[Import], ImportService],
     again: list[Import],
     result: RebuildResult,
+    read: Callable[[], None] = lambda: None,
 ) -> None:
     """Replay in commit order. An import older than the commit numbers is replayed by id, which
     was the order the web app staged them in, not always the order they were committed in: one
     that is blocked (a correction before the account's first official report, say) waits, with
     what it wrote undone, and is tried again after the others, until a pass makes no progress;
-    then the first one still waiting fails the rebuild."""
+    then the first one still waiting fails the rebuild. `read` is called after each replayed."""
     waiting = sorted(again, key=commit_order)
     while waiting:
         later: list[Import] = []
@@ -487,6 +495,7 @@ def _replay_all(
             except Exception as e:
                 raise RebuildFailed(f"import {imp.id} ({imp.file_name}): {e}") from e
             result.imports_replayed += 1
+            read()
         if later and len(later) == len(waiting):
             first = later[0]
             raise RebuildFailed(
@@ -551,7 +560,7 @@ def _remove_empty(session: Session, created: set[int]) -> None:
     session.expire_all()
 
 
-def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
+def _run(session: Session, settings: Settings, result: RebuildResult, progress: Progress) -> None:
     answers = _capture(session)
     typed = _corrections(session)
     imports = list(
@@ -583,6 +592,14 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
     for imp in again:
         imp.status = ImportStatus.STAGED
     session.flush()
+    total, done = len(again) + len(held) + count_price_files(session), 0
+    progress(done, total)
+
+    def read() -> None:
+        nonlocal done
+        done += 1
+        progress(done, total)
+
     services: dict[int, ImportService] = {}
 
     def service(imp: Import) -> ImportService:
@@ -592,7 +609,7 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
             )
         return services[imp.portfolio_id]
 
-    _replay_all(session, service, again, result)
+    _replay_all(session, service, again, result, read)
     result.corrections_left_out = _gone_inside_reports(session, typed)
     for imp in held:
         try:
@@ -600,8 +617,9 @@ def _run(session: Session, settings: Settings, result: RebuildResult) -> None:
             result.held_restaged += 1
         except Exception:
             result.held_kept += 1  # the file can't be read now: its rows stay as they were
+        read()
     result.answers_reapplied, result.answers_dropped = _reapply(session, answers)
-    result.maya_files = replay_price_files(session, settings)
+    result.maya_files = replay_price_files(session, settings, read)
     result.securities_merged = len(had_rows - securities_with_rows(session))
     _release_ids(session, held_ids)
     for portfolio_id in sorted({i.portfolio_id for i in imports}):

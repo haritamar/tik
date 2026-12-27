@@ -28,7 +28,7 @@ from tik.api.errors import ApiError, not_found
 from tik.api.guard import NoRebuild
 from tik.api.launch import launch
 from tik.api.routes.securities import portfolio_security_ids
-from tik.api.schemas import Id, JobOut, RefreshResultOut
+from tik.api.schemas import Id, JobOut, RebuildProgressOut, RefreshResultOut
 from tik.api.warming import warm
 from tik.config import jobs_elsewhere, tasks_in_process
 from tik.db.enums import JobKind, JobStatus
@@ -54,6 +54,9 @@ router = APIRouter(prefix="/marketdata", tags=["market data"])
 # (see docs/plan/11-api.md, "Decided (Phase 8d, market data job and settings)").
 _running: set[int] = set()
 _claimed: set[int] = set()  # every job this process has claimed to run itself
+# How far a rebuild this process runs is, on SQLite only: there no other connection can write it on
+# the job's row (`admin.ProgressRecorder`).
+_progress: dict[int, dict[str, int]] = {}
 _start_lock = threading.Lock()  # "is one running? if not, start one" as one step
 # A job its process accepted but never started (its response failed before the task ran).
 NEVER_STARTED = timedelta(minutes=5)
@@ -278,12 +281,16 @@ def _job_out(
     if status in (JobStatus.PENDING, JobStatus.RUNNING) and not is_live(job):
         # Nothing here runs it: its process died (a restart cut it off).
         status, error, code = JobStatus.FAILED, "interrupted", "interrupted"
+    progress = None
+    if status is JobStatus.RUNNING:  # the row of one that was cut off still has its last count
+        progress = _progress.get(job.id) or result.get("progress")
     return JobOut(id=job.id, kind=job.kind, status=status, created_at=job.created_at,
                   started_at=job.started_at, finished_at=job.finished_at, lines=shown,
                   results=results, error=error, import_id=result.get("import_id"),
                   saved=bool(result.get("saved")),
                   error_code=code, error_names=result.get("names", []),
                   rebuild=result.get("rebuild"),
+                  rebuild_progress=progress and RebuildProgressOut.model_validate(progress),
                   problems=result.get("problems", []))  # fmt: skip
 
 

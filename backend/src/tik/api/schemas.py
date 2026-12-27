@@ -1821,6 +1821,15 @@ class RebuildCountsOut(BaseModel):
     )
 
 
+class RebuildProgressOut(BaseModel):
+    """How far a running rebuild is, counted over every portfolio's files."""
+
+    done: int = Field(
+        description="files read; equal to `total` once only what follows them is left"
+    )
+    total: int = Field(description="files to read")
+
+
 class RebuildProblemOut(BaseModel):
     code: str = Field(
         description="'file_missing', 'file_missing_other', 'price_file', "
@@ -1853,6 +1862,9 @@ class JobOut(BaseModel):
     )
     rebuild: RebuildCountsOut | None = Field(
         default=None, description="what a finished rebuild did"
+    )
+    rebuild_progress: RebuildProgressOut | None = Field(
+        default=None, description="how far a running rebuild is, when that is known"
     )
 
 

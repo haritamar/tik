@@ -15,7 +15,7 @@ from tik.api.main import create_app
 from tik.api.routes.marketdata import _running
 from tik.config import Settings
 from tik.db.enums import JobKind, JobStatus
-from tik.db.models import Account, Import, Job
+from tik.db.models import Account, Import, Job, Transaction
 from tik.db.session import open_database
 
 from ..synthetic import make_synthetic as ms
@@ -428,3 +428,155 @@ def test_a_price_file_no_portfolio_holds_is_said_so_with_what_to_do(
         assert (job["status"], job["error_code"]) == ("failed", "rebuild_refused")
         assert job["problems"] == [{"code": "price_file_unheld", "file": None}]
         assert sha[:12] not in job["error"]
+
+
+# ---- how far it is (#557) ----
+
+FILES = 11  # the scenario's: 9 committed reports, a held one and a price file
+
+
+def watch(client: TestClient, monkeypatch: pytest.MonkeyPatch, seen: list[dict[str, Any]]) -> None:
+    """After each step of the rebuild, read its job as the page does."""
+    from tik.api.routes import admin
+
+    real = admin.ProgressRecorder.__call__
+
+    def call(self: Any, done: int, total: int) -> None:
+        real(self, done, total)
+        seen.append(client.get(f"/api/marketdata/jobs/{self.job_id}", headers=HEADERS).json())
+
+    monkeypatch.setattr(admin.ProgressRecorder, "__call__", call)
+
+
+@pytest.mark.postgres
+def test_a_running_rebuild_says_how_many_files_it_has_read(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tik.api.routes import admin, marketdata
+
+    monkeypatch.setattr(admin, "PROGRESS_EVERY", 0.0)
+    seen: list[dict[str, Any]] = []
+    watch(client, monkeypatch, seen)
+    job = start(client)
+    assert [j["rebuild_progress"] for j in seen] == [
+        {"done": n, "total": FILES} for n in range(FILES + 1)
+    ]
+    assert {j["status"] for j in seen} == {"running"}
+    assert job["status"] == "succeeded" and job["rebuild_progress"] is None
+    assert marketdata._progress == {}
+    with database(client).sessions() as s:
+        assert "progress" not in (s.get_one(Job, job["id"]).result_json or {})
+
+
+@pytest.mark.postgres
+def test_progress_is_not_written_for_each_file(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tik.api.routes import admin
+
+    saved: list[dict[str, int]] = []
+    monkeypatch.setattr(admin, "PROGRESS_EVERY", 3600.0)
+    monkeypatch.setattr(admin.ProgressRecorder, "_save", lambda _self, p: saved.append(p))
+    assert start(client)["status"] == "succeeded"
+    assert saved == [{"done": 0, "total": FILES}, {"done": FILES, "total": FILES}]
+
+
+@pytest.mark.postgres_only
+def test_progress_is_readable_elsewhere_while_the_rebuilds_rows_are_not(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tik.api.routes import admin
+
+    db = database(client)
+    monkeypatch.setattr(admin, "PROGRESS_EVERY", 0.0)
+
+    def ids(session: Any) -> set[int]:
+        return set(session.scalars(select(Transaction.id)))
+
+    with db.sessions() as s:
+        before = ids(s)
+    real = admin.rebuild
+    checked: list[int] = []
+
+    def looking(session: Any, *args: Any, progress: Any, **kwargs: Any) -> Any:
+        def tell(done: int, total: int) -> None:
+            progress(done, total)
+            with db.sessions() as other:  # another connection
+                stored = other.scalars(select(Job).where(Job.kind == JobKind.REBUILD)).one()
+                assert (stored.result_json or {})["progress"] == {"done": done, "total": total}
+                assert ids(other) == before
+            assert ids(session) != before  # deleted, and partly written again
+            checked.append(done)
+
+        return real(session, *args, progress=tell, **kwargs)
+
+    monkeypatch.setattr(admin, "rebuild", looking)
+    assert start(client)["status"] == "succeeded"
+    assert checked == list(range(FILES + 1))
+    with db.sessions() as s:
+        assert ids(s).isdisjoint(before)
+
+
+@pytest.mark.postgres
+def test_a_rebuild_that_fails_after_reporting_progress_changes_nothing(
+    client: TestClient,
+    settings: Settings,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tik.api.routes import admin, marketdata
+
+    monkeypatch.setattr(admin, "PROGRESS_EVERY", 0.0)
+    seen: list[dict[str, Any]] = []
+    watch(client, monkeypatch, seen)
+
+    def boom(*_: object) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr("tik.ingest.rebuild.mark_all_previews_due", boom)  # the last step
+    before = dump(settings)
+    job = start(client)
+    assert seen[-1]["rebuild_progress"] == {"done": FILES, "total": FILES}
+    assert (job["status"], job["error_code"]) == ("failed", "rebuild_failed")
+    assert job["rebuild_progress"] is None and marketdata._progress == {}
+    assert same(dump(settings), before)
+    with database(client).sessions() as s:
+        assert "progress" not in (s.get_one(Job, job["id"]).result_json or {})
+
+
+@pytest.mark.postgres
+def test_a_rebuild_that_cannot_record_its_progress_still_finishes(
+    client: TestClient,
+    settings: Settings,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tik.api.routes import admin
+
+    monkeypatch.setattr(admin, "PROGRESS_EVERY", 0.0)
+    tried: list[dict[str, int]] = []
+
+    def broken(_self: object, progress: dict[str, int]) -> None:
+        tried.append(progress)
+        raise OSError("no connection")
+
+    monkeypatch.setattr(admin.ProgressRecorder, "_save", broken)
+    before = dump(settings)
+    job = start(client)
+    assert (job["status"], job["rebuild_progress"]) == ("succeeded", None)
+    assert same(dump(settings), before)
+    # Not tried for each file, which could make the rebuild wait each time.
+    assert tried == [{"done": 0, "total": FILES}, {"done": FILES, "total": FILES}]
+
+
+@pytest.mark.postgres
+def test_a_rebuild_that_was_cut_off_shows_no_progress(client: TestClient) -> None:
+    with database(client).sessions() as s:
+        job = Job(
+            kind=JobKind.REBUILD, status=JobStatus.RUNNING, created_at=datetime.now(UTC),
+            result_json={"progress": {"done": 1, "total": 4}},
+        )  # fmt: skip
+        s.add(job)
+        s.commit()
+        job_id = job.id
+    out = client.get(f"/api/marketdata/jobs/{job_id}", headers=HEADERS).json()
+    assert (out["status"], out["error_code"]) == ("failed", "interrupted")
+    assert out["rebuild_progress"] is None

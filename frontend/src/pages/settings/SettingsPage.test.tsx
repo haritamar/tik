@@ -197,6 +197,7 @@ function rebuildOut(status: string, over: Record<string, unknown> = {}) {
     error_names: [],
     saved: false,
     rebuild: null,
+    rebuild_progress: null,
     ...over,
   };
 }
@@ -687,6 +688,25 @@ describe("Settings", () => {
       state.rebuildJob = rebuildOut("running");
       renderPage();
       expect(await screen.findByText(r.active)).toBeInTheDocument();
+    });
+
+    it("shows how far a running rebuild is, also on a page opened meanwhile", async () => {
+      state.rebuildJob = rebuildOut("running", { rebuild_progress: { done: 120, total: 400 } });
+      renderPage();
+      expect(await screen.findByText("120 of 400 files read.")).toBeInTheDocument();
+      expect(screen.getByText(r.active)).toBeInTheDocument();
+      state.rebuildJob = rebuildOut("running", { rebuild_progress: { done: 400, total: 400 } });
+      expect(await screen.findByText(r.finishing, {}, { timeout: 4000 })).toBeInTheDocument();
+      expect(screen.queryByText(/files read\./)).toBeNull();
+    });
+
+    it("says only that it is rebuilding when there is no count", async () => {
+      state.rebuildJob = rebuildOut("running", { rebuild_progress: null });
+      renderPage();
+      expect(await screen.findByText(r.active)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: r.running })).toBeInTheDocument();
+      expect(screen.queryByText(/files read\./)).toBeNull();
+      expect(screen.queryByText(r.finishing)).toBeNull();
     });
 
     it("is hidden for a viewer and for anyone but the local user", async () => {

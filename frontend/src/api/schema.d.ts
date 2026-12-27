@@ -5948,6 +5948,8 @@ export interface components {
       problems?: components["schemas"]["RebuildProblemOut"][];
       /** @description what a finished rebuild did */
       rebuild?: components["schemas"]["RebuildCountsOut"] | null;
+      /** @description how far a running rebuild is, when that is known */
+      rebuild_progress?: components["schemas"]["RebuildProgressOut"] | null;
     };
     /**
      * JobStatus
@@ -8074,6 +8076,22 @@ export interface components {
        * @description the report file that is missing
        */
       file?: string | null;
+    };
+    /**
+     * RebuildProgressOut
+     * @description How far a running rebuild is, counted over every portfolio's files.
+     */
+    RebuildProgressOut: {
+      /**
+       * Done
+       * @description files read; equal to `total` once only what follows them is left
+       */
+      done: number;
+      /**
+       * Total
+       * @description files to read
+       */
+      total: number;
     };
     /**
      * RefreshResultOut
