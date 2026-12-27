@@ -83,11 +83,20 @@ GUARDED = (
     ".agents/skills/inspect-real-report",
     ".agents/skills/retro",
     ".agents/skills/review-pr",
+    ".agents/skills/triage-feedback",
+    "Dockerfile",
+    "justfile",
     "scripts/check_coverage.py",
     "scripts/check_privacy.py",
     "scripts/retro.py",
+    "scripts/unstick.py",
+    "scripts/whole_suite.py",
+    "backend/alembic",
     "backend/pyproject.toml",
     "backend/src",
+    "frontend/eslint.config.js",
+    "frontend/package.json",
+    "frontend/playwright.config.ts",
     "frontend/src",
     "frontend/vite.config.ts",
 )
@@ -98,8 +107,11 @@ DATA = re.compile(r"^\s*<!-- tik-retro-data (\{.*\}) -->\s*$", re.MULTILINE)
 FILED = "<!-- tik-retro-filed -->"  # in the comment of a retro that asks nothing
 FIELDS = ("Change", "Evidence", "Should move", "Needs the maintainer")
 ISSUE_FIELDS = ("Done when", "Touches")  # and these, for a proposal that becomes an issue at once
-FIELD = re.compile(
-    rf"^[-*]\s+\*\*({'|'.join(FIELDS + ISSUE_FIELDS)}):\*\*", re.MULTILINE | re.IGNORECASE
+NAMES = "|".join((*FIELDS, *ISSUE_FIELDS, "Depends on"))  # the last one is optional
+FIELD = re.compile(rf"^[-*]\s+\*\*({NAMES}):\*\*", re.MULTILINE | re.IGNORECASE)
+# The same however it is written, to notice one that `FIELD` misses.
+ANY_FIELD = re.compile(
+    rf"^[ \t>*+-]*(?:\*\*(?:{NAMES})\b|Needs the maintainer\W*:)", re.MULTILINE | re.IGNORECASE
 )
 PATH = re.compile(r"[\w.@-][\w.@/-]*")
 MENTION = re.compile(r"(?<![\w/])#(\d+)\b")  # not `old#12` nor `owner/repo#12`
@@ -759,11 +771,14 @@ class Proposal:
     name: str
     fields: dict[str, str]
     repeated: list[str]
+    intro: str  # what stands before the first field
 
     @property
     def waits(self) -> bool | None:
         """Whether it needs the maintainer; None when it doesn't say so, with a reason."""
-        said = re.match(r"(yes|no)\b[\s,.:;]*\w", self.fields.get("Needs the maintainer", ""), re.I)
+        said = re.match(
+            r"(yes|no)\s*[,.:;]\s*\w", self.fields.get("Needs the maintainer", ""), re.I
+        )
         return said[1].lower() == "yes" if said else None
 
     def title(self) -> str:
@@ -771,7 +786,7 @@ class Proposal:
 
     def body(self, retro: int) -> str:
         """The issue it becomes, as `ship-pr` (step 0) wants one."""
-        reason = re.sub(r"^no\b[\s,.:;]*", "", self.fields["Needs the maintainer"], flags=re.I)
+        reason = re.sub(r"^no\s*[,.:;]\s*", "", self.fields["Needs the maintainer"], flags=re.I)
         return "\n\n".join(
             [
                 "## What and why",
@@ -791,7 +806,7 @@ class Proposal:
                 "## Touches",
                 self.fields["Touches"],
                 "## Depends on",
-                "Nothing.",
+                self.fields.get("Depends on") or "Nothing.",
             ]
         )
 
@@ -800,12 +815,14 @@ class Proposal:
         name = f"proposal {self.number}"
         needed = FIELDS if self.waits is not False else FIELDS + ISSUE_FIELDS
         reasons = [f"{name} says {field!r} twice" for field in self.repeated]
+        if self.intro:
+            reasons.append(f"{name} has text before its first field: put it in one")
         if not self.name or len(self.name) > TITLE:
             reasons.append(f"{name} needs a name of at most {TITLE} characters")
         if missing := [f for f in needed if not self.fields.get(f)]:
             reasons.append(f"{name} lacks {', '.join(missing)}")
         elif self.waits is None:
-            reasons.append(f"{name}: 'Needs the maintainer' takes yes or no, then why")
+            reasons.append(f"{name}: 'Needs the maintainer' takes yes or no, a comma and why")
         if self.waits is not False or reasons:
             return reasons
         touches = self.fields["Touches"]
@@ -814,7 +831,10 @@ class Proposal:
             ".." in path or not PATH.fullmatch(path) for path in paths
         ):
             reasons.append(f"{name}: 'Touches' takes only backticked paths, without wildcards")
-        if found := guarded([self.name, self.fields["Change"], self.fields["Done when"]], paths):
+        elif unknown := [path for path in paths if not in_checkout(path)]:
+            reasons.append(f"{name}: not a path from the repository's root: {', '.join(unknown)}")
+        said = [self.name, *(v for k, v in self.fields.items() if k != "Evidence")]
+        if found := guarded("\n".join(said), paths):
             reasons.append(
                 f"{name} is marked as not needing the maintainer, but names {', '.join(found)}:"
                 " what is there is theirs to decide"
@@ -827,31 +847,45 @@ def proposal_mark(retro: int, number: int) -> str:
     return f"<!-- tik-retro-proposal {retro}.{number} -->"
 
 
-def guarded(texts: list[str], paths: list[str]) -> list[str]:
-    """The `GUARDED` files that the texts name, or that the paths are, hold or are in. A skill also
-    by its name alone."""
-    said = "\n".join(texts + paths).lower()
+def guarded(text: str, paths: list[str]) -> list[str]:
+    """The `GUARDED` files that the text names, or that the paths are, hold or are in. Also by their
+    last part alone, unless that is an ordinary word (`retro` counts only in backticks)."""
+    said = re.sub(r"/(?:\./|/)+", "/", "\n".join([text, *paths])).lower()
     folders = [posixpath.normpath(path.lower()) + "/" for path in paths]
     found = []
     for item in GUARDED:
         name = item.lower()
-        skill = name.removeprefix(".agents/skills/")
-        named = rf"(?<![\w-]){re.escape(name)}(?![\w-])"
-        if skill != name:
-            named += rf"|skills/{re.escape(skill)}(?![\w-])|`{re.escape(skill)}`"
-        if re.search(named, said) or any(f == "./" or f"{name}/".startswith(f) for f in folders):
+        last = name.rsplit("/", 1)[-1]
+        named = [rf"(?<![\w-]){re.escape(name)}(?![\w-])"]
+        if re.search(r"[.-]", last):
+            named.append(rf"(?<![\w-]){re.escape(last)}(?![\w-])")
+        elif name.startswith(".agents/skills/"):
+            named.append(rf"skills/{re.escape(last)}(?![\w-])|`{re.escape(last)}`")
+        if re.search("|".join(named), said) or any(
+            f == "./" or f"{name}/".startswith(f) for f in folders
+        ):
             found.append(f"`{item}`")
     return found
 
 
+def in_checkout(path: str) -> bool:
+    """Whether a path is one of this repository's, or a new file in one of its folders."""
+    return (orc.REPO / path).exists() or ("/" in path and (orc.REPO / path).parent.is_dir())
+
+
+def before_question(text: str) -> str:
+    return re.split(rf"^\s*{re.escape(orc.QUESTION_MARK)}\s*$", text, maxsplit=1, flags=re.M)[0]
+
+
 def proposals(text: str) -> list[Proposal]:
     """The text's proposals. Each ends at the next heading of level 1 to 3, or at the question."""
-    text = re.split(rf"^\s*{re.escape(orc.QUESTION_MARK)}\s*$", text, maxsplit=1, flags=re.M)[0]
     found = []
     for match in re.finditer(
-        r"^### Proposal (\d+):([^\n]*)$(.*?)(?=^#{1,3}\s|\Z)", text, re.MULTILINE | re.DOTALL
+        r"^### Proposal (\d+):([^\n]*)$(.*?)(?=^#{1,3}\s|\Z)",
+        before_question(text),
+        re.MULTILINE | re.DOTALL,
     ):
-        parts = FIELD.split(match[3])[1:]
+        intro, *parts = FIELD.split(match[3])
         names = [part.capitalize() for part in parts[::2]]
         found.append(
             Proposal(
@@ -859,25 +893,40 @@ def proposals(text: str) -> list[Proposal]:
                 orc.clean(match[2]).strip(),
                 {n: part.strip() for n, part in zip(names, parts[1::2], strict=True)},
                 [n for n, times in Counter(names).items() if times > 1],
+                intro.strip(),
             )
         )
     return found
+
+
+def misplaced(text: str, found: list[Proposal]) -> list[str]:
+    """Proposals, or parts of one, that `proposals` didn't take: they would be lost silently."""
+    reasons = []
+    headings = re.findall(r"^\s*#+\s.*\bproposal\b", text, re.MULTILINE | re.IGNORECASE)
+    if len(headings) > PROPOSALS:
+        reasons.append(f"{len(headings)} proposals: at most {PROPOSALS}")
+    if len(found) != len(headings) or len({p.number for p in found}) != len(headings):
+        reasons.append(
+            "a proposal's heading is `### Proposal N: a short name`, each with its own number,"
+            " above the question"
+        )
+    first = re.search(r"^### Proposal \d+:", text, re.MULTILINE)
+    after = (
+        re.findall(r"^#{1,3}\s.*", before_question(text)[first.start() :], re.M) if first else []
+    )
+    if len(after) > len(found):
+        reasons.append("after the first proposal come only proposals and the question, no heading")
+    if len(ANY_FIELD.findall(text)) != sum(len(p.fields) + len(p.repeated) for p in found):
+        reasons.append("a proposal's field outside one, or not written as `- **Change:** ...`")
+    return reasons
 
 
 def refuse(text: str, full_name: str, others: Iterable[str]) -> list[str]:
     """What keeps a retro's text from being posted. It can't tell a quote from a transcript: the
     skill forbids those."""
     reasons = []
-    # Any heading that looks like a proposal, so that a misspelt one isn't quietly passed over.
-    count = len(re.findall(r"^\s*#+\s*Proposal\b", text, re.MULTILINE | re.IGNORECASE))
     found = proposals(text)
-    if count > PROPOSALS:
-        reasons.append(f"{count} proposals: at most {PROPOSALS}")
-    if len(found) != count or len({p.number for p in found}) != count:
-        reasons.append(
-            "a proposal's heading is `### Proposal N: a short name`, each with its own number,"
-            " above the question"
-        )
+    reasons += misplaced(text, found)
     for proposal in found:
         reasons += proposal.refused()
     question = orc.parse_question(text)
@@ -914,7 +963,8 @@ FOOTER = (
     " answer-questions skill). No other retro starts while it is open._"
 )
 NO_QUESTION = (
-    "_Nothing here waits for an answer: the comment below names the issues opened, if any._"
+    "_Nothing here waits for an answer: the comment below names the issues opened, if any. Open and"
+    " without that comment, it was cut short: the answer-questions skill says how to finish it._"
 )
 
 
@@ -975,21 +1025,33 @@ def post(
     at = re.search(rf"^\s*{re.escape(orc.QUESTION_MARK)}\s*$", text, re.MULTILINE)
     body = (text[: at.start()] if at else text).strip()
     question = text[at.start() :].strip() if at else ""
-    waiting = [raw for raw in orc.retro_issues(gh) if raw["state"] == "open"]
+    retros = orc.retro_issues(gh)
+    waiting = [raw for raw in retros if raw["state"] == "open"]
+
+    def ours(raw: dict[str, Any]) -> bool:
+        """Whether this text began it, so that a `post` cut short can go on."""
+        begun = (raw.get("body") or "").replace("\r\n", "\n")
+        recent = now - orc.stamp(raw["created_at"]) < SAVED_LIFE
+        return recent and begun.startswith(f"{body}\n\n## Numbers")
+
     said = False
     if waiting:
-        # Ours, if only what follows its opening could not be done: then finish it.
         retro = waiting[0]
         number = retro["number"]
-        comments = orc.trusted_comments(gh, f"{R}/issues/{number}")
-        said = not asks and any(orc.marked(c.get("body") or "", FILED) for c in comments)
-        ours = now - orc.stamp(retro["created_at"]) < SAVED_LIFE
-        if (comments and not said) or not ours:
+        if not ours(retro):
+            print(f"not posted: #{number} is still open, and was begun with another text")
+            return 1
+        comments = [c.get("body") or "" for c in orc.trusted_comments(gh, f"{R}/issues/{number}")]
+        if asks:
+            said = any(question in c.replace("\r\n", "\n") for c in comments)
+        else:
+            said = any(orc.marked(c, FILED) for c in comments)
+        if comments and not said:
             print(f"not posted: #{number} is still open")
             return 1
-        if not (retro.get("body") or "").replace("\r\n", "\n").startswith(f"{body}\n\n## Numbers"):
-            print(f"not posted: #{number} was begun with another text: post that one again")
-            return 1
+    elif retros and ours(retros[0]):  # GitHub closed it, but its answer was lost
+        print(f"posted #{retros[0]['number']} already, and it is closed")
+        return 0
     else:
         # Labelled as waiting in any case: if the rest fails, it isn't forgotten.
         retro = gh(

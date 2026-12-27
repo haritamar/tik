@@ -957,8 +957,9 @@ def test_post_opens_one_issue_with_its_question_as_a_comment(saved: Path) -> Non
     question = orc.latest_question([comment])
     assert question.recommended == "a"
     assert len(question.options) == 2
-    # It is open now: a second post does nothing.
-    assert retro.post(TEXT, gh, saved, others=(), now=NOW) == 1
+    # It is open now: a second post does nothing, whatever its text.
+    assert retro.post(TEXT, gh, saved, others=(), now=NOW) == 0
+    assert retro.post(QUIET, gh, saved, others=(), now=NOW) == 1
     assert len(gh.writes) == 2
 
 
@@ -1002,6 +1003,17 @@ def test_post_needs_fresh_numbers(saved: Path, tmp_path: Path) -> None:
         (INTRO + proposal(1, NO, touches="`docs/../x.py`"), "only backticked paths"),
         (INTRO + proposal(1, NO, touches="`backend/tests/`"), "too wide a folder"),
         (INTRO + proposal(1, NO) + "<!-- tik-retro-proposal 1.1 -->", "only scripts write"),
+        (INTRO + proposal(1, "no idea, ask them") + BLOCK, "takes yes or no"),
+        (INTRO + proposal(1, NO, touches="`ci.yml`"), "not a path from the repository's root"),
+        (INTRO + proposal(1, NO, depends_on="after #5 would be nicer"), "`## Depends on` has text"),
+        (QUIET.replace("- **Change:**", "Also this.\n- **Change:**"), "before its first field"),
+        # Nothing is lost silently: a proposal under another heading, or cut off by one.
+        (QUIET.replace("### Proposal 2:", "### 2."), "no heading"),
+        (QUIET.replace("### Proposal 2:", "### Second proposal:"), "a proposal's heading"),
+        (INTRO + proposal(1, NO).replace("### Proposal 1:", "### 1."), "field outside one"),
+        (INTRO + proposal(1, NO).replace("### Proposal 1:", "**Proposal 1:**"), "field outside"),
+        (INTRO + "### 1. x\n\n**Change**: y\n\nNeeds the maintainer: yes, z\n", "field outside"),
+        (INTRO + proposal(1, NO, touches="`docs/x.md`\n```\n# a comment\n```"), "no heading"),
         (QUIET + BLOCK, "though no proposal needs"),
         (INTRO + BLOCK, "though no proposal needs"),
         (QUIET + proposal(3), "no question block"),
@@ -1036,13 +1048,23 @@ def test_post_refuses(
         ({"change": "shorten the `review-pr` skill."}, ".agents/skills/review-pr"),
         ({"change": "one rule less in agents.md."}, "AGENTS.md"),
         ({"done_when": "`.github/workflows/ci.yml` runs less."}, ".github"),
+        ({"should_move": "the size of AGENTS.md."}, "AGENTS.md"),
+        ({"needs": "no, because it only drops a line of AGENTS.md"}, "AGENTS.md"),
+        ({"change": "shorten the review-pr skill."}, ".agents/skills/review-pr"),
+        ({"change": "shorten review-pr/SKILL.md."}, ".agents/skills/review-pr"),
+        ({"change": "shorten the `retro` skill."}, ".agents/skills/retro"),
+        ({"change": "less in check_privacy.py."}, "scripts/check_privacy.py"),
+        ({"touches": "`backend//src/tik/cli.py`"}, "backend/src"),
+        ({"touches": "`scripts/unstick.py`"}, "scripts/unstick.py"),
     ],
 )
 def test_a_guarded_file_needs_the_maintainer(changed: dict[str, str], named: str) -> None:
-    [reason, *_] = retro.refuse(INTRO + proposal(1, NO, **changed), "acme/tik", ())
+    no = {"needs": NO} | changed
+    [reason, *_] = retro.refuse(INTRO + proposal(1, **no), "acme/tik", ())
     assert f"`{named}`" in reason
     assert "not needing the maintainer" in reason
-    assert retro.refuse(INTRO + proposal(1, **changed) + BLOCK, "acme/tik", ()) == []
+    yes = changed | {"needs": "yes, because of that file"}
+    assert retro.refuse(INTRO + proposal(1, **yes) + BLOCK, "acme/tik", ()) == []
 
 
 def test_files_that_hold_other_things_too_are_not_guarded() -> None:
@@ -1094,6 +1116,13 @@ def test_the_next_retro_finds_one_that_was_closed_at_once(saved: Path, tmp_path:
     assert "merged" in data["last"]
 
 
+def test_a_proposal_can_wait_for_another_issue(saved: Path) -> None:
+    gh = FakeGh()
+    text = INTRO + proposal(1, NO, depends_on="#5")
+    assert retro.post(text, gh, saved, others=(), now=NOW) == 0
+    assert orc.Issue.from_api(gh.issues[1]).depends_on == [5]
+
+
 def test_no_proposal_closes_the_retro(saved: Path) -> None:
     gh = FakeGh()
     assert retro.post(INTRO, gh, saved, others=(), now=NOW) == 0
@@ -1142,6 +1171,47 @@ def test_a_post_cut_short_is_finished_without_opening_anything_twice(
     assert len(gh.comments[900]) == 1
     assert "- Proposal 1: #901\n- Proposal 2: #902" in gh.comments[900][0]["body"]
     assert gh.issues[0]["state"] == "closed"
+
+
+@pytest.mark.parametrize("lost", ["retro", "issue", "comment", "close"])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_a_lost_reply_opens_nothing_twice(lost: str, mixed: bool, saved: Path) -> None:
+    """GitHub did what was asked, but the answer never came."""
+    gh = FakeGh()
+    text = f"{INTRO}{proposal(1, NO)}{proposal(2)}{BLOCK}" if mixed else QUIET
+
+    def flaky(path: str, *args: str) -> Any:
+        before = len(gh.issues)
+        made = gh(path, *args)
+        done = {
+            "retro": before == 0 and len(gh.issues) == 1,
+            "issue": before == 1 and len(gh.issues) == 2,
+            "comment": bool(args) and path.endswith("/comments"),
+            "close": "PATCH" in args,
+        }
+        if done[lost]:
+            raise orc.GhError(1, ["gh", "api", path], "", "HTTP 502")
+        return made
+
+    first = 0 if mixed and lost == "close" else 1  # a retro that asks isn't closed
+    if lost == "retro":
+        with pytest.raises(orc.GhError):
+            retro.post(text, flaky, saved, others=(), now=NOW)
+    else:
+        assert retro.post(text, flaky, saved, others=(), now=NOW) == first
+    assert retro.post(text, gh, saved, others=(), now=NOW) == 0
+    assert [i["number"] for i in gh.issues] == ([900, 901] if mixed else [900, 901, 902])
+    assert len(gh.comments[900]) == 1
+    assert gh.issues[0]["state"] == ("open" if mixed else "closed")
+
+
+def test_the_same_text_much_later_is_another_retro(saved: Path, tmp_path: Path) -> None:
+    gh = FakeGh()
+    assert retro.post(QUIET, gh, saved, others=(), now=NOW) == 0
+    later = NOW + timedelta(hours=4)
+    retro.show_numbers(FakeGh(), saved=saved, now=later, root=tmp_path)
+    assert retro.post(QUIET, gh, saved, others=(), now=later) == 0
+    assert gh.issues[3]["labels"] == [{"name": "retro"}]
 
 
 def test_naming_this_repository_is_fine() -> None:

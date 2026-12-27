@@ -82,7 +82,7 @@ Each also says whether it **needs the maintainer** (#547), and why. It does when
   the cause.
 
 Otherwise it doesn't, and the maintainer wants not to be asked. When in doubt, it does. `post` refuses
-a "no" that names a file which mostly holds those rules or checks, or the app (`GUARDED` in
+a "no" that names (anywhere but in its evidence) a file which mostly holds those rules or checks, or the app (`GUARDED` in
 `scripts/retro.py`: `AGENTS.md`, `.github/`, the `review-pr` skill and others). It can't tell for a file
 that holds them among much else, such as `ship-pr` or `scripts/orchestrate.py`: go by the part you change.
 
@@ -108,7 +108,7 @@ A line per change: did its number move? ("This is the first retro." for the firs
 - **Should move:** which number, from what to what.
 - **Needs the maintainer:** no, because it changes only ...
 - **Done when:** what a worker can check, with the tests and the plan section to update.
-- **Touches:** `scripts/dashboard.py`, `backend/tests/test_dashboard.py`
+- **Touches:** `scripts/orchestrate.py`, `backend/tests/test_orchestrate.py`
 
 ### Proposal 2: another short name
 
@@ -133,8 +133,9 @@ proposals that need the maintainer, and list the combinations of them that make 
 none (also with no proposal at all), leave the block out: the retro is then closed at once.
 
 A proposal marked "no" becomes the issue a worker builds from, so its Change must read on its own;
-"Done when" and "Touches" are needed only there, and "Touches" takes only backticked paths, as in
-`ship-pr` (step 0).
+"Done when" and "Touches" are needed only there, and "Touches" takes only backticked paths from the
+repository's root, as in `ship-pr` (step 0). When another issue must merge first, add
+`- **Depends on:** #N`. Keep the example's headings and fields exactly, with the proposals last.
 
 If `post` refuses the text, it says why: fix that and run it again. Never change a "yes" to a "no", or
 leave a file out, only to get past it. If GitHub fails halfway, post the same text again: it goes on

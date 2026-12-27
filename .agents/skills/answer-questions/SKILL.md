@@ -133,7 +133,9 @@ Then relabel:
   new one in your own words if the maintainer wants it done);
 - a retro's issue (label `retro`) never gets `ready`. Its question is only about the proposals that
   need the maintainer: the others are issues already, named above the question, so don't open them
-  again (#547). Open an ordinary issue for each approved
+  again (#547). If no comment names them, posting was cut short: look for open and closed issues that say
+  "Proposal N of the retro #R", open the missing ones (its proposals marked "no"), name them all in a
+  comment, and ask about the others or close it. Open an ordinary issue for each approved
   change (`ship-pr`, step 0: the proposal's change, evidence and the number it should move, with its
   own status label), name them in a comment on the retro, or say that none was approved, and close it.
   It keeps `needs-maintainer` until then, and no other retro starts while it is open;
