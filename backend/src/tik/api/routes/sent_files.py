@@ -28,7 +28,7 @@ from tik.api.deps import (
     WritablePortfolioDep,
     WritableSessionDep,
 )
-from tik.api.errors import ApiError, not_found
+from tik.api.errors import ApiError, FileApiError, not_found
 from tik.api.guard import NoRebuild, no_rebuild, rebuild_active
 from tik.api.import_queue import kick
 from tik.api.routes.connector import NO_STORE, AssistantDep
@@ -64,7 +64,7 @@ def _not_open() -> ApiError:
 
 
 def _too_large(limit: int) -> ApiError:
-    return ApiError(
+    return FileApiError(
         413, FileCode.FILE_TOO_LARGE,
         f"The file is larger than {limit // MB} MB, the most tik takes this way. Nothing was kept. "
         "Ask the person to add it on Data in tik.",

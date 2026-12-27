@@ -33,6 +33,7 @@ from tik.db.enums import (
     SecurityKind,
     TransactionType,
 )
+from tik.file_codes import FileCode
 from tik.importers.safezip import SafeZip, UnsafeZipError
 from tik.importers.workbook import (
     MAX_EXPONENT,
@@ -94,7 +95,7 @@ class UnreadReportError(ParseError):
     """A report tik recognises but doesn't read yet, by design (not a failure to log): `code`
     is the answer's code, which the UI words."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: FileCode, message: str) -> None:
         super().__init__(message)
         self.code = code
 

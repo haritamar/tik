@@ -35,7 +35,7 @@ from sqlalchemy import text as sql
 from sqlalchemy.orm import Session
 
 from tik.access import lock_portfolio, still_manages
-from tik.api.errors import ApiError, ErrorOut
+from tik.api.errors import ApiError, FileErrorOut
 from tik.api.launch import launch, mark_launch_failed
 from tik.api.previews import (
     PREVIEW_BY,
@@ -470,8 +470,8 @@ def process(db: Database, settings: Settings, import_id: int) -> None:
             _fail(session, settings, import_id, file, e)
 
 
-def _uploader_left(imp: Import) -> ErrorOut:
-    return ErrorOut(
+def _uploader_left(imp: Import) -> FileErrorOut:
+    return FileErrorOut(
         code=UPLOADER_LEFT,
         message=f"{imp.file_name}: whoever added it no longer manages this portfolio",
     )
@@ -488,7 +488,7 @@ def _fail(
     file: ReportFile | None,
     exc: Exception | None,
     *,
-    error: ErrorOut | None = None,
+    error: FileErrorOut | None = None,
 ) -> None:
     """Leave a file failed with its reason, `error` or the one `exc` becomes (in a fresh
     transaction: what it was staging is rolled back), and let go of its raw copy if nothing else

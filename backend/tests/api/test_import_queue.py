@@ -27,6 +27,7 @@ from tik.db.base import ValueTooLong
 from tik.db.enums import ImportStatus, JobKind, JobStatus, Role
 from tik.db.models import Account, ErrorLog, Import, Job, Membership, Portfolio, User
 from tik.db.session import Database
+from tik.file_codes import FileCode
 from tik.importers.base import ParseError, UnreadReportError
 from tik.ingest import queue
 from tik.ingest.raw_store import sha256_hex
@@ -400,7 +401,7 @@ def test_each_failure_is_told_as_the_upload_told_it(
         "refused.csv": ImportError_("these rows belong to another account"),
         "long.csv": ValueTooLong("transactions.security_key"),
         "parse.csv": ParseError("row 3: no date"),
-        "unread.csv": UnreadReportError("policy_quarterly_not_read", "isn't read yet"),
+        "unread.csv": UnreadReportError(FileCode.POLICY_QUARTERLY_NOT_READ, "isn't read yet"),
         "bug.csv": RuntimeError("bug"),
     }
 
