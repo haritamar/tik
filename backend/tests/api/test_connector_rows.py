@@ -707,6 +707,39 @@ def test_a_bill_leaves_the_rent_before_it_in_place_and_a_statement_asks_about_it
         ("rent", D(4000)), ("management_fee", D(-320)), ("withdrawal", D(-3180))]  # fmt: skip
 
 
+def test_income_tax_on_the_rent_and_its_refund(ready: Assistant) -> None:
+    """Tax a manager withheld is money out of the cash they hold, and a refund the owner got is
+    not. Each has its own stated total, and a row sent again weeks later is asked about (#465)."""
+    a, b, home = ready, ready.browser, flat(ready)
+    lines = [of_home("rent", "4000", "2025-04-01", through="manager"),
+             of_home("income_tax", "400", "2025-04-01", through="manager", note="2025, Israel"),
+             of_home("withdrawal", "3600", "2025-04-09"),
+             of_home("income_tax_refund", "150", "2025-04-20", through="owner")]  # fmt: skip
+
+    def stated(**amounts: str) -> list[dict[str, str]]:
+        return [{"what": w, "currency": "ILS", "amount": n} for w, n in amounts.items()]
+
+    wrong = stated(income_tax="450", income_tax_refund="100")
+    data, _ = stage(a, home, *lines, covers=None, totals=wrong)
+    assert [(t["what"], t["stated"], t["rows_come_to"]) for t in data["totals_differ"]] == [
+        ("income_tax", "450", "400"), ("income_tax_refund", "100", "150")]  # fmt: skip
+    right = stated(money_in="4000", money_out="400", payout="3600", income_tax="400",
+                   income_tax_refund="150")  # fmt: skip
+    data, _ = stage(a, home, *lines, covers=None, totals=right, replaces=data["id"])
+    assert data["totals_differ"] == data["asked_about"] == data["to_settle"] == []
+    assert commit(b.client, number(data)).status_code == 200
+    assert home_rows(a) == [("rent", D(4000)), ("income_tax", D(-400)), ("withdrawal", D(-3600)),
+                            ("income_tax_refund", D(150))]  # fmt: skip
+
+    again = [of_home("income_tax", "400", "2025-05-16", through="owner"),
+             of_home("income_tax_refund", "150", "2025-06-04", through="owner"),
+             of_home("income_tax", "150", "2025-04-20", through="owner")]  # fmt: skip
+    data, _ = stage(a, home, *again, covers=None, source="the authority's letter")
+    assert [(q["row"], q["property_item"], q["day"]) for q in data["asked_about"]] == [
+        (1, "income_tax", "2025-04-01"), (2, "income_tax_refund", "2025-04-20")]  # fmt: skip
+    assert "'through'" in refusal(a, home, of_home("income_tax", "9", "2025-05-01"), covers=None)
+
+
 def test_what_a_propertys_rows_cant_be(ready: Assistant) -> None:
     a, home = ready, flat(ready)
     bill = of_home("repair", "500", "2025-03-10", through="owner")

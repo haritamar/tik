@@ -31,12 +31,14 @@ from tik.db.enums import (
     ImportStatus,
     Institution,
     KindSource,
+    PropertyItem,
     Role,
     SecurityKind,
     TransactionType,
 )
 from tik.db.models import Account, Import, LoanNotice, LoanYear, Portfolio, Security, Transaction
 from tik.importers.manual import ACTIONS, PROPERTY_ACTIONS
+from tik.ingest.added_checks import ALIKE_DAYS, RARE_DAYS
 from tik.reconcile import fund_questions, health
 from tik.reconcile.freshness import local_today
 
@@ -917,6 +919,23 @@ def test_the_instructions(a: Assistant) -> None:
     assert sent == ACTIONS.keys() | {str(item) for item in PROPERTY_ACTIONS}
     wrong = a.call("get_instructions", about="passwords").json()["result"]
     assert wrong["isError"] is True
+
+
+def test_what_is_said_of_income_tax_and_of_duplicates() -> None:
+    """Income tax on the rent is no running cost, and the days apart are those tik checks by
+    (#408, #465)."""
+    told = PROPERTY_ROW_ACTIONS
+    assert "never tax on income" in told[PropertyItem.PROPERTY_TAX]
+    assert "no running cost" in told[PropertyItem.INCOME_TAX]
+    rows = TEXTS["property_rows"]
+    assert any("income tax" in line and "Never split it yourself" in line for line in rows.ask)
+    [alike] = [line for line in rows.checks if "looks like a movement" in line]
+    assert f"at most {ALIKE_DAYS} days apart, or {RARE_DAYS} for" in alike
+    rare, monthly = alike.split("The person says")
+    for name in ("repair", "improvement", "property tax", "income tax or its refund",
+                 "accounting", "deposit"):  # fmt: skip
+        assert name in rare
+    assert "insurance" not in rare and "Rent, a manager's fee, insurance and other" in monthly
 
 
 def test_nobody_is_told_to_collect_data_from_a_website_that_forbids_it(a: Assistant) -> None:

@@ -1845,6 +1845,10 @@ def test_the_demos_mortgage_asks_for_one_notice(
     assert flat["mortgage"]["missing_notices"] == []
     assert figures["cash_on_cash"]["end"] == f"{TODAY.year - 1}-12-31"
     assert figures["cash_on_cash"]["rate"] is not None
+    # A tenth of a year's rent, paid the January after it; some of the first was given back.
+    taxes = [(p["end"][:4], float(p["income_tax"])) for p in figures["periods"] if p["income_tax"]]
+    assert len(taxes) >= 4 and all(tax > 0 for _, tax in taxes)
+    assert float(figures["income_tax"]) == sum(tax for _, tax in taxes)
     # It was last checked against sales of similar homes.
     sold = flat["values"][-1]
     assert sold["kind"] == flat["estimate"]["checked_kind"] == "comparable_sales"

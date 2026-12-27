@@ -1,11 +1,10 @@
-"""The income tax on a property's rent, and its refund (#465): tax, and no running cost. Nothing
-writes these rows in the release that adds them, so the tests store them as a file will. Invented
-values."""
+"""The income tax on a property's rent, and its refund (#465): tax, and no running cost.
+Invented values."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal as D
 from typing import Any
 
@@ -14,21 +13,22 @@ from fastapi.testclient import TestClient
 
 from tik.api.main import create_app
 from tik.cli import main
-from tik.db.enums import PropertyItem, TransactionType
-from tik.db.models import Import, Transaction
+from tik.db.enums import PropertyItem
 from tik.importers.base import ParsedTransaction
 from tik.ingest.added_checks import RARE_DAYS, _alike
 
+from .api.test_imports import commit, staged, upload
 from .api.test_properties import add, get
 from .api.test_property_figures import figures
-from .api.test_routes import database
 from .test_mortgage_figures import statement
-from .test_property_rows import BOUGHT, get_rows, save, value
+from .test_property_rows import BOUGHT, get_rows, rows_file, save, value
 
 TAX, REFUND = PropertyItem.INCOME_TAX, PropertyItem.INCOME_TAX_REFUND
 VIEWS = ("net", "pre_tax", "gross_of_fees")
 COSTS = "01/01/2023,purchase_costs,owner,ILS,50000,,"
 RENT = "01/01/2024,rent,owner,ILS,{},,"
+TAXED = "01/01/2024,income_tax,owner,ILS,40000,,"
+REFUNDED = "01/01/2024,income_tax_refund,owner,ILS,40000,,"
 
 
 @pytest.fixture
@@ -36,27 +36,6 @@ def client() -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
         c.post("/api/portfolios", json={"name": "Dana"})
         yield c
-
-
-def pay(client: TestClient, home: int, item: PropertyItem, day: str, amount: int,
-        through: str = "owner", portfolio: int = 1) -> None:  # fmt: skip
-    """A row of tax: below zero when paid, above when given back."""
-    paid = item is TAX
-    with database(client).sessions() as session:
-        name = f"{item}-{day}-{through}"
-        imp = Import(portfolio_id=portfolio, account_id=home, institution="manual", file_name=name,
-                     file_sha256=name, raw_path="", imported_at=datetime.now(UTC),
-                     status="committed")  # fmt: skip
-        session.add(imp)
-        session.flush()
-        session.add(Transaction(
-            account_id=home, import_id=imp.id, fingerprint=name, value_date=date.fromisoformat(day),
-            type=TransactionType.TAX if paid else TransactionType.TAX_REFUND,
-            raw_action=f"manual: {item}", currency="ILS", amount_ccy=D(-amount if paid else amount),
-            commission=D(0), custody_fee=D(0), tax_il=D(0), tax_foreign=D(0), raw_json={},
-            property_item=item, outside_cash=through == "owner",
-        ))  # fmt: skip
-        session.commit()
 
 
 def rates(client: TestClient, **params: str) -> dict[str, float]:
@@ -83,7 +62,7 @@ def test_tax_the_owner_paid(client: TestClient, capsys: pytest.CaptureFixture[st
     value(client, home, "2024-12-31", "1204500")
     save(client, COSTS, RENT.format(100000))
     without = rates(client)
-    pay(client, home, TAX, "2024-01-01", 40000)
+    save(client, COSTS, RENT.format(100000), TAXED)
     after = rates(client)
     assert after["net"] == pytest.approx(0.1, abs=1e-6)
     assert after["pre_tax"] == pytest.approx(without["net"]) and without["net"] > 0.11
@@ -107,7 +86,7 @@ def test_tax_given_back_to_the_owner(client: TestClient) -> None:
     value(client, home, "2024-12-31", "1204500")
     save(client, COSTS, RENT.format(20000))
     without = rates(client)
-    pay(client, home, REFUND, "2024-01-01", 40000)
+    save(client, COSTS, RENT.format(20000), REFUNDED)
     after = rates(client)
     assert after["net"] == pytest.approx(0.1, abs=1e-6)
     assert after["pre_tax"] == pytest.approx(without["net"]) and without["net"] < 0.09
@@ -129,16 +108,15 @@ def test_tax_through_a_manager(
     value(client, home, "2024-12-31", "1154500")
     rows = [COSTS, f"01/07/2023,rent,manager,ILS,{rent + 10000},,",
             "01/01/2024,withdrawal,,ILS,60000,,"]  # fmt: skip
-    save(client, *rows)
-    pay(client, home, item, "2023-07-01", 8000, "manager")
+    save(client, *rows, f"01/07/2023,{item},manager,ILS,8000,,")
     after = rates(client)
     assert after["net"] == pytest.approx(0.1, abs=1e-6)
     assert after["gross_of_fees"] == pytest.approx(after["net"])
     assert D(figures(client, home)["held"]) == 50000
-    with database(client).sessions() as session:
-        session.query(Transaction).filter_by(property_item=item).delete()
-        session.commit()
-    save(client, *rows, f"01/07/2023,{instead},,ILS,8000,,")
+    file = rows_file(*rows, f"01/07/2023,{instead},,ILS,8000,,")
+    imp = staged(upload(client, **{"home.csv": file})["home.csv"])
+    done = commit(client, imp["id"], confirm_removals=True)  # the tax goes
+    assert done.status_code == 200, done.text
     assert after["pre_tax"] == pytest.approx(rates(client)["net"])
     assert (after["pre_tax"] > after["net"]) is (item is TAX)
 
@@ -148,15 +126,16 @@ def test_the_propertys_own_figures_are_before_it(client: TestClient) -> None:
     """Net rent and every rate of the year stay as they were; only the XIRR moves. The tax counts in
     the year it was paid."""
     home = add(client, first_value=BOUGHT)["account_id"]
-    save(client, "01/06/2023,rent,owner,ILS,50000,,", "02/06/2023,property_tax,owner,ILS,500,,",
-         "01/06/2024,rent,owner,ILS,50000,,")  # fmt: skip
+    rows = ["01/06/2023,rent,owner,ILS,50000,,", "02/06/2023,property_tax,owner,ILS,500,,",
+            "01/06/2024,rent,owner,ILS,50000,,"]  # fmt: skip
+    save(client, *rows)
     before = figures(client, home)
     assert before["income_tax"] is None and before["net_rent"] == "99500"
     assert {p["income_tax"] for p in before["periods"]} == {None}
 
-    pay(client, home, TAX, "2023-08-01", 3000)
-    pay(client, home, TAX, "2024-02-01", 1000, "manager")
-    pay(client, home, REFUND, "2024-09-01", 1200)
+    save(client, *rows, "01/08/2023,income_tax,owner,ILS,3000,,",
+         "01/02/2024,income_tax,manager,ILS,1000,,",
+         "01/09/2024,income_tax_refund,owner,ILS,1200,,")  # fmt: skip
     after = figures(client, home)
     assert D(after["income_tax"]) == 2800
     taxes = [p["income_tax"] for p in after["periods"]]
@@ -173,19 +152,20 @@ def test_the_propertys_own_figures_are_before_it(client: TestClient) -> None:
 def test_cash_on_cash_is_before_it(client: TestClient) -> None:
     """100,000 of rent less 66,000 of payments is 34,000, with 9,000 of tax that year or without."""
     home = add(client, first_value=BOUGHT)["account_id"]
-    save(client, "01/03/2023,rent,owner,ILS,100000,,")
+    rent = "01/03/2023,rent,owner,ILS,100000,,"
+    save(client, rent)
     statement(client, home, 2023, "550000", {"2023-07-15": "66000"},
               principal="50000", interest="16000")  # fmt: skip
     before = figures(client, home)["cash_on_cash"]
     assert D(before["left"]) == 34000 and before["rate"] is not None
-    pay(client, home, TAX, "2023-08-01", 9000)
+    save(client, rent, "01/08/2023,income_tax,owner,ILS,9000,,")
     after = figures(client, home)
     assert after["cash_on_cash"] == before and D(after["income_tax"]) == 9000
 
 
 def test_a_home_lived_in_shows_none(client: TestClient) -> None:
     home = add(client, occupancy="lived_in")["account_id"]
-    pay(client, home, TAX, "2023-08-01", 3000)
+    save(client, "01/08/2023,income_tax,owner,ILS,3000,,")
     found = figures(client, home)
     assert found["income_tax"] is found["periods"][0]["income_tax"] is None
     assert len(get_rows(client, property_item="income_tax")) == 1
