@@ -193,7 +193,7 @@ jobs:
     timeout-minutes: ${{ inputs.postgres == 'all' && 90 || 25 }}
     strategy:
       fail-fast: false
-      matrix: { part: [1, 2] }
+      matrix: { part: [1, 2, 3] }
     defaults: { run: { working-directory: backend } }
     env:
       PG_SERVER_URL: postgresql+psycopg://postgres:pg@127.0.0.1:5432/postgres
@@ -267,11 +267,17 @@ jobs:
       - name: Generated client must match the committed one
         run: git diff --exit-code -- backend/openapi.json frontend/src/api/schema.d.ts
 
+  # The end-to-end tests, in parts as `backend` is (#546), each with servers and data of its own:
+  # Playwright's `--shard` cuts its list of tests, which goes project by project, so with two parts
+  # one has the Hebrew projects and the other the English ones.
   e2e:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: { part: [1, 2] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -280,14 +286,15 @@ jobs:
       - run: cd backend && uv sync --locked
       - run: cd frontend && npm ci && npx playwright install --with-deps chromium
       - run: cd frontend && npm run build
-      - run: cd frontend && npx playwright test
+      - run: cd frontend && npx playwright test --shard=${{ matrix.part }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-traces
+          name: playwright-traces-${{ matrix.part }}
           path: |
             frontend/playwright-report
             frontend/test-results
+          overwrite: true # by a re-run
           retention-days: 7
 
   pre-commit:
