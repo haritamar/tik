@@ -89,9 +89,16 @@ class Outdated:
 # ---- What is known of an account
 
 
+def _kept(account: Account) -> bool:
+    """Whether a page works the account out once. Not a property: a trial
+    (`property_value.trying`) changes what it is worth within one market, and it has no reports
+    that could disagree."""
+    return account.account_kind is not AccountKind.PROPERTY
+
+
 def _loaded(session: Session, account: Account, market: Market | None) -> AccountData:
-    """The account with all its data, read once per `market` (one page)."""
-    if market is None:
+    """The account with all its data, read once per `market` (one page), but a property."""
+    if market is None or not _kept(account):
         return AccountData.load(session, account)
     key = ("loaded", account.id)
     if key not in market.accounts:
@@ -105,8 +112,8 @@ def checked(session: Session, account: Account, market: Market | None = None) ->
     """The account with the latest data that passes its checks (all of it, for a complete
     account); None when none does. For what is computed row by row (costs, a security's return),
     where one unpriced security mustn't cut the history of the others. Worked out once per `market`
-    (one page), when it is given."""
-    if market is None:
+    (one page), when it is given, but a property each time."""
+    if market is None or not _kept(account):
         return _checked(session, account, None)
     key = ("checked", account.id)
     if key not in market.accounts:
