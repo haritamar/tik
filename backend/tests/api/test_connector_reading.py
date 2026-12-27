@@ -891,6 +891,17 @@ def test_a_number_with_letters_is_hidden_however_it_is_written() -> None:
             assert hide_parts(other, [number]) == other
 
 
+def test_a_run_of_digits_is_hidden_whole_around_a_number() -> None:
+    for name, numbers in (
+        ("Loan 456 123-456", ["123456"]),
+        ("Loan 991-234-567", ["9912345678", "2345"]),
+        ("Loan 123-456-789", ["123456", "456789"]),
+        ("Loan AB-123456-789", ["AB123456"]),
+        ("Loan 789-123456-AB", ["123456AB"]),
+    ):
+        assert hide_parts(name, numbers) == f"Loan {HIDDEN}", name
+
+
 def test_the_instructions(a: Assistant) -> None:
     a.connect(pid(a.browser))
     for about, stored in TEXTS.items():
