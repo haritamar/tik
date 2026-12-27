@@ -18,7 +18,7 @@ import {
 import { Note } from "./ui";
 
 // Better prices: a fund or a bond tik priced between two known prices on days it was held (its old
-// prices; Funder keeps about a year, and Yahoo a bond's last day) can be made exact with its price
+// prices; Funder keeps about a year, or five of a bond, and Yahoo a bond's last day) can be made exact with its price
 // history from Maya, or for a bond from TASE's site, which the person downloads by hand (tik can't
 // fetch it). So can one with no price at all on those days, which cuts
 // its account's history: the file brings that back (#39). The same upload as the reports takes the file. Not a

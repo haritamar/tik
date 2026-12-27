@@ -24,8 +24,8 @@ function toAddReports(e: { preventDefault: () => void }) {
   }
 }
 
-/** The reason's sentence, then what the user can do. `funds`: the source is Funder's, which
- * prices Israeli mutual funds, whose price file from Maya can be added instead. */
+/** The reason's sentence, then what the user can do. `funds`: Funder's pages of Israeli
+ * mutual funds, whose price file from Maya can be added instead (not its pages of bonds). */
 export function Reason({
   reason,
   funds = false,

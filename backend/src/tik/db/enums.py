@@ -358,7 +358,7 @@ class CashSource(StrEnum):
 
 class PriceSource(StrEnum):
     YFINANCE = "yfinance"
-    FUNDER = "funder"  # Israeli mutual funds, read from funder.co.il fund pages
+    FUNDER = "funder"  # Israeli mutual funds and bonds, read from funder.co.il
     GSHEET = "gsheet"
     HOLDINGS_REPORT = "holdings_report"
     TRANSACTION = "transaction"  # approximate: a nearby trade's price

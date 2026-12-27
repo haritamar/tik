@@ -1,11 +1,11 @@
 """A bond's price history, downloaded by hand from its page on TASE's market site.
 
-Between two holdings reports a bond's price is estimated: Yahoo has only its latest day, and Maya
-has fund pages only. market.tase.co.il has every day's closing price ("end of day" history), in a
-CSV the person downloads in their browser. tik never fetches it, so this is a file import like a
-fund's from Maya (`tik.marketdata.maya`): parsed here, checked against the prices already
-stored, kept in the raw store and stored as `PriceSource.TASE_FILE`. See
-docs/plan/08-market-data.md, "Prices".
+Between two holdings reports a bond's price is estimated where Funder's page of it doesn't reach (or
+isn't read: on a server): Yahoo has only its latest day, and Maya has fund pages only.
+market.tase.co.il has every day's closing price ("end of day" history), in a CSV the person
+downloads in their browser. tik never fetches it, so this is a file import like a fund's from Maya
+(`tik.marketdata.maya`): parsed here, checked against the prices already stored, kept in the raw
+store and stored as `PriceSource.TASE_FILE`. See docs/plan/08-market-data.md, "Prices".
 
 The file: UTF-8 with a BOM; a title with the security's name, a line with the range of dates, one
 header row, then a row a day, newest first. A row can stop after `מספר עסקאות`, without the last
@@ -43,7 +43,6 @@ from tik.marketdata.maya import (
     CURRENCY,
     ISRAEL,
     RAW_SUFFIX,
-    STALE_REPORT_DAYS,
     TOLERANCE,
     Comparison,
     Mismatch,
@@ -55,7 +54,7 @@ from tik.marketdata.maya import (
     stored_prices,
 )
 from tik.marketdata.names import display_names
-from tik.marketdata.prices import BOND_TOLERANCE, in_major
+from tik.marketdata.prices import BOND_TOLERANCE, STALE_REPORT_DAYS, in_major
 from tik.marketdata.tase import tase_number
 from tik.notes import Note
 from tik.text import normalize_text, plain_name

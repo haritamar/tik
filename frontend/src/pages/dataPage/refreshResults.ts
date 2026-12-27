@@ -28,6 +28,8 @@ export interface ProblemCard {
   items: { id: number | null; name: string }[] | null;
   /** The source the card is about (a code `data.refresh.providers` words). */
   provider: string;
+  /** Funder's pages of mutual funds failed: a Maya price file can stand in (not for a bond). */
+  funds: boolean;
 }
 
 /** The reasons a failure can have: each has wording in both languages. */
@@ -80,13 +82,21 @@ function cardsOf(problems: readonly RefreshResult[]): ProblemCard[] {
   for (const result of problems) {
     const grouped = groupedItem(result);
     if (grouped) {
-      const key = `${result.code}|${grouped.provider}|${reasonOf(result) ?? "other"}`;
+      const page = str(result.params.page); // a bond's page: other advice than a fund's
+      const key = `${result.code}|${grouped.provider}|${reasonOf(result) ?? "other"}${page && `|${page}`}`;
       const found = byKey.get(key);
       if (found?.items) {
         if (!found.items.some((i) => i.id === grouped.item.id && i.name === grouped.item.name))
           found.items.push(grouped.item);
       } else {
-        const card = { key, result, items: [grouped.item], provider: grouped.provider };
+        const card = {
+          key,
+          result,
+          items: [grouped.item],
+          provider: grouped.provider,
+          funds:
+            result.code === "prices_failed" && grouped.provider === "funder" && page !== "bond",
+        };
         byKey.set(key, card);
         cards.push(card);
       }
@@ -96,6 +106,7 @@ function cardsOf(problems: readonly RefreshResult[]): ProblemCard[] {
         result,
         items: null,
         provider: "",
+        funds: false,
       });
     }
   }

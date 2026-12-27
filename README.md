@@ -116,7 +116,7 @@ add (below). Market data is fetched when tik starts
   hold. A request carries the security's ticker (and, for a foreign security with no known ticker,
   its ISIN) and a date range, which can start at your first transaction in it. Yahoo also sets
   cookies, as it does in a browser.
-- **Funder** (funder.co.il): the number of each Israeli mutual fund you hold, to read its price.
+- **Funder** (funder.co.il): the number of each Israeli mutual fund and bond you hold, to read its price.
 - **Bank of Israel** (edge.boi.gov.il), for exchange rates: the currencies you hold and a date range
   that starts shortly before your earliest transaction or property value.
 - **Central Bureau of Statistics** (api.cbs.gov.il), for the consumer price index, which says nothing

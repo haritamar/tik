@@ -17,7 +17,7 @@ from tik.marketdata import catalog, edit, prices
 from tik.marketdata.edit import set_ticker
 from tik.marketdata.refresh import History, Quotes, RefreshReport, refresh_prices
 
-from .test_prices import holding, security
+from .test_prices import holding, no_page, security
 
 REPORT_DAY = date(2025, 3, 6)
 # First needed ten days before the report; the old ticker's closes are from all of it.
@@ -63,7 +63,7 @@ def found(session: Session) -> Security:
 
 def refresh(session: Session, history: History, today: date = TODAY) -> RefreshReport:
     report = RefreshReport()
-    refresh_prices(session, history, today, report)
+    refresh_prices(session, history, today, report, no_page)
     session.flush()
     return report
 
@@ -187,10 +187,10 @@ def test_a_rebuilt_catalog_has_a_new_symbol(
     for known in ("BND.TA", None):
         bond.priced_ticker = known
         report = refresh(session, trading)
-        assert not report.failed and codes(report) == ["prices_new"]
+        assert not report.failed and codes(report) == ["prices_new", "funder_no_bond"]
         assert list(stored(session, bond)) == OLD_DAYS[1:]
     report = refresh(session, Yahoo(BND2_TA=latest(TODAY, "10010")))
-    assert codes(report) == ["ticker_changed", "prices_new"]
+    assert codes(report) == ["ticker_changed", "prices_new", "funder_no_bond"]
     assert stored(session, bond) == {TODAY: D(10010)}
 
 

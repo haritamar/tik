@@ -482,6 +482,11 @@ def holding(session: Session, sec: Security, as_of: date, price: str | None) -> 
     return snap
 
 
+def no_page(url: str) -> str:
+    """Funder without a page for the number, such as a bond it doesn't know."""
+    raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
+
+
 class History:
     def __init__(self, closes: dict[date, D] | Exception, currency: str | None = "ILA") -> None:
         self.closes, self.currency = closes, currency
@@ -735,11 +740,11 @@ def test_a_thinly_traded_bonds_last_trade_is_no_wrong_ticker(session: Session, c
     assert ticker_for(bond) == BOND_TICKER
     holding(session, bond, date(2025, 3, 6), "10000")
     report = RefreshReport()
-    refresh_prices(session, History({date(2025, 3, 6): D(close)}), TODAY, report)
+    refresh_prices(session, History({date(2025, 3, 6): D(close)}), TODAY, report, no_page)
     assert not report.failed, report.lines
     assert stored(session) == {date(2025, 3, 6): D(close)}
     # The next days aren't lost either, though the report stays the latest.
-    refresh_prices(session, History({date(2025, 3, 10): D("10650")}), TODAY, report)
+    refresh_prices(session, History({date(2025, 3, 10): D("10650")}), TODAY, report, no_page)
     assert not report.failed, report.lines
     assert stored(session) == {date(2025, 3, 6): D(close), date(2025, 3, 10): D("10650")}
 
@@ -759,7 +764,7 @@ def test_a_bonds_unit_error_still_fails(
 ) -> None:
     holding(session, security(**BOND), date(2025, 3, 6), "10000")
     report = RefreshReport()
-    refresh_prices(session, History({date(2025, 3, 6): D(close)}, currency), TODAY, report)
+    refresh_prices(session, History({date(2025, 3, 6): D(close)}, currency), TODAY, report, no_page)
     assert report.failed and message in report.lines[0]
     assert stored(session) == {}
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 import warnings
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -87,6 +88,9 @@ PROVIDERS = {PriceSource.YFINANCE: "yahoo", PriceSource.FUNDER: "funder",
              PriceSource.GSHEET: "google", PriceSource.MAYA_FILE: "maya_file",
              PriceSource.TASE_FILE: "tase_file",
              PriceSource.OTHER_LISTING: "other_listing"}  # fmt: skip
+
+
+BOND_PAGE = "bond"  # a note's `page`: Funder's prices from a bond's page, not a fund's
 
 
 @dataclass(frozen=True)
@@ -595,21 +599,39 @@ def label(security: Security) -> str:
     return f"{security.name} ({security.tase_number or security.symbol or security.id})"
 
 
+def _funder_page(get: Get, url: str, what: str) -> str:
+    """The page, or `NotOnFunder` when Funder has none for `what` (it redirects to its 404 page)."""
+    try:
+        return get(url)
+    except urllib.error.HTTPError as e:
+        e.close()  # a temp file wrapper: warns when left open
+        if 300 <= e.code < 400 or e.code == 404:
+            to = urllib.parse.urlsplit((e.headers and e.headers.get("Location")) or "").path
+            if to and to.rstrip("/") == urllib.parse.urlsplit(url).path:
+                raise funder.FunderError("Funder moved its pages to another address") from e
+            raise funder.NotOnFunder(f"Funder has no {what}") from e
+        raise
+
+
 def funder_history(get: Get, number: str, pages: list[str] | None = None) -> History:
     """Funder as a History: one page holds about a year of prices, whatever the range. The page
     is appended to `pages` (if given) so the caller can read more from it without a new request."""
 
     def fetch(_symbol: str, _start: date, _end: date) -> Quotes:
-        try:
-            html = get(funder.fund_url(number))
-        except urllib.error.HTTPError as e:
-            e.close()  # a temp file wrapper: warns when left open
-            if 300 <= e.code < 400 or e.code == 404:
-                raise funder.NotOnFunder(f"Funder has no fund {number}") from e
-            raise
+        html = _funder_page(get, funder.fund_url(number), f"fund {number}")
         if pages is not None:
             pages.append(html)
         return Quotes(funder.parse_fund_page(html), funder.CURRENCY)
+
+    return fetch
+
+
+def funder_bond_history(get: Get, number: str) -> History:
+    """A bond's page on Funder as a History: about five years of closing prices."""
+
+    def fetch(_symbol: str, _start: date, _end: date) -> Quotes:
+        html = _funder_page(get, funder.bond_url(number), f"bond {number}")
+        return Quotes(funder.parse_bond_page(html, number), funder.CURRENCY)
 
     return fetch
 
@@ -621,14 +643,23 @@ def price_ticker(session: Session, security: Security) -> str | None:
 
 
 def funder_number(session: Session, security: Security) -> str | None:
-    """The TASE number to ask Funder for when the security is priced from Funder: its ticker is
-    `funder.FUNDER` (set, or by default for a number the catalog doesn't know) and its number is a
-    TASE number (`tase.tase_number`). The one place that decides it: the normal refresh, the
-    hosted skip and `--funds` all use it."""
+    """The TASE number to ask Funder's fund page for when the security is priced from Funder: its
+    ticker is `funder.FUNDER` (set, or by default for a number the catalog doesn't know) and its
+    number is a TASE number (`tase.tase_number`). Never for a bond, which has another page
+    (`funder_bond_number`). With it, the one place that decides it: the normal refresh, the hosted
+    skip and `--funds` all use them."""
+    if security.kind is SecurityKind.BOND:
+        return None
     number = tase_number(security)  # never a broker's own number for a foreign security
     if number and price_ticker(session, security) == funder.FUNDER:
         return number
     return None
+
+
+def funder_bond_number(security: Security) -> str | None:
+    """The TASE number to ask Funder's bond page for: any bond's that has one, whatever its ticker,
+    as Yahoo has only a bond's latest day. Those prices are kept beside Yahoo's."""
+    return tase_number(security) if security.kind is SecurityKind.BOND else None
 
 
 def drop_other_funds_rows(session: Session, report: RefreshReport) -> None:
@@ -665,9 +696,10 @@ def drop_other_funds_rows(session: Session, report: RefreshReport) -> None:
                                     "they were another fund's, with the same number"))  # fmt: skip
 
 
-# Prices every portfolio shares and a refresh may rely on for a fund: not report or trade prices,
-# which are one portfolio's own rows.
-SHARED_FUND_SOURCES = (PriceSource.FUNDER, PriceSource.MAYA_FILE, PriceSource.MANUAL)
+# Prices every portfolio shares and a refresh may rely on for a fund or a bond: not report or trade
+# prices, which are one portfolio's own rows. (Only a bond has TASE's file.)
+SHARED_FUND_SOURCES = (PriceSource.FUNDER, PriceSource.MAYA_FILE, PriceSource.TASE_FILE,
+                       PriceSource.MANUAL)  # fmt: skip
 SEPARATE = frozenset({"prices_separate", "prices_separate_none"})  # `separate_note`'s codes
 
 
@@ -694,14 +726,14 @@ def separate_note(newest: date | None) -> Note:
 
 
 def _funder_elsewhere(
-    session: Session, security: Security, report: RefreshReport, missing: list[Security]
+    session: Session, security: Security, key: str, report: RefreshReport, missing: list[Security]
 ) -> None:
     """Hosted: Funder isn't asked (it may refuse a server; a command run elsewhere updates these
     prices, `refresh_funds`). The security says so, with the day of its newest shared price
-    (Funder's, a Maya file's or a manual one). A default ticker is "no ticker" only when the fetch
-    log shows Funder was asked for this number and didn't have it (`NotOnFunder`, logged as an
-    error whose text starts with it); a fund merely not priced yet isn't wrongly asked to be
-    set."""
+    (Funder's, a file's or a manual one). `key`: its page's in the fetch log. A default ticker is
+    "no ticker" only when the fetch log shows Funder was asked for this number and didn't have it
+    (`NotOnFunder`, logged as an error whose text starts with it); a fund merely not priced yet
+    isn't wrongly asked to be set."""
     newest = newest_shared_prices(session, [security.id]).get(security.id)
     if newest is not None:
         report.about(security, separate_note(newest))
@@ -709,7 +741,7 @@ def _funder_elsewhere(
     unknown_to_funder = session.scalar(
         select(func.count()).select_from(MarketdataFetch).where(
             MarketdataFetch.source == PriceSource.FUNDER.value,
-            MarketdataFetch.key == f"{funder.FUNDER}:{security.tase_number}",
+            MarketdataFetch.key == key,
             MarketdataFetch.status == FetchStatus.ERROR,
             MarketdataFetch.error.like("NotOnFunder%"),
         )
@@ -731,34 +763,52 @@ def refresh_prices(
     only_funds: bool = False,
 ) -> None:
     """Each of `fetched_securities` from its source. A TASE security without a ticker of its own
-    takes the catalog's, else is tried on Funder (most are Israeli mutual funds). A default the
+    takes the catalog's, else is tried on Funder (most are Israeli mutual funds). A TASE bond is
+    asked of Funder's bond pages too, besides its ticker (`_refresh_funder_bond`). A default the
     source doesn't have is listed for the user to set a ticker; any other failure fails the
     refresh.
 
     `skip_funder`: don't ask Funder at all (default: when a hosted job runs the refresh, apart from
     the app). Its
-    securities are told their prices are updated separately. `only_funds`: only the securities
-    priced from Funder, and only reports about them."""
+    securities are told their prices are updated separately (a bond that Yahoo prices isn't).
+    `only_funds`: only what Funder has pages for (funds and bonds), and only reports about them."""
     skip = not tasks_in_process() if skip_funder is None else skip_funder
     missing: list[Security] = []
     dropped: list[tuple[Security, str]] = []
     for security in fetched_securities(session):
         ticker = price_ticker(session, security)
         number = funder_number(session, security)
-        if only_funds and number is None:
+        bond = funder_bond_number(security)
+        if only_funds and number is None and bond is None:
             continue
         if ticker is None and security.kind is SecurityKind.BOND and tase_number(security) is None:
             continue  # a foreign bond: no source has its prices, so there is no ticker to set
+        if bond is not None:
+            on_yahoo = ticker is not None and ticker != funder.FUNDER
+            if ticker is not None and on_yahoo and not only_funds:
+                known = _refresh_security(session, security, ticker, history, today,
+                                          report, PriceSource.YFINANCE,
+                                          auto=security.ticker is None)  # fmt: skip
+                if not known:
+                    dropped.append((security, ticker))
+                _commit(session, report)  # don't hold the write lock through the next fetch
+            if not skip:
+                _refresh_funder_bond(session, security, bond, get or http_get, today, report,
+                                     None if on_yahoo else missing)  # fmt: skip
+            elif not on_yahoo:
+                _funder_elsewhere(session, security, funder.bond_key(bond), report, missing)
+            _commit(session, report)
+            continue
         if ticker is None or (ticker == funder.FUNDER and number is None):
             missing.append(security)
             continue
         if number is not None:
             if skip:
-                _funder_elsewhere(session, security, report, missing)
+                _funder_elsewhere(session, security, funder.fund_key(number), report, missing)
                 continue
             pages: list[str] = []
             feed = funder_history(get or http_get, number, pages)
-            found = _refresh_security(session, security, f"{funder.FUNDER}:{number}", feed,
+            found = _refresh_security(session, security, funder.fund_key(number), feed,
                                       today, report, PriceSource.FUNDER,
                                       auto=security.ticker is None)  # fmt: skip
             if not found:
@@ -796,6 +846,27 @@ def refresh_prices(
             report.results.append((s.id, WARNING, note))
 
 
+def _refresh_funder_bond(
+    session: Session,
+    security: Security,
+    number: str,
+    get: Get,
+    today: date,
+    report: RefreshReport,
+    missing: list[Security] | None,
+) -> None:
+    """A bond's closing prices from its page on Funder. When Funder doesn't have it, it is listed as
+    one with no price source (`missing`), or, when Yahoo prices it (None), only said."""
+    feed = funder_bond_history(get, number)
+    if _refresh_security(session, security, funder.bond_key(number), feed, today, report,
+                         PriceSource.FUNDER, auto=True):  # fmt: skip
+        return
+    if missing is not None:
+        missing.append(security)
+    else:
+        report.about(security, Note("funder_no_bond", "Funder has no prices for this bond"))
+
+
 def most_without_exposure(
     results: Iterable[tuple[int | None, str, Mapping[str, object]]],
 ) -> Note | None:
@@ -814,7 +885,11 @@ def most_without_exposure(
             without.add(security_id)
         elif code == "funder_no_share_exposure":
             without_shares.add(security_id)
-        elif code == "prices_new" and params.get("provider") == PROVIDERS[PriceSource.FUNDER]:
+        elif (
+            code == "prices_new"
+            and params.get("provider") == PROVIDERS[PriceSource.FUNDER]
+            and params.get("page") != BOND_PAGE  # a bond's page has no exposure
+        ):
             funds.add(security_id)
     without_shares |= without
     funds |= without_shares
@@ -876,7 +951,7 @@ def fund_outcomes(session: Session, report: RefreshReport) -> list[str]:
                     "failed",
                     f"failed: HTTP {status.group(1)}" if status else f"failed: {kind}",
                 )
-        elif note.code == "no_ticker":
+        elif note.code in ("no_ticker", "funder_no_bond"):
             add(sid, "absent", "Funder doesn't have it")
         elif note.code == "funder_no_exposure":
             add(sid, "extra", "no exposure figures on its page")
@@ -886,14 +961,17 @@ def fund_outcomes(session: Session, report: RefreshReport) -> list[str]:
         if note.code == "prices_failed":
             add(sid, "failed", "failed: its prices don't match the reports")
     lines = []
+    bonds = 0
     for sid in order:
         security = session.get(Security, sid)
+        bond = security is not None and security.kind is SecurityKind.BOND
+        bonds += bond
         number = (security.tase_number if security else None) or str(sid)
         # A failed fund says only that; "nothing new" and a failure don't both stand.
         texts = list(dict.fromkeys(outcome[sid]))
         if kinds.get(sid) == "failed":
             texts = [t for t in texts if t.startswith("failed")]
-        lines.append(f"fund {number}: " + ", ".join(texts))
+        lines.append(f"{'bond' if bond else 'fund'} {number}: " + ", ".join(texts))
     lines += dict.fromkeys(general)
     changed = most_without_exposure((i, n.code, n.params) for i, _, n in report.results)
     if changed is not None:
@@ -902,15 +980,16 @@ def fund_outcomes(session: Session, report: RefreshReport) -> list[str]:
         sum(1 for sid in order if kinds.get(sid) == kind) for kind in ("new", "failed", "absent")
     )
     same = len(order) - updated - failed - absent
-    lines.append(f"{len(order)} fund(s): {updated} updated, {same} with nothing new, "
+    of = f"{len(order) - bonds} fund(s)" + (f" and {bonds} bond(s)" if bonds else "")
+    lines.append(f"{of}: {updated} updated, {same} with nothing new, "
                  f"{failed} failed" + (f", {absent} not on Funder" if absent else ""))  # fmt: skip
     return lines
 
 
 def refresh_funds(session: Session, today: date, get: Get | None = None) -> RefreshReport:
-    """Only the held securities priced from Funder (prices and exposure, with the same checks
-    and fetch log): nothing else is asked, nothing else is reported. Run
-    from a computer for a hosted database, whose own refresh can't reach Funder."""
+    """Only the held securities that Funder has pages for (funds' prices and exposure, bonds'
+    prices, with the same checks and fetch log): nothing else is asked, nothing else is
+    reported. Run from a computer for a hosted database, whose own refresh can't reach Funder."""
 
     def nothing_else(_symbol: str, _start: date, _end: date) -> Quotes:
         raise AssertionError("only Funder is asked")  # pragma: no cover
@@ -1170,7 +1249,10 @@ def _refresh_security(
     """Fetch one security's closes from its source (`ticker` names it in logs and messages).
     `auto`: the source was chosen by default, not set by the user; then a source that doesn't
     have the security returns False instead of failing. Closes another ticker brought are replaced
-    as a whole, once this one's pass every check (`_other_symbols`)."""
+    as a whole, once this one's pass every check (`_other_symbols`). A bond's from Funder are kept
+    beside its ticker's (`beside`): they replace nothing, and say nothing of the ticker."""
+    beside = source is PriceSource.FUNDER and security.kind is SecurityKind.BOND
+    page = {"page": BOND_PAGE} if beside else {}
     first = first_needed_day(session, security)
     assert first is not None  # held securities appear somewhere
     earliest = first - timedelta(days=FX_LOOKBACK_DAYS)
@@ -1189,7 +1271,7 @@ def _refresh_security(
     )  # fmt: skip
     backfill = asked_from is None or earliest < asked_from
     in_use = funder.FUNDER if source is PriceSource.FUNDER else ticker
-    moved = _other_symbols(session, security, in_use, stored, asked_from)
+    moved = not beside and _other_symbols(session, security, in_use, stored, asked_from)
     if moved:
         stored = {}  # nothing to add to: start over
     if stored and (min(stored) - earliest <= timedelta(days=FX_LOOKBACK_DAYS) or not backfill):
@@ -1199,7 +1281,8 @@ def _refresh_security(
     span = (start, today)
     known = {sp.date: sp for sp in session.scalars(select(SecuritySplit).where(
         SecuritySplit.security_id == security.id))
-        if not (moved and sp.source is SplitSource.YFINANCE)}  # fmt: skip
+        if not beside  # its prices are as traded
+        and not (moved and sp.source is SplitSource.YFINANCE)}  # fmt: skip
     changed: dict[date, Decimal] = {}
     removed: set[date] = set()
     replace_all = False
@@ -1248,7 +1331,7 @@ def _refresh_security(
                                        f"{security.currency}")  # fmt: skip
         if stored and not closes and quotes.currency is None:
             unit = stored[max(stored)].unit  # an empty answer says nothing about the unit
-        elif stored:
+        elif stored and not beside:  # (a bond's from Funder have one unit)
             # Kept on the security until its prices are dropped or the old unit is back: the fetch
             # log is by ticker, which another security may share.
             security.unit_changed = any(p.unit is not unit for p in stored.values())
@@ -1291,18 +1374,19 @@ def _refresh_security(
                 report.about_portfolio(
                     portfolio_id, security,
                     Note("prices_failed", f"{ticker} failed ({_describe(error)})",
-                         provider=PROVIDERS[source], reason=MISMATCH),
+                         provider=PROVIDERS[source], reason=MISMATCH, **page),
                     FAILURE,
                 )  # fmt: skip
             text = f"{ticker} failed (its prices don't match the reports)"
             report.for_others(
                 security,
-                Note("prices_failed", text, provider=PROVIDERS[source], reason=MISMATCH),
+                Note("prices_failed", text, provider=PROVIDERS[source], reason=MISMATCH, **page),
                 FAILURE,
             )
         else:
             text = f"{ticker} failed ({_describe(e)})"
-            note = Note("prices_failed", text, provider=PROVIDERS[source], reason=reason_of(e))
+            note = Note("prices_failed", text, provider=PROVIDERS[source], reason=reason_of(e),
+                        **page)  # fmt: skip
             report.about(security, note, FAILURE)
         report.failed = True
         return True
@@ -1313,9 +1397,10 @@ def _refresh_security(
             name = "Funder" if source is PriceSource.FUNDER else ticker
             report.about(security, Note("ticker_changed", f"its prices now come from {name}; "
                                         "replaced the earlier ticker's", ticker=name))  # fmt: skip
-    security.priced_ticker = in_use
-    if not stored:
-        security.unit_changed = False  # every close is new
+    if not beside:
+        security.priced_ticker = in_use
+        if not stored:
+            security.unit_changed = False  # every close is new
     if replace_all:
         # The other listing's prices were fitted to the old closes: derived again afterwards.
         session.execute(delete(Price).where(
@@ -1353,7 +1438,7 @@ def _refresh_security(
 
     def told(count: int) -> Note:
         return Note("prices_new", f"{count} new price(s) from {ticker}", count=count,
-                    provider=PROVIDERS[source])  # fmt: skip
+                    provider=PROVIDERS[source], **page)  # fmt: skip
 
     if new:
         # The range starts where the holders' rows, or an earlier holder's last refresh, put it:
@@ -1361,7 +1446,7 @@ def _refresh_security(
         own = _own_new_days(session, security, new)
         report.about_holders(security, told(len(new)), {p: told(n) for p, n in own.items()})
         report.for_others(security, Note("prices_new", f"new price(s) from {ticker}",
-                                         provider=PROVIDERS[source]))  # fmt: skip
+                                         provider=PROVIDERS[source], **page))  # fmt: skip
     else:
         report.about(security, told(0))
     differs = Note(
@@ -1423,7 +1508,9 @@ def _check_portfolios(
     errors: dict[int, Exception] = {}
     for portfolio_id in holding_portfolios(session, security):
         try:
-            _check_unit(session, security, portfolio_id, ticker, traded, unit)
+            beside = source is PriceSource.FUNDER and security.kind is SecurityKind.BOND
+            if not (beside and _check_report_days(session, security, portfolio_id, traded, unit)):
+                _check_unit(session, security, portfolio_id, ticker, traded, unit)
             if source is PriceSource.YFINANCE and unit is not PriceUnit.CRYPTO:
                 own = _own_prices(session, security, portfolio_id)
                 if splits.check_against_own_prices(all_closes, unit, all_splits, own):
@@ -1436,27 +1523,71 @@ def _check_portfolios(
     return odd, errors
 
 
-def _own_prices(
+def _check_report_days(
+    session: Session,
+    security: Security,
+    portfolio_id: int,
+    closes: dict[date, Decimal],
+    unit: PriceUnit,
+) -> bool:
+    """Whether any of the portfolio's holdings reports could be compared with a bond's closes from
+    Funder; raises when one has another price. Both are TASE's closing price, but a report may
+    print one from up to `STALE_REPORT_DAYS` before it, so any of those days' may be its. Every
+    report is checked, as the history is years long: closes lowered for the coupons paid since, say,
+    would agree with the latest one only. A report whose days the closes don't all reach isn't
+    compared: its price may be from a day that they lack."""
+    compared = False
+    window = timedelta(days=prices.STALE_REPORT_DAYS)
+    for day, price, report_unit in _own_report_prices(session, security, portfolio_id):
+        if price <= 0 or not closes or day - window < min(closes) or day > max(closes):
+            continue
+        near = [closes[d] for d in sorted(closes, reverse=True) if day - window <= d <= day]
+        if not near:
+            continue
+        compared = True
+        if not any(_agrees(close, price, report_unit, unit) for close in near):
+            # Its reason: the last close's difference, or its unit.
+            prices.calibrate(near[0], price, report_unit)
+            raise prices.PriceError(f"the source says its prices are in {unit}, but they match a "
+                                    "report only in another unit")  # fmt: skip
+    return compared
+
+
+def _agrees(close: Decimal, price: Decimal, report_unit: PriceUnit, unit: PriceUnit) -> bool:
+    try:
+        return prices.calibrate(close, price, report_unit) is unit
+    except prices.PriceError:
+        return False
+
+
+def _own_report_prices(
     session: Session, security: Security, portfolio_id: int
 ) -> list[tuple[date, Decimal, PriceUnit]]:
-    """The portfolio's own prices of a security (its accounts only): buys, sells and holdings
-    reports (day, price, unit); not transfers, whose price can be a cost basis."""
+    """The prices in the portfolio's own holdings reports (day, price, unit)."""
     own = []
-    accounts = _own_accounts(portfolio_id)
     for h in session.scalars(
         select(HoldingsSnapshot).where(
             HoldingsSnapshot.security_id == security.id,
             HoldingsSnapshot.price.is_not(None),
-            HoldingsSnapshot.account_id.in_(accounts),
+            HoldingsSnapshot.account_id.in_(_own_accounts(portfolio_id)),
             not_early(early_cuts(session, portfolio_id)),
         )
     ):
         assert h.price is not None
         own.append((h.as_of, h.price, h.price_unit or security.price_unit))
+    return own
+
+
+def _own_prices(
+    session: Session, security: Security, portfolio_id: int
+) -> list[tuple[date, Decimal, PriceUnit]]:
+    """The portfolio's own prices of a security (its accounts only): buys, sells and holdings
+    reports (day, price, unit); not transfers, whose price can be a cost basis."""
+    own = _own_report_prices(session, security, portfolio_id)
     for t in session.scalars(
         select(Transaction).where(
             Transaction.security_id == security.id,
-            Transaction.account_id.in_(accounts),
+            Transaction.account_id.in_(_own_accounts(portfolio_id)),
             Transaction.price.is_not(None),
             Transaction.type.in_((TransactionType.BUY, TransactionType.SELL)),
         )

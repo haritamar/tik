@@ -27,7 +27,7 @@ from tik.marketdata.edit import (
 from tik.marketdata.refresh import Quotes, RefreshReport, refresh_prices
 from tik.marketdata.report_tickers import default_ticker
 
-from .test_prices import History, holding, security, stored
+from .test_prices import History, holding, no_page, security, stored
 
 DAY = date(2025, 3, 6)
 
@@ -228,7 +228,7 @@ def priced(session: Session, number: str, kind: SecurityKind, ticker: str | None
 
 def refreshed(session: Session, history: History) -> RefreshReport:
     report = RefreshReport()
-    refresh_prices(session, history, MARCH_7, report)
+    refresh_prices(session, history, MARCH_7, report, no_page)
     session.flush()
     return report
 

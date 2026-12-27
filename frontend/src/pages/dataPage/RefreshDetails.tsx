@@ -90,7 +90,7 @@ function GroupedProblem({ card }: { card: ProblemCard }) {
         </Text>
         <Reason
           reason={reasonOf(card.result) ?? "other"}
-          funds={card.result.code === "prices_failed" && card.provider === "funder"}
+          funds={card.funds}
           retry={card.result.code !== "ter_failed" && card.result.code !== "mix_failed"}
         />
         {listed.length > 3 && (

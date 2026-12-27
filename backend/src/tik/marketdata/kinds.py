@@ -3,18 +3,19 @@
 A security with a TASE number that no report or user classified gets ETF by default. This turns
 that default into the kind the catalogs (or Funder) say: the fund catalog's, else BOND or STOCK
 for a number the ticker catalog downloaded from TASE's bond or shares lists, else MUTUAL_FUND when
-it is priced from Funder or from a Maya price file (both only have mutual funds). Never decided by
-the security's name, and never money market without the fund catalog or the user's answer. STOCK,
-BOND and MONEY_MARKET are never undone without a catalog saying otherwise: a share that drops out
-of the ticker catalog keeps STOCK (it doesn't fall back to ETF or MUTUAL_FUND), while a STOCK that
-the fund catalog lists, or that the ticker catalog lists as an ETF, takes that kind.
+it is priced from Funder's fund page or from a Maya price file (both only have mutual funds). Never
+decided by the security's name, and never money market without the fund catalog or the user's
+answer. STOCK, BOND and MONEY_MARKET are never undone without a catalog saying otherwise: a share
+that drops out of the ticker catalog keeps STOCK (it doesn't fall back to ETF or MUTUAL_FUND), while
+a STOCK that the fund catalog lists, or that the ticker catalog lists as an ETF, takes that kind.
 
 A number in no catalog that no source prices is asked about on Data ("What is NAME?",
 `tik.reconcile.kind_questions`); until it is answered it keeps the default.
 
 BOND is one bond held directly: government, corporate or a T-bill (Makam), never a bond fund, which
 is a fund. It counts whole as bonds in the allocation, has no management fee, is priced by its
-catalog ticker or its reports (never Funder), and gets no Maya file. Four things set it: TASE's
+catalog ticker, Funder's bond page (which says nothing of a fund: `from_bond_page`) or its reports,
+and gets no Maya file. Four things set it: TASE's
 bond lists (this rule), a lookup of a foreign security (`found_bond`, `foreign_bonds.py`, #38; this
 rule too, with the source CATALOG), a report that lists it under a bond header (Otsar's holdings
 export, old#564, also over a default kind stored before, old#586, `ingest/matching.py`), and the
@@ -35,10 +36,10 @@ from collections import Counter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.db.enums import KindSource, PriceSource, SecurityKind
-from tik.db.models import Price, Security
+from tik.db.enums import FetchStatus, KindSource, PriceSource, SecurityKind
+from tik.db.models import MarketdataFetch, Price, Security
 from tik.marketdata import catalog, fund_catalog
-from tik.marketdata.funder import FUNDER
+from tik.marketdata.funder import FUNDER, bond_key, fund_key
 from tik.marketdata.tase import tase_number
 
 # The kinds a TASE number gets without a report or an answer; besides a bond from the catalog, only
@@ -49,7 +50,8 @@ DERIVED_KINDS = (
     SecurityKind.MONEY_MARKET,
     SecurityKind.STOCK,
 )
-FUND_SOURCES = (PriceSource.FUNDER, PriceSource.MAYA_FILE)  # they price only mutual funds
+# They price only mutual funds, but for Funder's bond pages (`from_bond_page`).
+FUND_SOURCES = (PriceSource.FUNDER, PriceSource.MAYA_FILE)
 MONEY_MARKET_CLASS = "Money Market Fund"  # exact, as TASE writes the classification
 
 
@@ -65,17 +67,34 @@ def kind_from_catalog(tase_number: str | None) -> SecurityKind | None:
     return SecurityKind.ETF  # etf, foreign_etf
 
 
+def from_bond_page(session: Session, security: Security) -> bool:
+    """Whether its stored Funder prices came from a bond's page and never from a fund's, by the
+    fetch log. That page is asked for only what is already known as a bond, so once the
+    security isn't one any more (an answer taken back) they are no evidence of what it is."""
+    number = tase_number(security)
+    if number is None:
+        return False
+    read = set(session.scalars(select(MarketdataFetch.key).distinct().where(
+        MarketdataFetch.source == PriceSource.FUNDER.value,
+        MarketdataFetch.key.in_((bond_key(number), fund_key(number))),
+        MarketdataFetch.status == FetchStatus.OK)))  # fmt: skip
+    return read == {bond_key(number)}
+
+
 def priced_as_a_fund(session: Session, security: Security) -> bool:
     """Evidence that it is priced as a mutual fund: its own stored ticker is FUNDER (set by the user
-    or a report), or it has stored prices from Funder or from a Maya file. Not
+    or a report), or it has stored prices from Funder's fund page or from a Maya file. Not
     `ticker_for`'s fallback, which gives Funder to any ILS TASE number outside the
     ticker catalog (a delisted share; a bond not yet known as one)."""
     if security.ticker == FUNDER:
         return True
-    stored = select(Price.security_id).where(
+    stored = select(Price.source).where(
         Price.security_id == security.id, Price.source.in_(FUND_SOURCES)
     )
-    return session.scalar(stored.limit(1)) is not None
+    sources = set(session.scalars(stored.distinct()))
+    if sources == {PriceSource.FUNDER}:
+        return not from_bond_page(session, security)
+    return bool(sources)
 
 
 def derived_kind(session: Session, security: Security) -> SecurityKind:
