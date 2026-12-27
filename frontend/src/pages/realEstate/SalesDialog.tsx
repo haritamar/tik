@@ -285,8 +285,8 @@ export function SalesDialog({
     forget();
   }
 
-  /** A file's sales, after those already entered, those in the property's building first. One with too many changes nothing, so the
-   * estimate and its answers stay. */
+  /** A file's sales, after those already entered, those in the property's building first. One
+   * with too many changes nothing, so the estimate and its answers stay. */
   function add(added: SalesFile) {
     const now = latest.current;
     const entered = now.rows.filter((r) => !isBlank(r));
