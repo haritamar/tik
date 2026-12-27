@@ -470,6 +470,7 @@ describe("the form", () => {
           area_sqm: null,
           has_mortgage: true,
           nadlan_link: null,
+          land_parcel: null,
           costs: [{ amount: "40000.50", date: null, kind: null }],
           first_value: {
             date: "2020-05-10",
@@ -573,8 +574,35 @@ describe("the form", () => {
         area_sqm: "64",
         has_mortgage: false,
         nadlan_link: null,
+        land_parcel: null,
       },
     }); // the costs didn't change, so they aren't sent again
+  });
+
+  it("keeps the block, the parcel and the sub-parcel, checked as whole numbers", async () => {
+    serve([{ ...FLAT, land_parcel: "10001-20-3" }], [FLAT_FIGURES]);
+    renderWithProviders(<RealEstatePage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit the details of The flat" }));
+    const box = await screen.findByRole("dialog", { name: "Edit property" });
+    const save = () => {
+      fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    };
+    expect(within(box).getByLabelText(/^Block \(/)).toHaveValue("10001");
+    expect(within(box).getByLabelText(/^Parcel/)).toHaveValue("20");
+    expect(within(box).getByLabelText(/^Sub-parcel/)).toHaveValue("3");
+    // The parcel is needed with a block, and each is a whole number above zero.
+    type(box, /^Parcel/, "");
+    type(box, /^Sub-parcel/, "0");
+    save();
+    expect(within(box).getAllByText("Enter a whole number.")).toHaveLength(2);
+    expect(sent).toEqual([]);
+    type(box, /^Parcel/, "0021");
+    type(box, /^Sub-parcel/, " ");
+    save();
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]?.body).toMatchObject({ land_parcel: "10001-0021" });
   });
 
   it("asks for the purchase afresh when the property started from a known value", async () => {

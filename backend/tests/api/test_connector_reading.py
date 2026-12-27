@@ -465,7 +465,7 @@ def test_the_days_a_row_may_be_added_on(a: Assistant, monkeypatch: pytest.Monkey
     assert by_name["Flat"]["property"] == {
         "country": "IL", "city": "Haifa", "street": "5 Invented St", "area_sqm": "71.5",
         "occupancy": "rented", "has_mortgage": None, "house_price_index": "district",
-            "sales_link": None,
+            "sales_link": None, "land_parcel": None,
         "values": [{"id": 1, "day": "2023-05-01", "month_only": False, "kind": "purchase",
                     "amount": None}],
     }  # fmt: skip

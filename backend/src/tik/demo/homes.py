@@ -22,6 +22,8 @@ RATE = D("0.0045")  # a month's interest on both mortgages
 BORROWED, MONTHLY, LOAN_NUMBER = D(900000), D("5400.00"), "12-3456789-01"  # the home's
 FLAT_BORROWED, FLAT_MONTHLY, FLAT_LOAN = D(450000), D("2700.00"), "12-3456789-02"
 BANK_ACCOUNT = "246810"
+# The flat's block, parcel and sub-parcel, invented like the rest.
+FLAT_PARCEL = "990001-12-5"
 Item = PropertyItem
 Row = tuple[date, PropertyItem, str, D, str]  # day, what it is, through whom, amount, source
 

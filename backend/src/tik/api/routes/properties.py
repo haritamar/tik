@@ -95,6 +95,7 @@ from tik.properties import (
     add_property,
     after_added,
     check_area,
+    check_parcel,
     compare_sales,
     delete_property,
     delete_value,
@@ -214,7 +215,7 @@ def _out(session: Session, details: Property) -> PropertyOut:
         paid_days_in_rows=sorted({t.value_date for t in rows
                                   if t.property_item in FOR_PURCHASE and not is_typed(t)}),
         to_pay=None if home is None or not home.payments else home.to_seller(local_today()),
-        nadlan_url=nadlan_url(details.nadlan_page),
+        nadlan_url=nadlan_url(details.nadlan_page), land_parcel=details.land_parcel,
         location=_location(details),
         values=[PropertyValueOut.model_validate(v) for v in values_of(session, account.id)],
         estimate=None if found is None else PropertyEstimateOut.of(found),
@@ -260,6 +261,10 @@ def _area(text: str | None) -> Decimal | None:
 
 def _page(country: str, link: str | None) -> str | None:
     return None if link is None else nadlan_page(country, link)
+
+
+def _parcel(country: str, text: str | None) -> str | None:
+    return None if text is None else check_parcel(country, text)
 
 
 @router.get("/properties", operation_id="listProperties")
@@ -402,7 +407,7 @@ def create_property(
 ) -> PropertyOut:
     """Add a property, starting at its purchase or at a value known on a day. Errors (422):
     unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
-    unknown_index, bad_amount, bad_area, bad_costs, bad_link, costs_without_purchase,
+    unknown_index, bad_amount, bad_area, bad_costs, bad_link, bad_parcel, costs_without_purchase,
     bad_payment, payments_without_purchase, payments_above_price,
     future_date, too_early, before_purchase (the current value)."""
     try:
@@ -416,6 +421,7 @@ def create_property(
         set_costs(session, details, _costs(body.costs), local_today())
         set_payments(session, details, _payments(body.payments), local_today())
         details.nadlan_page = _page(details.country, body.nadlan_link)
+        details.land_parcel = _parcel(details.country, body.land_parcel)
         if body.current_value is not None:
             set_value(session, details, _given(body.current_value), local_today())
     except PropertyError as e:
@@ -437,7 +443,7 @@ def update_property(
     `index_series` is given too. A purchase before the known value the property started from
     leaves that value in place; a start that is no purchase drops the purchase costs. Errors:
     unknown_city, unknown_index, bad_area, bad_costs, bad_link (not an address's page on
-    nadlan.gov.il, or not in Israel), costs_without_purchase, bad_payment,
+    nadlan.gov.il, or not in Israel), bad_parcel (likewise), costs_without_purchase, bad_payment,
     payments_without_purchase, payments_above_price (also when the price
     is lowered below them), typed_payments_above_price (the price is lowered below those typed
     while a file's count instead: send them corrected too), occupancy_required, and a value's
@@ -475,6 +481,8 @@ def update_property(
             fields["area_sqm"] = Decimal(fields["area_sqm"])
         if "nadlan_link" in given:
             fields["nadlan_page"] = _page(details.country, body.nadlan_link)
+        if "land_parcel" in given:
+            fields["land_parcel"] = _parcel(details.country, body.land_parcel)
         set_details(session, details, fields)
     except PropertyError as e:
         raise _refused(e) from e
@@ -701,7 +709,7 @@ def _sales(body: SalesIn) -> list[Sale]:
         Sale(s.date, Decimal(s.area_sqm), Decimal(s.price), Decimal(s.share),
              None if s.rooms is None else Decimal(s.rooms), s.floor, s.note,
              tuple(Part(Decimal(p.price), Decimal(p.share)) for p in s.parts),
-             None if s.sale_value is None else Decimal(s.sale_value))
+             None if s.sale_value is None else Decimal(s.sale_value), s.land_parcel)
         for s in body.sales
     ]  # fmt: skip
 

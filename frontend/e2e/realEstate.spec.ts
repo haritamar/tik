@@ -92,6 +92,8 @@ test("a property is added, valued and shown by year", async ({ page }, info) => 
   await details
     .getByLabel(s.form.nadlan)
     .fill("https://www.nadlan.gov.il/?view=address&id=1&page=rent");
+  await details.getByLabel(s.form.land.block, { exact: true }).fill("10002");
+  await details.getByLabel(s.form.land.parcel, { exact: true }).fill("11");
   await details.getByRole("button", { name: s.form.save }).click();
   await expect(details).toBeHidden();
   await expect(card.getByRole("link", { name: s.sales.link.address })).toHaveAttribute(
@@ -125,6 +127,9 @@ test("a property is added, valued and shown by year", async ({ page }, info) => 
     .setInputFiles(path.join(import.meta.dirname, "../../backend/tests/synthetic/tax_deals.xls"));
   const sixth = s.sales.sale.replace("{{n}}", "6");
   await expect(values.getByRole("group", { name: sixth, exact: true })).toBeVisible();
+  // The one in the same building comes first.
+  const near = `${s.sales.sale.replace("{{n}}", "1")} · ${s.sales.sameBuilding}`;
+  await expect(values.getByRole("group", { name: near })).toContainText("10002-0011-009");
   await values.getByRole("button", { name: s.sales.check }).click();
   await expect(values.getByText(/1,470,000/)).toBeVisible();
   await expect(values.getByRole("checkbox")).toHaveCount(2);

@@ -10,8 +10,10 @@ from pathlib import Path
 import pytest
 
 from tik.analytics.comparable_sales import Part
+from tik.demo.homes import FLAT_PARCEL
 from tik.importers.tax_sales import MAX_BYTES, SalesFileError, looks_like_sales, parse
-from tik.ingest.sales_file import Apart, read_sales
+from tik.ingest.sales_file import Apart, nearest_first, read_sales
+from tik.land_parcel import read_parcel, same_building, same_home
 
 from .synthetic import make_synthetic as ms
 
@@ -64,6 +66,41 @@ def test_the_rows_of_one_sale_are_joined() -> None:
     assert (plain.price, plain.sale_value) == (D(1_650_000), D(1_720_000))
     assert (read.joined, read.left_out, read.apart, read.cities) == (3, 0, (), ("חיפה",))
     assert read.kinds == ((ms.FLAT_KIND, 5), ("דירת גן", 1))
+
+
+@pytest.mark.parametrize(("text", "stored"), [
+    ("10001-0020-003", "10001-20-3"), ("10001/20/3", "10001-20-3"), (" 010001 - 20 ", "10001-20"),
+    ("10001-20-000", "10001-20"), ("999999-99999-99999", "999999-99999-99999"),
+    ("10001", None), ("", None), ("0-20-3", None), ("10001-0", None), ("10001-20-3-4", None),
+    ("10001-20-", None), ("10001-20-x", None), ("10001.5-20", None), ("-10001-20", None),
+    ("1000000-20", None), ("10001-100000", None), ("10001 20 3", None), ("\u0661-2", None),
+])  # fmt: skip
+def test_a_parcel_is_two_or_three_whole_numbers(text: str, stored: str | None) -> None:
+    assert read_parcel(text) == stored
+
+
+def test_the_same_building_and_the_same_home() -> None:
+    assert same_building("10001-20-3", "10001-20-4") and same_building("10001-20", "10001-20-4")
+    assert not same_building("10001-20-3", "10001-2-3")
+    assert not same_building("10001-20-3", "10002-20-3")
+    assert not same_building(None, None) and not same_building("10001-20", None)
+    assert same_home("10001-20-3", "10001-20-3")
+    # Without a sub-parcel it may be any home on the parcel.
+    assert not same_home("10001-20", "10001-20") and not same_home("10001-20", "10001-20-3")
+    assert not same_home(None, None)
+
+
+def test_sales_in_the_building_come_first() -> None:
+    file = (Path(__file__).parent / "synthetic" / "tax_deals_building.xls").read_bytes()
+    sales = read_sales(file).sales
+    as_filed = ["990001-30-2", "990001-12-9", "990001-12-5", "990002-4"]
+    assert [s.land_parcel for s in sales] == as_filed
+    near = nearest_first(sales, FLAT_PARCEL)
+    assert [s.land_parcel for s in near] == [as_filed[n] for n in (1, 2, 0, 3)]
+    assert nearest_first(sales, None) == list(sales)
+    # Written in a way tik doesn't know: read as a sale, and never said to be in the building.
+    [odd] = read_sales(ms.tax_deals_xls([changed(WHOLE, parcel="10001")])).sales
+    assert odd.land_parcel is None
 
 
 @pytest.mark.parametrize(("shares", "share"), [

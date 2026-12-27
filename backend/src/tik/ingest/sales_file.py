@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from tik.analytics.comparable_sales import ROUNDING, Part, Sale
 from tik.db.models import Account, Property
 from tik.importers.tax_sales import Deal, SalesFile, SalesFileError, parse
+from tik.land_parcel import read_parcel, same_building
 from tik.marketdata.house_places import same_town
 from tik.properties import EARLIEST
 from tik.text import plain_name
@@ -100,6 +101,7 @@ def _sale(rows: Sequence[Deal]) -> Sale | None:
         parts=tuple(Part(r.price, r.share) for r in rows if r.price is not None)
         if len(rows) > 1 else (),
         sale_value=_sum([r.value for r in rows]),
+        land_parcel=read_parcel(rows[0].parcel),
     )  # fmt: skip
 
 
@@ -137,6 +139,12 @@ def read_sales(data: bytes) -> SalesRead:
         cities=tuple(dict.fromkeys(rows[0].city for rows, _ in made)),
         kinds=tuple(kinds.most_common()),
     )
+
+
+def nearest_first(sales: Sequence[Sale], land_parcel: str | None) -> list[Sale]:
+    """Those in the property's building first, else as the file has them. The app's form orders them
+    the same way (`SalesDialog.tsx`)."""
+    return sorted(sales, key=lambda s: not same_building(s.land_parcel, land_parcel))
 
 
 def match(session: Session, details: Property, read: SalesRead) -> Match:

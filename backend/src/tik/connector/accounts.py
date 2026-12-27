@@ -87,6 +87,10 @@ class PropertyAbout(BaseModel):
         "nadlan.gov.il, for the person to open and look at themselves: never open or read "
         "it for them"
     )
+    land_parcel: str | None = Field(
+        description="in Israel, its block, parcel and sub-parcel in the land registry, such as "
+        "10001-20-3. null: not in tik"
+    )
     values: list[SavedValue] = Field(description="its saved values, by day")
 
 
@@ -214,7 +218,7 @@ def _about(
             has_mortgage=details.has_mortgage,
             house_price_index=None if details.index_series is None
             else index_name(details.index_series),
-            sales_link=nadlan_url(details.nadlan_page),
+            sales_link=nadlan_url(details.nadlan_page), land_parcel=details.land_parcel,
             values=[saved_value(names, v) for v in values_of(session, account.id)],
         ),
     )  # fmt: skip
@@ -249,6 +253,8 @@ def _text(a: AccountAbout, number_left_out: bool, may_prepare: bool) -> str:
         )
         if p.values:
             said.append("saved values: " + ", ".join(value_words(v, a.currency) for v in p.values))
+        if p.land_parcel is not None:
+            said.append(f"block, parcel and sub-parcel: {p.land_parcel}")
         if p.sales_link is not None:
             said.append(
                 f"sales at or near its address, for the person to open themselves and never you: "

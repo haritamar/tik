@@ -581,6 +581,9 @@ class Property(Base):
     # Its page on nadlan.gov.il, e.g. "address:123" (`tik.properties.nadlan_url`): only a link, as
     # tik never reads the site.
     nadlan_page: Mapped[str | None] = mapped_column(String(32))
+    # Its block, parcel and sub-parcel in Israel's land registry, e.g. "10001-20-3"
+    # (`tik.land_parcel`), to tell the sales in its building.
+    land_parcel: Mapped[str | None] = mapped_column(String(32))
 
 
 class PropertyValue(Base):

@@ -13,6 +13,7 @@ from tik.api.analytics_schemas import PropertyEstimateOut, ReturnOut
 from tik.api.schemas import Id, In, Money, MoneyText, Name, Out
 from tik.db.enums import AddressCheck, CostKind, Occupancy, PaidBy, PropertyValueKind
 from tik.ingest.sales_file import Match, SalesRead
+from tik.land_parcel import STORED
 
 City = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Street = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
@@ -22,6 +23,15 @@ Day = date  # where a field named `date` hides the type
 
 # In: an amount written as a string; `tik.properties` checks it.
 Amount = Annotated[MoneyText, Field(max_length=32)]
+
+LandParcel = Annotated[
+    str,
+    Field(
+        max_length=32,
+        description="its block, parcel and sub-parcel in Israel's land registry, such as "
+        "10001-20-3, to tell the sales in its building; the sub-parcel may be left out",
+    ),
+]
 
 
 class SalePartIn(In):
@@ -49,6 +59,10 @@ class SaleIn(In):
     sale_value: Amount | None = Field(
         None, description="of a sale read from a file: what the Tax Authority put the share at"
     )
+    land_parcel: str | None = Field(
+        None, pattern=STORED, description="of a sale read from a file: its block, parcel and "
+        "sub-parcel, as the file's answer gives them"
+    )  # fmt: skip
 
 
 class SalesIn(In):
@@ -84,6 +98,11 @@ class SaleOut(Out):
     # Not in an estimate saved before they were kept.
     parts: list[SalePartOut] = Field([])
     sale_value: Money | None = None
+    land_parcel: str | None = Field(
+        None, description="its block, parcel and sub-parcel (`10001-20-3`, or `10001-20` with no "
+        "sub-parcel); null: not said, or not readable. The same first two numbers as the "
+        "property's: the same building"
+    )  # fmt: skip
 
     @classmethod
     def of(cls, sale: Sale) -> SaleOut:
@@ -91,6 +110,7 @@ class SaleOut(Out):
             date=sale.day, area_sqm=sale.area_sqm, price=sale.price, share=sale.share,
             rooms=sale.rooms, floor=sale.floor, note=sale.note,
             parts=[SalePartOut.model_validate(p) for p in sale.parts], sale_value=sale.sale_value,
+            land_parcel=sale.land_parcel,
         )  # fmt: skip
 
 
@@ -235,6 +255,7 @@ class PropertyIn(In):
         description="a link to the page of its address, street or neighbourhood on nadlan.gov.il, "
         "of which only the kind and the number are kept; only in Israel",
     )
+    land_parcel: LandParcel | None = None
     costs: list[PurchaseCostIn] = Field(
         default_factory=list,
         max_length=50,
@@ -277,6 +298,7 @@ class PropertyPatch(In):
         description="a link to the page of its address, street or neighbourhood on nadlan.gov.il, "
         "of which only the kind and the number are kept; only in Israel",
     )
+    land_parcel: LandParcel | None = None
 
 
 class PropertyLocationOut(Out):
@@ -382,6 +404,9 @@ class PropertyOut(Out):
     )
     nadlan_url: str | None = Field(
         description="the page of deals of its address, street or neighbourhood on nadlan.gov.il"
+    )
+    land_parcel: str | None = Field(
+        description="its block, parcel and sub-parcel, such as 10001-20-3; null: not said"
     )
     location: PropertyLocationOut
     values: list[PropertyValueOut] = Field(description="the entered ones, the oldest first")

@@ -18,6 +18,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from tik.analytics.property_value import BAND, Home, ValueBasis
+from tik.land_parcel import same_home
 
 CENT = Decimal("0.01")
 # Shares are written rounded (a third is 0.333): those of one home add up to 1 within this.
@@ -33,6 +34,7 @@ LEAST_PRICE = {"ILS": Decimal(200_000), "USD": Decimal(20_000)}
 
 class SaleCheck(StrEnum):
     FUTURE = "future"
+    OWN_HOME = "own_home"  # the property itself, sold earlier: maybe the person's own purchase
     PER_SQM = "per_sqm"  # the price looks like a price per m2
     SAME_SALE = "same_sale"
     SAME_HOME = "same_home"  # two parts of what looks like one home, counted as two sales
@@ -68,6 +70,8 @@ class Sale:
     # the Tax Authority put the share sold at. Neither counts in the estimate.
     parts: tuple[Part, ...] = ()
     sale_value: Decimal | None = None
+    # Where it is in the land registry (`tik.land_parcel`), of a sale read from a file.
+    land_parcel: str | None = None
 
 
 @dataclass(frozen=True)
@@ -148,7 +152,7 @@ def _uneven(sale: Sale) -> tuple[Decimal, Decimal] | None:
 
 
 def _checks(sales: Sequence[Sale], brought: Sequence[Brought], currency: str,
-            area_sqm: Decimal, today: date) -> list[Check]:  # fmt: skip
+            area_sqm: Decimal, today: date, land_parcel: str | None) -> list[Check]:  # fmt: skip
     found: list[Check] = []
     least = LEAST_PRICE[currency]
     counted = [b.per_sqm for b in brought if b.whole >= least]
@@ -156,6 +160,8 @@ def _checks(sales: Sequence[Sale], brought: Sequence[Brought], currency: str,
     for n, (sale, b) in enumerate(zip(sales, brought, strict=True)):
         if sale.day > today:
             found.append(Check(SaleCheck.FUTURE, n))
+        if same_home(sale.land_parcel, land_parcel):
+            found.append(Check(SaleCheck.OWN_HOME, n))
         part = next((m for m in range(n) if _parts(sales[m], sale)), None)
         twin = next((m for m in range(n) if _same(sales[m], sale)), None)
         if part is not None:
@@ -180,8 +186,9 @@ def _checks(sales: Sequence[Sale], brought: Sequence[Brought], currency: str,
 
 
 def compare(home: Home, area_sqm: Decimal, sales: Sequence[Sale], day: date,
-            today: date) -> Comparison:  # fmt: skip
-    """What the sales say the property is worth on `day`."""
+            today: date, land_parcel: str | None = None) -> Comparison:  # fmt: skip
+    """What the sales say the property is worth on `day`. `land_parcel`, the property's own, changes
+    no figure: a sale of the same home is asked about."""
     brought = []
     for sale in sales:
         whole = sale.price / sale.share
@@ -196,5 +203,5 @@ def compare(home: Home, area_sqm: Decimal, sales: Sequence[Sale], day: date,
         low = min(low, (amount * (1 - BAND)).quantize(CENT))
         high = max(high, (amount * (1 + BAND)).quantize(CENT))
     basis, index_day = home.carried_by(day)
-    checks = _checks(sales, brought, home.currency, area_sqm, today)
+    checks = _checks(sales, brought, home.currency, area_sqm, today, land_parcel)
     return Comparison(day, basis, index_day, tuple(brought), tuple(checks), amount, low, high)

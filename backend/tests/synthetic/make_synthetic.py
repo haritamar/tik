@@ -1546,6 +1546,19 @@ DEALS = [
 ]  # fmt: skip
 
 
+# Another export: sales near the demo's flat (`tik.demo.homes.FLAT_PARCEL`), written in the order
+# the site gives them. The second and the third are in its building, the third the flat itself.
+BUILDING_DEALS = [
+    [*row[:6], "באר שבע", *row[7:]]
+    for row in (
+        _deal("990001-0030-002", "02/09/2024", "960,000", "1.000", "1992", "66", "3"),
+        _deal("990001-0012-009", "11/08/2024", "880,000", "1.000", "1988", "60", "3"),
+        _deal("990001-0012-005", "14/03/2024", "890,000", "1.000", "1988", "64", "3"),
+        _deal("990002-0004-000", "20/01/2024", "930,000", "1.000", "1979", "62", "3"),
+    )
+]
+
+
 def tax_deals_xls(
     rows: list[list[str]] = DEALS,
     columns: list[str] = DEAL_COLUMNS,
@@ -1606,6 +1619,7 @@ FILES = {
     "otsar_mortgage_notice.pdf": partial(mortgage_notice_pdf, 5, 2031, D("1320.45"), D("3.10")),
     "otsar_mortgage_older.pdf": partial(mortgage_pdf, year=2030, older=True),
     "tax_deals.xls": tax_deals_xls,
+    "tax_deals_building.xls": lambda: tax_deals_xls(BUILDING_DEALS),
     "ibkr_flex.xml": ibkr_flex_xml,
     "maya_fund_prices.csv": maya_prices_csv,
     "tase_bond_prices.csv": tase_history_csv,

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FLAT, portfolioRoutes, renderWithProviders, TYPED } from "../../testing/fakeApi";
@@ -21,7 +21,7 @@ const FOUND: Comparison = {
   enough: 3,
 };
 const NONE = { low: null, high: null };
-const TYPED_SALE = { parts: [], sale_value: null };
+const TYPED_SALE = { parts: [], sale_value: null, land_parcel: null };
 const URL_OF_DEALS = "https://www.nadlan.gov.il/?view=address&id=123&page=deals";
 const LINKED: Property = { ...FLAT, nadlan_url: URL_OF_DEALS };
 
@@ -34,12 +34,12 @@ const READ: SalesFile = {
   sales: [
     {
       ...{ date: "2026-01-02", area_sqm: "80", price: "1000000", share: "1", rooms: "4" },
-      ...{ floor: null, note: "1-2-3", sale_value: "1000000" },
+      ...{ floor: null, note: "1-2-3", sale_value: "1000000", land_parcel: "1-2-3" },
       parts: [PART, { price: "600000", share: "0.5" }],
     },
     {
       ...{ date: "2026-02-02", area_sqm: "100", price: "1300000", share: "1", rooms: null },
-      ...{ floor: null, note: null, sale_value: "1400000", parts: [] },
+      ...{ floor: null, note: null, sale_value: "1400000", parts: [], land_parcel: "4-5" },
     },
   ],
   ...{ rows: 4, counted: true, joined: 1, left_out: 0, apart: [], cities: ["Haifa"] },
@@ -91,7 +91,8 @@ function serve(
   );
 }
 
-const sale = (n: number) => within(screen.getByRole("group", { name: `Sale ${String(n)}` }));
+const sale = (n: number) =>
+  within(screen.getByRole("group", { name: new RegExp(`^Sale ${String(n)}( ·|$)`) }));
 
 function type(n: number, label: RegExp, value: string) {
   fireEvent.change(sale(n).getByLabelText(label), { target: { value } });
@@ -328,9 +329,53 @@ describe("similar homes sold", () => {
       expect(sent).toHaveLength(2);
     });
     expect((sent[1]?.body as { sales: unknown[] }).sales.slice(1)).toEqual([
-      { ...READ.sales[0], price: "600000", share: "0.5", ...TYPED_SALE },
+      { ...READ.sales[0], price: "600000", share: "0.5", parts: [], sale_value: null },
       { ...READ.sales[1], rooms: "3" },
     ]);
+  });
+
+  it("marks the sales in the same building and lists them first", async () => {
+    const own = (land_parcel: string | null) => ({ ...FLAT, land_parcel });
+    const [first, second] = READ.sales as [SalesFile["sales"][number], SalesFile["sales"][number]];
+    const checks = [
+      { key: "own_home:1", code: "own_home" as const, sale: 1, other: null, asks: true, ...NONE },
+    ];
+    // Another parcel of the block, one that can't be read, and the same parcel.
+    serve(own("1-2-3"), [{ ...FOUND, checks }], undefined, {
+      ...READ,
+      sales: [{ ...second, land_parcel: "1-20-3" }, { ...second, land_parcel: null }, first],
+    });
+    await open();
+    enter(1, "2026-05-01", "60", "1000000");
+    choose();
+    expect(await screen.findByText(/One sale is in the same building/)).toBeInTheDocument();
+    expect(screen.getByText(/can't read the block and parcel of one sale/)).toBeInTheDocument();
+    // After the one typed.
+    expect(screen.getByRole("group", { name: "Sale 2 · Same building" })).toBeInTheDocument();
+    expect(sale(2).getByText("1-2-3")).toBeInTheDocument();
+    for (const name of ["Sale 1", "Sale 3", "Sale 4"])
+      expect(screen.getByRole("group", { name })).toBeInTheDocument();
+    calculate();
+    const asked = await screen.findByRole("checkbox", { name: /Sale 2 has your property's own/ });
+    const save = screen.getByRole("button", { name: "Save this estimate" });
+    expect(save).toBeDisabled();
+    fireEvent.click(asked);
+    expect(save).toBeEnabled();
+    const body = sent[0]?.body as { sales: { land_parcel: string | null }[] };
+    expect(body.sales.map((s) => s.land_parcel)).toEqual([null, "1-2-3", "1-20-3", null]);
+  });
+
+  it("says when no sale is in the same building, or the property's parcel isn't known", async () => {
+    serve({ ...FLAT, land_parcel: "9-9" }, [FOUND]);
+    await open();
+    choose();
+    expect(await screen.findByText(/None of the sales is known to be/)).toBeInTheDocument();
+    expect(screen.queryByText(/Same building/)).not.toBeInTheDocument();
+    cleanup();
+    serve(FLAT, [FOUND]);
+    await open();
+    choose();
+    expect(await screen.findByText(/With the block and parcel in the property's/)).toBeVisible();
   });
 
   it("asks about the file before its sales are used", async () => {

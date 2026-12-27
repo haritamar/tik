@@ -20,7 +20,7 @@ from tik.marketdata.house_index import NATIONAL
 from tik.properties import nadlan_page
 
 from ..analytics.helpers import flat_cpi
-from ..synthetic.make_synthetic import FLAT_KIND, tax_deals_xls
+from ..synthetic.make_synthetic import BUILDING_DEALS, FLAT_KIND, tax_deals_xls
 from ..test_properties import add_property
 from .test_routes import database, error
 
@@ -390,7 +390,11 @@ SALES = [  # 20,000, 22,000 and 24,000 per m2
 ]  # fmt: skip
 
 
-TYPED = {"parts": [], "sale_value": None}  # what only a sale read from a file has
+TYPED = {
+    "parts": [],
+    "sale_value": None,
+    "land_parcel": None,
+}  # what only a sale read from a file has
 
 
 @pytest.mark.postgres
@@ -564,6 +568,34 @@ def test_the_tax_authoritys_file_fills_the_form(client: TestClient) -> None:
     saved = client.post(url, json=given).json()["values"][-1]
     assert saved["sales"][4]["parts"][1] == {"price": "200000", "share": "0.500"}
     assert saved["sales"][5]["sale_value"] == "1720000"
+
+
+@pytest.mark.postgres
+def test_the_block_and_parcel_tell_the_propertys_own_sale(client: TestClient) -> None:
+    home = add(client, area_sqm="64", land_parcel="990001-0012-005", index_series=None)
+    assert home["land_parcel"] == "990001-12-5"
+    read = sales_file(client, home, tax_deals_xls(BUILDING_DEALS)).json()
+    assert [s["land_parcel"] for s in read["sales"]] == [
+        "990001-30-2", "990001-12-9", "990001-12-5", "990002-4"]  # fmt: skip
+    url = f"/api/properties/{home['account_id']}"
+    shown = client.post(f"{url}/sales/preview", json={"sales": read["sales"]}).json()
+    assert [(c["key"], c["asks"]) for c in shown["checks"]] == [("own_home:2", True)]
+    given = {"sales": read["sales"], "amount": shown["amount"]}
+    error(client.post(f"{url}/sales", json=given), 409, "sales_unanswered")
+    saved = client.post(f"{url}/sales", json=given | {"agreed": ["own_home:2"]}).json()
+    assert [s["land_parcel"] for s in saved["values"][-1]["sales"]] == [
+        s["land_parcel"] for s in read["sales"]]  # fmt: skip
+    # Without the property's own, nothing is asked, and the estimate is the same.
+    assert client.patch(url, json={"name": "Renamed"}).json()["land_parcel"] == "990001-12-5"
+    assert client.patch(url, json={"land_parcel": None}).json()["land_parcel"] is None
+    plain = client.post(f"{url}/sales/preview", json={"sales": read["sales"]}).json()
+    assert plain == shown | {"checks": []}
+    odd = [read["sales"][0] | {"land_parcel": "990001-0030-002"}]
+    assert client.post(f"{url}/sales/preview", json={"sales": odd}).status_code == 422
+    for bad in ("990001", "990001-0", "990001-12-5-1", "a-b", ""):
+        error(client.patch(url, json={"land_parcel": bad}), 422, "bad_parcel")
+    abroad = add(client, country="US")["account_id"]
+    error(client.patch(f"/api/properties/{abroad}", json={"land_parcel": "1-2"}), 422, "bad_parcel")
 
 
 def test_the_file_is_checked_against_the_property(client: TestClient) -> None:
