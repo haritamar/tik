@@ -305,11 +305,12 @@ TOOLS: list[ConnectorTool] = [
         "suggest_security_facts",
         "Suggest a security's data to tik's admin",
         "Suggests the data of a security the portfolio holds that everyone who uses this tik "
-        "shares: a ticker, a currency, a price on a day, a split, a fund's fee or exposure, or a "
-        "class. tik's admin accepts or declines each, and nothing changes before that. First call "
-        "list_missing, and get_instructions about security_facts. Each needs a link to the page "
-        "that states it. Never guess a value. To correct one that still waits, send the right "
-        "value with `replaces`.",
+        "shares: a ticker, a currency, a price on a day, a split, a fund's fee or exposure, a "
+        "class, or, where its ticker isn't known, that it is a bond or has none. tik's admin "
+        "accepts or declines each, and nothing changes before that. First call list_missing, and "
+        "get_instructions about security_facts. Each needs a link to the page that states it. "
+        "Never guess a value. To correct one that still waits, send the right value with "
+        "`replaces`.",
         Permission.PREPARE,
         suggest_security_facts,
     ),

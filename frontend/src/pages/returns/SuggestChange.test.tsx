@@ -207,6 +207,78 @@ describe("suggesting a change to a security", () => {
   });
 
   it.each([
+    ["kind", "bond", en.data.funds.isBond],
+    ["no_ticker", "yes", en.data.funds.noTicker],
+  ] as const)(
+    "sends the ticker question's answer %s with no value to pick",
+    async (field, value, text) => {
+      const options = found as Suggestions;
+      found = {
+        ...options,
+        fields: [...options.fields, "kind", "no_ticker"],
+        choices: { ...options.choices, kind: ["bond"], no_ticker: ["yes"] },
+      };
+      await open();
+      expect(within(screen.getByLabelText(s.fieldLabel)).getByText(text)).toHaveValue(field);
+      pick(field);
+      expect(screen.getAllByRole("combobox")).toHaveLength(1);
+      type(s.linkLabel, PAGE);
+      send();
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      expect(sent[0]).toMatchObject({ field, value, day: null, unit: null });
+    },
+  );
+
+  it("drops the ticker question's answer once the ticker isn't asked", async () => {
+    const before = found as Suggestions;
+    const bond = mine({ id: 7, field: "kind", suggested: fact("bond") });
+    found = {
+      ...before,
+      fields: [...before.fields, "kind"],
+      choices: { ...before.choices, kind: ["bond"] },
+      mine: [bond],
+    };
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(s.correct) }));
+    expect(screen.getByLabelText(s.fieldLabel)).toHaveValue("kind");
+    failWith = "ticker_not_asked";
+    found = { ...before, mine: [{ ...bond, status: "ended" }] };
+    send();
+    expect(await screen.findByRole("alert")).toHaveTextContent(s.errors.ticker_not_asked);
+    await waitFor(() => {
+      expect(screen.getByLabelText(s.fieldLabel)).toHaveValue("ticker");
+    });
+    expect(screen.queryByText(en.data.funds.isBond)).toBeNull();
+    expect(screen.getByLabelText(s.fields.ticker)).toHaveValue("");
+    send();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("corrects an answer to the ticker question with a ticker", async () => {
+    const before = found as Suggestions;
+    found = {
+      ...before,
+      fields: [...before.fields, "kind"],
+      choices: { ...before.choices, kind: ["bond"] },
+      mine: [mine({ id: 7, field: "kind", suggested: fact("bond") })],
+    };
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(s.correct) }));
+    pick("ticker");
+    send();
+    expect(screen.getByText(s.badValue)).toBeInTheDocument();
+    type(s.fields.ticker, "ABC");
+    send();
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({ field: "ticker", value: "ABC", replaces: 7 });
+  });
+
+  it.each([
+    ["ticker_not_asked", s.errors.ticker_not_asked],
     ["too_many_open", s.errors.too_many_open],
     ["bad_split", en.security.errors.bad_split],
     ["not_a_fund", en.fund.errors.not_a_fund],

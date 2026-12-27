@@ -510,6 +510,10 @@ TEXTS: dict[About, Instructions] = {
             "For a security that list_missing names, or whose data in tik is wrong: its ticker on "
             "Yahoo Finance, its currency, its price on a day, a split, a fund's whole yearly fee "
             "in percent, what a fund invests in, or its class, region, style and manager.",
+            "For a security whose ticker list_missing says isn't known, instead of a ticker: that "
+            "it is a bond (`kind`), or that Yahoo Finance has no ticker for it (`no_ticker`), and "
+            "only after you looked it up by its name and its ISIN or number. A bond is a `kind`, "
+            "not a `no_ticker`. The link is to a page that shows what the security is.",
             "A price with its day and its unit: whole shekels or dollars, or hundredths (agorot, "
             "pence), as the page states it.",
             "A link to the page that states it: the fund's or the exchange's own page, or a "
@@ -521,6 +525,8 @@ TEXTS: dict[About, Instructions] = {
             "That the portfolio holds the security, and that tik doesn't have this value already.",
             "That the value is one tik can keep: a ticker's form, a figure in its range, a class "
             "from its list.",
+            "When you say that a security is a bond or has no ticker: that tik asks for its "
+            "ticker now.",
         ],
         how="Send it with suggest_security_facts. A security is shared by everyone who uses this "
         "tik, so its admin accepts or declines it, and until then it counts nowhere. The admin "

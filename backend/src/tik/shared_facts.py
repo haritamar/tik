@@ -62,10 +62,7 @@ GUARANTEED = "guaranteed_bonds"  # bonds, marked guaranteed: one choice in the l
 F = SuggestionField
 ON_A_DAY = frozenset({F.PRICE, F.SPLIT})
 # The other answers to "What is NAME's ticker?" (#492): suggested only while it is asked.
-TICKER_ANSWERS = frozenset({F.KIND, F.NO_TICKER})
-# Not taken yet: the previous release can't load a suggestion of a field that it doesn't know, so
-# one release only reads them, and the next one takes them.
-NOT_YET = TICKER_ANSWERS
+TICKER_ANSWERS = (F.KIND, F.NO_TICKER)
 # The manual entry's column; the fee is the whole yearly fee, in `ter_pct`.
 FUND_COLUMNS = {
     F.FEE: "ter_pct",
@@ -168,8 +165,13 @@ def _refusal(e: PriceError, code: str) -> FactError:
     return FactError(e.code if isinstance(e, SplitRefused) else code, str(e))
 
 
+def offered(session: Session, security: Security) -> list[SuggestionField]:
+    """What may be suggested for the security as it is now."""
+    return [*fields_of(security), *(TICKER_ANSWERS if asks_ticker(session, security) else ())]
+
+
 def fields_of(security: Security) -> list[SuggestionField]:
-    """What may be suggested for the security as it is now, but for `TICKER_ANSWERS`."""
+    """`offered`, but for `TICKER_ANSWERS`: what depends on the security alone."""
     if security.kind is SecurityKind.CASH:
         return []
     found = [F.TICKER]
@@ -194,8 +196,6 @@ def check(
     unit: PriceUnit | None = None,
 ) -> Fact:
     """The value as typed, once the admin's form would take it."""
-    if field in NOT_YET:
-        raise FactError("not_yet", "tik doesn't take this suggestion yet")
     if field in TICKER_ANSWERS:
         if not asks_ticker(session, security):
             raise FactError("ticker_not_asked", "tik doesn't ask for this security's ticker")

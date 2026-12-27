@@ -15,7 +15,6 @@ import pytest
 from sqlalchemy import delete, select, update
 
 from tik import shared_facts, suggestions
-from tik.connector.suggesting import SuggestedFact
 from tik.db.enums import (
     AccountKind,
     AssetClass,
@@ -796,9 +795,8 @@ TICKER_ANSWERS = [("kind", "bond"), ("no_ticker", "yes")]
 
 
 @pytest.fixture
-def foreign(a: Assistant, monkeypatch: pytest.MonkeyPatch) -> int:
-    """A security bought abroad whose ticker tik asks for, once a release takes these answers."""
-    monkeypatch.setattr(shared_facts, "NOT_YET", frozenset())
+def foreign(a: Assistant) -> int:
+    """A security bought abroad whose ticker tik asks for."""
     sid = security(a.browser, "12345678", currency="USD", price_unit=PriceUnit.MAJOR)
     hold(a.browser, pid(a.browser), sid)
     return sid
@@ -810,44 +808,77 @@ def asks(b: Browser, sid: int) -> bool:
         return asks_ticker(s, s.get_one(Security, sid))
 
 
+def test_the_ticker_questions_answers_are_offered_while_it_is_asked(
+    a: Assistant, foreign: int
+) -> None:
+    b = a.browser
+    answers = [field for field, _ in TICKER_ANSWERS]
+    assert details(b, foreign)["fields"][-2:] == answers
+    with db(b.client).sessions.begin() as s:
+        s.get_one(Security, foreign).found_ticker = "ABC"
+    assert not set(answers) & set(details(b, foreign)["fields"])
+
+
+@pytest.mark.parametrize("answer", ["accept", "decline"])
 @pytest.mark.parametrize(("field", "value"), TICKER_ANSWERS)
-def test_the_ticker_questions_answers_arent_taken_before_the_next_release(
-    a: Assistant, field: str, value: str
+def test_an_assistant_suggests_an_answer_to_the_ticker_question(
+    a: Assistant, foreign: int, field: str, value: str, answer: str
 ) -> None:
-    """The release before this one can't load them (AGENTS.md, "Migrations")."""
     b = a.browser
-    sid = security(b, "12345678", currency="USD", price_unit=PriceUnit.MAJOR)
-    hold(b, pid(b), sid)
-    assert asks(b, sid) and field not in details(b, sid)["fields"]
-    code(send(b, sid, field, value), "not_yet")
     a.connect(pid(b), "prepare")
-    [refused] = suggest(a, {"security_id": sid, "fact": field, "value": value})
-    assert (refused["status"], refused["says"]) == (
-        "refused", "Tik doesn't take this suggestion yet.")  # fmt: skip
-    with db(b.client).sessions() as s:
-        assert s.scalars(select(SecuritySuggestion)).first() is None
+    before = stored(b, foreign)
+    data, _ = result(a, "list_missing")
+    [item] = [m for m in data["missing"] if m["kind"] == "no_ticker"]
+    assert item["security"]["id"] == foreign and "suggest_security_facts" in item["helps"]
+    one = {"security_id": foreign, "fact": field, "value": value}
+    [found] = suggest(a, one)
+    assert (found["status"], found["says"]) == ("waiting", f"{field.replace('_', ' ')}: {value}")
+    assert stored(b, foreign) == before and asks(b, foreign)
+    decided(b, answer)
+    accepted = answer == "accept"
+    assert asks(b, foreign) is not accepted and (stored(b, foreign) == before) is not accepted
+    if not accepted:
+        assert prepared(a) == {found["id"]: ("waiting", True)}
+        earlier(b, timedelta(days=2))
+    status = "accepted" if accepted else "declined"
+    assert prepared(a) == {found["id"]: (status, False)}
+    [again] = suggest(a, one)
+    assert again["status"] == "refused"
+    assert ("doesn't ask" if accepted else "declined this value") in again["says"]
 
 
-def test_an_assistant_is_offered_only_what_is_taken_now() -> None:
-    fact = SuggestedFact.model_json_schema()["properties"]["fact"]
-    assert fact["enum"] == [
-        f.value for f in SuggestionField if f not in shared_facts.TICKER_ANSWERS]  # fmt: skip
-
-
-def test_one_that_the_next_release_took_is_answered_here_after_a_rollback(
-    a: Assistant, foreign: int, monkeypatch: pytest.MonkeyPatch
+def test_an_assistant_replaces_and_takes_back_an_answer_to_the_ticker_question(
+    a: Assistant, foreign: int
 ) -> None:
     b = a.browser
-    for field, value in TICKER_ANSWERS:
-        sent(b, foreign, field, value)
-    before = stored(b, foreign)
-    monkeypatch.setattr(shared_facts, "NOT_YET", shared_facts.TICKER_ANSWERS)
-    assert statuses(b, foreign) == ["waiting", "waiting"]
-    for q in asked(b):
-        assert decide(b, q, "accept").status_code == 204
-        assert not asks(b, foreign) and waiting(b) == []
-        assert b.client.delete(f"{URL}/{q['id']}/answer").status_code == 204
-        assert stored(b, foreign) == before
+    a.connect(pid(b), "prepare")
+    replaces: dict[str, str] = {}
+    for field, value in (*TICKER_ANSWERS, ("ticker", "ABC"), ("kind", "bond")):
+        [found] = suggest(a, {"security_id": foreign, "fact": field, "value": value, **replaces})
+        assert found["status"] == "waiting"
+        assert waiting(b) == [field]
+        replaces = {"replaces": found["id"]}
+    data, _ = result(a, "withdraw_suggestion", suggestion_id=found["id"])
+    assert "kind: bond" in data["what"]
+    assert waiting(b) == [] and asks(b, foreign)
+
+
+@pytest.mark.parametrize(("field", "value"), TICKER_ANSWERS)
+def test_an_assistants_answer_ends_when_the_question_closes_meanwhile(
+    a: Assistant, foreign: int, field: str, value: str
+) -> None:
+    b = a.browser
+    a.connect(pid(b), "prepare")
+    one = {"security_id": foreign, "fact": field, "value": value}
+    [found] = suggest(a, one)
+    [q] = asked(b)
+    with db(b.client).sessions.begin() as s:
+        s.get_one(Security, foreign).found_ticker = "ABC"
+    assert waiting(b) == []
+    error(decide(b, q, "accept"), 409, "question_closed")
+    assert prepared(a) == {found["id"]: ("ended", False)}
+    [late] = suggest(a, one)
+    assert late["status"] == "refused" and "doesn't ask" in late["says"]
 
 
 @pytest.mark.parametrize(("field", "value"), TICKER_ANSWERS)

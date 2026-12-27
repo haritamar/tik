@@ -655,7 +655,7 @@ def _suggestions_out(
 ) -> SuggestionsOut:
     choices = {f: list(codes) for f, codes in shared_facts.CHOICES.items()}
     return SuggestionsOut(
-        fields=shared_facts.fields_of(security),
+        fields=shared_facts.offered(session, security),
         choices=choices,
         managers=list(managers()),
         mine=[
