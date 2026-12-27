@@ -6,6 +6,7 @@ it is invented."""
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from typing import Any
@@ -28,7 +29,6 @@ from tik.api.analytics_schemas import (
 )
 from tik.api.routes import analytics
 from tik.api.schemas import TransactionTotals
-from tik.config import get_settings
 from tik.connector import allocation, costs, returns, server, summary, tools, transactions
 from tik.connector.figures import (
     APPROXIMATE,
@@ -56,10 +56,10 @@ from tik.db.models import (
     SecurityTag,
     User,
 )
-from tik.demo.build import build_demo
 
 from ..analytics.helpers import flat_cpi
 from ..analytics.test_known import World
+from ..demo.shared import SharedDemo
 from ..test_property_rows import rows_file
 from .connector import Assistant, challenge
 from .connector_portfolio import brokerage
@@ -116,12 +116,17 @@ def dollars(s: Session) -> None:
     )  # fmt: skip
 
 
+@pytest.fixture(autouse=True)
+def _demo_first(request: pytest.FixtureRequest, lay_demo: Callable[[date], SharedDemo]) -> int:
+    """The shared demo is laid before the app opens the database; its portfolio (0: not asked)."""
+    return lay_demo(date.today()).portfolio_id if "demo" in request.fixturenames else 0
+
+
 @pytest.fixture
-def demo(a: Assistant, once: None) -> int:
+def demo(_demo_first: int, a: Assistant, once: None) -> int:
     """The demo's portfolio as one of the person's own, with the assistant connected to it."""
-    found = db(a.browser.client)
-    portfolio_id = build_demo(found.sessions, get_settings(), date.today()).portfolio_id
-    with found.sessions.begin() as s:
+    portfolio_id = _demo_first
+    with db(a.browser.client).sessions.begin() as s:
         s.get_one(Portfolio, portfolio_id).is_demo = False
         me = s.scalars(select(User).where(User.email == MANAGER)).one()
         s.add(Membership(user_id=me.id, portfolio_id=portfolio_id, role=Role.MANAGE))

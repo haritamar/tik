@@ -381,17 +381,18 @@ def mapping_rules(session: Session, portfolio_id: int) -> list[MappingRule]:
 
 
 def _rules(session: Session, which: ColumnElement[bool]) -> list[MappingRule]:
-    return [
-        MappingRule(
+    m = ActionMapping
+    found = session.execute(
+        select(
             m.institution,
             m.raw_action,
             m.normalized_type,
             m.condition,
             m.description_regex,
             m.priority,
-        )
-        for m in session.scalars(select(ActionMapping).where(which))
-    ]
+        ).where(which)
+    )
+    return [MappingRule(*row) for row in found]
 
 
 def _as_parsed(row: StagedTransaction) -> ParsedTransaction:

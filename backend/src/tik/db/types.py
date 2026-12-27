@@ -34,6 +34,8 @@ def canonical(value: Decimal) -> Decimal:
     """
     sign, digits, exponent = value.as_tuple()
     assert isinstance(exponent, int)
+    if digits[-1] and exponent <= 0:
+        return value  # as nearly every stored value is: this runs for each one read
     if not any(digits):
         return Decimal(0)
     stripped = "".join(map(str, digits)).rstrip("0")

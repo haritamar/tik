@@ -21,6 +21,15 @@ Backend tests in pytest, frontend tests in Vitest, and a Playwright smoke test e
 - access control: sign-in, members, invitations, people, the demo, portfolio scoping;
 - one pass through each main flow: upload and approve, a rebuild, a fetch, a refresh, the main pages (Home, Returns, costs, allocation, transactions, securities).
 
+**Slow setups are shared (#549).** Every test keeps a database of its own, and usually an app; what gives every test the same result is worked out once:
+
+- **Per test process** (`backend/tests/shared_setup.py`, a plugin): the SQL of a statement (SQLAlchemy keeps it per engine, so each test compiled all of its statements again), the parameters of the app's routes (FastAPI works them out per app), Alembic's migration files, and the text of a PDF, by its bytes. It is kept by what it was made from, never by test, so nothing a test wrote reaches another. It reaches into those libraries, so an upgrade of one may break it: it then fails at once, in every test, and each part can be taken out on its own.
+- **A migrated database** is a copy of a template (`upgrade_from_template` in `backend/tests/conftest.py`), and upgrading one that is at head already does nothing. Tests marked `real_migrations` replay the revisions.
+- **The whole demo**, which takes many seconds to build, is built once in a run for each day asked for, by the first of the run's processes to ask, and copied: a test takes the `lay_demo` fixture and calls it before anything opens the database (`backend/tests/demo/shared.py`). Tests about building build their own, the bank's files only where those are enough (`small` in `test_build.py`).
+- **The stored figures' warming on Postgres** (tests marked `stored_figures`) runs at a portfolio's first change in the app and when the app stops, not after every change: the home page's figures and the Data checks stored at the first are then compared with fresh ones, so a change that the data version missed is still found. Warming after every change took most of the `postgres` job's time. Each stored answer a test's own request gets is compared too; one that was just computed isn't computed again.
+
+A new slow test first looks for a setup to share, or for smaller data; `--durations=30` in CI's log and the `backend-test-times-N` artifacts name the slowest.
+
 **Tests in parts (#474).** CI's `backend` and `postgres` jobs each run their tests in parts, side by side on runners of their own, as nearly all of a job's time is pytest (decided with the maintainer, 26/12/2026, #435: split both, as either could be the slower). `pytest --part=N/M` (`backend/tests/parts.py`, a small plugin) sorts the ids of the selected tests and takes every M-th, starting at the N-th:
 
 - every test is in exactly one part, whatever order a machine collects in, and a new test needs nothing: no list of files or of durations to keep;

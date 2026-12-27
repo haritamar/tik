@@ -5,7 +5,7 @@ reason it has none; an entry that isn't true any more fails too."""
 from __future__ import annotations
 
 import enum
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -48,6 +48,7 @@ from tik.demo.build import build_demo
 from tik.demo.delete import KEPT, delete_portfolio
 from tik.reconcile.cadence import expected_cadence
 
+from .shared import SharedDemo
 from .test_build import bank_only
 
 TODAY = date(2026, 11, 18)
@@ -206,10 +207,10 @@ def db(settings: Settings) -> Iterator[Database]:
 
 
 def test_every_table_and_every_value_pages_branch_on_has_demo_data(
-    db: Database, settings: Settings
+    lay_demo: Callable[[date], SharedDemo],
 ) -> None:
-    portfolio_id = build_demo(db.sessions, settings, TODAY).portfolio_id
-    with db.sessions() as session:
+    portfolio_id = lay_demo(TODAY).portfolio_id
+    with closing(open_database(get_settings())) as db, db.sessions() as session:
         rows = demo_rows(session, portfolio_id)
         used = used_values(session, portfolio_id)
     used |= asset_classes(portfolio_id)

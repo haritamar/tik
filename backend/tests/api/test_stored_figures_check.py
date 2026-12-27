@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from tik.api import figures_cache
 from tik.api.main import create_app
@@ -60,22 +60,22 @@ def test_a_change_committed_between_the_two_answers_is_not_reported(
     no_stored_figures: list[str],
 ) -> None:
     before = summary(client)
-    with database(client).sessions() as session:
-        session.add(unrelated())  # a new version, so the next request stores its answer
-        session.commit()
-    real, stored = figures_cache._store, list[str]()
+    assert summary(client) == before  # stored: the next request reads it
+    real, found = figures_cache._lookup, list[bool]()
 
-    def store_then_change(*args: Any) -> None:
-        real(*args)
-        stored.append(args[2][0])  # the version it was computed under
-        if len(stored) == 1:
+    def look_up_then_change(*args: Any) -> Any:
+        answer = real(*args)
+        found.append(answer is not None)
+        if len(found) == 1:
             move(PortfolioGroup.RETIREMENT)  # after the stored answer, before the fresh one
+        return answer
 
-    monkeypatch.setattr(figures_cache, "_store", store_then_change)
+    monkeypatch.setattr(figures_cache, "_lookup", look_up_then_change)
     after = summary(client)
-    assert len(stored) == 2 and stored[0] != stored[1]  # the app computed again by itself
+    assert found[0] and not any(found[1:])  # the check asked again: the app computed by itself
+    looked = len(found)
     assert after != before
-    assert summary(client) == after and len(stored) == 2  # and serves the new figure from then on
+    assert summary(client) == after and found[looked:] == [True]  # and serves it from then on
     assert no_stored_figures == []
 
 
@@ -109,4 +109,25 @@ def test_an_outdated_figure_is_reported(
     assert summary(client) == before
     assert len(lookups) == (2 if written_meanwhile else 1)
     assert len(no_stored_figures) == 1 and no_stored_figures[0].startswith("summary ")
+    no_stored_figures.clear()  # reported, as it should be: this test passes
+
+
+def test_a_change_that_leaves_the_data_version_is_reported_when_the_app_stops(
+    no_stored_figures: list[str],
+) -> None:
+    """The home page's figures are stored at the first change made in the app and read again when it
+    stops, so a later change that the version missed is found, though the test asks for nothing."""
+    with TestClient(create_app()) as client:
+        account = build(client, "30/06/2025")[1].id
+
+        def put_in(group: PortfolioGroup) -> None:
+            resp = client.patch(f"/api/accounts/{account}", json={"portfolio_group": group})
+            assert resp.status_code == 200, resp.text
+
+        put_in(PortfolioGroup.INVESTMENTS)
+        with database(client).sessions.begin() as session:
+            session.execute(text("ALTER TABLE accounts DISABLE TRIGGER USER"))
+        put_in(PortfolioGroup.RETIREMENT)
+        assert no_stored_figures == []
+    assert any(found.startswith("summary ") for found in no_stored_figures)
     no_stored_figures.clear()  # reported, as it should be: this test passes
