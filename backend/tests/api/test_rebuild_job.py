@@ -468,6 +468,21 @@ def test_a_running_rebuild_says_how_many_files_it_has_read(
         assert "progress" not in (s.get_one(Job, job["id"]).result_json or {})
 
 
+def test_fewer_price_files_than_counted_still_ends_as_finishing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tik.api.routes import admin
+
+    monkeypatch.setattr(admin, "PROGRESS_EVERY", 0.0)
+    # As when the replay makes one of two securities that had the same file.
+    monkeypatch.setattr("tik.ingest.rebuild.count_price_files", lambda _session: 2)
+    seen: list[dict[str, Any]] = []
+    watch(client, monkeypatch, seen)
+    assert start(client)["status"] == "succeeded"
+    assert [j["rebuild_progress"]["done"] for j in seen[-2:]] == [FILES, FILES + 1]
+    assert seen[-1]["rebuild_progress"]["total"] == FILES + 1
+
+
 @pytest.mark.postgres
 def test_progress_is_not_written_for_each_file(
     client: TestClient, monkeypatch: pytest.MonkeyPatch

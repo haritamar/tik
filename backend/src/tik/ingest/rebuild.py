@@ -620,6 +620,8 @@ def _run(session: Session, settings: Settings, result: RebuildResult, progress: 
         read()
     result.answers_reapplied, result.answers_dropped = _reapply(session, answers)
     result.maya_files = replay_price_files(session, settings, read)
+    if done < total:  # two securities with the same price file became one: read once
+        progress(total, total)
     result.securities_merged = len(had_rows - securities_with_rows(session))
     _release_ids(session, held_ids)
     for portfolio_id in sorted({i.portfolio_id for i in imports}):
