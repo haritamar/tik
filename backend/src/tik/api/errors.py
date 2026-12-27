@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import DataError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -27,6 +27,13 @@ class ErrorOut(BaseModel):
     details: dict[str, Any] = {}
 
 
+class FileErrorOut(ErrorOut):
+    """A file's own answer: every place that builds one uses this, so mypy refuses a bare string as
+    its code. `strict` is what makes it do so (pydantic's plugin leaves other fields unchecked)."""
+
+    code: FileCode = Field(strict=True)
+
+
 class ApiError(Exception):
     def __init__(
         self, status: int, code: str, message: str, details: dict[str, Any] | None = None
@@ -34,6 +41,15 @@ class ApiError(Exception):
         super().__init__(message)
         self.status, self.code, self.message = status, code, message
         self.details = details or {}
+
+
+class FileApiError(ApiError):
+    """A request refused with a file's code (`tik.file_codes`), typed so that mypy checks it."""
+
+    def __init__(
+        self, status: int, code: FileCode, message: str, details: dict[str, Any] | None = None
+    ) -> None:
+        super().__init__(status, code, message, details)
 
 
 def not_found(what: str, ident: object) -> ApiError:

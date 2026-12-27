@@ -39,7 +39,7 @@ from tik.api.deps import (
     WritablePortfolioDep,
     WritableSessionDep,
 )
-from tik.api.errors import ApiError, not_found
+from tik.api.errors import ApiError, FileApiError, not_found
 from tik.api.figures_cache import cached
 from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick_if_work
@@ -736,7 +736,7 @@ def read_sales_file(
         read = read_sales(file.file.read(MAX_BYTES + 1))
     except SalesFileError as e:
         details_ = {"reason": e.reason, **e.params}
-        raise ApiError(422, FileCode.SALES_INVALID, str(e), details_) from None
+        raise FileApiError(422, FileCode.SALES_INVALID, str(e), details_) from None
     return SalesFileOut.of(read, [match(session, details, read)], details.account_id)
 
 

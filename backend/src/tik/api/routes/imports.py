@@ -36,7 +36,7 @@ from tik.api.deps import (
     WritableSessionDep,
     WritableUserDep,
 )
-from tik.api.errors import ApiError, ErrorOut, not_found
+from tik.api.errors import ApiError, FileApiError, FileErrorOut, not_found
 from tik.api.guard import NoRebuild
 from tik.api.import_queue import kick, kick_if_work, preview_admin
 from tik.api.previews import (
@@ -228,7 +228,7 @@ def _price_file(
                 user_id=user.id if user else None, portfolio_id=portfolio.id,
                 file=None if sent else ReportFile(name, data),
             )  # fmt: skip
-        error = ErrorOut(code=code, message=str(e), details={"reason": e.reason, **e.params})
+        error = FileErrorOut(code=code, message=str(e), details={"reason": e.reason, **e.params})
         return StagedFileOut(file_name=name, kind="prices", staged=None, error=error)
     possible = _possible(session, data, portfolio, found)
     if not found.mismatches or possible:  # a refused file isn't kept, unless another bond's
@@ -442,12 +442,12 @@ def _guarded(
             user_id=user.id if user else None,
             portfolio_id=portfolio.id if portfolio else None,
         )
-        error = ErrorOut(code=FileCode.INTERNAL_ERROR, message=f"{name}: something went wrong")
+        error = FileErrorOut(code=FileCode.INTERNAL_ERROR, message=f"{name}: something went wrong")
         return StagedFileOut(file_name=name, kind=kind, staged=None, error=error)
 
 
-def _track_error(e: pension_tracks.TrackError) -> ErrorOut:
-    return ErrorOut(
+def _track_error(e: pension_tracks.TrackError) -> FileErrorOut:
+    return FileErrorOut(
         code=FileCode.TRACK_INVALID, message=str(e), details={"reason": e.reason, **e.params}
     )
 
@@ -472,13 +472,13 @@ def _sales_file(session: Session, portfolio: Portfolio, name: str, data: bytes) 
     try:
         read = read_sales(data)
     except tax_sales.SalesFileError as e:
-        error = ErrorOut(
+        error = FileErrorOut(
             code=FileCode.SALES_INVALID, message=str(e), details={"reason": e.reason, **e.params}
         )
         return StagedFileOut(file_name=name, kind="sales", staged=None, error=error)
     found, suggested = matches(session, portfolio.id, read)
     if not found:
-        error = ErrorOut(
+        error = FileErrorOut(
             code=FileCode.SALES_NO_PROPERTY,
             message=f"{name}: sales of homes in Israel, where this portfolio has no property",
         )
@@ -551,7 +551,7 @@ def _stage_file(
     track_file = pension_tracks.looks_like_track_file(data)
     if len(data) > (MAX_TRACK_FILE_BYTES if track_file else MAX_FILE_BYTES):
         limit = 100 if track_file else 50
-        error = ErrorOut(
+        error = FileErrorOut(
             code=FileCode.TRACK_FILE_TOO_LARGE if track_file else FileCode.FILE_TOO_LARGE,
             message=f"{name}: larger than {limit} MB",
         )
@@ -656,7 +656,7 @@ def _queue_file(
     except Exception as e:  # one bad file must not stop the others
         session.rollback()
         log.error("couldn't queue an uploaded file (%s)", type(e).__name__)
-        error = ErrorOut(code=FileCode.INTERNAL_ERROR, message=f"{name}: something went wrong")
+        error = FileErrorOut(code=FileCode.INTERNAL_ERROR, message=f"{name}: something went wrong")
         return StagedFileOut(file_name=name, staged=None, error=error)
 
 
@@ -697,7 +697,7 @@ def upload(
         name = clean_file_name(upload_.filename or "upload")
         data = _read_upload(upload_)
         if cap is not None and len(data) > cap:
-            error = ErrorOut(
+            error = FileErrorOut(
                 code=FileCode.DIRECT_UPLOAD_TOO_LARGE,
                 message=f"{name}: too big to send in one request",
             )
@@ -715,7 +715,7 @@ def upload(
 
 def _hosted_bucket(settings: Settings) -> None:
     if not settings.raw_bucket:
-        raise ApiError(
+        raise FileApiError(
             409, FileCode.UPLOADS_DIRECT, "files are sent in the upload request itself here"
         )
 
@@ -731,7 +731,9 @@ def create_upload_url(
     del portfolio  # only a user who may write to a portfolio uploads
     _hosted_bucket(settings)
     if body.size > MAX_TRACK_FILE_BYTES:
-        raise ApiError(413, FileCode.TRACK_FILE_TOO_LARGE, f"{body.file_name}: larger than 100 MB")
+        raise FileApiError(
+            413, FileCode.TRACK_FILE_TOO_LARGE, f"{body.file_name}: larger than 100 MB"
+        )
     name, upload = storage.signed_upload_url(settings, user.id, MAX_TRACK_FILE_BYTES)
     return UploadUrlOut(
         object=name,
@@ -1019,7 +1021,7 @@ def answer_added_rows(
         _refuse(session, service, user.id, imp, None, "preview_changed", str(e))
     except ImportError_ as e:
         session.rollback()
-        raise ApiError(422, FileCode.IMPORT_ERROR, str(e)) from None
+        raise FileApiError(422, FileCode.IMPORT_ERROR, str(e)) from None
     preview = build_preview(service, imp)
     store_preview_on(imp, preview, by=user.id)
     session.commit()
@@ -1200,7 +1202,7 @@ def update_import(
         _end_proposals(session, imp, body)
     except ImportError_ as e:
         session.rollback()
-        raise ApiError(422, FileCode.IMPORT_ERROR, str(e)) from None
+        raise FileApiError(422, FileCode.IMPORT_ERROR, str(e)) from None
     except ParseError as e:  # the file, re-read with the new mappings, breaks a check
         session.rollback()
         try:
@@ -1211,7 +1213,7 @@ def update_import(
         else:
             file_failed(session, settings, user.id, portfolio.id, again, e, keep=False,
                         stage="reread", imp=imp)  # fmt: skip
-        raise ApiError(422, FileCode.PARSE_ERROR, str(e)) from None
+        raise FileApiError(422, FileCode.PARSE_ERROR, str(e)) from None
     except ApiError:
         session.rollback()
         raise

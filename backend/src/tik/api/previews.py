@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tik.api.errors import ApiError, ErrorOut
+from tik.api.errors import ApiError, ErrorOut, FileApiError, FileErrorOut
 from tik.api.schemas import (
     AccountQuestionOut,
     AddedBatchOut,
@@ -443,7 +443,7 @@ def failure_of(imp: Import) -> ErrorOut | None:
     try:
         return ErrorOut.model_validate(imp.error_json)
     except ValidationError:
-        return ErrorOut(
+        return FileErrorOut(
             code=FileCode.INTERNAL_ERROR, message=f"{imp.file_name}: something went wrong"
         )
 
@@ -545,29 +545,29 @@ def failure_error(
     file: ReportFile | None,
     exc: Exception,
     imp: Import | None = None,
-) -> ErrorOut:
+) -> FileErrorOut:
     """The error a file's failure becomes: the codes the upload has always given, with its
     error log entry and kept-file details where the failure is tik's to look at. The caller has
     rolled back what the file was staging."""
     if isinstance(exc, AlreadyImportedError):
         code = FileCode.ALREADY_IMPORTED_RESTORED if exc.restored else FileCode.ALREADY_IMPORTED
-        return ErrorOut(code=code, message=str(exc))
+        return FileErrorOut(code=code, message=str(exc))
     if isinstance(exc, AlreadyWaitingError):
-        return ErrorOut(code=FileCode.ALREADY_WAITING, message=str(exc))
+        return FileErrorOut(code=FileCode.ALREADY_WAITING, message=str(exc))
     if isinstance(exc, SpreadsheetTooLargeError):  # nothing of tik's to look at: the file is huge
-        return ErrorOut(code=FileCode.SPREADSHEET_TOO_LARGE, message=str(exc))
+        return FileErrorOut(code=FileCode.SPREADSHEET_TOO_LARGE, message=str(exc))
     if isinstance(exc, (UnrecognizedFormatError, WorkbookError)):
         details = file_failed(session, settings, user_id, portfolio_id, file, exc, imp=imp)
-        return ErrorOut(code=FileCode.UNRECOGNIZED_FILE, message=str(exc), details=details)
+        return FileErrorOut(code=FileCode.UNRECOGNIZED_FILE, message=str(exc), details=details)
     if isinstance(exc, UnreadReportError):  # expected, by design: nothing to log
-        return ErrorOut(code=exc.code, message=str(exc))
+        return FileErrorOut(code=exc.code, message=str(exc))
     if isinstance(exc, ParseError):
         details = file_failed(session, settings, user_id, portfolio_id, file, exc, imp=imp)
-        return ErrorOut(code=FileCode.PARSE_ERROR, message=str(exc), details=details)
+        return FileErrorOut(code=FileCode.PARSE_ERROR, message=str(exc), details=details)
     if isinstance(exc, ImportError_):
-        return ErrorOut(code=FileCode.IMPORT_ERROR, message=str(exc))
+        return FileErrorOut(code=FileCode.IMPORT_ERROR, message=str(exc))
     if isinstance(exc, ValueTooLong):  # a value in the report no column may hold
-        return ErrorOut(
+        return FileErrorOut(
             code=FileCode.VALUE_TOO_LONG, message=f"{name}: {exc}", details={"field": exc.column}
         )
     # One bad file must not stop the others. The traceback where there is one (a file failed for
@@ -578,7 +578,7 @@ def failure_error(
         exc_info=exc if exc.__traceback__ is not None else None,
     )
     details = file_failed(session, settings, user_id, portfolio_id, file, exc, imp=imp)
-    return ErrorOut(
+    return FileErrorOut(
         code=FileCode.INTERNAL_ERROR, message=f"{name}: something went wrong", details=details
     )
 
@@ -588,7 +588,9 @@ def create_account(
 ) -> None:
     assert imp.institution is not None
     if not may_create(imp):
-        raise ApiError(409, "property_not_added", "add the property first: a file can't make one")
+        raise FileApiError(
+            409, FileCode.PROPERTY_NOT_ADDED, "add the property first: a file can't make one"
+        )
     if needs_kind(imp.institution) and kind is None:
         raise ApiError(422, "account_kind_required", "choose the account kind")
     service.create_account(
