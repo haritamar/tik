@@ -89,11 +89,42 @@ class Outdated:
 # ---- What is known of an account
 
 
-def checked(session: Session, account: Account) -> AccountData | None:
+def _kept(account: Account) -> bool:
+    """Whether a page works the account out once. Not a property: a trial
+    (`property_value.trying`) changes what it is worth within one market, and it has no reports
+    that could disagree."""
+    return account.account_kind is not AccountKind.PROPERTY
+
+
+def _loaded(session: Session, account: Account, market: Market | None) -> AccountData:
+    """The account with all its data, read once per `market` (one page), but a property."""
+    if market is None or not _kept(account):
+        return AccountData.load(session, account)
+    key = ("loaded", account.id)
+    if key not in market.accounts:
+        market.accounts[key] = AccountData.load(session, account)
+    found = market.accounts[key]
+    assert isinstance(found, AccountData)
+    return found
+
+
+def checked(session: Session, account: Account, market: Market | None = None) -> AccountData | None:
     """The account with the latest data that passes its checks (all of it, for a complete
     account); None when none does. For what is computed row by row (costs, a security's return),
-    where one unpriced security mustn't cut the history of the others."""
-    d = AccountData.load(session, account)
+    where one unpriced security mustn't cut the history of the others. Worked out once per `market`
+    (one page), when it is given, but a property each time."""
+    if market is None or not _kept(account):
+        return _checked(session, account, None)
+    key = ("checked", account.id)
+    if key not in market.accounts:
+        market.accounts[key] = _checked(session, account, market)
+    found = market.accounts[key]
+    assert found is None or isinstance(found, AccountData)
+    return found
+
+
+def _checked(session: Session, account: Account, market: Market | None) -> AccountData | None:
+    d = _loaded(session, account, market)
     if account.account_kind is AccountKind.PROPERTY and d.home is None:
         return None  # no value was entered: no earlier state or report has one either
     if d.health.status != "fail" and d.health.opening is not None:
@@ -169,7 +200,7 @@ def settle(
     be valued on its `last_day(end)`, and (with `history`) its flows computed up to there; with
     `daily` also its value on every day in between, for a chart or a time-weighted return (its
     value at `end` is the same either way, its history may start later)."""
-    found = checked(session, account)
+    found = checked(session, account, market)
     with market.unrecorded():  # finding what can be valued isn't what the numbers rest on
         problem: Note | None = None
         if found is not None:
@@ -211,7 +242,7 @@ def _stated(
     """The account at what its newest statement that can be valued says (one of a day after
     `after`); None without any. The reason is the price a newer one lacks, or the rest of its data
     (`problem`), else the check that fails."""
-    strict = AccountData.load(session, account)
+    strict = _loaded(session, account, market)
     unpriced: Note | None = None
     for statement in stated(session, strict.health, end):
         if statement.day <= after:

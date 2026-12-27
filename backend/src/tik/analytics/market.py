@@ -137,6 +137,10 @@ class Market:
     early: dict[object, object] = field(default_factory=dict)
     # Each account's days on which rough estimates make up much of its value (known.py), the same.
     estimated_shares: dict[object, object] = field(default_factory=dict)
+    # Each account but a property (known.py `_kept`) as loaded, and with the data that passes its
+    # checks, the same: a page may settle an account more than once. Shared by the page: `replace`
+    # one, never change it.
+    accounts: dict[object, object] = field(default_factory=dict)
     _cuts: dict[int, Cut] | None = None  # the accounts' early reports (reconcile/early_reports.py)
     _doubtful: set[int] | None = None  # securities whose currency an admin is asked about (old#335)
     # The same, grouped -> the days it applied to.

@@ -39,7 +39,7 @@ def early_cuts(
     """Per account that has early reports, where they end. All portfolios' without an id, and only
     `account_ids` when given."""
     from tik.reconcile.coverage import coverage
-    from tik.reconcile.health import _windows  # health imports marketdata.prices
+    from tik.reconcile.health import AccountRows  # health imports marketdata.prices
 
     accounts = select(Account).where(Account.cash_model == CashModel.OUTSIDE)
     if portfolio_id is not None:
@@ -55,7 +55,7 @@ def early_cuts(
         ).one()
         if first is None or first == anchor:
             continue
-        segment = coverage(_windows(session, account.id), anchor).segment
+        segment = coverage(AccountRows(session, account).windows, anchor).segment
         if segment is not None and first < segment.start:
             out[account.id] = Cut(segment.start, anchor)
     return out

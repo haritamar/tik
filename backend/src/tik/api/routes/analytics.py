@@ -260,22 +260,22 @@ def _settled(
 def _checked(
     session: Session,
     accounts: list[Account],
-    market: Market | None = None,
-    currency: str = "ILS",
+    market: Market,
+    currency: str | None,
 ) -> tuple[list[AccountData], list[Note], list[int]]:
     """The accounts with the latest data that passes their checks, why the others are left out,
     and their ids. For what is computed row by row: one unpriced security leaves the rest. With
-    `market`, also with the history their statements from before it give (costs have none)."""
+    a `currency`, also with the history their statements from before it give (costs have none)."""
     loaded: list[AccountData] = []
     problems: list[Note] = []
     dropped: list[int] = []
     for account in accounts:
-        found = checked(session, account)
+        found = checked(session, account, market)
         if found is None:
             problems.append(incomplete(account))
             dropped.append(account.id)
         else:
-            if market is not None:
+            if currency is not None:
                 found = with_early(market, found, currency)
                 problems += history_notes(found)
             loaded.append(found)
@@ -778,8 +778,9 @@ def _compute_costs(
     account_id: int | None,
 ) -> CostsOut:
     end = _not_future(end)
-    loaded, problems, dropped = _checked(session, _accounts(session, portfolio, group, account_id))
     market = Market(session, portfolio.id)
+    accounts = _accounts(session, portfolio, group, account_id)
+    loaded, problems, dropped = _checked(session, accounts, market, None)
     loaded, without = fit_homes(loaded, market, end, currency)
     problems += [note for _, note in without]
     dropped += [account.id for account, _ in without]

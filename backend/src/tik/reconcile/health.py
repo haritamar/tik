@@ -10,9 +10,10 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from functools import cached_property
 from typing import Any, Literal
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tik.analytics.property_value import load_home
@@ -42,7 +43,7 @@ from tik.db.models import (
 from tik.importers.kraken import CASH_ASSETS, FEE_ASSET, LOCAL_TZ, _asset, _timestamp
 from tik.importers.manual import CORRECTION_VERSION
 from tik.ingest.claims import checked_note, open_claims
-from tik.marketdata.report_tickers import default_ticker
+from tik.marketdata.report_tickers import default_tickers
 from tik.marketdata.splits import Bonus, bonus_events, unexplained
 from tik.notes import Note, Param
 from tik.reconcile.cadence import detected_cadence
@@ -105,6 +106,8 @@ class AccountHealth:
     detected: ReportCadence | None = None
     # Every transaction of the account (loaded once for the checks, reused by `empty_on`).
     transactions: list[Transaction] = field(default_factory=list)
+    # Everything the checks read of the account, for checking an earlier state of the same data.
+    rows: AccountRows | None = field(default=None, repr=False, compare=False)
 
     @property
     def cadence(self) -> ReportCadence:
@@ -169,7 +172,7 @@ def _up_to(windows: list[Window], until: date | None) -> list[Window]:
     return [Window(w.start, min(w.end, until)) for w in windows if w.start <= until]
 
 
-def _windows(session: Session, account_id: int) -> list[Window]:
+def _file_windows(session: Session, account_id: int) -> list[Window]:
     imports = session.scalars(
         select(Import).where(
             Import.account_id == account_id,
@@ -177,7 +180,7 @@ def _windows(session: Session, account_id: int) -> list[Window]:
             Import.status == ImportStatus.COMMITTED,
         )
     )
-    files = [
+    return [
         Window(i.period_from, i.period_to)
         for i in imports
         if i.period_from
@@ -186,9 +189,6 @@ def _windows(session: Session, account_id: int) -> list[Window]:
         # it says it is the whole record of.
         and i.parser_version != CORRECTION_VERSION
     ]
-    # An estimated unreported period joins the reports around it into one covered stretch.
-    gaps = [Window(g.start, g.end) for g in derived_gaps(session, account_id)]
-    return files + gaps + quiet_windows(session, account_id)
 
 
 def _movements(transactions: list[Transaction]) -> list[Movement]:
@@ -198,31 +198,140 @@ def _movements(transactions: list[Transaction]) -> list[Movement]:
     ]
 
 
-def _snapshots(session: Session, account_id: int) -> dict[date, dict[int, Decimal]]:
-    out: dict[date, dict[int, Decimal]] = defaultdict(dict)
-    for h in session.scalars(
-        select(HoldingsSnapshot).where(HoldingsSnapshot.account_id == account_id)
-    ):
-        out[h.as_of][h.security_id] = out[h.as_of].get(h.security_id, Decimal(0)) + h.quantity
-    return dict(out)
+class AccountRows:
+    """What the checks read of an account, each kind of row read once, when first asked for.
+    `last_state.last_checked` checks an account once per report it leaves out: over the same rows,
+    that costs no more queries. It also keeps the securities in memory, which the session alone
+    doesn't: naming one in a message would otherwise read it again. For one computation only: a
+    change to the account's data isn't seen."""
 
+    def __init__(self, session: Session, account: Account) -> None:
+        self.session = session
+        self.account = account
+        self._crypto: dict[str, int | None] = {}
 
-def _reported_cash(session: Session, account_id: int) -> dict[date, dict[str, Decimal]]:
-    out: dict[date, dict[str, Decimal]] = defaultdict(dict)
-    for c in session.scalars(
-        select(CashSnapshot).where(
-            CashSnapshot.account_id == account_id, CashSnapshot.source == CashSource.REPORTED
+    @cached_property
+    def transactions(self) -> list[Transaction]:
+        return list(
+            self.session.scalars(
+                select(Transaction)
+                .where(Transaction.account_id == self.account.id)
+                .order_by(Transaction.value_date, Transaction.ts_utc, Transaction.id)
+            )
         )
-    ):
-        out[c.as_of][c.currency] = c.amount
-    return dict(out)
+
+    @cached_property
+    def holdings(self) -> dict[date, list[HoldingsSnapshot]]:
+        """The lines of its holdings reports, by their day."""
+        out: dict[date, list[HoldingsSnapshot]] = defaultdict(list)
+        for h in self.session.scalars(
+            select(HoldingsSnapshot).where(HoldingsSnapshot.account_id == self.account.id)
+        ):
+            out[h.as_of].append(h)
+        return dict(out)
+
+    @cached_property
+    def snapshots(self) -> dict[date, dict[int, Decimal]]:
+        """The units each holdings report lists."""
+        out: dict[date, dict[int, Decimal]] = {}
+        for day, lines in self.holdings.items():
+            held = out.setdefault(day, {})
+            for h in lines:
+                held[h.security_id] = held.get(h.security_id, Decimal(0)) + h.quantity
+        return out
+
+    @cached_property
+    def reported_cash(self) -> dict[date, dict[str, Decimal]]:
+        out: dict[date, dict[str, Decimal]] = defaultdict(dict)
+        for c in self.session.scalars(
+            select(CashSnapshot).where(
+                CashSnapshot.account_id == self.account.id,
+                CashSnapshot.source == CashSource.REPORTED,
+            )
+        ):
+            out[c.as_of][c.currency] = c.amount
+        return dict(out)
+
+    @cached_property
+    def quiet(self) -> list[Window]:
+        return quiet_windows(self.session, self.account.id)
+
+    @cached_property
+    def gaps(self) -> list[DerivedGap]:
+        return derived_gaps(self.session, self.account.id)
+
+    @cached_property
+    def windows(self) -> list[Window]:
+        # An estimated unreported period joins the reports around it into one covered stretch.
+        gaps = [Window(g.start, g.end) for g in self.gaps]
+        return _file_windows(self.session, self.account.id) + gaps + self.quiet
+
+    @cached_property
+    def statements(self) -> list[tuple[date, date, dict[str, Any]]]:
+        return statements(self.session, self.account.id)
+
+    @cached_property
+    def estimate(self) -> TrackEstimate | None:
+        return track_estimate(self.session, self.account.id)
+
+    @cached_property
+    def cadence(self) -> ReportCadence:
+        return detected_cadence(self.session, self.account)
+
+    @cached_property
+    def securities(self) -> dict[int, Security]:
+        """Every security in its transactions and holdings reports, by id."""
+        ids = {t.security_id for t in self.transactions if t.security_id is not None}
+        ids |= {h.security_id for lines in self.holdings.values() for h in lines}
+        if not ids:
+            return {}
+        found = self.session.scalars(
+            select(Security).where(Security.id.in_(ids)).order_by(Security.id)
+        )
+        return {s.id: s for s in found}
+
+    @cached_property
+    def tickers(self) -> dict[int, str | None]:
+        """The ticker each of its securities is priced by."""
+        return default_tickers(self.session, self.securities.values())
+
+    @cached_property
+    def splits(self) -> dict[int, list[tuple[date, Decimal]]]:
+        """The recorded splits of its securities."""
+        out: dict[int, list[tuple[date, Decimal]]] = defaultdict(list)
+        for sp in self.session.scalars(
+            select(SecuritySplit).where(SecuritySplit.security_id.in_(self.securities))
+        ):
+            out[sp.security_id].append((sp.date, sp.ratio))
+        return dict(out)
+
+    @cached_property
+    def checked_currencies(self) -> list[Note]:
+        """Only what makes a value uncertain: an ISIN or a symbol that is checked shows in the
+        security's details, and an unknown currency has its own warning."""
+        out = []
+        for claim in open_claims(self.session, self.account.portfolio_id, self.account.id):
+            security = self.session.get_one(Security, claim.security_id)
+            if claim.field is ClaimField.CURRENCY and security.currency is not None:
+                out.append(checked_note(security.name, security.id, claim.field, claim.value))
+        return out
+
+    def crypto_security(self, asset: str) -> int | None:
+        if asset not in self._crypto:
+            self._crypto[asset] = _crypto_security(self.session, asset)
+        return self._crypto[asset]
+
+    def label(self, security_id: int) -> str:
+        s = self.securities.get(security_id)
+        return f"{s.tase_number or s.symbol} {s.name}" if s else str(security_id)
+
+    def params(self, security_id: int) -> dict[str, Any]:
+        s = self.securities.get(security_id)
+        return {"security_id": security_id, "security_name": s.name if s else str(security_id)}
 
 
 def account_bonuses(
-    session: Session,
-    account: Account,
-    health: AccountHealth | None = None,
-    transactions: list[Transaction] | None = None,
+    session: Session, account: Account, health: AccountHealth | None = None
 ) -> dict[int, list[Bonus]]:
     """Zero-cost purchases that multiplied the account's holding of a security priced from
     Yahoo, per security: evidence of a stock split. The holding before the rows is the opening
@@ -235,67 +344,43 @@ def account_bonuses(
     )
     if opening is None or not known:
         return {}
-    if transactions is None:
-        transactions = list(session.scalars(
-            select(Transaction).where(Transaction.account_id == account.id)))  # fmt: skip
+    data = health.rows or AccountRows(session, account)
     by_security: dict[int, list[Transaction]] = defaultdict(list)
-    for t in transactions:
+    for t in health.transactions:
         if t.security_id is not None and t.value_date >= opening.start:
             by_security[t.security_id].append(t)
     out: dict[int, list[Bonus]] = {}
     for security_id, rows in sorted(by_security.items()):
-        security = session.get(Security, security_id)
-        if security is None or security.price_unit is PriceUnit.CRYPTO:
-            continue
-        ticker = default_ticker(session, security)
-        if ticker is None or ticker == "FUNDER":
-            continue  # not priced from Yahoo: its prices are as traded
         found = bonus_events(
             ((t.value_date, t.type, t.quantity, t.amount_ccy) for t in rows),
             opening.quantities.get(security_id, Decimal(0)),
         )
-        if found:
-            out[security_id] = found
+        if not found or data.securities[security_id].price_unit is PriceUnit.CRYPTO:
+            continue
+        if data.tickers[security_id] in (None, "FUNDER"):
+            continue  # not priced from Yahoo: its prices are as traded
+        out[security_id] = found
     return out
 
 
-def _split_warnings(
-    session: Session, health: AccountHealth, transactions: list[Transaction]
-) -> None:
+def _split_warnings(rows: AccountRows, health: AccountHealth) -> None:
     """Yahoo's closes are split-adjusted, so a stock split it doesn't list would value the units
     before it far too low. The refresh fetches the splits Yahoo lists; this names the rest."""
-    for security_id, found in sorted(account_bonuses(
-            session, health.account, health, transactions).items()):  # fmt: skip
-        security = session.get(Security, security_id)
-        assert security is not None
-        known = [
-            (sp.date, sp.ratio)
-            for sp in session.scalars(
-                select(SecuritySplit).where(SecuritySplit.security_id == security_id)
-            )
-        ]
+    for security_id, found in sorted(account_bonuses(rows.session, health.account, health).items()):
+        security = rows.securities[security_id]
+        known = rows.splits.get(security_id, [])
         key = security.tase_number or security.isin or security.symbol
         for bonus in unexplained(found, known):
             health.warn(
                 "split_unlisted",
-                f"{_label(session, security_id)}: on {bonus.day:%d/%m/%Y} the units multiplied "
+                f"{rows.label(security_id)}: on {bonus.day:%d/%m/%Y} the units multiplied "
                 f"by {bonus.ratio} at no cost, which looks like a stock split. Yahoo doesn't "
                 f"list this split: record it with `tik split {key} {bonus.day:%d/%m/%Y} "
                 f"{bonus.ratio}`, or set a ticker that has it; prices before it may be wrong",
-                **_security_params(session, security_id),
+                **rows.params(security_id),
                 date=bonus.day,
                 ratio=bonus.ratio,
             )
-
-
-def _security_params(session: Session, security_id: int) -> dict[str, Any]:
-    s = session.get(Security, security_id)
-    return {"security_id": security_id, "security_name": s.name if s else str(security_id)}
-
-
-def _label(session: Session, security_id: int) -> str:
-    s = session.get(Security, security_id)
-    return f"{s.tase_number or s.symbol} {s.name}" if s else str(security_id)
 
 
 def account_health(
@@ -303,26 +388,23 @@ def account_health(
     account: Account,
     until: date | None = None,
     without: frozenset[date] = frozenset(),
+    rows: AccountRows | None = None,
 ) -> AccountHealth:
     """The account's checks. `until` and `without` ask about an earlier state of its data
     (`last_state.last_checked`): only what is dated up to that day (rows, holdings reports, a
     pension's reports by their end, covered days), and without the holdings reports of the given
-    days."""
+    days. `rows`: the account's data when it was read already (`AccountHealth.rows`)."""
     from tik.reconcile.closed import empty_on  # closed imports this module
 
     if account.account_kind is AccountKind.PROPERTY:
         return _property_health(session, account)
-    health = _account_health(session, account, until, without)
-    _currency_warnings(session, health)
-    for claim in open_claims(session, account.portfolio_id, account.id):
-        # Only what makes a value uncertain: an ISIN or a symbol that is checked shows in the
-        # security's details, and an unknown currency is said above.
-        security = session.get_one(Security, claim.security_id)
-        if claim.field is ClaimField.CURRENCY and security.currency is not None:
-            note = checked_note(security.name, security.id, claim.field, claim.value)
-            health.warn(note.code, str(note), **note.params)
+    rows = rows or AccountRows(session, account)
+    health = _account_health(rows, until, without)
+    _currency_warnings(rows, health)
+    for note in rows.checked_currencies:
+        health.warn(note.code, str(note), **note.params)
     health.empty_on = empty_on(session, health)
-    health.detected = detected_cadence(session, account)
+    health.detected = rows.cadence
     return health
 
 
@@ -337,59 +419,47 @@ def _property_health(session: Session, account: Account) -> AccountHealth:
     return health
 
 
-def _currency_warnings(session: Session, health: AccountHealth) -> None:
+def _currency_warnings(rows: AccountRows, health: AccountHealth) -> None:
     """A security the account holds or traded, whose currency no report stated: it can't be
     valued until the user says it (or its transactions are imported)."""
-    held = select(HoldingsSnapshot.security_id).where(
-        HoldingsSnapshot.account_id == health.account.id
-    )
     segment = health.coverage.segment
-    if health.account.cash_model is CashModel.OUTSIDE and segment is not None:
-        # A statement from before the transactions counts at its own values (old#285).
-        held = held.where(
-            or_(HoldingsSnapshot.as_of >= segment.start, HoldingsSnapshot.as_of == health.anchor)
-        )
-    traded = select(Transaction.security_id).where(
-        Transaction.account_id == health.account.id, Transaction.security_id.is_not(None)
-    )
-    ids = set(session.scalars(held.distinct())) | set(session.scalars(traded.distinct()))
-    for security in session.scalars(
-        select(Security).where(
-            Security.id.in_(ids), Security.currency.is_(None), Security.kind != SecurityKind.CASH
-        ).order_by(Security.id)
-    ):  # fmt: skip
-        health.warn(
-            "currency_unknown",
-            f"{_label(session, security.id)}: its currency isn't known",
-            **_security_params(session, security.id),
-        )
+    # A statement from before the transactions counts at its own values (old#285).
+    since = segment.start if health.account.cash_model is CashModel.OUTSIDE and segment else None
+    ids = {t.security_id for t in rows.transactions}
+    for day, held in rows.snapshots.items():
+        if since is None or day >= since or day == health.anchor:
+            ids |= held.keys()
+    for security in rows.securities.values():
+        if (
+            security.id in ids
+            and security.currency is None
+            and security.kind is not SecurityKind.CASH
+        ):
+            health.warn(
+                "currency_unknown",
+                f"{rows.label(security.id)}: its currency isn't known",
+                **rows.params(security.id),
+            )
 
 
 def _account_health(
-    session: Session, account: Account, until: date | None, without: frozenset[date]
+    rows: AccountRows, until: date | None, without: frozenset[date]
 ) -> AccountHealth:
-    transactions = [
-        t
-        for t in session.scalars(
-            select(Transaction)
-            .where(Transaction.account_id == account.id)
-            .order_by(Transaction.value_date, Transaction.ts_utc, Transaction.id)
-        )
-        if until is None or t.value_date <= until
-    ]
+    account = rows.account
+    transactions = [t for t in rows.transactions if until is None or t.value_date <= until]
     snapshots = {
         day: held
-        for day, held in _snapshots(session, account.id).items()
+        for day, held in rows.snapshots.items()
         if day not in without and (until is None or day <= until)
     }
     anchor = max(snapshots) if snapshots else None
     cov = coverage(
-        _up_to(_windows(session, account.id), until),
+        _up_to(rows.windows, until),
         anchor,
         account.manual_start_date,
         account.opened_at,
     )
-    health = AccountHealth(account, cov, anchor, transactions=transactions)
+    health = AccountHealth(account, cov, anchor, transactions=transactions, rows=rows)
     for note in cov.notes:
         code = COVERAGE_NOTES.get(note)
         if code is None:  # pragma: no cover - every coverage note has a code
@@ -423,7 +493,7 @@ def _account_health(
                 first=first,
             )
     covered = [t for t in transactions if t.value_date >= covered_from]
-    for quiet in _up_to(quiet_windows(session, account.id), until):
+    for quiet in _up_to(rows.quiet, until):
         inside = [t for t in transactions if quiet.start <= t.value_date <= quiet.end]
         if inside:
             health.warn(
@@ -436,7 +506,7 @@ def _account_health(
             )
 
     if account.institution is Institution.KRAKEN:
-        _kraken(session, health, covered, start)
+        _kraken(rows, health, covered, start)
         return health
     if account.institution.is_pension:
         left_out = [s for s in cov.segments if s.end < covered_from]
@@ -450,7 +520,7 @@ def _account_health(
                 gap_start=left_out[-1].end + timedelta(days=1),
                 gap_end=covered_from - timedelta(days=1),
             )
-        _statements(session, health, covered, covered_from, start, until)
+        _statements(rows, health, covered, covered_from, start, until)
         return health
 
     moves = _movements(covered)
@@ -460,7 +530,7 @@ def _account_health(
         if account.institution is Institution.SPARK:
             chain_cash = _spark_cash_at(health, covered, start)
         if chain_cash is None and anchor is not None:
-            cash_at_anchor = reported_or_assumed_cash(session, health, anchor)
+            cash_at_anchor = reported_or_assumed_cash(rows.session, health, anchor)
     if anchor is None:
         health.warn(
             "no_holdings_positions", "no holdings report: opening positions assumed to be zero"
@@ -478,9 +548,9 @@ def _account_health(
         if quantity < 0:
             health.fail(
                 "negative_opening_quantity",
-                f"{_label(session, sec)}: negative opening quantity (missing transactions or a "
+                f"{rows.label(sec)}: negative opening quantity (missing transactions or a "
                 "parser bug)",
-                **_security_params(session, sec),
+                **rows.params(sec),
             )
     for ccy, amount in sorted(opening.cash.items()):
         if amount < -ROUNDING:  # a cent short is the reports' own rounding
@@ -490,7 +560,7 @@ def _account_health(
                 currency=ccy,
             )
     health.opening = opening
-    _split_warnings(session, health, transactions)
+    _split_warnings(rows, health)
 
     # Completeness: every holdings snapshot from T on must be reproduced.
     for as_of, held in sorted(snapshots.items()):
@@ -500,9 +570,9 @@ def _account_health(
         for sec, gap in sorted(gaps.items()):
             health.fail(
                 "holdings_differ",
-                f"{_label(session, sec)}: the holdings report of {as_of:%d/%m/%Y} differs from "
+                f"{rows.label(sec)}: the holdings report of {as_of:%d/%m/%Y} differs from "
                 f"the transactions by {gap} units",
-                **_security_params(session, sec),
+                **rows.params(sec),
                 date=as_of,
                 units=abs(gap),
                 direction="more" if gap > 0 else "less",
@@ -546,7 +616,7 @@ def statements(session: Session, account_id: int) -> list[tuple[date, date, dict
 
 
 def _statements(
-    session: Session,
+    rows: AccountRows,
     health: AccountHealth,
     transactions: list[Transaction],
     covered_from: date,
@@ -559,9 +629,7 @@ def _statements(
     a rounded one). A report whose period lies inside a later-imported one's was replaced by it
     (the current-balance page by the yearly report) and isn't checked."""
     stated = [
-        s
-        for s in statements(session, health.account.id)
-        if s[1] >= covered_from and (until is None or s[1] <= until)
+        s for s in rows.statements if s[1] >= covered_from and (until is None or s[1] <= until)
     ]
     first = next((s for s in stated if s[0] == covered_from), None)
     if first is None:
@@ -581,11 +649,11 @@ def _statements(
             currency="ILS",
         )
     health.valued_to = max((end for _, end, _ in stated), default=None)
-    estimate = track_estimate(session, health.account.id)
+    estimate = rows.estimate
     if estimate is not None and estimate.after == health.valued_to:
         health.estimate = estimate
         health.valued_to = estimate.to
-    for hole in derived_gaps(session, health.account.id):
+    for hole in rows.gaps:
         if hole.start >= covered_from:
             if hole.basis == EMPTY:
                 health.warn(
@@ -688,7 +756,7 @@ def reported_or_assumed_cash(
 ) -> dict[str, Decimal]:
     """Cash at the anchor date: reported, else the manual balance, else assumed 0."""
     account = health.account
-    reported = _reported_cash(session, account.id)
+    reported = (health.rows or AccountRows(session, account)).reported_cash
     if anchor is not None and anchor in reported:
         return reported[anchor]
     if account.manual_cash_balance is not None:
@@ -812,7 +880,7 @@ def ledger_days(
 
 
 def _kraken(
-    session: Session, health: AccountHealth, transactions: list[Transaction], start: date
+    rows: AccountRows, health: AccountHealth, transactions: list[Transaction], start: date
 ) -> None:
     """Kraken: ledger balances are per asset and wallet. Each chain gives the balance at the start
     of T (before the first covered row, plus movements before T); per asset the wallets add up
@@ -869,7 +937,7 @@ def _kraken(
         if raw_asset in CASH_ASSETS or asset in CASH_ASSETS.values():
             opening.cash[asset] = opening.cash.get(asset, Decimal(0)) + at_start
             continue
-        security = _crypto_security(session, asset)
+        security = rows.crypto_security(asset)
         if security is not None and at_start:
             opening.quantities[security] = opening.quantities.get(security, Decimal(0)) + at_start
     for ccy, amount in sorted(opening.cash.items()):
@@ -886,7 +954,7 @@ def _kraken(
     for asset, final in sorted(closing.items()):
         if asset in CASH_ASSETS.values():
             continue
-        security = _crypto_security(session, asset)
+        security = rows.crypto_security(asset)
         if security is not None and rolled.get(security, Decimal(0)) != final:
             health.fail(
                 "ledger_final_mismatch",

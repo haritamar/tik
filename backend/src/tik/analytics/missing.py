@@ -77,7 +77,7 @@ def missing_data(session: Session, portfolio_id: int, today: date) -> list[Missi
 
 
 def _of_account(session: Session, account: Account, market: Market, today: date) -> list[Missing]:
-    loaded = checked(session, account)
+    loaded = checked(session, account, market)
     unpriced = {} if loaded is None else _unpriced(loaded, market, today)
     out: list[Missing] = []
     said: set[object] = set()  # each security and each currency once

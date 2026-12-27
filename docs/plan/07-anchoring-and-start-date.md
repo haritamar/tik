@@ -35,6 +35,8 @@ cash_open     = cash_S − Σ amount_ccy(cash-affecting) over [T, S]      # cash
 2. **What its newest report states** (`stated`), when no earlier state passes. An account with only a holdings report counts at that report's total (decided with the maintainer, 08/12/2026). It has a value and no history, so no returns. When the newest report lists a security with no price and no stated value, the newest one that can be valued stands in (the same for a pension's reports and for each day of Kraken's ledger), and the reason is the missing price.
 3. Neither: the account never had a value, and is left out by name.
 
+Each step checks the same rows again without a report, or up to an earlier day: they are read once per account (`AccountRows`, kept with its health), and a page works out each account's checked data once (`Market.accounts`; not a property's, which a trial of another value changes meanwhile), so the number of queries doesn't depend on how many reports disagree (#541).
+
 **Implementation decisions (phase 4):**
 
 - **Anchor:** the latest holdings snapshot. Coverage picks the segment ending closest to it. Every gap that breaks the chain from the anchor onward fails with exact dates ("transactions missing from X to Y"), and no roll back is attempted across one. That covers a gap between the segment's end and the anchor, a holdings report older than the segment's start, and gaps between later segments, which hold newer transactions.
