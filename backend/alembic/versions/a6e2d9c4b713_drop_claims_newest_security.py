@@ -8,7 +8,7 @@ Written for both dialects: batch mode rebuilds the table on SQLite and issues a 
 Postgres.
 
 Revision ID: a6e2d9c4b713
-Revises: f1d6a3b8c952
+Revises: a9c3e7d15f48
 Create Date: 2026-12-27 15:00:00.000000
 
 """
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "a6e2d9c4b713"
-down_revision: str | Sequence[str] | None = "f1d6a3b8c952"
+down_revision: str | Sequence[str] | None = "a9c3e7d15f48"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

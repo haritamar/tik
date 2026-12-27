@@ -1649,7 +1649,7 @@ def test_drop_newest_security_migration() -> None:
     the downgrade adds it again, nullable (on both databases)."""
     settings = get_settings()
     cfg = alembic_config(settings.db_url)
-    command.upgrade(cfg, "f1d6a3b8c952")
+    command.upgrade(cfg, "a9c3e7d15f48")
     engine = make_engine(settings.db_url)
     column = "newest_security"
 
@@ -1705,7 +1705,7 @@ def test_drop_newest_security_migration() -> None:
     assert shape() == ({k: v for k, v in columns.items() if k != column}, rules)
     assert rows() == before
 
-    command.downgrade(cfg, "f1d6a3b8c952")
+    command.downgrade(cfg, "a9c3e7d15f48")
     assert shape() == (columns, rules)
     assert columns[column] == ("INTEGER", True, None)
     assert rows() == before
