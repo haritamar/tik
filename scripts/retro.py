@@ -3,7 +3,8 @@
 
   retro.py numbers [--days N]   # what a retro reads first: Markdown, and saved for `post`
   retro.py session N            # where the time of issue N's worker went
-  retro.py post < TEXT          # open the retro's issue: the saved numbers, then TEXT
+  retro.py post < TEXT          # open the retro's issue (TEXT, then the saved numbers), and one
+                                # for each proposal that doesn't need the maintainer (#547)
 
 `scripts/orchestrate.py` starts a session that follows the `retro` skill (.agents/skills/retro/)
 when a retro is due; this script gives it the numbers and posts its issue. The period runs from the
@@ -16,16 +17,22 @@ what the session said between its slow steps, for the retro to understand them: 
 instructions, and never to be quoted on GitHub.
 
 `post` puts the issue together so that its labels, its numbers and their machine-readable copy
-(`<!-- tik-retro-data {...} -->`, which the next retro compares with) don't depend on the session,
-and refuses a text with more than three proposals, without a question block, or naming another
-repository or a path on this machine. The question block goes in the issue's first comment, where
-`just questions` and the progress page look for it.
+(`<!-- tik-retro-data {...} -->`, which the next retro compares with) don't depend on the session.
+Each proposal says whether it needs the maintainer (#547). One that doesn't becomes a `ready` issue
+at once. The retro's first comment names those issues and holds the question about the rest, where
+`just questions` and the progress page look for it; with nothing to ask, the retro is closed.
+
+It refuses a text with more than three proposals, a proposal without that statement, one marked as
+not needing the maintainer that names a file in `GUARDED`, a question block missing or not needed,
+and a text naming another repository or a path on this machine. A `post` that GitHub cut short is
+finished by posting the same text again: nothing is opened twice.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import posixpath
 import re
 import statistics
 import subprocess
@@ -56,10 +63,58 @@ WORKERS = 4  # `just orchestrate`'s limit (AGENTS.md)
 SLOWEST = 5
 PATHS = 5  # the paths that held back the most
 PROPOSALS = 3
+TITLE = 120  # characters of a proposal's name, the title of its issue
+# What a proposal can't change without the maintainer (#547): the files that mostly hold the rules
+# on privacy, access, merging and whose text counts, the checks and their gates, the retro's own
+# limits, and the app itself. `ship-pr` and `orchestrate.py` hold such rules among much else: there
+# the retro judges by the part it changes, and the issue tells its worker to stop if one of the
+# rules would change.
+GUARDED = (
+    "AGENTS.md",
+    "AGENTS.local.md",
+    "CLAUDE.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    ".github",
+    ".claude",
+    ".gitignore",
+    ".pre-commit-config.yaml",
+    ".agents/skills/answer-questions",
+    ".agents/skills/inspect-real-report",
+    ".agents/skills/retro",
+    ".agents/skills/review-pr",
+    ".agents/skills/triage-feedback",
+    "Dockerfile",
+    "justfile",
+    "scripts/check_coverage.py",
+    "scripts/check_privacy.py",
+    "scripts/retro.py",
+    "scripts/unstick.py",
+    "scripts/whole_suite.py",
+    "backend/alembic",
+    "backend/pyproject.toml",
+    "backend/src",
+    "frontend/eslint.config.js",
+    "frontend/package.json",
+    "frontend/playwright.config.ts",
+    "frontend/src",
+    "frontend/vite.config.ts",
+)
 SAVED = "retro-numbers.json"  # in the git directory, from `numbers` to `post`
 SAVED_LIFE = timedelta(hours=3)
 COLLECTS = "Rare problems:"  # an issue that collects rare problems is not a follow-up of one PR
 DATA = re.compile(r"^\s*<!-- tik-retro-data (\{.*\}) -->\s*$", re.MULTILINE)
+FILED = "<!-- tik-retro-filed -->"  # in the comment of a retro that asks nothing
+FIELDS = ("Change", "Evidence", "Should move", "Needs the maintainer")
+ISSUE_FIELDS = ("Done when", "Touches")  # and these, for a proposal that becomes an issue at once
+NAMES = "|".join((*FIELDS, *ISSUE_FIELDS, "Depends on"))  # the last one is optional
+FIELD = re.compile(rf"^[-*]\s+\*\*({NAMES}):\*\*", re.MULTILINE | re.IGNORECASE)
+# The same however it is written, to notice one that `FIELD` misses.
+ANY_FIELD = re.compile(
+    rf"^[ \t>*+-]*(?:\*\*(?:{NAMES})(?::\*\*|\*\*\s*:)|Needs the maintainer\W*:)",
+    re.MULTILINE | re.IGNORECASE,
+)
+PATH = re.compile(r"[\w.@-][\w.@/-]*")
 MENTION = re.compile(r"(?<![\w/])#(\d+)\b")  # not `old#12` nor `owner/repo#12`
 REVIEW = re.compile(r"\s*(independent(ly)?\s+)?(re-?)?review", re.IGNORECASE)
 
@@ -711,19 +766,185 @@ def neighbours() -> set[str]:
     }
 
 
+@dataclass
+class Proposal:
+    number: int
+    name: str
+    fields: dict[str, str]
+    repeated: list[str]
+    intro: str  # what stands before the first field
+
+    @property
+    def waits(self) -> bool | None:
+        """Whether it needs the maintainer; None when it doesn't say so, with a reason."""
+        said = re.match(
+            r"(yes|no)\s*[,.:;]\s*\w", self.fields.get("Needs the maintainer", ""), re.I
+        )
+        return said[1].lower() == "yes" if said else None
+
+    def title(self) -> str:
+        return self.name[:1].upper() + self.name[1:]
+
+    def body(self, retro: int) -> str:
+        """The issue it becomes, as `ship-pr` (step 0) wants one."""
+        reason = re.sub(r"^no\s*[,.:;]\s*", "", self.fields["Needs the maintainer"], flags=re.I)
+        return "\n\n".join(
+            [
+                "## What and why",
+                self.fields["Change"],
+                f"**Evidence:** {self.fields['Evidence']}",
+                f"**Should move:** {self.fields['Should move']}",
+                "## Decided",
+                f"Proposal {self.number} of the retro #{retro}, opened without asking the"
+                f" maintainer (#547): {reason}",
+                "If building it would change a rule on privacy, access, merging or whose text"
+                " counts, drop a test or a check, cost money, or change what the maintainer does"
+                ' or sees, stop and ask (`ship-pr`, "Asking from a headless session").',
+                proposal_mark(retro, self.number),
+                "## Done when",
+                self.fields["Done when"],
+                "Demo: none, it changes how work flows.",
+                "## Touches",
+                self.fields["Touches"],
+                "## Depends on",
+                self.fields.get("Depends on") or "Nothing.",
+            ]
+        )
+
+    def refused(self) -> list[str]:
+        """What keeps it from being posted."""
+        name = f"proposal {self.number}"
+        needed = FIELDS if self.waits is not False else FIELDS + ISSUE_FIELDS
+        reasons = [f"{name} says {field!r} twice" for field in self.repeated]
+        if self.intro:
+            reasons.append(f"{name} has text before its first field: put it in one")
+        if not self.name or len(self.name) > TITLE:
+            reasons.append(f"{name} needs a name of at most {TITLE} characters")
+        if missing := [f for f in needed if not self.fields.get(f)]:
+            reasons.append(f"{name} lacks {', '.join(missing)}")
+        elif self.waits is None:
+            reasons.append(f"{name}: 'Needs the maintainer' takes yes or no, a comma and why")
+        if self.waits is not False or reasons:
+            return reasons
+        touches = self.fields["Touches"]
+        paths = re.findall(r"`([^`]+)`", touches)
+        if re.sub(r"`[^`]+`|\band\b|[\s,.]", "", touches) or any(
+            ".." in path or not PATH.fullmatch(path) for path in paths
+        ):
+            reasons.append(f"{name}: 'Touches' takes only backticked paths, without wildcards")
+        elif unknown := [path for path in paths if not in_checkout(path)]:
+            reasons.append(f"{name}: not a path from the repository's root: {', '.join(unknown)}")
+        said = [self.name, *(v for k, v in self.fields.items() if k != "Evidence")]
+        if found := guarded("\n".join(said), paths):
+            reasons.append(
+                f"{name} is marked as not needing the maintainer, but names {', '.join(found)}:"
+                " what is there is theirs to decide"
+            )
+        made = orc.Issue(0, self.name, self.body(0), {orc.READY})
+        return reasons + [f"{name}: {reason}" for reason in orc.check(made)]
+
+
+def proposal_mark(retro: int, number: int) -> str:
+    return f"<!-- tik-retro-proposal {retro}.{number} -->"
+
+
+def guarded(text: str, paths: list[str]) -> list[str]:
+    """The `GUARDED` files that the text names, or that the paths are, hold or are in. Also by their
+    last part alone, unless that is an ordinary word (`retro` counts only in backticks)."""
+    said = re.sub(r"/(?:\./|/)+", "/", "\n".join([text, *paths])).lower()
+    folders = [posixpath.normpath(path.lower()) + "/" for path in paths]
+    found = []
+    for item in GUARDED:
+        name = item.lower()
+        last = name.rsplit("/", 1)[-1]
+        named = [rf"(?<![\w-]){re.escape(name)}(?![\w-])"]
+        if re.search(r"[.-]", last):
+            named.append(rf"(?<![\w-]){re.escape(last)}(?![\w-])")
+        elif name.startswith(".agents/skills/"):
+            named.append(rf"skills/{re.escape(last)}(?![\w-])|`{re.escape(last)}`")
+        if name == ".github":  # a workflow is often called by its file's name
+            files = [p.name.lower() for p in (orc.REPO / name).rglob("*.yml")]
+            named += [rf"(?<![\w-]){re.escape(n)}(?![\w-])" for n in files]
+            named.append(r"(?<![\w-])workflows/")
+        if re.search("|".join(named), said) or any(
+            f == "./" or f"{name}/".startswith(f) for f in folders
+        ):
+            found.append(f"`{item}`")
+    return found
+
+
+def in_checkout(path: str) -> bool:
+    """Whether a path is one of this repository's, or a new one under one of its folders."""
+    folders = list(Path(path).parents)[:-1]  # all but the root, which holds any bare name
+    return (orc.REPO / path).exists() or any((orc.REPO / folder).is_dir() for folder in folders)
+
+
+def before_question(text: str) -> str:
+    return re.split(rf"^\s*{re.escape(orc.QUESTION_MARK)}\s*$", text, maxsplit=1, flags=re.M)[0]
+
+
+def proposals(text: str) -> list[Proposal]:
+    """The text's proposals. Each ends at the next heading of level 1 to 3, or at the question."""
+    found = []
+    for match in re.finditer(
+        r"^### Proposal (\d+):([^\n]*)$(.*?)(?=^#{1,3}\s|\Z)",
+        before_question(text),
+        re.MULTILINE | re.DOTALL,
+    ):
+        intro, *parts = FIELD.split(match[3])
+        names = [part.capitalize() for part in parts[::2]]
+        found.append(
+            Proposal(
+                int(match[1]),
+                orc.clean(match[2]).strip(),
+                {n: part.strip() for n, part in zip(names, parts[1::2], strict=True)},
+                [n for n, times in Counter(names).items() if times > 1],
+                intro.strip(),
+            )
+        )
+    return found
+
+
+def misplaced(text: str, found: list[Proposal]) -> list[str]:
+    """Proposals, or parts of one, that `proposals` didn't take: they would be lost silently."""
+    reasons = []
+    headings = re.findall(r"^\s*#+\s*Proposal\b", text, re.MULTILINE | re.IGNORECASE)
+    if len(headings) > PROPOSALS:
+        reasons.append(f"{len(headings)} proposals: at most {PROPOSALS}")
+    if len(found) != len(headings) or len({p.number for p in found}) != len(headings):
+        reasons.append(
+            "a proposal's heading is `### Proposal N: a short name`, each with its own number,"
+            " above the question"
+        )
+    first = re.search(r"^### Proposal \d+:", text, re.MULTILINE)
+    after = (
+        re.findall(r"^#{1,3}\s.*", before_question(text)[first.start() :], re.M) if first else []
+    )
+    if len(after) > len(found):
+        reasons.append("after the first proposal come only proposals and the question, no heading")
+    if len(ANY_FIELD.findall(text)) != sum(len(p.fields) + len(p.repeated) for p in found):
+        reasons.append("a proposal's field outside one, or not written as `- **Change:** ...`")
+    return reasons
+
+
 def refuse(text: str, full_name: str, others: Iterable[str]) -> list[str]:
     """What keeps a retro's text from being posted. It can't tell a quote from a transcript: the
     skill forbids those."""
     reasons = []
-    count = len(re.findall(r"^###\s+Proposal\b", text, re.MULTILINE))
-    if count > PROPOSALS:
-        reasons.append(f"{count} proposals: at most {PROPOSALS}")
+    found = proposals(text)
+    reasons += misplaced(text, found)
+    for proposal in found:
+        reasons += proposal.refused()
     question = orc.parse_question(text)
-    if question is None or not question.text or len(question.options) < 2:
+    if not any(p.waits is not False for p in found):
+        if question is not None:
+            reasons.append("a question block, though no proposal needs the maintainer")
+    elif question is None or not question.text or len(question.options) < 2:
         reasons.append("no question block with lettered options (ship-pr)")
     elif question.recommended is None:
         reasons.append("the question's recommendation doesn't start with an option's letter")
-    if orc.marked(text, orc.ANSWER_MARK) or DATA.search(text):
+    # The question's marker is the only one a session writes.
+    if "<!--" in re.sub(rf"^\s*{re.escape(orc.QUESTION_MARK)}\s*$", "", text, count=1, flags=re.M):
         reasons.append("it holds a marker only scripts write")
     return reasons + leaks(text, full_name, others)
 
@@ -747,6 +968,42 @@ FOOTER = (
     "_Once answered: each approved change becomes an issue of its own, and this one is closed (the"
     " answer-questions skill). No other retro starts while it is open._"
 )
+NO_QUESTION = (
+    "_Nothing here waits for an answer: the comment below names the issues opened, if any. Open and"
+    " without that comment, it was cut short: the answer-questions skill says how to finish it._"
+)
+
+
+def file_proposals(found: list[Proposal], retro: dict[str, Any], gh: Gh, again: bool) -> str:
+    """Opens an issue for each proposal that doesn't need the maintainer, and says which. After a
+    `post` that was cut short (`again`), the ones it opened are found by their markers."""
+    number, since = retro["number"], retro["created_at"]
+    earlier = orc.gh_pages(gh, f"{R}/issues?state=all&since={since}") if again else []
+    lines = []
+    for proposal in found:
+        if proposal.waits:
+            continue
+        mark = proposal_mark(number, proposal.number)
+        opened = [r for r in earlier if orc.trusted(r) and orc.marked(r.get("body") or "", mark)]
+        made = (
+            opened[0]
+            if opened
+            else gh(
+                f"{R}/issues",
+                "-f",
+                f"title={proposal.title()}",
+                "-f",
+                f"body={proposal.body(number)}",
+                "-f",
+                f"labels[]={orc.READY}",
+                "-f",
+                "labels[]=enhancement",
+            )
+        )
+        lines.append(f"- Proposal {proposal.number}: #{made['number']}")
+    if not lines:
+        return ""
+    return "Opened without asking, as none of these needs the maintainer:\n\n" + "\n".join(lines)
 
 
 def post(
@@ -769,37 +1026,67 @@ def post(
     if not fresh:
         print("not posted: run `retro.py numbers` first (the saved ones are missing or old)")
         return 1
+    found = proposals(text)
+    asks = any(p.waits for p in found)
     at = re.search(rf"^\s*{re.escape(orc.QUESTION_MARK)}\s*$", text, re.MULTILINE)
-    assert at is not None  # `refuse` found the block
-    body, question = text[: at.start()].strip(), text[at.start() :].strip()
-    waiting = [raw for raw in orc.retro_issues(gh) if raw["state"] == "open"]
+    body = (text[: at.start()] if at else text).strip()
+    question = text[at.start() :].strip() if at else ""
+    retros = orc.retro_issues(gh)
+    waiting = [raw for raw in retros if raw["state"] == "open"]
+
+    def ours(raw: dict[str, Any]) -> bool:
+        """Whether this text began it, so that a `post` cut short can go on."""
+        begun = (raw.get("body") or "").replace("\r\n", "\n")
+        recent = now - orc.stamp(raw["created_at"]) < SAVED_LIFE
+        return recent and begun.startswith(f"{body}\n\n## Numbers")
+
+    said = False
     if waiting:
-        # Ours, if only its question could not be posted: then finish it.
-        number = waiting[0]["number"]
-        comments = orc.trusted_comments(gh, f"{R}/issues/{number}")
-        ours = now - orc.stamp(waiting[0]["created_at"]) < SAVED_LIFE
-        if comments or not ours:
+        retro = waiting[0]
+        number = retro["number"]
+        if not ours(retro):
+            print(f"not posted: #{number} is still open, and was begun with another text")
+            return 1
+        comments = [c.get("body") or "" for c in orc.trusted_comments(gh, f"{R}/issues/{number}")]
+        if asks:
+            said = any(question in c.replace("\r\n", "\n") for c in comments)
+        else:
+            said = any(orc.marked(c, FILED) for c in comments)
+        if comments and not said:
             print(f"not posted: #{number} is still open")
             return 1
+    elif retros and ours(retros[0]):  # GitHub closed it, but its answer was lost
+        print(f"posted #{retros[0]['number']} already, and it is closed")
+        return 0
     else:
-        made = gh(
+        # Labelled as waiting in any case: if the rest fails, it isn't forgotten.
+        retro = gh(
             f"{R}/issues",
             "-f",
             f"title=Retro, {now:%d/%m/%Y}: how work flows",
             "-f",
-            f"body={body}\n\n## Numbers\n\n{numbers['text']}\n\n{FOOTER}",
+            f"body={body}\n\n## Numbers\n\n{numbers['text']}\n\n{FOOTER if asks else NO_QUESTION}",
             "-f",
             f"labels[]={orc.RETRO}",
             "-f",
             f"labels[]={orc.ASK}",
         )
-        number = made["number"]
+        number = retro["number"]
     try:
-        gh(f"{R}/issues/{number}/comments", "-f", f"body={question}")
+        if not said:
+            filed = file_proposals(found, retro, gh, again=bool(waiting))
+            last = (
+                question if asks else f"Nothing waits for an answer, so this is closed.\n\n{FILED}"
+            )
+            comment = "\n\n".join(part for part in (filed, last) if part)
+            gh(f"{R}/issues/{number}/comments", "-f", f"body={comment}")
+        if not asks:
+            closed = ("-f", "state=closed", "-f", f"labels[]={orc.RETRO}")  # and no other label
+            gh(f"{R}/issues/{number}", "-X", "PATCH", *closed)
     except subprocess.CalledProcessError as error:
-        print(f"#{number} is open but its question was not posted ({error}): post the text again")
+        print(f"#{number} is open but not finished ({error}): post the same text again")
         return 1
-    print(f"posted #{number}")
+    print(f"posted #{number}" + ("" if asks else ", and closed it: nothing waits for an answer"))
     return 0
 
 
@@ -812,7 +1099,7 @@ def main(argv: list[str] | None = None) -> int:
     numbers.add_argument("--days", type=float, help="look back this many days instead")
     session = sub.add_parser("session", help="where the time of one issue's worker went")
     session.add_argument("number", type=int)
-    sub.add_parser("post", help="open the retro's issue with the text on standard input")
+    sub.add_parser("post", help="open the retro's issue and the ones it proposes")
     args = parser.parse_args(argv)
     if args.command == "numbers":
         return show_numbers(days=args.days)
