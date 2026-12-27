@@ -525,7 +525,8 @@ TEXTS: dict[About, Instructions] = {
             "That the portfolio holds the security, and that tik doesn't have this value already.",
             "That the value is one tik can keep: a ticker's form, a figure in its range, a class "
             "from its list.",
-            "That it asks for the security's ticker, when you say that it is a bond or has none.",
+            "When you say that a security is a bond or has no ticker: that tik asks for its "
+            "ticker now.",
         ],
         how="Send it with suggest_security_facts. A security is shared by everyone who uses this "
         "tik, so its admin accepts or declines it, and until then it counts nowhere. The admin "

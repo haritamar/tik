@@ -38,7 +38,8 @@ const ANSWERS: Partial<Record<FactField, "data.funds.isBond" | "data.funds.noTic
   no_ticker: "data.funds.noTicker",
 };
 const REASON_MAX = 500;
-const GONE = ["suggestion_not_waiting", "suggestion_not_found"];
+/** Refused because of what changed since the options and the list were loaded. */
+const OUTDATED = ["suggestion_not_waiting", "suggestion_not_found", "ticker_not_asked"];
 
 function SuggestionError({ error }: { error: unknown }) {
   const { t } = useTranslation();
@@ -81,6 +82,13 @@ function SuggestForm({
   const [link, setLink] = useState(replacing?.link ?? "");
   const [reason, setReason] = useState(replacing?.reason ?? "");
   const [tried, setTried] = useState(false);
+  // What was picked isn't offered any more (the ticker was found meanwhile).
+  const first = options.fields[0];
+  if (first !== undefined && !options.fields.includes(field)) {
+    setField(first);
+    setValue("");
+    setTried(false);
+  }
   const send = useMutation({
     mutationFn: async (body: Body) =>
       unwrap(
@@ -94,8 +102,8 @@ function SuggestForm({
       onDone();
     },
     onError: (error) => {
-      // The one it corrects was answered meanwhile: the list says so.
-      if (GONE.includes(errorCode(error)))
+      // The one it corrects was answered meanwhile, or the ticker found: load what is so now.
+      if (OUTDATED.includes(errorCode(error)))
         void client.invalidateQueries({ queryKey: suggestionsKey(portfolioId, security.id) });
     },
   });

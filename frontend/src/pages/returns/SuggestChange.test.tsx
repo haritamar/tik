@@ -231,6 +231,52 @@ describe("suggesting a change to a security", () => {
     },
   );
 
+  it("drops the ticker question's answer once the ticker isn't asked", async () => {
+    const before = found as Suggestions;
+    const bond = mine({ id: 7, field: "kind", suggested: fact("bond") });
+    found = {
+      ...before,
+      fields: [...before.fields, "kind"],
+      choices: { ...before.choices, kind: ["bond"] },
+      mine: [bond],
+    };
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(s.correct) }));
+    expect(screen.getByLabelText(s.fieldLabel)).toHaveValue("kind");
+    failWith = "ticker_not_asked";
+    found = { ...before, mine: [{ ...bond, status: "ended" }] };
+    send();
+    expect(await screen.findByRole("alert")).toHaveTextContent(s.errors.ticker_not_asked);
+    await waitFor(() => {
+      expect(screen.getByLabelText(s.fieldLabel)).toHaveValue("ticker");
+    });
+    expect(screen.queryByText(en.data.funds.isBond)).toBeNull();
+    expect(screen.getByLabelText(s.fields.ticker)).toHaveValue("");
+    send();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("corrects an answer to the ticker question with a ticker", async () => {
+    const before = found as Suggestions;
+    found = {
+      ...before,
+      fields: [...before.fields, "kind"],
+      choices: { ...before.choices, kind: ["bond"] },
+      mine: [mine({ id: 7, field: "kind", suggested: fact("bond") })],
+    };
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(s.correct) }));
+    pick("ticker");
+    send();
+    expect(screen.getByText(s.badValue)).toBeInTheDocument();
+    type(s.fields.ticker, "ABC");
+    send();
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({ field: "ticker", value: "ABC", replaces: 7 });
+  });
+
   it.each([
     ["ticker_not_asked", s.errors.ticker_not_asked],
     ["too_many_open", s.errors.too_many_open],

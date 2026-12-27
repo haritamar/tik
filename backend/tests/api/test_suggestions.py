@@ -847,6 +847,22 @@ def test_an_assistant_suggests_an_answer_to_the_ticker_question(
     assert ("doesn't ask" if accepted else "declined this value") in again["says"]
 
 
+def test_an_assistant_replaces_and_takes_back_an_answer_to_the_ticker_question(
+    a: Assistant, foreign: int
+) -> None:
+    b = a.browser
+    a.connect(pid(b), "prepare")
+    replaces: dict[str, str] = {}
+    for field, value in (*TICKER_ANSWERS, ("ticker", "ABC"), ("kind", "bond")):
+        [found] = suggest(a, {"security_id": foreign, "fact": field, "value": value, **replaces})
+        assert found["status"] == "waiting"
+        assert waiting(b) == [field]
+        replaces = {"replaces": found["id"]}
+    data, _ = result(a, "withdraw_suggestion", suggestion_id=found["id"])
+    assert "kind: bond" in data["what"]
+    assert waiting(b) == [] and asks(b, foreign)
+
+
 @pytest.mark.parametrize(("field", "value"), TICKER_ANSWERS)
 def test_an_assistants_answer_ends_when_the_question_closes_meanwhile(
     a: Assistant, foreign: int, field: str, value: str
