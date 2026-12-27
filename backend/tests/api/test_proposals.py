@@ -71,7 +71,13 @@ WHY = {"reason": "The bank's letter says so.", "source": "Email from the bank, 0
 
 
 def ask(a: Assistant, kind: str, security: int | None = None) -> dict[str, Any]:
-    found = by_kind(a)[kind]
+    return pick(by_kind(a), kind, security)
+
+
+def pick(
+    asked: dict[str, list[dict[str, Any]]], kind: str, security: int | None = None
+) -> dict[str, Any]:
+    found = asked[kind]
     if kind == "transfer":
         found = [q for q in found if [s["id"] for s in q["securities"]] == (
             [] if security is None else [security])]  # fmt: skip
@@ -125,18 +131,18 @@ def found(a: Assistant) -> Made:
 
 
 def one_of_each(a: Assistant, found: Made) -> list[dict[str, Any]]:
-    ids = found.securities
+    ids, asked = found.securities, by_kind(a)
     return [
-        one(ask(a, "quiet_days"), "none"),
-        one(ask(a, "split_or_trade"), "split"),
-        one(ask(a, "transfer"), "pair:"),
-        one(ask(a, "transfer", ids["paired"]), "pair:"),
-        one(ask(a, "transfer", ids["held"]), "arrival:"),
-        one(ask(a, "transfer", ids["gone"]), "given"),
-        one(ask(a, "pension_track"), "track:"),
-        one(ask(a, "closed_account"), "closed"),
-        one(ask(a, "same_fund"), "same"),
-        one(ask(a, "what_security"), "bond"),
+        one(pick(asked, "quiet_days"), "none"),
+        one(pick(asked, "split_or_trade"), "split"),
+        one(pick(asked, "transfer"), "pair:"),
+        one(pick(asked, "transfer", ids["paired"]), "pair:"),
+        one(pick(asked, "transfer", ids["held"]), "arrival:"),
+        one(pick(asked, "transfer", ids["gone"]), "given"),
+        one(pick(asked, "pension_track"), "track:"),
+        one(pick(asked, "closed_account"), "closed"),
+        one(pick(asked, "same_fund"), "same"),
+        one(pick(asked, "what_security"), "bond"),
     ]
 
 

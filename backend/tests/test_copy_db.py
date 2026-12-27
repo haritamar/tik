@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import Connection, Table, delete, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.demo.shared import SharedDemo
 from tests.demo.test_build import bank_only
 from tests.fake_storage import FakeBucket, FakeObjects
 from tests.synthetic import make_synthetic as ms
@@ -73,7 +74,13 @@ from tik.demo import build
 from tik.demo.build import build_demo
 from tik.demo.delete import _rows_of, delete_portfolio, note_raw_file, rows_of_others
 from tik.importers.base import ReportFile
-from tik.ingest.raw_store import UNREADABLE_PREFIX, BucketRawStore, LocalRawStore, sha256_hex
+from tik.ingest.raw_store import (
+    UNREADABLE_PREFIX,
+    BucketRawStore,
+    LocalRawStore,
+    raw_store,
+    sha256_hex,
+)
 from tik.ingest.staging import ImportService
 from tik.objects import StorageError
 
@@ -995,11 +1002,16 @@ def target_portfolios() -> list[tuple[str, bool]]:
 
 @postgres
 def test_a_target_with_only_the_demo_is_copied_into(
-    source: Source, raw_bucket: FakeBucket, capsys: pytest.CaptureFixture[str]
+    source: Source,
+    raw_bucket: FakeBucket,
+    lay_demo: Callable[[date], SharedDemo],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The whole demo: whatever its files write must go, or be replaced."""
     settings = get_settings()
-    demo_in(settings)
+    laid = lay_demo(date.today())  # the day the connector's tests ask for too
+    for file in (p for p in (laid.folder / "raw").rglob("*") if p.is_file()):
+        raw_store(settings).put(file.read_bytes(), file.suffix)
     db = open_database(settings)
     with db.sessions.begin() as session:  # what an admin entered about one of its securities
         session.add(FundMetadata(security_id=session.scalars(select(Security.id)).first()))

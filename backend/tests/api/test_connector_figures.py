@@ -957,6 +957,7 @@ def many_funds(a: Assistant, count: int, years: int) -> int:
     return portfolio_id
 
 
+@pytest.mark.sqlite_only  # how long an answer is doesn't depend on the database
 def test_a_large_portfolios_answers_stay_below_what_an_assistant_takes(a: Assistant) -> None:
     """150 funds with long names, a fee known of none, in two accounts, over four years."""
     count = 150
@@ -980,6 +981,7 @@ def test_a_large_portfolios_answers_stay_below_what_an_assistant_takes(a: Assist
     assert text.count(f"stocks {fund} (security {fund}, number 7400000)") == 1
 
 
+@pytest.mark.sqlite_only  # how long an answer is doesn't depend on the database
 def test_the_costs_of_hundreds_of_funds_stay_below_what_an_assistant_takes(a: Assistant) -> None:
     """300 funds, a fee known of none, in two accounts, over ten years."""
     portfolio_id = many_funds(a, 300, years=10)

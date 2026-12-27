@@ -112,22 +112,21 @@ def test_an_outdated_figure_is_reported(
     no_stored_figures.clear()  # reported, as it should be: this test passes
 
 
-def test_a_change_that_leaves_the_data_version_is_reported_when_the_app_stops(
-    no_stored_figures: list[str],
+@pytest.mark.parametrize("order", ["cm", "cmc", "ccm", "ccmc"])
+def test_a_change_the_data_version_missed_is_reported(
+    no_stored_figures: list[str], order: str
 ) -> None:
-    """The home page's figures are stored at the first change made in the app and read again when it
-    stops, so a later change that the version missed is found, though the test asks for nothing."""
+    """Changes made in the app, counted (c) or missed (m): whatever comes before and after the
+    missed one, and though the test itself asks for nothing."""
     with TestClient(create_app()) as client:
         account = build(client, "30/06/2025")[1].id
-
-        def put_in(group: PortfolioGroup) -> None:
+        for n, change in enumerate(order):
+            with database(client).sessions.begin() as session:
+                triggers = "ENABLE" if change == "c" else "DISABLE"
+                session.execute(text(f"ALTER TABLE accounts {triggers} TRIGGER USER"))
+            group = [PortfolioGroup.INVESTMENTS, PortfolioGroup.RETIREMENT][n % 2]
             resp = client.patch(f"/api/accounts/{account}", json={"portfolio_group": group})
             assert resp.status_code == 200, resp.text
-
-        put_in(PortfolioGroup.INVESTMENTS)
-        with database(client).sessions.begin() as session:
-            session.execute(text("ALTER TABLE accounts DISABLE TRIGGER USER"))
-        put_in(PortfolioGroup.RETIREMENT)
-        assert no_stored_figures == []
+            assert bool(no_stored_figures) == ("m" in order[: n + 1])
     assert any(found.startswith("summary ") for found in no_stored_figures)
     no_stored_figures.clear()  # reported, as it should be: this test passes

@@ -346,6 +346,7 @@ def lay_demo(
     anything opens that one. The run builds each day's demo once (`tests/demo/shared.py`)."""
 
     def empty(name: str) -> str:
+        _pg_drop(name)  # of a build that failed
         _pg_pending[name] = pg_template
         return _pg_url_of(name)
 
@@ -391,11 +392,10 @@ def no_stored_figures(
     computation (old#541). A change another request commits between the two makes them differ
     though each was right when it was read (#252): when they differ and the data version moved
     meanwhile, both are taken again, so only a difference with no write in between is reported.
-    The home page's figures and the Data checks are warmed, and so checked, at a portfolio's first
-    change and when the app stops, not after every change (#549: that took most of the Postgres
-    job's time): the triggers that move the data version are tested on every table
-    (`tests/test_data_version_pg.py`), and the drill-downs' warming in
-    `tests/api/test_figures_cache.py`.
+    After every change made in the app the summary is warmed inline, so a change that the version
+    missed is found when it changes that; the rest of the home page's figures and the Data checks
+    only at a portfolio's first change and when the app stops, and the drill-downs never
+    (#549: warming them all each time took most of the Postgres job's time).
     Yields the figures found outdated; the test fails when it ends if there are any. The warming
     when the app starts (old#549) is off for every test: it would race the test's own writes;
     `tests/api/test_figures_cache.py` turns it on where it tests it."""
@@ -445,26 +445,31 @@ def no_stored_figures(
 
     asked: Counter[tuple[str, int]] = Counter()  # a database's portfolio: how many changes
 
+    def every_time(*about: Any) -> warming.Figures:
+        return [found for found in warming._to_warm(*about) if found[0] == "summary"]
+
     def warm(
         db: Database, portfolio_ids: Iterable[int] | None = None, settings: Settings | None = None
     ) -> None:
-        """A portfolio's first change stores its figures; the later ones are only counted."""
+        """All of the home page at a portfolio's first change; its summary at
+        every one, so that there is something of each version to compare the next change with."""
         every = warming.to_warm_at_start(db) if portfolio_ids is None else portfolio_ids
         for portfolio_id in every:
             asked[str(db.engine.url), portfolio_id] += 1
-            if asked[str(db.engine.url), portfolio_id] == 1:
-                warming.warm_homes(db, [portfolio_id], settings)
+            first = asked[str(db.engine.url), portfolio_id] == 1
+            which = warming._to_warm if first else every_time
+            warming._warm_pass(db, [portfolio_id], settings, which)
 
     def ask(self: warming.Warmer, portfolio_id: int) -> None:
         """The app's warmer works inline: no thread outlives the test and its database."""
         warm(self._db, [portfolio_id], self._settings)
 
     def stop(self: warming.Warmer, timeout: float = 5.0) -> None:
-        """The app stops: what was stored at the first change is outdated if a later one moved
-        the data without moving the data version."""
+        """The app stops: the whole home page again, for the changes after the first."""
         url = str(self._db.engine.url)
         again = [pid for (at, pid), times in asked.items() if at == url and times > 1]
-        asked.clear()
+        for pid in again:
+            del asked[url, pid]
         warming.warm_homes(self._db, again, self._settings)
 
     monkeypatch.setattr(analytics, "cached", checked)

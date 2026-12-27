@@ -37,9 +37,9 @@ def shared_demo(root: Path, day: date, postgres: Callable[[str], str] | None = N
         if not about.exists():
             shutil.rmtree(folder, ignore_errors=True)  # of a build that failed
             url = sqlite_url(folder / name) if postgres is None else postgres(name)
-            settings = replace(
-                get_settings(), data_dir=folder, raw_store=folder / "raw", db_url=url
-            )
+            # Its files in the folder, also when the test that asks first keeps its own in a bucket.
+            settings = replace(get_settings(), data_dir=folder, raw_store=folder / "raw",
+                               raw_bucket=None, db_url=url)  # fmt: skip
             about.write_text(json.dumps(_build(settings, day)))
     portfolio_id, without_prices = json.loads(about.read_text())
     return SharedDemo(folder, portfolio_id, without_prices, name)
