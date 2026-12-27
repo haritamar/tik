@@ -56,8 +56,8 @@ def require_head(db: Database, settings: Settings, allow_ahead: bool = True) -> 
     """Refuse a database whose schema is behind this code (hosted, the deploy migrates it before
     the app starts, and the app's own role can't). A database at head, or ahead of it (a revision
     this code doesn't know: a newer release migrated, and this one is being rolled back to),
-    is served: migrations stay compatible with the previous release (AGENTS.md). That covers one
-    release back, which is what a rollback needs; a caller that can't tell how old its code is
+    is served, though it may fail on what the migration changed: a migration need not work with
+    the previous release (AGENTS.md, "Migrations"). A caller that can't tell how old its code is
     (a checkout on someone's computer) passes `allow_ahead=False` and gets SchemaAheadError."""
     script = ScriptDirectory.from_config(alembic_config(settings.db_url))
     with db.engine.connect() as connection:
