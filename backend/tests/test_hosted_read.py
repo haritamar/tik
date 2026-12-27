@@ -15,7 +15,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from tik import hosted_read
-from tik.config import get_settings
+from tik.config import GOOGLE_ISSUER, get_settings
 from tik.db.migrate import ReadOnlyError, migrate
 from tik.db.models import Portfolio, User
 from tik.db.session import make_engine, open_database
@@ -35,8 +35,8 @@ def db_url() -> Iterator[str]:
     with Session(engine) as session:
         session.add_all(
             [
-                User(email="one@example.com", name="One", google_sub="g1"),
-                User(email="two@example.com", name="Two", google_sub="g2"),
+                User(email="one@example.com", name="One", oidc_issuer=GOOGLE_ISSUER, oidc_sub="g1"),
+                User(email="two@example.com", name="Two", oidc_issuer=GOOGLE_ISSUER, oidc_sub="g2"),
                 Portfolio(name="Family"),
             ]
         )
@@ -62,7 +62,7 @@ def run(argv: list[str]) -> tuple[int, list[str]]:
 def add_user(db_url: str, email: str) -> None:
     engine = make_engine(db_url)
     with Session(engine) as session:
-        session.add(User(email=email, name="Other", google_sub=email))
+        session.add(User(email=email, name="Other", oidc_issuer=GOOGLE_ISSUER, oidc_sub=email))
         session.commit()
     engine.dispose()
 

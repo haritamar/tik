@@ -14,9 +14,8 @@ from sqlalchemy import func, select
 
 from tik.api.main import create_app
 from tik.cli import main
-from tik.db.enums import CostKind, PropertyItem
-from tik.db.models import Import, Property, PropertyRow, Transaction
-from tik.reconcile.typed_rows import TYPED_ACTION, TYPED_PARSER, adopt_old_costs
+from tik.db.enums import CostKind
+from tik.db.models import Import, PropertyRow, Transaction
 
 from .api.test_imports import commit, staged, upload
 from .api.test_properties import add, get
@@ -198,45 +197,6 @@ def test_they_go_with_the_property(client: TestClient) -> None:
     with database(client).sessions() as session:
         for table in (PropertyRow, Transaction, Import):
             assert session.scalar(select(func.count()).select_from(table)) == 0
-
-
-def test_a_sum_typed_before_the_rows_becomes_one(client: TestClient) -> None:
-    """`tik migrate` moves it, on every run: once, and again after a rollback typed one."""
-    home = add(client)["account_id"]
-    known = add(client, name="Known", first_value=first(kind="known_value"))["account_id"]
-    before = figures(client, add(client, name="Typed", costs=[{"amount": "50000"}])["account_id"])
-    with database(client).sessions() as session:
-        for account, amount in ((home, D(50000)), (known, D(7))):
-            session.get_one(Property, account).purchase_costs = amount
-        session.commit()
-        assert adopt_old_costs(session) == 1
-        session.commit()
-        assert adopt_old_costs(session) == 0
-        assert session.get_one(Property, home).purchase_costs is None
-        assert session.get_one(Property, known).purchase_costs is None
-        [row] = session.scalars(select(PropertyRow).where(PropertyRow.account_id == home)).all()
-        assert (row.account_id, row.item, row.date, row.amount) == (
-            home, PropertyItem.PURCHASE_COSTS, None, 50000)  # fmt: skip
-        imports = session.scalars(select(Import.parser_version).distinct()).all()
-        assert imports == [TYPED_PARSER]
-    after = figures(client, home)
-    assert (after["periods"], after["xirr"]) == (before["periods"], before["xirr"])
-    assert typed(client, home) == [("2023-01-01", "50000", None)]
-    assert typed(client, known) == []
-    # A rollback's sum replaces what was typed since.
-    client.patch(f"/api/properties/{home}", json={"costs": THREE})
-    with database(client).sessions() as session:
-        session.get_one(Property, home).purchase_costs = D(9)
-        session.commit()
-        assert adopt_old_costs(session) == 1
-        session.commit()
-        rows = session.scalars(select(PropertyRow).where(PropertyRow.account_id == home)).all()
-        assert [(r.amount, r.date, r.kind) for r in rows] == [(9, None, None)]
-        assert session.scalars(
-            select(Transaction.amount_ccy).where(
-                Transaction.account_id == home, Transaction.raw_action == TYPED_ACTION
-            )
-        ).all() == [9]
 
 
 def test_the_form_keeps_a_kind_it_was_given(client: TestClient) -> None:

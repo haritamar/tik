@@ -7,7 +7,8 @@ in the new columns at that person's next sign-in.
 
 Written for both dialects: plain ADD COLUMN and CREATE INDEX, with no table rebuild (on SQLite one
 would lose the CHECK on the local user). The new CHECK comes with its column, the only way SQLite
-adds one to an existing table. So dropping the column drops it too.
+adds one to an existing table. The downgrade drops it by name in batch mode, since a later revision
+(`f5c8b2e7a419`) rebuilds the table, which leaves the CHECK the table's and not the column's.
 
 Revision ID: e6b3d9f2a714
 Revises: a4d7e9c2b615
@@ -44,5 +45,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index(INDEX, table_name="users")
-    op.drop_column("users", "oidc_sub")
-    op.drop_column("users", "oidc_issuer")
+    with op.batch_alter_table("users") as batch_op:
+        batch_op.drop_constraint(op.f("ck_users_oidc_identity"), type_="check")
+        batch_op.drop_column("oidc_sub")
+        batch_op.drop_column("oidc_issuer")

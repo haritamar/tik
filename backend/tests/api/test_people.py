@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from tik import people
 from tik.api.main import create_app
-from tik.config import get_settings
+from tik.config import GOOGLE_ISSUER, get_settings
 from tik.db.enums import Role
 from tik.db.models import LOCAL_USER_EMAIL, AllowedPerson, Invitation, Membership, User
 
@@ -360,14 +360,15 @@ def test_a_changed_address_never_takes_over_another_users(b: Browser, sub: str |
     b.client.post(PEOPLE, json={"email": NEW})
     b.invite(pid, NEW)
     with db(b.client).sessions() as s:
-        s.add(User(email=NEW, name="other", google_sub=sub))
+        issuer = GOOGLE_ISSUER if sub else None
+        s.add(User(email=NEW, name="other", oidc_issuer=issuer, oidc_sub=sub))
         s.commit()
     b.enter(MANAGER)
     assert b.sign_in(NEW, sub=f"sub-{MANAGER}").headers["location"] == "/"
     assert b.client.get("/api/me").json()["email"] == MANAGER
     assert b.client.get("/api/me/invitations").json() == []
     with db(b.client).sessions() as s:
-        assert s.scalars(select(User.google_sub).where(User.email == NEW)).one() == sub
+        assert s.scalars(select(User.oidc_sub).where(User.email == NEW)).one() == sub
 
 
 def test_only_an_admin_reads_or_changes_people(b: Browser) -> None:

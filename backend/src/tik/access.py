@@ -23,7 +23,6 @@ from sqlalchemy import ColumnElement, delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from tik import connections, push
-from tik.config import GOOGLE_ISSUER
 from tik.db.enums import Role, SecurityKind
 from tik.db.models import (
     LOCAL_USER_EMAIL,
@@ -196,24 +195,8 @@ class EmailNotAllowedError(Exception):
 
 
 def _find_by_account(session: Session, *, issuer: str, sub: str) -> User | None:
-    """The user of a provider's account. A row with only a `google_sub` was added by the previous
-    release (while it still served after the migration, or after a rollback): it gets the new
-    columns here."""
-    user = session.scalar(select(User).where(User.oidc_issuer == issuer, User.oidc_sub == sub))
-    if user is not None or issuer != GOOGLE_ISSUER:
-        return user
-    user = session.scalar(select(User).where(User.google_sub == sub))
-    if user is not None:
-        if user.oidc_sub is not None:
-            raise AccountMismatchError
-        _link(user, issuer=issuer, sub=sub)
-    return user
-
-
-def _link(user: User, *, issuer: str, sub: str) -> None:
-    user.oidc_issuer, user.oidc_sub = issuer, sub
-    if issuer == GOOGLE_ISSUER:
-        user.google_sub = sub
+    """The user of a provider's account."""
+    return session.scalar(select(User).where(User.oidc_issuer == issuer, User.oidc_sub == sub))
 
 
 def sign_in_user(
@@ -254,10 +237,9 @@ def sign_in_user(
     if user is not None:
         if user.has_signed_in or user.is_local:
             raise AccountMismatchError
-        _link(user, issuer=issuer, sub=sub)
+        user.oidc_issuer, user.oidc_sub = issuer, sub
         return user
-    user = User(email=email, name=name or email.split("@")[0])
-    _link(user, issuer=issuer, sub=sub)
+    user = User(email=email, name=name or email.split("@")[0], oidc_issuer=issuer, oidc_sub=sub)
     session.add(user)
     session.flush()
     return user
@@ -271,9 +253,7 @@ class LocalUserError(Exception):
 def linked_users(session: Session, email: str | None = None) -> list[User]:
     """Those with an account at a sign-in provider, by email: everyone, or the one with this
     stored email. Never the local user."""
-    query = select(User).where(
-        User.is_local.is_(False), User.oidc_sub.is_not(None) | User.google_sub.is_not(None)
-    )
+    query = select(User).where(User.is_local.is_(False), User.oidc_sub.is_not(None))
     if email is not None:
         query = query.where(User.email == email.strip().lower())
     return list(session.scalars(query.order_by(User.email)))
@@ -294,7 +274,6 @@ def unlink(session: Session, user: User) -> None:
         .values(
             oidc_issuer=None,
             oidc_sub=None,
-            google_sub=None,
             session_version=User.session_version + 1,
         )
     )

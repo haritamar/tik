@@ -20,7 +20,7 @@ from tests.fake_storage import FakeBucket, FakeObjects
 from tests.synthetic import make_synthetic as ms
 from tik import copy_db
 from tik.cli import main
-from tik.config import Settings, get_settings, sqlite_url
+from tik.config import GOOGLE_ISSUER, Settings, get_settings, sqlite_url
 from tik.copy_db import CopyDbError, run_copy
 from tik.db.base import Base
 from tik.db.enums import (
@@ -326,7 +326,9 @@ def hosted_user(
     migrate(settings)
     db = open_database(settings)
     with db.sessions.begin() as session:
-        user = User(email=email, name="Invented Owner", google_sub="sub-invented")
+        user = User(
+            email=email, name="Invented Owner", oidc_issuer=GOOGLE_ISSUER, oidc_sub="sub-invented"
+        )
         session.add(user)
         session.flush()
         if secret:
@@ -359,7 +361,7 @@ def test_a_signed_in_user_and_their_key_are_kept(
     }
     db = open_database(get_settings())
     with db.sessions() as session:
-        owner = session.scalar(select(User).where(User.google_sub == "sub-invented"))
+        owner = session.scalar(select(User).where(User.oidc_sub == "sub-invented"))
         assert owner is not None and owner.id == uid and owner.email == "owner@example.invalid"
         assert session.scalar(select(User.is_local).where(User.is_local.is_(True))) is True
         assert session.scalar(select(UserSecret.ciphertext)) == "invented"

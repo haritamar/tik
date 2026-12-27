@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 from tik import access
 from tik.api.main import create_app
+from tik.config import GOOGLE_ISSUER
 from tik.db.enums import Locale, Role
 from tik.db.models import LOCAL_USER_EMAIL, Membership, Portfolio, User
 
@@ -46,7 +47,7 @@ def as_user(
 ) -> User:
     """Sign in (in effect) as a non-local user with these memberships."""
     with database(client).sessions() as session:
-        user = User(email=email, name=email, google_sub=f"sub-{email}")
+        user = User(email=email, name=email, oidc_issuer=GOOGLE_ISSUER, oidc_sub=f"sub-{email}")
         session.add(user)
         session.flush()
         for portfolio_id, role in roles.items():
@@ -114,9 +115,9 @@ def test_the_migration_adds_the_local_user(client: TestClient) -> None:
     with database(client).sessions() as session:
         user = access.local_user(session)
         assert user.id is not None and user.is_local and user.email == LOCAL_USER_EMAIL
-        assert user.google_sub is None
-        # The local user can never carry a Google account.
-        user.google_sub = "sub-1"
+        assert user.oidc_sub is None
+        # The local user can never carry a provider's account.
+        user.oidc_issuer, user.oidc_sub = GOOGLE_ISSUER, "sub-1"
         with pytest.raises(IntegrityError):
             session.commit()
 
