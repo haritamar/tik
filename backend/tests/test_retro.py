@@ -5,6 +5,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1077,6 +1078,87 @@ def test_ordinary_texts_are_not_refused() -> None:
     )
     new_skill = proposal(1, NO, touches="`.agents/skills/new-skill/SKILL.md`")
     assert retro.refuse(text + new_skill, "acme/tik", ()) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- **Depends on** #5",
+        "- **Depends on**: #5",
+        "- __Depends on:__ #5",
+        "1. **Depends on:** #5",
+        "  - **Depends on:** #5",
+        "- *Depends on* #5",
+        "- Depends on: #5",
+        "- Depends on #5",
+        "- Depends on **#5**",
+        "- Depends on issue #5",
+        "- `Depends on:` #5",
+        "- **Depends on —** #5",
+        "- [ ] **Depends on:** #5",
+        "• **Depends on:** #5",
+        "**Depends on.** #5",
+        "#### Depends on\n\n#5",
+    ],
+)
+@pytest.mark.parametrize("last", [True, False])
+def test_a_miswritten_field_is_not_taken_for_text_of_the_one_above(line: str, last: bool) -> None:
+    text = INTRO + proposal(1, NO)
+    at = len(text.rstrip()) if last else text.index("\n- **Evidence:**")
+    # After Touches it also breaks that field's own rule.
+    [reason, *_] = retro.refuse(f"{text[:at]}\n{line}{text[at:]}", "acme/tik", ())
+    assert "not written as `- **Change:** ...`: Depends on" in reason
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "- **{}** ",
+        "1. **{}:** ",
+        "2) **{}** ",
+        "- __{}:__ ",
+        "- __{}__ ",
+        "- **{}**: ",
+        "- *{}* ",
+        "- {}: ",
+        "#### {}\n\n",
+    ],
+)
+@pytest.mark.parametrize("needs", [NO, "yes, because it costs money"])
+def test_a_proposal_with_nothing_written_right_is_not_lost(form: str, needs: str) -> None:
+    text = proposal(1, needs).replace("### Proposal 1:", "### First proposal:")
+    text = retro.FIELD.sub(lambda m: form.format(m[1]).rstrip(" "), text)
+    assert retro.proposals(INTRO + text) == []
+    [reason] = retro.refuse(INTRO + text, "acme/tik", ())
+    assert "field outside one" in reason
+    assert "Needs the maintainer" in reason
+
+
+@pytest.mark.parametrize("said", ["**Needs the maintainer** yes", "Needs the maintainer - yes"])
+def test_a_need_for_the_maintainer_is_never_lost(said: str) -> None:
+    [reason] = retro.refuse(f"{INTRO}### 1. x\n\n- {said}, z\n", "acme/tik", ())
+    assert "field outside one" in reason
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "- **Change 1** (#5): it moved.\n- **Change 2** (#6): it didn't.",
+        "- **Change** 1 (#5): it moved.\n- **Change** 2 (#6): it didn't.",
+        "Changes: two.\nNothing here\nneeds the maintainer.",
+        "The rest\ndepends on whether\nevidence grows.",
+    ],
+)
+def test_prose_that_starts_with_a_fields_name_is_accepted(said: str) -> None:
+    text = f"## The last retro's changes\n\n{said}\n\n"
+    assert retro.refuse(text, "acme/tik", ()) == []
+    assert retro.refuse(text + proposal(1, NO), "acme/tik", ()) == []
+
+
+def test_a_long_line_of_marks_takes_no_time() -> None:
+    started = time.process_time()
+    retro.miswritten("*" * 50_000 + "\n" + "_" * 50_000)
+    assert time.process_time() - started < 5  # it took minutes when it was quadratic
 
 
 def test_files_that_hold_other_things_too_are_not_guarded() -> None:

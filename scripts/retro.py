@@ -109,10 +109,21 @@ FIELDS = ("Change", "Evidence", "Should move", "Needs the maintainer")
 ISSUE_FIELDS = ("Done when", "Touches")  # and these, for a proposal that becomes an issue at once
 NAMES = "|".join((*FIELDS, *ISSUE_FIELDS, "Depends on"))  # the last one is optional
 FIELD = re.compile(rf"^[-*]\s+\*\*({NAMES}):\*\*", re.MULTILINE | re.IGNORECASE)
-# The same however it is written, to notice one that `FIELD` misses.
-ANY_FIELD = re.compile(
-    rf"^[ \t>*+-]*(?:\*\*(?:{NAMES})(?::\*\*|\*\*\s*:)|Needs the maintainer\W*:)",
+# The same written in another way, to notice one that `FIELD` misses. With its marks and a colon it
+# is one wherever it stands, as is an answer to "Needs the maintainer". Less than that may be prose.
+START = r"^[ \t>+*#•`-]*(?:(?:\d+[.)]|\[[ x]?\])[ \t]*)?"
+SURE_FIELD = re.compile(
+    rf"{START}(?:[*_]{{1,3}}({NAMES})[ \t]*(?::[ \t]*[*_]|[*_]+[ \t]*:)"
+    r"|[*_]{0,3}(Needs the maintainer)(?:[^\w\n]*(?::|\b(?:yes|no)\b)|[ \t.]*[*_]))",
     re.MULTILINE | re.IGNORECASE,
+)
+LIKE_FIELD = re.compile(
+    rf"{START}(?:[*_]{{1,3}}({NAMES})[ \t.]*[*_]|({NAMES})[ \t]*(?::|$)"
+    r"|[*_]{0,3}(Depends on)\b[^\n#]*#\d)",
+    re.MULTILINE | re.IGNORECASE,
+)
+PROPOSAL = re.compile(
+    r"^### Proposal (\d+):([^\n]*)$(.*?)(?=^#{1,3}\s|\Z)", re.MULTILINE | re.DOTALL
 )
 PATH = re.compile(r"[\w.@-][\w.@/-]*")
 MENTION = re.compile(r"(?<![\w/])#(\d+)\b")  # not `old#12` nor `owner/repo#12`
@@ -886,11 +897,7 @@ def before_question(text: str) -> str:
 def proposals(text: str) -> list[Proposal]:
     """The text's proposals. Each ends at the next heading of level 1 to 3, or at the question."""
     found = []
-    for match in re.finditer(
-        r"^### Proposal (\d+):([^\n]*)$(.*?)(?=^#{1,3}\s|\Z)",
-        before_question(text),
-        re.MULTILINE | re.DOTALL,
-    ):
+    for match in PROPOSAL.finditer(before_question(text)):
         intro, *parts = FIELD.split(match[3])
         names = [part.capitalize() for part in parts[::2]]
         found.append(
@@ -903,6 +910,31 @@ def proposals(text: str) -> list[Proposal]:
             )
         )
     return found
+
+
+def named_fields(pattern: re.Pattern[str], text: str) -> dict[int, str]:
+    """The fields that `pattern` finds, by where their line starts."""
+    return {
+        m.start(): next(name for name in m.groups() if name).capitalize()
+        for m in pattern.finditer(text)
+    }
+
+
+def miswritten(text: str) -> list[str]:
+    """The names of fields that `proposals` didn't read as one."""
+    before = before_question(text)
+    names = []
+    for match in PROPOSAL.finditer(before):
+        read = {m.start() for m in FIELD.finditer(match[3])}
+        like = named_fields(LIKE_FIELD, match[3]) | named_fields(SURE_FIELD, match[3])
+        names += [name for at, name in like.items() if at not in read]
+    # Elsewhere a line may start with one such word ("**Evidence** is thin"); two different ones
+    # are a proposal under a wrong heading.
+    outside = PROPOSAL.sub("", before) + text[len(before) :]
+    sure = named_fields(SURE_FIELD, outside)
+    like = named_fields(LIKE_FIELD, outside) | sure
+    names += (like if len(set(like.values())) > 1 else sure).values()
+    return list(dict.fromkeys(names))
 
 
 def misplaced(text: str, found: list[Proposal]) -> list[str]:
@@ -922,8 +954,11 @@ def misplaced(text: str, found: list[Proposal]) -> list[str]:
     )
     if len(after) > len(found):
         reasons.append("after the first proposal come only proposals and the question, no heading")
-    if len(ANY_FIELD.findall(text)) != sum(len(p.fields) + len(p.repeated) for p in found):
-        reasons.append("a proposal's field outside one, or not written as `- **Change:** ...`")
+    if names := miswritten(text):
+        reasons.append(
+            "a proposal's field outside one, or not written as `- **Change:** ...`: "
+            + ", ".join(names)
+        )
     return reasons
 
 
