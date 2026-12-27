@@ -111,14 +111,15 @@ NAMES = "|".join((*FIELDS, *ISSUE_FIELDS, "Depends on"))  # the last one is opti
 FIELD = re.compile(rf"^[-*]\s+\*\*({NAMES}):\*\*", re.MULTILINE | re.IGNORECASE)
 # The same written in another way, to notice one that `FIELD` misses. With its marks and a colon it
 # is one wherever it stands, as is an answer to "Needs the maintainer". Less than that may be prose.
-START = r"^[ \t>+*#-]*(?:\d+[.)][ \t]*)?"
+START = r"^[ \t>+*#•`-]*(?:(?:\d+[.)]|\[[ x]?\])[ \t]*)?"
 SURE_FIELD = re.compile(
-    rf"{START}(?:[*_]+({NAMES})[ \t]*(?::[ \t]*[*_]|[*_]+[ \t]*:)"
-    r"|[*_]*(Needs the maintainer)(?:[^\w\n]*(?::|\b(?:yes|no)\b)|[ \t.]*[*_]))",
+    rf"{START}(?:[*_]{{1,3}}({NAMES})[ \t]*(?::[ \t]*[*_]|[*_]+[ \t]*:)"
+    r"|[*_]{0,3}(Needs the maintainer)(?:[^\w\n]*(?::|\b(?:yes|no)\b)|[ \t.]*[*_]))",
     re.MULTILINE | re.IGNORECASE,
 )
 LIKE_FIELD = re.compile(
-    rf"{START}(?:[*_]+({NAMES})[ \t.]*[*_]|({NAMES})[ \t]*(?::|$)|(Depends on)[ \t]*#\d)",
+    rf"{START}(?:[*_]{{1,3}}({NAMES})[ \t.]*[*_]|({NAMES})[ \t]*(?::|$)"
+    r"|[*_]{0,3}(Depends on)\b[^\n#]*#\d)",
     re.MULTILINE | re.IGNORECASE,
 )
 PROPOSAL = re.compile(

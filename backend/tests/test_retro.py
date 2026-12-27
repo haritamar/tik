@@ -5,6 +5,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1090,6 +1091,12 @@ def test_ordinary_texts_are_not_refused() -> None:
         "- *Depends on* #5",
         "- Depends on: #5",
         "- Depends on #5",
+        "- Depends on **#5**",
+        "- Depends on issue #5",
+        "- `Depends on:` #5",
+        "- **Depends on —** #5",
+        "- [ ] **Depends on:** #5",
+        "• **Depends on:** #5",
         "**Depends on.** #5",
         "#### Depends on\n\n#5",
     ],
@@ -1146,6 +1153,12 @@ def test_prose_that_starts_with_a_fields_name_is_accepted(said: str) -> None:
     text = f"## The last retro's changes\n\n{said}\n\n"
     assert retro.refuse(text, "acme/tik", ()) == []
     assert retro.refuse(text + proposal(1, NO), "acme/tik", ()) == []
+
+
+def test_a_long_line_of_marks_takes_no_time() -> None:
+    started = time.process_time()
+    retro.miswritten("*" * 50_000 + "\n" + "_" * 50_000)
+    assert time.process_time() - started < 5  # it took minutes when it was quadratic
 
 
 def test_files_that_hold_other_things_too_are_not_guarded() -> None:
