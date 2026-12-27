@@ -96,7 +96,15 @@ for _area in (
 def _refresh_at_start(app: FastAPI) -> None:
     """Refresh market data if it is due, in the background; never fails the app."""
     try:
-        marketdata.start_refresh_if_due(deps.open_app_database(app))
+        db = deps.open_app_database(app)
+
+        def recompute() -> None:
+            """The previews that new rates marked due, unless the app is stopping: nothing would
+            stop that worker."""
+            if not app.state.stopping:
+                import_queue.kick_if_work(None, db, deps.app_settings(app))
+
+        marketdata.start_refresh_if_due(db, then=recompute)
     except Exception:  # no database yet, read-only, a locked file: the button still works
         log.warning("couldn't refresh market data at start", exc_info=True)
 

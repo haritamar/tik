@@ -45,6 +45,8 @@ OTHER_ACCOUNTS_NOTES = (
     "dividends_move",
     "mortgage_loan_elsewhere",
 )
+# The codes of what a preview says because no exchange rate is stored for a day it needs.
+NO_RATE_NOTES = ("property_costs_replaced_no_rate",)
 
 
 def mark_previews_due(
@@ -88,6 +90,23 @@ def mark_previews_due(
         query = query.where(Import.id != except_id)
     result = session.execute(
         query.values(preview_due=datetime.now(UTC)).execution_options(synchronize_session="fetch")
+    )
+    return int(result.rowcount)  # type: ignore[attr-defined]
+
+
+def mark_no_rate_previews_due(session: Session) -> int:
+    """The staged files, in every portfolio (rates are shared), whose preview says that an exchange
+    rate is missing: new ones were stored. In the caller's transaction, so that the mark and the
+    rates are seen together. The count of rows marked."""
+    stored = cast(Import.preview_json, Text)
+    result = session.execute(
+        update(Import)
+        .where(
+            Import.status == ImportStatus.STAGED,
+            or_(*(stored.contains(code) for code in NO_RATE_NOTES)),
+        )
+        .values(preview_due=datetime.now(UTC))
+        .execution_options(synchronize_session="fetch")
     )
     return int(result.rowcount)  # type: ignore[attr-defined]
 

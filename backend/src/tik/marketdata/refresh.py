@@ -55,6 +55,7 @@ from tik.db.models import (
     Transaction,
 )
 from tik.demo.catalog import INVENTED
+from tik.ingest.queue import mark_no_rate_previews_due
 from tik.marketdata import cpi, funder, fx, prices, splits
 from tik.marketdata.edit import forget_prices, has_fetched_prices
 from tik.marketdata.failure import MISMATCH, reason_of
@@ -559,6 +560,9 @@ def refresh(
         for currency in sorted(fx_currencies(session)):
             _refresh_currency(session, currency, first - timedelta(days=FX_LOOKBACK_DAYS), get,
                               history, today, report)  # fmt: skip
+            if any(isinstance(o, FxRate) for o in session.new):
+                with session.no_autoflush:  # the new rates are pending: see `_commit`
+                    mark_no_rate_previews_due(session)
             _commit(session, report)
     find_bonds(session, today, report, get, post or http_post)  # first: a bond has no ticker
     find_tickers(

@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from tik.api.main import create_app
+from tik.api.main import _refresh_at_start, create_app
 from tik.db.enums import JobKind, JobStatus, TransactionType
 from tik.db.models import Job, Portfolio
 from tik.marketdata.refresh import RefreshReport
@@ -508,12 +508,37 @@ def test_the_app_refreshes_at_start_when_its_settings_say_so(
     assert [(j["kind"], j["status"]) for j in jobs] == [("marketdata_refresh", "succeeded")]
 
 
+def test_the_refresh_at_start_starts_the_import_worker_unless_the_app_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """New rates mark waiting previews due (#577)."""
+    from dataclasses import replace
+
+    from tik.config import get_settings
+
+    kicked: list[bool] = []
+    monkeypatch.setattr("tik.api.routes.marketdata.refresh", fake_refresh(RefreshReport()))
+    monkeypatch.setattr("tik.api.import_queue.kick_if_work", lambda *_: kicked.append(True))
+    app = create_app(settings=replace(get_settings(), auto_refresh=True))
+    with TestClient(app) as c:
+        c.app.state.refresh_thread.join(timeout=30)  # type: ignore[attr-defined]
+        assert kicked == [True]
+        with database(c).sessions() as session:
+            session.query(Job).delete()
+            session.commit()
+        app.state.stopping = True
+        _refresh_at_start(app)
+        with database(c).sessions() as session:
+            assert session.query(Job).count() == 1
+    assert kicked == [True]
+
+
 def test_a_failure_at_start_does_not_stop_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
     from dataclasses import replace
 
     from tik.config import get_settings
 
-    def broken(db: object) -> bool:
+    def broken(db: object, **_: object) -> bool:
         raise RuntimeError("no database")
 
     monkeypatch.setattr("tik.api.routes.marketdata.start_refresh_if_due", broken)

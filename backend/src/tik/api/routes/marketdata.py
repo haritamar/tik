@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from itertools import islice
 from typing import Annotated, Any
 
@@ -19,6 +20,7 @@ from tik.api.deps import (
     AdminOnly,
     PortfolioDep,
     SessionDep,
+    SettingsDep,
     UserDep,
     WritablePortfolioDep,
     WritableSessionDep,
@@ -294,9 +296,17 @@ def _job_out(
                   problems=result.get("problems", []))  # fmt: skip
 
 
-def run_refresh(db: Database, job_id: int, retry_failed: bool = False) -> None:
+def run_refresh(
+    db: Database,
+    job_id: int,
+    retry_failed: bool = False,
+    then: Callable[[], None] | None = None,
+) -> None:
     """The job itself, after the response: its own session, its outcome on the job row.
-    `retry_failed`: the user started it (Data's button), so Yahoo is asked again after a failure."""
+    `retry_failed`: the user started it (Data's button), so Yahoo is asked again after a failure.
+    `then`: what the app does once the job is over, before the figures are warmed: start the import
+    queue's worker for the previews that new rates marked due. A `tik job` command gives none: a
+    worker started there would die with it, and the scheduled sweep recomputes them."""
     try:
         with db.sessions() as session:
             job = session.get_one(Job, job_id)
@@ -350,6 +360,8 @@ def run_refresh(db: Database, job_id: int, retry_failed: bool = False) -> None:
         )  # ends as interrupted (`is_live`)
     finally:
         _running.discard(job_id)
+    if then is not None:
+        then()
     warm(db)  # the job row is final; new prices and rates moved the data version
 
 
@@ -512,10 +524,13 @@ def last_refresh(session: Session, succeeded: bool = False) -> Job | None:
     return session.scalars(query.order_by(Job.id.desc()).limit(1)).first()
 
 
-def start_refresh_if_due(db: Database, now: datetime | None = None) -> bool:
+def start_refresh_if_due(
+    db: Database, now: datetime | None = None, then: Callable[[], None] | None = None
+) -> bool:
     """The refresh at app start: run one (here, in the calling thread) unless the last that
     succeeded is under a day old, one is running, or one was started in the last hour (a
-    refresh that failed for a missing ticker would otherwise rerun at every start)."""
+    refresh that failed for a missing ticker would otherwise rerun at every start). `then`: as in
+    `run_refresh`."""
     if db.read_only or not tasks_in_process():
         return False  # a scheduled job starts the daily refresh (`tik job scheduled-refresh`)
     now = now or datetime.now(UTC)
@@ -531,7 +546,7 @@ def start_refresh_if_due(db: Database, now: datetime | None = None) -> bool:
             return False
         job_id = job.id
     if created:
-        run_refresh(db, job_id)
+        run_refresh(db, job_id, then=then)
     return created
 
 
@@ -546,14 +561,18 @@ def start_refresh(
     session: WritableSessionDep,
     portfolio: WritablePortfolioDep,
     db: Annotated[Database, Depends(database)],
+    settings: SettingsDep,
     tasks: BackgroundTasks,
     response: Response,
 ) -> JobOut:
     """Start a refresh, or return the one already pending or running: one at a time."""
+    from tik.api.import_queue import kick_if_work  # it imports this module
+
     current, created = claim_job(session, JobKind.MARKETDATA_REFRESH)
     if created:
         job_id = current.id
-        launch(tasks, db, job_id, lambda: run_refresh(db, job_id, retry_failed=True))
+        then = partial(kick_if_work, None, db, settings)
+        launch(tasks, db, job_id, lambda: run_refresh(db, job_id, retry_failed=True, then=then))
         session.refresh(current)
     else:
         response.status_code = 200
