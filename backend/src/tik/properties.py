@@ -477,7 +477,6 @@ def _after_values(session: Session, details: Property) -> None:
     """Without a purchase there are no costs of buying: kept, they would return with another. An
     undated one moves with the purchase day."""
     if start_of(session, details).kind is not PropertyValueKind.PURCHASE:
-        details.purchase_costs = None
         if costs_of(session, details.account_id):
             replace_costs(session, details.account_id, [])
         if payments_of(session, details.account_id):

@@ -266,7 +266,7 @@ def test_the_happy_path_signs_a_new_user_in(client: TestClient, fake: FakeProvid
     assert base64.urlsafe_b64encode(challenge).rstrip(b"=").decode() == query["code_challenge"][0]
     [user] = users(client)
     assert (user.oidc_issuer, user.oidc_sub) == (GOOGLE_ISSUER, SUB)
-    assert (user.google_sub, user.email, user.name) == (SUB, EMAIL, "Noa Example")
+    assert (user.email, user.name) == (EMAIL, "Noa Example")
     me = client.get("/api/auth/me").json()
     assert me["email"] == EMAIL and me["is_local"] is False and me["is_admin"] is False
     assert "p" not in session.read(get_settings().auth, client)  # type: ignore[arg-type]
@@ -391,7 +391,7 @@ def test_an_added_email_is_claimed_by_the_first_sign_in(
     sign_in(client, fake)
     [user] = users(client)
     assert (user.oidc_issuer, user.oidc_sub) == (GOOGLE_ISSUER, SUB)
-    assert (user.google_sub, user.name) == (SUB, "added")
+    assert user.name == "added"
 
 
 @pytest.mark.postgres
@@ -399,11 +399,11 @@ def test_an_existing_google_account_is_never_overwritten(
     client: TestClient, fake: FakeProvider, caplog: pytest.LogCaptureFixture
 ) -> None:
     with db(client).sessions() as s:
-        s.add(User(email=EMAIL, name="theirs", google_sub="sub-other"))
+        s.add(User(email=EMAIL, name="theirs", oidc_issuer=GOOGLE_ISSUER, oidc_sub="sub-other"))
         s.commit()
     failed_with(sign_in(client, fake), "account_mismatch")
     [user] = users(client)
-    assert user.google_sub == "sub-other"
+    assert user.oidc_sub == "sub-other"
     error(client.get("/api/auth/me"), 401, "signed_out")
     assert EMAIL not in caplog.text and "belongs to another account" in caplog.text
 

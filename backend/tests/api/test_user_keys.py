@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from tik import user_keys
 from tik.api.main import create_app
-from tik.config import AuthConfig, Settings, get_settings
+from tik.config import GOOGLE_ISSUER, AuthConfig, Settings, get_settings
 from tik.db.enums import Role
 from tik.db.models import Membership, User, UserSecret
 from tik.ingest.fetch import FetchError
@@ -285,7 +285,7 @@ def test_one_users_keys_are_never_another_users(
         b_own = Portfolio(name="Bob")
         session.add(b_own)
         session.flush()
-        b = User(email="b@example.com", name="b", google_sub="sub-b")
+        b = User(email="b@example.com", name="b", oidc_issuer=GOOGLE_ISSUER, oidc_sub="sub-b")
         session.add(b)
         session.flush()
         session.add(Membership(user_id=b.id, portfolio_id=b_own.id, role=Role.MANAGE))
@@ -430,7 +430,7 @@ def test_an_account_is_fetchable_only_by_the_user_whose_keys_fetched_it(
 
     other = {"api_key": "BOBKEY", "private_key": base64.b64encode(b"bob-private-bytes").decode()}
     with database(client).sessions() as session:
-        b = User(email="b@example.com", name="b", google_sub="sub-b")
+        b = User(email="b@example.com", name="b", oidc_issuer=GOOGLE_ISSUER, oidc_sub="sub-b")
         session.add(b)
         session.flush()
         session.add(Membership(user_id=b.id, portfolio_id=portfolio, role=Role.MANAGE))

@@ -119,14 +119,12 @@ class User(Base):
     without membership rows; it has the reserved email and never signs in.
 
     Someone who signed in is known by (`oidc_issuer`, `oidc_sub`): a subject is unique only within
-    its provider. `google_sub` is the same subject for Google's accounts, which the previous
-    release reads: written in step, and read only for a row that release added (both others are
-    null then). A later release drops it."""
+    its provider."""
 
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint(
-            f"NOT is_local OR (google_sub IS NULL AND email = '{LOCAL_USER_EMAIL}')",
+            f"NOT is_local OR email = '{LOCAL_USER_EMAIL}'",
             name="local_user",
         ),
         # Both or neither, and never the local user's.
@@ -138,7 +136,6 @@ class User(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True)
     oidc_issuer: Mapped[str | None] = mapped_column(String(255))
     oidc_sub: Mapped[str | None] = mapped_column(String(255))
     email: Mapped[str] = mapped_column(String(320), unique=True)  # lower case
@@ -152,7 +149,7 @@ class User(Base):
     @property
     def has_signed_in(self) -> bool:
         """Whether an account is linked to the row: it is, from the first sign-in."""
-        return self.oidc_sub is not None or self.google_sub is not None
+        return self.oidc_sub is not None
 
     @property
     def is_admin(self) -> bool:
@@ -566,10 +563,6 @@ class Property(Base):
     index_series: Mapped[str | None] = mapped_column(String(32))
     # The last month whose missing mortgage notice the user doesn't want to be asked for.
     notices_dismissed_to: Mapped[date | None] = mapped_column(Date)
-    # The costs of buying it as one sum, as typed before they were rows of their own
-    # (`PropertyRow`). No longer read: `tik migrate` moves a value here into a row and clears it
-    # (`tik.reconcile.typed_rows.adopt_old_costs`). Dropped in a later release.
-    purchase_costs: Mapped[Decimal | None] = mapped_column(Money)
     # Where it is, as the lookup of its street and city found it (`tik.marketdata.geocode`). The
     # address as typed stays; the point counts only once confirmed.
     address_check: Mapped[AddressCheck | None] = mapped_column(

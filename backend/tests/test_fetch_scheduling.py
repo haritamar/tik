@@ -19,7 +19,7 @@ from tik.api import import_queue
 from tik.api.errors import ApiError
 from tik.api.routes import fetches, marketdata
 from tik.cli import main
-from tik.config import get_settings
+from tik.config import GOOGLE_ISSUER, get_settings
 from tik.db.enums import JobKind, JobStatus, Role
 from tik.db.models import Job, Membership, Portfolio, User
 from tik.db.session import Database, open_database
@@ -50,7 +50,7 @@ def db() -> Iterator[Database]:
 
 
 def make_user(s: Session, email: str, roles: dict[int, Role], keys: tuple[str, ...] = ()) -> User:
-    user = User(email=email, name=email, google_sub=f"sub-{email}")
+    user = User(email=email, name=email, oidc_issuer=GOOGLE_ISSUER, oidc_sub=f"sub-{email}")
     s.add(user)
     s.flush()
     for portfolio_id, role in roles.items():

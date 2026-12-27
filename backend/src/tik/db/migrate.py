@@ -27,7 +27,7 @@ from tik.ingest.queue import mark_all_previews_due
 from tik.ingest.raw_store import raw_store
 from tik.marketdata.kinds import reclassify_all
 from tik.marketdata.price_files import backfill_fund_fees, backfill_price_files
-from tik.reconcile.typed_rows import adopt_old_costs
+from tik.reconcile.typed_rows import derive_all_typed_rows
 
 log = logging.getLogger(__name__)
 
@@ -127,7 +127,7 @@ def migrate(settings: Settings) -> MigrateResult:
             backfill_fund_fees(session, settings)
             kinds = reclassify_all(session)
             backfill_track_names(session, settings)
-            adopt_old_costs(session)
+            derive_all_typed_rows(session)
             return MigrateResult(seed, kinds)
     finally:
         db.close()

@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from tik import access
 from tik.api.main import create_app
+from tik.config import GOOGLE_ISSUER
 from tik.db.enums import Role
 from tik.db.models import LOCAL_USER_EMAIL, Invitation, Membership, Portfolio, User
 
@@ -304,7 +305,7 @@ def test_accepting_as_a_member_keeps_the_role_they_have(
     # Possible after a rollback: the previous release adds a member without settling.
     noa = as_user(client, monkeypatch, "noa@example.com", {pid: Role.MANAGE})
     with database(client).sessions() as session:
-        boss = User(email="boss@example.com", name="b", google_sub="s")
+        boss = User(email="boss@example.com", name="b", oidc_issuer=GOOGLE_ISSUER, oidc_sub="s")
         session.add(boss)
         row = access.invite(
             session,

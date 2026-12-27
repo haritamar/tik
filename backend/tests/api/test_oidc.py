@@ -88,7 +88,7 @@ def test_the_flow_uses_the_discovered_addresses(client: TestClient, fake: FakePr
     assert sign_in(client, fake).headers["location"] == "/"
     assert fake.discoveries == 1 and fake.key_fetches == 1  # both kept between requests
     [user] = users(client)
-    assert (user.oidc_issuer, user.oidc_sub, user.google_sub) == (ISSUER, SUB, None)
+    assert (user.oidc_issuer, user.oidc_sub) == (ISSUER, SUB)
     assert client.get("/api/auth/me").json()["email"] == EMAIL
     assert sign_in(client, fake).headers["location"] == "/"
     assert len(users(client)) == 1
@@ -261,7 +261,7 @@ def add(client: TestClient, **values: Any) -> None:
 def test_the_same_subject_at_another_provider_is_someone_else(
     client: TestClient, fake: FakeProvider
 ) -> None:
-    add(client, email="dan@example.com", oidc_issuer=GOOGLE_ISSUER, oidc_sub=SUB, google_sub=SUB)
+    add(client, email="dan@example.com", oidc_issuer=GOOGLE_ISSUER, oidc_sub=SUB)
     sign_in(client, fake)
     assert client.get("/api/auth/me").json()["email"] == EMAIL
     assert [(u.email, u.oidc_issuer) for u in users(client)] == [
@@ -273,8 +273,7 @@ def test_the_same_subject_at_another_provider_is_someone_else(
 @pytest.mark.parametrize(
     "account",
     [
-        {"google_sub": SUB},  # added by the previous release
-        {"oidc_issuer": GOOGLE_ISSUER, "oidc_sub": SUB, "google_sub": SUB},
+        {"oidc_issuer": GOOGLE_ISSUER, "oidc_sub": SUB},
         {"oidc_issuer": ISSUER, "oidc_sub": "sub-other"},
     ],
 )
@@ -295,9 +294,7 @@ def test_an_unlinked_person_moves_to_the_new_provider(
     its memberships. The cookies from before it are refused, also once they have signed in again,
     and their devices are told nothing more."""
     with db(client).sessions() as s:
-        user = User(
-            email=EMAIL, name="theirs", oidc_issuer=GOOGLE_ISSUER, oidc_sub="g", google_sub="g"
-        )
+        user = User(email=EMAIL, name="theirs", oidc_issuer=GOOGLE_ISSUER, oidc_sub="g")
         portfolio = Portfolio(name="Family")
         s.add_all([user, portfolio])
         s.flush()
@@ -325,7 +322,7 @@ def test_an_unlinked_person_moves_to_the_new_provider(
     assert sign_in(client, fake).headers["location"] == "/"
     assert [p["name"] for p in client.get("/api/portfolios").json()] == ["Family"]
     [user] = users(client)
-    assert (user.id, user.oidc_issuer, user.oidc_sub, user.google_sub) == (uid, ISSUER, SUB, None)
+    assert (user.id, user.oidc_issuer, user.oidc_sub) == (uid, ISSUER, SUB)
     put_cookie(client, old)
     error(client.get("/api/me"), 401, "signed_out")
     with db(client).sessions() as s:
@@ -337,7 +334,7 @@ def test_an_added_email_is_claimed(client: TestClient, fake: FakeProvider) -> No
     sign_in(client, fake)
     [user] = users(client)
     assert (user.name, user.oidc_issuer, user.oidc_sub) == ("theirs", ISSUER, SUB)
-    assert user.google_sub is None and user.has_signed_in
+    assert user.has_signed_in
 
 
 @pytest.mark.postgres
@@ -356,35 +353,10 @@ def test_an_identity_is_whole_and_unique(client: TestClient) -> None:
             s.flush()
 
 
-# --- Google's accounts, with the previous release's rows ---------------------------------------
-
-
 @pytest.fixture
 def google(hosted: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:  # noqa: F811
     with TestClient(create_app(), headers=CSRF) as c:
         yield c
-
-
-def test_a_row_the_previous_release_added_gets_the_new_columns(
-    google: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = FakeProvider()
-    fake.install(monkeypatch)
-    add(google, email="old@example.com", google_sub=SUB)
-    sign_in(google, fake)  # found by the subject: the email has changed since
-    [user] = users(google)
-    assert (user.oidc_issuer, user.oidc_sub, user.email) == (GOOGLE_ISSUER, SUB, EMAIL)
-
-
-def test_a_google_subject_on_another_providers_row_is_refused(
-    google: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Only the previous release, after a rollback, can leave one (it can't see the other account
-    on the row)."""
-    fake = FakeProvider()
-    fake.install(monkeypatch)
-    add(google, email="old@example.com", google_sub=SUB, oidc_issuer=ISSUER, oidc_sub="s1")
-    failed_with(sign_in(google, fake), "account_mismatch")
 
 
 # --- the provider's name -----------------------------------------------------------------------

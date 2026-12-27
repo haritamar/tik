@@ -35,7 +35,7 @@ from tik.db.enums import (
     PropertyValueKind,
     TransactionType,
 )
-from tik.db.models import Account, Import, Property, PropertyRow, PropertyValue, Transaction
+from tik.db.models import Account, Import, PropertyRow, PropertyValue, Transaction
 
 TYPED_PARSER = "typed-property-1"
 TYPED_ACTION = "tik: a cost of buying typed in the property's form"
@@ -81,8 +81,7 @@ def costs_of(session: Session, account_id: int) -> list[PropertyRow]:
 
 
 def replace_costs(session: Session, account_id: int, costs: list[Cost]) -> None:
-    """The property's costs of buying are these now (checked by the caller). The old sum goes too,
-    so that a release before the rows can't count it beside them after a rollback."""
+    """The property's costs of buying are these now (checked by the caller)."""
     session.execute(
         delete(PropertyRow).where(
             PropertyRow.account_id == account_id,
@@ -94,9 +93,6 @@ def replace_costs(session: Session, account_id: int, costs: list[Cost]) -> None:
                     amount=c.amount, kind=c.kind)
         for c in costs
     )  # fmt: skip
-    details = session.get(Property, account_id)
-    if details is not None:
-        details.purchase_costs = None
     session.flush()
 
 
@@ -271,30 +267,14 @@ def derive_typed_rows(session: Session, portfolio_id: int) -> int:
     return sum(sync_property(session, a) for a in accounts)
 
 
-def adopt_old_costs(session: Session) -> int:
-    """Move each property's costs of buying typed as one sum, before they were rows, into one
-    undated row, and clear the sum; then derive every property's transactions. A sum is there only
-    from a release before the rows (a rollback's included), so it replaces the rows. Without a
-    purchase it counted in nothing, and goes. Idempotent (`tik migrate`, on every deploy); returns
-    the sums moved."""
-    moved = 0
-    for details in session.scalars(
-        select(Property).where(Property.purchase_costs.is_not(None)).order_by(Property.account_id)
-    ):
-        amount = details.purchase_costs
-        assert amount is not None
-        if purchase_day(session, details.account_id) is None:
-            details.purchase_costs = None
-            session.flush()
-            continue
-        replace_costs(session, details.account_id, [Cost(amount)])
-        moved += 1
+def derive_all_typed_rows(session: Session) -> int:
+    """`derive_typed_rows` for every portfolio with a property; how many properties changed.
+    Idempotent: `tik migrate` runs it on every deploy, since a migration may have changed rows
+    (the costs of buying once typed as one sum, #560)."""
     portfolios = session.scalars(
         select(Account.portfolio_id)
         .where(Account.account_kind == AccountKind.PROPERTY)
         .distinct()
         .order_by(Account.portfolio_id)
     ).all()
-    for portfolio_id in portfolios:
-        derive_typed_rows(session, portfolio_id)
-    return moved
+    return sum(derive_typed_rows(session, portfolio_id) for portfolio_id in portfolios)

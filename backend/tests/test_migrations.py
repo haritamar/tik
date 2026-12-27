@@ -10,10 +10,18 @@ from sqlalchemy import Connection, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from tik.config import Settings, get_settings
+from tik import access
+from tik.config import GOOGLE_ISSUER, Settings, get_settings
 from tik.db import lock
 from tik.db.base import RETIRED_COLUMNS, RETIRED_TABLES
-from tik.db.enums import AccountKind, CashModel, Institution, MappingCondition, TransactionType
+from tik.db.enums import (
+    AccountKind,
+    CashModel,
+    CostKind,
+    Institution,
+    MappingCondition,
+    TransactionType,
+)
 from tik.db.migrate import (
     ReadOnlyError,
     SchemaBehindError,
@@ -21,7 +29,7 @@ from tik.db.migrate import (
     migrate,
     require_head,
 )
-from tik.db.models import Account, ActionMapping, Base, Import, Portfolio, Transaction
+from tik.db.models import Account, ActionMapping, Base, Import, Portfolio, PropertyRow, Transaction
 from tik.db.seed import SEED_MAPPINGS
 from tik.db.session import Database, make_engine, open_database, sqlite_path
 from tik.text import normalize_text
@@ -1714,3 +1722,153 @@ def test_drop_newest_security_migration() -> None:
     assert kept == [None, None]
     engine.dispose()
     command.upgrade(cfg, "head")
+
+
+def test_drop_google_sub_migration() -> None:
+    """Someone with only a `google_sub` still signs in to the same portfolios, the other accounts
+    and the table's rules stay, and the downgrade fills the column again (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "a6e2d9c4b713")
+    engine = make_engine(settings.db_url)
+    other = "https://id.example/"
+    insert = text(
+        "INSERT INTO users (google_sub, oidc_issuer, oidc_sub, email, name, locale, is_local,"
+        " session_version) VALUES (:google, :issuer, :sub, :email, 'n', 'he', false, 3)"
+    )
+
+    def rules() -> dict[str | None, str]:
+        return {c["name"]: c["sqltext"] for c in inspect(engine).get_check_constraints("users")}
+
+    before = rules()
+    with engine.begin() as conn:
+        for google, issuer, sub, name in (
+            ("s1", None, None, "only"),
+            ("s2", GOOGLE_ISSUER, "s2", "both"),
+            (None, other, "s1", "elsewhere"),
+            (None, None, None, "added"),
+        ):
+            conn.execute(insert, {"google": google, "issuer": issuer, "sub": sub,
+                                  "email": f"{name}@example.com"})  # fmt: skip
+        conn.execute(text("INSERT INTO portfolios (name, locale) VALUES ('Mine', 'he')"))
+        conn.execute(text("INSERT INTO portfolios (name, locale) VALUES ('Not mine', 'he')"))
+        conn.execute(text(
+            "INSERT INTO memberships (user_id, portfolio_id, role) SELECT u.id, p.id, 'manage'"
+            " FROM users u, portfolios p WHERE u.email = 'only@example.com' AND p.name = 'Mine'"
+        ))  # fmt: skip
+        ids = text("SELECT id FROM users ORDER BY id")
+        people = conn.scalars(ids).all()
+
+    command.upgrade(cfg, "f5c8b2e7a419")
+    assert "google_sub" not in {c["name"] for c in inspect(engine).get_columns("users")}
+    after = rules()
+    assert after.keys() == before.keys()
+    assert "google_sub" not in " ".join(after.values())
+    accounts = text("SELECT email, oidc_issuer, oidc_sub, session_version FROM users")
+    with engine.connect() as conn:
+        assert conn.scalars(ids).all() == people
+        assert {tuple(r) for r in conn.execute(accounts)} == {
+            ("local@tik.invalid", None, None, 0),
+            ("only@example.com", GOOGLE_ISSUER, "s1", 3),
+            ("both@example.com", GOOGLE_ISSUER, "s2", 3),
+            ("elsewhere@example.com", other, "s1", 3),
+            ("added@example.com", None, None, 3),
+        }
+    for wrong in (
+        "UPDATE users SET email = 'x@example.com' WHERE is_local",
+        f"UPDATE users SET oidc_issuer = '{other}', oidc_sub = 'x' WHERE is_local",
+        "UPDATE users SET locale = 'xx'",
+        "UPDATE users SET email = 'both@example.com' WHERE email = 'added@example.com'",
+        f"UPDATE users SET oidc_issuer = '{other}', oidc_sub = 's1' WHERE oidc_sub = 's2'",
+    ):
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(text(wrong))
+
+    command.upgrade(cfg, "head")
+    with Session(engine) as session:
+        # By the account, whatever the address is now.
+        user = access.sign_in_user(
+            session, issuer=GOOGLE_ISSUER, sub="s1", email="new@example.com", name="n"
+        )
+        assert user.id in people and user.email == "new@example.com"
+        assert [p.name for p, _role in access.portfolios(session, user)] == ["Mine"]
+
+    command.downgrade(cfg, "a6e2d9c4b713")
+    with engine.connect() as conn:
+        subs = conn.execute(
+            text("SELECT email, google_sub FROM users WHERE google_sub IS NOT NULL")
+        )
+        assert {tuple(r) for r in subs} == {("only@example.com", "s1"), ("both@example.com", "s2")}
+    assert rules().keys() == before.keys()
+    engine.dispose()
+
+
+def test_drop_purchase_costs_migration() -> None:
+    """A sum typed before the rows becomes the property's one undated row, in place of what was
+    typed since, and `tik migrate` counts it on the purchase day. Without a purchase it counted in
+    nothing, and goes (on both databases)."""
+    settings = get_settings()
+    cfg = alembic_config(settings.db_url)
+    command.upgrade(cfg, "a6e2d9c4b713")
+    engine = make_engine(settings.db_url)
+    homes = {  # the kind of its first value, its sum, its costs in rows
+        "sum": ("purchase", "50000.25", []),
+        "sum and rows": ("purchase", "9", ["1", "2"]),
+        "rows": ("purchase", None, ["3", "4"]),
+        "neither": ("purchase", None, []),
+        "no purchase": ("known_value", "7", []),
+    }
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO portfolios (id, name, locale) VALUES (5, 'p', 'he')"))
+        for n, (name, (kind, total, costs)) in enumerate(homes.items(), start=1):
+            said = {"n": n, "name": name, "kind": kind, "total": total and Decimal(total)}
+            if engine.dialect.name == "sqlite":
+                said["total"] = total
+            conn.execute(text(
+                "INSERT INTO accounts (id, portfolio_id, institution, display_name, account_kind,"
+                " cash_model, base_currency) VALUES (:n, 5, 'manual', :name, 'property', 'inside',"
+                " 'ILS')"), said)  # fmt: skip
+            conn.execute(text(
+                "INSERT INTO properties (account_id, country, occupancy, purchase_costs)"
+                " VALUES (:n, 'IL', 'rented', :total)"), said)  # fmt: skip
+            conn.execute(text(
+                "INSERT INTO property_values (account_id, date, amount, kind)"
+                " VALUES (:n, '2023-01-01', 1000000, :kind)"), said)  # fmt: skip
+            # A later value, which must not make the row twice.
+            conn.execute(text(
+                "INSERT INTO property_values (account_id, date, amount, kind)"
+                " VALUES (:n, '2024-01-01', 1100000, 'known_value')"), said)  # fmt: skip
+            for cost in costs:
+                conn.execute(text(
+                    "INSERT INTO property_rows (account_id, item, date, amount, kind) VALUES"
+                    f" (:n, 'purchase_costs', '2023-02-01', {cost}, 'lawyer')"), said)  # fmt: skip
+        conn.execute(text("INSERT INTO property_rows (account_id, item, date, amount, paid_by)"
+                          " VALUES (2, 'purchase_payment', '2023-03-01', 8, 'owner')"))  # fmt: skip
+
+    migrate(settings)
+    assert "purchase_costs" not in {c["name"] for c in inspect(engine).get_columns("properties")}
+    typed_day, bought = date(2023, 2, 1), date(2023, 1, 1)
+    with Session(engine) as session:
+        rows = session.scalars(select(PropertyRow).order_by(PropertyRow.id)).all()
+        kept = {(r.account_id, r.item.value, r.date, r.amount, r.kind) for r in rows}
+        assert len(rows) == 5 and kept == {
+            (1, "purchase_costs", None, Decimal("50000.25"), None),
+            (2, "purchase_costs", None, Decimal(9), None),
+            (2, "purchase_payment", date(2023, 3, 1), Decimal(8), None),
+            (3, "purchase_costs", typed_day, Decimal(3), CostKind.LAWYER),
+            (3, "purchase_costs", typed_day, Decimal(4), CostKind.LAWYER),
+        }
+        counted = session.scalars(select(Transaction).order_by(Transaction.id)).all()
+        assert sorted((t.account_id, t.value_date, t.amount_ccy) for t in counted) == [
+            (1, bought, Decimal("50000.25")), (2, bought, 9), (2, date(2023, 3, 1), 8),
+            (3, typed_day, 3), (3, typed_day, 4),
+        ]  # fmt: skip
+        made = [t.id for t in counted]
+    migrate(settings)  # every deploy: nothing is made again
+    with Session(engine) as session:
+        assert session.scalars(select(Transaction.id).order_by(Transaction.id)).all() == made
+    command.downgrade(cfg, "a6e2d9c4b713")
+    with engine.connect() as conn:
+        assert set(conn.scalars(text("SELECT purchase_costs FROM properties"))) == {None}
+        assert conn.execute(text("SELECT count(*) FROM property_rows")).scalar_one() == 5
+    engine.dispose()

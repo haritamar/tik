@@ -33,7 +33,7 @@ def rows() -> list[tuple[str, str | None, Role]]:
     db = open_database(get_settings())
     with db.sessions() as session:
         found = session.execute(
-            select(User.email, User.google_sub, Membership.role)
+            select(User.email, User.oidc_sub, Membership.role)
             .join(Membership, Membership.user_id == User.id)
             .order_by(User.email)
         ).all()
@@ -156,11 +156,11 @@ def person(email: str, **account: str) -> None:
     db.close()
 
 
-def accounts() -> dict[str, tuple[str | None, str | None, str | None, int]]:
+def accounts() -> dict[str, tuple[str | None, str | None, int]]:
     db = open_database(get_settings())
     with db.sessions() as session:
         found = {
-            u.email: (u.oidc_issuer, u.oidc_sub, u.google_sub, u.session_version)
+            u.email: (u.oidc_issuer, u.oidc_sub, u.session_version)
             for u in session.scalars(select(User).where(User.is_local.is_(False)))
         }
     db.close()
@@ -175,7 +175,7 @@ def answer(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
 def test_unlink_asks_then_clears_only_that_persons_account(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    google = {"oidc_issuer": GOOGLE_ISSUER, "oidc_sub": "s1", "google_sub": "s1"}
+    google = {"oidc_issuer": GOOGLE_ISSUER, "oidc_sub": "s1"}
     person("noa@example.com", **google)
     person("dan@example.com", oidc_issuer=ISSUER, oidc_sub="s2")
     assert run("add", "noa@example.com", "--portfolio", "Family", "--role", "manage") == 0
@@ -193,8 +193,8 @@ def test_unlink_asks_then_clears_only_that_persons_account(
     assert run("unlink", " Noa@Example.com ") == 0
     assert capsys.readouterr().out.endswith("unlinked: 1\n")
     assert accounts() == {
-        "noa@example.com": (None, None, None, 1),
-        "dan@example.com": (ISSUER, "s2", None, 0),
+        "noa@example.com": (None, None, 1),
+        "dan@example.com": (ISSUER, "s2", 0),
     }
     assert rows() == [("noa@example.com", None, Role.MANAGE)]
     assert run("unlink", "noa@example.com") == 1  # no account now
@@ -202,32 +202,35 @@ def test_unlink_asks_then_clears_only_that_persons_account(
 
 
 @pytest.mark.usefixtures("portfolio")
-def test_unlink_clears_an_account_completed_while_it_asked(
+def test_unlink_clears_an_account_linked_again_while_it_asked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A row of the previous release gets the new columns when its person signs in."""
-    person("noa@example.com", google_sub="s1")
+    """Whatever this session loaded: another unlink and a sign-in came in between."""
+    person("noa@example.com", oidc_issuer=GOOGLE_ISSUER, oidc_sub="s1")
 
-    def sign_in_then_yes(_prompt: str) -> str:
+    def move_then_yes(_prompt: str) -> str:
         db = open_database(get_settings())
         with db.sessions.begin() as session:
+            [user] = access.linked_users(session)
+            access.unlink(session, user)
+        with db.sessions.begin() as session:
             access.sign_in_user(
-                session, issuer=GOOGLE_ISSUER, sub="s1", email="noa@example.com", name="Noa"
+                session, issuer=ISSUER, sub="s2", email="noa@example.com", name="Noa"
             )
         db.close()
-        assert accounts() == {"noa@example.com": (GOOGLE_ISSUER, "s1", "s1", 0)}
+        assert accounts() == {"noa@example.com": (ISSUER, "s2", 1)}
         return "y"
 
-    monkeypatch.setattr("builtins.input", sign_in_then_yes)
+    monkeypatch.setattr("builtins.input", move_then_yes)
     assert run("unlink", "noa@example.com") == 0
-    assert accounts() == {"noa@example.com": (None, None, None, 1)}
+    assert accounts() == {"noa@example.com": (None, None, 2)}
 
 
 @pytest.mark.usefixtures("portfolio")
 def test_unlink_all_is_everyone_who_signed_in(capsys: pytest.CaptureFixture[str]) -> None:
     assert run("unlink", "--all", "--yes") == 0
     assert "nothing to unlink" in capsys.readouterr().out
-    person("noa@example.com", google_sub="s1")  # added by the previous release
+    person("noa@example.com", oidc_issuer=GOOGLE_ISSUER, oidc_sub="s1")
     person("dan@example.com", oidc_issuer=ISSUER, oidc_sub="s2")
     person("eli@example.com")  # added ahead: no account
     assert run("unlink", "--all", "--yes") == 0
@@ -235,9 +238,9 @@ def test_unlink_all_is_everyone_who_signed_in(capsys: pytest.CaptureFixture[str]
     assert f"noa@example.com ({GOOGLE_ISSUER})" in out and f"dan@example.com ({ISSUER})" in out
     assert "eli@example.com" not in out and "unlinked: 2" in out
     assert accounts() == {
-        "noa@example.com": (None, None, None, 1),
-        "dan@example.com": (None, None, None, 1),
-        "eli@example.com": (None, None, None, 0),
+        "noa@example.com": (None, None, 1),
+        "dan@example.com": (None, None, 1),
+        "eli@example.com": (None, None, 0),
     }
 
 

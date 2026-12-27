@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from tik.api.main import create_app
+from tik.config import GOOGLE_ISSUER
 from tik.db.enums import (
     AccountKind,
     CashModel,
@@ -380,7 +381,7 @@ def test_a_viewer_cannot_answer(client: TestClient, monkeypatch: pytest.MonkeyPa
 
     account = make(client)
     with database(client).sessions() as session:
-        user = User(email="v@example.com", name="v", google_sub="sub-v")
+        user = User(email="v@example.com", name="v", oidc_issuer=GOOGLE_ISSUER, oidc_sub="sub-v")
         session.add(user)
         session.flush()
         session.add(Membership(user_id=user.id, portfolio_id=1, role=Role.VIEW))

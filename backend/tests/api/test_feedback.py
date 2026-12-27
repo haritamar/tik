@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tik.api.main import create_app
+from tik.config import GOOGLE_ISSUER
 from tik.db.enums import ErrorKind, FeedbackStatus, Role
 from tik.db.models import ErrorLog, Feedback, User
 
@@ -235,7 +236,9 @@ def test_mine_lists_only_the_callers_items_and_errors_without_hidden_fields(
     _close(client, int(str(mine_wont["id"])), FeedbackStatus.WONT_FIX)
     with database(client).sessions() as session:
         local = session.query(User).filter(User.is_local.is_(True)).one()
-        other = User(email="eli@example.com", name="Eli", google_sub="sub-eli")
+        other = User(
+            email="eli@example.com", name="Eli", oidc_issuer=GOOGLE_ISSUER, oidc_sub="sub-eli"
+        )
         session.add(other)
         session.flush()
         now = datetime(2026, 11, 21, tzinfo=UTC)
