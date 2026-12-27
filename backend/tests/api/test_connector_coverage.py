@@ -73,12 +73,8 @@ class Issue(NamedTuple):
     tool: str | None = None
 
 
-FEEDBACK = Issue(427)  # asks whether there should be one
-
 # operationId -> the issue that builds its tool.
-PLANNED: dict[str, Issue] = {
-    "createFeedback": FEEDBACK,
-}
+PLANNED: dict[str, Issue] = {}
 
 # The only reasons for having no tool: what is done only in the app (docs/plan/21, "The same as
 # the app"). A new one is a decision of the maintainer's, written in the plan first.
@@ -90,15 +86,17 @@ ADMIN = "a rebuild, or other work that only an admin does"
 GROUP = "an account's portfolio group"
 AUTO_SAVE = "saves fetched reports without asking"
 PORTFOLIO = "a new portfolio: a connection is to one that the person chose"
+FEEDBACK = "feedback about tik: the person's own words, to whoever runs it"
 # Not an exception to the rule, which is about what a person enters, adds or answers.
 NOTHING_ENTERED = "enters nothing: a form's preview, or the app's own report of a crash"
 ONLY_IN_TIK = {
-    APPROVING, ACCESS, SIGN_IN, DELETING, ADMIN, GROUP, AUTO_SAVE, PORTFOLIO,
+    APPROVING, ACCESS, SIGN_IN, DELETING, ADMIN, GROUP, AUTO_SAVE, PORTFOLIO, FEEDBACK,
     NOTHING_ENTERED,
 }  # fmt: skip
 
 EXEMPT: dict[str, str] = {
     "createPortfolio": PORTFOLIO,
+    "createFeedback": FEEDBACK,
     "startRebuild": ADMIN,
     "answerCurrencyQuestion": ADMIN,
     "answerSecurityQuestion": ADMIN,
