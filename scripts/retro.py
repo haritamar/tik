@@ -724,6 +724,12 @@ def refuse(text: str, full_name: str, others: Iterable[str]) -> list[str]:
         reasons.append("the question's recommendation doesn't start with an option's letter")
     if orc.marked(text, orc.ANSWER_MARK) or DATA.search(text):
         reasons.append("it holds a marker only scripts write")
+    return reasons + leaks(text, full_name, others)
+
+
+def leaks(text: str, full_name: str, others: Iterable[str]) -> list[str]:
+    """What a text for this public repository names that it must not."""
+    reasons = []
     named = re.findall(r"\b([\w.-]+/[\w.-]+)#\d+", text)
     named += re.findall(r"github\.com/([\w.-]+/[\w.-]+)", text)
     named = [n.rstrip(".").removesuffix(".git") for n in named]

@@ -410,6 +410,7 @@ def test_a_run_without_watch_starts_it_and_waits_for_it(monkeypatch: pytest.Monk
     run = runner(gh, claude)
     monkeypatch.setattr(run, "look", lambda: bool(setattr(run, "listed", run.sessions())) or True)
     monkeypatch.setattr(run, "plan", orc.Plan)
+    monkeypatch.setattr(run, "find_stuck", lambda plan: [])
 
     def sleep(_: float) -> None:
         gh.issues.append(issue(77, "retro", created=ago(hours=-1)))
