@@ -320,7 +320,7 @@ IGNORED = frozenset(
 # Files that changes mostly add to (#322, #536), so two branches rarely touch the same lines. By
 # full path only: other files are called `models.py` or `schemas.py` too. ship-pr (step 6) puts two
 # migrations on the same parent in order, and has a branch that changes a connector file here rebase
-# first when `main` changed the same one.
+# first when `main` changed any of them, looking again right before the merge (#567).
 ADDITIVE = frozenset(
     {
         "backend/src/tik/db/models.py",

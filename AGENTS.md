@@ -73,8 +73,8 @@ a deployed server's data is asked and tracked there, never in this repository's 
   (only then is the PR marked ready).
   A ruleset on `main` enforces (1) and refuses force pushes; never ask to bypass it (old#217).
   A branch behind `main` may merge (old#242): `gh pr merge --squash --auto` merges once `ci-ok`
-  is green (a PR that adds a migration isn't queued: `ship-pr` step 6); rebase first only when
-  `ship-pr` step 6 says so.
+  is green (a PR that adds a migration or changes the connector's shared files isn't queued:
+  `ship-pr` step 6); rebase first only when `ship-pr` step 6 says so.
   The `ship-pr` skill has the full loop.
 - Dependabot PRs are the exception: they need no issue, and `dependabot-review.yml` (a Claude
   review on GitHub's runners) stands in for the review agent; an approved patch or minor update
