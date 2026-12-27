@@ -1841,7 +1841,7 @@ class Runner:
                     continue
                 if worker.claim is not None and worker.silent(session):
                     if worker.waits_for_ci or self.may_wait_for_ci(number):
-                        worker.watch_again()  # once CI is done, it has time to go on
+                        worker.watch_again()  # so it isn't stopped just as CI ends
                     elif self.stop(number, session):
                         doing = "waiting for a permission or an answer"
                         if not session.needs_input:
