@@ -47,6 +47,11 @@ describe("summarize", () => {
     expect(found.general.map((g) => g.code)).toEqual(["stored_concurrently"]);
   });
 
+  it("says nothing of prices fetched before the portfolio held the security", () => {
+    const found = summarize([sec(1, "prices_new", { provider: "yahoo" })]);
+    expect([found.changed, found.unchanged]).toEqual([[], []]);
+  });
+
   it("has no CPI or exchange-rate figure when none were asked for", () => {
     const found = summarize([]);
     expect([found.cpi, found.fx]).toEqual([null, null]);

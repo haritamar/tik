@@ -139,6 +139,8 @@ export function summarize(results: readonly RefreshResult[]): RefreshSummary {
       } else if (r.level === "info") general.push(r);
       continue;
     }
+    // Fetched before the portfolio held it, so with no count: nothing to say of it.
+    if (r.code === "prices_new" && r.params.count === undefined) continue;
     names.set(r.security_id, r.security_name ?? "");
     const entry = bySecurity.get(r.security_id) ?? {
       id: r.security_id,

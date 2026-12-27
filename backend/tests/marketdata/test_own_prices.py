@@ -150,7 +150,9 @@ def run_refresh(session: Session, sec: Security) -> RefreshReport:
 
 
 def notes(report: RefreshReport, portfolio_id: int) -> list[str]:
-    return [n.code for pid, _, _, n in report.scoped if pid == portfolio_id]
+    """The portfolio's own lines, without its count of new prices."""
+    return [n.code for pid, _, _, n in report.scoped
+            if pid == portfolio_id and n.code != "prices_new"]  # fmt: skip
 
 
 def stored_days(session: Session, sec: Security) -> int:
@@ -180,7 +182,7 @@ def test_a_rejecting_holder_is_told_its_own_reason(session: Session) -> None:
     trade(session, b, sec, date(2025, 3, 6), "100")  # the latest agrees; the median doesn't
     report = run_refresh(session, sec)
     assert not report.failed and stored_days(session, sec) == len(CLOSE_DAYS)
-    [(portfolio_id, _, level, note)] = report.scoped
+    [(portfolio_id, _, level, note)] = [s for s in report.scoped if s[3].code != "prices_new"]
     assert (portfolio_id, level, note.code) == (
         b.portfolio.id, "warning", "prices_disagree_split")  # fmt: skip
     assert "by a median -60% (a missing stock split?)" in str(note)
@@ -252,8 +254,8 @@ def test_the_reasons_of_a_portfolio_with_rows_are_not_shown_to_one_without(
     session.flush()
     assert not any("match" in x for x in job_out(session, job, {sec.id}, a.portfolio.id).lines)
     assert [r.code for r in job_out(session, job, {sec.id}, b.portfolio.id).results] == [
-        "prices_disagree"
-    ]
+        "prices_new", "prices_disagree"
+    ]  # fmt: skip
 
 
 def test_the_refresh_refuses_only_when_every_holder_disagrees(session: Session) -> None:

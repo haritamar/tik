@@ -305,8 +305,10 @@ def _merge_job_result(result: dict[str, Any], old: int, new: int) -> dict[str, A
     which repeats the text of `results`.
 
     A line for later holders only (`RefreshReport.for_others`: in `results`, not in `securities`)
-    says that the holders' own rows rejected the prices. It goes when the other security has a
-    price outcome of its own: that one's holders would be told of a failure that isn't theirs."""
+    says that the holders' own rows rejected the prices, or that there are new prices (each
+    holder has its own count). It goes when the other security has a price outcome of its own: that
+    one's holders would be told of a failure or a fetch that isn't theirs. New prices are one: of
+    two such lines, a rejection goes and new prices stay."""
     lines = result.get("securities", [])
     notes = {k: result[k] for k in ("results", "scoped") if k in result}
     if not any(i == old for i, _ in lines) and not any(
@@ -328,12 +330,16 @@ def _merge_job_result(result: dict[str, Any], old: int, new: int) -> dict[str, A
             for n in notes["results"]
             if n["code"] in PRICE_OUTCOMES and (n["security_id"], n["text"]) in told
         }
+        fetched = {n["security_id"] for n in notes["results"] if n["code"] == "prices_new"}
         other = {old: new, new: old}
-        notes["results"] = [
-            n
-            for n in notes["results"]
-            if (n["security_id"], n["text"]) in told or other.get(n["security_id"]) not in outcomes
-        ]
+
+        def stays(n: dict[str, Any]) -> bool:
+            if (n["security_id"], n["text"]) in told:
+                return True
+            than = other.get(n["security_id"])
+            return than not in outcomes and not (n["code"] == "prices_failed" and than in fetched)
+
+        notes["results"] = [n for n in notes["results"] if stays(n)]
 
     moved: dict[str, Any] = {}
     dropped: set[str] = set()  # the texts of the duplicate's lines in `results` that go

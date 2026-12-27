@@ -128,6 +128,47 @@ def test_a_failure_from_one_portfolios_rows_stays_theirs(
     assert [r.text for r in mine.results if r.code == "prices_failed"] == [str(own)]
 
 
+@pytest.mark.parametrize("rejected_is_duplicate", [True, False])
+def test_a_rejection_isnt_told_to_the_holders_of_the_one_with_new_prices(
+    session: Session, rejected_is_duplicate: bool
+) -> None:
+    """Portfolio 1's reports rejected one security's prices; 2 holds the other, with new prices;
+    3 imported it later. Only 1 is told of the rejection."""
+    survivor, duplicate = pair(session)
+    new = survivor.id
+    rejected, fine = (duplicate.id, new) if rejected_is_duplicate else (new, duplicate.id)
+    others = failed("BAD failed (its prices don't match the reports)", "mismatch")
+    uncounted = Note("prices_new", "new price(s) from OK", provider="yahoo")
+    job = stored(session, [], [line(rejected, failed("BAD (own figures)", "mismatch"), 1),
+                               line(fine, new_prices(3, "OK"), 2)],
+                 [line(rejected, others), line(fine, uncounted)])  # fmt: skip
+    merge_security(session, duplicate, survivor)
+    outs = {p: job_out(session, job, {new}, p) for p in (1, 2, 3)}
+    assert [r.text for r in outs[2].results] == ["3 new price(s) from OK"]
+    assert [r.text for r in outs[3].results] == [str(uncounted)]
+    assert [r.text for r in outs[1].results if r.code == "prices_failed"] == ["BAD (own figures)"]
+    assert not any("BAD" in x for p in (2, 3) for x in outs[p].lines)
+
+
+def test_a_first_fetchs_own_counts_move_with_the_security(session: Session) -> None:
+    """The whole range of one security was fetched (each holder has its own count, the shared line
+    none), while the other's fetch failed: a source answered, whichever line stays."""
+    survivor, duplicate = pair(session)
+    new, old = survivor.id, duplicate.id
+    timeout = failed("F1 failed (timeout)", "timeout")
+    others = Note("prices_new", "new price(s) from F2", provider="yahoo")
+    job = stored(session, [line(new, timeout)], [line(old, new_prices(7, "F2"), 1)],
+                 [line(old, others)])  # fmt: skip
+    job.status = JobStatus.FAILED
+    merge_security(session, duplicate, survivor)
+    mine, theirs = (job_out(session, job, {new}, p) for p in (1, 2))
+    assert [(r.code, r.params.get("count")) for r in mine.results] == [
+        ("prices_new", 7), ("prices_failed", None)
+    ]  # fmt: skip
+    assert [r.code for r in theirs.results] == ["prices_failed"]
+    assert mine.error_code == theirs.error_code == "refresh_partial"
+
+
 def test_a_line_for_later_holders_stays_when_nothing_else_is_known(session: Session) -> None:
     """Both were rejected by their holders' rows, and each had another line (a fee's failure)."""
     survivor, duplicate = pair(session)
